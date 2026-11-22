@@ -70,7 +70,11 @@ fn main() {
                     } else if f & FLAG_HARD_HAZARD != 0 {
                         'H'
                     } else if d == DEPTH_NO_COVERAGE {
-                        if f & FLAG_NO_COVERAGE != 0 { 'n' } else { '?' }
+                        if f & FLAG_NO_COVERAGE != 0 {
+                            'n'
+                        } else {
+                            '?'
+                        }
                     } else if d < 10 {
                         '0'
                     } else if d < 30 {

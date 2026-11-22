@@ -352,7 +352,12 @@ impl Cell {
         lon: f64,
         lat: f64,
         radius_m: f64,
-    ) -> Vec<(String, &'static str, f64, std::collections::BTreeMap<String, String>)> {
+    ) -> Vec<(
+        String,
+        &'static str,
+        f64,
+        std::collections::BTreeMap<String, String>,
+    )> {
         use crate::model::Geometry;
         use geo::{Distance, Euclidean};
         let c = crate::coords::lat_lon_to_world(lat, lon);
@@ -374,7 +379,9 @@ impl Cell {
                 ),
                 Geometry::Lines(ls) => (
                     "line",
-                    ls.iter().map(|l| Euclidean.distance(&p, &ring(l))).fold(f64::INFINITY, f64::min),
+                    ls.iter()
+                        .map(|l| Euclidean.distance(&p, &ring(l)))
+                        .fold(f64::INFINITY, f64::min),
                 ),
                 Geometry::Areas(ps) => (
                     "area",
@@ -388,7 +395,11 @@ impl Cell {
             };
             let d_m = d * unit_m;
             if d_m <= radius_m {
-                let attrs = f.attributes.iter().map(|(k, v)| (k.clone(), format!("{v:?}"))).collect();
+                let attrs = f
+                    .attributes
+                    .iter()
+                    .map(|(k, v)| (k.clone(), format!("{v:?}")))
+                    .collect();
                 out.push((f.acronym.clone(), kind, d_m, attrs));
             }
         }
@@ -1812,6 +1823,11 @@ impl ArtifactRoute {
     soft_prefer_depth_m=0.0,
     avoid_depth_weight=0.0,
     prefer_depth_weight=0.0,
+    shallow_avoidance_radius_m=0.0,
+    shallow_avoidance_weight=0.0,
+    buoyage_avoidance_radius_m=0.0,
+    buoyage_avoidance_weight=0.0,
+    iala_region=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn artifact_route(
@@ -1837,6 +1853,11 @@ fn artifact_route(
     soft_prefer_depth_m: f64,
     avoid_depth_weight: f64,
     prefer_depth_weight: f64,
+    shallow_avoidance_radius_m: f64,
+    shallow_avoidance_weight: f64,
+    buoyage_avoidance_radius_m: f64,
+    buoyage_avoidance_weight: f64,
+    iala_region: Option<&str>,
 ) -> Option<ArtifactRoute> {
     let params = crate::routing::ArtifactParams {
         required_depth_m,
@@ -1860,6 +1881,11 @@ fn artifact_route(
         turn_cost_weight,
         avoid_depth_weight,
         prefer_depth_weight,
+        shallow_avoidance_radius_m,
+        shallow_avoidance_weight,
+        buoyage_avoidance_radius_m,
+        buoyage_avoidance_weight,
+        iala_region: iala_region.map(parse_iala_region),
     };
     // Borrow the decoded models out of the `frozen` (and therefore
     // `Sync`) `Cell` pyclasses BEFORE detaching — `&crate::model::Cell`
@@ -1905,6 +1931,11 @@ fn artifact_route(
     soft_prefer_depth_m=0.0,
     avoid_depth_weight=0.0,
     prefer_depth_weight=0.0,
+    shallow_avoidance_radius_m=0.0,
+    shallow_avoidance_weight=0.0,
+    buoyage_avoidance_radius_m=0.0,
+    buoyage_avoidance_weight=0.0,
+    iala_region=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn artifact_route_debug<'py>(
@@ -1930,6 +1961,11 @@ fn artifact_route_debug<'py>(
     soft_prefer_depth_m: f64,
     avoid_depth_weight: f64,
     prefer_depth_weight: f64,
+    shallow_avoidance_radius_m: f64,
+    shallow_avoidance_weight: f64,
+    buoyage_avoidance_radius_m: f64,
+    buoyage_avoidance_weight: f64,
+    iala_region: Option<&str>,
 ) -> PyResult<Bound<'py, PyDict>> {
     use crate::coords::{worldx_to_lon, worldy_to_lat};
     use pyo3::types::PyBytes;
@@ -1954,6 +1990,11 @@ fn artifact_route_debug<'py>(
         turn_cost_weight,
         avoid_depth_weight,
         prefer_depth_weight,
+        shallow_avoidance_radius_m,
+        shallow_avoidance_weight,
+        buoyage_avoidance_radius_m,
+        buoyage_avoidance_weight,
+        iala_region: iala_region.map(parse_iala_region),
     };
     let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
     let dbg = py.detach(|| {
@@ -3028,6 +3069,11 @@ impl MivnavRoute {
     soft_prefer_depth_m=0.0,
     avoid_depth_weight=0.0,
     prefer_depth_weight=0.0,
+    shallow_avoidance_radius_m=0.0,
+    shallow_avoidance_weight=0.0,
+    buoyage_avoidance_radius_m=0.0,
+    buoyage_avoidance_weight=0.0,
+    iala_region=None,
     artifact_path=None,
     chart_set_id=None,
     chart_set_sequence=0,
@@ -3059,6 +3105,11 @@ fn mivnav_route(
     soft_prefer_depth_m: f64,
     avoid_depth_weight: f64,
     prefer_depth_weight: f64,
+    shallow_avoidance_radius_m: f64,
+    shallow_avoidance_weight: f64,
+    buoyage_avoidance_radius_m: f64,
+    buoyage_avoidance_weight: f64,
+    iala_region: Option<&str>,
     artifact_path: Option<PathBuf>,
     chart_set_id: Option<String>,
     chart_set_sequence: u64,
@@ -3093,6 +3144,11 @@ fn mivnav_route(
         turn_cost_weight,
         avoid_depth_weight,
         prefer_depth_weight,
+        shallow_avoidance_radius_m,
+        shallow_avoidance_weight,
+        buoyage_avoidance_radius_m,
+        buoyage_avoidance_weight,
+        iala_region: iala_region.map(parse_iala_region),
     };
     // Borrow the decoded models out of the `frozen` `Cell` pyclasses
     // BEFORE detaching, exactly like `artifact_route`'s own `models` —
@@ -3371,7 +3427,14 @@ fn ring_clip_probe(
     catzoc_allowance_mode: &str,
 ) -> (
     Vec<String>,
-    Vec<(String, u32, Option<bool>, Vec<String>, Vec<String>, Vec<(String, String)>)>,
+    Vec<(
+        String,
+        u32,
+        Option<bool>,
+        Vec<String>,
+        Vec<String>,
+        Vec<(String, String)>,
+    )>,
 ) {
     let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
     let params = crate::routing::artifact::ConstraintParams {
@@ -3397,8 +3460,19 @@ fn ring_clip_probe(
             .into_iter()
             .map(|r| {
                 let names = |v: Vec<&str>| v.into_iter().map(String::from).collect();
-                let sources = r.sources.into_iter().map(|(a, c)| (a, c.to_string())).collect();
-                (r.name, r.scale, r.covers, names(r.before), names(r.after), sources)
+                let sources = r
+                    .sources
+                    .into_iter()
+                    .map(|(a, c)| (a, c.to_string()))
+                    .collect();
+                (
+                    r.name,
+                    r.scale,
+                    r.covers,
+                    names(r.before),
+                    names(r.after),
+                    sources,
+                )
             })
             .collect();
         (dropped, rows)
@@ -3433,8 +3507,8 @@ fn mivnav_coarse_route(
 ) -> PyResult<Option<MivnavCoarseRoute>> {
     use crate::coords::{lat_lon_to_world, worldx_to_lon, worldy_to_lat};
     use crate::mivnav::{
-        artifact_cache, band_to_dm, select_band, select_band_index,
-        topology_route_graced_demoting, ChartSetIdentity, TopologyWeights,
+        artifact_cache, band_to_dm, select_band, select_band_index, topology_route_graced_demoting,
+        ChartSetIdentity, TopologyWeights,
     };
 
     let topology_weights = TopologyWeights {

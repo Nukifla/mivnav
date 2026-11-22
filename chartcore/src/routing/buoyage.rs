@@ -260,6 +260,104 @@ fn wrong_side_quad(
     )
 }
 
+/// Cardinal marks, floating or rigid (plus the inland-ENC lowercase
+/// variants, same as [`LATERAL_CLASSES`]).
+const CARDINAL_CLASSES: [&str; 4] = ["BOYCAR", "BCNCAR", "boycar", "bcncar"];
+
+/// What one buoy/beacon asks of a passing route, for
+/// `routing::artifact`'s side-of-mark cost. A lateral mark charted only by
+/// colour in a cell with no `M_NSYS` stays unresolved (`Red`/`Green`)
+/// until query time supplies the configured region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkKind {
+    Lateral(LateralSide),
+    Red,
+    Green,
+    /// The quadrant the safe water lies in: `CATCAM` 1..4 = N, E, S, W.
+    Cardinal(CardinalQuadrant),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardinalQuadrant {
+    North,
+    East,
+    South,
+    West,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BuoyMark {
+    pub at: WorldXy,
+    pub kind: MarkKind,
+}
+
+impl BuoyMark {
+    /// The mark's lateral side, if it is one, resolving a colour-only
+    /// mark with `fallback` (`None` leaves it unresolved, so ignored).
+    pub fn lateral_side(&self, fallback: Option<IalaRegion>) -> Option<LateralSide> {
+        match (self.kind, fallback) {
+            (MarkKind::Lateral(s), _) => Some(s),
+            (MarkKind::Red, Some(IalaRegion::A)) | (MarkKind::Green, Some(IalaRegion::B)) => {
+                Some(LateralSide::Port)
+            }
+            (MarkKind::Green, Some(IalaRegion::A)) | (MarkKind::Red, Some(IalaRegion::B)) => {
+                Some(LateralSide::Starboard)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Every point-charted lateral and cardinal mark in `cell`. Lateral side
+/// comes from `CATLAM`, else from `COLOUR` under the cell's own `M_NSYS`
+/// region, else is left colour-only for the caller's fallback region.
+pub fn buoy_marks(cell: &Cell) -> Vec<BuoyMark> {
+    let region = resolve_region(cell);
+    let mut out = Vec::new();
+    for f in &cell.features {
+        let a = f.acronym.as_str();
+        let lateral = LATERAL_CLASSES.contains(&a);
+        if !lateral && !CARDINAL_CLASSES.contains(&a) {
+            continue;
+        }
+        let Some(Geometry::Point(p)) = &f.geometry else {
+            continue;
+        };
+        let kind = if lateral {
+            let resolved = match region {
+                Some(r) => resolve_lateral_side(f, r),
+                None => match f.attr("CATLAM").and_then(AttrValue::as_int) {
+                    Some(1) => Some(LateralSide::Port),
+                    Some(2) => Some(LateralSide::Starboard),
+                    _ => None,
+                },
+            };
+            match resolved {
+                Some(s) => MarkKind::Lateral(s),
+                None => match f
+                    .attr("COLOUR")
+                    .and_then(AttrValue::as_int_list)
+                    .and_then(|l| l.into_iter().next())
+                {
+                    Some(3) => MarkKind::Red,
+                    Some(4) => MarkKind::Green,
+                    _ => continue,
+                },
+            }
+        } else {
+            match f.attr("CATCAM").and_then(AttrValue::as_int) {
+                Some(1) => MarkKind::Cardinal(CardinalQuadrant::North),
+                Some(2) => MarkKind::Cardinal(CardinalQuadrant::East),
+                Some(3) => MarkKind::Cardinal(CardinalQuadrant::South),
+                Some(4) => MarkKind::Cardinal(CardinalQuadrant::West),
+                _ => continue,
+            }
+        };
+        out.push(BuoyMark { at: *p, kind });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

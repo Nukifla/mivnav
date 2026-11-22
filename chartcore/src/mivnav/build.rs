@@ -467,7 +467,9 @@ fn refine_candidate(
     //  4. the reference path (`!reuse_constraints`) — a fresh `combine`
     //     for every node, kept so a test can prove 1–2 identical.
     let constraints: Arc<constraints::ArtifactConstraints> = if !reuse_constraints {
-        Arc::new(constraints::combine(kept.iter().map(|&i| &cell_constraints[i])))
+        Arc::new(constraints::combine(
+            kept.iter().map(|&i| &cell_constraints[i]),
+        ))
     } else if let Some(p) = inherited.filter(|p| p.kept == kept) {
         Arc::clone(&p.constraints)
     } else {

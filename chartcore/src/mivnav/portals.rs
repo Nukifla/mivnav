@@ -228,9 +228,7 @@ use crate::routing::raster::distance_field::DistanceField;
 
 use super::build::BuiltRegion;
 use super::field::TileEntry;
-use super::format::{
-    BandTag, BAND_TAG_LEN, DEPTH_UNIT_DM_PER_M, FLAG_FAIRWAY, FLAG_TSS,
-};
+use super::format::{BandTag, BAND_TAG_LEN, DEPTH_UNIT_DM_PER_M, FLAG_FAIRWAY, FLAG_TSS};
 use super::stitch::{resolve_run_pair, Side, StitchRun};
 use super::topology::{Components, NO_COMPONENT};
 
@@ -483,7 +481,9 @@ fn assign_pieces(
         std::collections::BTreeMap::new();
     for (i, (p, m)) in portals.iter().zip(members).enumerate() {
         refs.entry(p.tile).or_default().push((m[0], i, false));
-        refs.entry(p.neighbour_tile).or_default().push((m[1], i, true));
+        refs.entry(p.neighbour_tile)
+            .or_default()
+            .push((m[1], i, true));
     }
     let refs: Vec<(u32, Vec<(usize, usize, bool)>)> = refs.into_iter().collect();
     let assigned: Vec<(usize, bool, u16)> = refs
@@ -514,7 +514,11 @@ pub const MAX_PIECE: u16 = 0xFFF;
 /// The piece number of each `refs` member cell within `tile` — see
 /// [`assign_pieces`]. All zeros when the pieces would not fit
 /// [`MAX_PIECE`] (the tile then acts as one node, as before pieces).
-fn tile_pieces(tile: &TileEntry, components: &Components, refs: &[(usize, usize, bool)]) -> Vec<u16> {
+fn tile_pieces(
+    tile: &TileEntry,
+    components: &Components,
+    refs: &[(usize, usize, bool)],
+) -> Vec<u16> {
     let (cols, rows) = (tile.cols as usize, tile.rows as usize);
     let base = tile.payload_offset as usize;
     let nav = |c: i64, r: i64| -> bool {
@@ -535,10 +539,15 @@ fn tile_pieces(tile: &TileEntry, components: &Components, refs: &[(usize, usize,
             }
             for (dx, dy) in [(1i64, 0i64), (0, 1), (1, 1), (-1, 1)] {
                 let (nc, nr) = (c + dx, r + dy);
-                if !nav(nc, nr) || !diagonal_step_allowed(dx != 0 && dy != 0, nav(c + dx, r), nav(c, r + dy)) {
+                if !nav(nc, nr)
+                    || !diagonal_step_allowed(dx != 0 && dy != 0, nav(c + dx, r), nav(c, r + dy))
+                {
                     continue;
                 }
-                uf.union(tile.index(c as u32, r as u32), tile.index(nc as u32, nr as u32));
+                uf.union(
+                    tile.index(c as u32, r as u32),
+                    tile.index(nc as u32, nr as u32),
+                );
             }
         }
     }
@@ -1181,7 +1190,8 @@ impl Portal {
         }
         b[28] = portal_flags;
         // 29..32: piece and neighbour_piece, 12 bits each, little-endian.
-        let pieces = u32::from(self.piece & MAX_PIECE) | (u32::from(self.neighbour_piece & MAX_PIECE) << 12);
+        let pieces =
+            u32::from(self.piece & MAX_PIECE) | (u32::from(self.neighbour_piece & MAX_PIECE) << 12);
         b[29..32].copy_from_slice(&pieces.to_le_bytes()[..3]);
         b[32..40].copy_from_slice(&self.lower_bound_cost_mm.to_le_bytes());
         b
@@ -1212,7 +1222,8 @@ impl Portal {
             min_horizontal_width_dm: u16_at(26),
             touches_fairway: b[28] & PORTAL_FLAG_FAIRWAY != 0,
             touches_tss: b[28] & PORTAL_FLAG_TSS != 0,
-            piece: ((u32::from(b[29]) | (u32::from(b[30]) << 8) | (u32::from(b[31]) << 16)) & 0xFFF) as u16,
+            piece: ((u32::from(b[29]) | (u32::from(b[30]) << 8) | (u32::from(b[31]) << 16)) & 0xFFF)
+                as u16,
             neighbour_piece: ((u32::from(b[30]) >> 4) | (u32::from(b[31]) << 4)) as u16,
             lower_bound_cost_mm: i64::from_le_bytes(b[32..40].try_into().unwrap()),
         })
@@ -1358,10 +1369,16 @@ mod tests {
         };
         let at = portal_deep_point(&b, p, &depth).unwrap();
         let (_, row) = west.cell_of(WorldXy::new(at.x - 1, at.y)).unwrap();
-        assert!(deep_rows.contains(&row), "crossing at row {row}, channel is rows 20..30");
+        assert!(
+            deep_rows.contains(&row),
+            "crossing at row {row}, channel is rows 20..30"
+        );
         let mid = portal_crossing_point(&b, p).unwrap();
         let (_, mid_row) = west.cell_of(WorldXy::new(mid.x - 1, mid.y)).unwrap();
-        assert!(!deep_rows.contains(&mid_row), "fixture: the plain middle is NOT in the channel");
+        assert!(
+            !deep_rows.contains(&mid_row),
+            "fixture: the plain middle is NOT in the channel"
+        );
     }
 
     #[test]
@@ -1380,7 +1397,10 @@ mod tests {
         let portals = detect_portals(&b, &comps);
         let west_side: Vec<_> = portals.iter().filter(|p| p.tile == 0).collect();
         assert_eq!(west_side.len(), 2, "the seam splits at the wall");
-        assert_ne!(west_side[0].piece, west_side[1].piece, "the wall splits the west tile");
+        assert_ne!(
+            west_side[0].piece, west_side[1].piece,
+            "the wall splits the west tile"
+        );
         assert_eq!(
             west_side[0].neighbour_piece, west_side[1].neighbour_piece,
             "the east tile is one piece"
@@ -1632,7 +1652,10 @@ mod tests {
         let portals = detect_portals(&b, &comps);
         let west_side: Vec<_> = portals.iter().filter(|p| p.tile == 0).collect();
         assert_eq!(west_side.len(), 1);
-        assert_eq!(west_side[0].max_draft_dm, 60, "the deep cell sets the ceiling");
+        assert_eq!(
+            west_side[0].max_draft_dm, 60,
+            "the deep cell sets the ceiling"
+        );
     }
 
     /// Two same-rung tiles, west/east, with one east-west CHANNEL of
