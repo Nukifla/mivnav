@@ -841,7 +841,7 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                         push_geometry(f, params.lateral_margin_m + da.horizontal_m, &mut hard);
                     } else if codes.contains(&RESTRN_AREA_TO_BE_AVOIDED) {
                         push_soft_avoid_geometry(f, &mut atba);
-                    } else if restricts_passage(f) {
+                    } else if acronym != "MIPARE" && restricts_passage(f) {
                         // Includes RESTRN-absent — see
                         // `routing::hazards::entry_prohibited`'s own docs
                         // for why absence resolves to soft-avoid rather
@@ -850,7 +850,10 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                         push_soft_avoid_geometry(f, &mut caution);
                     }
                     // Else only non-passage restrictions (no anchoring,
-                    // no fishing, …): nothing for a transit to avoid.
+                    // no fishing, …), or a military practice / firing
+                    // area with no entry rule — routed straight through
+                    // (user decision 2026-11-22: "just dont check firing
+                    // areas at all"). Nothing for a transit to avoid.
                 }
                 _ if RESTRICTED_ENTRY_CLASSES.contains(&acronym) => {
                     if params.allow_restricted_entry {
@@ -1967,6 +1970,23 @@ mod tests {
                 "{codes:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_firing_area_costs_nothing_unless_it_bars_entry() {
+        let free = built(vec![area("MIPARE", LAT, LON, 200.0)], params(2.0));
+        assert!(free.hard.is_empty() && free.caution.is_empty() && free.atba.is_empty());
+        let barred = built(
+            vec![attributed_area(
+                "MIPARE",
+                LAT,
+                LON,
+                200.0,
+                &[("RESTRN", AttrValue::IntList(vec![7]))],
+            )],
+            params(2.0),
+        );
+        assert!(hard_at(&barred, LAT, LON));
     }
 
     #[test]

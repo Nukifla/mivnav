@@ -336,6 +336,7 @@ pub fn build_caution_union(cell: &Cell) -> Option<HazardIndex> {
         if CAUTION_AVOID_CLASSES.contains(&acronym) {
             push_soft_avoid_geometry(f, &mut polys);
         } else if ENTRY_RESTRICTABLE_CLASSES.contains(&acronym)
+            && acronym != "MIPARE" // firing areas: routed straight through
             && !entry_prohibited(f)
             && restricts_passage(f)
         {
@@ -655,12 +656,22 @@ mod tests {
     }
 
     #[test]
-    fn caution_union_includes_mipare_with_no_restrn_attribute_at_all() {
+    fn caution_union_ignores_firing_areas() {
+        // MIPARE (military practice / firing area) is routed straight
+        // through — user decision 2026-11-22.
+        for restrn in [None, Some(vec![27])] {
+            let c = cell(vec![resare_with_restrn("MIPARE", LAT, LON, restrn)]);
+            assert!(build_caution_union(&c).is_none());
+        }
+    }
+
+    #[test]
+    fn caution_union_includes_a_resare_with_no_restrn_attribute_at_all() {
         // No RESTRN attribute whatsoever — `entry_prohibited` reads this
         // as `false` (see its own docs on why absence is not "entry
         // prohibited" evidence), so this lands in the soft-avoid tier
         // rather than being silently dropped OR wrongly hard-blocked.
-        let c = cell(vec![resare_with_restrn("MIPARE", LAT, LON, None)]);
+        let c = cell(vec![resare_with_restrn("RESARE", LAT, LON, None)]);
         assert!(build_caution_union(&c).is_some());
     }
 
@@ -671,7 +682,8 @@ mod tests {
         // never claimed by BOTH `hazards::build_hazard_index` (hard block)
         // and `build_caution_union` (soft avoid), and by neither only when
         // its RESTRN restricts nothing about passage (fishing/anchoring
-        // only — see `hazards::PASSAGE_RESTRN`).
+        // only — see `hazards::PASSAGE_RESTRN`) or it is a MIPARE without
+        // an entry ban (firing areas are routed straight through).
         for restrn in [
             None,
             Some(vec![3]),
@@ -684,10 +696,14 @@ mod tests {
                 let c = cell(vec![resare_with_restrn(class, LAT, LON, restrn.clone())]);
                 let hard = crate::routing::hazards::build_hazard_index(&c, 2.0, 0.0, 0.0).is_some();
                 let soft = build_caution_union(&c).is_some();
-                let passage = restrn.as_ref().is_none_or(|v| {
-                    v.iter()
-                        .any(|x| crate::routing::hazards::PASSAGE_RESTRN.contains(x))
-                });
+                let passage = if class == "MIPARE" {
+                    restrn.as_ref().is_some_and(|v| v.contains(&7))
+                } else {
+                    restrn.as_ref().is_none_or(|v| {
+                        v.iter()
+                            .any(|x| crate::routing::hazards::PASSAGE_RESTRN.contains(x))
+                    })
+                };
                 assert!(
                     !(hard && soft) && (hard || soft) == passage,
                     "{class} with RESTRN={restrn:?}: hard={hard}, soft={soft}, passage={passage}"
