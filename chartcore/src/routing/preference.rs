@@ -74,7 +74,7 @@
 use crate::model::Cell;
 use crate::routing::hazards::{
     entry_prohibited, finish_union, push_areas, push_preferred_route_geometry,
-    push_soft_avoid_geometry, HazardIndex, ENTRY_RESTRICTABLE_CLASSES,
+    push_soft_avoid_geometry, restricts_passage, HazardIndex, ENTRY_RESTRICTABLE_CLASSES,
 };
 
 /// The traffic-separation-scheme "prefer to avoid" family: lane parts,
@@ -335,7 +335,10 @@ pub fn build_caution_union(cell: &Cell) -> Option<HazardIndex> {
         let acronym = f.acronym.as_str();
         if CAUTION_AVOID_CLASSES.contains(&acronym) {
             push_soft_avoid_geometry(f, &mut polys);
-        } else if ENTRY_RESTRICTABLE_CLASSES.contains(&acronym) && !entry_prohibited(f) {
+        } else if ENTRY_RESTRICTABLE_CLASSES.contains(&acronym)
+            && !entry_prohibited(f)
+            && restricts_passage(f)
+        {
             push_soft_avoid_geometry(f, &mut polys);
         }
     }
@@ -625,12 +628,21 @@ mod tests {
     }
 
     #[test]
-    fn caution_union_includes_resare_when_restrn_does_not_prohibit_entry() {
-        // RESTRN present, but only e.g. "fishing prohibited" (3) — legal
-        // to transit, so this is exactly the case that used to be
-        // silently invisible before this soft-avoid tier existed.
-        let c = cell(vec![resare_with_restrn("RESARE", LAT, LON, Some(vec![3]))]);
+    fn caution_union_includes_resare_when_restrn_restricts_passage_without_prohibiting() {
+        // Speed restricted (27): legal to transit, but it does govern
+        // passage, so it costs.
+        let c = cell(vec![resare_with_restrn("RESARE", LAT, LON, Some(vec![27]))]);
         assert!(build_caution_union(&c).is_some());
+    }
+
+    #[test]
+    fn caution_union_ignores_resare_restricting_only_fishing_or_anchoring() {
+        // Fishing prohibited (3), anchoring prohibited (1): nothing a
+        // passing boat does, so no reason to route round it.
+        for restrn in [vec![3], vec![1, 3]] {
+            let c = cell(vec![resare_with_restrn("RESARE", LAT, LON, Some(restrn))]);
+            assert!(build_caution_union(&c).is_none());
+        }
     }
 
     #[test]
@@ -656,25 +668,29 @@ mod tests {
     fn resare_hard_block_and_soft_avoid_are_mutually_exclusive_across_every_restrn_case() {
         // The real integration proof: for a representative spread of
         // RESTRN values (including absent), a RESARE/MIPARE feature is
-        // claimed by EXACTLY ONE of `hazards::build_hazard_index` (hard
-        // block) and `build_caution_union` (soft avoid) — never both,
-        // never neither. This is what actually guarantees the "never
-        // double-penalize, never silently invisible" property, not just
-        // each function's own docs asserting it.
+        // never claimed by BOTH `hazards::build_hazard_index` (hard block)
+        // and `build_caution_union` (soft avoid), and by neither only when
+        // its RESTRN restricts nothing about passage (fishing/anchoring
+        // only — see `hazards::PASSAGE_RESTRN`).
         for restrn in [
             None,
             Some(vec![3]),
             Some(vec![7]),
             Some(vec![3, 7]),
             Some(vec![1, 2]),
+            Some(vec![27]),
         ] {
             for class in ["RESARE", "MIPARE"] {
                 let c = cell(vec![resare_with_restrn(class, LAT, LON, restrn.clone())]);
                 let hard = crate::routing::hazards::build_hazard_index(&c, 2.0, 0.0, 0.0).is_some();
                 let soft = build_caution_union(&c).is_some();
-                assert_ne!(
-                    hard, soft,
-                    "{class} with RESTRN={restrn:?} must be claimed by exactly one tier (hard={hard}, soft={soft})"
+                let passage = restrn.as_ref().is_none_or(|v| {
+                    v.iter()
+                        .any(|x| crate::routing::hazards::PASSAGE_RESTRN.contains(x))
+                });
+                assert!(
+                    !(hard && soft) && (hard || soft) == passage,
+                    "{class} with RESTRN={restrn:?}: hard={hard}, soft={soft}, passage={passage}"
                 );
             }
         }

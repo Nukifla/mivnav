@@ -92,7 +92,8 @@ use crate::coverage::{cell_coverage, signed_area2_world, Coverage};
 use crate::model::{AttrValue, Cell, Feature, Geometry, Polygon};
 use crate::routing::hazards::{
     entry_prohibited, finish_union, geo_ring, is_openable_bridge, push_areas,
-    push_preferred_route_geometry, push_soft_avoid_geometry, radius_world_units, rings_contain,
+    push_preferred_route_geometry, push_soft_avoid_geometry, radius_world_units, restricts_passage,
+    rings_contain,
 };
 use crate::routing::preference::CATZOC_LOW_CONFIDENCE_MIN;
 
@@ -840,7 +841,7 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                         push_geometry(f, params.lateral_margin_m + da.horizontal_m, &mut hard);
                     } else if codes.contains(&RESTRN_AREA_TO_BE_AVOIDED) {
                         push_soft_avoid_geometry(f, &mut atba);
-                    } else {
+                    } else if restricts_passage(f) {
                         // Includes RESTRN-absent — see
                         // `routing::hazards::entry_prohibited`'s own docs
                         // for why absence resolves to soft-avoid rather
@@ -848,6 +849,8 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                         debug_assert!(!entry_prohibited(f));
                         push_soft_avoid_geometry(f, &mut caution);
                     }
+                    // Else only non-passage restrictions (no anchoring,
+                    // no fishing, …): nothing for a transit to avoid.
                 }
                 _ if RESTRICTED_ENTRY_CLASSES.contains(&acronym) => {
                     if params.allow_restricted_entry {
@@ -1936,6 +1939,34 @@ mod tests {
         );
         assert!(hard_at(&c, LAT, LON));
         assert!(c.atba.is_empty());
+    }
+
+    #[test]
+    fn only_passage_restrictions_cost_anything() {
+        for (codes, costs) in [
+            (vec![3], false),           // fishing prohibited
+            (vec![1, 2, 5, 24], false), // anchoring/trawling/dragging
+            (vec![27], true),           // speed restricted
+            (vec![13], true),           // no wake
+            (vec![3, 27], true),        // mixed: the passage one wins
+        ] {
+            let c = built(
+                vec![attributed_area(
+                    "RESARE",
+                    LAT,
+                    LON,
+                    200.0,
+                    &[("RESTRN", AttrValue::IntList(codes.clone()))],
+                )],
+                params(2.0),
+            );
+            assert!(c.hard.is_empty(), "{codes:?}");
+            assert_eq!(
+                rings_contain(&c.caution, lat_lon_to_world(LAT, LON)),
+                costs,
+                "{codes:?}"
+            );
+        }
     }
 
     #[test]

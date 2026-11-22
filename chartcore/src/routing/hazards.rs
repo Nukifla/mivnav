@@ -862,6 +862,24 @@ fn point_on_segment(ax: i64, ay: i64, bx: i64, by: i64, px: i64, py: i64) -> boo
 /// tier instead of the hard block — visible and cost-penalized, never
 /// silently dropped, but not blocked without positive evidence the router
 /// cannot legally cross it.
+/// `RESTRN` values that affect a vessel just passing through: entry
+/// prohibited/restricted (7, 8), no wake (13), area to be avoided (14),
+/// speed restricted (27). The rest — anchoring, fishing, trawling,
+/// dredging, diving, discharging, … — do not, so an area carrying only
+/// those is no reason to route round it (user decision 2026-11-22).
+pub(crate) const PASSAGE_RESTRN: [i64; 5] = [7, 8, 13, 14, 27];
+
+/// Does `f` (a `RESARE`/`MIPARE`) restrict passage? `true` when `RESTRN`
+/// is absent — see [`entry_prohibited`]'s docs on why absence is not
+/// evidence of "no restriction" (it is how a firing range charted with no
+/// `RESTRN` stays visible).
+pub(crate) fn restricts_passage(f: &Feature) -> bool {
+    match f.attr("RESTRN").and_then(AttrValue::as_int_list) {
+        Some(vals) if !vals.is_empty() => vals.iter().any(|v| PASSAGE_RESTRN.contains(v)),
+        _ => true,
+    }
+}
+
 pub(crate) fn entry_prohibited(f: &Feature) -> bool {
     f.attr("RESTRN")
         .and_then(AttrValue::as_int_list)
