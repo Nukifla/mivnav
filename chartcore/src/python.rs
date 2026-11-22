@@ -3241,9 +3241,14 @@ fn mivnav_route(
 /// `routing::artifact`.
 #[pyclass(module = "chartcore", frozen)]
 struct MivnavCoarseRoute {
-    /// `(lon, lat)`, in order, always at least `[from, to]`. Consecutive
-    /// points are at least [`crate::mivnav::MIN_COARSE_LEG_M`] apart.
+    /// `(lon, lat)`, in order, always at least `[from, to]`: the corridor
+    /// straightened by [`crate::mivnav::straighten_polyline`] — only the
+    /// corners land or a hazard forces.
     waypoints: Vec<(f64, f64)>,
+    /// The unstraightened corridor, every portal crossing (consecutive
+    /// points at least [`crate::mivnav::MIN_COARSE_LEG_M`] apart) — the
+    /// fallback when a straightened leg cannot be followed.
+    raw_waypoints: Vec<(f64, f64)>,
     /// Portal crossings on the underlying [`crate::mivnav::TopologyRoute`]
     /// — `waypoints.len()` is not this plus two, since near-duplicate
     /// crossings are merged and the endpoints are the caller's own.
@@ -3266,6 +3271,11 @@ impl MivnavCoarseRoute {
     #[getter]
     fn waypoints(&self) -> Vec<(f64, f64)> {
         self.waypoints.clone()
+    }
+
+    #[getter]
+    fn raw_waypoints(&self) -> Vec<(f64, f64)> {
+        self.raw_waypoints.clone()
     }
 
     #[getter]
@@ -3469,13 +3479,19 @@ fn mivnav_coarse_route(
             return Ok(None);
         };
 
-        let waypoints = coarse_polyline_with_endpoints(built, &band.portals, &topo, from, to)
-            .iter()
-            .map(|p| (worldx_to_lon(p.x), worldy_to_lat(p.y)))
-            .collect();
+        let raw = coarse_polyline_with_endpoints(built, &band.portals, &topo, from, to);
+        let band_dm = band_to_dm(required_depth_m);
+        let nav = |g: usize| art.surely_navigable_cell(g, band_dm);
+        let straight = crate::mivnav::straighten_polyline(built, &nav, &raw);
+        let lonlat = |pts: &[crate::coords::WorldXy]| -> Vec<(f64, f64)> {
+            pts.iter()
+                .map(|p| (worldx_to_lon(p.x), worldy_to_lat(p.y)))
+                .collect()
+        };
 
         Ok(Some(MivnavCoarseRoute {
-            waypoints,
+            waypoints: lonlat(&straight),
+            raw_waypoints: lonlat(&raw),
             hops: topo.hops.len() as u32,
             cost_mm: topo.cost_mm,
             components: band.components.count,
