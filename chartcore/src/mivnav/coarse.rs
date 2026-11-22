@@ -130,6 +130,112 @@ pub fn coarse_polyline_with_endpoints(
     out
 }
 
+/// Which cells a straight line may cross, for [`straighten_polyline`]:
+/// `navigable(global cell index)`. A closure so the query side can read
+/// the mmap'd columns in place ([`super::OpenArtifact::surely_navigable_cell`])
+/// and a test can use a decoded [`BuiltRegion`]'s own columns.
+pub trait CellNavigable {
+    fn navigable(&self, global: usize) -> bool;
+}
+
+impl<F: Fn(usize) -> bool> CellNavigable for F {
+    fn navigable(&self, global: usize) -> bool {
+        self(global)
+    }
+}
+
+/// Drop every corridor point a straight line can skip: from each kept
+/// point, extend to the farthest following point the straight segment
+/// reaches through `nav` cells only, then continue from there.
+/// The first and last point are always kept.
+///
+/// Why: [`coarse_polyline_with_endpoints`]' interior points are the
+/// portals' tile-edge crossings, so a route stitched through all of them
+/// follows the tile grid (Livø Bredning: due west along one tile edge,
+/// then due south) even where the water is open. After this only the
+/// corners land or a hazard forces are left, and each leg between them
+/// is still the fine search's to verify.
+///
+/// The segment is sampled every half cell of whichever tile it is in. The
+/// anchor's own cell is not checked (the route is already there), nor the
+/// destination's (it may be a graced snap off a blocked cell); a corner
+/// the line ENDS at must itself pass `nav`, or a corner point sitting in
+/// "may be deep enough" water would drag the fine search through it.
+pub fn straighten_polyline(
+    built: &BuiltRegion,
+    nav: &impl CellNavigable,
+    pts: &[WorldXy],
+) -> Vec<WorldXy> {
+    if pts.len() <= 2 {
+        return pts.to_vec();
+    }
+    let mut out = vec![pts[0]];
+    let mut anchor = 0;
+    while anchor < pts.len() - 1 {
+        let mut next = anchor + 1;
+        let mut j = anchor + 2;
+        let last = pts.len() - 1;
+        while j < pts.len() && line_of_sight(built, nav, pts[anchor], pts[j], j == last) {
+            next = j;
+            j += 1;
+        }
+        out.push(pts[next]);
+        anchor = next;
+    }
+    out
+}
+
+/// Is every sample of `a -> b` in a `nav` cell (bar `a`'s own cell, and
+/// `b`'s when `exempt_b`)?
+fn line_of_sight(
+    built: &BuiltRegion,
+    nav: &impl CellNavigable,
+    a: WorldXy,
+    b: WorldXy,
+    exempt_b: bool,
+) -> bool {
+    use super::bands::global_index;
+    use super::query::find_tile;
+    let cell_at = |p: WorldXy, hint: &mut Option<u32>| -> Option<(usize, i32)> {
+        let tile_ix = match *hint {
+            Some(t) if built.tiles[t as usize].cell_of(p).is_some() => t,
+            _ => find_tile(built, p)?,
+        };
+        *hint = Some(tile_ix);
+        let tile = &built.tiles[tile_ix as usize];
+        let (c, r) = tile.cell_of(p)?;
+        Some((global_index(tile, c, r), tile.cell_world))
+    };
+    let mut hint = None;
+    let Some((ga, _)) = cell_at(a, &mut hint) else {
+        return false;
+    };
+    let Some((gb, _)) = cell_at(b, &mut hint) else {
+        return false;
+    };
+    let (dx, dy) = (f64::from(b.x - a.x), f64::from(b.y - a.y));
+    let len = dx.hypot(dy);
+    if len == 0.0 {
+        return true;
+    }
+    hint = None;
+    let mut t = 0.0f64;
+    while t <= len {
+        let p = WorldXy::new(
+            a.x + (dx * t / len).round() as i32,
+            a.y + (dy * t / len).round() as i32,
+        );
+        let Some((g, cell_world)) = cell_at(p, &mut hint) else {
+            return false;
+        };
+        if g != ga && !(exempt_b && g == gb) && !nav.navigable(g) {
+            return false;
+        }
+        t += (f64::from(cell_world) / 2.0).max(1.0);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +280,36 @@ mod tests {
             stitch: Vec::new(),
             report: BuildReport::default(),
         }
+    }
+
+    #[test]
+    fn straightening_drops_corridor_points_a_straight_line_can_skip() {
+        let mut built = strip(2);
+        for (k, t) in built.tiles.iter_mut().enumerate() {
+            t.payload_offset = (k * usize::from(COLS) * usize::from(ROWS)) as u64;
+        }
+        let centre = |tile: usize, col: u32, row: u32| built.tiles[tile].centre_of(col, row);
+        let a = centre(0, 1, 8);
+        let b = centre(0, 8, 2);
+        let c = centre(1, 4, 13);
+        let d = centre(1, 14, 8);
+        let zigzag = [a, b, c, d];
+
+        // Open water: only the two ends survive.
+        let open = |_g: usize| true;
+        assert_eq!(straighten_polyline(&built, &open, &zigzag), vec![a, d]);
+
+        // A wall down tile 0's column 10 with a gap at rows 1-4: the
+        // corner at `b` (lined up with the gap) is the only one that stays
+        // (`a -> c` and `a -> d` hit the wall around rows 8-10).
+        let wall_col = 10usize;
+        let blocked = |g: usize| {
+            g < usize::from(COLS) * usize::from(ROWS)
+                && g % usize::from(COLS) == wall_col
+                && !(1..=4).contains(&(g / usize::from(COLS)))
+        };
+        let nav = |g: usize| !blocked(g);
+        assert_eq!(straighten_polyline(&built, &nav, &zigzag), vec![a, b, d]);
     }
 
     fn seam_x(built: &BuiltRegion, left_tile: u32) -> i32 {

@@ -112,6 +112,32 @@ impl OpenArtifact {
         &self.region
     }
 
+    /// Is cell `global` DEFINITELY deep enough for `draft_dm` — no
+    /// blocking flag, and its shallowest charted depth (`depth_min`) at
+    /// least `draft_dm`? Stricter than the band labelling (`depth_max`) on
+    /// purpose: it is what [`super::straighten_polyline`] cuts corners
+    /// across, and a straight line through "may be deep enough" water
+    /// (DRVAL1 short, DRVAL2 enough) drags the fine search through it.
+    /// Read in place from the mapped columns — the query-side region
+    /// ([`load_region_lattice`]) does not decode them. `false` for a
+    /// missing column or an out-of-range index.
+    pub fn surely_navigable_cell(&self, global: usize, draft_dm: u16) -> bool {
+        use super::format::{SectionKind, DEPTH_NO_COVERAGE};
+        let (Some(flags), Some(depth)) = (
+            self.reader.find_section(SectionKind::Flags),
+            self.reader.find_section(SectionKind::DepthMin),
+        ) else {
+            return false;
+        };
+        let (Some(&f), Some(d)) = (flags.get(global), depth.get(global * 2..global * 2 + 2)) else {
+            return false;
+        };
+        let depth_min = u16::from_le_bytes([d[0], d[1]]);
+        depth_min != DEPTH_NO_COVERAGE
+            && depth_min >= draft_dm
+            && super::bands::navigable_dm(f, depth_min, draft_dm)
+    }
+
     /// The topology for one band of [`super::BAND_LADDER_M`], decoded on
     /// first use and shared after. `Err` carries the same
     /// `"artifact band N is unusable: …"` string the direct
