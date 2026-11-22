@@ -356,6 +356,7 @@ fn refine_demoted_route_consumes_a_real_demoted_crossing_and_moves_the_route() {
             catzoc_mode: catzoc,
             allow_restricted_entry: false,
             build_charted_depth: false,
+            split_depth_band: false,
         },
     );
 

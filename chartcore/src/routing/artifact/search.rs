@@ -123,6 +123,12 @@ const ATBA_BASE_PENALTY: f64 = 5.0;
 /// may pass through it.
 const GRACE_UNKNOWN_PENALTY: f64 = 8.0;
 
+/// Per-cell penalty on [`ArtifactConstraints::depth_band`] ("may be deep
+/// enough" DEPARE) in the relaxed pass — that pass only runs when nothing
+/// else connects, and this keeps it to the shortest band crossing it can
+/// find rather than wandering through the band.
+const DEPTH_BAND_PENALTY: f64 = 20.0;
+
 // `SHORTCUT_COST_TOLERANCE` is `routing::raster`'s own, imported above —
 // same reasoning: generous enough never to reject a shortcut over
 // sampling noise, tight enough to still catch a real difference.
@@ -571,6 +577,7 @@ pub(crate) fn search_debug(
     weights: &ArtifactWeights,
     grace_radius_m: f64,
     force_finest: bool,
+    relax_depth_band: bool,
 ) -> SearchDebug {
     let reversed = (to.x, to.y) < (from.x, from.y);
     let (a, b) = if reversed { (to, from) } else { (from, to) };
@@ -585,6 +592,7 @@ pub(crate) fn search_debug(
             b,
             grace_radius_m,
             force_finest,
+            relax_depth_band,
         ) else {
             continue;
         };
@@ -669,6 +677,7 @@ fn build_field(
     to: WorldXy,
     grace_radius_m: f64,
     force_finest: bool,
+    relax_depth_band: bool,
 ) -> Option<Field> {
     let centre = corridor.centre();
     let ground_scale = worldy_to_lat(centre.y).to_radians().cos();
@@ -758,6 +767,10 @@ fn build_field(
         (&constraints.atba, F_ATBA),
     ] {
         rasterize_into(&mut field, rings, bit);
+    }
+    // "May be deep enough" DEPARE: hard unless this is the relaxed pass.
+    if !relax_depth_band {
+        rasterize_into(&mut field, &constraints.depth_band, F_HARD);
     }
 
     // Absent coverage is unknown water — but only when SOME cell
@@ -866,6 +879,15 @@ fn build_field(
             s.flags
         });
 
+    let depth_band = (relax_depth_band && !constraints.depth_band.is_empty()).then(|| {
+        let mut s = Field {
+            flags: vec![0u8; n],
+            ..clone_shape(&field)
+        };
+        rasterize_into(&mut s, &constraints.depth_band, F_HARD);
+        s.flags
+    });
+
     let mut lowest = f64::INFINITY;
     for i in 0..n {
         let f = field.flags[i];
@@ -893,6 +915,9 @@ fn build_field(
         }
         // Charted-depth tiers — only where nothing hard already blocks.
         if f & F_HARD == 0 {
+            if depth_band.as_ref().is_some_and(|s| s[i] & F_HARD != 0) {
+                m += DEPTH_BAND_PENALTY;
+            }
             if depth_avoid.as_ref().is_some_and(|s| s[i] & F_HARD != 0) {
                 m += weights.avoid_depth_weight;
             } else if depth_soft.as_ref().is_some_and(|s| s[i] & F_HARD != 0) {
@@ -1453,6 +1478,7 @@ pub(super) fn search(
     weights: &ArtifactWeights,
     grace_radius_m: f64,
     force_finest: bool,
+    relax_depth_band: bool,
 ) -> Option<SearchOutcome> {
     for (attempt, pad_m) in widen_attempts(from, to) {
         let corridor = corridor_with_pad(from, to, pad_m);
@@ -1464,6 +1490,7 @@ pub(super) fn search(
             to,
             grace_radius_m,
             force_finest,
+            relax_depth_band,
         ) else {
             continue;
         };
@@ -1634,6 +1661,7 @@ mod tests {
             from,
             to,
             0.0,
+            false,
             false,
         )
         .unwrap()

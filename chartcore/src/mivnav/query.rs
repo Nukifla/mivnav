@@ -3020,6 +3020,7 @@ mod tests {
             distance_m: 0.0,
             approximate_legs: vec![false],
             check_manually_legs: vec![false],
+            depth_band_legs: vec![false],
             start_snap_m: 0.0,
             end_snap_m: 0.0,
             diagnostics: crate::routing::ArtifactDiagnostics {
@@ -3064,6 +3065,7 @@ mod tests {
             distance_m: 0.0,
             approximate_legs: vec![true],
             check_manually_legs: vec![false],
+            depth_band_legs: vec![false],
             start_snap_m: 0.0,
             end_snap_m: 0.0,
             diagnostics: crate::routing::ArtifactDiagnostics {

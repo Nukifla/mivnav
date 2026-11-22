@@ -258,6 +258,7 @@ pub(super) fn build_region_impl(
         // `build_region`) roughly doubled DK build time. Only the
         // fine-search path (`artifact_route`) sets this.
         build_charted_depth: false,
+        split_depth_band: false,
     };
     let params = &params;
 

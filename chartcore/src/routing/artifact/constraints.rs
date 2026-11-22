@@ -200,6 +200,14 @@ pub struct ArtifactConstraints {
     /// disabled. Exclusive of `depth_avoid` (a 3 m area is only in the
     /// avoid tier).
     pub depth_soft: Vec<Vec<WorldXy>>,
+    /// `DEPARE` whose shallow edge (`DRVAL1`) fails `required_depth_m` but
+    /// whose deep edge (`DRVAL2`) clears it — "may be deep enough".
+    /// Hard in the normal search; opened (heavily penalised, legs flagged)
+    /// only when nothing else connects — see
+    /// [`super::route_with_constraints`]. Only filled when
+    /// [`ConstraintParams::split_depth_band`]; otherwise these areas are in
+    /// `hard` like any other too-shallow depth area.
+    pub depth_band: Vec<Vec<WorldXy>>,
     /// Every `DEPARE`/`DRGARE` polygon in the corridor, ANY depth, UNbuffered
     /// — "a chart states a depth here". `search` uses it to let a cell
     /// that is OUTSIDE `M_COVR` but nonetheless carries a real charted
@@ -292,6 +300,11 @@ pub struct ConstraintParams {
     /// unioning them a second time for a field the bake never reads
     /// roughly doubled DK build time.
     pub build_charted_depth: bool,
+    /// Route "may be deep enough" `DEPARE` (`DRVAL1` too shallow, `DRVAL2`
+    /// deep enough) to [`ArtifactConstraints::depth_band`] instead of
+    /// `hard`. Fine-search only; the `.mivnav` bake leaves it `false`, so
+    /// its baked hard flags are unchanged.
+    pub split_depth_band: bool,
 }
 
 /// One `M_QUAL` zone, kept as raw rings for the point-in-zone lookup
@@ -349,6 +362,7 @@ pub struct CellConstraints {
     hard: Vec<geo::Polygon<f64>>,
     depth_avoid: Vec<geo::Polygon<f64>>,
     depth_soft: Vec<geo::Polygon<f64>>,
+    depth_band: Vec<geo::Polygon<f64>>,
     charted_depth: Vec<geo::Polygon<f64>>,
     unsurveyed: Vec<geo::Polygon<f64>>,
     coverage: Vec<geo::Polygon<f64>>,
@@ -386,6 +400,7 @@ impl CellConstraints {
             &mut self.hard,
             &mut self.depth_avoid,
             &mut self.depth_soft,
+            &mut self.depth_band,
             &mut self.caution,
             &mut self.cable,
             &mut self.tss,
@@ -577,6 +592,7 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
     let mut hard: Vec<geo::Polygon<f64>> = Vec::new();
     let mut depth_avoid: Vec<geo::Polygon<f64>> = Vec::new();
     let mut depth_soft: Vec<geo::Polygon<f64>> = Vec::new();
+    let mut depth_band: Vec<geo::Polygon<f64>> = Vec::new();
     let mut charted_depth: Vec<geo::Polygon<f64>> = Vec::new();
     // Never filled any more (see the `UNSARE` arm) — kept for the
     // `CellConstraints` field until nothing reads `unsurveyed`.
@@ -715,7 +731,18 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                     match depth_tier(eff, params) {
                         DepthTier::Hard => {
                             coarsest_horizontal_m = coarsest_horizontal_m.max(da.horizontal_m);
-                            push_geometry(f, buffer, &mut hard);
+                            // DEPARE only: a DRGARE's DRVAL1 is the
+                            // maintained depth, not one edge of a range.
+                            let may_be_deep = params.split_depth_band
+                                && acronym == "DEPARE"
+                                && drval2.is_some_and(|d2| {
+                                    da.effective_depth_m(d2) > params.required_depth_m
+                                });
+                            if may_be_deep {
+                                push_geometry(f, buffer, &mut depth_band);
+                            } else {
+                                push_geometry(f, buffer, &mut hard);
+                            }
                         }
                         // A soft "prefer deeper" zone must NOT coarsen the
                         // corridor grid — only a hard hazard does (matches
@@ -858,6 +885,7 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
         hard,
         depth_avoid,
         depth_soft,
+        depth_band,
         charted_depth,
         unsurveyed,
         coverage,
@@ -903,6 +931,7 @@ pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> Arti
     let mut hard: Vec<geo::Polygon<f64>> = Vec::new();
     let mut depth_avoid: Vec<geo::Polygon<f64>> = Vec::new();
     let mut depth_soft: Vec<geo::Polygon<f64>> = Vec::new();
+    let mut depth_band: Vec<geo::Polygon<f64>> = Vec::new();
     let mut charted_depth: Vec<geo::Polygon<f64>> = Vec::new();
     let mut unsurveyed: Vec<geo::Polygon<f64>> = Vec::new();
     let mut coverage: Vec<geo::Polygon<f64>> = Vec::new();
@@ -920,6 +949,7 @@ pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> Arti
         hard.extend(p.hard.iter().cloned());
         depth_avoid.extend(p.depth_avoid.iter().cloned());
         depth_soft.extend(p.depth_soft.iter().cloned());
+        depth_band.extend(p.depth_band.iter().cloned());
         charted_depth.extend(p.charted_depth.iter().cloned());
         unsurveyed.extend(p.unsurveyed.iter().cloned());
         coverage.extend(p.coverage.iter().cloned());
@@ -940,6 +970,7 @@ pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> Arti
         hard: rings_of(hard),
         depth_avoid: rings_of(depth_avoid),
         depth_soft: rings_of(depth_soft),
+        depth_band: rings_of(depth_band),
         charted_depth: rings_of(charted_depth),
         unsurveyed: rings_of(unsurveyed),
         coverage: rings_of(coverage),
@@ -1345,6 +1376,7 @@ pub(super) mod fixtures {
             // On by default for the routing-artifact fixtures — this is
             // the fine-search path, and several tests assert on it.
             build_charted_depth: true,
+            split_depth_band: false,
         }
     }
 }

@@ -354,6 +354,11 @@ pub struct ArtifactRoute {
     /// boat cannot clear closed. Never a reason the route was shaped or
     /// refused.
     pub check_manually_legs: Vec<bool>,
+    /// One entry per leg. `true` where the leg crosses a "may be deep
+    /// enough" `DEPARE` (`DRVAL1` shallower than required, `DRVAL2`
+    /// deeper) — only ever set when no route existed without one. Such a
+    /// leg is also in `check_manually_legs`.
+    pub depth_band_legs: Vec<bool>,
     /// Ground metres between the REQUESTED start and the first waypoint —
     /// §9.3's "report the snap distance". Never more than
     /// `endpoint_grace_radius_m` plus half a grid cell.
@@ -411,6 +416,8 @@ pub fn artifact_route(
             allow_restricted_entry: params.allow_restricted_entry,
             // The fine search's coverage-complement grace reads it.
             build_charted_depth: true,
+            // Fine search: "may be deep enough" DEPARE is its own last-resort class.
+            split_depth_band: true,
         },
     );
     route_with_constraints(from, to, &constraints, params, weights)
@@ -432,14 +439,23 @@ pub fn route_with_constraints(
     let reversed = (to.x, to.y) < (from.x, from.y);
     let (a, b) = if reversed { (to, from) } else { (from, to) };
 
-    let outcome = search::search(
-        a,
-        b,
-        constraints,
-        weights,
-        params.endpoint_grace_radius_m,
-        params.force_finest_resolution,
-    )?;
+    let run = |relax| {
+        search::search(
+            a,
+            b,
+            constraints,
+            weights,
+            params.endpoint_grace_radius_m,
+            params.force_finest_resolution,
+            relax,
+        )
+    };
+    // "May be deep enough" water only when there is no other way.
+    let outcome = match run(false) {
+        Some(o) => o,
+        None if !constraints.depth_band.is_empty() => run(true)?,
+        None => return None,
+    };
 
     let mut waypoints = outcome.waypoints;
     // Summed BEFORE the reversal, on the canonical point order: float
@@ -463,10 +479,17 @@ pub fn route_with_constraints(
     let approximate_legs = crate::routing::raster::verify_route_legs(&lonlat, &constraints.hard);
     let crosses_flagged =
         crate::routing::raster::verify_route_legs(&lonlat, &constraints.check_manually);
-    let check_manually_legs: Vec<bool> = (0..lonlat.len().saturating_sub(1))
+    let legs = lonlat.len().saturating_sub(1);
+    let depth_band_legs = if constraints.depth_band.is_empty() {
+        vec![false; legs]
+    } else {
+        crate::routing::raster::verify_route_legs(&lonlat, &constraints.depth_band)
+    };
+    let check_manually_legs: Vec<bool> = (0..legs)
         .map(|i| {
             graced.get(i).copied().unwrap_or(false)
                 || crosses_flagged.get(i).copied().unwrap_or(false)
+                || depth_band_legs.get(i).copied().unwrap_or(false)
         })
         .collect();
 
@@ -475,6 +498,7 @@ pub fn route_with_constraints(
         distance_m,
         approximate_legs,
         check_manually_legs,
+        depth_band_legs,
         start_snap_m,
         end_snap_m,
         diagnostics: ArtifactDiagnostics {
@@ -546,6 +570,8 @@ pub(crate) fn artifact_debug_lonlat(
             catzoc_mode: params.catzoc_mode,
             allow_restricted_entry: params.allow_restricted_entry,
             build_charted_depth: true,
+            // Fine search: "may be deep enough" DEPARE is its own last-resort class.
+            split_depth_band: true,
         },
     );
     let dbg = search::search_debug(
@@ -555,6 +581,8 @@ pub(crate) fn artifact_debug_lonlat(
         weights,
         params.endpoint_grace_radius_m,
         params.force_finest_resolution,
+        // The field of the LAST pass `route_with_constraints` tried.
+        !constraints.depth_band.is_empty(),
     );
     ArtifactDebug {
         constraints,
@@ -719,6 +747,75 @@ mod tests {
             .expect("the shallow patch is soft, not a block");
         assert!(r.waypoints.len() >= 2);
         assert!(r.approximate_legs.iter().all(|&a| !a));
+    }
+
+    /// A 0–`drval2` m `class` area across the corridor between two land
+    /// flanks — the only way through (required depth 2 m).
+    fn walled_band(class: &str, drval2: f64) -> Cell {
+        let band = attributed_area(
+            class,
+            LAT,
+            LON,
+            2_000.0,
+            &[
+                ("drval1", AttrValue::Float(0.0)),
+                ("drval2", AttrValue::Float(drval2)),
+            ],
+        );
+        let north = area("LNDARE", LAT + 0.03, LON, 2_500.0);
+        let south = area("LNDARE", LAT - 0.03, LON, 2_500.0);
+        covered_cell(vec![band, north, south], 20_000.0)
+    }
+
+    #[test]
+    fn a_may_be_deep_enough_band_is_crossed_and_flagged_when_it_is_the_only_way() {
+        let c = walled_band("DEPARE", 4.0);
+        let r = route(&c, (LON - 0.02, LAT), (LON + 0.02, LAT))
+            .expect("DRVAL2 4 m clears 2 m: the last resort opens");
+        assert!(
+            r.depth_band_legs.iter().any(|&b| b),
+            "{:?}",
+            r.depth_band_legs
+        );
+        for (i, &b) in r.depth_band_legs.iter().enumerate() {
+            assert!(
+                !b || r.check_manually_legs[i],
+                "band leg {i} must be check-manually"
+            );
+        }
+        assert!(r.approximate_legs.iter().all(|&a| !a));
+    }
+
+    #[test]
+    fn a_way_round_beats_a_may_be_deep_enough_band() {
+        let band = attributed_area(
+            "DEPARE",
+            LAT,
+            LON,
+            600.0,
+            &[
+                ("drval1", AttrValue::Float(0.0)),
+                ("drval2", AttrValue::Float(4.0)),
+            ],
+        );
+        let c = covered_cell(vec![band], 20_000.0);
+        let r = route(&c, (LON - 0.02, LAT), (LON + 0.02, LAT)).expect("open water round it");
+        assert!(r.waypoints.len() > 2, "must bend round: {:?}", r.waypoints);
+        assert!(r.depth_band_legs.iter().all(|&b| !b));
+        assert!(r.check_manually_legs.iter().all(|&b| !b));
+    }
+
+    #[test]
+    fn a_band_whose_deep_edge_is_too_shallow_stays_a_wall() {
+        let c = walled_band("DEPARE", 1.5);
+        assert!(route(&c, (LON - 0.02, LAT), (LON + 0.02, LAT)).is_none());
+    }
+
+    #[test]
+    fn a_dredged_area_is_never_relaxed() {
+        // DRGARE's DRVAL1 is the maintained depth, not a range edge.
+        let c = walled_band("DRGARE", 4.0);
+        assert!(route(&c, (LON - 0.02, LAT), (LON + 0.02, LAT)).is_none());
     }
 
     // ── §13.2's two REQUIRED determinism assertions ───────────────────

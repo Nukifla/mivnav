@@ -556,6 +556,7 @@ pub fn region_hazard_rings(cells: &[Cell], catzoc_mode: CatzocMode) -> Vec<Vec<W
         allow_restricted_entry: false,
         // Only `.hard` is read below.
         build_charted_depth: false,
+        split_depth_band: false,
     };
     let refs: Vec<&Cell> = cells.iter().collect();
     constraints::build(&refs, &params).hard
