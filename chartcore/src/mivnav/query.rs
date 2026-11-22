@@ -158,7 +158,7 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
 use crate::coords::{Extent, LLBox, WorldXy};
 use crate::model::Cell;
-use crate::routing::artifact::cost::{heuristic_mm, step_cost_mm, OpenNode, MIN_MULTIPLIER};
+use crate::routing::artifact::cost::{heuristic_mm, step_cost_mm, MIN_MULTIPLIER};
 use crate::routing::hazards::{radius_world_units, world_distance_m};
 
 use super::bands::global_index;
@@ -429,10 +429,34 @@ pub fn topology_route_demoting(
 }
 
 /// One outgoing edge in [`route_core`]'s adjacency: `(portal id,
-/// neighbour tile, edge length in metres, soft-preference multiplier,
-/// §11 additive penalty in mm)`. A named alias purely to satisfy
-/// clippy's `type_complexity`, same reason [`RankKey`] exists.
-type AdjEdge = (u32, u32, f64, f64, i64);
+/// neighbour (tile, piece) node, edge length in metres, soft-preference
+/// multiplier, §11 additive penalty in mm)`. A named alias purely to
+/// satisfy clippy's `type_complexity`, same reason [`RankKey`] exists.
+type AdjEdge = (u32, u64, f64, f64, i64);
+
+/// [`route_core`]'s open-list entry — `OpenNode`'s exact ordering
+/// (`f`, then `h`, then id), over a `(tile, piece)` node id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GraphOpen {
+    f: i64,
+    h: i64,
+    cell_id: u64,
+}
+
+impl Ord for GraphOpen {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.f
+            .cmp(&other.f)
+            .then(self.h.cmp(&other.h))
+            .then(self.cell_id.cmp(&other.cell_id))
+    }
+}
+
+impl PartialOrd for GraphOpen {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn route_core(
@@ -500,7 +524,11 @@ fn route_core(
     // determinism section for why a `HashMap` here would still be safe,
     // but there is no need to reach for one when the key space is
     // already orderable.
-    let mut adjacency: BTreeMap<u32, Vec<AdjEdge>> = BTreeMap::new();
+    // Nodes are `(tile, piece)` ([`Portal::piece`]), packed by [`node`]:
+    // a tile split inside must not be crossed from one piece to another.
+    let node = |tile: u32, piece: u16| (u64::from(tile) << 16) | u64::from(piece);
+    let tile_of = |n: u64| (n >> 16) as u32;
+    let mut adjacency: BTreeMap<u64, Vec<AdjEdge>> = BTreeMap::new();
     for p in portals {
         if p.max_draft_dm < required_draft_dm {
             continue;
@@ -519,9 +547,9 @@ fn route_core(
             TransitionRule::Penalized { extra_mm } => extra_mm.max(0),
             _ => 0,
         };
-        adjacency.entry(p.tile).or_default().push((
+        adjacency.entry(node(p.tile, p.piece)).or_default().push((
             p.id,
-            p.neighbour_tile,
+            node(p.neighbour_tile, p.neighbour_piece),
             a.centre_distance_m(b),
             portal_multiplier(p, weights),
             directional_penalty_mm,
@@ -536,32 +564,57 @@ fn route_core(
         heuristic_mm(d, MIN_MULTIPLIER)
     };
 
-    let mut g: HashMap<u32, i64> = HashMap::new();
-    let mut came_from: HashMap<u32, (u32, u32)> = HashMap::new(); // tile -> (portal id, prev tile)
-    let mut open: BinaryHeap<Reverse<OpenNode>> = BinaryHeap::new();
+    let mut g: HashMap<u64, i64> = HashMap::new();
+    let mut came_from: HashMap<u64, (u32, u64)> = HashMap::new(); // node -> (portal id, prev node)
+    let mut open: BinaryHeap<Reverse<GraphOpen>> = BinaryHeap::new();
 
-    g.insert(start_tile, 0);
+    // Every piece of the start tile is a source: the endpoint legs are
+    // the fine search's to verify, only tiles crossed THROUGH must not
+    // jump between pieces.
+    let mut starts: Vec<u64> = portals
+        .iter()
+        .filter_map(|p| {
+            if p.tile == start_tile {
+                Some(node(p.tile, p.piece))
+            } else if p.neighbour_tile == start_tile {
+                Some(node(p.neighbour_tile, p.neighbour_piece))
+            } else {
+                None
+            }
+        })
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    if starts.is_empty() {
+        starts.push(node(start_tile, 0));
+    }
     let h0 = heuristic(start_tile);
-    open.push(Reverse(OpenNode {
-        f: h0,
-        h: h0,
-        cell_id: start_tile,
-    }));
+    for &s in &starts {
+        g.insert(s, 0);
+        open.push(Reverse(GraphOpen {
+            f: h0,
+            h: h0,
+            cell_id: s,
+        }));
+    }
+    let mut reached_goal: Option<u64> = None;
 
-    while let Some(Reverse(node)) = open.pop() {
-        let tile = node.cell_id;
-        let g_here = *g.get(&tile).unwrap_or(&i64::MAX);
+    while let Some(Reverse(open_node)) = open.pop() {
+        let here = open_node.cell_id;
+        let tile = tile_of(here);
+        let g_here = *g.get(&here).unwrap_or(&i64::MAX);
         // Stale lazy-deleted entry: a cheaper path to `tile` was already
         // relaxed after this one was pushed. `node.f` was computed from
         // the `g` in effect at push time, so a mismatch against the
         // CURRENT best proves this entry is obsolete.
-        if node.f != g_here.saturating_add(node.h) {
+        if open_node.f != g_here.saturating_add(open_node.h) {
             continue;
         }
         if tile == goal_tile {
+            reached_goal = Some(here);
             break;
         }
-        let Some(edges) = adjacency.get(&tile) else {
+        let Some(edges) = adjacency.get(&here) else {
             continue;
         };
         for &(portal_id, neighbour, length_m, multiplier, directional_penalty_mm) in edges {
@@ -575,9 +628,9 @@ fn route_core(
             let candidate = g_here.saturating_add(step);
             if candidate < *g.get(&neighbour).unwrap_or(&i64::MAX) {
                 g.insert(neighbour, candidate);
-                came_from.insert(neighbour, (portal_id, tile));
-                let h = heuristic(neighbour);
-                open.push(Reverse(OpenNode {
+                came_from.insert(neighbour, (portal_id, here));
+                let h = heuristic(tile_of(neighbour));
+                open.push(Reverse(GraphOpen {
                     f: candidate.saturating_add(h),
                     h,
                     cell_id: neighbour,
@@ -586,9 +639,10 @@ fn route_core(
         }
     }
 
-    let cost_mm = *g.get(&goal_tile)?;
+    let goal_node = reached_goal?;
+    let cost_mm = *g.get(&goal_node)?;
     let mut hops = Vec::new();
-    let mut current = goal_tile;
+    let mut current = goal_node;
     // Bounded by `built.tiles.len()`: a real path never revisits a tile
     // (`g` only accepts a STRICTLY smaller cost, so a real cycle back to
     // an already-settled tile could never have been relaxed), so this
@@ -597,18 +651,18 @@ fn route_core(
     // share an identical centre point (a zero-length edge), the one
     // shape that could otherwise turn this walk into an infinite loop.
     for _ in 0..=built.tiles.len() {
-        if current == start_tile {
+        if starts.contains(&current) {
             break;
         }
         let &(portal, prev) = came_from.get(&current)?;
         hops.push(TopologyHop {
             portal,
-            tile: prev,
-            neighbour_tile: current,
+            tile: tile_of(prev),
+            neighbour_tile: tile_of(current),
         });
         current = prev;
     }
-    if current != start_tile {
+    if !starts.contains(&current) {
         return None; // corrupted input outran the bound above
     }
     hops.reverse();
@@ -1791,12 +1845,32 @@ mod tests {
     }
 
     #[test]
+    fn a_route_never_crosses_between_two_pieces_of_one_tile() {
+        // Livø: the middle tile's west and east crossings are in
+        // different pieces of it (a reserve between). The tile-level
+        // graph used to step straight through.
+        let built = open_row(3);
+        let comps = label_band(&built, 5.0);
+        let mut portals = super::super::portals::detect_portals(&built, &comps);
+        assert!(topology_route(&built, &portals, 0, 2, 50).is_some());
+        for p in &mut portals {
+            if p.tile == 1 && p.neighbour_tile == 2 {
+                p.piece = 1;
+            }
+            if p.tile == 2 && p.neighbour_tile == 1 {
+                p.neighbour_piece = 1;
+            }
+        }
+        assert!(topology_route(&built, &portals, 0, 2, 50).is_none());
+    }
+
+    #[test]
     fn a_draft_deeper_than_any_portal_finds_no_route() {
         let built = open_row(3);
         let comps = label_band(&built, 5.0);
         let portals = super::super::portals::detect_portals(&built, &comps);
-        // 5.0 m of charted depth everywhere -> 50 dm; ask for more.
-        assert!(topology_route(&built, &portals, 0, 2, 51).is_none());
+        // 10 m depth_max everywhere -> 100 dm; ask for more.
+        assert!(topology_route(&built, &portals, 0, 2, 101).is_none());
     }
 
     // ── topology_route_graced ──────────────────────────────────────────

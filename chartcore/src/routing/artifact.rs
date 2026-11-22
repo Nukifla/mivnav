@@ -184,7 +184,7 @@ use crate::model::Cell;
 /// step (the first-match `M_QUAL` zone lookup) must see a stable input
 /// order regardless of what order `region_authority` happens to return
 /// indices in.
-fn authority_filtered<'a>(cells: &[&'a Cell]) -> Vec<&'a Cell> {
+pub(crate) fn authority_filtered<'a>(cells: &[&'a Cell]) -> Vec<&'a Cell> {
     if cells.len() < 2 {
         return cells.to_vec();
     }

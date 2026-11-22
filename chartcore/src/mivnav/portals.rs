@@ -50,10 +50,15 @@
 //! `lower_bound_cost` as this phase's capacity fields. All but
 //! `max_air_draft` are built here:
 //!
-//! * `max_draft` comes straight from `depth_min` (the SHALLOWEST charted
-//!   bound — §5.2's own conservative direction), the minimum over every
-//!   member cell on both sides. This needs nothing this phase does not
-//!   already have.
+//! * `max_draft` is the DEEPEST point of the crossing: the maximum over
+//!   member cell pairs of `min(depth_max)` across the pair. It used to
+//!   be the minimum of `depth_min` over every member — "never generous",
+//!   but it contradicted the band labelling, which calls a cell
+//!   navigable on `depth_max`: every crossing in a channel with shallow
+//!   margins (the whole Limfjord) read ~0 m, so components connected at
+//!   a band were unusable at that band and long routes found no path.
+//!   This layer is a guide; the fine search verifies real depth on
+//!   every leg, so a generous figure costs at most a refusal there.
 //! * `lower_bound_cost` turned out NOT to need the separate portal-to-
 //!   portal graph search this doc originally expected (§8.4's shortcuts
 //!   ARE built from exactly such a search, over the whole CHAIN a
@@ -218,12 +223,13 @@ use rayon::prelude::*;
 
 use crate::coords::WorldXy;
 use crate::routing::artifact::cost::{heuristic_mm, MIN_MULTIPLIER};
+use crate::routing::artifact::search::diagonal_step_allowed;
 use crate::routing::raster::distance_field::DistanceField;
 
 use super::build::BuiltRegion;
 use super::field::TileEntry;
 use super::format::{
-    BandTag, BAND_TAG_LEN, DEPTH_NO_COVERAGE, DEPTH_UNIT_DM_PER_M, FLAG_FAIRWAY, FLAG_TSS,
+    BandTag, BAND_TAG_LEN, DEPTH_UNIT_DM_PER_M, FLAG_FAIRWAY, FLAG_TSS,
 };
 use super::stitch::{resolve_run_pair, Side, StitchRun};
 use super::topology::{Components, NO_COMPONENT};
@@ -270,7 +276,7 @@ pub struct Portal {
     /// * **`0` means "not measurable here"**, which only a structurally
     ///   broken tile entry (non-positive `cell_world`, a `rung` outside
     ///   the resolution ladder, an absurd cell count) can produce — the
-    ///   same conservative direction [`shallowest_dm`] takes on a corrupt
+    ///   same conservative direction [`crossing_dm`] takes on a corrupt
     ///   file, and safe precisely because nothing filters on this field
     ///   (see the next point).
     /// * **Nothing is rejected on it.** §8.3 demotes a marginal-width
@@ -295,6 +301,15 @@ pub struct Portal {
     /// — a TSS-family zone this crossing should be soft-avoided through,
     /// not the hard directional rule Phase 7 will eventually add.
     pub touches_tss: bool,
+    /// Which connected piece of this tile's own band-navigable water the
+    /// crossing touches, numbered per tile (`0..`). The topology search's
+    /// node is `(tile, piece)`, not the tile: a tile split inside (Livø —
+    /// open water on two sides of a reserve) must not let a route enter
+    /// on one side and leave on the other. A tile whose pieces would not
+    /// fit [`MAX_PIECE`] is one piece, i.e. the old tile-as-node rule.
+    pub piece: u16,
+    /// [`Self::piece`] for the neighbour tile's side of the crossing.
+    pub neighbour_piece: u16,
     /// Millimetre fixed-point (§13.1), admissible LOWER bound on the real
     /// cost of crossing this one portal — `heuristic_mm` at
     /// `MIN_MULTIPLIER` (`routing::artifact::cost`) over
@@ -346,13 +361,13 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
     // serial open-group state machine intact inside the closure.
     // Byte-identical to the serial loop (`mivnav_persist_de6ostim.rs`
     // pins the portals section round-trip on a real 52-tile cell).
-    let mut raw: Vec<(Portal, usize, u32)> = built
+    let mut raw: Vec<(Portal, usize, u32, [usize; 2])> = built
         .stitch
         .par_iter()
         .enumerate()
         .flat_map_iter(|(run_ix, run)| {
             let run_ix = run_ix as u32;
-            let mut out: Vec<(Portal, usize)> = Vec::new();
+            let mut out: Vec<(Portal, usize, [usize; 2])> = Vec::new();
             let (Some(tile), Some(neighbour)) = (
                 built.tiles.get(run.tile as usize),
                 built.tiles.get(run.neighbour_tile as usize),
@@ -391,7 +406,7 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
                     flush(open.take(), &ctx, &mut out);
                     continue;
                 }
-                let draft = shallowest_dm(&built.depth_min, a, b);
+                let draft = crossing_dm(&built.depth_max, a, b);
                 let lowest = a.min(b);
                 let fairway = has_flag(&built.flags, a, b, FLAG_FAIRWAY);
                 let tss = has_flag(&built.flags, a, b, FLAG_TSS);
@@ -405,7 +420,7 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
                     Some(g) if g.tile_end == a_idx || g.neighbour_end == b_idx => {
                         g.tile_end = a_idx + 1;
                         g.neighbour_end = g.neighbour_end.max(b_idx + 1);
-                        g.max_draft_dm = g.max_draft_dm.min(draft);
+                        g.max_draft_dm = g.max_draft_dm.max(draft);
                         g.lowest_member = g.lowest_member.min(lowest);
                         g.touches_fairway |= fairway;
                         g.touches_tss |= tss;
@@ -420,6 +435,7 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
                             component: a_label,
                             max_draft_dm: draft,
                             lowest_member: lowest,
+                            members: [a, b],
                             touches_fairway: fairway,
                             touches_tss: tss,
                         });
@@ -436,13 +452,109 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
     // corner-cell tie the way the old serial append order did. The `id`
     // is assigned only after this, so it is a pure function of the
     // sorted position.
-    raw.sort_by_key(|&(_, low, run_ix)| (low, run_ix));
-    raw.into_iter()
+    raw.sort_by_key(|&(_, low, run_ix, _)| (low, run_ix));
+    let members: Vec<[usize; 2]> = raw.iter().map(|r| r.3).collect();
+    let mut portals: Vec<Portal> = raw
+        .into_iter()
         .enumerate()
-        .map(|(id, (mut p, _, _))| {
+        .map(|(id, (mut p, _, _, _))| {
             p.id = id as u32;
             p
         })
+        .collect();
+    assign_pieces(built, components, &mut portals, &members);
+    portals
+}
+
+/// Fill every portal's [`Portal::piece`] / [`Portal::neighbour_piece`]:
+/// per tile, 8-connect the band-navigable cells (a cell is navigable at
+/// this band exactly when `components` labels it; corner-cutting refused
+/// like `topology::union_within_tile`) and number the pieces the tile's
+/// portals touch in ascending root order. `members[i]` is portal `i`'s
+/// first `[tile-side, neighbour-side]` member cell.
+fn assign_pieces(
+    built: &BuiltRegion,
+    components: &Components,
+    portals: &mut [Portal],
+    members: &[[usize; 2]],
+) {
+    // tile -> [(member cell, portal index, neighbour side?)]
+    let mut refs: std::collections::BTreeMap<u32, Vec<(usize, usize, bool)>> =
+        std::collections::BTreeMap::new();
+    for (i, (p, m)) in portals.iter().zip(members).enumerate() {
+        refs.entry(p.tile).or_default().push((m[0], i, false));
+        refs.entry(p.neighbour_tile).or_default().push((m[1], i, true));
+    }
+    let refs: Vec<(u32, Vec<(usize, usize, bool)>)> = refs.into_iter().collect();
+    let assigned: Vec<(usize, bool, u16)> = refs
+        .par_iter()
+        .flat_map_iter(|(tile_ix, rs)| {
+            let pieces = match built.tiles.get(*tile_ix as usize) {
+                Some(tile) if rs.len() > 1 => tile_pieces(tile, components, rs),
+                _ => vec![0; rs.len()],
+            };
+            rs.iter()
+                .zip(pieces)
+                .map(|(&(_, i, nb), piece)| (i, nb, piece))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for (i, nb, piece) in assigned {
+        if nb {
+            portals[i].neighbour_piece = piece;
+        } else {
+            portals[i].piece = piece;
+        }
+    }
+}
+
+/// Largest [`Portal::piece`] the record holds (12 bits).
+pub const MAX_PIECE: u16 = 0xFFF;
+
+/// The piece number of each `refs` member cell within `tile` — see
+/// [`assign_pieces`]. All zeros when the pieces would not fit
+/// [`MAX_PIECE`] (the tile then acts as one node, as before pieces).
+fn tile_pieces(tile: &TileEntry, components: &Components, refs: &[(usize, usize, bool)]) -> Vec<u16> {
+    let (cols, rows) = (tile.cols as usize, tile.rows as usize);
+    let base = tile.payload_offset as usize;
+    let nav = |c: i64, r: i64| -> bool {
+        c >= 0
+            && r >= 0
+            && (c as usize) < cols
+            && (r as usize) < rows
+            && components
+                .label
+                .get(base + tile.index(c as u32, r as u32))
+                .is_some_and(|&l| l != NO_COMPONENT)
+    };
+    let mut uf = crate::union_find::UnionFind::new(cols * rows);
+    for r in 0..rows as i64 {
+        for c in 0..cols as i64 {
+            if !nav(c, r) {
+                continue;
+            }
+            for (dx, dy) in [(1i64, 0i64), (0, 1), (1, 1), (-1, 1)] {
+                let (nc, nr) = (c + dx, r + dy);
+                if !nav(nc, nr) || !diagonal_step_allowed(dx != 0 && dy != 0, nav(c + dx, r), nav(c, r + dy)) {
+                    continue;
+                }
+                uf.union(tile.index(c as u32, r as u32), tile.index(nc as u32, nr as u32));
+            }
+        }
+    }
+    let roots: Vec<usize> = refs
+        .iter()
+        .map(|&(cell, _, _)| uf.find(cell.saturating_sub(base).min(cols * rows - 1)))
+        .collect();
+    let mut distinct = roots.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    if distinct.len() > usize::from(MAX_PIECE) + 1 {
+        return vec![0; refs.len()];
+    }
+    roots
+        .iter()
+        .map(|r| distinct.binary_search(r).unwrap() as u16)
         .collect()
 }
 
@@ -450,8 +562,11 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
 /// `detect_portals`' final sort has a total order even though `rayon`
 /// finishes the runs in an arbitrary order. One concrete iterator type,
 /// so both of `flat_map_iter`'s exit paths agree.
-fn with_run_ix(v: Vec<(Portal, usize)>, run_ix: u32) -> impl Iterator<Item = (Portal, usize, u32)> {
-    v.into_iter().map(move |(p, low)| (p, low, run_ix))
+fn with_run_ix(
+    v: Vec<(Portal, usize, [usize; 2])>,
+    run_ix: u32,
+) -> impl Iterator<Item = (Portal, usize, u32, [usize; 2])> {
+    v.into_iter().map(move |(p, low, m)| (p, low, run_ix, m))
 }
 
 /// One in-progress portal, mid-walk — a named struct rather than a
@@ -466,6 +581,9 @@ struct OpenGroup {
     component: u32,
     max_draft_dm: u16,
     lowest_member: usize,
+    /// The first member pair `[tile-side cell, neighbour-side cell]` —
+    /// which piece each side is in ([`assign_pieces`]).
+    members: [usize; 2],
     touches_fairway: bool,
     touches_tss: bool,
 }
@@ -486,7 +604,7 @@ struct RunCtx<'a> {
     neighbour_side: Side,
 }
 
-fn flush(group: Option<OpenGroup>, ctx: &RunCtx, out: &mut Vec<(Portal, usize)>) {
+fn flush(group: Option<OpenGroup>, ctx: &RunCtx, out: &mut Vec<(Portal, usize, [usize; 2])>) {
     if let Some(g) = group {
         out.push((
             Portal {
@@ -502,12 +620,15 @@ fn flush(group: Option<OpenGroup>, ctx: &RunCtx, out: &mut Vec<(Portal, usize)>)
                 min_horizontal_width_dm: portal_width_dm(ctx, &g),
                 touches_fairway: g.touches_fairway,
                 touches_tss: g.touches_tss,
+                piece: 0, // assigned by `assign_pieces`
+                neighbour_piece: 0,
                 lower_bound_cost_mm: heuristic_mm(
                     ctx.tile.centre_distance_m(ctx.neighbour),
                     MIN_MULTIPLIER,
                 ),
             },
             g.lowest_member,
+            g.members,
         ));
     }
 }
@@ -916,18 +1037,19 @@ fn portal_width_dm(ctx: &RunCtx, g: &OpenGroup) -> u16 {
     width_dm.floor().clamp(0.0, f64::from(u16::MAX)) as u16
 }
 
-/// `min(depth_min[a], depth_min[b])` in decimetres — the shallowest
-/// charted bound on either side of the crossing, §5.2's own conservative
-/// direction (`depth_min`, never `depth_max`, is what a real vessel's
-/// draft is checked against for "definitely navigable").
-fn shallowest_dm(depth_min: &[u16], a: usize, b: usize) -> u16 {
-    let da = depth_min.get(a).copied().unwrap_or(DEPTH_NO_COVERAGE);
-    let db = depth_min.get(b).copied().unwrap_or(DEPTH_NO_COVERAGE);
+/// `min(depth_max[a], depth_max[b])` in decimetres — the deepest charted
+/// water a boat can cross this one cell pair at. `depth_max`, the same
+/// figure `bands::navigable_dm` labels on, so a crossing between two
+/// cells the band calls connected is never unusable at that band.
+/// Out-of-range (a corrupted file) reads as 0.
+fn crossing_dm(depth_max: &[u16], a: usize, b: usize) -> u16 {
+    let da = depth_max.get(a).copied().unwrap_or(0);
+    let db = depth_max.get(b).copied().unwrap_or(0);
     da.min(db)
 }
 
 /// Does either `a` or `b` carry `bit` in `flags`? Out-of-range reads as
-/// absent, the same defensive direction [`shallowest_dm`] takes on a
+/// absent, the same defensive direction [`crossing_dm`] takes on a
 /// corrupted/short `flags` column — a missing flag is never treated as
 /// "definitely present" from a version-skewed or truncated file.
 fn has_flag(flags: &[u8], a: usize, b: usize, bit: u8) -> bool {
@@ -958,7 +1080,7 @@ const PORTAL_FLAG_TSS: u8 = 1 << 1;
 ///  24    2  max_draft_dm             u16
 ///  26    2  min_horizontal_width_dm  u16
 ///  28    1  portal_flags             u8   touches_fairway / touches_tss
-///  29    3  reserved                      zero, ignored on read
+///  29    3  piece | neighbour_piece << 12    two 12-bit fields
 ///  32    8  lower_bound_cost_mm      i64
 /// ```
 ///
@@ -999,7 +1121,9 @@ impl Portal {
             portal_flags |= PORTAL_FLAG_TSS;
         }
         b[28] = portal_flags;
-        // 29..32 reserved
+        // 29..32: piece and neighbour_piece, 12 bits each, little-endian.
+        let pieces = u32::from(self.piece & MAX_PIECE) | (u32::from(self.neighbour_piece & MAX_PIECE) << 12);
+        b[29..32].copy_from_slice(&pieces.to_le_bytes()[..3]);
         b[32..40].copy_from_slice(&self.lower_bound_cost_mm.to_le_bytes());
         b
     }
@@ -1029,6 +1153,8 @@ impl Portal {
             min_horizontal_width_dm: u16_at(26),
             touches_fairway: b[28] & PORTAL_FLAG_FAIRWAY != 0,
             touches_tss: b[28] & PORTAL_FLAG_TSS != 0,
+            piece: ((u32::from(b[29]) | (u32::from(b[30]) << 8) | (u32::from(b[31]) << 16)) & 0xFFF) as u16,
+            neighbour_piece: ((u32::from(b[30]) >> 4) | (u32::from(b[31]) << 4)) as u16,
             lower_bound_cost_mm: i64::from_le_bytes(b[32..40].try_into().unwrap()),
         })
     }
@@ -1157,6 +1283,29 @@ mod tests {
     }
 
     #[test]
+    fn a_tile_split_by_land_gives_its_crossings_different_pieces() {
+        // A full-width land row across the WEST tile only: its seam
+        // crossing splits in two (above / below), and those sit in two
+        // pieces of the west tile, but one piece of the open east tile.
+        use super::super::format::FLAG_LAND;
+        let wall = 100u32;
+        let mut b = two_tiles_with_gaps(&[wall as u16]);
+        let west = b.tiles[0];
+        for col in 0..u32::from(west.cols) {
+            b.flags[global_index(&west, col, wall)] = FLAG_LAND;
+        }
+        let comps = label_band(&b, 0.1);
+        let portals = detect_portals(&b, &comps);
+        let west_side: Vec<_> = portals.iter().filter(|p| p.tile == 0).collect();
+        assert_eq!(west_side.len(), 2, "the seam splits at the wall");
+        assert_ne!(west_side[0].piece, west_side[1].piece, "the wall splits the west tile");
+        assert_eq!(
+            west_side[0].neighbour_piece, west_side[1].neighbour_piece,
+            "the east tile is one piece"
+        );
+    }
+
+    #[test]
     fn a_fully_open_seam_is_one_portal_spanning_the_whole_edge() {
         let built = two_tiles_with_gaps(&[]);
         let comps = label_band(&built, 5.0);
@@ -1168,7 +1317,7 @@ mod tests {
         assert_eq!(west_side.len(), 1);
         let p = west_side[0];
         assert_eq!((p.tile_start, p.tile_end), (0, built.tiles[0].rows));
-        assert_eq!(p.max_draft_dm, 50);
+        assert_eq!(p.max_draft_dm, 100);
         assert!(p.lower_bound_cost_mm > 0);
     }
 
@@ -1385,22 +1534,23 @@ mod tests {
     }
 
     #[test]
-    fn max_draft_is_the_shallowest_member_cell_not_the_deepest() {
-        let built_shallow_west = {
-            let mut b = two_tiles_with_gaps(&[]);
-            // Shoal the western seam cell alone.
-            let i = global_index(&b.tiles[0], u32::from(b.tiles[0].cols) - 1, 0);
-            b.depth_min[i] = 5; // 0.5 m
-            b
-        };
-        let comps = label_band(&built_shallow_west, 0.1);
-        let portals = detect_portals(&built_shallow_west, &comps);
+    fn max_draft_is_the_deepest_crossing_point_not_the_shallowest() {
+        // A channel with shallow margins: only one seam cell is deep.
+        // The portal must report that cell, or a band that labels the
+        // channel connected could never use it (the Limfjord, at 2.8 m).
+        let mut b = two_tiles_with_gaps(&[]);
+        let (west, east) = (b.tiles[0], b.tiles[1]);
+        for row in 0..u32::from(west.rows) {
+            b.depth_max[global_index(&west, u32::from(west.cols) - 1, row)] = 15;
+            b.depth_max[global_index(&east, 0, row)] = 15;
+        }
+        b.depth_max[global_index(&west, u32::from(west.cols) - 1, 3)] = 60;
+        b.depth_max[global_index(&east, 0, 3)] = 60;
+        let comps = label_band(&b, 0.1);
+        let portals = detect_portals(&b, &comps);
         let west_side: Vec<_> = portals.iter().filter(|p| p.tile == 0).collect();
         assert_eq!(west_side.len(), 1);
-        assert_eq!(
-            west_side[0].max_draft_dm, 5,
-            "the one shoal cell must set the whole portal's ceiling"
-        );
+        assert_eq!(west_side[0].max_draft_dm, 60, "the deep cell sets the ceiling");
     }
 
     /// Two same-rung tiles, west/east, with one east-west CHANNEL of
@@ -2218,6 +2368,8 @@ mod tests {
             min_horizontal_width_dm: 0x0AAA,
             touches_fairway: true,
             touches_tss: false,
+            piece: 0x0ABC,
+            neighbour_piece: 0x0DEF,
             lower_bound_cost_mm: -0x0BBB_CCCC_DDDD_EEEE,
         }
     }
@@ -2245,6 +2397,8 @@ mod tests {
             min_horizontal_width_dm,
             touches_fairway,
             touches_tss,
+            piece,
+            neighbour_piece,
             lower_bound_cost_mm,
         } = p;
         let back = Portal::parse(&p.to_bytes()).expect("a whole record parses");
@@ -2260,6 +2414,8 @@ mod tests {
         assert_eq!(back.min_horizontal_width_dm, min_horizontal_width_dm);
         assert_eq!(back.touches_fairway, touches_fairway);
         assert_eq!(back.touches_tss, touches_tss);
+        assert_eq!(back.piece, piece);
+        assert_eq!(back.neighbour_piece, neighbour_piece);
         assert_eq!(back.lower_bound_cost_mm, lower_bound_cost_mm);
         assert_eq!(back, p);
     }

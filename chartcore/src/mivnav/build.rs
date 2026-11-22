@@ -267,23 +267,14 @@ pub(super) fn build_region_impl(
     let descs = cell_descs(&region_cells);
     let all_idx: Vec<usize> = (0..cells.len()).collect();
 
-    // Decode + per-feature buffer each cell's constraint geometry ONCE.
-    // `constraints::build(cells)` has no cross-cell interaction — it
-    // accumulates each cell's rings and folds the two scalars — so a
-    // tile's constraints are `constraints::combine` over just the cells
-    // its own authority resolution kept, and the expensive decode never
-    // repeats. Byte-identical: `combine` runs the identical `rings_of`
-    // union over the identical accumulated polygons, in the same cell
-    // order the old per-tile `constraints::build` used. Skipped entirely
-    // on the `!reuse_constraints` reference path.
-    let cell_constraints: Vec<constraints::CellConstraints> = if reuse_constraints {
-        cells
-            .par_iter()
-            .map(|c| constraints::build_one_cell(c, params))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    // Decode + per-feature buffer each cell's constraint geometry ONCE,
+    // ring-clipped against every finer overlapping cell's coverage (the
+    // fine search's §3.2 partial-authority rule, applied set-wide). A
+    // tile's constraints are then `constraints::combine` over just the
+    // cells its own authority resolution kept, and neither the decode
+    // nor the clip ever repeats.
+    let cell_refs: Vec<&Cell> = cells.iter().collect();
+    let cell_constraints = constraints::build_cells_ring_clipped(&cell_refs, params);
 
     // Level-synchronous BFS refine, one ladder rung per pass. Every
     // candidate in a frontier is INDEPENDENT — its resolution decision
@@ -355,7 +346,6 @@ pub(super) fn build_region_impl(
                     cells,
                     &descs,
                     &lattice,
-                    params,
                     &all_idx,
                     &cell_constraints,
                     &combine_memo,
@@ -444,7 +434,6 @@ fn refine_candidate(
     cells: &[Cell],
     descs: &[CellDesc<'_, Coverage>],
     lattice: &RegionLattice,
-    params: &ConstraintParams,
     all_idx: &[usize],
     cell_constraints: &[constraints::CellConstraints],
     combine_memo: &CombineMemo,
@@ -475,10 +464,10 @@ fn refine_candidate(
     //  3. `combine` over the per-cell precompute for just this node's
     //     `kept` set — no feature re-decode, but the `rings_of` union is
     //     still run, so its result goes into the memo;
-    //  4. the reference path (`!reuse_constraints`) — a full per-tile
-    //     `constraints::build`, kept so a test can prove 1–3 identical.
+    //  4. the reference path (`!reuse_constraints`) — a fresh `combine`
+    //     for every node, kept so a test can prove 1–2 identical.
     let constraints: Arc<constraints::ArtifactConstraints> = if !reuse_constraints {
-        Arc::new(constraints::build(&kept_cells, params))
+        Arc::new(constraints::combine(kept.iter().map(|&i| &cell_constraints[i])))
     } else if let Some(p) = inherited.filter(|p| p.kept == kept) {
         Arc::clone(&p.constraints)
     } else {
@@ -1031,6 +1020,62 @@ mod tests {
         assert_eq!(
             built.report.blocked_cells, 0,
             "a bare shallow DEPARE must not hard-block at build time"
+        );
+    }
+
+    #[test]
+    fn an_overview_cells_land_does_not_block_water_a_finer_cell_charts() {
+        // The Danish 1:180000 overview draws the western Limfjord as
+        // LNDARE (a RIVERS area on top); the 1:22000 cells chart it as
+        // 6–10 m water. The finer cell covers only part of the region, so
+        // the overview stays authoritative for the tile and used to stamp
+        // its land over the finer cell's water.
+        let extent = small_region_extent();
+        let mid = extent.midpoint();
+        let (lat, lon) = (
+            crate::coords::worldy_to_lat(mid.y),
+            crate::coords::worldx_to_lon(mid.x),
+        );
+        let overview = cell_of(
+            vec![
+                area("M_COVR", lat, lon, 1500.0, &[("CATCOV", AttrValue::Int(1))]),
+                area("LNDARE", lat, lon, 1400.0, &[]),
+            ],
+            180_000,
+        );
+        let harbour = cell_of(
+            vec![
+                area("M_COVR", lat, lon, 300.0, &[("CATCOV", AttrValue::Int(1))]),
+                area(
+                    "DEPARE",
+                    lat,
+                    lon,
+                    300.0,
+                    &[
+                        ("drval1", AttrValue::Float(6.0)),
+                        ("drval2", AttrValue::Float(10.0)),
+                    ],
+                ),
+            ],
+            22_000,
+        );
+        let built = build_region(&[overview, harbour], extent, CatzocMode::Off);
+        let flags_at = |lat: f64, lon: f64| {
+            let s = super::super::query::snap_point(&built, lat_lon_to_world(lat, lon)).unwrap();
+            built.flags[s.global_index]
+        };
+        use super::super::format::{FLAG_HARD_HAZARD, FLAG_LAND};
+        let blocking = FLAG_LAND | FLAG_HARD_HAZARD;
+        assert_eq!(
+            flags_at(lat, lon) & blocking,
+            0,
+            "the finer cell's charted water must not carry the overview's land"
+        );
+        let land_lat = lat + 1000.0 / 111_320.0;
+        assert_eq!(
+            flags_at(land_lat, lon) & blocking,
+            blocking,
+            "outside the finer cell the overview's land still blocks"
         );
     }
 

@@ -873,7 +873,7 @@ mod tests {
         assert_eq!(bwd.portal_chain, fwd_mirrors);
         assert!(fwd.lower_bound_mm > 0);
         assert!(fwd.lower_bound_mm <= fwd.upper_bound_mm);
-        assert_eq!(fwd.max_draft_dm, 50);
+        assert_eq!(fwd.max_draft_dm, 100);
     }
 
     #[test]
@@ -1137,10 +1137,12 @@ mod tests {
     #[test]
     fn capacity_is_the_shallowest_link_in_the_whole_chain() {
         let mut built = open_row(4);
-        // Shoal just one boundary cell, in the middle seam.
-        let mid_tile = &built.tiles[1];
-        let i = global_index(mid_tile, u32::from(mid_tile.cols) - 1, 0);
-        built.depth_min[i] = 5; // 0.5 m
+        // Shoal the whole middle seam (every crossing cell of it).
+        let mid_tile = built.tiles[1];
+        for row in 0..u32::from(mid_tile.rows) {
+            let i = global_index(&mid_tile, u32::from(mid_tile.cols) - 1, row);
+            built.depth_max[i] = 5; // 0.5 m
+        }
         let comps = label_band(&built, 0.1);
         let portals = super::super::portals::detect_portals(&built, &comps);
         let shortcuts = build_shortcuts(&built, &portals);
