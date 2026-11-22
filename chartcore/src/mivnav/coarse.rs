@@ -197,6 +197,8 @@ mod tests {
             min_horizontal_width_dm: 2000,
             touches_fairway: false,
             touches_tss: false,
+            piece: 0,
+            neighbour_piece: 0,
             lower_bound_cost_mm: 0,
         }
     }

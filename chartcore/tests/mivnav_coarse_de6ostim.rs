@@ -196,13 +196,15 @@ fn a_same_tile_route_has_no_coarse_points() {
 #[test]
 fn a_draft_no_portal_admits_has_no_coarse_route() {
     let Band { built, portals } = band();
-    // This shallow harbour's deepest portal admits ~2 m; a 3 m draft
-    // reaches nothing — the genuine "not reachable at this draft" case
-    // `mivnav_coarse_route` returns `Ok(None)` for.
+    // A portal admits the deepest charted water it crosses (`depth_max`),
+    // and nothing in this harbour is charted deeper than 5 m; a 5.1 m
+    // draft reaches nothing — the genuine "not reachable at this draft"
+    // case `mivnav_coarse_route` returns `Ok(None)` for.
     let from = lat_lon_to_world(CHANNEL_SOUTH.1, CHANNEL_SOUTH.0);
     let to = lat_lon_to_world(BASIN.1, BASIN.0);
+    assert!(portals.iter().all(|p| p.max_draft_dm <= 50));
     assert!(
-        topology_route_graced(built, portals, from, to, band_to_dm(3.0), 0.0).is_none(),
-        "no portal admits a 3 m draft on this cell"
+        topology_route_graced(built, portals, from, to, band_to_dm(5.1), 0.0).is_none(),
+        "no portal admits a 5.1 m draft on this cell"
     );
 }

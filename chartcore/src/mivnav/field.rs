@@ -896,6 +896,14 @@ pub fn rasterize_tile_with(
     }
     // bit 1 — hard hazard: everything §3.3 blocks at chart datum.
     stamp_rings(tile, &mut flags, FLAG_HARD_HAZARD, &constraints.hard);
+    // Raw LNDARE includes a coarse cell's generalised land over ground a
+    // finer cell charts as water; `hard` (where every LNDARE also lands)
+    // has had that clipped away. Land is land only where hard agrees.
+    for f in flags.iter_mut() {
+        if *f & FLAG_HARD_HAZARD == 0 {
+            *f &= !FLAG_LAND;
+        }
+    }
     // bit 2 — no coverage: OUTSIDE all M_COVR only.
     //
     // `constraints.unsurveyed` (S-57 `UNSARE`) is deliberately NOT

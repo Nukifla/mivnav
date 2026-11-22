@@ -453,10 +453,138 @@ fn clip_polys(polys: &mut Vec<geo::Polygon<f64>>, finer_regions: &[geo::MultiPol
         }
         match acc {
             None => out.push(poly),
-            Some(mp) => out.extend(mp.0),
+            Some(mp) => out.extend(mp.0.into_iter().filter(|p| !is_clip_sliver(p))),
         }
     }
     *polys = out;
+}
+
+/// One cell's row in [`probe_ring_clip`]: which constraint classes of
+/// this cell reach the probed point before and after the §3.2 clip, and
+/// whether its own coverage region holds the point (`None`: no positive
+/// coverage, so it clips nothing).
+#[derive(Debug, Clone)]
+pub(crate) struct ClipProbeRow {
+    pub name: String,
+    pub scale: u32,
+    pub covers: Option<bool>,
+    pub before: Vec<&'static str>,
+    pub after: Vec<&'static str>,
+    /// Which of this cell's own features put each `before` class there:
+    /// `(acronym, class)`, from building each nearby feature alone.
+    pub sources: Vec<(String, &'static str)>,
+}
+
+/// DIAGNOSTIC: [`build_ring_clipped`] for one point — for "which chart's
+/// what still blocks here, and why didn't the clip remove it" questions.
+/// Rows come in clip order (finest first). A boundary touching the point
+/// counts as reaching it, since the rasterizers stamp ring boundaries.
+pub(crate) fn probe_ring_clip(
+    cells: &[&Cell],
+    params: &ConstraintParams,
+    point: WorldXy,
+) -> Vec<ClipProbeRow> {
+    let pt = geo::Point::new(f64::from(point.x), f64::from(point.y));
+    let mut order: Vec<usize> = (0..cells.len()).collect();
+    order.sort_by_key(|&i| {
+        let scale = cells[i].meta.compilation_scale;
+        if scale == 0 {
+            u32::MAX
+        } else {
+            scale
+        }
+    });
+    let mut finer_regions: Vec<geo::MultiPolygon<f64>> = Vec::new();
+    let mut rows = Vec::new();
+    for &i in &order {
+        let mut part = build_one_cell(cells[i], params);
+        let before = part.classes_reaching(&pt);
+        part.clip_hazard_classes(&finer_regions);
+        let after = part.classes_reaching(&pt);
+        let sources = if before.is_empty() {
+            Vec::new()
+        } else {
+            feature_sources(cells[i], params, &pt)
+        };
+        let region = cell_coverage(cells[i]).and_then(|cov| coverage_region(&cov));
+        let covers = region.as_ref().map(|r| r.intersects(&pt));
+        if let Some(r) = region {
+            finer_regions.push(r);
+        }
+        rows.push(ClipProbeRow {
+            name: cells[i].meta.name.clone(),
+            scale: cells[i].meta.compilation_scale,
+            covers,
+            before,
+            after,
+            sources,
+        });
+    }
+    rows
+}
+
+/// `(acronym, class)` for every feature of `cell` whose OWN constraints
+/// reach `pt` — each nearby feature built alone, in a copy of the cell
+/// that keeps its `M_QUAL` zones so CATZOC buffers match.
+fn feature_sources(
+    cell: &Cell,
+    params: &ConstraintParams,
+    pt: &geo::Point<f64>,
+) -> Vec<(String, &'static str)> {
+    let mut out = Vec::new();
+    for f in &cell.features {
+        if f.acronym == "M_QUAL" || f.acronym == "M_COVR" {
+            continue;
+        }
+        let mut one = cell.clone();
+        one.features = cell
+            .features
+            .iter()
+            .filter(|g| g.acronym == "M_QUAL" || g.acronym == "M_COVR" || std::ptr::eq(*g, f))
+            .cloned()
+            .collect();
+        for class in build_one_cell(&one, params).classes_reaching(pt) {
+            out.push((f.acronym.clone(), class));
+        }
+    }
+    out
+}
+
+impl CellConstraints {
+    fn classes_reaching(&self, pt: &geo::Point<f64>) -> Vec<&'static str> {
+        [
+            ("hard", &self.hard),
+            ("depth_band", &self.depth_band),
+            ("depth_avoid", &self.depth_avoid),
+            ("depth_soft", &self.depth_soft),
+            ("caution", &self.caution),
+            ("check_manually", &self.check_manually),
+            ("atba", &self.atba),
+        ]
+        .into_iter()
+        .filter(|(_, polys)| polys.iter().any(|p| p.intersects(pt)))
+        .map(|(name, _)| name)
+        .collect()
+    }
+}
+
+/// Mean width (`2·area / perimeter`, world units) below which a piece
+/// the difference produced is a seam artifact, not ground. Two finer
+/// cells that abut exactly (Aggersund: E73114 and E73314 both end on
+/// lat 57.0, with different vertices along it) leave a zero-to-one-unit
+/// strip of the coarser cell between them after the one-region-at-a-time
+/// fold; the rasterizer stamps ring boundaries, so that strip became a
+/// solid wall across the channel. Every real hazard is at least
+/// `2 × MIN_HAZARD_RADIUS_WORLD` wide, so this never drops one.
+const CLIP_SLIVER_WIDTH_WORLD: f64 = 1.5;
+
+fn is_clip_sliver(p: &geo::Polygon<f64>) -> bool {
+    use geo::{Area, Euclidean, Length};
+    let perimeter: f64 = std::iter::once(p.exterior())
+        .chain(p.interiors())
+        .map(|r| Euclidean.length(r))
+        .sum();
+    perimeter <= 0.0 || 2.0 * p.unsigned_area() / perimeter < CLIP_SLIVER_WIDTH_WORLD
 }
 
 /// One cell's own charted region — `Coverage`'s nonzero-winding rule
@@ -585,6 +713,64 @@ pub(crate) fn build_ring_clipped(
     // deterministic key), so the §13.2 byte-identical-repeated-query
     // guarantee still holds.
     combine(&parts)
+}
+
+/// Every cell's [`CellConstraints`], in `cells`' own order, each clipped
+/// against the coverage of every cell that precedes it in
+/// [`build_ring_clipped`]'s order (finest scale first, ties by index) and
+/// overlaps it — the same rule, applied once over a whole chart set
+/// instead of per corridor. This is the bake's per-cell cache
+/// (`mivnav::build_region`): without it the topology kept an overview
+/// cell's generalised hazards over ground a finer cell charts as water
+/// (the Danish 1:180000 overview draws the whole western Limfjord as
+/// `LNDARE` under a `RIVERS` area), so the band graph was STRICTER than
+/// the fine search it guides and found no connection the fine search
+/// could have followed.
+pub(crate) fn build_cells_ring_clipped(
+    cells: &[&Cell],
+    params: &ConstraintParams,
+) -> Vec<CellConstraints> {
+    use rayon::prelude::*;
+
+    let rank = |i: usize| {
+        let scale = cells[i].meta.compilation_scale;
+        (if scale == 0 { u32::MAX } else { scale }, i)
+    };
+    // Which earlier-ranked cells clip each cell, in clip order.
+    let clippers: Vec<Vec<usize>> = (0..cells.len())
+        .map(|i| {
+            let mut v: Vec<usize> = (0..cells.len())
+                .filter(|&j| rank(j) < rank(i) && cells[j].extent.intersects(&cells[i].extent))
+                .collect();
+            v.sort_by_key(|&j| rank(j));
+            v
+        })
+        .collect();
+    let mut needed = vec![false; cells.len()];
+    for &j in clippers.iter().flatten() {
+        needed[j] = true;
+    }
+    let regions: Vec<Option<geo::MultiPolygon<f64>>> = (0..cells.len())
+        .into_par_iter()
+        .map(|j| {
+            if !needed[j] {
+                return None;
+            }
+            cell_coverage(cells[j]).and_then(|cov| coverage_region(&cov))
+        })
+        .collect();
+    (0..cells.len())
+        .into_par_iter()
+        .map(|i| {
+            let mut part = build_one_cell(cells[i], params);
+            let finer: Vec<geo::MultiPolygon<f64>> = clippers[i]
+                .iter()
+                .filter_map(|&j| regions[j].clone())
+                .collect();
+            part.clip_hazard_classes(&finer);
+            part
+        })
+        .collect()
 }
 
 /// One cell's [`CellConstraints`] — the body of what [`build`]'s cell
@@ -1395,6 +1581,36 @@ mod tests {
 
     const LAT: f64 = 55.0;
     const LON: f64 = 12.0;
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> geo::Polygon<f64> {
+        geo::Polygon::new(
+            geo::LineString::from(vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]),
+            vec![],
+        )
+    }
+
+    #[test]
+    fn clipping_drops_the_seam_strip_two_abutting_finer_regions_leave() {
+        // Aggersund: two 1:22000 cells meet on lat 57.0, and the
+        // overview's land clipped by each in turn left a strip along the
+        // seam that rasterized as a wall across the channel.
+        let mut polys = vec![rect(0.0, 0.0, 1000.0, 1000.0)];
+        let below = geo::MultiPolygon::new(vec![rect(-10.0, -10.0, 1010.0, 500.0)]);
+        let above = geo::MultiPolygon::new(vec![rect(-10.0, 500.5, 1010.0, 1010.0)]);
+        clip_polys(&mut polys, &[below, above]);
+        assert!(polys.is_empty(), "a 0.5-unit seam strip must not survive: {polys:?}");
+    }
+
+    #[test]
+    fn clipping_keeps_a_thin_real_hazard() {
+        // A zero-margin line hazard is 2 × MIN_HAZARD_RADIUS_WORLD wide;
+        // clipping part of it away must not drop the rest.
+        let mut polys = vec![rect(0.0, 0.0, 1000.0, 2.0)];
+        let region = geo::MultiPolygon::new(vec![rect(500.0, -10.0, 1010.0, 10.0)]);
+        clip_polys(&mut polys, &[region]);
+        assert_eq!(polys.len(), 1);
+        assert!(geo::Area::unsigned_area(&polys[0]) > 900.0);
+    }
 
     fn built(features: Vec<Feature>, p: ConstraintParams) -> ArtifactConstraints {
         let c = cell_of(features, 10_000);

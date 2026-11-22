@@ -343,6 +343,59 @@ impl Cell {
         self.feature_count
     }
 
+    /// DIAGNOSTIC: every feature whose geometry lies within `radius_m` of
+    /// (`lon`, `lat`) — `(acronym, kind, distance_m, attributes)`, nearest
+    /// first, distance 0 inside an area. For "which charted object blocks
+    /// this point" questions from a script.
+    fn features_near(
+        &self,
+        lon: f64,
+        lat: f64,
+        radius_m: f64,
+    ) -> Vec<(String, &'static str, f64, std::collections::BTreeMap<String, String>)> {
+        use crate::model::Geometry;
+        use geo::{Distance, Euclidean};
+        let c = crate::coords::lat_lon_to_world(lat, lon);
+        let p = geo::Point::new(c.x as f64, c.y as f64);
+        let probe_m = radius_m.max(1.0);
+        let unit_m = probe_m / crate::routing::hazards::radius_world_units(c, probe_m);
+        let ring = crate::routing::hazards::geo_ring;
+        let mut out = Vec::new();
+        for f in &self.tiler.cell().features {
+            let Some(g) = &f.geometry else { continue };
+            let pt = |q: &crate::coords::WorldXy| geo::Point::new(q.x as f64, q.y as f64);
+            let (kind, d) = match g {
+                Geometry::Point(q) => ("point", Euclidean.distance(&p, &pt(q))),
+                Geometry::MultiPoint(qs) => (
+                    "multipoint",
+                    qs.iter()
+                        .map(|q| Euclidean.distance(&p, &pt(&q.pos)))
+                        .fold(f64::INFINITY, f64::min),
+                ),
+                Geometry::Lines(ls) => (
+                    "line",
+                    ls.iter().map(|l| Euclidean.distance(&p, &ring(l))).fold(f64::INFINITY, f64::min),
+                ),
+                Geometry::Areas(ps) => (
+                    "area",
+                    ps.iter()
+                        .map(|a| {
+                            let holes = a.holes.iter().map(|h| ring(h)).collect();
+                            Euclidean.distance(&p, &geo::Polygon::new(ring(&a.outer), holes))
+                        })
+                        .fold(f64::INFINITY, f64::min),
+                ),
+            };
+            let d_m = d * unit_m;
+            if d_m <= radius_m {
+                let attrs = f.attributes.iter().map(|(k, v)| (k.clone(), format!("{v:?}"))).collect();
+                out.push((f.acronym.clone(), kind, d_m, attrs));
+            }
+        }
+        out.sort_by(|a, b| a.2.total_cmp(&b.2));
+        out
+    }
+
     /// The MVT cut of tile z/x/y, or None if empty. `finer` masks this
     /// cell's geometry wherever already-selected finer cells chart it, so
     /// one cell is authoritative per region (`chartcore::mvt::mask`).
@@ -3283,6 +3336,65 @@ impl MivnavCoarseRoute {
 /// ([`crate::mivnav::artifact_cache`]) and an A* over it
 /// ([`crate::mivnav::topology_route_graced_demoting`]). Releases the GIL
 /// like [`mivnav_route`].
+/// DIAGNOSTIC: what the fine search's constraint build does at one point
+/// — "which chart's what still blocks here, and why didn't the finer
+/// charts clip it away". Runs the same whole-cell authority filter and
+/// per-ring clip as a real query (`routing::artifact`), at
+/// `required_depth_m` and the given CATZOC mode, no lateral margin.
+/// Returns `(dropped, rows)`: `dropped` names cells the whole-cell
+/// filter removed; each row is `(name, scale, covers, before, after)` in
+/// clip order (finest first) — `covers` whether the cell's own coverage
+/// region holds the point (None: no positive coverage), `before`/`after`
+/// the constraint classes of that cell reaching the point before and
+/// after the clip, `sources` the `(acronym, class)` of each of the cell's
+/// own features that reaches the point (each built alone — slow on a big
+/// cell, fine for a diagnostic).
+#[pyfunction]
+#[pyo3(signature = (cells, lon, lat, required_depth_m, catzoc_allowance_mode="off"))]
+#[allow(clippy::type_complexity)]
+fn ring_clip_probe(
+    py: Python<'_>,
+    cells: Vec<PyRef<'_, Cell>>,
+    lon: f64,
+    lat: f64,
+    required_depth_m: f64,
+    catzoc_allowance_mode: &str,
+) -> (
+    Vec<String>,
+    Vec<(String, u32, Option<bool>, Vec<String>, Vec<String>, Vec<(String, String)>)>,
+) {
+    let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
+    let params = crate::routing::artifact::ConstraintParams {
+        required_depth_m,
+        avoid_depth_m: 0.0,
+        soft_prefer_depth_m: 0.0,
+        required_air_draft_m: 0.0,
+        lateral_margin_m: 0.0,
+        catzoc_mode: crate::routing::CatzocMode::parse(catzoc_allowance_mode),
+        allow_restricted_entry: false,
+        build_charted_depth: false,
+        split_depth_band: true,
+    };
+    py.detach(|| {
+        let kept = crate::routing::artifact::authority_filtered(&models);
+        let dropped = models
+            .iter()
+            .filter(|c| !kept.iter().any(|k| std::ptr::eq(*k, **c)))
+            .map(|c| c.meta.name.clone())
+            .collect();
+        let point = crate::coords::lat_lon_to_world(lat, lon);
+        let rows = crate::routing::artifact::constraints::probe_ring_clip(&kept, &params, point)
+            .into_iter()
+            .map(|r| {
+                let names = |v: Vec<&str>| v.into_iter().map(String::from).collect();
+                let sources = r.sources.into_iter().map(|(a, c)| (a, c.to_string())).collect();
+                (r.name, r.scale, r.covers, names(r.before), names(r.after), sources)
+            })
+            .collect();
+        (dropped, rows)
+    })
+}
+
 #[pyfunction]
 #[pyo3(signature = (
     from_lon, from_lat, to_lon, to_lat,
@@ -4836,6 +4948,7 @@ pub fn chartcore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(graph_route, m)?)?;
     m.add_function(wrap_pyfunction!(artifact_route, m)?)?;
     m.add_function(wrap_pyfunction!(artifact_route_debug, m)?)?;
+    m.add_function(wrap_pyfunction!(ring_clip_probe, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_route, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_coarse_route, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_build_artifact, m)?)?;

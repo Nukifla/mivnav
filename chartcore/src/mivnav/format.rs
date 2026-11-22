@@ -247,18 +247,29 @@ impl ArtifactVersions {
     ///   charted `depth_max >= band` now labels navigable in the topology
     ///   (governed by depth, not the coverage declaration; the sentinel
     ///   still blocks genuinely-uncharted void).
+    /// * 3 → 4: a portal's `max_draft` is its deepest crossing point on
+    ///   `depth_max` (was the shallowest `depth_min` of every member).
     ///
-    /// The other three stay at 1 — no `.mivnav` predates them.
+    /// `authority_version` history:
+    /// * 1 → 2: the bake ring-clips each cell's hazards (and its land
+    ///   bit) against finer cells' coverage, like the fine search — an
+    ///   overview's generalised LNDARE no longer walls off charted water.
+    ///
+    /// The other two stay at 1 — no `.mivnav` predates them.
     pub const CURRENT: ArtifactVersions = ArtifactVersions {
         schema_version: Self::SCHEMA,
-        derivation_version: 3,
-        authority_version: 1,
+        derivation_version: 4,
+        authority_version: 2,
         band_ladder_version: 1,
         resolution_policy_version: 1,
     };
 
     /// See [`ArtifactVersions::schema_version`].
-    pub const SCHEMA: u32 = 1;
+    ///
+    /// * 1 → 2: portal records carry `piece` / `neighbour_piece` in what
+    ///   were reserved bytes 29..32 (the topology search's node is now
+    ///   `(tile, piece)`).
+    pub const SCHEMA: u32 = 2;
 
     /// Which components of `self` (a file's versions) differ from
     /// `expected` (a reader's compiled-in ones), in a fixed order.
