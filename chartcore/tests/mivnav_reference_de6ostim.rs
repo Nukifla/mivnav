@@ -93,9 +93,10 @@ const M: f64 = 1.0;
 fn reference_route_runs_at_finest_and_is_legal() {
     let cells = [cell()];
 
-    // Without the knob the same passage coarsens (2 km pad + 900-cell
-    // cap → 8 m cells on this cell); with it, the reference is a genuine
-    // finest brute force.
+    // The plain search on this short passage now also runs at the finest
+    // rung (its tight first corridor attempt); it used to coarsen to 8 m
+    // (2 km pad + 900-cell cap). The knob still has to hold on its own:
+    // the reference is a genuine finest brute force either way.
     let plain = artifact_route_lonlat(
         CHANNEL_NORTH.0,
         CHANNEL_NORTH.1,
@@ -107,9 +108,10 @@ fn reference_route_runs_at_finest_and_is_legal() {
     )
     .expect("plain fine route exists");
     assert!(
-        plain.diagnostics.cell_size_m > plain.diagnostics.finest_allowed_cell_m,
-        "expected the plain search to be coarsened on this passage; if it now runs at finest \
-         the force_finest knob has nothing to prove here"
+        plain.diagnostics.cell_size_m <= plain.diagnostics.finest_allowed_cell_m,
+        "a short passage's tight first attempt runs at the finest rung: cell_size {} vs {}",
+        plain.diagnostics.cell_size_m,
+        plain.diagnostics.finest_allowed_cell_m
     );
 
     let r = reference_route(
