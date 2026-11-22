@@ -6680,7 +6680,7 @@ mod tests {
     fn caution_wiring_bends_a_route_around_a_real_charted_permitted_transit_resare() {
         // Integration proof for the RESARE two-tier composition end to
         // end: a real RESARE `Feature`, `RESTRN` present but NOT `7`
-        // (fishing prohibited only — legal to transit), through
+        // (speed restricted only — legal to transit), through
         // `routing::preference::build_caution_union` to
         // `shortest_path_weighted`. Proves both halves of the design at
         // once — the feature correctly resolves to the SOFT-avoid tier
@@ -6691,7 +6691,7 @@ mod tests {
         use std::collections::BTreeMap;
 
         let mut attrs = BTreeMap::new();
-        attrs.insert("RESTRN".to_string(), AttrValue::IntList(vec![3]));
+        attrs.insert("RESTRN".to_string(), AttrValue::IntList(vec![27]));
         let resare_ring = rect(55.0, 12.0, 3_000.0, 3_000.0);
         let resare = Feature::new(
             112, // RESARE's own S-57 object class code
@@ -6712,7 +6712,7 @@ mod tests {
 
         assert!(
             crate::routing::hazards::build_hazard_index(&cell, 2.0, 0.0, 0.0).is_none(),
-            "RESTRN=[3] (not 7) must NOT be hard-blocked"
+            "RESTRN=[27] (not 7) must NOT be hard-blocked"
         );
         let caution_union = crate::routing::preference::build_caution_union(&cell)
             .expect("a permitted-transit RESARE must join the caution union");
