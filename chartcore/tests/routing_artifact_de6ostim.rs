@@ -62,6 +62,7 @@ fn constraint_params(required_depth_m: f64) -> ConstraintParams {
         catzoc_mode: CatzocMode::Off,
         allow_restricted_entry: false,
         build_charted_depth: true,
+        split_depth_band: false,
     }
 }
 

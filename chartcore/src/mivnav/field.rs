@@ -1545,6 +1545,7 @@ mod tests {
             catzoc_mode: crate::routing::artifact::CatzocMode::Off,
             allow_restricted_entry: false,
             build_charted_depth: false,
+            split_depth_band: false,
         }
     }
 

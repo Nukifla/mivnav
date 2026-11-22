@@ -1564,6 +1564,14 @@ impl ArtifactRoute {
         self.inner.check_manually_legs.clone()
     }
 
+    /// `True` when no route existed without crossing a "may be deep
+    /// enough" `DEPARE` (`DRVAL1` shallower than required, `DRVAL2`
+    /// deeper), and this one does. Those legs are in `check_manually_legs`.
+    #[getter]
+    fn crosses_depth_band(&self) -> bool {
+        self.inner.depth_band_legs.iter().any(|&b| b)
+    }
+
     /// Ground metres between the REQUESTED start and `waypoints[0]` —
     /// §9.3's "report the snap distance". Nonzero even for a perfectly
     /// navigable start, by up to half a grid diagonal, because of the
@@ -2595,6 +2603,13 @@ impl MivnavRoute {
         }
     }
 
+    /// See `ArtifactRoute.crosses_depth_band`. From the fine search, so
+    /// still set when the beam refinement reshaped the route.
+    #[getter]
+    fn crosses_depth_band(&self) -> bool {
+        self.inner.depth_band_legs.iter().any(|&b| b)
+    }
+
     #[getter]
     fn start_snap_m(&self) -> f64 {
         self.inner.start_snap_m
@@ -3450,6 +3465,7 @@ fn refine_fine_route(
         // Geometry splice re-verification, not a `build_field` search —
         // `charted_depth` (coverage-complement grace only) is not read here.
         build_charted_depth: false,
+        split_depth_band: false,
     };
     let vc = crate::routing::artifact::build_query_constraints(models, &cparams);
     // Depth-blind rings for the geometry solve; an artifact predating the
