@@ -797,6 +797,65 @@ pub fn portal_crossing_point(built: &BuiltRegion, portal: &Portal) -> Option<Wor
     Some(WorldXy::new(clamp(x), clamp(y)))
 }
 
+/// Where on its seam a route should cross `portal`: the middle of the
+/// longest run of its deepest member cells (tile side, by `depth_min`,
+/// read through `depth_min_at`). [`portal_crossing_point`] is the middle
+/// of the whole crossing, which since a portal spans everything
+/// band-navigable (channel AND shallow margins) can sit in the shallows
+/// beside a dredged channel — the stitched route then has to visit it
+/// (Struer, 56.633 8.67). Falls back to [`portal_crossing_point`] when no
+/// member depth can be read.
+pub fn portal_deep_point(
+    built: &BuiltRegion,
+    portal: &Portal,
+    depth_min_at: &impl Fn(usize) -> Option<u16>,
+) -> Option<WorldXy> {
+    let tile = built.tiles.get(portal.tile as usize)?;
+    let neighbour = built.tiles.get(portal.neighbour_tile as usize)?;
+    let side = seam_side(tile, neighbour)?;
+    let (cols, rows) = (u32::from(tile.cols), u32::from(tile.rows));
+    let cell = |a: u32| -> Option<(u32, u32)> {
+        let (c, r) = match side {
+            Side::East => (cols.checked_sub(1)?, a),
+            Side::West => (0, a),
+            Side::North => (a, 0),
+            Side::South => (a, rows.checked_sub(1)?),
+        };
+        (c < cols && r < rows).then_some((c, r))
+    };
+    let depths: Vec<Option<u16>> = (portal.tile_start..portal.tile_end)
+        .map(|a| {
+            let (c, r) = cell(u32::from(a))?;
+            depth_min_at(super::bands::global_index(tile, c, r))
+                .filter(|&d| d != super::format::DEPTH_NO_COVERAGE)
+        })
+        .collect();
+    let Some(best) = depths.iter().flatten().copied().max() else {
+        return portal_crossing_point(built, portal);
+    };
+    // Longest run at `best`; first one on a tie (deterministic).
+    let (mut run_start, mut run_len, mut cur_start, mut cur_len) = (0usize, 0usize, 0usize, 0usize);
+    for (i, d) in depths.iter().enumerate() {
+        if *d == Some(best) {
+            if cur_len == 0 {
+                cur_start = i;
+            }
+            cur_len += 1;
+            if cur_len > run_len {
+                run_start = cur_start;
+                run_len = cur_len;
+            }
+        } else {
+            cur_len = 0;
+        }
+    }
+    let a = portal.tile_start + (run_start + run_len / 2) as u16;
+    let (lo, hi) = along_range(tile, side, a, a + 1);
+    let (x, y) = SeamAxis::of(side).col_row(seam_coord(tile, side), (lo + hi) / 2);
+    let clamp = |v: i64| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    Some(WorldXy::new(clamp(x), clamp(y)))
+}
+
 /// One portal's own local raster: `blocked` at the finer of the two
 /// tiles' cell sizes, indexed `along * across_n + across`.
 struct WidthWindow {
@@ -1280,6 +1339,29 @@ mod tests {
             stitch,
             report: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_route_crosses_a_portal_at_its_deepest_cells_not_its_middle() {
+        // A channel along one side of the seam, shallow margins elsewhere:
+        // the crossing point must be the channel's middle (Struer — the
+        // seam's middle sat in the shallows beside the dredged channel).
+        let b = two_tiles_with_gaps(&[]);
+        let comps = label_band(&b, 0.1);
+        let portals = detect_portals(&b, &comps);
+        let p = portals.iter().find(|p| p.tile == 0).unwrap();
+        let west = b.tiles[0];
+        let deep_rows = 20u32..30;
+        let depth = |g: usize| -> Option<u16> {
+            let row = (g - west.payload_offset as usize) as u32 / u32::from(west.cols);
+            Some(if deep_rows.contains(&row) { 80 } else { 10 })
+        };
+        let at = portal_deep_point(&b, p, &depth).unwrap();
+        let (_, row) = west.cell_of(WorldXy::new(at.x - 1, at.y)).unwrap();
+        assert!(deep_rows.contains(&row), "crossing at row {row}, channel is rows 20..30");
+        let mid = portal_crossing_point(&b, p).unwrap();
+        let (_, mid_row) = west.cell_of(WorldXy::new(mid.x - 1, mid.y)).unwrap();
+        assert!(!deep_rows.contains(&mid_row), "fixture: the plain middle is NOT in the channel");
     }
 
     #[test]

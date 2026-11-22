@@ -112,15 +112,26 @@ impl OpenArtifact {
         &self.region
     }
 
+    /// Cell `global`'s shallowest charted depth (`depth_min`, dm), read in
+    /// place from the mapped column — the query-side region
+    /// ([`load_region_lattice`]) does not decode it. `None` out of range
+    /// or when the column is missing.
+    pub fn depth_min_at(&self, global: usize) -> Option<u16> {
+        let depth = self
+            .reader
+            .find_section(super::format::SectionKind::DepthMin)?;
+        let d = depth.get(global * 2..global * 2 + 2)?;
+        Some(u16::from_le_bytes([d[0], d[1]]))
+    }
+
     /// Is cell `global` DEFINITELY deep enough for `draft_dm` — no
     /// blocking flag, and its shallowest charted depth (`depth_min`) at
     /// least `draft_dm`? Stricter than the band labelling (`depth_max`) on
     /// purpose: it is what [`super::straighten_polyline`] cuts corners
     /// across, and a straight line through "may be deep enough" water
     /// (DRVAL1 short, DRVAL2 enough) drags the fine search through it.
-    /// Read in place from the mapped columns — the query-side region
-    /// ([`load_region_lattice`]) does not decode them. `false` for a
-    /// missing column or an out-of-range index.
+    /// Read in place from the mapped columns. `false` for a missing
+    /// column or an out-of-range index.
     pub fn surely_navigable_cell(&self, global: usize, draft_dm: u16) -> bool {
         use super::format::{SectionKind, DEPTH_NO_COVERAGE};
         let (Some(flags), Some(depth)) = (
