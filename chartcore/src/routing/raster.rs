@@ -1314,7 +1314,7 @@ fn search_grid_theta_star(
 /// `0` everywhere beyond — see `shortest_path_weighted`'s module docs for
 /// why linear decay, not some other curve. `radius_m <= 0.0` is always
 /// off, matching `RoutingConfig.shallow_avoidance_radius_m`'s own default.
-fn shallow_penalty(dist_m: f64, radius_m: f64, weight: f64) -> f64 {
+pub(crate) fn shallow_penalty(dist_m: f64, radius_m: f64, weight: f64) -> f64 {
     if radius_m <= 0.0 {
         return 0.0;
     }

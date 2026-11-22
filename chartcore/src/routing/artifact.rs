@@ -229,10 +229,9 @@ pub(crate) fn build_query_constraints(
 /// internal defaults inside [`search`] where no existing knob covers a
 /// layer, never new user-facing fields).
 ///
-/// Absent from this list, and absent from the algorithm: the shallow-water
-/// / lateral-clearance distance-graded terms, which need §7.3's
-/// corridor-local distance transform (out of scope), and the buoyage
-/// term, which is directional (§11, out of scope).
+/// The shallow-water term is distance-graded, off the same exact
+/// distance transform `routing::raster` uses, computed per corridor grid
+/// from the hard-blocked cells (see `search::build_field`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ArtifactWeights {
     pub tss_avoidance_weight: f64,
@@ -250,6 +249,24 @@ pub struct ArtifactWeights {
     /// `soft_prefer_depth_m` — a LIGHT "prefer deeper" nudge
     /// ([`ArtifactConstraints::depth_soft`]).
     pub prefer_depth_weight: f64,
+    /// Soft clearance from hard-blocked water (too shallow, land, charted
+    /// dangers): `shallow_avoidance_weight` added right at a blocked
+    /// cell, decaying linearly to `0` by `shallow_avoidance_radius_m`.
+    /// Either at `0` = off. Same shape as `routing::raster`'s term.
+    pub shallow_avoidance_radius_m: f64,
+    pub shallow_avoidance_weight: f64,
+    /// Side-of-mark cost: `buoyage_avoidance_weight` added on the WRONG
+    /// half of a disc of `buoyage_avoidance_radius_m` around each lateral
+    /// mark (its non-channel side — see `search::stamp_lateral_marks`) and
+    /// each cardinal mark (away from its quadrant), plus a small
+    /// all-round clearance disc on lateral marks. Either at `0` = off.
+    /// Never direction-dependent, so `route(A, B)` stays `route(B, A)`
+    /// reversed.
+    pub buoyage_avoidance_radius_m: f64,
+    pub buoyage_avoidance_weight: f64,
+    /// Region for lateral marks charted only by colour in a cell with no
+    /// `M_NSYS`. `None` ignores such marks.
+    pub iala_region: Option<crate::routing::IalaRegion>,
 }
 
 /// Everything one query needs: the vessel thresholds (all pre-existing
@@ -747,6 +764,255 @@ mod tests {
             .expect("the shallow patch is soft, not a block");
         assert!(r.waypoints.len() >= 2);
         assert!(r.approximate_legs.iter().all(|&a| !a));
+    }
+
+    /// Land whose south edge sits `gap_m` north of the `LAT` line, long
+    /// enough to flank the whole `LON ± 0.02` test route.
+    fn shore_north(gap_m: f64) -> crate::model::Feature {
+        let half = 3_000.0;
+        area("LNDARE", LAT + (half + gap_m) / 111_320.0, LON, half)
+    }
+
+    fn shallow_on() -> ArtifactWeights {
+        ArtifactWeights {
+            shallow_avoidance_radius_m: 200.0,
+            shallow_avoidance_weight: 2.0,
+            ..ArtifactWeights::default()
+        }
+    }
+
+    fn min_lat(r: &ArtifactRoute) -> f64 {
+        r.waypoints
+            .iter()
+            .map(|p| p.1)
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    #[test]
+    fn shallow_avoidance_pulls_a_shore_hugging_route_off_the_edge() {
+        let c = covered_cell(vec![shore_north(25.0)], 20_000.0);
+        let (a, b) = ((LON - 0.02, LAT), (LON + 0.02, LAT));
+        let off = route(&c, a, b).expect("open along the shore");
+        assert_eq!(
+            off.waypoints.len(),
+            2,
+            "straight when off: {:?}",
+            off.waypoints
+        );
+
+        let on = route_with(&c, a, b, &params(), &shallow_on()).expect("soft, still routes");
+        let moved_m = (LAT - min_lat(&on)) * 111_320.0;
+        assert!(
+            moved_m > 80.0,
+            "must stand off the shore, moved only {moved_m:.0} m: {:?}",
+            on.waypoints
+        );
+        assert!(
+            on.distance_m < off.distance_m * 1.10,
+            "{} vs {}",
+            on.distance_m,
+            off.distance_m
+        );
+        assert!(on.approximate_legs.iter().all(|&x| !x));
+    }
+
+    #[test]
+    fn shallow_avoidance_is_soft_a_narrow_channel_still_routes_down_the_middle() {
+        // 120 m wide, well inside the 200 m radius from both shores.
+        let south = area("LNDARE", LAT - (3_000.0 + 60.0) / 111_320.0, LON, 3_000.0);
+        let c = covered_cell(vec![shore_north(60.0), south], 20_000.0);
+        let r = route_with(
+            &c,
+            (LON - 0.02, LAT),
+            (LON + 0.02, LAT),
+            &params(),
+            &shallow_on(),
+        )
+        .expect("a soft clearance must never close a channel");
+        for p in &r.waypoints {
+            let off_m = ((p.1 - LAT) * 111_320.0).abs();
+            assert!(
+                off_m < 25.0,
+                "should hold the middle, {off_m:.0} m off: {:?}",
+                r.waypoints
+            );
+        }
+    }
+
+    #[test]
+    fn shallow_avoidance_keeps_route_reversal_symmetry() {
+        let c = covered_cell(vec![shore_north(25.0)], 20_000.0);
+        let (a, b) = ((LON - 0.02, LAT), (LON + 0.02, LAT));
+        let fwd = route_with(&c, a, b, &params(), &shallow_on()).unwrap();
+        let mut back = route_with(&c, b, a, &params(), &shallow_on()).unwrap();
+        back.waypoints.reverse();
+        assert_eq!(fwd.waypoints, back.waypoints);
+    }
+
+    fn buoys_on(region: Option<crate::routing::IalaRegion>) -> ArtifactWeights {
+        ArtifactWeights {
+            buoyage_avoidance_radius_m: 150.0,
+            buoyage_avoidance_weight: 3.0,
+            iala_region: region,
+            ..ArtifactWeights::default()
+        }
+    }
+
+    /// The route's latitude where it crosses `lon` (linear along the leg
+    /// that spans it).
+    fn lat_at(r: &ArtifactRoute, lon: f64) -> f64 {
+        for w in r.waypoints.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if (a.0 - lon) * (b.0 - lon) <= 0.0 && a.0 != b.0 {
+                let t = (lon - a.0) / (b.0 - a.0);
+                return a.1 + t * (b.1 - a.1);
+            }
+        }
+        panic!("route never crosses lon {lon}: {:?}", r.waypoints)
+    }
+
+    const M: f64 = 1.0 / 111_320.0; // one metre of latitude
+
+    #[test]
+    fn a_gate_of_port_and_starboard_marks_is_sailed_between_in_both_directions() {
+        // A 120 m gate whose starboard mark sits 20 m north of the direct
+        // line, so the line clips its wrong (outer) side. The right way is between the marks whichever way the boat
+        // is going — IALA's "port to port" holds only in the conventional
+        // direction of buoyage, so travel direction must not decide it.
+        let port = point(
+            "BOYLAT",
+            LAT + 140.0 * M,
+            LON,
+            &[("CATLAM", AttrValue::Int(1))],
+        );
+        let stbd = point(
+            "BOYLAT",
+            LAT + 20.0 * M,
+            LON,
+            &[("CATLAM", AttrValue::Int(2))],
+        );
+        let c = covered_cell(vec![port, stbd], 20_000.0);
+        let (w, e) = ((LON - 0.02, LAT), (LON + 0.02, LAT));
+        let off = route(&c, w, e).unwrap();
+        assert_eq!(off.waypoints.len(), 2, "off: ignores the gate");
+        for (a, b) in [(w, e), (e, w)] {
+            let r = route_with(&c, a, b, &params(), &buoys_on(None)).unwrap();
+            let at = (lat_at(&r, LON) - LAT) / M;
+            assert!((20.0..140.0).contains(&at), "{at:.0} m: {:?}", r.waypoints);
+        }
+    }
+
+    #[test]
+    fn buoyage_keeps_route_reversal_symmetry() {
+        let port = point(
+            "BOYLAT",
+            LAT + 140.0 * M,
+            LON,
+            &[("CATLAM", AttrValue::Int(1))],
+        );
+        let stbd = point(
+            "BOYLAT",
+            LAT + 20.0 * M,
+            LON,
+            &[("CATLAM", AttrValue::Int(2))],
+        );
+        let c = covered_cell(vec![port, stbd], 20_000.0);
+        let (w, e) = ((LON - 0.02, LAT), (LON + 0.02, LAT));
+        let fwd = route_with(&c, w, e, &params(), &buoys_on(None)).unwrap();
+        let mut back = route_with(&c, e, w, &params(), &buoys_on(None)).unwrap();
+        back.waypoints.reverse();
+        assert_eq!(fwd.waypoints, back.waypoints);
+    }
+
+    #[test]
+    fn a_lone_mark_is_passed_on_the_side_away_from_its_danger() {
+        // A shoal (land, here) whose south edge is 70 m north of a lone
+        // starboard mark sitting 20 m south of the direct line. The line
+        // runs between mark and shoal: that is the wrong side.
+        let mark_lat = LAT - 20.0 * M;
+        let stbd = point("BOYLAT", mark_lat, LON, &[("CATLAM", AttrValue::Int(2))]);
+        let shoal = area("LNDARE", mark_lat + (70.0 + 30.0) * M, LON, 30.0);
+        let c = covered_cell(vec![stbd, shoal], 20_000.0);
+        let (w, e) = ((LON - 0.02, LAT), (LON + 0.02, LAT));
+        for (a, b) in [(w, e), (e, w)] {
+            let r = route_with(&c, a, b, &params(), &buoys_on(None)).unwrap();
+            assert!(lat_at(&r, LON) < mark_lat, "{:?}", r.waypoints);
+        }
+    }
+
+    #[test]
+    fn a_mark_is_not_scraped_even_on_its_right_side() {
+        // A 130 m gate with the direct line 5 m inside the starboard mark.
+        let port = point(
+            "BOYLAT",
+            LAT + 125.0 * M,
+            LON,
+            &[("CATLAM", AttrValue::Int(1))],
+        );
+        let stbd = point(
+            "BOYLAT",
+            LAT - 5.0 * M,
+            LON,
+            &[("CATLAM", AttrValue::Int(2))],
+        );
+        let c = covered_cell(vec![port, stbd], 20_000.0);
+        let r = route_with(
+            &c,
+            (LON - 0.02, LAT),
+            (LON + 0.02, LAT),
+            &params(),
+            &buoys_on(None),
+        )
+        .unwrap();
+        let clear = (lat_at(&r, LON) - (LAT - 5.0 * M)) / M;
+        assert!(
+            clear > 150.0 * 0.25 - 5.0,
+            "only {clear:.0} m off: {:?}",
+            r.waypoints
+        );
+    }
+
+    #[test]
+    fn a_north_cardinal_is_passed_to_its_north_either_way() {
+        let mark_lat = LAT + 30.0 * M;
+        let card = point("BOYCAR", mark_lat, LON, &[("CATCAM", AttrValue::Int(1))]);
+        let c = covered_cell(vec![card], 20_000.0);
+        let (w, e) = ((LON - 0.02, LAT), (LON + 0.02, LAT));
+        for (a, b) in [(w, e), (e, w)] {
+            let r = route_with(&c, a, b, &params(), &buoys_on(None)).unwrap();
+            assert!(lat_at(&r, LON) > mark_lat, "{:?}", r.waypoints);
+        }
+    }
+
+    #[test]
+    fn a_colour_only_lateral_mark_needs_a_region() {
+        // Red/green gate, no CATLAM, cell has no M_NSYS.
+        let red = point(
+            "BOYLAT",
+            LAT + 140.0 * M,
+            LON,
+            &[("COLOUR", AttrValue::IntList(vec![3]))],
+        );
+        let green = point(
+            "BOYLAT",
+            LAT + 20.0 * M,
+            LON,
+            &[("COLOUR", AttrValue::IntList(vec![4]))],
+        );
+        let c = covered_cell(vec![red, green], 20_000.0);
+        let (w, e) = ((LON - 0.02, LAT), (LON + 0.02, LAT));
+        let none = route_with(&c, w, e, &params(), &buoys_on(None)).unwrap();
+        assert_eq!(none.waypoints.len(), 2, "unresolved marks are ignored");
+        let a = route_with(
+            &c,
+            w,
+            e,
+            &params(),
+            &buoys_on(Some(crate::routing::IalaRegion::A)),
+        )
+        .unwrap();
+        let at = (lat_at(&a, LON) - LAT) / M;
+        assert!((20.0..140.0).contains(&at), "{at:.0} m: {:?}", a.waypoints);
     }
 
     /// A 0–`drval2` m `class` area across the corridor between two land

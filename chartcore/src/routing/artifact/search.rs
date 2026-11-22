@@ -76,8 +76,9 @@ use std::collections::{BinaryHeap, VecDeque};
 
 use crate::coords::{lat_lon_to_world, sm_from_world, worldx_to_lon, worldy_to_lat, WorldXy};
 use crate::routing::hazards::radius_world_units;
+use crate::routing::raster::distance_field::DistanceField;
 use crate::routing::raster::{
-    CORRIDOR_PAD_CAP_M, CORRIDOR_PAD_FACTORS, CORRIDOR_PAD_FLOOR_M, HARD_MAX_DIM,
+    shallow_penalty, CORRIDOR_PAD_CAP_M, CORRIDOR_PAD_FACTORS, CORRIDOR_PAD_FLOOR_M, HARD_MAX_DIM,
     SHORTCUT_COST_TOLERANCE,
 };
 use crate::routing::visibility::RingBox;
@@ -85,6 +86,7 @@ use crate::routing::visibility::RingBox;
 use super::cost::{heuristic_mm, step_cost_mm, turn_cost_mm, OpenNode};
 use super::ladder::{finest_allowed_cell_m, next_coarser_rung};
 use super::{ArtifactConstraints, ArtifactWeights};
+use crate::routing::buoyage::{CardinalQuadrant, LateralSide, MarkKind};
 
 /// The dimension cap that applies **only** when
 /// [`super::ArtifactParams::force_finest_resolution`] is set — the
@@ -436,6 +438,9 @@ pub(super) struct Field {
     /// Cells where §9.3 grace applies (within the grace radius of a
     /// requested endpoint).
     graced: Vec<bool>,
+    /// Cells already carrying the side-of-mark penalty, so overlapping
+    /// zones (or a mark charted twice) cost it once.
+    buoy: Vec<bool>,
     lowest_mult: f64,
     ground_scale: f64,
 }
@@ -767,6 +772,7 @@ fn build_field(
         flags: vec![0u8; n],
         mult: vec![1.0; n],
         graced: vec![false; n],
+        buoy: vec![false; n],
         lowest_mult: 1.0,
         ground_scale,
     };
@@ -909,10 +915,31 @@ fn build_field(
         s.flags
     });
 
+    // Soft clearance from hard-blocked cells — exact distance transform
+    // over this grid's own F_HARD mask. Additive, never negative, so the
+    // heuristic's `lowest_mult` floor is unaffected.
+    let shallow = (weights.shallow_avoidance_weight > 0.0
+        && weights.shallow_avoidance_radius_m > 0.0)
+        .then(|| {
+            let blocked: Vec<bool> = field.flags.iter().map(|f| f & F_HARD != 0).collect();
+            DistanceField::from_blocked(cols, rows, &blocked)
+        })
+        .flatten();
+
     let mut lowest = f64::INFINITY;
     for i in 0..n {
         let f = field.flags[i];
         let mut m = 1.0;
+        if let Some(d) = &shallow {
+            if f & F_HARD == 0 {
+                let (x, y) = ((i as u32 % cols) as i32, (i as u32 / cols) as i32);
+                m += shallow_penalty(
+                    d.dist_m(x, y, field.cell_size_m),
+                    weights.shallow_avoidance_radius_m,
+                    weights.shallow_avoidance_weight,
+                );
+            }
+        }
         if f & F_CAUTION != 0 {
             m += weights.caution_area_avoidance_weight;
         }
@@ -952,7 +979,228 @@ fn build_field(
         }
     }
     field.lowest_mult = if lowest.is_finite() { lowest } else { 1.0 };
+    // Cardinal marks: direction-independent, so stamped up front. Purely
+    // additive, so `lowest_mult` (the heuristic's floor) stays valid.
+    if buoyage_on(weights) {
+        let mut newly = Vec::new();
+        for m in &constraints.marks {
+            let MarkKind::Cardinal(q) = m.kind else {
+                continue;
+            };
+            let clear = radius_world_units(
+                m.at,
+                weights.buoyage_avoidance_radius_m * MARK_CLEARANCE_FRACTION,
+            );
+            stamp_mark_zone(
+                &mut field,
+                m.at,
+                weights.buoyage_avoidance_radius_m,
+                weights.buoyage_avoidance_weight,
+                |_, vy, vx| {
+                    vx * vx + vy * vy <= clear * clear
+                        || match q {
+                            // World Y grows southward.
+                            CardinalQuadrant::North => vy > 0.0,
+                            CardinalQuadrant::South => vy < 0.0,
+                            CardinalQuadrant::East => vx < 0.0,
+                            CardinalQuadrant::West => vx > 0.0,
+                        }
+                },
+                &mut newly,
+            );
+        }
+    }
     Some(field)
+}
+
+fn buoyage_on(w: &ArtifactWeights) -> bool {
+    w.buoyage_avoidance_weight > 0.0 && w.buoyage_avoidance_radius_m > 0.0
+}
+
+/// Add `weight` to every walkable, not-yet-penalised cell whose centre is
+/// within `radius_m` of `at` and on the wrong side: `wrong(cell, vy, vx)`
+/// with `v` = centre − mark in world units (Y south). Newly penalised
+/// cell ids go to `newly`. A mark outside the grid only stamps the part
+/// of its disc that overlaps it.
+fn stamp_mark_zone(
+    field: &mut Field,
+    at: WorldXy,
+    radius_m: f64,
+    weight: f64,
+    wrong: impl Fn(u32, f64, f64) -> bool,
+    newly: &mut Vec<u32>,
+) {
+    let r = radius_world_units(at, radius_m);
+    if r <= 0.0 {
+        return;
+    }
+    let cw = field.cell_world as i64;
+    let mcx = (at.x as i64 - field.origin_x as i64).div_euclid(cw);
+    let mcy = (at.y as i64 - field.origin_y as i64).div_euclid(cw);
+    let rc = (r / cw as f64).ceil() as i64 + 1;
+    let x_lo = (mcx - rc).max(0);
+    let x_hi = (mcx + rc).min(field.cols as i64 - 1);
+    let y_lo = (mcy - rc).max(0);
+    let y_hi = (mcy + rc).min(field.rows as i64 - 1);
+    let r2 = r * r;
+    for y in y_lo..=y_hi {
+        for x in x_lo..=x_hi {
+            let (x, y) = (x as i32, y as i32);
+            let i = field.id(x, y);
+            let iu = i as usize;
+            if field.buoy[iu] || field.flags[iu] & F_HARD != 0 {
+                continue;
+            }
+            let c = field.centre_of((x, y));
+            let vx = (c.x - at.x) as f64;
+            let vy = (c.y - at.y) as f64;
+            if vx * vx + vy * vy > r2 || !wrong(i, vy, vx) {
+                continue;
+            }
+            field.buoy[iu] = true;
+            field.mult[iu] += weight;
+            newly.push(i);
+        }
+    }
+}
+
+/// The channel axis near `at`, read off a found path (cell centres): the
+/// chord across the stretch of path nearest the mark, `span` cells either
+/// side. Its sign is irrelevant — which side of a mark is right never
+/// depends on the direction of travel (see [`stamp_lateral_marks`]).
+/// `None` for a degenerate path.
+fn local_axis(path: &[WorldXy], at: WorldXy, span: usize) -> Option<(f64, f64)> {
+    let k = (0..path.len()).min_by_key(|&i| {
+        let dx = (path[i].x - at.x) as i64;
+        let dy = (path[i].y - at.y) as i64;
+        dx * dx + dy * dy
+    })?;
+    let p0 = path[k.saturating_sub(span)];
+    let p1 = path[(k + span).min(path.len() - 1)];
+    let (dx, dy) = ((p1.x - p0.x) as f64, (p1.y - p0.y) as f64);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1.0 {
+        return None;
+    }
+    Some((dx / len, dy / len))
+}
+
+/// How far an opposite-hand mark may be and still count as the other
+/// side of the same channel.
+const PARTNER_MAX_M: f64 = 500.0;
+
+/// The fraction of the buoyage radius around every mark that costs on
+/// BOTH sides — so a route on the right side still does not scrape it.
+const MARK_CLEARANCE_FRACTION: f64 = 0.25;
+
+/// Stamp every lateral mark's wrong side, plus a small all-round
+/// clearance disc. Returns the newly penalised cells.
+///
+/// A lateral mark's right side is the CHANNEL side, and that is not a
+/// function of the direction of travel: IALA keeps a port-hand mark to
+/// port only when proceeding in the conventional direction of buoyage
+/// (from seaward), and to starboard when leaving. So instead:
+///
+/// * the axis the wrong half-disc is split along is the first-pass
+///   path's local heading at the mark ([`local_axis`]);
+/// * the channel side is the side the nearest opposite-hand mark within
+///   [`PARTNER_MAX_M`] lies on (the other side of a gate: go between
+///   them) — when that mark is actually ACROSS the axis, not along it;
+/// * failing that, the side with less hard-blocked water within twice
+///   the radius (a lone mark marks a danger on its far side);
+/// * failing both, only the clearance disc applies.
+fn stamp_lateral_marks(
+    field: &mut Field,
+    constraints: &ArtifactConstraints,
+    weights: &ArtifactWeights,
+    path: &[WorldXy],
+) -> Vec<u32> {
+    let mut newly = Vec::new();
+    let radius_m = weights.buoyage_avoidance_radius_m;
+    let span = ((2.0 * radius_m / field.cell_size_m).ceil() as usize).max(2);
+    let lateral: Vec<(WorldXy, LateralSide)> = constraints
+        .marks
+        .iter()
+        .filter_map(|m| m.lateral_side(weights.iala_region).map(|s| (m.at, s)))
+        .collect();
+    for &(at, side) in &lateral {
+        let Some((ax, ay)) = local_axis(path, at, span) else {
+            continue;
+        };
+        // Normal to the axis; `n · v > 0` is one side, `< 0` the other.
+        let (nx, ny) = (-ay, ax);
+        let partner_max = radius_world_units(at, PARTNER_MAX_M);
+        let partner = lateral
+            .iter()
+            .filter(|&&(p, s)| s != side && p != at)
+            .map(|&(p, _)| ((p.x - at.x) as f64, (p.y - at.y) as f64))
+            .filter(|&(vx, vy)| (vx * vx + vy * vy).sqrt() <= partner_max)
+            .min_by(|a, b| (a.0 * a.0 + a.1 * a.1).total_cmp(&(b.0 * b.0 + b.1 * b.1)));
+        let channel_sign = partner
+            .and_then(|(vx, vy)| {
+                let across = nx * vx + ny * vy;
+                // Across the channel, not a mark further along the same
+                // edge's opposite-hand series.
+                (across.abs() >= 0.5 * (vx * vx + vy * vy).sqrt()).then(|| across.signum())
+            })
+            .or_else(|| danger_free_side(field, at, (nx, ny), 2.0 * radius_m));
+        let clear_r2 = {
+            let r = radius_world_units(at, radius_m * MARK_CLEARANCE_FRACTION);
+            r * r
+        };
+        stamp_mark_zone(
+            field,
+            at,
+            radius_m,
+            weights.buoyage_avoidance_weight,
+            |_, vy, vx| {
+                if vx * vx + vy * vy <= clear_r2 {
+                    return true;
+                }
+                match channel_sign {
+                    Some(s) => (nx * vx + ny * vy) * s < 0.0,
+                    None => false,
+                }
+            },
+            &mut newly,
+        );
+    }
+    newly
+}
+
+/// The sign (`±1` along `normal`) of the side of `at` with clearly less
+/// hard-blocked water within `radius_m`, or `None` when neither side has
+/// any or they are about even.
+fn danger_free_side(field: &Field, at: WorldXy, normal: (f64, f64), radius_m: f64) -> Option<f64> {
+    let r = radius_world_units(at, radius_m);
+    let cw = field.cell_world as i64;
+    let mcx = (at.x as i64 - field.origin_x as i64).div_euclid(cw);
+    let mcy = (at.y as i64 - field.origin_y as i64).div_euclid(cw);
+    let rc = (r / cw as f64).ceil() as i64 + 1;
+    let (mut pos, mut neg) = (0u32, 0u32);
+    for y in (mcy - rc).max(0)..=(mcy + rc).min(field.rows as i64 - 1) {
+        for x in (mcx - rc).max(0)..=(mcx + rc).min(field.cols as i64 - 1) {
+            let (x, y) = (x as i32, y as i32);
+            if field.flags[field.id(x, y) as usize] & F_HARD == 0 {
+                continue;
+            }
+            let c = field.centre_of((x, y));
+            let (vx, vy) = ((c.x - at.x) as f64, (c.y - at.y) as f64);
+            if vx * vx + vy * vy > r * r {
+                continue;
+            }
+            let d = normal.0 * vx + normal.1 * vy;
+            if d > 0.0 {
+                pos += 1;
+            } else if d < 0.0 {
+                neg += 1;
+            }
+        }
+    }
+    if pos.max(neg) == 0 || pos.min(neg) * 2 >= pos.max(neg) {
+        return None;
+    }
+    Some(if pos < neg { 1.0 } else { -1.0 })
 }
 
 /// A same-shape, empty-flags `Field` — for the throwaway coverage
@@ -971,6 +1219,7 @@ fn clone_shape(f: &Field) -> Field {
         flags: Vec::new(),
         mult: Vec::new(),
         graced: Vec::new(),
+        buoy: Vec::new(),
         lowest_mult: 1.0,
         ground_scale: f.ground_scale,
     }
@@ -1340,6 +1589,8 @@ pub(super) struct Traversal {
     pub cost_mm: i64,
     /// Did the chord cross any unknown (UNSARE / no-coverage) cell?
     pub touched_unknown: bool,
+    /// How many side-of-mark cells the chord crosses (with real span).
+    pub buoy_cells: u32,
 }
 
 impl Traversal {
@@ -1365,6 +1616,7 @@ impl Traversal {
 
         let mut cost = 0.0f64;
         let mut touched_unknown = false;
+        let mut buoy_cells = 0u32;
         // A corner crossing touches its two corner-adjacent cells at a
         // single point. One blocked corner cell is not entered (the
         // chord stays in the two open cells it actually traverses) and
@@ -1397,6 +1649,9 @@ impl Traversal {
             // passability and unknown-ness but charges no cost, exactly
             // as it is not traversed.
             cost += c.span() * len_m * field.multiplier(c.x, c.y);
+            if field.buoy.get(field.id(c.x, c.y) as usize) == Some(&true) {
+                buoy_cells += 1;
+            }
         }
         // Anything but reaching `b`'s own cell means the chord was never
         // proven clear all the way across — refuse it.
@@ -1406,6 +1661,7 @@ impl Traversal {
         Some(Traversal {
             cost_mm: (cost * super::cost::MM_PER_M).round() as i64,
             touched_unknown,
+            buoy_cells,
         })
     }
 }
@@ -1440,10 +1696,13 @@ fn raw_subpath_cost_mm(
     i: usize,
     mid: usize,
     turn_weight: f64,
-) -> Option<i64> {
+) -> Option<(i64, u32)> {
     let mut total: i64 = 0;
+    let mut buoy: u32 = 0;
     for k in i..mid {
-        total = total.saturating_add(Traversal::los(field, points[k], points[k + 1])?.cost_mm);
+        let t = Traversal::los(field, points[k], points[k + 1])?;
+        total = total.saturating_add(t.cost_mm);
+        buoy = buoy.saturating_add(t.buoy_cells);
     }
     for k in (i + 1)..mid {
         total = total.saturating_add(turn_cost_mm(
@@ -1451,7 +1710,7 @@ fn raw_subpath_cost_mm(
             turn_weight,
         ));
     }
-    Some(total)
+    Some((total, buoy))
 }
 
 /// §17 string-pulling with a COST-INTEGRATING line of sight — a shortcut
@@ -1475,8 +1734,14 @@ fn simplify(field: &Field, points: &[WorldXy], turn_weight: f64) -> Vec<WorldXy>
                 None => false,
                 Some(t) => match raw_subpath_cost_mm(field, points, i, mid, turn_weight) {
                     None => false,
-                    Some(raw) => {
+                    // Also never cross MORE side-of-mark cells than the
+                    // raw sub-path: those zones are a few cells across,
+                    // so the grid staircase's own length overhead (which
+                    // the shortcut saves) would otherwise pay for cutting
+                    // straight through them, well inside the tolerance.
+                    Some((raw, raw_buoy)) => {
                         (t.cost_mm as f64) <= (raw as f64) * (1.0 + SHORTCUT_COST_TOLERANCE)
+                            && t.buoy_cells <= raw_buoy
                     }
                 },
             };
@@ -1526,7 +1791,7 @@ pub(super) fn search(
 ) -> Option<SearchOutcome> {
     for (attempt, pad_m) in widen_attempts(from, to) {
         let corridor = corridor_with_pad(from, to, pad_m);
-        let Some(field) = build_field(
+        let Some(mut field) = build_field(
             &corridor,
             constraints,
             weights,
@@ -1552,11 +1817,38 @@ pub(super) fn search(
         let start_pt = field.centre_of(start);
         let goal_pt = field.centre_of(goal);
 
-        let (raw, cost_mm, expanded) = if start == goal {
+        let (mut raw, mut cost_mm, mut expanded) = if start == goal {
             (vec![field.id(start.0, start.1)], 0i64, 1u32)
         } else {
             astar(&field, start, goal)?
         };
+
+        // Lateral marks need the channel axis AT the mark, which only a
+        // found path gives: stamp their wrong sides along this path's
+        // local heading, then search again only if the path itself
+        // crosses a newly penalised cell. If it does not, raising the cost
+        // of cells off the path cannot make any other path cheaper, so
+        // the first path is already the answer.
+        if buoyage_on(weights) && start != goal {
+            let centres: Vec<WorldXy> = raw
+                .iter()
+                .map(|&id| field.centre_of(((id % field.cols) as i32, (id / field.cols) as i32)))
+                .collect();
+            let newly = stamp_lateral_marks(&mut field, constraints, weights, &centres);
+            if !newly.is_empty() {
+                let mut hit = vec![false; field.flags.len()];
+                for &i in &newly {
+                    hit[i as usize] = true;
+                }
+                if raw.iter().any(|&i| hit[i as usize]) {
+                    if let Some((r, c, e)) = astar(&field, start, goal) {
+                        raw = r;
+                        cost_mm = c;
+                        expanded = expanded.saturating_add(e);
+                    }
+                }
+            }
+        }
 
         let dense: Vec<WorldXy> = raw
             .iter()

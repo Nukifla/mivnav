@@ -90,6 +90,7 @@ use geo::{BooleanOps, BoundingRect, Buffer, Intersects};
 use crate::coords::{Extent, WorldXy};
 use crate::coverage::{cell_coverage, signed_area2_world, Coverage};
 use crate::model::{AttrValue, Cell, Feature, Geometry, Polygon};
+use crate::routing::buoyage::{buoy_marks, BuoyMark};
 use crate::routing::hazards::{
     entry_prohibited, finish_union, geo_ring, is_openable_bridge, push_areas,
     push_preferred_route_geometry, push_soft_avoid_geometry, radius_world_units, restricts_passage,
@@ -254,6 +255,10 @@ pub struct ArtifactConstraints {
     /// closed, and `UNSARE`. Feeds `check_manually_legs`, never the
     /// search.
     pub check_manually: Vec<Vec<WorldXy>>,
+    /// Lateral and cardinal marks, for the side-of-mark soft cost.
+    /// Authority-clipped like the polygon classes, so a coarse cell's
+    /// copy of a mark a finer cell also charts is dropped.
+    pub marks: Vec<BuoyMark>,
     /// The COARSEST §3.4 horizontal figure over every `M_QUAL` zone
     /// consulted (or the D/U figure when none was) — feeds
     /// [`super::ladder::finest_allowed_cell_m`].
@@ -374,6 +379,7 @@ pub struct CellConstraints {
     survey: Vec<geo::Polygon<f64>>,
     atba: Vec<geo::Polygon<f64>>,
     check_manually: Vec<geo::Polygon<f64>>,
+    marks: Vec<BuoyMark>,
     coarsest_horizontal_m: f64,
     finest_scale: u32,
 }
@@ -412,6 +418,10 @@ impl CellConstraints {
         ] {
             clip_polys(polys, finer_regions);
         }
+        self.marks.retain(|m| {
+            let p = geo::Point::new(m.at.x as f64, m.at.y as f64);
+            !finer_regions.iter().any(|r| r.intersects(&p))
+        });
     }
 }
 
@@ -1088,6 +1098,7 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
         survey,
         atba,
         check_manually,
+        marks: buoy_marks(cell),
         coarsest_horizontal_m,
         finest_scale,
     }
@@ -1134,10 +1145,12 @@ pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> Arti
     let mut survey: Vec<geo::Polygon<f64>> = Vec::new();
     let mut atba: Vec<geo::Polygon<f64>> = Vec::new();
     let mut check_manually: Vec<geo::Polygon<f64>> = Vec::new();
+    let mut marks: Vec<BuoyMark> = Vec::new();
     let mut coarsest_horizontal_m: f64 = 0.0;
     let mut finest_scale: u32 = 0;
 
     for p in parts {
+        marks.extend(p.marks.iter().copied());
         hard.extend(p.hard.iter().cloned());
         depth_avoid.extend(p.depth_avoid.iter().cloned());
         depth_soft.extend(p.depth_soft.iter().cloned());
@@ -1173,6 +1186,7 @@ pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> Arti
         survey: rings_of(survey),
         atba: rings_of(atba),
         check_manually: rings_of(check_manually),
+        marks,
         catzoc_horizontal_m: coarsest_horizontal_m,
         compilation_scale: finest_scale,
     }
@@ -1598,7 +1612,10 @@ mod tests {
         let below = geo::MultiPolygon::new(vec![rect(-10.0, -10.0, 1010.0, 500.0)]);
         let above = geo::MultiPolygon::new(vec![rect(-10.0, 500.5, 1010.0, 1010.0)]);
         clip_polys(&mut polys, &[below, above]);
-        assert!(polys.is_empty(), "a 0.5-unit seam strip must not survive: {polys:?}");
+        assert!(
+            polys.is_empty(),
+            "a 0.5-unit seam strip must not survive: {polys:?}"
+        );
     }
 
     #[test]
