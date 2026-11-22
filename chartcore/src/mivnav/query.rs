@@ -428,12 +428,6 @@ pub fn topology_route_demoting(
     )
 }
 
-/// One outgoing edge in [`route_core`]'s adjacency: `(portal id,
-/// neighbour (tile, piece) node, edge length in metres, soft-preference
-/// multiplier, §11 additive penalty in mm)`. A named alias purely to
-/// satisfy clippy's `type_complexity`, same reason [`RankKey`] exists.
-type AdjEdge = (u32, u64, f64, f64, i64);
-
 /// [`route_core`]'s open-list entry — `OpenNode`'s exact ordering
 /// (`f`, then `h`, then id), over a `(tile, piece)` node id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -517,29 +511,33 @@ fn route_core(
         )
     };
 
-    // tile -> [one `AdjEdge` per usable outgoing portal], built once,
-    // filtered to portals this vessel's draft can actually use AND
-    // (Phase 7) to portals whose crossing is not directionally
-    // forbidden. `BTreeMap`/`Vec` only — see the module docs'
-    // determinism section for why a `HashMap` here would still be safe,
-    // but there is no need to reach for one when the key space is
-    // already orderable.
-    // Nodes are `(tile, piece)` ([`Portal::piece`]), packed by [`node`]:
-    // a tile split inside must not be crossed from one piece to another.
-    let node = |tile: u32, piece: u16| (u64::from(tile) << 16) | u64::from(piece);
-    let tile_of = |n: u64| (n >> 16) as u32;
-    let mut adjacency: BTreeMap<u64, Vec<AdjEdge>> = BTreeMap::new();
-    for p in portals {
+    // The search runs over portal CROSSINGS, not tiles: a node is "just
+    // crossed portal p, now in (p.neighbour_tile, p.neighbour_piece) at
+    // p's crossing point", and a step to the next portal q out of that
+    // (tile, piece) costs the straight distance between the two crossing
+    // points. Costing tile centre to tile centre biased routes away from
+    // open water: the bake makes open water a few huge tiles, so crossing
+    // one looked like a detour to its far-away centre, and the search
+    // hugged the coast through chains of small tiles (Nissum Bredning:
+    // along the south shore instead of across the deep middle). Pieces
+    // ([`Portal::piece`]) keep a tile split inside from being crossed.
+    //
+    // Usable portals only: this vessel's draft, and (Phase 7) not
+    // directionally forbidden. `BTreeMap`/`Vec` only, for determinism.
+    let piece_node = |tile: u32, piece: u16| (u64::from(tile) << 16) | u64::from(piece);
+    struct Usable {
+        ix: usize,
+        at: WorldXy,
+        multiplier: f64,
+        penalty_mm: i64,
+    }
+    let mut usable: Vec<Usable> = Vec::new();
+    let mut out_of: BTreeMap<u64, Vec<usize>> = BTreeMap::new(); // (tile, piece) -> usable ix
+    for (ix, p) in portals.iter().enumerate() {
         if p.max_draft_dm < required_draft_dm {
             continue;
         }
-        let (Some(a), Some(b)) = (
-            built.tiles.get(p.tile as usize),
-            built.tiles.get(p.neighbour_tile as usize),
-        ) else {
-            continue;
-        };
-        let directional_penalty_mm = match portal_rule(p) {
+        let penalty_mm = match portal_rule(p) {
             // §11: against the charted traffic flow — the edge does not
             // exist for this direction. The reverse directed portal is
             // a separate record and is judged on its own bearing.
@@ -547,125 +545,150 @@ fn route_core(
             TransitionRule::Penalized { extra_mm } => extra_mm.max(0),
             _ => 0,
         };
-        adjacency.entry(node(p.tile, p.piece)).or_default().push((
-            p.id,
-            node(p.neighbour_tile, p.neighbour_piece),
-            a.centre_distance_m(b),
-            portal_multiplier(p, weights),
-            directional_penalty_mm,
-        ));
+        let Some(at) = portal_crossing_point(built, p) else {
+            continue;
+        };
+        out_of
+            .entry(piece_node(p.tile, p.piece))
+            .or_default()
+            .push(usable.len());
+        usable.push(Usable {
+            ix,
+            at,
+            multiplier: portal_multiplier(p, weights),
+            penalty_mm,
+        });
     }
 
-    let heuristic = |tile: u32| -> i64 {
-        let d = built
-            .tiles
-            .get(tile as usize)
-            .map_or(0.0, |t| t.centre_distance_m(goal_entry));
-        heuristic_mm(d, MIN_MULTIPLIER)
+    let start_at = built.tiles[start_tile as usize].extent().midpoint();
+    let goal_at = goal_entry.extent().midpoint();
+    // Node ids: `0..usable.len()` the portal crossings, plus two virtual
+    // nodes for the start and the goal.
+    let start_node = usable.len() as u64;
+    let goal_node = start_node + 1;
+    let point_of = |n: u64| -> WorldXy {
+        if n == start_node {
+            start_at
+        } else if n == goal_node {
+            goal_at
+        } else {
+            usable[n as usize].at
+        }
     };
-
-    let mut g: HashMap<u64, i64> = HashMap::new();
-    let mut came_from: HashMap<u64, (u32, u64)> = HashMap::new(); // node -> (portal id, prev node)
-    let mut open: BinaryHeap<Reverse<GraphOpen>> = BinaryHeap::new();
+    let heuristic =
+        |n: u64| -> i64 { heuristic_mm(world_distance_m(point_of(n), goal_at), MIN_MULTIPLIER) };
 
     // Every piece of the start tile is a source: the endpoint legs are
     // the fine search's to verify, only tiles crossed THROUGH must not
     // jump between pieces.
-    let mut starts: Vec<u64> = portals
+    let mut start_pieces: Vec<u64> = portals
         .iter()
         .filter_map(|p| {
             if p.tile == start_tile {
-                Some(node(p.tile, p.piece))
+                Some(piece_node(p.tile, p.piece))
             } else if p.neighbour_tile == start_tile {
-                Some(node(p.neighbour_tile, p.neighbour_piece))
+                Some(piece_node(p.neighbour_tile, p.neighbour_piece))
             } else {
                 None
             }
         })
         .collect();
-    starts.sort_unstable();
-    starts.dedup();
-    if starts.is_empty() {
-        starts.push(node(start_tile, 0));
-    }
-    let h0 = heuristic(start_tile);
-    for &s in &starts {
-        g.insert(s, 0);
-        open.push(Reverse(GraphOpen {
-            f: h0,
-            h: h0,
-            cell_id: s,
-        }));
-    }
-    let mut reached_goal: Option<u64> = None;
+    start_pieces.sort_unstable();
+    start_pieces.dedup();
+
+    let mut g: HashMap<u64, i64> = HashMap::new();
+    let mut came_from: HashMap<u64, u64> = HashMap::new(); // node -> previous node
+    let mut open: BinaryHeap<Reverse<GraphOpen>> = BinaryHeap::new();
+    g.insert(start_node, 0);
+    let h0 = heuristic(start_node);
+    open.push(Reverse(GraphOpen {
+        f: h0,
+        h: h0,
+        cell_id: start_node,
+    }));
+    let mut reached = false;
 
     while let Some(Reverse(open_node)) = open.pop() {
         let here = open_node.cell_id;
-        let tile = tile_of(here);
         let g_here = *g.get(&here).unwrap_or(&i64::MAX);
-        // Stale lazy-deleted entry: a cheaper path to `tile` was already
-        // relaxed after this one was pushed. `node.f` was computed from
-        // the `g` in effect at push time, so a mismatch against the
-        // CURRENT best proves this entry is obsolete.
+        // Stale lazy-deleted entry: a cheaper path to `here` was already
+        // relaxed after this one was pushed.
         if open_node.f != g_here.saturating_add(open_node.h) {
             continue;
         }
-        if tile == goal_tile {
-            reached_goal = Some(here);
+        if here == goal_node {
+            reached = true;
             break;
         }
-        let Some(edges) = adjacency.get(&here) else {
-            continue;
-        };
-        for &(portal_id, neighbour, length_m, multiplier, directional_penalty_mm) in edges {
-            // §11's additive penalty is applied AFTER the soft-preference
-            // multiplier (it is a fixed cost in mm, not a scale), and is
-            // non-negative — so the search heuristic ([`heuristic_mm`] at
-            // [`MIN_MULTIPLIER`]) stays an admissible lower bound exactly
-            // as it was: forbidden edges only remove options, a penalty
-            // only raises real cost.
-            let step = step_cost_mm(length_m, multiplier).saturating_add(directional_penalty_mm);
+        let from_at = point_of(here);
+        // Where we are, and which portals lead on from there.
+        let mut next: Vec<(u64, i64)> = Vec::new();
+        if here == start_node {
+            for &sp in &start_pieces {
+                for &u in out_of.get(&sp).map(Vec::as_slice).unwrap_or(&[]) {
+                    let q = &usable[u];
+                    let step = step_cost_mm(world_distance_m(from_at, q.at), q.multiplier)
+                        .saturating_add(q.penalty_mm);
+                    next.push((u as u64, step));
+                }
+            }
+        } else {
+            let p = &portals[usable[here as usize].ix];
+            if p.neighbour_tile == goal_tile {
+                next.push((
+                    goal_node,
+                    step_cost_mm(world_distance_m(from_at, goal_at), 1.0),
+                ));
+            }
+            let at_piece = piece_node(p.neighbour_tile, p.neighbour_piece);
+            for &u in out_of.get(&at_piece).map(Vec::as_slice).unwrap_or(&[]) {
+                let q = &usable[u];
+                let step = step_cost_mm(world_distance_m(from_at, q.at), q.multiplier)
+                    .saturating_add(q.penalty_mm);
+                next.push((u as u64, step));
+            }
+        }
+        for (n, step) in next {
             let candidate = g_here.saturating_add(step);
-            if candidate < *g.get(&neighbour).unwrap_or(&i64::MAX) {
-                g.insert(neighbour, candidate);
-                came_from.insert(neighbour, (portal_id, here));
-                let h = heuristic(tile_of(neighbour));
+            if candidate < *g.get(&n).unwrap_or(&i64::MAX) {
+                g.insert(n, candidate);
+                came_from.insert(n, here);
+                let h = heuristic(n);
                 open.push(Reverse(GraphOpen {
                     f: candidate.saturating_add(h),
                     h,
-                    cell_id: neighbour,
+                    cell_id: n,
                 }));
             }
         }
     }
+    if !reached {
+        return None;
+    }
 
-    let goal_node = reached_goal?;
     let cost_mm = *g.get(&goal_node)?;
     let mut hops = Vec::new();
     let mut current = goal_node;
-    // Bounded by `built.tiles.len()`: a real path never revisits a tile
-    // (`g` only accepts a STRICTLY smaller cost, so a real cycle back to
-    // an already-settled tile could never have been relaxed), so this
-    // cannot fire on well-formed data — defense-in-depth against a
-    // corrupted/degenerate `BuiltRegion` where two distinct tile indices
-    // share an identical centre point (a zero-length edge), the one
-    // shape that could otherwise turn this walk into an infinite loop.
-    for _ in 0..=built.tiles.len() {
-        if starts.contains(&current) {
+    // Bounded: a node is only relaxed on a strictly cheaper cost, so the
+    // back-pointers cannot cycle on well-formed data; the bound guards a
+    // degenerate input (zero-length steps) anyway.
+    for _ in 0..=usable.len() + 1 {
+        let &prev = came_from.get(&current)?;
+        if prev == start_node {
             break;
         }
-        let &(portal, prev) = came_from.get(&current)?;
+        let p = &portals[usable[prev as usize].ix];
         hops.push(TopologyHop {
-            portal,
-            tile: tile_of(prev),
-            neighbour_tile: tile_of(current),
+            portal: p.id,
+            tile: p.tile,
+            neighbour_tile: p.neighbour_tile,
         });
         current = prev;
     }
-    if !starts.contains(&current) {
+    hops.reverse();
+    if hops.first().is_some_and(|h| h.tile != start_tile) {
         return None; // corrupted input outran the bound above
     }
-    hops.reverse();
 
     // §8.3 demotion: which portals ON this route are marginal-width at
     // `min_beam_dm`. `min_beam_dm == 0` short-circuits to empty. Looked

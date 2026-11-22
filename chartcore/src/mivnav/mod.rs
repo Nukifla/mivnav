@@ -170,8 +170,8 @@ pub use build::{
     build_region, decode_u16_column, encode_u16_column, BuildProgress, BuildReport, BuiltRegion,
 };
 pub use coarse::{
-    coarse_polyline, coarse_polyline_with_endpoints, straighten_polyline, CellNavigable,
-    MIN_COARSE_LEG_M,
+    coarse_polyline, coarse_polyline_with_endpoints, coarse_polyline_with_endpoints_deep,
+    straighten_polyline, CellNavigable, MIN_COARSE_LEG_M,
 };
 pub use directional::{
     bearing_deg, build_directional_semantics, edge_allowed, DirectionalMark, DirectionalSemantics,

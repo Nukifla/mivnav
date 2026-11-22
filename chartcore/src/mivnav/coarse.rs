@@ -80,12 +80,22 @@ pub fn coarse_polyline(
     portals: &[Portal],
     route: &TopologyRoute,
 ) -> Vec<WorldXy> {
+    coarse_polyline_by(portals, route, |p| portal_crossing_point(built, p))
+}
+
+/// [`coarse_polyline`] with each hop placed by `point_of` instead of
+/// [`portal_crossing_point`].
+fn coarse_polyline_by(
+    portals: &[Portal],
+    route: &TopologyRoute,
+    point_of: impl Fn(&Portal) -> Option<WorldXy>,
+) -> Vec<WorldXy> {
     let mut out: Vec<WorldXy> = Vec::with_capacity(route.hops.len());
     for hop in &route.hops {
         let Some(portal) = portals.get(hop.portal as usize) else {
             continue;
         };
-        let Some(pt) = portal_crossing_point(built, portal) else {
+        let Some(pt) = point_of(portal) else {
             continue;
         };
         if let Some(&last) = out.last() {
@@ -109,7 +119,27 @@ pub fn coarse_polyline_with_endpoints(
     from: WorldXy,
     to: WorldXy,
 ) -> Vec<WorldXy> {
-    let interior = coarse_polyline(built, portals, route);
+    with_endpoints(coarse_polyline(built, portals, route), from, to)
+}
+
+/// [`coarse_polyline_with_endpoints`], each hop placed at the deepest part
+/// of its crossing ([`super::portals::portal_deep_point`]) rather than its
+/// middle — what a stitched route should actually aim at.
+pub fn coarse_polyline_with_endpoints_deep(
+    built: &BuiltRegion,
+    portals: &[Portal],
+    route: &TopologyRoute,
+    from: WorldXy,
+    to: WorldXy,
+    depth_min_at: &impl Fn(usize) -> Option<u16>,
+) -> Vec<WorldXy> {
+    let interior = coarse_polyline_by(portals, route, |p| {
+        super::portals::portal_deep_point(built, p, depth_min_at)
+    });
+    with_endpoints(interior, from, to)
+}
+
+fn with_endpoints(interior: Vec<WorldXy>, from: WorldXy, to: WorldXy) -> Vec<WorldXy> {
     let mut out: Vec<WorldXy> = Vec::with_capacity(interior.len() + 2);
     out.push(from);
     for pt in interior {

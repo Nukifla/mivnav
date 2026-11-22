@@ -3433,7 +3433,7 @@ fn mivnav_coarse_route(
 ) -> PyResult<Option<MivnavCoarseRoute>> {
     use crate::coords::{lat_lon_to_world, worldx_to_lon, worldy_to_lat};
     use crate::mivnav::{
-        artifact_cache, band_to_dm, coarse_polyline_with_endpoints, select_band, select_band_index,
+        artifact_cache, band_to_dm, select_band, select_band_index,
         topology_route_graced_demoting, ChartSetIdentity, TopologyWeights,
     };
 
@@ -3479,7 +3479,15 @@ fn mivnav_coarse_route(
             return Ok(None);
         };
 
-        let raw = coarse_polyline_with_endpoints(built, &band.portals, &topo, from, to);
+        let depth_min_at = |g: usize| art.depth_min_at(g);
+        let raw = crate::mivnav::coarse_polyline_with_endpoints_deep(
+            built,
+            &band.portals,
+            &topo,
+            from,
+            to,
+            &depth_min_at,
+        );
         let band_dm = band_to_dm(required_depth_m);
         let nav = |g: usize| art.surely_navigable_cell(g, band_dm);
         let straight = crate::mivnav::straighten_polyline(built, &nav, &raw);
