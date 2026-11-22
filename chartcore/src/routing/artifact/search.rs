@@ -377,18 +377,39 @@ impl Corridor {
 /// length — two factors can clamp to the identical pad, and rebuilding a
 /// byte-identical grid twice changes nothing but the clock. Same dedup
 /// `routing::raster::widen_attempts_for` performs.
+///
+/// Short legs first get a TIGHT attempt (`TIGHT_PAD_FACTOR` of the leg,
+/// at least `TIGHT_PAD_FLOOR_M`): with only the 2 km floor, every leg
+/// searched a box of at least ~4.4 km, which the cell budget caps at
+/// 8 m cells — even in a harbour charted at 1:4000, where 2 m is
+/// allowed. A 20–30 m marina entrance (Aarhus) was then 2–3 cells wide
+/// and came out as a staircase. Nothing that found a path before stops
+/// finding one: the floor-padded attempts still follow.
 fn widen_attempts(from: WorldXy, to: WorldXy) -> Vec<(u32, f64)> {
     let (ex, ey) = sm_from_world(to, from);
     let direct_m = (ex * ex + ey * ey).sqrt();
-    let mut out: Vec<(u32, f64)> = Vec::with_capacity(CORRIDOR_PAD_FACTORS.len());
-    for (i, &f) in CORRIDOR_PAD_FACTORS.iter().enumerate() {
-        let pad = (direct_m * f).clamp(CORRIDOR_PAD_FLOOR_M, CORRIDOR_PAD_CAP_M);
+    let mut pads: Vec<f64> = Vec::with_capacity(CORRIDOR_PAD_FACTORS.len() + 1);
+    let tight = (direct_m * TIGHT_PAD_FACTOR).max(TIGHT_PAD_FLOOR_M);
+    if tight < CORRIDOR_PAD_FLOOR_M {
+        pads.push(tight);
+    }
+    for &f in &CORRIDOR_PAD_FACTORS {
+        pads.push((direct_m * f).clamp(CORRIDOR_PAD_FLOOR_M, CORRIDOR_PAD_CAP_M));
+    }
+    let mut out: Vec<(u32, f64)> = Vec::with_capacity(pads.len());
+    for pad in pads {
         if out.last().map(|&(_, p)| p) != Some(pad) {
-            out.push((i as u32, pad));
+            out.push((out.len() as u32, pad));
         }
     }
     out
 }
+
+/// [`widen_attempts`]' tight first attempt: this fraction of the leg's
+/// own length as pad…
+const TIGHT_PAD_FACTOR: f64 = 0.3;
+/// …but never less than this, metres.
+const TIGHT_PAD_FLOOR_M: f64 = 250.0;
 
 /// The flag/cost grid plus everything needed to map between world
 /// coordinates and cell ids.
@@ -1344,8 +1365,31 @@ impl Traversal {
 
         let mut cost = 0.0f64;
         let mut touched_unknown = false;
+        // A corner crossing touches its two corner-adjacent cells at a
+        // single point. One blocked corner cell is not entered (the
+        // chord stays in the two open cells it actually traverses) and
+        // cannot hide a hazard there: hazard outlines are stamped by
+        // supercover, so an outline through that corner point would have
+        // blocked the traversed cells too. Only BOTH blocked is a
+        // diagonal wall the chord would slip through — §4.4's rule, and
+        // the corner doubling's documented purpose. Refusing on either
+        // left a staircase along every diagonal wall (Aarhus marina
+        // entrance), since no chord between stair points could pass.
+        let mut corner_blocked: Option<bool> = None;
         for c in &mut walk {
-            if !field.walkable(c.x, c.y) {
+            let walkable = field.walkable(c.x, c.y);
+            if c.span() == 0.0 {
+                match corner_blocked.take() {
+                    None => corner_blocked = Some(!walkable),
+                    Some(other) if other && !walkable => return None,
+                    Some(_) => {}
+                }
+                if walkable {
+                    touched_unknown |= field.unknown(c.x, c.y);
+                }
+                continue;
+            }
+            if !walkable {
                 return None;
             }
             touched_unknown |= field.unknown(c.x, c.y);
@@ -1698,6 +1742,33 @@ mod tests {
         let clear = Traversal::los(&f, a, lat_lon_to_world(LAT - 0.01, LON - 0.015))
             .expect("a chord in open water is clear");
         assert!(clear.cost_mm > 0);
+    }
+
+    #[test]
+    fn los_passes_one_blocked_corner_cell_but_not_a_diagonal_wall() {
+        // A chord from cell centre to cell centre two cells diagonally
+        // away crosses exact cell corners. One blocked corner-adjacent
+        // cell is only touched at a point; both blocked is a wall.
+        let mut f = field_with(vec![]);
+        let (cx, cy) = (f.cols as i32 / 2, f.rows as i32 / 2);
+        let a = f.centre_of((cx, cy));
+        let b = f.centre_of((cx + 2, cy + 2));
+        assert!(Traversal::los(&f, a, b).is_some(), "open water");
+
+        let block = |f: &mut Field, x: i32, y: i32| {
+            let i = f.id(x, y) as usize;
+            f.flags[i] |= F_HARD;
+        };
+        block(&mut f, cx + 1, cy);
+        assert!(
+            Traversal::los(&f, a, b).is_some(),
+            "a single blocked corner cell is touched, not entered"
+        );
+        block(&mut f, cx, cy + 1);
+        assert!(
+            Traversal::los(&f, a, b).is_none(),
+            "two diagonally touching blocked cells are a wall"
+        );
     }
 
     #[test]
