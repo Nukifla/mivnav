@@ -416,6 +416,7 @@ pub fn topology_route_demoting(
     semantics: Option<&DirectionalSemantics>,
     weights: TopologyWeights,
 ) -> Option<TopologyRoute> {
+    let rules = portal_rules(built, portals, required_draft_dm, semantics);
     route_core(
         built,
         portals,
@@ -423,7 +424,7 @@ pub fn topology_route_demoting(
         goal_tile,
         required_draft_dm,
         min_beam_dm,
-        semantics,
+        rules.as_deref(),
         weights,
     )
 }
@@ -452,6 +453,53 @@ impl PartialOrd for GraphOpen {
     }
 }
 
+/// §11: the directional verdict for crossing each of `portals` (by
+/// index), or `None` when no directional store was passed or it charts
+/// nothing. Computed once per query, not per search: it scans every flow
+/// zone and lateral mark for each portal, which dominated the graced
+/// search's up-to-64 start/goal pairs (Copenhagen→Helsingør: minutes).
+/// Portals this draft cannot use are skipped (`Allowed`, never read).
+///
+/// The bearing is the COARSE tile-centre-to-tile-centre one, NOT the
+/// exact heading through the portal's own navigable gap: for an oblique
+/// or size-mismatched tile pair those can differ by tens of degrees.
+/// `DirectionalSemantics::rule_for_crossing` carries a deliberate margin
+/// past 90° (`directional::AGAINST_FLOW_COS_MAX`) precisely so a coarse
+/// bearing near a right angle never *forbids* — the safe direction on an
+/// approximate measurement is to keep the edge.
+fn portal_rules(
+    built: &BuiltRegion,
+    portals: &[Portal],
+    required_draft_dm: u16,
+    semantics: Option<&DirectionalSemantics>,
+) -> Option<Vec<TransitionRule>> {
+    let sem = semantics.filter(|s| !s.is_empty())?;
+    let sem = super::directional::CrossingRules::new(sem);
+    Some(
+        portals
+            .iter()
+            .map(|p| {
+                if p.max_draft_dm < required_draft_dm {
+                    return TransitionRule::Allowed;
+                }
+                let (Some(a), Some(b)) = (
+                    built.tiles.get(p.tile as usize),
+                    built.tiles.get(p.neighbour_tile as usize),
+                ) else {
+                    return TransitionRule::Allowed;
+                };
+                let Some(crossing) = portal_crossing_point(built, p) else {
+                    return TransitionRule::Allowed;
+                };
+                sem.rule_for_crossing(
+                    crossing,
+                    bearing_deg(a.extent().midpoint(), b.extent().midpoint()),
+                )
+            })
+            .collect(),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn route_core(
     built: &BuiltRegion,
@@ -460,7 +508,7 @@ fn route_core(
     goal_tile: u32,
     required_draft_dm: u16,
     min_beam_dm: u16,
-    semantics: Option<&DirectionalSemantics>,
+    rules: Option<&[TransitionRule]>,
     weights: TopologyWeights,
 ) -> Option<TopologyRoute> {
     built.tiles.get(start_tile as usize)?;
@@ -476,39 +524,10 @@ fn route_core(
         });
     }
 
-    // A cheap no-op when no directional store was passed, or it charts
-    // nothing — skip the per-portal crossing-point / bearing work
-    // entirely and behave exactly as the pre-Phase-7 search.
-    let semantics = semantics.filter(|s| !s.is_empty());
-
-    // §11: the directional verdict for crossing directed portal `p`. The
-    // bearing is the COARSE tile-centre-to-tile-centre one (the same
-    // approximation the rest of this layer uses — `centre_distance_m`,
-    // `corridor_extent`), NOT the exact heading through the portal's own
-    // navigable gap: for an oblique or size-mismatched tile pair those
-    // can differ by tens of degrees. `DirectionalSemantics::
-    // rule_for_crossing` carries a deliberate margin past 90°
-    // (`directional::AGAINST_FLOW_COS_MAX`) precisely so a coarse bearing
-    // near a right angle never *forbids* — a `Forbidden` verdict deletes
-    // the edge, and the safe direction on an approximate measurement is
-    // to keep it. `None` here means "no directional store" -> `Allowed`.
-    let portal_rule = |p: &Portal| -> TransitionRule {
-        let Some(sem) = semantics else {
-            return TransitionRule::Allowed;
-        };
-        let (Some(a), Some(b)) = (
-            built.tiles.get(p.tile as usize),
-            built.tiles.get(p.neighbour_tile as usize),
-        ) else {
-            return TransitionRule::Allowed;
-        };
-        let Some(crossing) = portal_crossing_point(built, p) else {
-            return TransitionRule::Allowed;
-        };
-        sem.rule_for_crossing(
-            crossing,
-            bearing_deg(a.extent().midpoint(), b.extent().midpoint()),
-        )
+    let portal_rule = |ix: usize| -> TransitionRule {
+        rules
+            .and_then(|r| r.get(ix).copied())
+            .unwrap_or(TransitionRule::Allowed)
     };
 
     // The search runs over portal CROSSINGS, not tiles: a node is "just
@@ -537,7 +556,7 @@ fn route_core(
         if p.max_draft_dm < required_draft_dm {
             continue;
         }
-        let penalty_mm = match portal_rule(p) {
+        let penalty_mm = match portal_rule(ix) {
             // §11: against the charted traffic flow — the edge does not
             // exist for this direction. The reverse directed portal is
             // a separate record and is judged on its own bearing.
@@ -719,7 +738,7 @@ fn route_core(
     // this only reports it), same `find`-by-id-not-index discipline the
     // demotion pass above uses so a filtered/reordered `portals` slice
     // stays safe. Empty whenever no directional store was in play.
-    let directional_penalized_portals: Vec<u32> = if semantics.is_none() {
+    let directional_penalized_portals: Vec<u32> = if rules.is_none() {
         Vec::new()
     } else {
         let mut ids: Vec<u32> = hops
@@ -727,8 +746,8 @@ fn route_core(
             .filter(|hop| {
                 portals
                     .iter()
-                    .find(|p| p.id == hop.portal)
-                    .map(&portal_rule)
+                    .position(|p| p.id == hop.portal)
+                    .map(portal_rule)
                     .is_some_and(|r| matches!(r, TransitionRule::Penalized { .. }))
             })
             .map(|hop| hop.portal)
@@ -1060,6 +1079,7 @@ fn graced_core(
     // named alias, not an inline tuple type, purely to satisfy clippy's
     // `type_complexity` — same reason `shortcuts.rs`'s own `SeamKey`
     // exists.
+    let rules = portal_rules(built, portals, required_draft_dm, semantics);
     let mut best: Option<(RankKey, TopologyRoute, Snap, Snap)> = None;
     for &(start_d, start) in &starts {
         for &(goal_d, goal) in &goals {
@@ -1070,7 +1090,7 @@ fn graced_core(
                 goal.tile,
                 required_draft_dm,
                 min_beam_dm,
-                semantics,
+                rules.as_deref(),
                 weights,
             ) else {
                 continue;

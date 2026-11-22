@@ -256,36 +256,113 @@ impl DirectionalSemantics {
     /// [`LATERAL_MAX_PENALTY_MM`]`, summed and capped; a nonzero sum is
     /// [`TransitionRule::Penalized`], zero is [`TransitionRule::Allowed`].
     pub fn rule_for_crossing(&self, point: WorldXy, bearing_deg: f64) -> TransitionRule {
-        for zone in &self.flow_zones {
-            if !rings_contain(&zone.rings, point) {
-                continue;
-            }
-            let along = (bearing_deg - zone.orient_deg).to_radians().cos();
-            if along < AGAINST_FLOW_COS_MAX {
-                return TransitionRule::Forbidden;
-            }
-        }
+        rule_from(
+            self.flow_zones.iter(),
+            self.marks.iter(),
+            point,
+            bearing_deg,
+        )
+    }
+}
 
-        let mut penalty_mm: i64 = 0;
-        for mark in &self.marks {
-            let dist_m = world_distance_m(point, mark.pos);
-            if dist_m >= LATERAL_RADIUS_M {
-                continue;
-            }
-            if !wrong_side(mark.side, point, mark.pos, bearing_deg) {
-                continue;
-            }
-            let graded = (1.0 - dist_m / LATERAL_RADIUS_M) * LATERAL_MAX_PENALTY_MM as f64;
-            penalty_mm = penalty_mm.saturating_add(graded.round() as i64);
+/// [`DirectionalSemantics::rule_for_crossing`] for many points: zone
+/// bounding boxes and marks sorted by x, so each query only runs the
+/// exact tests on zones and marks that can be near it. Same answers —
+/// the prefilters are supersets and the order of zones/marks does not
+/// change the verdict. The coarse search asks this once per portal (tens
+/// of thousands), where the plain scan cost seconds to minutes.
+pub struct CrossingRules<'a> {
+    sem: &'a DirectionalSemantics,
+    /// `(xmin, xmax, ymin, ymax)` per flow zone, over all its rings.
+    zone_boxes: Vec<(i32, i32, i32, i32)>,
+    /// Indices into `sem.marks`, sorted by `pos.x`.
+    marks_by_x: Vec<usize>,
+}
+
+impl<'a> CrossingRules<'a> {
+    pub fn new(sem: &'a DirectionalSemantics) -> Self {
+        let zone_boxes = sem
+            .flow_zones
+            .iter()
+            .map(|z| {
+                z.rings.iter().flatten().fold(
+                    (i32::MAX, i32::MIN, i32::MAX, i32::MIN),
+                    |(x0, x1, y0, y1), p| (x0.min(p.x), x1.max(p.x), y0.min(p.y), y1.max(p.y)),
+                )
+            })
+            .collect();
+        let mut marks_by_x: Vec<usize> = (0..sem.marks.len()).collect();
+        marks_by_x.sort_by_key(|&i| sem.marks[i].pos.x);
+        Self {
+            sem,
+            zone_boxes,
+            marks_by_x,
         }
-        let penalty_mm = penalty_mm.clamp(0, LATERAL_MAX_PENALTY_MM);
-        if penalty_mm > 0 {
-            TransitionRule::Penalized {
-                extra_mm: penalty_mm,
-            }
-        } else {
-            TransitionRule::Allowed
+    }
+
+    pub fn rule_for_crossing(&self, point: WorldXy, bearing_deg: f64) -> TransitionRule {
+        let zones = self
+            .sem
+            .flow_zones
+            .iter()
+            .zip(&self.zone_boxes)
+            .filter(|(_, &(x0, x1, y0, y1))| {
+                (x0..=x1).contains(&point.x) && (y0..=y1).contains(&point.y)
+            })
+            .map(|(z, _)| z);
+        // Twice the radius in world units plus a little: a generous
+        // superset; the exact distance test still decides.
+        let reach = (crate::routing::hazards::radius_world_units(point, LATERAL_RADIUS_M) * 2.0)
+            as i64
+            + 16;
+        let (lo, hi) = (i64::from(point.x) - reach, i64::from(point.x) + reach);
+        let first = self
+            .marks_by_x
+            .partition_point(|&i| i64::from(self.sem.marks[i].pos.x) < lo);
+        let marks = self.marks_by_x[first..]
+            .iter()
+            .map(|&i| &self.sem.marks[i])
+            .take_while(move |m| i64::from(m.pos.x) <= hi)
+            .filter(move |m| (i64::from(m.pos.y) - i64::from(point.y)).abs() <= reach);
+        rule_from(zones, marks, point, bearing_deg)
+    }
+}
+
+fn rule_from<'a>(
+    zones: impl Iterator<Item = &'a FlowZone>,
+    marks: impl Iterator<Item = &'a DirectionalMark>,
+    point: WorldXy,
+    bearing_deg: f64,
+) -> TransitionRule {
+    for zone in zones {
+        if !rings_contain(&zone.rings, point) {
+            continue;
         }
+        let along = (bearing_deg - zone.orient_deg).to_radians().cos();
+        if along < AGAINST_FLOW_COS_MAX {
+            return TransitionRule::Forbidden;
+        }
+    }
+
+    let mut penalty_mm: i64 = 0;
+    for mark in marks {
+        let dist_m = world_distance_m(point, mark.pos);
+        if dist_m >= LATERAL_RADIUS_M {
+            continue;
+        }
+        if !wrong_side(mark.side, point, mark.pos, bearing_deg) {
+            continue;
+        }
+        let graded = (1.0 - dist_m / LATERAL_RADIUS_M) * LATERAL_MAX_PENALTY_MM as f64;
+        penalty_mm = penalty_mm.saturating_add(graded.round() as i64);
+    }
+    let penalty_mm = penalty_mm.clamp(0, LATERAL_MAX_PENALTY_MM);
+    if penalty_mm > 0 {
+        TransitionRule::Penalized {
+            extra_mm: penalty_mm,
+        }
+    } else {
+        TransitionRule::Allowed
     }
 }
 
