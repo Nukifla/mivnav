@@ -28,7 +28,7 @@ frontend_port := "5173"
 # chartcore + the built frontend/dist) is rsynced into on the Pi, where it is
 # built natively with `uv sync`. `just deploy pi@boat.local` overrides the
 # target. The systemd unit hardcodes /home/pi paths, so change them together.
-deploy_target := "pi@boat.local"
+deploy_target := "pi@192.168.8.3"
 deploy_dir := "/home/pi/mivnav"
 
 # S-52 presentation-library commit fetched onto the Pi (buoys/lights symbology).
