@@ -165,7 +165,7 @@ use super::bands::global_index;
 use super::build::BuiltRegion;
 use super::directional::{bearing_deg, DirectionalSemantics, TransitionRule};
 use super::field::{TileEntry, BAND_LADDER_M};
-use super::portals::{portal_crossing_point, Portal};
+use super::portals::{portal_crossing_point, portal_crossing_samples, Portal};
 
 /// The smallest [`BAND_LADDER_M`] entry that is still `>= required_m` —
 /// the tightest SAFE precomputed band for a vessel needing `required_m`
@@ -453,6 +453,22 @@ impl PartialOrd for GraphOpen {
     }
 }
 
+/// Points along a crossing [`portal_rules`] judges when its middle is
+/// not simply allowed.
+const CROSSING_SAMPLES: usize = 9;
+
+/// The more permissive of two verdicts: allowed beats penalized beats
+/// forbidden; between penalties, the smaller.
+fn least_restrictive(a: TransitionRule, b: TransitionRule) -> TransitionRule {
+    use TransitionRule::{Allowed, Forbidden, Penalized};
+    match (a, b) {
+        (Allowed, _) | (_, Allowed) => Allowed,
+        (Forbidden, x) | (x, Forbidden) => x,
+        (Penalized { extra_mm: x }, Penalized { extra_mm: y }) => Penalized { extra_mm: x.min(y) },
+        (x, _) => x,
+    }
+}
+
 /// §11: the directional verdict for crossing each of `portals` (by
 /// index), or `None` when no directional store was passed or it charts
 /// nothing. Computed once per query, not per search: it scans every flow
@@ -491,10 +507,22 @@ fn portal_rules(
                 let Some(crossing) = portal_crossing_point(built, p) else {
                     return TransitionRule::Allowed;
                 };
-                sem.rule_for_crossing(
-                    crossing,
-                    bearing_deg(a.extent().midpoint(), b.extent().midpoint()),
-                )
+                let bearing = bearing_deg(a.extent().midpoint(), b.extent().midpoint());
+                let mid = sem.rule_for_crossing(crossing, bearing);
+                if mid == TransitionRule::Allowed {
+                    return mid;
+                }
+                // A crossing can be hundreds of cells wide; its middle
+                // alone forbade every northbound crossing off Helsingør,
+                // where each spans the southbound TSS lane AND the inshore
+                // traffic zone beside it (Copenhagen→Helsingør went round
+                // Zealand). The graph only says what is possible — take
+                // the least restrictive verdict along the whole span.
+                portal_crossing_samples(built, p, CROSSING_SAMPLES)
+                    .into_iter()
+                    .flatten()
+                    .map(|q| sem.rule_for_crossing(q, bearing))
+                    .fold(mid, least_restrictive)
             })
             .collect(),
     )
@@ -1799,6 +1827,62 @@ mod tests {
             assert_eq!(w[0].neighbour_tile, w[1].tile);
         }
         assert!(route.cost_mm > 0);
+    }
+
+    #[test]
+    fn a_crossing_is_forbidden_only_when_all_of_it_is_against_the_flow() {
+        // Helsingør: each wide crossing spans the southbound lane AND the
+        // inshore traffic zone beside it; its middle alone forbade them
+        // all and sent Copenhagen→Helsingør round Zealand.
+        use super::super::directional::FlowZone;
+        let built = open_row(2);
+        let comps = label_band(&built, 5.0);
+        let portals = super::super::portals::detect_portals(&built, &comps);
+        let e = built.tiles[0].extent();
+        let lane = |y0: i32, y1: i32| DirectionalSemantics {
+            flow_zones: vec![FlowZone {
+                // Westbound flow across the 0 -> 1 seam (east).
+                rings: vec![vec![
+                    WorldXy::new(e.xmax - 1_000, y0),
+                    WorldXy::new(e.xmax + 1_000, y0),
+                    WorldXy::new(e.xmax + 1_000, y1),
+                    WorldXy::new(e.xmax - 1_000, y1),
+                    WorldXy::new(e.xmax - 1_000, y0),
+                ]],
+                orient_deg: 270.0,
+            }],
+            marks: vec![],
+        };
+        let route = |sem: &DirectionalSemantics| {
+            topology_route_demoting(
+                &built,
+                &portals,
+                0,
+                1,
+                10,
+                0,
+                Some(sem),
+                TopologyWeights::default(),
+            )
+        };
+        let whole = lane(e.ymin - 1_000, e.ymax + 1_000);
+        assert!(route(&whole).is_none(), "the whole seam is in the lane");
+        let mid_y = (e.ymin + e.ymax) / 2;
+        let half = lane(e.ymin - 1_000, mid_y + (e.ymax - e.ymin) / 8);
+        assert!(
+            route(&half).is_some(),
+            "half the seam is outside the lane, middle inside"
+        );
+    }
+
+    #[test]
+    fn least_restrictive_prefers_allowed_then_the_smaller_penalty() {
+        use TransitionRule::{Allowed, Forbidden, Penalized};
+        let p = |mm| Penalized { extra_mm: mm };
+        assert_eq!(least_restrictive(Forbidden, Allowed), Allowed);
+        assert_eq!(least_restrictive(p(5), Forbidden), p(5));
+        assert_eq!(least_restrictive(p(5), p(3)), p(3));
+        assert_eq!(least_restrictive(Forbidden, Forbidden), Forbidden);
     }
 
     #[test]
