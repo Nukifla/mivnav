@@ -3,7 +3,7 @@
 
 //! Restricted / cautionary area group (specs-12.md §1.4): RESARE, ACHARE,
 //! CTNARE, MIPARE, DMPGRD, CBLARE, PIPARE, TSSCRS, TSSRON, TSSLPT, ISTZNE,
-//! PRCARE, FAIRWY, MARCUL, CTSARE, FERYRT, PILBOP (area half). All
+//! PRCARE, FAIRWY, MARCUL, CTSARE, FERYRT, PILBOP (area half), FSHFAC. All
 //! settings-independent — the per-class LUP rows and the RESARE02/RESTRN01
 //! conditional trees (`S52CondRules.cpp:1353-1533, 1535-1611`) resolve
 //! entirely from chart attributes, baking to a shared `Group` schema: `sym`
@@ -233,6 +233,21 @@ pub fn apply(cell: &mut Cell) {
             // Real vendored icon (module doc above), not the old sheet's
             // MARCUL02 token.
             ("MARCUL", _, true) => point_sym("marine-farm", 4),
+            // FSHFAC: chartsymbols.xml's Symbolized area rows
+            // (SY(FSHFAC02|03);LC(NAVARE51)) with the Plain rows' grey
+            // boundary (LS(DASH,1,CHGRD)); the AP() pattern fill is skipped
+            // like MARCUL's. CATFIF=1 is fish stakes (FSHFAC03), the rest
+            // traps/weirs/tunny nets (FSHFAC02). Vendored art: `stake`,
+            // `fish`. Area-only Line rows (LC(FSHFAC02)) are not drawn.
+            ("FSHFAC", true, _) => Group {
+                sym: Some(fshfac_sym(f)),
+                sym_cs: None, // no CS() call at all
+                lc: Some("NAVARE51"),
+                bcol: Some("CHGRD"),
+                bwid: Some(1),
+                dpri: 3,
+            },
+            ("FSHFAC", _, true) => point_sym(fshfac_sym(f), 4),
             ("CTSARE", true, _) => Group {
                 sym: Some("notice-board"),
                 sym_cs: None, // no CS() call at all
@@ -300,6 +315,15 @@ fn fairway_sym(f: &Feature) -> Option<&'static str> {
         Some(1) | Some(2) | Some(3) => Some("FAIRWY51"),
         Some(4) => Some("FAIRWY52"),
         _ => None,
+    }
+}
+
+/// FSHFAC's symbol: fish stakes for CATFIF=1, a fish (trap/weir/net) else.
+fn fshfac_sym(f: &Feature) -> &'static str {
+    if f.attr("CATFIF").and_then(AttrValue::as_int) == Some(1) {
+        "stake"
+    } else {
+        "fish"
     }
 }
 
@@ -713,6 +737,17 @@ mod tests {
             derive(point("MARCUL")).attr("dpri"),
             Some(&AttrValue::Int(4))
         );
+
+        // FSHFAC: fish symbol unless CATFIF=1 (stakes); grey dashed boundary
+        let f = derive(area("FSHFAC", &[("CATFIF", AttrValue::Int(2))]));
+        assert_eq!(s(&f, "sym").as_deref(), Some("fish"));
+        assert_eq!(s(&f, "bcol").as_deref(), Some("CHGRD"));
+        assert_eq!(f.attr("bwid"), Some(&AttrValue::Int(1)));
+        assert!(f.attr("sym_cs").is_none());
+        let f = derive(area("FSHFAC", &[("CATFIF", AttrValue::Int(1))]));
+        assert_eq!(s(&f, "sym").as_deref(), Some("stake"));
+        assert_eq!(s(&derive(area("FSHFAC", &[])), "sym").as_deref(), Some("fish"));
+        assert_eq!(s(&derive(point("FSHFAC")), "sym").as_deref(), Some("fish"));
 
         // CTSARE: flat pick, no CS() call at all
         let f = derive(area("CTSARE", &[]));

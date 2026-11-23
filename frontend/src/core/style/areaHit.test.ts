@@ -190,7 +190,7 @@ describe("the reported case and its neighbours", () => {
     for (const cls of [
       // restricted / cautionary group — boundary only
       "RESARE", "ACHARE", "CTNARE", "MIPARE", "DMPGRD", "CBLARE", "PIPARE", "ISTZNE", "PRCARE",
-      "FAIRWY", "MARCUL", "CTSARE", "FERYRT", "PILBOP",
+      "FAIRWY", "MARCUL", "CTSARE", "FERYRT", "PILBOP", "FSHFAC",
       // boundary only
       "SBDARE", "BRIDGE",
       // centred symbol / name only

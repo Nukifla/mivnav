@@ -1288,7 +1288,7 @@ fn wants_label_point(feature: &Feature) -> bool {
         "WRECKS" | "OBSTRN" => true,
         "RESARE" | "ACHARE" | "CTNARE" | "MIPARE" | "DMPGRD" | "CBLARE" | "PIPARE" | "TSSCRS"
         | "TSSRON" | "TSSLPT" | "ISTZNE" | "PRCARE" | "FAIRWY" | "MARCUL" | "CTSARE" | "FERYRT"
-        | "PRDARE" | "PILBOP" => feature.attr("sym").is_some() || feature.attr("sym_cs").is_some(),
+        | "PRDARE" | "PILBOP" | "FSHFAC" => feature.attr("sym").is_some() || feature.attr("sym_cs").is_some(),
         "SBDARE" => feature.attr("txt").is_some(),
         "LNDMRK" => feature.attr("txt").is_some(),
         "SEAARE" => feature.attr("OBJNAM").is_some() || feature.attr("NOBJNM").is_some(),
