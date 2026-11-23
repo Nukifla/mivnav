@@ -249,6 +249,7 @@ impl ArtifactVersions {
     ///   still blocks genuinely-uncharted void).
     /// * 3 → 4: a portal's `max_draft` is its deepest crossing point on
     ///   `depth_max` (was the shallowest `depth_min` of every member).
+    /// * 4 → 5: `FLAG_TSS` also covers TSS separation zones (`TSEZNE`).
     ///
     /// `authority_version` history:
     /// * 1 → 2: the bake ring-clips each cell's hazards (and its land
@@ -258,7 +259,7 @@ impl ArtifactVersions {
     /// The other two stay at 1 — no `.mivnav` predates them.
     pub const CURRENT: ArtifactVersions = ArtifactVersions {
         schema_version: Self::SCHEMA,
-        derivation_version: 4,
+        derivation_version: 5,
         authority_version: 2,
         band_ladder_version: 1,
         resolution_policy_version: 1,
