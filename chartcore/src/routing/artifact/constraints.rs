@@ -427,7 +427,7 @@ impl CellConstraints {
     /// field docs; clipping it would only ever REDUCE routability, the
     /// opposite of what that rule exists for). `unsurveyed` is always
     /// empty (see the `UNSARE` arm) so clipping it is a no-op regardless.
-    fn clip_hazard_classes(&mut self, finer_regions: &[geo::MultiPolygon<f64>]) {
+    fn clip_hazard_classes(&mut self, finer_regions: &[&geo::MultiPolygon<f64>]) {
         if finer_regions.is_empty() {
             return;
         }
@@ -663,7 +663,7 @@ fn clip_ring_to_rect(
 /// none is kept as-is without entering the overlay engine at all — the
 /// cheap "a ring whose own bbox misses the accumulator cannot touch any
 /// ground it might still hold" gate `clip_to_authority` relies on.
-fn clip_polys(polys: &mut Vec<geo::Polygon<f64>>, finer_regions: &[geo::MultiPolygon<f64>]) {
+fn clip_polys(polys: &mut Vec<geo::Polygon<f64>>, finer_regions: &[&geo::MultiPolygon<f64>]) {
     if polys.is_empty() || finer_regions.is_empty() {
         return;
     }
@@ -684,7 +684,7 @@ fn clip_polys(polys: &mut Vec<geo::Polygon<f64>>, finer_regions: &[geo::MultiPol
             if cur.0.is_empty() {
                 break;
             }
-            *cur = cur.difference(region);
+            *cur = cur.difference(*region);
         }
         match acc {
             None => out.push(poly),
@@ -734,7 +734,7 @@ pub(crate) fn probe_ring_clip(
     for &i in &order {
         let mut part = build_one_cell(cells[i], params);
         let before = part.classes_reaching(&pt);
-        part.clip_hazard_classes(&finer_regions);
+        part.clip_hazard_classes(&finer_regions.iter().collect::<Vec<_>>());
         let after = part.classes_reaching(&pt);
         let sources = if before.is_empty() {
             Vec::new()
@@ -932,30 +932,44 @@ pub(crate) fn build_ring_clipped(
         }
     });
 
-    let mut parts: Vec<CellConstraints> = Vec::with_capacity(cells.len());
-    let mut finer_regions: Vec<geo::MultiPolygon<f64>> = Vec::new();
-    for (k, &i) in order.iter().enumerate() {
-        let mut part = build_one_cell(cells[i], params);
-        part.clip_hazard_classes(&finer_regions);
-        let part = crop_part(part);
-        // A cell's coverage region only ever clips cells LATER in this
-        // order, and only where their extents meet — so skip the
-        // `unary_union` entirely when no later cell overlaps this one.
-        // That always skips the coarsest cell (typically a national
-        // overview whose coverage is hundreds of island patches — the
-        // union that made this pass unaffordable per query).
-        let clips_something = order[k + 1..]
-            .iter()
-            .any(|&j| cells[j].extent.intersects(&cells[i].extent));
-        if clips_something {
-            if let Some(cov) = cell_coverage(cells[i]) {
-                if let Some(region) = coverage_region(&cov) {
-                    finer_regions.push(region);
-                }
-            }
-        }
-        parts.push(part);
-    }
+    // Every cell's own parts and coverage region are independent: build
+    // them in parallel. Only the clip reads across cells — cell `k`
+    // against the regions of cells `0..k`, in that order — and with every
+    // region already built those clips are independent of each other too.
+    use rayon::prelude::*;
+    let built: Vec<(CellConstraints, Option<geo::MultiPolygon<f64>>)> = order
+        .par_iter()
+        .enumerate()
+        .map(|(k, &i)| {
+            let part = build_one_cell(cells[i], params);
+            // A cell's coverage region only ever clips cells LATER in
+            // this order, and only where their extents meet — so skip the
+            // `unary_union` entirely when no later cell overlaps this one.
+            // That always skips the coarsest cell (typically a national
+            // overview whose coverage is hundreds of island patches — the
+            // union that made this pass unaffordable per query).
+            let clips_something = order[k + 1..]
+                .iter()
+                .any(|&j| cells[j].extent.intersects(&cells[i].extent));
+            let region = if clips_something {
+                cell_coverage(cells[i]).and_then(|cov| coverage_region(&cov))
+            } else {
+                None
+            };
+            (part, region)
+        })
+        .collect();
+    let (parts, regions): (Vec<CellConstraints>, Vec<Option<geo::MultiPolygon<f64>>>) =
+        built.into_iter().unzip();
+    let parts: Vec<CellConstraints> = parts
+        .into_par_iter()
+        .enumerate()
+        .map(|(k, mut part)| {
+            let finer: Vec<&geo::MultiPolygon<f64>> = regions[..k].iter().flatten().collect();
+            part.clip_hazard_classes(&finer);
+            crop_part(part)
+        })
+        .collect();
     // `combine` has no ordering requirement of its own (`build`'s docs:
     // the only order-sensitive step, `M_QUAL` zone first-match, is
     // entirely PER-CELL — `quality_zones`/`catzoc_at` never look past
@@ -1015,9 +1029,9 @@ pub(crate) fn build_cells_ring_clipped(
         .into_par_iter()
         .map(|i| {
             let mut part = build_one_cell(cells[i], params);
-            let finer: Vec<geo::MultiPolygon<f64>> = clippers[i]
+            let finer: Vec<&geo::MultiPolygon<f64>> = clippers[i]
                 .iter()
-                .filter_map(|&j| regions[j].clone())
+                .filter_map(|&j| regions[j].as_ref())
                 .collect();
             part.clip_hazard_classes(&finer);
             part
@@ -1408,10 +1422,16 @@ pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> Arti
         }
     }
 
-    let mut rings: [Vec<Vec<WorldXy>>; CLASS_COUNT] = Default::default();
-    for (k, polys) in classes.into_iter().enumerate() {
-        rings[k] = rings_of(polys, frames.and_then(|f| f[k]));
-    }
+    // The 14 unions are independent; run them side by side (nested
+    // inside the bake's own `rayon` frontier, too — work-stealing keeps
+    // that from oversubscribing).
+    use rayon::prelude::*;
+    let rings: Vec<Vec<Vec<WorldXy>>> = Vec::from(classes)
+        .into_par_iter()
+        .enumerate()
+        .map(|(k, polys)| rings_of(polys, frames.and_then(|f| f[k])))
+        .collect();
+    let rings: [Vec<Vec<WorldXy>>; CLASS_COUNT] = rings.try_into().expect("one per class");
     let [hard, depth_avoid, depth_soft, depth_band, charted_depth, unsurveyed, coverage, caution, cable, tss, preferred, survey, atba, check_manually] =
         rings;
     ArtifactConstraints {
@@ -1851,6 +1871,125 @@ mod tests {
         )
     }
 
+    fn ring_classes(a: &ArtifactConstraints) -> [&Vec<Vec<WorldXy>>; CLASS_COUNT] {
+        [
+            &a.hard,
+            &a.depth_avoid,
+            &a.depth_soft,
+            &a.depth_band,
+            &a.charted_depth,
+            &a.unsurveyed,
+            &a.coverage,
+            &a.caution,
+            &a.cable,
+            &a.tss,
+            &a.preferred,
+            &a.survey,
+            &a.atba,
+            &a.check_manually,
+        ]
+    }
+
+    /// `build_ring_clipped` as it was before it went parallel: one cell
+    /// at a time in scale order, each clipped by the regions before it,
+    /// then one class union after another.
+    fn serial_ring_clipped(cells: &[&Cell], p: &ConstraintParams) -> ArtifactConstraints {
+        let mut order: Vec<usize> = (0..cells.len()).collect();
+        order.sort_by_key(|&i| match cells[i].meta.compilation_scale {
+            0 => u32::MAX,
+            s => s,
+        });
+        let mut parts = Vec::new();
+        let mut regions: Vec<geo::MultiPolygon<f64>> = Vec::new();
+        for (k, &i) in order.iter().enumerate() {
+            let mut part = build_one_cell(cells[i], p);
+            part.clip_hazard_classes(&regions.iter().collect::<Vec<_>>());
+            if order[k + 1..]
+                .iter()
+                .any(|&j| cells[j].extent.intersects(&cells[i].extent))
+            {
+                if let Some(r) = cell_coverage(cells[i]).and_then(|c| coverage_region(&c)) {
+                    regions.push(r);
+                }
+            }
+            parts.push(part);
+        }
+        let mut out = ArtifactConstraints::default();
+        let mut classes: [Vec<geo::Polygon<f64>>; CLASS_COUNT] = Default::default();
+        for part in &parts {
+            for (k, polys) in part.classes().into_iter().enumerate() {
+                classes[k].extend(polys.iter().cloned());
+            }
+            out.marks.extend(part.marks.iter().copied());
+        }
+        let [hard, depth_avoid, depth_soft, depth_band, charted_depth, unsurveyed, coverage, caution, cable, tss, preferred, survey, atba, check_manually] =
+            classes.map(|polys| rings_of(polys, None));
+        ArtifactConstraints {
+            hard,
+            depth_avoid,
+            depth_soft,
+            depth_band,
+            charted_depth,
+            unsurveyed,
+            coverage,
+            caution,
+            cable,
+            tss,
+            preferred,
+            survey,
+            atba,
+            check_manually,
+            ..out
+        }
+    }
+
+    /// The parallel per-cell build, clip and per-class union are
+    /// byte-identical to doing it all one step at a time.
+    #[test]
+    fn the_parallel_ring_clipped_build_equals_the_serial_one() {
+        let fine = cell_of(
+            vec![
+                coverage(LAT, LON, 1_500.0),
+                area("LNDARE", LAT, LON + 0.01, 300.0),
+                attributed_area(
+                    "DEPARE",
+                    LAT,
+                    LON - 0.01,
+                    400.0,
+                    &[
+                        ("drval1", AttrValue::Float(1.0)),
+                        ("drval2", AttrValue::Float(5.0)),
+                    ],
+                ),
+            ],
+            4_000,
+        );
+        let mid = cell_of(
+            vec![
+                coverage(LAT, LON + 0.01, 4_000.0),
+                area("LNDARE", LAT, LON + 0.012, 900.0),
+                area("ACHARE", LAT + 0.01, LON, 600.0),
+            ],
+            20_000,
+        );
+        let coarse = cell_of(
+            vec![
+                coverage(LAT, LON, 20_000.0),
+                area("LNDARE", LAT + 0.003, LON - 0.004, 2_000.0),
+                area("TSSLPT", LAT - 0.05, LON, 3_000.0),
+            ],
+            90_000,
+        );
+        let p = params(2.0);
+        let cells = [&coarse, &fine, &mid];
+        let got = build_ring_clipped(&cells, &p, None);
+        let want = serial_ring_clipped(&cells, &p);
+        assert_eq!(ring_classes(&got), ring_classes(&want));
+        assert_eq!(got.marks, want.marks);
+        assert!(!got.hard.is_empty() && !got.caution.is_empty() && !got.tss.is_empty());
+        assert_ne!(got.hard, build(&cells, &p).hard, "the clip must have bitten");
+    }
+
     #[test]
     fn clipping_drops_the_seam_strip_two_abutting_finer_regions_leave() {
         // Aggersund: two 1:22000 cells meet on lat 57.0, and the
@@ -1859,7 +1998,7 @@ mod tests {
         let mut polys = vec![rect(0.0, 0.0, 1000.0, 1000.0)];
         let below = geo::MultiPolygon::new(vec![rect(-10.0, -10.0, 1010.0, 500.0)]);
         let above = geo::MultiPolygon::new(vec![rect(-10.0, 500.5, 1010.0, 1010.0)]);
-        clip_polys(&mut polys, &[below, above]);
+        clip_polys(&mut polys, &[&below, &above]);
         assert!(
             polys.is_empty(),
             "a 0.5-unit seam strip must not survive: {polys:?}"
@@ -1872,7 +2011,7 @@ mod tests {
         // clipping part of it away must not drop the rest.
         let mut polys = vec![rect(0.0, 0.0, 1000.0, 2.0)];
         let region = geo::MultiPolygon::new(vec![rect(500.0, -10.0, 1010.0, 10.0)]);
-        clip_polys(&mut polys, &[region]);
+        clip_polys(&mut polys, &[&region]);
         assert_eq!(polys.len(), 1);
         assert!(geo::Area::unsigned_area(&polys[0]) > 900.0);
     }
