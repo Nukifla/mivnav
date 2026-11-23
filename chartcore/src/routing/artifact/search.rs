@@ -1093,6 +1093,17 @@ const PARTNER_MAX_M: f64 = 500.0;
 /// BOTH sides — so a route on the right side still does not scrape it.
 const MARK_CLEARANCE_FRACTION: f64 = 0.25;
 
+/// How far out a lateral mark's FENCE reaches: a thin strip from the
+/// mark away from the channel, costing as much to cross as sailing
+/// [`WRONG_SIDE_REACH_M`] along it. Crossing it is passing the mark on
+/// the wrong side, however far out — the half-disc alone only reaches
+/// the buoyage radius (40 m), so a route 35 m outside a harbour gate
+/// paid a few metres and one 220 m inside a reef-end buoy (Tunø Røn)
+/// nothing. A strip, not a bigger half-disc: that also covered the
+/// approach to the gate itself, so going through cost about as much as
+/// cutting outside.
+const WRONG_SIDE_REACH_M: f64 = 300.0;
+
 /// Stamp every lateral mark's wrong side, plus a small all-round
 /// clearance disc. Returns the newly penalised cells.
 ///
@@ -1101,14 +1112,17 @@ const MARK_CLEARANCE_FRACTION: f64 = 0.25;
 /// port only when proceeding in the conventional direction of buoyage
 /// (from seaward), and to starboard when leaving. So instead:
 ///
-/// * the axis the wrong half-disc is split along is the first-pass
-///   path's local heading at the mark ([`local_axis`]);
+/// * the axis the wrong half-disc is split along is the direction to
+///   the nearest same-hand mark within [`PARTNER_MAX_M`] (the channel
+///   edge), else the first-pass path's local heading ([`local_axis`]);
 /// * the channel side is the side the nearest opposite-hand mark within
 ///   [`PARTNER_MAX_M`] lies on (the other side of a gate: go between
 ///   them) — when that mark is actually ACROSS the axis, not along it;
 /// * failing that, the side with less hard-blocked water within twice
-///   the radius (a lone mark marks a danger on its far side);
-/// * failing both, only the clearance disc applies.
+///   [`WRONG_SIDE_REACH_M`] (a lone mark marks a danger on its far side);
+/// * failing both, only the clearance disc applies;
+/// * with a channel side, a fence ([`stamp_fence`]) from the mark
+///   outward, away from the channel.
 fn stamp_lateral_marks(
     field: &mut Field,
     constraints: &ArtifactConstraints,
@@ -1117,19 +1131,40 @@ fn stamp_lateral_marks(
 ) -> Vec<u32> {
     let mut newly = Vec::new();
     let radius_m = weights.buoyage_avoidance_radius_m;
+    let reach_m = radius_m.max(WRONG_SIDE_REACH_M);
     let span = ((2.0 * radius_m / field.cell_size_m).ceil() as usize).max(2);
-    let lateral: Vec<(WorldXy, LateralSide)> = constraints
+    let mut lateral: Vec<(WorldXy, LateralSide)> = constraints
         .marks
         .iter()
         .filter_map(|m| m.lateral_side(weights.iala_region).map(|s| (m.at, s)))
         .collect();
+    // Overlapping cells chart the same mark twice; one fence each.
+    lateral.sort_by_key(|&(p, s)| (p.x, p.y, s == LateralSide::Port));
+    lateral.dedup();
+    let partner_reach = |at: WorldXy| radius_world_units(at, PARTNER_MAX_M);
+    let dup = |at: WorldXy| radius_world_units(at, 10.0);
     for &(at, side) in &lateral {
-        let Some((ax, ay)) = local_axis(path, at, span) else {
+        // The channel edge this mark sits on: towards the nearest
+        // same-hand mark (the next buoy along that edge), else the
+        // first-pass path's heading. The path alone is not enough — when
+        // it is the wrong approach (cutting outside a harbour gate) its
+        // heading is the wrong axis too.
+        let along_edge = lateral
+            .iter()
+            .filter(|&&(_, s)| s == side)
+            .map(|&(p, _)| ((p.x - at.x) as f64, (p.y - at.y) as f64))
+            .map(|(vx, vy)| (vx, vy, (vx * vx + vy * vy).sqrt()))
+            .filter(|&(_, _, d)| d > dup(at) && d <= partner_reach(at))
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        let Some((ax, ay)) = along_edge
+            .map(|(vx, vy, d)| (vx / d, vy / d))
+            .or_else(|| local_axis(path, at, span))
+        else {
             continue;
         };
         // Normal to the axis; `n · v > 0` is one side, `< 0` the other.
         let (nx, ny) = (-ay, ax);
-        let partner_max = radius_world_units(at, PARTNER_MAX_M);
+        let partner_max = partner_reach(at);
         let partner = lateral
             .iter()
             .filter(|&&(p, s)| s != side && p != at)
@@ -1143,7 +1178,7 @@ fn stamp_lateral_marks(
                 // edge's opposite-hand series.
                 (across.abs() >= 0.5 * (vx * vx + vy * vy).sqrt()).then(|| across.signum())
             })
-            .or_else(|| danger_free_side(field, at, (nx, ny), 2.0 * radius_m));
+            .or_else(|| danger_free_side(field, at, (nx, ny), 2.0 * reach_m));
         let clear_r2 = {
             let r = radius_world_units(at, radius_m * MARK_CLEARANCE_FRACTION);
             r * r
@@ -1164,8 +1199,118 @@ fn stamp_lateral_marks(
             },
             &mut newly,
         );
+        // The channel edge to the next same-hand mark: entering between
+        // two reds from outside is passing one of them on the wrong side
+        // too. Harbour-scale spacing only; stamped once per pair.
+        if let Some((vx, vy, d)) = along_edge {
+            let edge_m = d * 1000.0 / radius_world_units(at, 1000.0);
+            let first = (vx, vy) > (0.0, 0.0);
+            if channel_sign.is_some() && edge_m <= WRONG_SIDE_REACH_M && first {
+                stamp_fence(
+                    field,
+                    at,
+                    (vx / d, vy / d),
+                    edge_m,
+                    weights.buoyage_avoidance_weight * WRONG_SIDE_REACH_M / edge_m,
+                    &mut newly,
+                );
+            }
+        }
+        if let Some(s) = channel_sign {
+            // Out to the danger the mark stands for, so there is no gap
+            // between the fence's end and the shoal to slip through.
+            let dir = (-s * nx, -s * ny);
+            let len_m =
+                hard_along(field, at, dir, 2.0 * reach_m).map_or(reach_m, |d| d.max(reach_m));
+            stamp_fence(
+                field,
+                at,
+                dir,
+                len_m,
+                weights.buoyage_avoidance_weight * reach_m / len_m,
+                &mut newly,
+            );
+        }
     }
     newly
+}
+
+/// Metres from `at` along unit `dir` to the first hard cell, looking no
+/// further than `max_m`; `None` if there is none (or it leaves the grid).
+fn hard_along(field: &Field, at: WorldXy, dir: (f64, f64), max_m: f64) -> Option<f64> {
+    let per_m = radius_world_units(at, 1000.0) / 1000.0;
+    let step_m = (field.cell_size_m / 2.0).max(0.5);
+    let cw = field.cell_world as f64;
+    let mut d = 0.0;
+    while d <= max_m {
+        let (x, y) = (
+            at.x as f64 + dir.0 * d * per_m,
+            at.y as f64 + dir.1 * d * per_m,
+        );
+        let col = ((x - field.origin_x as f64) / cw).floor();
+        let row = ((y - field.origin_y as f64) / cw).floor();
+        if col < 0.0 || row < 0.0 || col >= field.cols as f64 || row >= field.rows as f64 {
+            return None;
+        }
+        if field.flags[field.id(col as i32, row as i32) as usize] & F_HARD != 0 {
+            return Some(d);
+        }
+        d += step_m;
+    }
+    None
+}
+
+/// Add a fence from `at` along unit `dir` (world units, Y south), `len_m`
+/// long and about two cells thick (so an 8-connected step cannot slip
+/// through it diagonally), whose crossing costs about `weight × len_m`
+/// extra: each fence cell's multiplier is raised by `weight × len_m /
+/// thickness`. Walkable cells only; marks them as buoy cells (so the
+/// shortcut check counts them) and reports them in `newly`.
+fn stamp_fence(
+    field: &mut Field,
+    at: WorldXy,
+    dir: (f64, f64),
+    len_m: f64,
+    weight: f64,
+    newly: &mut Vec<u32>,
+) {
+    let len = radius_world_units(at, len_m);
+    let half_m = field.cell_size_m;
+    let half = radius_world_units(at, half_m).max(field.cell_world as f64);
+    if len <= 0.0 || half <= 0.0 {
+        return;
+    }
+    let add = weight * len_m / (2.0 * half_m);
+    let cw = field.cell_world as f64;
+    let (ex, ey) = (at.x as f64 + dir.0 * len, at.y as f64 + dir.1 * len);
+    let to_col = |x: f64| ((x - field.origin_x as f64) / cw).floor() as i64;
+    let to_row = |y: f64| ((y - field.origin_y as f64) / cw).floor() as i64;
+    let x_lo = (to_col((at.x as f64).min(ex) - half) - 1).max(0);
+    let x_hi = (to_col((at.x as f64).max(ex) + half) + 1).min(field.cols as i64 - 1);
+    let y_lo = (to_row((at.y as f64).min(ey) - half) - 1).max(0);
+    let y_hi = (to_row((at.y as f64).max(ey) + half) + 1).min(field.rows as i64 - 1);
+    for y in y_lo..=y_hi {
+        for x in x_lo..=x_hi {
+            let (x, y) = (x as i32, y as i32);
+            let i = field.id(x, y);
+            let iu = i as usize;
+            if field.flags[iu] & F_HARD != 0 {
+                continue;
+            }
+            let c = field.centre_of((x, y));
+            let (vx, vy) = ((c.x - at.x) as f64, (c.y - at.y) as f64);
+            let t = (vx * dir.0 + vy * dir.1).clamp(0.0, len);
+            let (dx, dy) = (vx - t * dir.0, vy - t * dir.1);
+            if dx * dx + dy * dy > half * half {
+                continue;
+            }
+            field.mult[iu] += add;
+            if !field.buoy[iu] {
+                field.buoy[iu] = true;
+            }
+            newly.push(i);
+        }
+    }
 }
 
 /// The sign (`±1` along `normal`) of the side of `at` with clearly less
