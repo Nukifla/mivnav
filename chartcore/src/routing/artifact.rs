@@ -217,6 +217,7 @@ pub(crate) fn build_query_constraints(
     cells: &[&Cell],
     params: &ConstraintParams,
     crop: Option<&Extent>,
+    source: &dyn constraints::CellPartsSource,
 ) -> ArtifactConstraints {
     let filtered = authority_filtered(cells);
     // Whole-cell drop first (`authority_filtered`), then the per-ring
@@ -229,7 +230,7 @@ pub(crate) fn build_query_constraints(
     // cells nothing later can be clipped by and bbox-gates every
     // difference (see its docs).
     let crop = crop.map(extent_rect);
-    constraints::build_ring_clipped(&filtered, params, crop.as_ref())
+    constraints::build_ring_clipped(&filtered, params, crop.as_ref(), source)
 }
 
 /// Ground margin [`search_crop`] adds around the widest corridor: covers
@@ -454,6 +455,19 @@ pub fn artifact_route(
     params: &ArtifactParams,
     weights: &ArtifactWeights,
 ) -> Option<ArtifactRoute> {
+    artifact_route_with(from, to, cells, params, weights, &constraints::Fresh)
+}
+
+/// [`artifact_route`], taking each cell's constraint parts from `source`
+/// (the pyo3 `Cell`'s cache) instead of building them fresh.
+pub(crate) fn artifact_route_with(
+    from: WorldXy,
+    to: WorldXy,
+    cells: &[&Cell],
+    params: &ArtifactParams,
+    weights: &ArtifactWeights,
+    source: &dyn constraints::CellPartsSource,
+) -> Option<ArtifactRoute> {
     let crop = search_crop(from, to);
     let constraints = build_query_constraints(
         cells,
@@ -471,6 +485,7 @@ pub fn artifact_route(
             split_depth_band: true,
         },
         Some(&crop),
+        source,
     );
     route_with_constraints(from, to, &constraints, params, weights)
 }
@@ -581,12 +596,37 @@ pub fn artifact_route_lonlat(
     params: &ArtifactParams,
     weights: &ArtifactWeights,
 ) -> Option<ArtifactRoute> {
-    artifact_route(
+    artifact_route_lonlat_with(
+        from_lon,
+        from_lat,
+        to_lon,
+        to_lat,
+        cells,
+        params,
+        weights,
+        &constraints::Fresh,
+    )
+}
+
+/// [`artifact_route_lonlat`] with a [`constraints::CellPartsSource`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn artifact_route_lonlat_with(
+    from_lon: f64,
+    from_lat: f64,
+    to_lon: f64,
+    to_lat: f64,
+    cells: &[&Cell],
+    params: &ArtifactParams,
+    weights: &ArtifactWeights,
+    source: &dyn constraints::CellPartsSource,
+) -> Option<ArtifactRoute> {
+    artifact_route_with(
         search::from_lonlat(from_lon, from_lat),
         search::from_lonlat(to_lon, to_lat),
         cells,
         params,
         weights,
+        source,
     )
 }
 
@@ -602,6 +642,7 @@ pub(crate) struct ArtifactDebug {
 
 /// [`ArtifactDebug`] from `(lon, lat)` pairs. Always returns — a no-route
 /// request is the case this exists for.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn artifact_debug_lonlat(
     from_lon: f64,
     from_lat: f64,
@@ -610,6 +651,7 @@ pub(crate) fn artifact_debug_lonlat(
     cells: &[&Cell],
     params: &ArtifactParams,
     weights: &ArtifactWeights,
+    source: &dyn constraints::CellPartsSource,
 ) -> ArtifactDebug {
     let crop = search_crop(
         search::from_lonlat(from_lon, from_lat),
@@ -630,6 +672,7 @@ pub(crate) fn artifact_debug_lonlat(
             split_depth_band: true,
         },
         Some(&crop),
+        source,
     );
     let dbg = search::search_debug(
         search::from_lonlat(from_lon, from_lat),
@@ -734,8 +777,8 @@ mod crop_tests {
         pad_m: Option<f64>,
     ) -> (usize, usize) {
         let (p, w) = (params(), weights());
-        let full = build_query_constraints(cells, &cparams(&p), None);
-        let cropped = build_query_constraints(cells, &cparams(&p), Some(crop));
+        let full = build_query_constraints(cells, &cparams(&p), None, &constraints::Fresh);
+        let cropped = build_query_constraints(cells, &cparams(&p), Some(crop), &constraints::Fresh);
         assert_eq!(full.catzoc_horizontal_m, cropped.catzoc_horizontal_m);
         assert_eq!(full.compilation_scale, cropped.compilation_scale);
         assert_eq!(full.marks, cropped.marks);
@@ -826,13 +869,14 @@ mod crop_tests {
     fn a_crop_that_misses_every_coverage_ring_still_states_no_coverage() {
         let cell = fixture("DE6OSBRH.S57");
         let p = params();
-        let full = build_query_constraints(&[&cell], &cparams(&p), None);
+        let full = build_query_constraints(&[&cell], &cparams(&p), None, &constraints::Fresh);
         assert!(!full.coverage.is_empty());
         // Far east of the cell: nothing of it reaches this box.
         let e = cell.extent;
         let x = e.xmax + 1_000_000;
         let crop = Extent::new(x, x + 1000, e.ymin, e.ymin + 1000);
-        let cropped = build_query_constraints(&[&cell], &cparams(&p), Some(&crop));
+        let cropped =
+            build_query_constraints(&[&cell], &cparams(&p), Some(&crop), &constraints::Fresh);
         assert!(
             !cropped.coverage.is_empty(),
             "the sentinel keeps the rule on"
@@ -869,6 +913,17 @@ mod crop_tests {
         let crop = search_crop(from, to);
         let (full, cropped) = assert_crop_equivalent(&refs, from, to, &crop, None);
         eprintln!("identical; hard vertices {full} -> {cropped}");
+        // And through a parts cache, filled then hit.
+        let caches: Vec<constraints::PartsCache> =
+            refs.iter().map(|_| Default::default()).collect();
+        let source =
+            constraints::CachedParts::new(refs.iter().copied().zip(caches.iter()).collect());
+        let (p, w) = (params(), weights());
+        let fresh = artifact_route(from, to, &refs, &p, &w);
+        for _ in 0..2 {
+            assert_eq!(artifact_route_with(from, to, &refs, &p, &w, &source), fresh);
+        }
+        eprintln!("cached route identical");
     }
 }
 
@@ -1825,6 +1880,7 @@ mod tests {
             &[cell],
             &params(),
             &ArtifactWeights::default(),
+            &constraints::Fresh,
         )
     }
 
@@ -1928,7 +1984,7 @@ mod tests {
         );
         let p = constraints::fixtures::params(2.0);
 
-        let filtered = build_query_constraints(&[&fine, &coarse], &p, None);
+        let filtered = build_query_constraints(&[&fine, &coarse], &p, None, &constraints::Fresh);
         assert!(
             filtered.hard.is_empty(),
             "the redundant overview cell's own LNDARE must not reach `hard`: {:?}",
@@ -1961,7 +2017,7 @@ mod tests {
         );
         let p = constraints::fixtures::params(2.0);
 
-        let filtered = build_query_constraints(&[&fine, &coarse], &p, None);
+        let filtered = build_query_constraints(&[&fine, &coarse], &p, None, &constraints::Fresh);
         assert!(
             !filtered.hard.is_empty(),
             "a coarse cell's OWN unique ground must survive the authority pass"
@@ -2011,7 +2067,8 @@ mod tests {
         );
 
         // The real query path: whole-cell filter, then the per-ring clip.
-        let fully_filtered = build_query_constraints(&[&fine, &coarse], &p, None);
+        let fully_filtered =
+            build_query_constraints(&[&fine, &coarse], &p, None, &constraints::Fresh);
         assert!(
             fully_filtered.hard.is_empty(),
             "the per-ring pass must still remove the coarse cell's own LNDARE \
