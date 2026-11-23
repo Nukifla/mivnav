@@ -782,6 +782,38 @@ fn seam_side(tile: &TileEntry, neighbour: &TileEntry) -> Option<Side> {
     }
 }
 
+/// `n` (≥ 2) points spread evenly along `portal`'s crossing on the
+/// shared seam, end cells' centres included — the whole span, where
+/// [`portal_crossing_point`] is only its middle. `None` as for that.
+pub fn portal_crossing_samples(
+    built: &BuiltRegion,
+    portal: &Portal,
+    n: usize,
+) -> Option<Vec<WorldXy>> {
+    let tile = built.tiles.get(portal.tile as usize)?;
+    let neighbour = built.tiles.get(portal.neighbour_tile as usize)?;
+    let side = seam_side(tile, neighbour)?;
+    let across = seam_coord(tile, side);
+    let (lo, hi) = along_range(tile, side, portal.tile_start, portal.tile_end);
+    let half_cell = i64::from(tile.cell_world) / 2;
+    let (lo, hi) = if hi - lo > 2 * half_cell {
+        (lo + half_cell, hi - half_cell)
+    } else {
+        ((lo + hi) / 2, (lo + hi) / 2)
+    };
+    let n = n.max(2);
+    let clamp = |v: i64| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    Some(
+        (0..n)
+            .map(|k| {
+                let along = lo + (hi - lo) * k as i64 / (n as i64 - 1);
+                let (x, y) = SeamAxis::of(side).col_row(across, along);
+                WorldXy::new(clamp(x), clamp(y))
+            })
+            .collect(),
+    )
+}
+
 /// A representative world point for `portal`'s tile-boundary crossing:
 /// the midpoint of the crossing's own along-seam extent, sitting exactly
 /// on the shared seam line between [`Portal::tile`] and
