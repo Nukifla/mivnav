@@ -22,7 +22,7 @@
 //! | `PIPOHD` `CONVYR` | air-draft block, same rule as `BRIDGE`/`CBLOHD` |
 //! | `RESARE` `RESTRN=8` | hard block unless `allow_restricted_entry` |
 //! | `RESARE` `RESTRN=14` | heavy soft cost, never a block |
-//! | `MARCUL` `FSHFAC` | hard block unless `allow_restricted_entry` |
+//! | `MARCUL` `FSHFAC` | areas: soft caution cost; points/lines: hard block unless `allow_restricted_entry` |
 //! | every hard feature | buffered by its own zone's §3.4 CATZOC horizontal figure |
 //!
 //! # Bugs deliberately not repeated
@@ -1052,7 +1052,12 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                     // areas at all"). Nothing for a transit to avoid.
                 }
                 _ if RESTRICTED_ENTRY_CLASSES.contains(&acronym) => {
-                    if params.allow_restricted_entry {
+                    // AREAS are soft (user 2026-11-23): Danish charts lay a
+                    // ~5 km `FSHFAC` pound-net belt along the coast that
+                    // closes the Hals Barre fairway; nets charted as
+                    // points/lines stay hard.
+                    let is_area = matches!(f.geometry, Some(Geometry::Areas(_)));
+                    if params.allow_restricted_entry || is_area {
                         push_soft_avoid_geometry(f, &mut caution);
                     } else {
                         let da = depth_allowance(f);
@@ -2230,14 +2235,23 @@ mod tests {
     }
 
     #[test]
-    fn marine_farms_and_fish_stakes_block_under_the_same_one_override() {
+    fn marine_farm_and_fishing_facility_areas_are_soft() {
         for class in RESTRICTED_ENTRY_CLASSES {
             let c = built(vec![area(class, LAT, LON, 200.0)], params(2.0));
-            assert!(hard_at(&c, LAT, LON), "{class} blocks by default");
+            assert!(c.hard.is_empty(), "{class} area is not a hard block");
+            assert!(rings_contain(&c.caution, lat_lon_to_world(LAT, LON)), "{class} area costs");
+        }
+    }
+
+    #[test]
+    fn marine_farm_and_fishing_facility_points_block_unless_overridden() {
+        for class in RESTRICTED_ENTRY_CLASSES {
+            let c = built(vec![point(class, LAT, LON, &[])], params(2.0));
+            assert!(hard_at(&c, LAT, LON), "{class} point blocks by default");
             let mut p = params(2.0);
             p.allow_restricted_entry = true;
-            let c = built(vec![area(class, LAT, LON, 200.0)], p);
-            assert!(c.hard.is_empty(), "{class} released by the override");
+            let c = built(vec![point(class, LAT, LON, &[])], p);
+            assert!(c.hard.is_empty(), "{class} point released by the override");
         }
     }
 
