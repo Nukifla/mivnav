@@ -279,6 +279,22 @@ struct Cell {
     tiler: CellTiler,
     approx_bytes: u64,
     feature_count: usize,
+    /// The fine search's per-cell constraint parts, kept across routing
+    /// calls.
+    constraints: crate::routing::artifact::constraints::PartsCache,
+}
+
+/// The routing core's view of a query's `Cell`s: each decoded cell's
+/// constraint parts come from its own cache.
+fn cached_parts<'a>(
+    cells: &'a [PyRef<'_, Cell>],
+) -> crate::routing::artifact::constraints::CachedParts<'a> {
+    crate::routing::artifact::constraints::CachedParts::new(
+        cells
+            .iter()
+            .map(|c| (c.tiler.cell(), &c.constraints))
+            .collect(),
+    )
 }
 
 #[pymethods]
@@ -307,6 +323,7 @@ impl Cell {
                 tiler: CellTiler::new(cell),
                 approx_bytes,
                 feature_count,
+                constraints: Default::default(),
             })
         })
     }
@@ -341,6 +358,14 @@ impl Cell {
     #[getter]
     fn feature_count(&self) -> usize {
         self.feature_count
+    }
+
+    /// Estimated bytes held by this cell's routing-constraint cache —
+    /// grows after open, as routes are planned over the cell (NOT part of
+    /// `approx_bytes`, which is fixed at open).
+    #[getter]
+    fn constraint_cache_bytes(&self) -> usize {
+        self.constraints.approx_bytes()
     }
 
     /// DIAGNOSTIC: every feature whose geometry lies within `radius_m` of
@@ -1891,9 +1916,10 @@ fn artifact_route(
     // `Sync`) `Cell` pyclasses BEFORE detaching — `&crate::model::Cell`
     // is what crosses the GIL boundary, never the `PyRef` itself.
     let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
+    let source = cached_parts(&cells);
     py.detach(|| {
-        crate::routing::artifact_route_lonlat(
-            from_lon, from_lat, to_lon, to_lat, &models, &params, &weights,
+        crate::routing::artifact::artifact_route_lonlat_with(
+            from_lon, from_lat, to_lon, to_lat, &models, &params, &weights, &source,
         )
     })
     .map(|inner| ArtifactRoute { inner })
@@ -1997,9 +2023,10 @@ fn artifact_route_debug<'py>(
         iala_region: iala_region.map(parse_iala_region),
     };
     let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
+    let source = cached_parts(&cells);
     let dbg = py.detach(|| {
         crate::routing::artifact_debug_lonlat(
-            from_lon, from_lat, to_lon, to_lat, &models, &params, &weights,
+            from_lon, from_lat, to_lon, to_lat, &models, &params, &weights, &source,
         )
     });
 
@@ -3154,6 +3181,7 @@ fn mivnav_route(
     // BEFORE detaching, exactly like `artifact_route`'s own `models` —
     // zero-copy, no `Cell` clone yet.
     let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
+    let source = cached_parts(&cells);
     let topology_weights = crate::mivnav::TopologyWeights {
         tss_avoidance_weight: weights.tss_avoidance_weight,
         fairway_preference_weight: weights.fairway_preference_weight,
@@ -3183,8 +3211,8 @@ fn mivnav_route(
         // about the topology result may reach `artifact_route_lonlat`
         // until `routing::artifact::constraints::build` can be handed its
         // two region-global scalars from the UNFILTERED slice.
-        let fine = crate::routing::artifact_route_lonlat(
-            from_lon, from_lat, to_lon, to_lat, &models, &params, &weights,
+        let fine = crate::routing::artifact::artifact_route_lonlat_with(
+            from_lon, from_lat, to_lon, to_lat, &models, &params, &weights, &source,
         )?;
         // Owned, not borrowed: `build_region` (inside `topology_
         // diagnostics`) needs `&[Cell]`, not `&[&Cell]`. Cloned HERE,
@@ -3264,6 +3292,7 @@ fn mivnav_route(
             refine_inputs,
             min_beam_dm,
             &models,
+            &source,
             &weights,
             params.catzoc_mode,
             required_depth_m,
@@ -3643,6 +3672,7 @@ fn refine_fine_route(
     inputs: Option<RefineInputs>,
     min_beam_dm: u16,
     models: &[&crate::model::Cell],
+    source: &dyn crate::routing::artifact::constraints::CellPartsSource,
     weights: &crate::routing::ArtifactWeights,
     catzoc_mode: crate::routing::CatzocMode,
     required_depth_m: f64,
@@ -3702,7 +3732,8 @@ fn refine_fine_route(
             e.ymax.saturating_add(pad),
         )
     };
-    let vc = crate::routing::artifact::build_query_constraints(models, &cparams, Some(&crop));
+    let vc =
+        crate::routing::artifact::build_query_constraints(models, &cparams, Some(&crop), source);
     // Depth-blind rings for the geometry solve; an artifact predating the
     // `HazardRings` section, or a set with no hard hazard, leaves this
     // empty — fall back to the draft-aware set (a valid, if conservative,

@@ -85,6 +85,8 @@
 //!   `RESTRN=8` rather than getting an override of their own. One knob
 //!   for the whole MVP; splitting it later is additive.
 
+use std::sync::Arc;
+
 use geo::{BooleanOps, BoundingRect, Buffer, Intersects};
 
 use crate::coords::{Extent, WorldXy};
@@ -865,6 +867,190 @@ fn coverage_region(cov: &Coverage) -> Option<geo::MultiPolygon<f64>> {
     (!region.0.is_empty()).then_some(region)
 }
 
+/// Where [`build_ring_clipped`] gets each cell's own
+/// [`CellConstraints`] and coverage region: built fresh ([`Fresh`]), or
+/// from a cache that outlives one query (the pyo3 `Cell`'s — both depend
+/// only on the decoded cell, and the parts on `params`). Shared, never
+/// mutated: the clip and the crop work on copies.
+pub(crate) trait CellPartsSource: Sync {
+    fn parts(&self, cell: &Cell, params: &ConstraintParams) -> Arc<CellConstraints>;
+    fn coverage_region(&self, cell: &Cell) -> Option<Arc<geo::MultiPolygon<f64>>>;
+}
+
+/// [`CellPartsSource`] with no cache.
+pub(crate) struct Fresh;
+
+impl CellPartsSource for Fresh {
+    fn parts(&self, cell: &Cell, params: &ConstraintParams) -> Arc<CellConstraints> {
+        Arc::new(build_one_cell(cell, params))
+    }
+    fn coverage_region(&self, cell: &Cell) -> Option<Arc<geo::MultiPolygon<f64>>> {
+        cell_region(cell).map(Arc::new)
+    }
+}
+
+/// Parameter sets one [`PartsCache`] keeps — a served route uses one or
+/// two (the fine search's, plus the mivnav beam refine's when it runs); a
+/// few more cover a settings change without thrashing.
+const PARTS_CACHE_SLOTS: usize = 4;
+
+type CachedEntry = ([u64; 9], Arc<CellConstraints>);
+
+/// One cell's [`build_one_cell`] output per [`ConstraintParams`]
+/// ([`ConstraintParams::cache_key`], least recently used dropped past
+/// [`PARTS_CACHE_SLOTS`]) and its param-independent coverage region —
+/// held by the pyo3 `Cell` so a planned route's dozens of fine-search
+/// calls over the same cells build them once.
+#[derive(Default)]
+#[cfg_attr(not(feature = "pyo3"), allow(dead_code))]
+pub(crate) struct PartsCache {
+    parts: std::sync::Mutex<Vec<CachedEntry>>,
+    region: std::sync::OnceLock<Option<Arc<geo::MultiPolygon<f64>>>>,
+}
+
+#[cfg_attr(not(feature = "pyo3"), allow(dead_code))]
+impl PartsCache {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<CachedEntry>> {
+        self.parts.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn parts(&self, cell: &Cell, params: &ConstraintParams) -> Arc<CellConstraints> {
+        let key = params.cache_key();
+        let lookup = |v: &mut Vec<CachedEntry>| {
+            let pos = v.iter().position(|(k, _)| *k == key)?;
+            let hit = v.remove(pos);
+            let parts = Arc::clone(&hit.1);
+            v.push(hit);
+            Some(parts)
+        };
+        if let Some(hit) = lookup(&mut self.lock()) {
+            return hit;
+        }
+        // Built outside the lock: another query on this cell must not wait.
+        let built = Arc::new(build_one_cell(cell, params));
+        let mut v = self.lock();
+        if let Some(raced) = lookup(&mut v) {
+            return raced;
+        }
+        v.push((key, Arc::clone(&built)));
+        if v.len() > PARTS_CACHE_SLOTS {
+            v.remove(0);
+        }
+        built
+    }
+
+    pub(crate) fn region(&self, cell: &Cell) -> Option<Arc<geo::MultiPolygon<f64>>> {
+        self.region
+            .get_or_init(|| cell_region(cell).map(Arc::new))
+            .clone()
+    }
+
+    /// Estimated bytes held right now.
+    pub(crate) fn approx_bytes(&self) -> usize {
+        let parts: usize = self.lock().iter().map(|(_, p)| p.approx_bytes()).sum();
+        let region = self
+            .region
+            .get()
+            .and_then(|r| r.as_deref())
+            .map_or(0, region_approx_bytes);
+        parts + region
+    }
+}
+
+/// [`CellPartsSource`] over each query cell's own [`PartsCache`]; a cell
+/// it was not given is built fresh.
+#[cfg_attr(not(feature = "pyo3"), allow(dead_code))]
+pub(crate) struct CachedParts<'a> {
+    cells: Vec<(&'a Cell, &'a PartsCache)>,
+}
+
+#[cfg_attr(not(feature = "pyo3"), allow(dead_code))]
+impl<'a> CachedParts<'a> {
+    pub(crate) fn new(cells: Vec<(&'a Cell, &'a PartsCache)>) -> Self {
+        CachedParts { cells }
+    }
+
+    fn cache(&self, cell: &Cell) -> Option<&PartsCache> {
+        self.cells
+            .iter()
+            .find(|(c, _)| std::ptr::eq(*c, cell))
+            .map(|(_, k)| *k)
+    }
+}
+
+impl CellPartsSource for CachedParts<'_> {
+    fn parts(&self, cell: &Cell, params: &ConstraintParams) -> Arc<CellConstraints> {
+        match self.cache(cell) {
+            Some(k) => k.parts(cell, params),
+            None => Fresh.parts(cell, params),
+        }
+    }
+    fn coverage_region(&self, cell: &Cell) -> Option<Arc<geo::MultiPolygon<f64>>> {
+        match self.cache(cell) {
+            Some(k) => k.region(cell),
+            None => Fresh.coverage_region(cell),
+        }
+    }
+}
+
+/// One cell's [`coverage_region`] — param-independent, so cacheable per
+/// cell.
+pub(crate) fn cell_region(cell: &Cell) -> Option<geo::MultiPolygon<f64>> {
+    cell_coverage(cell).and_then(|cov| coverage_region(&cov))
+}
+
+#[cfg_attr(not(feature = "pyo3"), allow(dead_code))]
+impl ConstraintParams {
+    /// A bit-exact key for caching [`build_one_cell`]'s output: two params
+    /// with the same key build the same parts.
+    pub(crate) fn cache_key(&self) -> [u64; 9] {
+        [
+            self.required_depth_m.to_bits(),
+            self.avoid_depth_m.to_bits(),
+            self.soft_prefer_depth_m.to_bits(),
+            self.required_air_draft_m.to_bits(),
+            self.lateral_margin_m.to_bits(),
+            self.catzoc_mode as u64,
+            u64::from(self.allow_restricted_entry),
+            u64::from(self.build_charted_depth),
+            u64::from(self.split_depth_band),
+        ]
+    }
+}
+
+#[cfg_attr(not(feature = "pyo3"), allow(dead_code))]
+impl CellConstraints {
+    /// Rough resident bytes: every polygon vertex plus per-ring and
+    /// per-polygon overhead, and the marks.
+    pub(crate) fn approx_bytes(&self) -> usize {
+        let ring = |r: &geo::LineString<f64>| {
+            r.0.capacity() * std::mem::size_of::<geo::Coord<f64>>()
+                + std::mem::size_of::<geo::LineString<f64>>()
+        };
+        let poly = |p: &geo::Polygon<f64>| {
+            ring(p.exterior())
+                + p.interiors().iter().map(ring).sum::<usize>()
+                + std::mem::size_of::<geo::Polygon<f64>>()
+        };
+        std::mem::size_of::<Self>()
+            + self
+                .classes()
+                .iter()
+                .map(|c| c.iter().map(poly).sum::<usize>())
+                .sum::<usize>()
+            + self.marks.capacity() * std::mem::size_of::<BuoyMark>()
+    }
+}
+
+/// Rough resident bytes of a [`coverage_region`].
+#[cfg_attr(not(feature = "pyo3"), allow(dead_code))]
+pub(crate) fn region_approx_bytes(r: &geo::MultiPolygon<f64>) -> usize {
+    r.0.iter()
+        .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+        .map(|l| l.0.capacity() * std::mem::size_of::<geo::Coord<f64>>() + 24)
+        .sum()
+}
+
 /// [`build`], plus a second §3.2 pass over what's left: a cell's own
 /// hazard-defining polygons are clipped against every strictly-finer
 /// cell's own real coverage before the per-class union runs — the
@@ -906,21 +1092,33 @@ pub(crate) fn build_ring_clipped(
     cells: &[&Cell],
     params: &ConstraintParams,
     crop: Option<&geo::Rect<f64>>,
+    source: &dyn CellPartsSource,
 ) -> ArtifactConstraints {
+    use rayon::prelude::*;
     // Cropped AFTER the §3.2 clip: the clip then sees exactly the
     // uncropped polygons (its own overlay snaps by their bounds too), and
     // the crop's recorded frames are the clipped set's, as `combine` on
-    // the uncropped set would see them.
-    let crop_part = |part: CellConstraints| match crop {
-        Some(r) => part.cropped(r),
-        None => part,
+    // the uncropped set would see them. `source`'s parts are shared, so
+    // the clip and the crop work on copies.
+    let finish = |part: Arc<CellConstraints>, finer: &[&geo::MultiPolygon<f64>]| {
+        let part = if finer.is_empty() {
+            part
+        } else {
+            let mut own = (*part).clone();
+            own.clip_hazard_classes(finer);
+            Arc::new(own)
+        };
+        match crop {
+            Some(r) => Arc::new(part.cropped(r)),
+            None => part,
+        }
     };
     if cells.len() < 2 {
-        let parts: Vec<CellConstraints> = cells
+        let parts: Vec<Arc<CellConstraints>> = cells
             .iter()
-            .map(|c| crop_part(build_one_cell(c, params)))
+            .map(|c| finish(source.parts(c, params), &[]))
             .collect();
-        return combine(&parts);
+        return combine(parts.iter().map(|p| &**p));
     }
     let mut order: Vec<usize> = (0..cells.len()).collect();
     order.sort_by_key(|&i| {
@@ -936,12 +1134,12 @@ pub(crate) fn build_ring_clipped(
     // them in parallel. Only the clip reads across cells — cell `k`
     // against the regions of cells `0..k`, in that order — and with every
     // region already built those clips are independent of each other too.
-    use rayon::prelude::*;
-    let built: Vec<(CellConstraints, Option<geo::MultiPolygon<f64>>)> = order
+    type Built = (Arc<CellConstraints>, Option<Arc<geo::MultiPolygon<f64>>>);
+    let built: Vec<Built> = order
         .par_iter()
         .enumerate()
         .map(|(k, &i)| {
-            let part = build_one_cell(cells[i], params);
+            let part = source.parts(cells[i], params);
             // A cell's coverage region only ever clips cells LATER in
             // this order, and only where their extents meet — so skip the
             // `unary_union` entirely when no later cell overlaps this one.
@@ -952,22 +1150,22 @@ pub(crate) fn build_ring_clipped(
                 .iter()
                 .any(|&j| cells[j].extent.intersects(&cells[i].extent));
             let region = if clips_something {
-                cell_coverage(cells[i]).and_then(|cov| coverage_region(&cov))
+                source.coverage_region(cells[i])
             } else {
                 None
             };
             (part, region)
         })
         .collect();
-    let (parts, regions): (Vec<CellConstraints>, Vec<Option<geo::MultiPolygon<f64>>>) =
-        built.into_iter().unzip();
-    let parts: Vec<CellConstraints> = parts
-        .into_par_iter()
+    let parts: Vec<Arc<CellConstraints>> = built
+        .par_iter()
         .enumerate()
-        .map(|(k, mut part)| {
-            let finer: Vec<&geo::MultiPolygon<f64>> = regions[..k].iter().flatten().collect();
-            part.clip_hazard_classes(&finer);
-            crop_part(part)
+        .map(|(k, (part, _))| {
+            let finer: Vec<&geo::MultiPolygon<f64>> = built[..k]
+                .iter()
+                .filter_map(|(_, r)| r.as_deref())
+                .collect();
+            finish(Arc::clone(part), &finer)
         })
         .collect();
     // `combine` has no ordering requirement of its own (`build`'s docs:
@@ -978,7 +1176,7 @@ pub(crate) fn build_ring_clipped(
     // and still a deterministic function of `cells` (a stable sort of a
     // deterministic key), so the §13.2 byte-identical-repeated-query
     // guarantee still holds.
-    combine(&parts)
+    combine(parts.iter().map(|p| &**p))
 }
 
 /// Every cell's [`CellConstraints`], in `cells`' own order, each clipped
@@ -1982,12 +2180,86 @@ mod tests {
         );
         let p = params(2.0);
         let cells = [&coarse, &fine, &mid];
-        let got = build_ring_clipped(&cells, &p, None);
+        let got = build_ring_clipped(&cells, &p, None, &Fresh);
         let want = serial_ring_clipped(&cells, &p);
         assert_eq!(ring_classes(&got), ring_classes(&want));
         assert_eq!(got.marks, want.marks);
         assert!(!got.hard.is_empty() && !got.caution.is_empty() && !got.tss.is_empty());
-        assert_ne!(got.hard, build(&cells, &p).hard, "the clip must have bitten");
+        assert_ne!(
+            got.hard,
+            build(&cells, &p).hard,
+            "the clip must have bitten"
+        );
+    }
+
+    /// Parts shared from a cache across queries give the same answer as
+    /// parts built fresh — on the first call (filling it) and every one
+    /// after (hits), cropped or not — and are never altered by the clip
+    /// or the crop.
+    #[test]
+    fn cached_parts_build_what_fresh_parts_build() {
+        let fine = cell_of(
+            vec![
+                coverage(LAT, LON, 1_500.0),
+                area("LNDARE", LAT, LON + 0.01, 300.0),
+            ],
+            4_000,
+        );
+        let coarse = cell_of(
+            vec![
+                coverage(LAT, LON, 20_000.0),
+                area("LNDARE", LAT + 0.003, LON - 0.004, 2_000.0),
+                area("ACHARE", LAT - 0.01, LON, 3_000.0),
+            ],
+            90_000,
+        );
+        let caches = [PartsCache::default(), PartsCache::default()];
+        let source = CachedParts::new(vec![(&fine, &caches[0]), (&coarse, &caches[1])]);
+        let p = params(2.0);
+        let cells = [&coarse, &fine];
+        let crop = geo::Rect::new(
+            geo::Coord {
+                x: f64::from(lat_lon_to_world(LAT + 0.01, LON - 0.01).x),
+                y: f64::from(lat_lon_to_world(LAT + 0.01, LON - 0.01).y),
+            },
+            geo::Coord {
+                x: f64::from(lat_lon_to_world(LAT - 0.005, LON + 0.02).x),
+                y: f64::from(lat_lon_to_world(LAT - 0.005, LON + 0.02).y),
+            },
+        );
+        for crop in [None, Some(&crop), None, Some(&crop)] {
+            let want = build_ring_clipped(&cells, &p, crop, &Fresh);
+            let got = build_ring_clipped(&cells, &p, crop, &source);
+            assert_eq!(ring_classes(&got), ring_classes(&want));
+            assert_eq!(got.marks, want.marks);
+        }
+        // One entry per cell, reused rather than rebuilt.
+        let a = caches[1].parts(&coarse, &p);
+        assert!(Arc::ptr_eq(&a, &caches[1].parts(&coarse, &p)));
+        assert_eq!(caches[1].lock().len(), 1);
+        assert!(caches[1].approx_bytes() > 0);
+    }
+
+    #[test]
+    fn the_parts_cache_keeps_the_most_recent_param_sets() {
+        let c = cell_of(vec![coverage(LAT, LON, 1_000.0)], 10_000);
+        let cache = PartsCache::default();
+        let depth = |d: f64| params(d);
+        let first = cache.parts(&c, &depth(1.0));
+        for d in [2.0, 3.0, 4.0, 5.0] {
+            cache.parts(&c, &depth(d));
+        }
+        assert_eq!(cache.lock().len(), PARTS_CACHE_SLOTS);
+        // 1.0 was least recently used and is gone: a fresh build.
+        assert!(!Arc::ptr_eq(&first, &cache.parts(&c, &depth(1.0))));
+        // Touching 3.0 keeps it through one more insert; 4.0 goes.
+        let three = cache.parts(&c, &depth(3.0));
+        cache.parts(&c, &depth(6.0));
+        assert!(Arc::ptr_eq(&three, &cache.parts(&c, &depth(3.0))));
+        // A bit-different param is a different key.
+        let mut q = depth(3.0);
+        q.lateral_margin_m = -0.0;
+        assert_ne!(q.cache_key(), depth(3.0).cache_key());
     }
 
     #[test]
