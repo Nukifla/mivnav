@@ -2023,7 +2023,15 @@ pub(super) fn search(
             .iter()
             .map(|&id| field.centre_of(((id % field.cols) as i32, (id / field.cols) as i32)))
             .collect();
-        let mut waypoints = simplify(&field, &dense, weights.turn_cost_weight);
+        // Two passes: the raw path is an octile staircase, and charging
+        // turn cost on its 45° grid steps made any chord look cheap — a
+        // route cut ~1 km of 4–6 m water across the Hals bend rather than
+        // follow the 10 m channel round it. Straighten without turn cost
+        // first, so the second pass only pays for the real bends.
+        let mut waypoints = simplify(&field, &dense, 0.0);
+        if weights.turn_cost_weight > 0.0 {
+            waypoints = simplify(&field, &waypoints, weights.turn_cost_weight);
+        }
         if waypoints.len() < 2 {
             waypoints = vec![start_pt, goal_pt];
         }
