@@ -219,18 +219,118 @@ pub(crate) fn build_query_constraints(
     crop: Option<&Extent>,
     source: &dyn constraints::CellPartsSource,
 ) -> ArtifactConstraints {
+    let crop = crop.map(extent_rect);
+    constraints::build_ring_clipped(&authority_filtered(cells), params, crop.as_ref(), source)
+}
+
+/// [`build_query_constraints`] before its crop and union: the authority
+/// filter and the per-ring clip.
+fn query_parts(
+    cells: &[&Cell],
+    params: &ConstraintParams,
+    source: &dyn constraints::CellPartsSource,
+) -> Vec<std::sync::Arc<constraints::CellConstraints>> {
     let filtered = authority_filtered(cells);
     // Whole-cell drop first (`authority_filtered`), then the per-ring
-    // clip of what survives (`build_ring_clipped`): without the second, a
+    // clip of what survives (`clipped_parts`): without the second, a
     // coarse cell that is only PARTLY redundant lays its generalised
     // coastline over the finer charts in full — measured live: the whole
     // Copenhagen approach and every German estuary hard-blocked by
     // overview-scale LNDARE. Was unwired once for a CPU/RAM blow-up on
-    // the DK set; `build_ring_clipped` now skips the coverage union for
-    // cells nothing later can be clipped by and bbox-gates every
-    // difference (see its docs).
-    let crop = crop.map(extent_rect);
-    constraints::build_ring_clipped(&filtered, params, crop.as_ref(), source)
+    // the DK set; `clipped_parts` now skips the coverage union for cells
+    // nothing later can be clipped by and bbox-gates every difference
+    // (see `build_ring_clipped`'s docs).
+    constraints::clipped_parts(&filtered, params, source)
+}
+
+/// A fine search's constraints, cropped per widen attempt and built
+/// only when the search reaches that attempt: most legs succeed on the
+/// first, tight corridor, and the union over the widest attempt's box
+/// (up to 50 km of pad) was most of a long leg's cost. The first attempt
+/// gets its own corridor plus [`SEARCH_CROP_MARGIN_M`], every later one
+/// the widest attempt's; the parts are clipped once and cropped per box,
+/// and each class unions on the grid of the uncropped input
+/// ([`constraints::combine_cropped`]), so inside every field the
+/// geometry is the one the uncropped set gives.
+pub(crate) struct AttemptCrops<'a> {
+    parts: &'a [std::sync::Arc<constraints::CellConstraints>],
+    /// Each attempt's crop, in [`search::widen_attempts`] order for the
+    /// canonical endpoints (as [`route_with_constraints`] searches).
+    crops: Vec<geo::Rect<f64>>,
+    /// The crop each attempt's set is built on: the first attempt's own
+    /// (unless it would save little, [`OWN_CROP_MAX_SHARE`]), else the
+    /// widest.
+    set_of: Vec<usize>,
+    built: Vec<std::cell::OnceCell<ArtifactConstraints>>,
+}
+
+/// A first attempt whose own crop would still hold this share of the
+/// widest crop's polygon vertices searches on the widest set instead: a
+/// short leg's attempts differ by a few hundred metres of pad under the
+/// same [`SEARCH_CROP_MARGIN_M`], so the two unions cost nearly the same,
+/// and a leg that widens (or reruns `relax`) would pay for both.
+const OWN_CROP_MAX_SHARE: f64 = 0.8;
+
+impl<'a> AttemptCrops<'a> {
+    pub(crate) fn new(
+        parts: &'a [std::sync::Arc<constraints::CellConstraints>],
+        from: WorldXy,
+        to: WorldXy,
+    ) -> Self {
+        let (a, b) = if (to.x, to.y) < (from.x, from.y) {
+            (to, from)
+        } else {
+            (from, to)
+        };
+        let crops: Vec<geo::Rect<f64>> = search::widen_attempts(a, b)
+            .into_iter()
+            .map(|(_, pad_m)| {
+                extent_rect(&search::search_extent_with_pad(
+                    a,
+                    b,
+                    pad_m + SEARCH_CROP_MARGIN_M,
+                ))
+            })
+            .collect();
+        let verts = constraints::vertices_reaching(parts, &crops);
+        let widest = crops.len().saturating_sub(1);
+        // The first attempt on its own crop, every later one on the
+        // widest: a leg that widens at all then pays one extra union, not
+        // one per attempt.
+        let own_first = verts
+            .first()
+            .is_some_and(|&v| (v as f64) < OWN_CROP_MAX_SHARE * verts[widest] as f64);
+        let set_of = (0..crops.len())
+            .map(|i| if i == 0 && own_first { 0 } else { widest })
+            .collect();
+        let built = crops.iter().map(|_| Default::default()).collect();
+        AttemptCrops {
+            parts,
+            crops,
+            set_of,
+            built,
+        }
+    }
+
+    /// How many sets have been built so far.
+    #[cfg(test)]
+    fn built_count(&self) -> usize {
+        self.built.iter().filter(|c| c.get().is_some()).count()
+    }
+}
+
+impl search::AttemptConstraints for AttemptCrops<'_> {
+    fn attempt(&self, attempt: u32) -> &ArtifactConstraints {
+        let i = self.set_of[attempt as usize];
+        self.built[i].get_or_init(|| constraints::combine_cropped(self.parts, Some(&self.crops[i])))
+    }
+
+    fn may_relax(&self) -> bool {
+        // Every attempt's crop lies inside the widest one's.
+        self.crops
+            .last()
+            .is_some_and(|r| constraints::depth_band_may_reach(self.parts, r))
+    }
 }
 
 /// Ground margin [`search_crop`] adds around the widest corridor: covers
@@ -468,8 +568,7 @@ pub(crate) fn artifact_route_with(
     weights: &ArtifactWeights,
     source: &dyn constraints::CellPartsSource,
 ) -> Option<ArtifactRoute> {
-    let crop = search_crop(from, to);
-    let constraints = build_query_constraints(
+    let parts = query_parts(
         cells,
         &ConstraintParams {
             required_depth_m: params.required_depth_m,
@@ -484,10 +583,15 @@ pub(crate) fn artifact_route_with(
             // Fine search: "may be deep enough" DEPARE is its own last-resort class.
             split_depth_band: true,
         },
-        Some(&crop),
         source,
     );
-    route_with_constraints(from, to, &constraints, params, weights)
+    route_with_attempts(
+        from,
+        to,
+        &AttemptCrops::new(&parts, from, to),
+        params,
+        weights,
+    )
 }
 
 /// [`artifact_route`]'s second half, given an already-built constraint
@@ -501,6 +605,19 @@ pub fn route_with_constraints(
     params: &ArtifactParams,
     weights: &ArtifactWeights,
 ) -> Option<ArtifactRoute> {
+    route_with_attempts(from, to, constraints, params, weights)
+}
+
+/// [`route_with_constraints`] reading each widen attempt's set from
+/// `constraints`; the post-search verification reads the set of the
+/// attempt that found the route (whose field holds the route).
+fn route_with_attempts(
+    from: WorldXy,
+    to: WorldXy,
+    sets: &dyn search::AttemptConstraints,
+    params: &ArtifactParams,
+    weights: &ArtifactWeights,
+) -> Option<ArtifactRoute> {
     // §13.1 canonical endpoints, extended to canonical ORDER — see this
     // function's own docs.
     let reversed = (to.x, to.y) < (from.x, from.y);
@@ -510,7 +627,7 @@ pub fn route_with_constraints(
         search::search(
             a,
             b,
-            constraints,
+            sets,
             weights,
             params.endpoint_grace_radius_m,
             params.force_finest_resolution,
@@ -520,9 +637,12 @@ pub fn route_with_constraints(
     // "May be deep enough" water only when there is no other way.
     let outcome = match run(false) {
         Some(o) => o,
-        None if !constraints.depth_band.is_empty() => run(true)?,
+        // `may_relax` false: no set has a `depth_band` ring, the relaxed
+        // fields would be the strict ones, and so would the answer.
+        None if sets.may_relax() => run(true)?,
         None => return None,
     };
+    let constraints = sets.attempt(outcome.corridor_widen_attempts);
 
     let mut waypoints = outcome.waypoints;
     // Summed BEFORE the reversal, on the canonical point order: float
@@ -786,14 +906,70 @@ mod crop_tests {
         let a = search::field_dumps(from, to, &full, &w, g, pad_m);
         let b = search::field_dumps(from, to, &cropped, &w, g, pad_m);
         assert!(!a.is_empty());
-        assert_eq!(a.len(), b.len());
-        for (fa, fb) in a.iter().zip(&b) {
+        assert_fields_equal(&a, &b, "search crop");
+        if pad_m.is_none() {
+            let want = route_with_constraints(from, to, &full, &p, &w);
+            assert_eq!(want, route_with_constraints(from, to, &cropped, &p, &w));
+            // Cropped per widen attempt: every attempt's field, both
+            // passes, and the route.
+            let parts = query_parts(cells, &cparams(&p), &constraints::Fresh);
+            // Every attempt on its own crop, then as shipped (some on the
+            // widest).
+            let mut own = AttemptCrops::new(&parts, from, to);
+            let shipped = std::mem::take(&mut own.set_of);
+            own.set_of = (0..own.crops.len()).collect();
+            let c = search::field_dumps(from, to, &own, &w, g, None);
+            assert_fields_equal(&a, &c, "own-crop per attempt");
+            let per = AttemptCrops::new(&parts, from, to);
+            assert_eq!(per.set_of, shipped);
+            let c = search::field_dumps(from, to, &per, &w, g, None);
+            assert_fields_equal(&a, &c, "per-attempt crop");
+            let verts: Vec<usize> = (0..own.crops.len())
+                .map(|i| own.built[i].get().map_or(0, hard_verts))
+                .collect();
+            let lazy = AttemptCrops::new(&parts, from, to);
+            let got = route_with_attempts(from, to, &lazy, &p, &w);
+            assert_eq!(want, got);
+            assert_eq!(want, artifact_route(from, to, cells, &p, &w));
+            eprintln!(
+                "per-attempt identical: {} attempts on sets {:?}, hard vertices {:?}, route at attempt {:?} built {}",
+                verts.len(),
+                per.set_of,
+                verts,
+                got.as_ref().map(|r| r.diagnostics.corridor_widen_attempts),
+                lazy.built_count()
+            );
+        }
+        (hard_verts(&full), hard_verts(&cropped))
+    }
+
+    fn hard_verts(c: &ArtifactConstraints) -> usize {
+        c.hard.iter().map(Vec::len).sum()
+    }
+
+    type Dump = (
+        u32,
+        u32,
+        i32,
+        i32,
+        i32,
+        Vec<u8>,
+        Vec<u64>,
+        Vec<bool>,
+        Vec<bool>,
+    );
+
+    /// Two `search::field_dumps` lists are identical, cell by cell (each
+    /// differing cell printed first).
+    fn assert_fields_equal(a: &[Dump], b: &[Dump], what: &str) {
+        assert_eq!(a.len(), b.len(), "{what}: field count");
+        for (fa, fb) in a.iter().zip(b) {
             if fa != fb {
                 assert_eq!((fa.0, fa.1, fa.5.len()), (fb.0, fb.1, fb.5.len()));
                 for i in 0..fa.5.len() {
                     if fa.5[i] != fb.5[i] || fa.6[i] != fb.6[i] || fa.7[i] != fb.7[i] {
                         eprintln!(
-                            "field {}x{} cell ({}, {}): flags {:#010b} vs {:#010b}, mult {} vs {}",
+                            "{what}: field {}x{} cell ({}, {}): flags {:#010b} vs {:#010b}, mult {} vs {}",
                             fa.0,
                             fa.1,
                             i as u32 % fa.0,
@@ -808,19 +984,11 @@ mod crop_tests {
             }
             assert!(
                 fa == fb || std::env::var_os("CROP_EQ_REPORT").is_some(),
-                "field {}x{} differs",
+                "{what}: field {}x{} differs",
                 fa.0,
                 fa.1
             );
         }
-        if pad_m.is_none() {
-            assert_eq!(
-                route_with_constraints(from, to, &full, &p, &w),
-                route_with_constraints(from, to, &cropped, &p, &w),
-            );
-        }
-        let verts = |c: &ArtifactConstraints| c.hard.iter().map(Vec::len).sum::<usize>();
-        (verts(&full), verts(&cropped))
     }
 
     const LEGS: [((f64, f64), (f64, f64)); 4] = [
@@ -882,6 +1050,81 @@ mod crop_tests {
             "the sentinel keeps the rule on"
         );
         assert!(cropped.hard.is_empty());
+    }
+
+    /// Searches running at once over the same cells' shared parts
+    /// caches (the pyo3 `Cell`s', as the plugin's parallel windows use
+    /// them) return exactly what fresh builds return, for several
+    /// parameter sets at once (more than the cache keeps per cell).
+    #[test]
+    fn concurrent_routes_over_shared_caches_match_fresh() {
+        let cells = [fixture("DE6OSTIM.S57"), fixture("DE6OSBRH.S57")];
+        let lists: [Vec<&Cell>; 3] = [vec![&cells[0], &cells[1]], vec![&cells[0]], vec![&cells[1]]];
+        let mut variants = Vec::new();
+        for (depth, margin, catzoc) in [
+            (2.0, 0.0, CatzocMode::Off),
+            (2.3, 30.0, CatzocMode::Full),
+            (1.5, 10.0, CatzocMode::Half),
+            (3.0, 0.0, CatzocMode::DepthOnly),
+            (2.6, 20.0, CatzocMode::Full),
+        ] {
+            variants.push(ArtifactParams {
+                required_depth_m: depth,
+                lateral_margin_m: margin,
+                catzoc_mode: catzoc,
+                ..params()
+            });
+        }
+        let w = weights();
+        let mut jobs = Vec::new();
+        for (ci, cell) in cells.iter().enumerate() {
+            for (f, t) in LEGS {
+                let (from, to) = leg(cell, f, t);
+                for li in [0, ci + 1] {
+                    for vi in 0..variants.len() {
+                        jobs.push((from, to, li, vi));
+                    }
+                }
+            }
+        }
+        let want: Vec<Option<ArtifactRoute>> = jobs
+            .iter()
+            .map(|&(from, to, li, vi)| artifact_route(from, to, &lists[li], &variants[vi], &w))
+            .collect();
+        let found = want.iter().filter(|r| r.is_some()).count();
+        eprintln!("{found} of {} jobs route", jobs.len());
+        assert!(found >= 10, "too few routes to test: {found}");
+        for _round in 0..2 {
+            let caches = [
+                constraints::PartsCache::default(),
+                constraints::PartsCache::default(),
+            ];
+            std::thread::scope(|s| {
+                for t in 0..4 {
+                    let (jobs, want, lists, variants, w, caches, cells) =
+                        (&jobs, &want, &lists, &variants, &w, &caches, &cells);
+                    s.spawn(move || {
+                        let source = constraints::CachedParts::new(
+                            cells.iter().zip(caches.iter()).collect(),
+                        );
+                        let n = jobs.len();
+                        for k in 0..n {
+                            let j = (k * (2 * t + 1) + 7 * t) % n;
+                            let (from, to, li, vi) = jobs[j];
+                            let got = artifact_route_with(
+                                from,
+                                to,
+                                &lists[li],
+                                &variants[vi],
+                                w,
+                                &source,
+                            );
+                            assert_eq!(got, want[j], "job {j} on thread {t}");
+                        }
+                    });
+                }
+            });
+        }
     }
 
     /// The same check on an installed chart set (not in the repo):
