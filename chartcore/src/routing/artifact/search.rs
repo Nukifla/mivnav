@@ -389,7 +389,7 @@ impl Corridor {
 /// allowed. A 20–30 m marina entrance (Aarhus) was then 2–3 cells wide
 /// and came out as a staircase. Nothing that found a path before stops
 /// finding one: the floor-padded attempts still follow.
-fn widen_attempts(from: WorldXy, to: WorldXy) -> Vec<(u32, f64)> {
+pub(super) fn widen_attempts(from: WorldXy, to: WorldXy) -> Vec<(u32, f64)> {
     let (ex, ey) = sm_from_world(to, from);
     let direct_m = (ex * ex + ey * ey).sqrt();
     let mut pads: Vec<f64> = Vec::with_capacity(CORRIDOR_PAD_FACTORS.len() + 1);
@@ -437,15 +437,15 @@ pub(crate) fn search_extent_with_pad(from: WorldXy, to: WorldXy, pad_m: f64) -> 
 }
 
 /// Test hook: every field [`search`] can build for `from`/`to` (each
-/// widen attempt, or only the corridor padded by `pad_m`; both `relax`
-/// passes), flattened to comparable bytes — for the crop-equivalence
-/// tests in [`super`].
+/// widen attempt on its own set, or only the corridor padded by `pad_m`
+/// on attempt 0's; both `relax` passes), flattened to comparable bytes —
+/// for the crop-equivalence tests in [`super`].
 #[cfg(test)]
 #[allow(clippy::type_complexity)]
 pub(super) fn field_dumps(
     from: WorldXy,
     to: WorldXy,
-    constraints: &ArtifactConstraints,
+    constraints: &dyn AttemptConstraints,
     weights: &ArtifactWeights,
     grace_radius_m: f64,
     pad_m: Option<f64>,
@@ -465,17 +465,17 @@ pub(super) fn field_dumps(
     } else {
         (from, to)
     };
-    let pads: Vec<f64> = match pad_m {
-        Some(p) => vec![p],
-        None => widen_attempts(a, b).into_iter().map(|(_, p)| p).collect(),
+    let pads: Vec<(u32, f64)> = match pad_m {
+        Some(p) => vec![(0, p)],
+        None => widen_attempts(a, b),
     };
     let mut out = Vec::new();
     for relax in [false, true] {
-        for &pad_m in &pads {
+        for &(attempt, pad_m) in &pads {
             let corridor = corridor_with_pad(a, b, pad_m);
             if let Some(f) = build_field(
                 &corridor,
-                constraints,
+                constraints.attempt(attempt),
                 weights,
                 a,
                 b,
@@ -2019,6 +2019,28 @@ fn simplify(field: &Field, points: &[WorldXy], turn_weight: f64) -> Vec<WorldXy>
     result
 }
 
+/// Where [`search`] reads each widen attempt's constraints from: one set
+/// for every attempt (an [`ArtifactConstraints`] itself), or a set
+/// cropped to each attempt's own corridor (`super::AttemptCrops`).
+pub(super) trait AttemptConstraints {
+    /// The set widen attempt `attempt` (its index in [`widen_attempts`]
+    /// for the canonical endpoints) searches on — holding at least every
+    /// piece of geometry that attempt's fields read, either `relax` pass.
+    fn attempt(&self, attempt: u32) -> &ArtifactConstraints;
+    /// `false` only when no attempt's set has any `depth_band` ring, so
+    /// a `relax` pass would rebuild the very fields the strict one had.
+    fn may_relax(&self) -> bool;
+}
+
+impl AttemptConstraints for ArtifactConstraints {
+    fn attempt(&self, _: u32) -> &ArtifactConstraints {
+        self
+    }
+    fn may_relax(&self) -> bool {
+        !self.depth_band.is_empty()
+    }
+}
+
 /// What one corridor attempt produced.
 pub(super) struct SearchOutcome {
     pub waypoints: Vec<WorldXy>,
@@ -2045,13 +2067,14 @@ pub(super) struct SearchOutcome {
 pub(super) fn search(
     from: WorldXy,
     to: WorldXy,
-    constraints: &ArtifactConstraints,
+    constraints: &dyn AttemptConstraints,
     weights: &ArtifactWeights,
     grace_radius_m: f64,
     force_finest: bool,
     relax_depth_band: bool,
 ) -> Option<SearchOutcome> {
     for (attempt, pad_m) in widen_attempts(from, to) {
+        let constraints = constraints.attempt(attempt);
         let corridor = corridor_with_pad(from, to, pad_m);
         let Some(mut field) = build_field(
             &corridor,

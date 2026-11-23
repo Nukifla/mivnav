@@ -1087,38 +1087,30 @@ pub(crate) fn region_approx_bytes(r: &geo::MultiPolygon<f64>) -> usize {
 /// fold pattern exists for.
 ///
 /// `crop`, when given, restricts every cell's polygons to that world box
-/// ([`CellConstraints::cropped`]) before the clip and the union.
+/// ([`CellConstraints::cropped`]) between the clip and the union — this
+/// is [`clipped_parts`] then [`combine_cropped`], split so a search can
+/// crop the one clipped set once per widen attempt.
 pub(crate) fn build_ring_clipped(
     cells: &[&Cell],
     params: &ConstraintParams,
     crop: Option<&geo::Rect<f64>>,
     source: &dyn CellPartsSource,
 ) -> ArtifactConstraints {
+    combine_cropped(&clipped_parts(cells, params, source), crop)
+}
+
+/// [`build_ring_clipped`]'s first half: every cell's parts, clipped
+/// against the coverage of the finer cells before it, NOT cropped, in
+/// the order [`combine_cropped`] takes them. `source`'s parts are
+/// shared, so a part the clip changes is a copy.
+pub(crate) fn clipped_parts(
+    cells: &[&Cell],
+    params: &ConstraintParams,
+    source: &dyn CellPartsSource,
+) -> Vec<Arc<CellConstraints>> {
     use rayon::prelude::*;
-    // Cropped AFTER the §3.2 clip: the clip then sees exactly the
-    // uncropped polygons (its own overlay snaps by their bounds too), and
-    // the crop's recorded frames are the clipped set's, as `combine` on
-    // the uncropped set would see them. `source`'s parts are shared, so
-    // the clip and the crop work on copies.
-    let finish = |part: Arc<CellConstraints>, finer: &[&geo::MultiPolygon<f64>]| {
-        let part = if finer.is_empty() {
-            part
-        } else {
-            let mut own = (*part).clone();
-            own.clip_hazard_classes(finer);
-            Arc::new(own)
-        };
-        match crop {
-            Some(r) => Arc::new(part.cropped(r)),
-            None => part,
-        }
-    };
     if cells.len() < 2 {
-        let parts: Vec<Arc<CellConstraints>> = cells
-            .iter()
-            .map(|c| finish(source.parts(c, params), &[]))
-            .collect();
-        return combine(parts.iter().map(|p| &**p));
+        return cells.iter().map(|c| source.parts(c, params)).collect();
     }
     let mut order: Vec<usize> = (0..cells.len()).collect();
     order.sort_by_key(|&i| {
@@ -1157,7 +1149,15 @@ pub(crate) fn build_ring_clipped(
             (part, region)
         })
         .collect();
-    let parts: Vec<Arc<CellConstraints>> = built
+    // `combine` has no ordering requirement of its own (`build`'s docs:
+    // the only order-sensitive step, `M_QUAL` zone first-match, is
+    // entirely PER-CELL — `quality_zones`/`catzoc_at` never look past
+    // the one cell they were called with) — parts in scale order rather
+    // than `cells`' own input order is exactly as valid an input, and
+    // still a deterministic function of `cells` (a stable sort of a
+    // deterministic key), so the §13.2 byte-identical-repeated-query
+    // guarantee still holds.
+    built
         .par_iter()
         .enumerate()
         .map(|(k, (part, _))| {
@@ -1165,18 +1165,73 @@ pub(crate) fn build_ring_clipped(
                 .iter()
                 .filter_map(|(_, r)| r.as_deref())
                 .collect();
-            finish(Arc::clone(part), &finer)
+            if finer.is_empty() {
+                Arc::clone(part)
+            } else {
+                let mut own = (**part).clone();
+                own.clip_hazard_classes(&finer);
+                Arc::new(own)
+            }
         })
-        .collect();
-    // `combine` has no ordering requirement of its own (`build`'s docs:
-    // the only order-sensitive step, `M_QUAL` zone first-match, is
-    // entirely PER-CELL — `quality_zones`/`catzoc_at` never look past
-    // the one cell they were called with) — `parts` in scale order
-    // rather than `cells`' own input order is exactly as valid an input,
-    // and still a deterministic function of `cells` (a stable sort of a
-    // deterministic key), so the §13.2 byte-identical-repeated-query
-    // guarantee still holds.
-    combine(parts.iter().map(|p| &**p))
+        .collect()
+}
+
+/// [`build_ring_clipped`]'s second half: [`clipped_parts`]' output
+/// cropped to `crop` when given, then [`combine`]d. Cropped AFTER the
+/// §3.2 clip: the clip then sees exactly the uncropped polygons (its own
+/// overlay snaps by their bounds too), and the crop's recorded frames
+/// are the clipped set's, as `combine` on the uncropped set would see
+/// them — so one clipped set cropped to two boxes unions each the same
+/// way inside both.
+pub(crate) fn combine_cropped(
+    parts: &[Arc<CellConstraints>],
+    crop: Option<&geo::Rect<f64>>,
+) -> ArtifactConstraints {
+    use rayon::prelude::*;
+    match crop {
+        None => combine(parts.iter().map(|p| &**p)),
+        Some(r) => {
+            let cropped: Vec<CellConstraints> = parts.par_iter().map(|p| p.cropped(r)).collect();
+            combine(&cropped)
+        }
+    }
+}
+
+/// For each of `rects`, how many vertices of `parts`' polygons (every
+/// class) have a bbox meeting it — about what a crop to that rect hands
+/// the class unions, the bulk of [`combine_cropped`]'s cost.
+pub(crate) fn vertices_reaching(
+    parts: &[Arc<CellConstraints>],
+    rects: &[geo::Rect<f64>],
+) -> Vec<usize> {
+    let mut out = vec![0; rects.len()];
+    for part in parts {
+        for poly in part.classes().into_iter().flatten() {
+            let Some(b) = poly.bounding_rect() else {
+                continue;
+            };
+            let n =
+                poly.exterior().0.len() + poly.interiors().iter().map(|r| r.0.len()).sum::<usize>();
+            for (k, r) in rects.iter().enumerate() {
+                if b.intersects(r) {
+                    out[k] += n;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether any of `parts`' "may be deep enough" (`depth_band`) polygons
+/// has a bbox meeting `rect` — `false` means every crop inside `rect`
+/// has an empty `depth_band`, so a `relax` search pass could only rebuild
+/// the fields it already had.
+pub(crate) fn depth_band_may_reach(parts: &[Arc<CellConstraints>], rect: &geo::Rect<f64>) -> bool {
+    parts.iter().any(|p| {
+        p.depth_band
+            .iter()
+            .any(|poly| poly.bounding_rect().is_some_and(|b| b.intersects(rect)))
+    })
 }
 
 /// Every cell's [`CellConstraints`], in `cells`' own order, each clipped
@@ -2050,6 +2105,92 @@ pub(super) mod fixtures {
             build_charted_depth: true,
             split_depth_band: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod purity_probe {
+    use super::*;
+
+    fn snapshot(p: &CellConstraints) -> Vec<Vec<geo::Polygon<f64>>> {
+        p.classes().iter().map(|c| (*c).clone()).collect()
+    }
+
+    /// Probe: is `build_one_cell` / `cell_region` a pure function of the
+    /// cell, whatever else runs at the same time?
+    #[test]
+    #[ignore]
+    fn parts_are_pure_under_concurrency() {
+        let dir = std::env::var("CROP_EQ_DIR").expect("CROP_EQ_DIR");
+        let cells: Vec<Cell> = std::env::var("CROP_EQ_CELLS")
+            .expect("CROP_EQ_CELLS")
+            .split_whitespace()
+            .map(|n| {
+                let f = std::fs::File::open(format!("{dir}/{n}.senc")).expect("cell");
+                let mut c = crate::osenc::read_cell(f).expect("decodes");
+                crate::derive::apply(&mut c);
+                c
+            })
+            .collect();
+        let p = ConstraintParams {
+            required_depth_m: 2.3,
+            avoid_depth_m: 4.0,
+            soft_prefer_depth_m: 6.0,
+            required_air_draft_m: 14.0,
+            lateral_margin_m: 30.0,
+            catzoc_mode: CatzocMode::Full,
+            allow_restricted_entry: false,
+            build_charted_depth: true,
+            split_depth_band: true,
+        };
+        let one = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let reference: Vec<_> = one.install(|| {
+            cells
+                .iter()
+                .map(|c| (snapshot(&build_one_cell(c, &p)), cell_region(c)))
+                .collect()
+        });
+        let mut bad = 0;
+        for round in 0..3 {
+            std::thread::scope(|s| {
+                let hs: Vec<_> = (0..4)
+                    .map(|t| {
+                        let cells = &cells;
+                        let p = &p;
+                        s.spawn(move || {
+                            use rayon::prelude::*;
+                            let mut idx: Vec<usize> = (0..cells.len()).collect();
+                            idx.rotate_left((t * 3 + round) % cells.len());
+                            idx.par_iter()
+                                .map(|&i| {
+                                    (
+                                        i,
+                                        snapshot(&build_one_cell(&cells[i], p)),
+                                        cell_region(&cells[i]),
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                for h in hs {
+                    for (i, parts, region) in h.join().unwrap() {
+                        if parts != reference[i].0 {
+                            bad += 1;
+                            eprintln!("round {round}: cell {i} parts differ");
+                        }
+                        if region != reference[i].1 {
+                            bad += 1;
+                            eprintln!("round {round}: cell {i} region differs");
+                        }
+                    }
+                }
+            });
+        }
+        assert_eq!(bad, 0);
     }
 }
 
