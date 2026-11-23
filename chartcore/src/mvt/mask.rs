@@ -30,7 +30,7 @@ type BBox = (i64, i64, i64, i64); // xmin, xmax, ymin, ymax
 const OUTLINED_AREA_LAYERS: &[&str] = &[
     // aidsHazards.ts restricted-group boundaries
     "RESARE", "ACHARE", "CTNARE", "MIPARE", "DMPGRD", "CBLARE", "PIPARE", "ISTZNE", "PRCARE",
-    "FAIRWY", "MARCUL", "CTSARE", "FERYRT", //
+    "FAIRWY", "MARCUL", "CTSARE", "FERYRT", "FSHFAC", //
     // aidsHazards.ts hazard-area edges
     "OBSTRN", "WRECKS", //
     // industrial.ts / lndmrk.ts / sbdare.ts

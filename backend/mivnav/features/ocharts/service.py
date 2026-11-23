@@ -75,7 +75,7 @@ CHART_DETAIL_ANCHOR_MAX = 10_000_000.0
 # Bump when chartcore's tile bytes change for the same SENC input; folds
 # into BOTH the RAM cache key and the HTTP ETag (`_ocharts_tile`) — they
 # must move together, and only ever upward. See docs/architecture/tile-schema-version.md.
-TILE_SCHEMA_VERSION = 40
+TILE_SCHEMA_VERSION = 41
 
 # Per-tile cut parallelism (#PERF-CHARTCORE): `1` is the exact serial path;
 # `>1` reassembles in the same cell order, so output is byte-identical
@@ -1142,6 +1142,7 @@ STATIC_VECTOR_LAYERS = [
         "PRCARE",
         "FAIRWY",
         "MARCUL",
+        "FSHFAC",
         "CTSARE",
         "FERYRT",
         "SILTNK",

@@ -43,7 +43,7 @@ describe("classTitle: every drawn source-layer resolves to a human name", () => 
     "MIPARE", "DMPGRD", "CBLARE", "PIPARE", "CBLSUB", "CBLOHD", "PIPSOL", "PIPOHD", "ISTZNE",
     "PRCARE", "FAIRWY", "MARCUL", "CTSARE", "FERYRT", "PILBOP", "TSSCRS", "TSSRON", "TSSLPT",
     "TSEZNE", "TSSBND", "SILTNK", "PRDARE", "RDOCAL", "RDOSTA", "RSCSTA", "SISTAT", "SISTAW",
-    "LITVES", "LITFLT", "MORFAC", "LNDMRK", "SBDARE",
+    "LITVES", "LITFLT", "MORFAC", "LNDMRK", "SBDARE", "FSHFAC",
   ];
 
   test.each(DRAWN_CLASSES)("%s does not fall back to its own acronym", (cls) => {

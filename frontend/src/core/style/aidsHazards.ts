@@ -171,7 +171,7 @@ export function aidsHazardsAreaLayers(
   // Line row (./waterways.ts) that a looser filter would double-draw here.
   for (const cls of [
     "RESARE", "ACHARE", "CTNARE", "MIPARE", "DMPGRD", "CBLARE", "PIPARE", "ISTZNE", "PRCARE",
-    "FAIRWY", "MARCUL", "CTSARE", "FERYRT", "PILBOP",
+    "FAIRWY", "MARCUL", "CTSARE", "FERYRT", "PILBOP", "FSHFAC",
   ] as const) {
     add(PRIO.RESTRICTED_BOUNDARY, cls, {
       id: `${source}-${cls.toLowerCase()}-bdy`,
@@ -272,7 +272,7 @@ export function aidsHazardsSymbolLayers(
   for (const cls of [
     "RESARE", "ACHARE", "CTNARE", "MIPARE", "DMPGRD", "CBLARE", "PIPARE",
     "TSSCRS", "TSSRON", "ISTZNE", "PRCARE",
-    "FAIRWY", "MARCUL", "CTSARE", "FERYRT", "PILBOP",
+    "FAIRWY", "MARCUL", "CTSARE", "FERYRT", "PILBOP", "FSHFAC",
   ] as const) {
     add(PRIO.SYM_RESTRICTED, cls, {
       id: `${source}-${cls.toLowerCase()}-sym`,

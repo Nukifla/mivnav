@@ -47,7 +47,7 @@ export const AREA_LABEL_POINT_CLASSES: ReadonlySet<string> = new Set([
   "WRECKS", "OBSTRN",
   "RESARE", "ACHARE", "CTNARE", "MIPARE", "DMPGRD", "CBLARE", "PIPARE", "TSSCRS",
   "TSSRON", "TSSLPT", "ISTZNE", "PRCARE", "FAIRWY", "MARCUL", "CTSARE", "FERYRT",
-  "PRDARE", "PILBOP",
+  "PRDARE", "PILBOP", "FSHFAC",
   "SBDARE",
   "LNDMRK",
   "SEAARE",

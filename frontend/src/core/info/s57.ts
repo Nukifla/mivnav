@@ -44,6 +44,7 @@ const CLASS_TITLE: Record<string, string> = {
   PRCARE: "Precautionary area",
   FAIRWY: "Fairway",
   MARCUL: "Marine farm/culture",
+  FSHFAC: "Fishing facility",
   CTSARE: "Cargo transshipment area",
   FERYRT: "Ferry route",
   PILBOP: "Pilot boarding place",
@@ -112,6 +113,7 @@ const ATTR_LABELS: Record<string, string> = {
   CATSLC: "Shoreline construction",
   CATCOA: "Category of coastline",
   CATREA: "Category of restricted area",
+  CATFIF: "Category of fishing facility",
   CATACH: "Category of anchorage",
   CATLND: "Category of land region",
   CATLMK: "Category of landmark",
@@ -412,6 +414,12 @@ const ENUMS: Record<string, Record<number, string>> = {
     8: "marshy shore",
     9: "coral reef",
     10: "ice coast",
+  },
+  CATFIF: {
+    1: "fishing stake",
+    2: "fish trap",
+    3: "fish weir",
+    4: "tunny net",
   },
   CATREA: {
     1: "safety zone",
