@@ -976,12 +976,58 @@ mod tests {
     fn a_north_cardinal_is_passed_to_its_north_either_way() {
         let mark_lat = LAT + 30.0 * M;
         let card = point("BOYCAR", mark_lat, LON, &[("CATCAM", AttrValue::Int(1))]);
-        let c = covered_cell(vec![card], 20_000.0);
+        // The shoal it stands off: a shore 100 m south of the line, wider
+        // than the route — the straight line runs between it and the mark.
+        let shoal = area("LNDARE", LAT - (100.0 + 3_000.0) * M, LON, 3_000.0);
+        let c = covered_cell(vec![card, shoal], 20_000.0);
         let (w, e) = ((LON - 0.02, LAT), (LON + 0.02, LAT));
+        let off = route(&c, w, e).unwrap();
+        assert!(lat_at(&off, LON) < mark_lat, "off: between mark and shoal");
         for (a, b) in [(w, e), (e, w)] {
             let r = route_with(&c, a, b, &params(), &buoys_on(None)).unwrap();
             assert!(lat_at(&r, LON) > mark_lat, "{:?}", r.waypoints);
         }
+    }
+
+    #[test]
+    fn a_north_cardinal_is_passed_to_its_north_even_far_outside_the_radius() {
+        // Ostindiefarer Grund: the direct line runs 250 m south of a
+        // north cardinal — beyond the 150 m radius, still its danger side.
+        let mark_lat = LAT + 250.0 * M;
+        let card = point("BOYCAR", mark_lat, LON, &[("CATCAM", AttrValue::Int(1))]);
+        // The shoal it stands off: a shore 100 m south of the line, wider
+        // than the route — the straight line runs between it and the mark.
+        let shoal = area("LNDARE", LAT - (100.0 + 3_000.0) * M, LON, 3_000.0);
+        let c = covered_cell(vec![card, shoal], 20_000.0);
+        let (w, e) = ((LON - 0.02, LAT), (LON + 0.02, LAT));
+        let off = route(&c, w, e).unwrap();
+        assert!(lat_at(&off, LON) < mark_lat, "off: between mark and shoal");
+        for (a, b) in [(w, e), (e, w)] {
+            let r = route_with(&c, a, b, &params(), &buoys_on(None)).unwrap();
+            assert!(lat_at(&r, LON) > mark_lat, "{:?}", r.waypoints);
+        }
+    }
+
+    #[test]
+    fn an_east_cardinal_is_not_rounded_on_its_south_west() {
+        // Søborghoved: from the west, turning just west of an east
+        // cardinal and away south-east never crosses a line due west of
+        // it — still not its safe (east) quadrant.
+        let x = M / LAT.to_radians().cos();
+        let card = point("BOYCAR", LAT, LON, &[("CATCAM", AttrValue::Int(2))]);
+        let c = covered_cell(vec![card], 20_000.0);
+        let from = (LON - 1_200.0 * x, LAT - 60.0 * M);
+        let to = (LON + 600.0 * x, LAT - 900.0 * M);
+        let off = route(&c, from, to).unwrap();
+        assert!(lat_at(&off, LON) < LAT, "off: passes south of it");
+        let r = route_with(&c, from, to, &params(), &buoys_on(None)).unwrap();
+        // Outside the 300 m wrong zone where it crosses the mark's meridian.
+        let south_m = (LAT - lat_at(&r, LON)) / M;
+        assert!(
+            south_m > 290.0 || south_m < 0.0,
+            "{south_m:.0} m south: {:?}",
+            r.waypoints
+        );
     }
 
     #[test]
