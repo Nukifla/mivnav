@@ -78,6 +78,7 @@ use crate::routing::hazards::{
 };
 
 /// The traffic-separation-scheme "prefer to avoid" family: lane parts,
+/// separation zones between them,
 /// roundabouts, crossings, and the precautionary areas where lanes
 /// converge. Deliberately NOT `ISTZNE` (inshore traffic zone): COLREG
 /// Rule 10(d) makes it the PREFERRED alternative for a vessel that can
@@ -85,7 +86,7 @@ use crate::routing::hazards::{
 /// is not part of what this avoids — see `crate::derive::mod`'s own
 /// "traffic routes" module doc for the same class family grouped for
 /// symbolization instead.
-const TSS_AVOID_CLASSES: [&str; 4] = ["TSSLPT", "TSSRON", "TSSCRS", "PRCARE"];
+const TSS_AVOID_CLASSES: [&str; 5] = ["TSSLPT", "TSEZNE", "TSSRON", "TSSCRS", "PRCARE"];
 
 /// The "prefer if it connects" family — see this module's own "Why the
 /// four 'prefer' classes share ONE union and ONE weight" docs above for

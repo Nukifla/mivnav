@@ -144,7 +144,7 @@ pub(crate) const ENTRY_RESTRICTABLE_CLASSES: [&str; 2] = ["RESARE", "MIPARE"];
 
 /// Soft-avoid families, reusing `routing::preference`'s own class split
 /// (and therefore its two config weights) verbatim.
-pub(crate) const TSS_AVOID_CLASSES: [&str; 4] = ["TSSLPT", "TSSRON", "TSSCRS", "PRCARE"];
+pub(crate) const TSS_AVOID_CLASSES: [&str; 5] = ["TSSLPT", "TSEZNE", "TSSRON", "TSSCRS", "PRCARE"];
 pub(crate) const PREFERRED_ROUTE_CLASSES: [&str; 4] = ["FAIRWY", "RECTRC", "NAVLNE", "DWRTPT"];
 const CABLE_AVOID_CLASSES: [&str; 2] = ["CBLSUB", "PIPSOL"];
 const CAUTION_AVOID_CLASSES: [&str; 2] = ["ACHARE", "CTNARE"];
