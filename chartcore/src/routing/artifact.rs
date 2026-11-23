@@ -1015,6 +1015,70 @@ mod tests {
         assert!((20.0..140.0).contains(&at), "{at:.0} m: {:?}", a.waypoints);
     }
 
+    /// The route's longitude where it crosses `lat`.
+    fn lon_at(r: &ArtifactRoute, lat: f64) -> f64 {
+        for w in r.waypoints.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if (a.1 - lat) * (b.1 - lat) <= 0.0 && a.1 != b.1 {
+                let t = (lat - a.1) / (b.1 - a.1);
+                return a.0 + t * (b.0 - a.0);
+            }
+        }
+        panic!("route never crosses lat {lat}: {:?}", r.waypoints)
+    }
+
+    #[test]
+    fn a_lone_mark_is_passed_on_its_safe_side_even_far_outside_the_radius() {
+        // Tunø Røn: the direct line runs 250 m inside a reef-end starboard
+        // mark — beyond the 150 m buoyage radius, still the wrong side.
+        let mark_lat = LAT - 250.0 * M;
+        let stbd = point("BOYLAT", mark_lat, LON, &[("CATLAM", AttrValue::Int(2))]);
+        // A shore 100 m north of the line, wider than the route.
+        let shoal = area("LNDARE", mark_lat + (350.0 + 3_000.0) * M, LON, 3_000.0);
+        let c = covered_cell(vec![stbd, shoal], 20_000.0);
+        let (w, e) = ((LON - 0.02, LAT), (LON + 0.02, LAT));
+        for (a, b) in [(w, e), (e, w)] {
+            let r = route_with(&c, a, b, &params(), &buoys_on(None)).unwrap();
+            assert!(lat_at(&r, LON) < mark_lat, "{:?}", r.waypoints);
+        }
+    }
+
+    #[test]
+    fn a_channel_is_entered_through_its_end_not_between_two_reds() {
+        // Tunø harbour: reds 130 m apart on the channel's south edge,
+        // greens 100 m north. From the south-east the direct line slips
+        // in between the reds; the way in is round the east red.
+        let x = M / LAT.to_radians().cos(); // one metre of longitude
+        let mark = |lat_m: f64, lon_m: f64, catlam: i64| {
+            point(
+                "BOYLAT",
+                LAT + lat_m * M,
+                LON + lon_m * x,
+                &[("CATLAM", AttrValue::Int(catlam))],
+            )
+        };
+        let c = covered_cell(
+            vec![
+                mark(0.0, -65.0, 1),
+                mark(0.0, 65.0, 1),
+                mark(100.0, -65.0, 2),
+                mark(100.0, 65.0, 2),
+            ],
+            20_000.0,
+        );
+        let from = (LON + 150.0 * x, LAT - 150.0 * M);
+        let to = (LON - 30.0 * x, LAT + 50.0 * M);
+        let off = route(&c, from, to).unwrap();
+        assert!(((lon_at(&off, LAT) - LON) / x).abs() < 65.0, "off: cuts in");
+        let r = route_with(&c, from, to, &params(), &buoys_on(None)).unwrap();
+        let at = (lon_at(&r, LAT) - LON) / x;
+        assert!(
+            at > 65.0,
+            "enters {at:.0} m east of centre: {:?}",
+            r.waypoints
+        );
+    }
+
     /// A 0–`drval2` m `class` area across the corridor between two land
     /// flanks — the only way through (required depth 2 m).
     fn walled_band(class: &str, drval2: f64) -> Cell {
