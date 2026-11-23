@@ -981,8 +981,14 @@ fn build_field(
     field.lowest_mult = if lowest.is_finite() { lowest } else { 1.0 };
     // Cardinal marks: direction-independent, so stamped up front. Purely
     // additive, so `lowest_mult` (the heuristic's floor) stays valid.
+    // Wrong is the half towards the danger the mark stands off (south
+    // of a north cardinal), out to `CARDINAL_REACH_M`, plus a fence from
+    // the mark into it. 40 m and one half-plane let a route pass 250 m
+    // south of a north cardinal, or round the south-west of an east
+    // one, for nothing (Ostindiefarer Grund / Søborghoved, Gilleleje).
     if buoyage_on(weights) {
         let mut newly = Vec::new();
+        let reach_m = weights.buoyage_avoidance_radius_m.max(CARDINAL_REACH_M);
         for m in &constraints.marks {
             let MarkKind::Cardinal(q) = m.kind else {
                 continue;
@@ -991,21 +997,33 @@ fn build_field(
                 m.at,
                 weights.buoyage_avoidance_radius_m * MARK_CLEARANCE_FRACTION,
             );
+            // World Y grows southward. Wrong = the half towards the
+            // danger (passing north of a north cardinal crosses its west
+            // and east quadrants too — that is not wrong).
+            let danger: (f64, f64) = match q {
+                CardinalQuadrant::North => (0.0, 1.0),
+                CardinalQuadrant::South => (0.0, -1.0),
+                CardinalQuadrant::East => (-1.0, 0.0),
+                CardinalQuadrant::West => (1.0, 0.0),
+            };
             stamp_mark_zone(
                 &mut field,
                 m.at,
-                weights.buoyage_avoidance_radius_m,
+                reach_m,
                 weights.buoyage_avoidance_weight,
                 |_, vy, vx| {
-                    vx * vx + vy * vy <= clear * clear
-                        || match q {
-                            // World Y grows southward.
-                            CardinalQuadrant::North => vy > 0.0,
-                            CardinalQuadrant::South => vy < 0.0,
-                            CardinalQuadrant::East => vx < 0.0,
-                            CardinalQuadrant::West => vx > 0.0,
-                        }
+                    vx * vx + vy * vy <= clear * clear || vx * danger.0 + vy * danger.1 > 0.0
                 },
+                &mut newly,
+            );
+            let len_m =
+                hard_along(&field, m.at, danger, 2.0 * reach_m).map_or(reach_m, |d| d.max(reach_m));
+            stamp_fence(
+                &mut field,
+                m.at,
+                danger,
+                len_m,
+                weights.buoyage_avoidance_weight * reach_m / len_m,
                 &mut newly,
             );
         }
@@ -1103,6 +1121,12 @@ const MARK_CLEARANCE_FRACTION: f64 = 0.25;
 /// approach to the gate itself, so going through cost about as much as
 /// cutting outside.
 const WRONG_SIDE_REACH_M: f64 = 300.0;
+
+/// How far a cardinal mark's wrong quadrants reach. Longer than a
+/// lateral mark's fence: a cardinal stands off a shoal of unknown size,
+/// and a route 300 m south of a north cardinal is still on its danger
+/// side.
+const CARDINAL_REACH_M: f64 = 500.0;
 
 /// Stamp every lateral mark's wrong side, plus a small all-round
 /// clearance disc. Returns the newly penalised cells.
