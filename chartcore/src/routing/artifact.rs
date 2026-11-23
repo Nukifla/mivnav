@@ -207,9 +207,16 @@ pub(crate) fn authority_filtered<'a>(cells: &[&'a Cell]) -> Vec<&'a Cell> {
 /// and hands `constraints::build` an already-filtered slice — this would
 /// just needlessly re-run the same pass a second time at a different
 /// extent).
+///
+/// `crop` (world units) restricts the polygon classes to the part of the
+/// world the caller will read — [`search_crop`] for a fine search. The
+/// region-global scalars, `authority_filtered`'s whole-cell drop and the
+/// buoy marks still see every cell in full; see
+/// [`constraints::CellConstraints::cropped`].
 pub(crate) fn build_query_constraints(
     cells: &[&Cell],
     params: &ConstraintParams,
+    crop: Option<&Extent>,
 ) -> ArtifactConstraints {
     let filtered = authority_filtered(cells);
     // Whole-cell drop first (`authority_filtered`), then the per-ring
@@ -221,7 +228,33 @@ pub(crate) fn build_query_constraints(
     // the DK set; `build_ring_clipped` now skips the coverage union for
     // cells nothing later can be clipped by and bbox-gates every
     // difference (see its docs).
-    constraints::build_ring_clipped(&filtered, params)
+    let crop = crop.map(extent_rect);
+    constraints::build_ring_clipped(&filtered, params, crop.as_ref())
+}
+
+/// Ground margin [`search_crop`] adds around the widest corridor: covers
+/// the two lattice cells a field can overhang its corridor by (a cell is
+/// at most the ladder's 1024 m top rung) with room to spare. Cheap —
+/// what it adds is a strip of geometry, not a cell.
+pub(crate) const SEARCH_CROP_MARGIN_M: f64 = 8_000.0;
+
+/// The crop a fine search from `from` to `to` can use: every field any
+/// widen attempt (and the `relax` rerun) builds lies inside it.
+pub(crate) fn search_crop(from: WorldXy, to: WorldXy) -> Extent {
+    search::search_extent(from, to, SEARCH_CROP_MARGIN_M)
+}
+
+pub(crate) fn extent_rect(e: &Extent) -> geo::Rect<f64> {
+    geo::Rect::new(
+        geo::Coord {
+            x: f64::from(e.xmin),
+            y: f64::from(e.ymin),
+        },
+        geo::Coord {
+            x: f64::from(e.xmax),
+            y: f64::from(e.ymax),
+        },
+    )
 }
 
 /// The shared soft-cost dials, straight off `RoutingConfig` — this
@@ -421,6 +454,7 @@ pub fn artifact_route(
     params: &ArtifactParams,
     weights: &ArtifactWeights,
 ) -> Option<ArtifactRoute> {
+    let crop = search_crop(from, to);
     let constraints = build_query_constraints(
         cells,
         &ConstraintParams {
@@ -436,6 +470,7 @@ pub fn artifact_route(
             // Fine search: "may be deep enough" DEPARE is its own last-resort class.
             split_depth_band: true,
         },
+        Some(&crop),
     );
     route_with_constraints(from, to, &constraints, params, weights)
 }
@@ -576,6 +611,10 @@ pub(crate) fn artifact_debug_lonlat(
     params: &ArtifactParams,
     weights: &ArtifactWeights,
 ) -> ArtifactDebug {
+    let crop = search_crop(
+        search::from_lonlat(from_lon, from_lat),
+        search::from_lonlat(to_lon, to_lat),
+    );
     let constraints = build_query_constraints(
         cells,
         &ConstraintParams {
@@ -590,6 +629,7 @@ pub(crate) fn artifact_debug_lonlat(
             // Fine search: "may be deep enough" DEPARE is its own last-resort class.
             split_depth_band: true,
         },
+        Some(&crop),
     );
     let dbg = search::search_debug(
         search::from_lonlat(from_lon, from_lat),
@@ -604,6 +644,231 @@ pub(crate) fn artifact_debug_lonlat(
     ArtifactDebug {
         constraints,
         search: dbg,
+    }
+}
+
+/// Cropping the constraint polygons to [`search_crop`] must not change
+/// anything the search reads: every field it can build, and the route.
+/// Real cells (the two committed FNC fixtures), real weights.
+#[cfg(test)]
+mod crop_tests {
+    use super::*;
+    use crate::model::Cell;
+
+    fn fixture(name: &str) -> Cell {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../backend/data/fnc")
+            .join(name);
+        let mut cell = crate::osenc::read_cell(std::fs::File::open(path).expect("fixture"))
+            .expect("fixture decodes");
+        crate::derive::apply(&mut cell);
+        cell
+    }
+
+    fn params() -> ArtifactParams {
+        ArtifactParams {
+            required_depth_m: 2.0,
+            avoid_depth_m: 3.0,
+            soft_prefer_depth_m: 5.0,
+            required_air_draft_m: 14.0,
+            lateral_margin_m: 0.0,
+            endpoint_grace_radius_m: 150.0,
+            catzoc_mode: CatzocMode::Off,
+            allow_restricted_entry: false,
+            force_finest_resolution: false,
+        }
+    }
+
+    fn weights() -> ArtifactWeights {
+        ArtifactWeights {
+            tss_avoidance_weight: 2.0,
+            fairway_preference_weight: 0.5,
+            cable_avoidance_weight: 1.0,
+            caution_area_avoidance_weight: 2.0,
+            low_confidence_survey_avoidance_weight: 1.0,
+            turn_cost_weight: 2.0,
+            avoid_depth_weight: 3.0,
+            prefer_depth_weight: 0.8,
+            shallow_avoidance_radius_m: 100.0,
+            shallow_avoidance_weight: 2.0,
+            buoyage_avoidance_radius_m: 40.0,
+            buoyage_avoidance_weight: 2.0,
+            iala_region: Some(crate::routing::IalaRegion::A),
+        }
+    }
+
+    fn cparams(p: &ArtifactParams) -> ConstraintParams {
+        ConstraintParams {
+            required_depth_m: p.required_depth_m,
+            avoid_depth_m: p.avoid_depth_m,
+            soft_prefer_depth_m: p.soft_prefer_depth_m,
+            required_air_draft_m: p.required_air_draft_m,
+            lateral_margin_m: p.lateral_margin_m,
+            catzoc_mode: p.catzoc_mode,
+            allow_restricted_entry: p.allow_restricted_entry,
+            build_charted_depth: true,
+            split_depth_band: true,
+        }
+    }
+
+    /// `(from, to)` in world units, as fractions of `cell`'s extent.
+    fn leg(cell: &Cell, f: (f64, f64), t: (f64, f64)) -> (WorldXy, WorldXy) {
+        let e = &cell.extent;
+        let at = |(fx, fy): (f64, f64)| {
+            WorldXy::new(
+                e.xmin + ((e.xmax - e.xmin) as f64 * fx) as i32,
+                e.ymin + ((e.ymax - e.ymin) as f64 * fy) as i32,
+            )
+        };
+        (at(f), at(t))
+    }
+
+    /// Compare cropped against uncropped for `(from, to)`: every field
+    /// the search can build, and the route. Returns the hard-ring vertex
+    /// counts (full, cropped).
+    fn assert_crop_equivalent(
+        cells: &[&Cell],
+        from: WorldXy,
+        to: WorldXy,
+        crop: &Extent,
+        pad_m: Option<f64>,
+    ) -> (usize, usize) {
+        let (p, w) = (params(), weights());
+        let full = build_query_constraints(cells, &cparams(&p), None);
+        let cropped = build_query_constraints(cells, &cparams(&p), Some(crop));
+        assert_eq!(full.catzoc_horizontal_m, cropped.catzoc_horizontal_m);
+        assert_eq!(full.compilation_scale, cropped.compilation_scale);
+        assert_eq!(full.marks, cropped.marks);
+        let g = p.endpoint_grace_radius_m;
+        let a = search::field_dumps(from, to, &full, &w, g, pad_m);
+        let b = search::field_dumps(from, to, &cropped, &w, g, pad_m);
+        assert!(!a.is_empty());
+        assert_eq!(a.len(), b.len());
+        for (fa, fb) in a.iter().zip(&b) {
+            if fa != fb {
+                assert_eq!((fa.0, fa.1, fa.5.len()), (fb.0, fb.1, fb.5.len()));
+                for i in 0..fa.5.len() {
+                    if fa.5[i] != fb.5[i] || fa.6[i] != fb.6[i] || fa.7[i] != fb.7[i] {
+                        eprintln!(
+                            "field {}x{} cell ({}, {}): flags {:#010b} vs {:#010b}, mult {} vs {}",
+                            fa.0,
+                            fa.1,
+                            i as u32 % fa.0,
+                            i as u32 / fa.0,
+                            fa.5[i],
+                            fb.5[i],
+                            f64::from_bits(fa.6[i]),
+                            f64::from_bits(fb.6[i])
+                        );
+                    }
+                }
+            }
+            assert!(
+                fa == fb || std::env::var_os("CROP_EQ_REPORT").is_some(),
+                "field {}x{} differs",
+                fa.0,
+                fa.1
+            );
+        }
+        if pad_m.is_none() {
+            assert_eq!(
+                route_with_constraints(from, to, &full, &p, &w),
+                route_with_constraints(from, to, &cropped, &p, &w),
+            );
+        }
+        let verts = |c: &ArtifactConstraints| c.hard.iter().map(Vec::len).sum::<usize>();
+        (verts(&full), verts(&cropped))
+    }
+
+    const LEGS: [((f64, f64), (f64, f64)); 4] = [
+        ((0.45, 0.45), (0.55, 0.5)),
+        ((0.2, 0.3), (0.8, 0.7)),
+        ((0.1, 0.9), (0.9, 0.1)),
+        ((0.5, 0.2), (0.52, 0.21)),
+    ];
+
+    /// The shipping crop, end to end. These fixture cells are smaller
+    /// than any search box, so this pins the wiring, not the clipping —
+    /// the next test does that.
+    #[test]
+    fn the_search_crop_changes_no_field_and_no_route() {
+        for name in ["DE6OSTIM.S57", "DE6OSBRH.S57"] {
+            let cell = fixture(name);
+            for (f, t) in LEGS {
+                let (from, to) = leg(&cell, f, t);
+                let crop = search_crop(from, to);
+                assert_crop_equivalent(&[&cell], from, to, &crop, None);
+            }
+        }
+    }
+
+    /// A small corridor well inside the cell, cropped to that corridor
+    /// plus a few lattice cells: real straddlers get clipped, and the
+    /// field over the corridor must still come out identical.
+    #[test]
+    fn a_crop_through_the_cell_leaves_the_field_inside_it_identical() {
+        for name in ["DE6OSTIM.S57", "DE6OSBRH.S57"] {
+            let cell = fixture(name);
+            let mut clipped = 0;
+            for (f, t) in LEGS {
+                let (from, to) = leg(&cell, f, t);
+                let (pad_m, margin_m) = (40.0, 60.0);
+                let crop = search::search_extent_with_pad(from, to, pad_m + margin_m);
+                let (full, cropped) =
+                    assert_crop_equivalent(&[&cell], from, to, &crop, Some(pad_m));
+                clipped += usize::from(cropped < full);
+            }
+            assert!(clipped >= 2, "{name}: the crop clipped too little to test");
+        }
+    }
+
+    #[test]
+    fn a_crop_that_misses_every_coverage_ring_still_states_no_coverage() {
+        let cell = fixture("DE6OSBRH.S57");
+        let p = params();
+        let full = build_query_constraints(&[&cell], &cparams(&p), None);
+        assert!(!full.coverage.is_empty());
+        // Far east of the cell: nothing of it reaches this box.
+        let e = cell.extent;
+        let x = e.xmax + 1_000_000;
+        let crop = Extent::new(x, x + 1000, e.ymin, e.ymin + 1000);
+        let cropped = build_query_constraints(&[&cell], &cparams(&p), Some(&crop));
+        assert!(
+            !cropped.coverage.is_empty(),
+            "the sentinel keeps the rule on"
+        );
+        assert!(cropped.hard.is_empty());
+    }
+
+    /// The same check on an installed chart set (not in the repo):
+    /// `CROP_EQ_DIR=<dir of .senc> CROP_EQ_CELLS="A B C"
+    /// CROP_EQ_LEG="lat0 lon0 lat1 lon1" cargo test --release --lib
+    /// crop_equivalence_on_an_installed_set -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn crop_equivalence_on_an_installed_set() {
+        let dir = std::env::var("CROP_EQ_DIR").expect("CROP_EQ_DIR");
+        let cells: Vec<Cell> = std::env::var("CROP_EQ_CELLS")
+            .expect("CROP_EQ_CELLS")
+            .split_whitespace()
+            .map(|n| {
+                let f = std::fs::File::open(format!("{dir}/{n}.senc")).expect("cell");
+                let mut c = crate::osenc::read_cell(f).expect("decodes");
+                crate::derive::apply(&mut c);
+                c
+            })
+            .collect();
+        let refs: Vec<&Cell> = cells.iter().collect();
+        let v: Vec<f64> = std::env::var("CROP_EQ_LEG")
+            .expect("CROP_EQ_LEG")
+            .split_whitespace()
+            .map(|x| x.parse().expect("number"))
+            .collect();
+        let from = search::from_lonlat(v[1], v[0]);
+        let to = search::from_lonlat(v[3], v[2]);
+        let crop = search_crop(from, to);
+        let (full, cropped) = assert_crop_equivalent(&refs, from, to, &crop, None);
+        eprintln!("identical; hard vertices {full} -> {cropped}");
     }
 }
 
@@ -1663,7 +1928,7 @@ mod tests {
         );
         let p = constraints::fixtures::params(2.0);
 
-        let filtered = build_query_constraints(&[&fine, &coarse], &p);
+        let filtered = build_query_constraints(&[&fine, &coarse], &p, None);
         assert!(
             filtered.hard.is_empty(),
             "the redundant overview cell's own LNDARE must not reach `hard`: {:?}",
@@ -1696,7 +1961,7 @@ mod tests {
         );
         let p = constraints::fixtures::params(2.0);
 
-        let filtered = build_query_constraints(&[&fine, &coarse], &p);
+        let filtered = build_query_constraints(&[&fine, &coarse], &p, None);
         assert!(
             !filtered.hard.is_empty(),
             "a coarse cell's OWN unique ground must survive the authority pass"
@@ -1746,7 +2011,7 @@ mod tests {
         );
 
         // The real query path: whole-cell filter, then the per-ring clip.
-        let fully_filtered = build_query_constraints(&[&fine, &coarse], &p);
+        let fully_filtered = build_query_constraints(&[&fine, &coarse], &p, None);
         assert!(
             fully_filtered.hard.is_empty(),
             "the per-ring pass must still remove the coarse cell's own LNDARE \

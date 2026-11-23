@@ -3677,7 +3677,32 @@ fn refine_fine_route(
         build_charted_depth: false,
         split_depth_band: false,
     };
-    let vc = crate::routing::artifact::build_query_constraints(models, &cparams);
+    // Every splice stays within `RefineParams::window_pad_m` (400 m) of
+    // the fine route's own waypoints, so the route's bbox plus the fine
+    // search's crop margin bounds what the rings are read for.
+    let crop = {
+        let mut e = crate::coords::Extent::invalid();
+        for &(lon, lat) in &fine.waypoints {
+            let p = crate::coords::lat_lon_to_world(lat, lon);
+            e.extend(&crate::coords::Extent::new(p.x, p.x, p.y, p.y));
+        }
+        let centre = crate::coords::WorldXy::new(
+            ((e.xmin as i64 + e.xmax as i64) / 2) as i32,
+            ((e.ymin as i64 + e.ymax as i64) / 2) as i32,
+        );
+        let pad = crate::routing::hazards::radius_world_units(
+            centre,
+            crate::routing::artifact::SEARCH_CROP_MARGIN_M,
+        )
+        .ceil() as i32;
+        crate::coords::Extent::new(
+            e.xmin.saturating_sub(pad),
+            e.xmax.saturating_add(pad),
+            e.ymin.saturating_sub(pad),
+            e.ymax.saturating_add(pad),
+        )
+    };
+    let vc = crate::routing::artifact::build_query_constraints(models, &cparams, Some(&crop));
     // Depth-blind rings for the geometry solve; an artifact predating the
     // `HazardRings` section, or a set with no hard hazard, leaves this
     // empty — fall back to the draft-aware set (a valid, if conservative,
