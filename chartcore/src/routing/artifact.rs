@@ -23,7 +23,7 @@
 //!    `GATCON` all block; `LOKBSN` explicitly does not; `SOUNDG` is read
 //!    for hazard purposes for the first time in this crate; `PIPOHD` and
 //!    `CONVYR` join the overhead-clearance set; `RESARE` `RESTRN=8` is
-//!    implemented at all; `MARCUL`/`FSHFAC` block by default; absent
+//!    implemented at all; `MARCUL`/`FSHFAC` areas soft, points/lines block by default; absent
 //!    `M_COVR` coverage BLOCKS (grace-eligible, see §9.3 below). `UNSARE`
 //!    (unsurveyed area) NO LONGER blocks — a user decision: it is
 //!    governed by its own charted depth via the §6 tiers below, and only
