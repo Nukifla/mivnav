@@ -74,7 +74,9 @@
 
 use std::collections::{BinaryHeap, VecDeque};
 
-use crate::coords::{lat_lon_to_world, sm_from_world, worldx_to_lon, worldy_to_lat, WorldXy};
+use crate::coords::{
+    lat_lon_to_world, sm_from_world, worldx_to_lon, worldy_to_lat, Extent, WorldXy,
+};
 use crate::routing::hazards::radius_world_units;
 use crate::routing::raster::distance_field::DistanceField;
 use crate::routing::raster::{
@@ -402,6 +404,97 @@ fn widen_attempts(from: WorldXy, to: WorldXy) -> Vec<(u32, f64)> {
     for pad in pads {
         if out.last().map(|&(_, p)| p) != Some(pad) {
             out.push((out.len() as u32, pad));
+        }
+    }
+    out
+}
+
+/// A world box holding every [`Field`] [`search`] or [`search_debug`]
+/// can build for `from`/`to` (either order, either `relax` pass), plus
+/// `margin_m` of ground on every side — the crop
+/// `super::build_query_constraints` restricts chart geometry to. Each
+/// field is its attempt's corridor plus at most two lattice cells
+/// (`build_field`'s origin rounding and `+ 1` column), and a cell is at
+/// most the ladder's top rung, so a `margin_m` of a few km covers it.
+pub(crate) fn search_extent(from: WorldXy, to: WorldXy, margin_m: f64) -> Extent {
+    let pad_m = widen_attempts(from, to)
+        .into_iter()
+        .chain(widen_attempts(to, from))
+        .map(|(_, p)| p)
+        .fold(0.0, f64::max);
+    search_extent_with_pad(from, to, pad_m + margin_m)
+}
+
+/// The canonical-order corridor around `from`/`to` padded by `pad_m`.
+pub(crate) fn search_extent_with_pad(from: WorldXy, to: WorldXy, pad_m: f64) -> Extent {
+    let (a, b) = if (to.x, to.y) < (from.x, from.y) {
+        (to, from)
+    } else {
+        (from, to)
+    };
+    let c = corridor_with_pad(a, b, pad_m);
+    Extent::new(c.xmin, c.xmax, c.ymin, c.ymax)
+}
+
+/// Test hook: every field [`search`] can build for `from`/`to` (each
+/// widen attempt, or only the corridor padded by `pad_m`; both `relax`
+/// passes), flattened to comparable bytes — for the crop-equivalence
+/// tests in [`super`].
+#[cfg(test)]
+#[allow(clippy::type_complexity)]
+pub(super) fn field_dumps(
+    from: WorldXy,
+    to: WorldXy,
+    constraints: &ArtifactConstraints,
+    weights: &ArtifactWeights,
+    grace_radius_m: f64,
+    pad_m: Option<f64>,
+) -> Vec<(
+    u32,
+    u32,
+    i32,
+    i32,
+    i32,
+    Vec<u8>,
+    Vec<u64>,
+    Vec<bool>,
+    Vec<bool>,
+)> {
+    let (a, b) = if (to.x, to.y) < (from.x, from.y) {
+        (to, from)
+    } else {
+        (from, to)
+    };
+    let pads: Vec<f64> = match pad_m {
+        Some(p) => vec![p],
+        None => widen_attempts(a, b).into_iter().map(|(_, p)| p).collect(),
+    };
+    let mut out = Vec::new();
+    for relax in [false, true] {
+        for &pad_m in &pads {
+            let corridor = corridor_with_pad(a, b, pad_m);
+            if let Some(f) = build_field(
+                &corridor,
+                constraints,
+                weights,
+                a,
+                b,
+                grace_radius_m,
+                false,
+                relax,
+            ) {
+                out.push((
+                    f.cols,
+                    f.rows,
+                    f.origin_x,
+                    f.origin_y,
+                    f.cell_world,
+                    f.flags,
+                    f.mult.iter().map(|m| m.to_bits()).collect(),
+                    f.graced,
+                    f.buoy,
+                ));
+            }
         }
     }
     out

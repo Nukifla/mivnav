@@ -92,9 +92,9 @@ use crate::coverage::{cell_coverage, signed_area2_world, Coverage};
 use crate::model::{AttrValue, Cell, Feature, Geometry, Polygon};
 use crate::routing::buoyage::{buoy_marks, BuoyMark};
 use crate::routing::hazards::{
-    entry_prohibited, finish_union, geo_ring, is_openable_bridge, push_areas,
+    entry_prohibited, finish_union_framed, geo_ring, is_openable_bridge, merge_frames, push_areas,
     push_preferred_route_geometry, push_soft_avoid_geometry, radius_world_units, restricts_passage,
-    rings_contain,
+    rings_contain, union_input_frame, UnionFrame,
 };
 use crate::routing::preference::CATZOC_LOW_CONFIDENCE_MIN;
 
@@ -382,9 +382,37 @@ pub struct CellConstraints {
     marks: Vec<BuoyMark>,
     coarsest_horizontal_m: f64,
     finest_scale: u32,
+    /// Set by [`Self::cropped`]: each class's union frame BEFORE the crop
+    /// (in [`Self::classes`] order), so [`combine`] can union the cropped
+    /// rings on the grid the uncropped ones would have used.
+    full_frames: Option<[Option<UnionFrame>; CLASS_COUNT]>,
 }
 
+/// How many polygon classes [`CellConstraints::classes`] lists.
+const CLASS_COUNT: usize = 14;
+
 impl CellConstraints {
+    /// Every polygon class, in one fixed order ([`combine`]'s and
+    /// [`Self::from_classes`]'s).
+    fn classes(&self) -> [&Vec<geo::Polygon<f64>>; CLASS_COUNT] {
+        [
+            &self.hard,
+            &self.depth_avoid,
+            &self.depth_soft,
+            &self.depth_band,
+            &self.charted_depth,
+            &self.unsurveyed,
+            &self.coverage,
+            &self.caution,
+            &self.cable,
+            &self.tss,
+            &self.preferred,
+            &self.survey,
+            &self.atba,
+            &self.check_manually,
+        ]
+    }
+
     /// Clip every hazard-DEFINING class against `finer_regions` — one
     /// already-resolved finer cell's own charted [`Coverage`] region at a
     /// time, folded (never a pre-unioned batch of several; see
@@ -423,6 +451,203 @@ impl CellConstraints {
             !finer_regions.iter().any(|r| r.intersects(&p))
         });
     }
+}
+
+impl CellConstraints {
+    /// A copy restricted to `crop` (world units): a polygon whose bbox
+    /// misses it is dropped, one wholly inside is kept untouched, and only
+    /// the straddlers are clipped ([`crop_polygon`]). For query time only:
+    /// the search never reads geometry outside its own widest corridor
+    /// (`search::search_extent`), and the per-class union over a cell's
+    /// WHOLE geometry was most of a 1 km window's cost.
+    ///
+    /// The two region-global scalars and `marks` are copied unchanged —
+    /// the scalars must describe the whole candidate slice (see
+    /// `mivnav::query`'s corridor-scope notes for the answer a dropped far
+    /// cell changed), and marks are cheap points the fence/axis code looks
+    /// hundreds of metres around.
+    ///
+    /// Non-empty `coverage` that crops to nothing keeps a tiny sentinel
+    /// square just outside `crop`: an EMPTY coverage set means "no cell
+    /// made any coverage statement" and switches the no-coverage rule off,
+    /// while this cell's statement is "none of the crop is covered".
+    pub(crate) fn cropped(&self, crop: &geo::Rect<f64>) -> CellConstraints {
+        let full = self.classes();
+        let mut frames = [None; CLASS_COUNT];
+        let mut out: [Vec<geo::Polygon<f64>>; CLASS_COUNT] = Default::default();
+        for (k, polys) in full.iter().enumerate() {
+            frames[k] = union_input_frame(polys);
+            out[k] = crop_polys(polys, crop);
+        }
+        const COVERAGE: usize = 6;
+        if out[COVERAGE].is_empty() {
+            if let Some(s) = coverage_sentinel(&self.coverage, crop) {
+                out[COVERAGE].push(s);
+            }
+        }
+        let [hard, depth_avoid, depth_soft, depth_band, charted_depth, unsurveyed, coverage, caution, cable, tss, preferred, survey, atba, check_manually] =
+            out;
+        CellConstraints {
+            hard,
+            depth_avoid,
+            depth_soft,
+            depth_band,
+            charted_depth,
+            unsurveyed,
+            coverage,
+            caution,
+            cable,
+            tss,
+            preferred,
+            survey,
+            atba,
+            check_manually,
+            marks: self.marks.clone(),
+            coarsest_horizontal_m: self.coarsest_horizontal_m,
+            finest_scale: self.finest_scale,
+            full_frames: Some(frames),
+        }
+    }
+}
+
+/// A tiny square standing in for coverage the crop removed entirely (see
+/// [`CellConstraints::cropped`]): at a corner of the first coverage
+/// polygon's bbox that lies outside `crop`, inside that bbox (so inside
+/// the class's union frame). `None` when there was no coverage.
+fn coverage_sentinel(
+    coverage: &[geo::Polygon<f64>],
+    crop: &geo::Rect<f64>,
+) -> Option<geo::Polygon<f64>> {
+    let b = coverage.iter().find_map(|p| p.bounding_rect())?;
+    let side = 16.0_f64.min(b.width()).min(b.height());
+    if side <= 0.0 {
+        return None;
+    }
+    // A bbox the crop does not contain has a corner outside it.
+    let (lo, hi) = (b.min(), b.max());
+    let corners = [
+        (lo.x, lo.y, 1.0, 1.0),
+        (hi.x, lo.y, -1.0, 1.0),
+        (lo.x, hi.y, 1.0, -1.0),
+        (hi.x, hi.y, -1.0, -1.0),
+    ];
+    let inside = |x: f64, y: f64| {
+        x >= crop.min().x && x <= crop.max().x && y >= crop.min().y && y <= crop.max().y
+    };
+    let &(x, y, dx, dy) = corners.iter().find(|&&(x, y, _, _)| !inside(x, y))?;
+    let (x1, y1) = (x + dx * side, y + dy * side);
+    Some(geo::Polygon::new(
+        geo::LineString::from(vec![(x, y), (x1, y), (x1, y1), (x, y1), (x, y)]),
+        vec![],
+    ))
+}
+
+fn rect_contains_rect(outer: &geo::Rect<f64>, inner: &geo::Rect<f64>) -> bool {
+    inner.min().x >= outer.min().x
+        && inner.min().y >= outer.min().y
+        && inner.max().x <= outer.max().x
+        && inner.max().y <= outer.max().y
+}
+
+fn crop_polys(polys: &[geo::Polygon<f64>], crop: &geo::Rect<f64>) -> Vec<geo::Polygon<f64>> {
+    polys.iter().filter_map(|p| crop_polygon(p, crop)).collect()
+}
+
+/// `poly ∩ crop`, ring by ring (Sutherland–Hodgman). Clipping each ring
+/// independently can leave zero-width spurs along the crop edge; they
+/// carry no area, lie outside every search field, and the union that
+/// follows (`finish_union`) resolves them.
+fn crop_polygon(poly: &geo::Polygon<f64>, crop: &geo::Rect<f64>) -> Option<geo::Polygon<f64>> {
+    let pbox = poly.bounding_rect()?;
+    if !pbox.intersects(crop) {
+        return None;
+    }
+    if rect_contains_rect(crop, &pbox) {
+        return Some(poly.clone());
+    }
+    let exterior = clip_ring_to_rect(poly.exterior(), crop)?;
+    let holes = poly
+        .interiors()
+        .iter()
+        .filter_map(|h| {
+            let hbox = h.bounding_rect()?;
+            if !hbox.intersects(crop) {
+                None
+            } else if rect_contains_rect(crop, &hbox) {
+                Some(h.clone())
+            } else {
+                clip_ring_to_rect(h, crop)
+            }
+        })
+        .collect();
+    Some(geo::Polygon::new(exterior, holes))
+}
+
+/// One closed ring clipped to `r`, or `None` when nothing with area is
+/// left.
+fn clip_ring_to_rect(
+    ring: &geo::LineString<f64>,
+    r: &geo::Rect<f64>,
+) -> Option<geo::LineString<f64>> {
+    use geo::Coord;
+    let mut pts: Vec<Coord<f64>> = ring.0.clone();
+    if pts.len() > 1 && pts.first() == pts.last() {
+        pts.pop();
+    }
+    let (lo, hi) = (r.min(), r.max());
+    // (inside test, intersection with the boundary) per rect side.
+    type Side = (
+        fn(Coord<f64>, f64) -> bool,
+        fn(Coord<f64>, Coord<f64>, f64) -> Coord<f64>,
+        f64,
+    );
+    fn at_x(p: Coord<f64>, q: Coord<f64>, x: f64) -> Coord<f64> {
+        let t = (x - p.x) / (q.x - p.x);
+        Coord {
+            x,
+            y: p.y + t * (q.y - p.y),
+        }
+    }
+    fn at_y(p: Coord<f64>, q: Coord<f64>, y: f64) -> Coord<f64> {
+        let t = (y - p.y) / (q.y - p.y);
+        Coord {
+            x: p.x + t * (q.x - p.x),
+            y,
+        }
+    }
+    let sides: [Side; 4] = [
+        (|p, v| p.x >= v, at_x, lo.x),
+        (|p, v| p.x <= v, at_x, hi.x),
+        (|p, v| p.y >= v, at_y, lo.y),
+        (|p, v| p.y <= v, at_y, hi.y),
+    ];
+    for (inside, cut, v) in sides {
+        if pts.is_empty() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(pts.len() + 4);
+        let mut prev = *pts.last().unwrap();
+        for &cur in &pts {
+            match (inside(cur, v), inside(prev, v)) {
+                (true, true) => out.push(cur),
+                (true, false) => {
+                    out.push(cut(prev, cur, v));
+                    out.push(cur);
+                }
+                (false, true) => out.push(cut(prev, cur, v)),
+                (false, false) => {}
+            }
+            prev = cur;
+        }
+        pts = out;
+    }
+    if pts.len() < 3 {
+        return None;
+    }
+    pts.push(pts[0]);
+    let ls = geo::LineString::new(pts);
+    use geo::Area;
+    (geo::Polygon::new(ls.clone(), vec![]).unsigned_area() > 0.0).then_some(ls)
 }
 
 /// `polys`, minus every ring in `finer_regions`, folded ONE REGION at a
@@ -674,12 +899,28 @@ fn coverage_region(cov: &Coverage) -> Option<geo::MultiPolygon<f64>> {
 /// so folding by CELL rather than by ring (one cell's own `Coverage` can
 /// itself be a multi-ring shape) stays well inside the safe regime that
 /// fold pattern exists for.
+///
+/// `crop`, when given, restricts every cell's polygons to that world box
+/// ([`CellConstraints::cropped`]) before the clip and the union.
 pub(crate) fn build_ring_clipped(
     cells: &[&Cell],
     params: &ConstraintParams,
+    crop: Option<&geo::Rect<f64>>,
 ) -> ArtifactConstraints {
+    // Cropped AFTER the §3.2 clip: the clip then sees exactly the
+    // uncropped polygons (its own overlay snaps by their bounds too), and
+    // the crop's recorded frames are the clipped set's, as `combine` on
+    // the uncropped set would see them.
+    let crop_part = |part: CellConstraints| match crop {
+        Some(r) => part.cropped(r),
+        None => part,
+    };
     if cells.len() < 2 {
-        return build(cells, params);
+        let parts: Vec<CellConstraints> = cells
+            .iter()
+            .map(|c| crop_part(build_one_cell(c, params)))
+            .collect();
+        return combine(&parts);
     }
     let mut order: Vec<usize> = (0..cells.len()).collect();
     order.sort_by_key(|&i| {
@@ -696,6 +937,7 @@ pub(crate) fn build_ring_clipped(
     for (k, &i) in order.iter().enumerate() {
         let mut part = build_one_cell(cells[i], params);
         part.clip_hazard_classes(&finer_regions);
+        let part = crop_part(part);
         // A cell's coverage region only ever clips cells LATER in this
         // order, and only where their extents meet — so skip the
         // `unary_union` entirely when no later cell overlaps this one.
@@ -1106,6 +1348,7 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
         marks: buoy_marks(cell),
         coarsest_horizontal_m,
         finest_scale,
+        full_frames: None,
     }
 }
 
@@ -1136,61 +1379,56 @@ fn depth_tier(eff: f64, p: &ConstraintParams) -> DepthTier {
 /// including the unzoned U fallback); `compilation_scale` is the
 /// numerically smallest nonzero.
 pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> ArtifactConstraints {
-    let mut hard: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut depth_avoid: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut depth_soft: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut depth_band: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut charted_depth: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut unsurveyed: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut coverage: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut caution: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut cable: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut tss: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut preferred: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut survey: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut atba: Vec<geo::Polygon<f64>> = Vec::new();
-    let mut check_manually: Vec<geo::Polygon<f64>> = Vec::new();
+    let mut classes: [Vec<geo::Polygon<f64>>; CLASS_COUNT] = Default::default();
+    // `Some` once any part was cropped: then each class unions on the
+    // frame of everything it held before the crop.
+    let mut frames: Option<[Option<UnionFrame>; CLASS_COUNT]> = None;
     let mut marks: Vec<BuoyMark> = Vec::new();
     let mut coarsest_horizontal_m: f64 = 0.0;
     let mut finest_scale: u32 = 0;
 
     for p in parts {
         marks.extend(p.marks.iter().copied());
-        hard.extend(p.hard.iter().cloned());
-        depth_avoid.extend(p.depth_avoid.iter().cloned());
-        depth_soft.extend(p.depth_soft.iter().cloned());
-        depth_band.extend(p.depth_band.iter().cloned());
-        charted_depth.extend(p.charted_depth.iter().cloned());
-        unsurveyed.extend(p.unsurveyed.iter().cloned());
-        coverage.extend(p.coverage.iter().cloned());
-        caution.extend(p.caution.iter().cloned());
-        cable.extend(p.cable.iter().cloned());
-        tss.extend(p.tss.iter().cloned());
-        preferred.extend(p.preferred.iter().cloned());
-        survey.extend(p.survey.iter().cloned());
-        atba.extend(p.atba.iter().cloned());
-        check_manually.extend(p.check_manually.iter().cloned());
+        for (k, polys) in p.classes().into_iter().enumerate() {
+            classes[k].extend(polys.iter().cloned());
+        }
+        if let Some(pf) = &p.full_frames {
+            let f = frames.get_or_insert([None; CLASS_COUNT]);
+            for k in 0..CLASS_COUNT {
+                f[k] = merge_frames(f[k], pf[k]);
+            }
+        } else if let Some(f) = &mut frames {
+            for (k, polys) in p.classes().into_iter().enumerate() {
+                f[k] = merge_frames(f[k], union_input_frame(polys));
+            }
+        }
         coarsest_horizontal_m = coarsest_horizontal_m.max(p.coarsest_horizontal_m);
         if p.finest_scale > 0 && (finest_scale == 0 || p.finest_scale < finest_scale) {
             finest_scale = p.finest_scale;
         }
     }
 
+    let mut rings: [Vec<Vec<WorldXy>>; CLASS_COUNT] = Default::default();
+    for (k, polys) in classes.into_iter().enumerate() {
+        rings[k] = rings_of(polys, frames.and_then(|f| f[k]));
+    }
+    let [hard, depth_avoid, depth_soft, depth_band, charted_depth, unsurveyed, coverage, caution, cable, tss, preferred, survey, atba, check_manually] =
+        rings;
     ArtifactConstraints {
-        hard: rings_of(hard),
-        depth_avoid: rings_of(depth_avoid),
-        depth_soft: rings_of(depth_soft),
-        depth_band: rings_of(depth_band),
-        charted_depth: rings_of(charted_depth),
-        unsurveyed: rings_of(unsurveyed),
-        coverage: rings_of(coverage),
-        caution: rings_of(caution),
-        cable: rings_of(cable),
-        tss: rings_of(tss),
-        preferred: rings_of(preferred),
-        survey: rings_of(survey),
-        atba: rings_of(atba),
-        check_manually: rings_of(check_manually),
+        hard,
+        depth_avoid,
+        depth_soft,
+        depth_band,
+        charted_depth,
+        unsurveyed,
+        coverage,
+        caution,
+        cable,
+        tss,
+        preferred,
+        survey,
+        atba,
+        check_manually,
         marks,
         catzoc_horizontal_m: coarsest_horizontal_m,
         compilation_scale: finest_scale,
@@ -1201,8 +1439,13 @@ pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> Arti
 /// reusing `routing::hazards::finish_union` (the round-then-reunion pass
 /// whose own docs record the real non-monotonic-connectivity bug it
 /// exists to prevent) rather than a second, subtly different flattener.
-fn rings_of(polys: Vec<geo::Polygon<f64>>) -> Vec<Vec<WorldXy>> {
-    finish_union(polys).map(|idx| idx.rings).unwrap_or_default()
+///
+/// `frame`: union on that grid instead of the input's own (see
+/// `finish_union_framed`) — set when `polys` was cropped.
+fn rings_of(polys: Vec<geo::Polygon<f64>>, frame: Option<UnionFrame>) -> Vec<Vec<WorldXy>> {
+    finish_union_framed(polys, frame)
+        .map(|idx| idx.rings)
+        .unwrap_or_default()
 }
 
 /// Every `M_COVR` `CATCOV=1` area of `cell`, minus its `CATCOV=2` areas —
@@ -2239,7 +2482,10 @@ mod tests {
         for class in RESTRICTED_ENTRY_CLASSES {
             let c = built(vec![area(class, LAT, LON, 200.0)], params(2.0));
             assert!(c.hard.is_empty(), "{class} area is not a hard block");
-            assert!(rings_contain(&c.caution, lat_lon_to_world(LAT, LON)), "{class} area costs");
+            assert!(
+                rings_contain(&c.caution, lat_lon_to_world(LAT, LON)),
+                "{class} area costs"
+            );
         }
     }
 

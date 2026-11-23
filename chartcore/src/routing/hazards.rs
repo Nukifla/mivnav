@@ -573,11 +573,74 @@ fn extent_overlaps_ring(extent: &Extent, ring: &[WorldXy]) -> bool {
 /// shape and the same round-then-reunion correctness fix both need).
 /// `None` when `polys` is empty.
 pub(crate) fn finish_union(polys: Vec<geo::Polygon<f64>>) -> Option<HazardIndex> {
+    finish_union_framed(polys, None)
+}
+
+/// The float box `i_overlay` sizes its integer grid from: its offset (the
+/// box centre) and power-of-two scale both follow the INPUT's bounds, so
+/// the same geometry unioned with different company snaps differently.
+/// `[min_x, max_x, min_y, max_y]`.
+pub(crate) type UnionFrame = [f64; 4];
+
+/// The frame [`union_polys_framed`] derives from `polys` on its own — the bbox
+/// of every ring it keeps. `None` when it keeps none.
+pub(crate) fn union_input_frame(polys: &[geo::Polygon<f64>]) -> Option<UnionFrame> {
+    let mut f: Option<UnionFrame> = None;
+    for poly in polys {
+        for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
+            let mut n = ring.0.len();
+            if n > 1 && ring.0.first() == ring.0.last() {
+                n -= 1;
+            }
+            if n < 3 {
+                continue;
+            }
+            for c in &ring.0[..n] {
+                let g = f.get_or_insert([c.x, c.x, c.y, c.y]);
+                g[0] = g[0].min(c.x);
+                g[1] = g[1].max(c.x);
+                g[2] = g[2].min(c.y);
+                g[3] = g[3].max(c.y);
+            }
+        }
+    }
+    f
+}
+
+/// The smallest frame holding both.
+pub(crate) fn merge_frames(a: Option<UnionFrame>, b: Option<UnionFrame>) -> Option<UnionFrame> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some([
+            a[0].min(b[0]),
+            a[1].max(b[1]),
+            a[2].min(b[2]),
+            a[3].max(b[3]),
+        ]),
+        (a, None) => a,
+        (None, b) => b,
+    }
+}
+
+/// [`finish_union`] on the integer grid `frame` gives instead of the one
+/// `polys`' own bounds give. Hand it the frame of a LARGER input that
+/// `polys` was cropped from and, inside the crop, the union snaps the
+/// way that larger input's union would have — query-time cropping
+/// (`routing::artifact::constraints::CellConstraints::cropped`) relies on
+/// it. Every vertex of `polys` must lie inside `frame`.
+///
+/// The second (post-rounding) union gets `frame` rounded out to whole
+/// units: its uncropped twin sizes from integer bounds too, so both grids
+/// share a centre on the half-unit lattice and, at the same power-of-two
+/// scale, the same points.
+pub(crate) fn finish_union_framed(
+    polys: Vec<geo::Polygon<f64>>,
+    frame: Option<UnionFrame>,
+) -> Option<HazardIndex> {
     if polys.is_empty() {
         return None;
     }
 
-    let unioned = union_polys(&polys);
+    let unioned = union_polys_framed(&polys, frame);
 
     // Round every vertex to world-unit (≈7cm) precision, THEN self-union
     // again before flattening to rings. Rounding each float vertex of a
@@ -595,7 +658,10 @@ pub(crate) fn finish_union(polys: Vec<geo::Polygon<f64>>) -> Option<HazardIndex>
     // correctly-computed geometry (a bigger buffer can only ever grow a
     // hazard). See `ROUTING_TODO.md`.
     let rounded: Vec<geo::Polygon<f64>> = unioned.0.iter().map(round_to_world_precision).collect();
-    let cleaned = union_polys(&rounded);
+    let cleaned = union_polys_framed(
+        &rounded,
+        frame.map(|f| [f[0].floor(), f[1].ceil(), f[2].floor(), f[3].ceil()]),
+    );
 
     let mut rings = Vec::new();
     let mut extent = Extent::invalid();
@@ -617,11 +683,19 @@ pub(crate) fn finish_union(polys: Vec<geo::Polygon<f64>>) -> Option<HazardIndex>
 /// under `NonZero`, so the result never depends on which ring comes first
 /// — `geo::unary_union` picks `Positive`/`Negative` from the first ring
 /// alone, silently dropping any polygon wound the other way.
-pub(crate) fn union_polys(polys: &[geo::Polygon<f64>]) -> geo::MultiPolygon<f64> {
+///
+/// On `frame`'s grid (see [`finish_union_framed`]), or on the input's own
+/// bounds when `None`.
+fn union_polys_framed(
+    polys: &[geo::Polygon<f64>],
+    frame: Option<UnionFrame>,
+) -> geo::MultiPolygon<f64> {
     use geo::orient::{Direction, Orient};
     use i_overlay::core::fill_rule::FillRule;
     use i_overlay::core::overlay_rule::OverlayRule;
     use i_overlay::float::overlay::{FloatOverlay, OverlayOptions};
+    use i_overlay::i_float::adapter::FloatPointAdapter;
+    use i_overlay::i_float::float::rect::FloatRect;
 
     fn open_ring(ls: &geo::LineString<f64>) -> Vec<[f64; 2]> {
         let mut v: Vec<[f64; 2]> = ls.coords().map(|c| [c.x, c.y]).collect();
@@ -644,8 +718,18 @@ pub(crate) fn union_polys(polys: &[geo::Polygon<f64>]) -> geo::MultiPolygon<f64>
     if subj.is_empty() {
         return geo::MultiPolygon::new(vec![]);
     }
-    let shapes = FloatOverlay::with_subj_custom(&subj, OverlayOptions::ogc(), Default::default())
-        .overlay(OverlayRule::Subject, FillRule::NonZero);
+    let shapes = match frame {
+        None => FloatOverlay::with_subj_custom(&subj, OverlayOptions::ogc(), Default::default())
+            .overlay(OverlayRule::Subject, FillRule::NonZero),
+        Some([x0, x1, y0, y1]) => {
+            let rect = FloatRect::new(x0, x1, y0, y1).expect("finite union frame");
+            let adapter = FloatPointAdapter::<[f64; 2], i32>::new_conservative(rect);
+            let capacity = subj.iter().map(Vec::len).sum();
+            FloatOverlay::new_custom(adapter, OverlayOptions::ogc(), Default::default(), capacity)
+                .unsafe_add_source(&subj, i_overlay::core::overlay::ShapeType::Subject)
+                .overlay(OverlayRule::Subject, FillRule::NonZero)
+        }
+    };
     geo::MultiPolygon::new(
         shapes
             .into_iter()
@@ -1228,6 +1312,20 @@ mod tests {
     /// The real DK input geo 0.33's `unary_union` (i_overlay 4.5) never
     /// returns on. Run on a worker with a deadline so a regression fails
     /// this test instead of hanging the whole suite.
+    /// Handing the union the frame its input would give it anyway is a
+    /// no-op — the cropped query path's grid matches the uncropped one's
+    /// exactly when nothing was cropped.
+    #[test]
+    fn a_union_on_its_own_frame_equals_the_plain_union() {
+        let polys = load_union_hang_fixture();
+        let frame = union_input_frame(&polys);
+        assert!(frame.is_some());
+        assert_eq!(
+            finish_union(polys.clone()).map(|i| i.rings),
+            finish_union_framed(polys, frame).map(|i| i.rings)
+        );
+    }
+
     #[test]
     fn finish_union_returns_on_the_real_dk_input_that_hung_geos_union() {
         let polys = load_union_hang_fixture();
@@ -1257,10 +1355,10 @@ mod tests {
         );
     }
 
-    /// `union_polys` must not depend on input ring orientation — a CW
+    /// The union must not depend on input ring orientation — a CW
     /// square overlapping a CCW one still unions to their full extent.
     #[test]
-    fn union_polys_ignores_input_winding() {
+    fn union_ignores_input_winding() {
         use geo::Area;
         let sq = |x0: f64, cw: bool| {
             let mut c = vec![
@@ -1275,10 +1373,10 @@ mod tests {
             }
             geo::Polygon::new(geo::LineString::from(c), vec![])
         };
-        let u = union_polys(&[sq(0.0, false), sq(5.0, true)]);
+        let u = union_polys_framed(&[sq(0.0, false), sq(5.0, true)], None);
         assert_eq!(u.0.len(), 1);
         assert!((u.unsigned_area() - 150.0).abs() < 1e-6);
-        let u = union_polys(&[sq(0.0, true), sq(5.0, false)]);
+        let u = union_polys_framed(&[sq(0.0, true), sq(5.0, false)], None);
         assert!((u.unsigned_area() - 150.0).abs() < 1e-6);
     }
 
