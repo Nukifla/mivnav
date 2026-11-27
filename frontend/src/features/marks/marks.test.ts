@@ -207,6 +207,29 @@ describe("createMarks", () => {
     expect(m?.id).toBe("id1");
   });
 
+  test("cancelling a dropped mark's name form undoes the drop; saving keeps it", async () => {
+    const t = build([mark("x")]);
+    await t.marks.reload();
+    await t.marks.dropAtBoat();
+    const edit = (await t.marks.feature.provider!.detail(t.shown.at(-1)![0])).actions?.find((a) => a.label === "Edit");
+    expect(edit?.form?.autoOpen?.()).toBe(true);
+    expect(edit?.form?.cancel?.()).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.store.has("id1")).toBe(false);
+    expect(t.marks.marks().map((x) => x.id)).toEqual(["x"]);
+
+    await t.marks.dropAtBoat();
+    const edit2 = (await t.marks.feature.provider!.detail(t.shown.at(-1)![0])).actions?.find((a) => a.label === "Edit");
+    edit2?.form?.autoOpen?.();
+    edit2?.form?.submit({ name: "Rock", icon: "pin", note: "" });
+    expect(edit2?.form?.cancel?.()).toBe(false);
+    // An existing mark's Edit cancel just closes the form.
+    const other = await t.marks.feature.provider!.detail({ ...t.shown.at(-1)![0], id: "x" });
+    expect(other.actions?.[0].form?.cancel?.()).toBe(false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.store.has("id2")).toBe(true);
+  });
+
   test("no fix, no mark", async () => {
     const t = build([], null);
     expect(await t.marks.dropAtBoat()).toBeUndefined();
