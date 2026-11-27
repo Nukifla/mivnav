@@ -215,6 +215,7 @@ describe("(a) generation — the right control, and read/write drives the signal
       "modern-paper-2-night-dim",
       "modern-paper-2-night-red",
       "modern-paper-2-moonlight",
+      "coastal",
     ]);
   });
 

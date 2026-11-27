@@ -874,3 +874,26 @@ describe("showOsmOnLand washes every opaque land-area fill, not just LNDARE", ()
     expect(LAND_FEATURE_WASH_OPACITY).toBeGreaterThan(0);
   });
 });
+
+describe("inland water and the shore", () => {
+  const ids = ["world-water", "world-waterways", "world-coast-band", "world-coastline"];
+  const vis = (s: ReturnType<typeof buildStyle>, id: string) =>
+    (s.layers.find((l) => l.id === id) as { layout: { visibility: string } }).layout.visibility;
+
+  test("hidden for a theme without the fields, shown for coastal", () => {
+    expect(basemapColors(DEFAULT_SETTINGS.palette).water).toBeUndefined();
+    for (const id of ids) expect(vis(style, id)).toBe("none");
+    const coastal = buildStyle([set], { ...DEFAULT_SETTINGS, palette: "coastal" });
+    for (const id of ids) expect(vis(coastal, id)).toBe("visible");
+  });
+
+  test("the water fill never paints the sea", () => {
+    const water = style.layers.find((l) => l.id === "world-water")!;
+    const f = featureFilter((water as { filter: unknown }).filter as never);
+    const hit = (kind: string) => f.filter({ zoom: 10 }, { type: 3, properties: { kind } } as never);
+    expect(hit("lake")).toBe(true);
+    expect(hit("water")).toBe(true);
+    expect(hit("ocean")).toBe(false);
+    expect(hit("swimming_pool")).toBe(false);
+  });
+});

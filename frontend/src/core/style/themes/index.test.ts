@@ -60,6 +60,7 @@ const EXPECTED_IDS = [
   "modern-paper-2-night-dim",
   "modern-paper-2-night-red",
   "modern-paper-2-moonlight",
+  "coastal",
 ];
 
 describe("the bundled fallback matches the backend's theme JSON", () => {
@@ -143,7 +144,7 @@ describe("every colour in every theme is written the same way", () => {
     // basemap.placeHalo, textHalo.color) across the themes that declare them.
     // 8-bit alpha quantizes — 0.9 became 0xe6/255 = 0.90196 — so what is
     // pinned is that the alpha is still THERE, not that it is bit-exact.
-    expect(withAlpha).toBe(76);
+    expect(withAlpha).toBe(81);
   });
 });
 

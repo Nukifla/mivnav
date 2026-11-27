@@ -73,6 +73,7 @@ EXPECTED_ORDER = [
     "modern-paper-2-night-dim",
     "modern-paper-2-night-red",
     "modern-paper-2-moonlight",
+    "coastal",
 ]
 
 # The five palettes index.css sets `color-scheme: dark` on — and, not
@@ -320,7 +321,7 @@ def test_the_alpha_bearing_values_kept_their_alpha_through_the_sweep():
             if path in ("chrome.shadow", "overlay.halo", "routeOverlay.halo", "basemap.placeHalo", "textHalo.color"):
                 assert len(value) == 9, (theme["id"], path, value)
                 alpha_bearing += 1
-    assert alpha_bearing == 76
+    assert alpha_bearing == 81
 
 
 # -- /themes.css -------------------------------------------------------------
