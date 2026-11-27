@@ -93,7 +93,7 @@ describe("the shared parser accepts what a theme can hold", () => {
 describe("parseThemeColour / formatThemeColour round-trip", () => {
   test("every colour in every bundled theme survives byte-identically", () => {
     // The whole corpus, not a spot check: 12 themes × ~100 values, including
-    // the 76 alpha-bearing ones. A picker opened and closed without a drag
+    // the 81 alpha-bearing ones. A picker opened and closed without a drag
     // must give back the file's own string.
     const strings = (node: unknown): string[] => {
       if (typeof node === "string") return [node];
@@ -114,7 +114,7 @@ describe("parseThemeColour / formatThemeColour round-trip", () => {
       }
     }
     expect(checked).toBeGreaterThan(500);
-    expect(withAlpha).toBe(76);
+    expect(withAlpha).toBe(81);
   });
 
   test("the alpha BYTE decides the notation, not the float", () => {

@@ -105,6 +105,20 @@ export interface BasemapColors {
    * white-road-with-grey-edge look). Absent keeps the 0.75 px hairline and
    * hides the casing layer. */
   roadCasing?: string;
+  /** `world-water`'s `fill-color` — INLAND water only (lakes, rivers,
+   * basins, canals; Protomaps' `water` polygons minus `ocean`). The sea stays
+   * unpainted (see `land`): `earth` covers lakes, so without this they read as
+   * land. OPTIONAL: absent hides the layer. */
+  water?: string;
+  /** `world-waterways`' `line-color` — rivers/streams/canals as lines.
+   * Falls back to `water`; hidden when both are absent. */
+  waterway?: string;
+  /** `world-coastline`'s `line-color` — a thin shore stroke along `earth`'s
+   * edge, for a chart look where no ENC covers. OPTIONAL. */
+  coastline?: string;
+  /** `world-coast-band`'s `line-color` — a soft shallow-water band just
+   * seaward of the shore. OPTIONAL. */
+  coastBand?: string;
 }
 
 /** AIS target and own-ship fill colours — `core/layers/aisSymbols.ts`'s

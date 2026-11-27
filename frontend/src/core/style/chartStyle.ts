@@ -750,6 +750,10 @@ function addChartSource(
 export const OSM_WORLD_LAYER_IDS = [
   "world-earth",
   "world-green",
+  "world-water",
+  "world-waterways",
+  "world-coast-band",
+  "world-coastline",
   "world-boundaries",
   "world-roads-casing",
   "world-roads",
@@ -777,6 +781,14 @@ export function buildStyle(
   const greenVisibility = settings.showOsmBase && BC.green ? "visible" : "none";
   const casedRoads = BC.roadCasing !== undefined;
   const casingVisibility = settings.showOsmBase && casedRoads ? "visible" : "none";
+  // Inland water and the shore (`BasemapColors.water`/`waterway`/`coastline`/
+  // `coastBand`): always emitted, hidden when the theme lacks the field.
+  const shown = (c: string | undefined) => (settings.showOsmBase && c ? "visible" : "none");
+  const waterwayColor = BC.waterway ?? BC.water;
+  // Shore widths stay within the tiles' few-px clip buffer, or `earth`'s
+  // tile-edge clip lines would show as seams.
+  const shoreWidth = (k: number): ExpressionSpecification =>
+    ["interpolate", ["linear"], ["zoom"], 4, 1 * k, 8, 2 * k, 12, 3 * k];
   // Road fill width by zoom, in three tiers keyed on Protomaps' coarse road
   // `kind` (highway/major_road/minor_road/path/…) — only for a cased theme;
   // an uncased one keeps the hairline. The casing is the same plus 1.5 px.
@@ -858,6 +870,73 @@ export function buildStyle(
         ],
         paint: { "fill-color": BC.green ?? BC.land },
         layout: { visibility: greenVisibility },
+      },
+      // Lakes, rivers, canals: `earth` covers them, so they need their own
+      // fill. Never `ocean` (the sea stays unpainted, see BasemapColors.land)
+      // nor pools/fountains/reefs.
+      {
+        id: "world-water",
+        type: "fill",
+        source: "osm-world",
+        "source-layer": "water",
+        // A fill draws polygons only, so no geometry-type test is needed.
+        filter: ["in", ["get", "kind"], ["literal", ["water", "lake", "river", "basin", "canal", "dock"]]],
+        paint: { "fill-color": BC.water ?? BC.land },
+        layout: { visibility: shown(BC.water) },
+      },
+      {
+        id: "world-waterways",
+        type: "line",
+        source: "osm-world",
+        "source-layer": "water",
+        filter: [
+          "all",
+          // Singular or Multi, whichever MapLibre reports.
+          ["in", ["geometry-type"], ["literal", ["LineString", "MultiLineString"]]],
+          ["in", ["get", "kind"], ["literal", ["river", "canal", "stream"]]],
+        ],
+        paint: {
+          "line-color": waterwayColor ?? BC.land,
+          "line-width": [
+            "interpolate",
+            ["exponential", 1.4],
+            ["zoom"],
+            8,
+            ["match", ["get", "kind"], "stream", 0.3, 0.8],
+            12,
+            ["match", ["get", "kind"], "stream", 0.8, 2],
+            16,
+            ["match", ["get", "kind"], "stream", 2, 6],
+          ],
+        },
+        layout: { visibility: shown(waterwayColor), "line-cap": "round", "line-join": "round" },
+      },
+      // A chart's shore where no ENC covers: a soft band just seaward of
+      // `earth` (negative offset = outside the ring) and a thin line on it.
+      {
+        id: "world-coast-band",
+        type: "line",
+        source: "osm-world",
+        "source-layer": "earth",
+        paint: {
+          "line-color": BC.coastBand ?? BC.land,
+          "line-width": shoreWidth(1),
+          "line-offset": shoreWidth(-0.5),
+          "line-blur": 1,
+        },
+        layout: { visibility: shown(BC.coastBand) },
+      },
+      {
+        id: "world-coastline",
+        type: "line",
+        source: "osm-world",
+        "source-layer": "earth",
+        paint: {
+          "line-color": BC.coastline ?? BC.land,
+          "line-opacity": 0.75,
+          "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.4, 12, 0.8, 16, 1.1],
+        },
+        layout: { visibility: shown(BC.coastline) },
       },
       {
         id: "world-boundaries",

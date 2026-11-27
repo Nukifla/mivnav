@@ -37,7 +37,8 @@ export type Palette =
   | "modern-paper-2"
   | "modern-paper-2-night-dim"
   | "modern-paper-2-night-red"
-  | "modern-paper-2-moonlight";
+  | "modern-paper-2-moonlight"
+  | "coastal";
 
 /** Every palette, in switch order — the backend's `/themes` order: the
  * day/dusk/night ROLES first (an id here is not a role; see
