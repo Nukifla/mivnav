@@ -97,6 +97,9 @@ export function createMarks(deps: MarksDeps): Marks {
   const [moving, setMoving] = createSignal<string | null>(null);
   // The mark just dropped: its panel opens on the Edit form, once.
   let fresh: string | undefined;
+  // Its first save, and whether its name form is still up: cancelling that
+  // form undoes the drop.
+  let pending: { id: string; saved: Promise<boolean>; asking: boolean } | undefined;
   let enterMode: (id: string) => void = () => {};
   let leaveMode: () => void = () => {};
   let activeMode: Accessor<string | null> = () => null;
@@ -162,6 +165,7 @@ export function createMarks(deps: MarksDeps): Marks {
     // Open the panel on it straight away, its Edit form already up.
     fresh = mark.id;
     const shown = commit(mark, false);
+    pending = { id: mark.id, saved: shown, asking: false };
     deps.showHits?.([markHit(mark)]);
     return (await shown) ? marks().find((m) => m.id === mark.id) ?? mark : undefined;
   };
@@ -225,9 +229,18 @@ export function createMarks(deps: MarksDeps): Marks {
       autoOpen: () => {
         if (fresh !== m.id) return false;
         fresh = undefined;
+        if (pending?.id === m.id) pending.asking = true;
+        return true;
+      },
+      cancel: () => {
+        const p = pending;
+        if (p?.id !== m.id || !p.asking) return false;
+        pending = undefined;
+        void p.saved.then((ok) => (ok ? remove(m) : undefined));
         return true;
       },
       submit: ({ name, icon, note }) => {
+        if (pending?.id === m.id) pending = undefined;
         void update(m, {
           name: (name ?? "").trim(),
           note: (note ?? "").trim(),

@@ -164,6 +164,9 @@ export interface InfoAction {
     /** Asked once when the button first shows: true opens the form straight
      * away (a mark just dropped asks for its name). */
     autoOpen?: () => boolean;
+    /** The form was left without submitting (Cancel, Escape, the panel
+     * closing). True closes the panel too (a just-dropped mark is undone). */
+    cancel?: () => boolean;
   };
 }
 

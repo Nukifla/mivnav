@@ -376,6 +376,13 @@ const ActionButton: Component<{ action: Accessor<InfoAction>; onClose: () => voi
   onMount(() => {
     if (props.action().form?.autoOpen?.()) open();
   });
+  const cancel = (): boolean => {
+    if (!draft()) return false;
+    setDraft(undefined);
+    return props.action().form?.cancel?.() ?? false;
+  };
+  // Escape / the panel closing unmounts an open form: that's a cancel too.
+  onCleanup(() => void cancel());
   const perform = () => {
     setAsking(false);
     const action = props.action();
@@ -444,7 +451,9 @@ const ActionButton: Component<{ action: Accessor<InfoAction>; onClose: () => voi
             <button
               type="button"
               class={`${ACTION_BUTTON} border-line text-fg-2`}
-              onClick={() => setDraft(undefined)}
+              onClick={() => {
+                if (cancel()) props.onClose();
+              }}
             >
               Cancel
             </button>
