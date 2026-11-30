@@ -95,6 +95,15 @@ DEFAULT_TILE_BUDGET = 2048 * 1024 * 1024
 # per-request cost (~0.44s/request even with the cell itself warm).
 DEFAULT_HAZARD_BUDGET = 32 * 1024 * 1024
 
+# What one RAM cache entry costs beyond its value's own size: the key tuple
+# (its version parts shared, see `_shared`), the OrderedDict slot and the
+# `_Entry`. Measured with a synthetic fill of 300k real-shaped `/tiles/all`
+# entries (CPython 3.13, x86-64, ~1 KB tiles): ~0.48 KB of RSS per entry
+# beyond the payload, against ~2.0 KB before the per-entry Event went and
+# the key parts were shared. Charged to every cache's budget so a cache of
+# ~1 KB tiles cannot overshoot it ~2x.
+ENTRY_OVERHEAD = 512
+
 # Warm overview cells in background (see .warm); on by default since the
 # boat's server is always-on, mostly idle, and charts are local — only
 # costs idle CPU.
@@ -235,8 +244,10 @@ class OchartsService:
         # The S-52 tables are immutable and shared by every cell this
         # process decodes (the service is a process singleton).
         self._s52, self._s52_source, self._s52_error = _load_s52(s52_path)
-        self.cells: SingleFlightLRU = SingleFlightLRU(cell_budget)
-        self.tiles: SingleFlightLRU = SingleFlightLRU(tile_budget)
+        self.cells: SingleFlightLRU = SingleFlightLRU(cell_budget, entry_overhead=ENTRY_OVERHEAD)
+        self.tiles: SingleFlightLRU = SingleFlightLRU(tile_budget, entry_overhead=ENTRY_OVERHEAD)
+        # Canonical copies of the version parts every tile key repeats.
+        self._key_parts: dict[object, object] = {}
         # Rendered /tiles/all tiles, persisted across restarts (see
         # .disk_tiles — including the user's licensing decision). None dir
         # or a 0 budget disables it; RAM caching is unaffected either way.
@@ -253,7 +264,7 @@ class OchartsService:
         # safety_depth_m, margin_m, air_draft_m) — see `hazard_key`/
         # `hazard_index` below.
         # A third RAM byte-LRU sibling to `cells`/`tiles`, same shape.
-        self.hazards: SingleFlightLRU = SingleFlightLRU(hazard_budget)
+        self.hazards: SingleFlightLRU = SingleFlightLRU(hazard_budget, entry_overhead=ENTRY_OVERHEAD)
         self.store = OchartsStore(self.sets_dir, self._read_header, rescan_interval)
         self._daemon = None
         self._daemon_lock = threading.Lock()
@@ -617,7 +628,7 @@ class OchartsService:
             TILE_SCHEMA_VERSION,
             cs.id,
             cs.sequence,
-            self.scamin_bias_key,
+            self._shared(self.scamin_bias_key),
             z,
             x,
             y,
@@ -798,6 +809,18 @@ class OchartsService:
         """
         return tuple((cs.id, cs.sequence) for cs in self._union_sets(free_only))
 
+    def _shared(self, part: object) -> object:
+        """The one canonical object equal to `part`. Every tile key repeats
+        the same union version and SCAMIN-bias tuples, rebuilt per call;
+        sharing them saves ~0.3 KB per RAM cache entry. Bounded: the parts
+        only change with installs and settings."""
+        got = self._key_parts.get(part)
+        if got is None:
+            if len(self._key_parts) > 64:
+                self._key_parts.clear()
+            got = self._key_parts.setdefault(part, part)
+        return got
+
     def tile_all(self, z: int, x: int, y: int) -> bytes | None:
         """Gzipped MVT tile unioning every subscribed o-charts set, or None
         where none of them has anything here."""
@@ -813,7 +836,13 @@ class OchartsService:
         # Like `_tile`'s cache_key, but keyed on `union_version()` (every
         # set's identity + sequence) in place of one set's.
         cache_key = (
-            "tile_all", TILE_SCHEMA_VERSION, self.union_version(), self.scamin_bias_key, z, x, y,
+            "tile_all",
+            TILE_SCHEMA_VERSION,
+            self._shared(self.union_version()),
+            self._shared(self.scamin_bias_key),
+            z,
+            x,
+            y,
         )
 
         def load():
@@ -848,8 +877,8 @@ class OchartsService:
         cache_key = (
             "tile_free",
             TILE_SCHEMA_VERSION,
-            tuple((cs.id, cs.sequence) for cs in sets),
-            self.scamin_bias_key,
+            self._shared(tuple((cs.id, cs.sequence) for cs in sets)),
+            self._shared(self.scamin_bias_key),
             z,
             x,
             y,
