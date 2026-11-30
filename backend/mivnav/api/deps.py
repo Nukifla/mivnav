@@ -245,7 +245,10 @@ class Runtime:
             from mivnav.api.features import FEATURES as features  # noqa: PLC0415
         self._feature_specs: tuple[Feature, ...] = tuple(features)
         ctx = FeatureCtx(
-            config=self.config, search_index=self.search_index, signalk=self.signalk
+            config=self.config,
+            search_index=self.search_index,
+            signalk=self.signalk,
+            ocharts=self._ocharts_service,
         )
         self._features: dict[str, FeatureRuntime] = {
             f.id: f.build_runtime(ctx) for f in self._feature_specs
@@ -267,6 +270,13 @@ class Runtime:
         type they registered — stays untyped here since this class must not
         know every feature's concrete runtime shape."""
         return self._features[feature_id]
+
+    def _ocharts_service(self):
+        """The live o-charts service for :attr:`FeatureCtx.ocharts`
+        (``None`` when no ``ocharts`` feature is registered — a test
+        runtime with its own feature list)."""
+        ocharts = getattr(self, "_features", {}).get("ocharts")
+        return ocharts.service() if ocharts is not None else None
 
     def _mob_wire(self) -> dict | None:
         """The active MOB for the snapshot, or ``None`` (also when no ``mob``

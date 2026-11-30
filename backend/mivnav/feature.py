@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import TYPE_CHECKING, Generic, Literal, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Literal, Protocol, TypeVar
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -191,6 +191,13 @@ class FeatureCtx:
     #: The live connection, resolved per call so a config edit is picked up.
     #: Optional only for a test that builds a ctx by hand.
     signalk: "Callable[[], SignalKService] | None" = None
+    #: The live o-charts chart service (``mivnav.features.ocharts``'s
+    #: ``OchartsService``), resolved per call so a config edit is picked
+    #: up — for a plugin that works on the installed charts outside a
+    #: request. Untyped: the kernel does not import features. Returns
+    #: ``None`` when no ``ocharts`` feature is registered; the field is
+    #: ``None`` only for a test that builds a ctx by hand.
+    ocharts: "Callable[[], Any] | None" = None
 
 
 class FeatureRuntime(Protocol):
@@ -218,6 +225,10 @@ class Feature(Generic[R]):
     #: add-on routes over another feature's data).
     data_provider: Callable[["Config", R], DataProvider] | None = None
     guard: Callable[[R, "Config", "Config"], str | None] | None = None
+    #: Called with the feature's runtime once the app has started (the
+    #: server's lifespan, not a bare ``Runtime``): start background work
+    #: that must run without a request. Must return promptly.
+    startup: Callable[[R], None] | None = None
     #: Async cleanup at app shutdown (a process-wide HTTP pool, say).
     shutdown: "Callable[[], Awaitable[None]] | None" = None
     #: The feature's own on-disk caches outside ``data_root`` — Settings →

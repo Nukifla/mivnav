@@ -103,6 +103,12 @@ async def _lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
     chart_updates = UpdateLoop(runtime)
     chart_updates.start()
     start_ocharts_at_boot(runtime)  # its licence check runs on every start
+    for spec in runtime.feature_specs():
+        if spec.startup is not None:
+            try:
+                spec.startup(runtime.feature(spec.id))
+            except Exception:  # noqa: BLE001 — one feature must not stop the rest
+                log.exception("startup of feature %s failed", spec.id)
     try:
         yield
     finally:
