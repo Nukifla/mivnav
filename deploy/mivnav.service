@@ -67,6 +67,38 @@ RuntimeDirectoryMode=0700
 MemorySwapMax=0
 LimitCORE=0
 
+# Memory limits, so running out kills mivnav and not SignalK. With swap off
+# for this service (above) all of its anon memory is real RAM, and without a
+# limit the kernel's global OOM killer picks a victim on the whole Pi.
+# Sized for the boat's Pi 5 (8 GB, MemTotal ~7.9 GiB), measured 2026-11-30:
+#   - SignalK + grafana + influxdb + the desktop: ~1.5 GB, plus ~0.4 GB for
+#     the kernel and a page cache the rest of the system can still use;
+#   - mivnav steady: ~1-3 GB (o-charts cell + tile caches, the interpreter,
+#     and oexserverd, which runs inside this cgroup too);
+#   - one long route request (topology rebuild): peaks at ~5.5 GB RSS.
+# MemoryMax=6G is what is left after the others. Past it the kernel OOM-kills
+# inside this cgroup only: the main process dies, Restart=always brings it
+# back in 5 s with empty caches, and SignalK never notices. MemoryHigh=5632M
+# sits just above the long route's peak. Past it the kernel reclaims this
+# cgroup's page cache (the mmap'd .mivnav artifact and basemap, which are
+# clean and can be re-read) and throttles its allocations. With swap off,
+# anon memory cannot be reclaimed, so this is an early brake and not a
+# second ceiling. Clean file pages (mmaps, the disk tile cache) count toward
+# both limits but are reclaimed before any OOM, so only anon has to fit.
+#
+# Builds (.mivnav routing artifacts) run as a child of the server, in this same
+# cgroup, with oom_score_adj=1000, so at MemoryMax the kernel kills the
+# child first and never the server. OOMPolicy=continue stops systemd from
+# stopping the whole unit when that happens (the default, stop, would take
+# the server down with its build). A build only gets what the server leaves
+# free under 6G, ~3-4 GB in practice, so its pre-flight must compare its
+# projected peak with MemoryMax minus memory.current, not with MemAvailable.
+# Like MemorySwapMax, this needs the cgroup v2 memory controller. Check with
+# `cat /sys/fs/cgroup/system.slice/mivnav.service/memory.{high,max}`.
+MemoryHigh=5632M
+MemoryMax=6G
+OOMPolicy=continue
+
 # Run the already-built venv (the installer/updater built it). --no-sync so the boot path
 # never rebuilds — it must not need cargo/network to start. Serves the SPA (at /)
 # and the API (under /api) on :8230.

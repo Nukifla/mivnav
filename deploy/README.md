@@ -228,6 +228,11 @@ cgroup v2 memory controller — after a start,
 `cat /sys/fs/cgroup/system.slice/mivnav.service/memory.swap.max` should read
 `0`; if the file is missing, the memory controller is disabled on the kernel
 command line and swap is not limited.
+With swap off for the service, it also has `MemoryHigh=5632M` / `MemoryMax=6G`
+and `OOMPolicy=continue`: running out of memory OOM-kills inside mivnav's own
+cgroup (a build child first, then the server, which `Restart=always` brings
+back) instead of letting the kernel pick SignalK. The sizing reasoning is in
+the unit file.
 The service runs as `pi` (a native host install runs `oexserverd` as the user —
 the DRM fingerprint is the machine's, not the uid's).
 
