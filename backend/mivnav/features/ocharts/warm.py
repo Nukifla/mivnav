@@ -362,11 +362,12 @@ class CellWarmer:
                     return
                 self.pretile["state"] = f"rendering z{z}/{x}/{y}"
                 try:
-                    # _tile_all, not tile_all: that one marks a *user*
+                    # pretile, not tile_all: that one marks a *user*
                     # request in flight, which would hold this thread off
-                    # itself. Goes through the RAM single-flight, so a user
-                    # asking for the same tile joins this render.
-                    svc._tile_all(z, x, y)
+                    # itself. Straight to the disk store, never kept in RAM
+                    # (see OchartsService.pretile), but still single-flight:
+                    # a user asking for the same tile joins this render.
+                    svc.pretile(z, x, y)
                     self.pretile["rendered"] += 1
                 except Exception as e:  # noqa: BLE001 — one bad tile must not stop the sweep
                     self.pretile["failed"] += 1

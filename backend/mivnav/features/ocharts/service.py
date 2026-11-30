@@ -821,6 +821,14 @@ class OchartsService:
             got = self._key_parts.setdefault(part, part)
         return got
 
+    def pretile(self, z: int, x: int, y: int) -> None:
+        """Render one `/tiles/all` tile into the disk tile store for the
+        warmer (.warm), without keeping it in the RAM tile cache: a sweep is
+        ~1M tiles that nobody asked for yet (0.4 % were ever hit on the
+        boat), and holding them cost GBs of heap that glibc then could not
+        return. Still single-flight with a user request for the same tile."""
+        self._tile_all(z, x, y, retain=False)
+
     def tile_all(self, z: int, x: int, y: int) -> bytes | None:
         """Gzipped MVT tile unioning every subscribed o-charts set, or None
         where none of them has anything here."""
@@ -832,7 +840,7 @@ class OchartsService:
         finally:
             self._warmer.note_done()
 
-    def _tile_all(self, z: int, x: int, y: int) -> bytes | None:
+    def _tile_all(self, z: int, x: int, y: int, retain: bool = True) -> bytes | None:
         # Like `_tile`'s cache_key, but keyed on `union_version()` (every
         # set's identity + sequence) in place of one set's.
         cache_key = (
@@ -857,7 +865,7 @@ class OchartsService:
                 self.disk_tiles.put(version, z, x, y, packed)
             return packed, len(packed) if packed else 1
 
-        return self.tiles.get(cache_key, load)
+        return self.tiles.get(cache_key, load, retain=retain)
 
     def tile_free(self, z: int, x: int, y: int) -> bytes | None:
         """Like :meth:`tile_all`, but over the sets that are not licensed —
