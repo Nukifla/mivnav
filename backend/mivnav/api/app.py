@@ -40,16 +40,32 @@ from mivnav.system import current_version
 log = logging.getLogger(__name__)
 
 # Our own INFO lines (pre-render progress, disk cache wipes, the licence
-# check) to stderr, i.e. the journal on the Pi. Nothing else configures
-# logging, and without a handler Python drops everything below WARNING
-# (logging.lastResort) — the disk cache was wiped on every restart for
-# days, logging why each time, and none of it was ever visible.
-_pkg_log = logging.getLogger("mivnav")
-if not _pkg_log.handlers:
+# check, heap trims) to stderr, i.e. the journal on the Pi. Nothing else
+# configures logging (uvicorn's config names only its own loggers, which do
+# not propagate), and without a handler Python drops everything below
+# WARNING (logging.lastResort) — the disk cache was wiped on every restart
+# for days, logging why each time, and none of it was ever visible.
+#
+# On the root logger, not on `mivnav`: plugins load as `mivnav_plugin_<name>`
+# (see mivnav.plugins), outside the `mivnav` tree, so a handler there left
+# every plugin's INFO line silent on the Pi. Root goes to INFO so those
+# loggers' records exist at all; the filter keeps other libraries (httpx
+# logs every request at INFO) at WARNING.
+
+
+def _ours_or_warning(record: logging.LogRecord) -> bool:
+    return record.levelno >= logging.WARNING or record.name.startswith("mivnav")
+
+
+_root_log = logging.getLogger()
+if not any(getattr(h, "_mivnav", False) for h in _root_log.handlers):
     _handler = logging.StreamHandler()
+    _handler._mivnav = True  # type: ignore[attr-defined]  # idempotent re-import
     _handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
-    _pkg_log.addHandler(_handler)
-    _pkg_log.setLevel(logging.INFO)
+    _handler.addFilter(_ours_or_warning)
+    _root_log.addHandler(_handler)
+    if _root_log.level > logging.INFO:
+        _root_log.setLevel(logging.INFO)
 
 # Routes GDAL's error output through our own logging (see
 # docs/architecture/api-app-composition.md) — mostly GEOS topology noise
