@@ -115,6 +115,19 @@ def test_a_restarted_service_serves_from_disk_without_rendering(tmp_path: Path) 
     second.close()
 
 
+def test_pre_rendering_fills_the_disk_but_not_the_ram_cache(tmp_path: Path) -> None:
+    """The warmer's sweep is ~1M tiles nobody has asked for yet; on the boat
+    keeping them in RAM held 956k entries (0.4 % hit) and GBs of heap."""
+    svc = _service(tmp_path)
+    svc._cut_tile_all = lambda z, x, y: b"mvt-bytes"
+    svc.pretile(7, 68, 40)
+    assert svc.status()["tile_cache"]["entries"] == 0
+    assert svc.disk_tiles.has(svc.disk_version(), 7, 68, 40)
+    svc._cut_tile_all = lambda z, x, y: pytest.fail("must come from disk")
+    assert svc.tile_all(7, 68, 40) is not None
+    svc.close()
+
+
 def test_server_timing_names_the_tier_that_served_the_tile(tmp_path: Path) -> None:
     """Server-Timing (mivnav.features.ocharts.timing): a fresh render, then
     the RAM copy, then -- after a restart empties RAM -- the disk copy."""
@@ -191,7 +204,7 @@ class PretileService:
     def disk_version(self) -> str:
         return self.version
 
-    def _tile_all(self, z: int, x: int, y: int):
+    def pretile(self, z: int, x: int, y: int):
         self.rendered.append((z, x, y))
         self.disk_tiles.put(self.version, z, x, y, b"t")
         return b"t"
@@ -411,7 +424,7 @@ class CarryService(PretileService):
             "sets": {k: _entry(cs.sequence, *[list(c.extent) for c in cs.cells]) for k, cs in self.sets_by_id.items()},
         }
 
-    def _tile_all(self, z: int, x: int, y: int):
+    def pretile(self, z: int, x: int, y: int):
         self.rendered.append((z, x, y))
         self.disk_tiles.put(self.disk_version(), z, x, y, b"t")
         return b"t"
