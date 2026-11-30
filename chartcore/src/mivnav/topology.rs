@@ -246,6 +246,23 @@ fn union_within_tile(
             grid[tile.index(col as u32, row as u32)] = navigable_at(flags, depth_max, g, band_dm);
         }
     }
+    let base = tile.payload_offset as usize;
+    union_tile_grid(tile, &grid, |a, b| union(base + a, base + b));
+}
+
+/// The within-tile 8-connectivity rule itself, over a precomputed
+/// per-cell navigability `grid` (indexed by `tile.index`): calls
+/// `union(here, there)` with LOCAL indices for each joined pair. Shared
+/// by [`union_within_tile`] (whole-region labelling) and the bounded
+/// build's per-tile piece labelling ([`super::bounded`]), so both walk
+/// the identical pairs under the identical corner-cut rule.
+pub(crate) fn union_tile_grid(
+    tile: &TileEntry,
+    grid: &[bool],
+    mut union: impl FnMut(usize, usize),
+) {
+    let cols = tile.cols as usize;
+    let rows = tile.rows as usize;
     let at = |c: i64, r: i64| -> bool {
         c >= 0
             && r >= 0
@@ -258,7 +275,7 @@ fn union_within_tile(
             if !at(col, row) {
                 continue;
             }
-            let here = global_index(tile, col as u32, row as u32);
+            let here = tile.index(col as u32, row as u32);
             for &(dx, dy) in &FORWARD_DIRS {
                 let (nc, nr) = (col + dx, row + dy);
                 if !at(nc, nr) {
@@ -268,7 +285,7 @@ fn union_within_tile(
                 {
                     continue;
                 }
-                let there = global_index(tile, nc as u32, nr as u32);
+                let there = tile.index(nc as u32, nr as u32);
                 union(here, there);
             }
         }
@@ -410,42 +427,88 @@ pub fn encode_components(tag: BandTag, components: &Components) -> Vec<u8> {
             .all(|&l| l == NO_COMPONENT || l < components.count),
         "a label must be NO_COMPONENT or below count"
     );
-    let mut out = Vec::with_capacity(COMPONENTS_HEADER_LEN + 64 * COMPONENT_RUN_LEN);
-    out.extend_from_slice(&tag.to_bytes());
-    out.extend_from_slice(&(components.label.len() as u64).to_le_bytes());
-    out.extend_from_slice(&components.count.to_le_bytes());
-    out.extend_from_slice(&(COMPONENT_RUN_LEN as u32).to_le_bytes());
-    let run_count_at = out.len();
-    out.extend_from_slice(&0u64.to_le_bytes()); // patched below
+    let mut rle = ComponentsRle::default();
+    rle.extend(&components.label);
+    rle.finish(tag, components.count)
+}
 
-    let mut run_count: u64 = 0;
-    let mut push_run = |out: &mut Vec<u8>, label: u32, length: u32| {
-        out.extend_from_slice(&label.to_le_bytes());
-        out.extend_from_slice(&length.to_le_bytes());
-        run_count += 1;
-    };
-    let mut iter = components.label.iter().copied();
-    if let Some(first) = iter.next() {
-        let mut label = first;
-        let mut length: u32 = 1;
-        for value in iter {
-            // A run longer than `u32::MAX` cells simply becomes two runs
-            // — the decoder joins them back into identical labels and
-            // never sees the difference. Only a >4-billion-cell region
-            // can reach this, but a silent wrap here would corrupt every
-            // label after it.
-            if value == label && length < u32::MAX {
-                length += 1;
-            } else {
-                push_run(&mut out, label, length);
-                label = value;
-                length = 1;
+/// [`encode_components`]' run-length encoder, fed labels in flat order a
+/// slice at a time — so the bounded build ([`super::bounded`]) can encode a
+/// band tile by tile without ever holding its whole `label` column. One
+/// encoder for both paths, so their payloads cannot drift.
+#[derive(Default)]
+pub(crate) struct ComponentsRle {
+    runs: Vec<u8>,
+    run_count: u64,
+    cells: u64,
+    /// The open run: `(label, length)`.
+    open: Option<(u32, u32)>,
+}
+
+impl ComponentsRle {
+    fn push_run(&mut self, label: u32, length: u32) {
+        self.runs.extend_from_slice(&label.to_le_bytes());
+        self.runs.extend_from_slice(&length.to_le_bytes());
+        self.run_count += 1;
+    }
+
+    /// Append `labels` (the next cells in flat order).
+    pub(crate) fn extend(&mut self, labels: &[u32]) {
+        self.cells += labels.len() as u64;
+        for &value in labels {
+            match &mut self.open {
+                // A run longer than `u32::MAX` cells simply becomes two
+                // runs — the decoder joins them back into identical labels
+                // and never sees the difference. Only a >4-billion-cell
+                // region can reach this, but a silent wrap here would
+                // corrupt every label after it.
+                Some((label, length)) if *label == value && *length < u32::MAX => *length += 1,
+                _ => {
+                    if let Some((label, length)) = self.open.take() {
+                        self.push_run(label, length);
+                    }
+                    self.open = Some((value, 1));
+                }
             }
         }
-        push_run(&mut out, label, length);
     }
-    out[run_count_at..run_count_at + 8].copy_from_slice(&run_count.to_le_bytes());
-    out
+
+    /// Append `length` cells all labelled `label` — the same as
+    /// [`Self::extend`] over that many copies, `u32::MAX` split included.
+    pub(crate) fn extend_run(&mut self, label: u32, mut length: u32) {
+        self.cells += u64::from(length);
+        while length > 0 {
+            match &mut self.open {
+                Some((l, n)) if *l == label && *n < u32::MAX => {
+                    let take = length.min(u32::MAX - *n);
+                    *n += take;
+                    length -= take;
+                }
+                _ => {
+                    if let Some((l, n)) = self.open.take() {
+                        self.push_run(l, n);
+                    }
+                    self.open = Some((label, 1));
+                    length -= 1;
+                }
+            }
+        }
+    }
+
+    /// The whole section payload: header, then the runs.
+    pub(crate) fn finish(mut self, tag: BandTag, count: u32) -> Vec<u8> {
+        if let Some((label, length)) = self.open.take() {
+            self.push_run(label, length);
+        }
+        let mut out = Vec::with_capacity(COMPONENTS_HEADER_LEN + self.runs.len());
+        out.extend_from_slice(&tag.to_bytes());
+        out.extend_from_slice(&self.cells.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&(COMPONENT_RUN_LEN as u32).to_le_bytes());
+        out.extend_from_slice(&self.run_count.to_le_bytes());
+        out.extend_from_slice(&self.runs);
+        out
+    }
 }
 
 /// Parse a per-band [`Components`] payload, expanding the runs.
@@ -1126,6 +1189,35 @@ mod tests {
         let bytes = encode_components(tag(), &c);
         assert_eq!(BandTag::parse(&bytes), Some(tag()));
         assert_eq!(decode_components(&bytes, n), Some(c));
+    }
+
+    #[test]
+    fn run_and_cell_feeds_of_the_encoder_write_identical_payloads() {
+        // The bounded build feeds `ComponentsRle` whole runs per tile; the
+        // in-memory one feeds it cells. Runs that continue across a feed
+        // boundary must merge exactly as cells would.
+        let labels: Vec<u32> = [7u32, 7, 7, NO_COMPONENT, NO_COMPONENT, 2, 2, 7, 7]
+            .iter()
+            .copied()
+            .cycle()
+            .take(1000)
+            .collect();
+        let tag = BandTag {
+            band_index: 3,
+            band_dm: 25,
+        };
+        let mut by_cell = ComponentsRle::default();
+        by_cell.extend(&labels);
+        let mut by_run = ComponentsRle::default();
+        for chunk in labels.chunks(37) {
+            let mut i = 0;
+            while i < chunk.len() {
+                let j = chunk[i..].iter().take_while(|&&l| l == chunk[i]).count();
+                by_run.extend_run(chunk[i], j as u32);
+                i += j;
+            }
+        }
+        assert_eq!(by_cell.finish(tag, 8), by_run.finish(tag, 8));
     }
 
     #[test]

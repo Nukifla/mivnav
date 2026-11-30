@@ -3044,11 +3044,12 @@ impl crate::mivnav::BuildProgress for PyProgress {
 
 /// Build a `.mivnav` artifact for a whole chart set and publish it at
 /// `path` — the manual build trigger's own chartcore half
-/// ([`crate::mivnav::build_and_publish_region_streaming`]: each depth
-/// band is written to the file and dropped before the next is built, so
-/// a national build never holds all ten finished bands resident and does
-/// not thrash swap the way the in-memory publish did — see that
-/// function's own docs for the measured numbers).
+/// ([`crate::mivnav::build_and_publish_region_bounded`]: the grid is
+/// spilled to sealed scratch files beside `path` and each depth band is
+/// labelled per tile, so resident memory is bounded by
+/// `memory_budget_bytes` plus the decoded cells, not by the region's cell
+/// count — see [`crate::mivnav::bounded`]; [`mivnav_build_estimate`]
+/// projects a build's peak memory and scratch disk beforehand).
 ///
 /// `cells` is the WHOLE chart set decoded, not a per-request corridor
 /// selection: §6 forbids the build from knowing any vessel's draft, so it
@@ -3070,6 +3071,9 @@ impl crate::mivnav::BuildProgress for PyProgress {
 /// Raises `ValueError` for an empty/degenerate `cells`, and `OSError` for
 /// a publish that could not be written.
 ///
+/// `memory_budget_bytes` is the build's working-set budget
+/// ([`crate::mivnav::BuildBudget`]; default 512 MiB, floor 64 MiB).
+///
 /// Releases the GIL: this runs for minutes on a real region. `progress`,
 /// when given, is called back (GIL re-acquired) at each refine pass, as
 /// each of the ten depth bands is built and streamed out, and around the
@@ -3077,7 +3081,7 @@ impl crate::mivnav::BuildProgress for PyProgress {
 #[pyfunction]
 #[pyo3(signature = (
     path, chart_set_id, chart_set_sequence, cells, catzoc_allowance_mode="full", progress=None,
-    key=None,
+    key=None, memory_budget_bytes=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn mivnav_build_artifact(
@@ -3089,10 +3093,14 @@ fn mivnav_build_artifact(
     catzoc_allowance_mode: &str,
     progress: Option<Py<PyAny>>,
     key: Option<Vec<u8>>,
+    memory_budget_bytes: Option<u64>,
 ) -> PyResult<MivnavBuildReport> {
     use crate::coords::Extent;
 
     let key = artifact_key_arg(key)?;
+    let budget = memory_budget_bytes
+        .map(crate::mivnav::BuildBudget::new)
+        .unwrap_or_default();
 
     let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
     let mut region_extent = Extent::invalid();
@@ -3111,31 +3119,26 @@ fn mivnav_build_artifact(
 
     let sink = progress.map(|cb| PyProgress { cb });
     let summary = py.detach(|| {
-        // Owned for the same reason `mivnav_route`'s own clone is:
-        // `build_region` needs `&[Cell]`, not `&[&Cell]`. Inside the
-        // detached closure, so a whole chart set's clone never holds the
-        // GIL.
-        let owned: Vec<crate::model::Cell> = models.iter().map(|c| (*c).clone()).collect();
         let prog = sink
             .as_ref()
             .map(|p| p as &(dyn crate::mivnav::BuildProgress + '_));
-        // The STREAMING publish: each band is written to the artifact as
-        // it is built and then dropped, so a national build never holds
-        // all ten finished bands resident waiting for the write — which
-        // on a 16 GB box meant swapping them out and paging ~35 GB back
-        // in (`MIVNAV_NEXT_TASKS.md`'s national-build measurement). The
-        // bytes are identical to `build_and_publish_region_reporting`'s;
-        // it just never holds the whole `RegionArtifact` at once, so
-        // there is nothing to hand back but §20's report + the per-band
-        // totals.
-        crate::mivnav::build_and_publish_region_streaming(
+        // The BOUNDED publish: no whole-region column is ever resident
+        // (the grid goes to sealed scratch files, bands are labelled per
+        // tile), and the cells are borrowed, not cloned — a whole chart
+        // set's second copy was the next-biggest term once the grid was
+        // gone. `Cell` is a frozen pyclass, so reading it with the GIL
+        // released is safe, as every `self.tiler.cell()` detach here
+        // already does. The bytes are identical to
+        // `build_and_publish_region_reporting`'s.
+        crate::mivnav::build_and_publish_region_bounded(
             &path,
             identity,
-            &owned,
+            &models,
             region_extent,
             catzoc_mode,
             prog,
             key.as_ref(),
+            budget,
         )
     })?;
 
@@ -3157,6 +3160,52 @@ fn mivnav_build_artifact(
         portals: summary.portals,
         shortcuts: summary.shortcuts,
     })
+}
+
+/// Project a [`mivnav_build_artifact`] run before starting it, so a caller
+/// can refuse (or plan) a build the machine cannot hold.
+///
+/// `grid_cells` is the region's raster cell count — a previous build's
+/// `total_cells` (the artifact on disk is ≈ 5 bytes per cell, so its size
+/// / 5 is a fair stand-in). `fixed_bytes` is what the caller holds for the
+/// whole build anyway: the decoded chart cells and their constraint
+/// geometry (measured on FNC-DE, 322 cells: ~0.35 GB resident after
+/// decode, ~0.9 GB peak with the refine's geometry working set on 16
+/// threads). `memory_budget_bytes` as for [`mivnav_build_artifact`].
+///
+/// Returns a dict: `peak_bytes` (projected peak resident set, including
+/// `fixed_bytes`), `spill_bytes` (scratch disk needed beside the artifact
+/// at the high-water mark), `artifact_bytes` (≈ the plaintext artifact),
+/// `working_bytes` (the budget actually applied, after its floor), and
+/// `in_memory_peak_bytes` (what the old whole-grid build would have
+/// needed: ≈ 9 bytes per cell plus `fixed_bytes`), for comparison.
+#[pyfunction]
+#[pyo3(signature = (grid_cells, memory_budget_bytes=None, fixed_bytes=0))]
+fn mivnav_build_estimate<'py>(
+    py: Python<'py>,
+    grid_cells: u64,
+    memory_budget_bytes: Option<u64>,
+    fixed_bytes: u64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let budget = memory_budget_bytes
+        .map(crate::mivnav::BuildBudget::new)
+        .unwrap_or_default();
+    let d = PyDict::new(py);
+    d.set_item(
+        "peak_bytes",
+        crate::mivnav::estimate_peak_bytes(grid_cells, budget, fixed_bytes),
+    )?;
+    d.set_item(
+        "spill_bytes",
+        crate::mivnav::estimate_spill_bytes(grid_cells),
+    )?;
+    d.set_item("artifact_bytes", grid_cells.saturating_mul(5))?;
+    d.set_item("working_bytes", budget.working_bytes)?;
+    d.set_item(
+        "in_memory_peak_bytes",
+        grid_cells.saturating_mul(9).saturating_add(fixed_bytes),
+    )?;
+    Ok(d)
 }
 
 /// §20's "record per run" for one [`mivnav_build_artifact`] call.
@@ -4384,6 +4433,7 @@ pub fn chartcore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mivnav_route, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_coarse_route, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_build_artifact, m)?)?;
+    m.add_function(wrap_pyfunction!(mivnav_build_estimate, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_artifact_status, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_seal_artifact, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_artifact_cache_clear, m)?)?;

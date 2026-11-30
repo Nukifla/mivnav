@@ -274,7 +274,7 @@ pub struct Portal {
     /// * **`0` means "not measurable here"**, which only a structurally
     ///   broken tile entry (non-positive `cell_world`, a `rung` outside
     ///   the resolution ladder, an absurd cell count) can produce — the
-    ///   same conservative direction [`crossing_dm`] takes on a corrupt
+    ///   same conservative direction `has_flag`'s crossing depth takes on a corrupt
     ///   file, and safe precisely because nothing filters on this field
     ///   (see the next point).
     /// * **Nothing is rejected on it.** §8.3 demotes a marginal-width
@@ -342,44 +342,134 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
     // caller-bug-not-file-corruption reasoning `topology::label_band`'s
     // own length debug_asserts already state.
     debug_assert_eq!(components.label.len(), built.depth_min.len());
+    let view = |tile: &TileEntry| ColumnCells {
+        base: tile.payload_offset as usize,
+        label: &components.label,
+        depth_max: &built.depth_max,
+        flags: &built.flags,
+    };
+    let raw = walk_runs(&built.tiles, &built.stitch, 0, &|_, tile| view(tile));
+    finish_portals(&built.tiles, raw, &|_, tile, refs| {
+        tile_pieces(tile, &view(tile), refs)
+    })
+}
 
-    // `(Portal, lowest-member flat cell index, run index)`. `low` is the
-    // canonical sort key (§13.1); `run_ix` is the tiebreak that keeps the
-    // order a TOTAL one regardless of which worker finished first. `low`
-    // is unique within a run (consecutive groups are split by a flush, so
-    // their member cells never overlap), but a CORNER cell shared by two
-    // seams could be the `low` of a portal on each — so two entries can
-    // collide on `low` alone. The serial `for run in &built.stitch` loop
-    // this replaces broke that tie by append order, i.e. ascending run
-    // index; `(low, run_ix)` reproduces that exactly.
-    //
-    // Each stitch run is otherwise walked independently — a run's open
-    // groups never reference another run's cells — so `rayon`'s
-    // `flat_map_iter` fans the walk out while keeping each run's own
-    // serial open-group state machine intact inside the closure.
-    // Byte-identical to the serial loop (`mivnav_persist_de6ostim.rs`
-    // pins the portals section round-trip on a real 52-tile cell).
-    let mut raw: Vec<(Portal, usize, u32, [usize; 2])> = built
-        .stitch
-        .par_iter()
+/// The per-cell reads [`detect_portals`] makes, for ONE tile, by the
+/// cell's LOCAL index (`tile.index(col, row)`, i.e. global flat index
+/// minus `payload_offset`). Every read is defensive the way the flat-column
+/// reads it replaces were: out of range is [`NO_COMPONENT`] / `0`.
+///
+/// The in-memory build reads straight out of the region's columns
+/// ([`ColumnCells`]); the bounded build ([`super::bounded`]) materialises
+/// one tile's band labelling at a time instead of a whole-region `u32`
+/// column, and serves the same reads from it.
+pub(crate) trait TileCells: Sync {
+    /// The cell's canonical component at this band, or [`NO_COMPONENT`].
+    fn label(&self, local: usize) -> u32;
+    /// `depth_max`, decimetres. Only ever asked for a cell on the tile's
+    /// border (a stitch-run member).
+    fn depth_max(&self, local: usize) -> u16;
+    /// `FLAG_*` bits; only [`FLAG_FAIRWAY`]/[`FLAG_TSS`] are read, and only
+    /// on the tile's border.
+    fn flags(&self, local: usize) -> u8;
+}
+
+impl<T: TileCells + ?Sized> TileCells for &T {
+    fn label(&self, local: usize) -> u32 {
+        (**self).label(local)
+    }
+    fn depth_max(&self, local: usize) -> u16 {
+        (**self).depth_max(local)
+    }
+    fn flags(&self, local: usize) -> u8 {
+        (**self).flags(local)
+    }
+}
+
+/// [`TileCells`] over a whole region's in-memory columns.
+struct ColumnCells<'a> {
+    base: usize,
+    label: &'a [u32],
+    depth_max: &'a [u16],
+    flags: &'a [u8],
+}
+
+impl TileCells for ColumnCells<'_> {
+    fn label(&self, local: usize) -> u32 {
+        self.label
+            .get(self.base + local)
+            .copied()
+            .unwrap_or(NO_COMPONENT)
+    }
+    fn depth_max(&self, local: usize) -> u16 {
+        self.depth_max.get(self.base + local).copied().unwrap_or(0)
+    }
+    fn flags(&self, local: usize) -> u8 {
+        self.flags.get(self.base + local).copied().unwrap_or(0)
+    }
+}
+
+/// One walked portal before canonical numbering: the portal, its
+/// lowest-member flat cell index, its stitch run's index, and its first
+/// `[tile-side, neighbour-side]` member cell.
+pub(crate) type RawPortal = (Portal, usize, u32, [usize; 2]);
+
+/// Walk `runs` (whose first element is stitch run `run_ix0`) into raw
+/// portals. `view(tile_ix, tile)` supplies each run's two tiles' cells.
+///
+/// `(Portal, lowest-member flat cell index, run index)`. `low` is the
+/// canonical sort key (§13.1); `run_ix` is the tiebreak that keeps the
+/// order a TOTAL one regardless of which worker finished first. `low` is
+/// unique within a run (consecutive groups are split by a flush, so their
+/// member cells never overlap), but a CORNER cell shared by two seams
+/// could be the `low` of a portal on each — so two entries can collide on
+/// `low` alone. The serial `for run in &built.stitch` loop this replaces
+/// broke that tie by append order, i.e. ascending run index; `(low,
+/// run_ix)` reproduces that exactly.
+///
+/// Each stitch run is otherwise walked independently — a run's open
+/// groups never reference another run's cells — so `rayon`'s
+/// `flat_map_iter` fans the walk out while keeping each run's own serial
+/// open-group state machine intact inside the closure. Byte-identical to
+/// the serial loop (`mivnav_persist_de6ostim.rs` pins the portals section
+/// round-trip on a real 52-tile cell), and walking the runs in several
+/// consecutive slices (the bounded build) concatenates to the same list.
+pub(crate) fn walk_runs<V, F>(
+    tiles: &[TileEntry],
+    runs: &[StitchRun],
+    run_ix0: u32,
+    view: &F,
+) -> Vec<RawPortal>
+where
+    V: TileCells,
+    F: Fn(u32, &TileEntry) -> V + Sync,
+{
+    runs.par_iter()
         .enumerate()
-        .flat_map_iter(|(run_ix, run)| {
-            let run_ix = run_ix as u32;
+        .flat_map_iter(|(i, run)| {
+            let run_ix = run_ix0 + i as u32;
             let mut out: Vec<(Portal, usize, [usize; 2])> = Vec::new();
             let (Some(tile), Some(neighbour)) = (
-                built.tiles.get(run.tile as usize),
-                built.tiles.get(run.neighbour_tile as usize),
+                tiles.get(run.tile as usize),
+                tiles.get(run.neighbour_tile as usize),
             ) else {
                 return with_run_ix(out, run_ix);
             };
+            let tile_cells = view(run.tile, tile);
+            let neighbour_cells = view(run.neighbour_tile, neighbour);
             let ctx = RunCtx {
-                components,
+                tile_cells: &tile_cells,
+                neighbour_cells: &neighbour_cells,
                 run,
                 tile,
                 neighbour,
                 neighbour_side: run.side.opposite(),
             };
             let neighbour_side = ctx.neighbour_side;
+            let (tile_base, neighbour_base) = (
+                tile.payload_offset as usize,
+                neighbour.payload_offset as usize,
+            );
 
             // One open group at a time. Flushed whenever the walk hits a
             // non-navigable, different-component, or (a corrupted file's)
@@ -396,18 +486,27 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
                     flush(open.take(), &ctx, &mut out);
                     continue;
                 };
-                let a_label = components.label.get(a).copied().unwrap_or(NO_COMPONENT);
-                let b_label = components.label.get(b).copied().unwrap_or(NO_COMPONENT);
+                let (a_local, b_local) = (a - tile_base, b - neighbour_base);
+                let a_label = tile_cells.label(a_local);
+                let b_label = neighbour_cells.label(b_local);
                 let joined = a_label != NO_COMPONENT && a_label == b_label;
 
                 if !joined {
                     flush(open.take(), &ctx, &mut out);
                     continue;
                 }
-                let draft = crossing_dm(&built.depth_max, a, b);
+                let draft = tile_cells
+                    .depth_max(a_local)
+                    .min(neighbour_cells.depth_max(b_local));
                 let lowest = a.min(b);
-                let fairway = has_flag(&built.flags, a, b, FLAG_FAIRWAY);
-                let tss = has_flag(&built.flags, a, b, FLAG_TSS);
+                let fairway = has_flag(
+                    &tile_cells,
+                    &neighbour_cells,
+                    a_local,
+                    b_local,
+                    FLAG_FAIRWAY,
+                );
+                let tss = has_flag(&tile_cells, &neighbour_cells, a_local, b_local, FLAG_TSS);
                 match &mut open {
                     // Extend: this pair continues the current group.
                     // Either side advancing by exactly one is a genuine
@@ -443,13 +542,23 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
             flush(open.take(), &ctx, &mut out);
             with_run_ix(out, run_ix)
         })
-        .collect();
+        .collect()
+}
 
-    // §13.1's canonical order — "not an accident of build order". Sort by
-    // `low` (unique within a run), then `run_ix` to break a cross-seam
-    // corner-cell tie the way the old serial append order did. The `id`
-    // is assigned only after this, so it is a pure function of the
-    // sorted position.
+/// §13.1's canonical order — "not an accident of build order" — then ids
+/// and pieces. Sort by `low` (unique within a run), then `run_ix` to break
+/// a cross-seam corner-cell tie the way the old serial append order did.
+/// The `id` is assigned only after this, so it is a pure function of the
+/// sorted position. `pieces(tile_ix, tile, refs)` is [`tile_pieces`] (or
+/// an equivalent — see [`assign_pieces`]).
+pub(crate) fn finish_portals<P>(
+    tiles: &[TileEntry],
+    mut raw: Vec<RawPortal>,
+    pieces: &P,
+) -> Vec<Portal>
+where
+    P: Fn(u32, &TileEntry, &[(usize, usize, bool)]) -> Vec<u16> + Sync,
+{
     raw.sort_by_key(|&(_, low, run_ix, _)| (low, run_ix));
     let members: Vec<[usize; 2]> = raw.iter().map(|r| r.3).collect();
     let mut portals: Vec<Portal> = raw
@@ -460,7 +569,7 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
             p
         })
         .collect();
-    assign_pieces(built, components, &mut portals, &members);
+    assign_pieces(tiles, &mut portals, &members, pieces);
     portals
 }
 
@@ -470,12 +579,15 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
 /// like `topology::union_within_tile`) and number the pieces the tile's
 /// portals touch in ascending root order. `members[i]` is portal `i`'s
 /// first `[tile-side, neighbour-side]` member cell.
-fn assign_pieces(
-    built: &BuiltRegion,
-    components: &Components,
-    portals: &mut [Portal],
-    members: &[[usize; 2]],
-) {
+///
+/// `pieces(tile_ix, tile, refs)` numbers one tile's refs (called only for
+/// a tile with more than one): [`tile_pieces`] over the tile's labelling,
+/// or — the bounded build — the same ranking read off a per-tile piece
+/// labelling it already has.
+fn assign_pieces<P>(tiles: &[TileEntry], portals: &mut [Portal], members: &[[usize; 2]], pieces: &P)
+where
+    P: Fn(u32, &TileEntry, &[(usize, usize, bool)]) -> Vec<u16> + Sync,
+{
     // tile -> [(member cell, portal index, neighbour side?)]
     let mut refs: std::collections::BTreeMap<u32, Vec<(usize, usize, bool)>> =
         std::collections::BTreeMap::new();
@@ -489,12 +601,12 @@ fn assign_pieces(
     let assigned: Vec<(usize, bool, u16)> = refs
         .par_iter()
         .flat_map_iter(|(tile_ix, rs)| {
-            let pieces = match built.tiles.get(*tile_ix as usize) {
-                Some(tile) if rs.len() > 1 => tile_pieces(tile, components, rs),
+            let numbered = match tiles.get(*tile_ix as usize) {
+                Some(tile) if rs.len() > 1 => pieces(*tile_ix, tile, rs),
                 _ => vec![0; rs.len()],
             };
             rs.iter()
-                .zip(pieces)
+                .zip(numbered)
                 .map(|(&(_, i, nb), piece)| (i, nb, piece))
                 .collect::<Vec<_>>()
         })
@@ -514,11 +626,7 @@ pub const MAX_PIECE: u16 = 0xFFF;
 /// The piece number of each `refs` member cell within `tile` — see
 /// [`assign_pieces`]. All zeros when the pieces would not fit
 /// [`MAX_PIECE`] (the tile then acts as one node, as before pieces).
-fn tile_pieces(
-    tile: &TileEntry,
-    components: &Components,
-    refs: &[(usize, usize, bool)],
-) -> Vec<u16> {
+fn tile_pieces(tile: &TileEntry, cells: &dyn TileCells, refs: &[(usize, usize, bool)]) -> Vec<u16> {
     let (cols, rows) = (tile.cols as usize, tile.rows as usize);
     let base = tile.payload_offset as usize;
     let nav = |c: i64, r: i64| -> bool {
@@ -526,10 +634,7 @@ fn tile_pieces(
             && r >= 0
             && (c as usize) < cols
             && (r as usize) < rows
-            && components
-                .label
-                .get(base + tile.index(c as u32, r as u32))
-                .is_some_and(|&l| l != NO_COMPONENT)
+            && cells.label(tile.index(c as u32, r as u32)) != NO_COMPONENT
     };
     let mut uf = crate::union_find::UnionFind::new(cols * rows);
     for r in 0..rows as i64 {
@@ -555,14 +660,20 @@ fn tile_pieces(
         .iter()
         .map(|&(cell, _, _)| uf.find(cell.saturating_sub(base).min(cols * rows - 1)))
         .collect();
-    let mut distinct = roots.clone();
+    rank_pieces(&roots)
+}
+
+/// Number `keys` (one per ref; equal key = same piece, and key order =
+/// piece-root order) by rank among the distinct keys — all zeros when
+/// there are more than [`MAX_PIECE`]` + 1` of them.
+pub(crate) fn rank_pieces(keys: &[usize]) -> Vec<u16> {
+    let mut distinct = keys.to_vec();
     distinct.sort_unstable();
     distinct.dedup();
     if distinct.len() > usize::from(MAX_PIECE) + 1 {
-        return vec![0; refs.len()];
+        return vec![0; keys.len()];
     }
-    roots
-        .iter()
+    keys.iter()
         .map(|r| distinct.binary_search(r).unwrap() as u16)
         .collect()
 }
@@ -604,7 +715,9 @@ struct OpenGroup {
 /// which the width window samples, and the neighbour's own side) did not
 /// turn `flush`'s four call sites into something unreadable.
 struct RunCtx<'a> {
-    components: &'a Components,
+    /// `tile`'s and `neighbour`'s cells — the width window samples both.
+    tile_cells: &'a dyn TileCells,
+    neighbour_cells: &'a dyn TileCells,
     run: &'a StitchRun,
     tile: &'a TileEntry,
     neighbour: &'a TileEntry,
@@ -947,7 +1060,7 @@ impl WidthWindow {
     /// PARTIALLY covered window cell (only reachable from a tile whose
     /// bounds do not line up, i.e. a corrupt file) blocked rather than
     /// half-read.
-    fn mark_navigable(&mut self, tile: &TileEntry, components: &Components, component: u32) {
+    fn mark_navigable(&mut self, tile: &TileEntry, cells: &dyn TileCells, component: u32) {
         let cw = i64::from(tile.cell_world);
         if cw <= 0 || component == NO_COMPONENT {
             return;
@@ -973,8 +1086,7 @@ impl WidthWindow {
                 if !tile.in_range(col, row) {
                     continue;
                 }
-                let global = super::bands::global_index(tile, col as u32, row as u32);
-                if components.label.get(global).copied() == Some(component) {
+                if cells.label(tile.index(col as u32, row as u32)) == component {
                     self.blocked[(j * self.across_n + i) as usize] = false;
                 }
             }
@@ -1074,8 +1186,8 @@ fn portal_width_dm(ctx: &RunCtx, g: &OpenGroup) -> u16 {
         across_n,
         along_n,
     );
-    window.mark_navigable(tile, ctx.components, g.component);
-    window.mark_navigable(neighbour, ctx.components, g.component);
+    window.mark_navigable(tile, ctx.tile_cells, g.component);
+    window.mark_navigable(neighbour, ctx.neighbour_cells, g.component);
 
     // The truncated clearance, in metres. The window provably contains
     // every blocked cell within `reach` cells of any crossing cell (the
@@ -1137,23 +1249,15 @@ fn portal_width_dm(ctx: &RunCtx, g: &OpenGroup) -> u16 {
     width_dm.floor().clamp(0.0, f64::from(u16::MAX)) as u16
 }
 
-/// `min(depth_max[a], depth_max[b])` in decimetres — the deepest charted
-/// water a boat can cross this one cell pair at. `depth_max`, the same
-/// figure `bands::navigable_dm` labels on, so a crossing between two
-/// cells the band calls connected is never unusable at that band.
-/// Out-of-range (a corrupted file) reads as 0.
-fn crossing_dm(depth_max: &[u16], a: usize, b: usize) -> u16 {
-    let da = depth_max.get(a).copied().unwrap_or(0);
-    let db = depth_max.get(b).copied().unwrap_or(0);
-    da.min(db)
-}
-
-/// Does either `a` or `b` carry `bit` in `flags`? Out-of-range reads as
-/// absent, the same defensive direction [`crossing_dm`] takes on a
-/// corrupted/short `flags` column — a missing flag is never treated as
-/// "definitely present" from a version-skewed or truncated file.
-fn has_flag(flags: &[u8], a: usize, b: usize, bit: u8) -> bool {
-    flags.get(a).copied().unwrap_or(0) & bit != 0 || flags.get(b).copied().unwrap_or(0) & bit != 0
+/// Does either side of a crossing pair carry `bit`? Out-of-range reads as
+/// absent (see [`TileCells::flags`]) — a missing flag is never treated as
+/// "definitely present" from a version-skewed or truncated file. The
+/// pair's crossing depth is `min(depth_max)` of its two cells, out of
+/// range reading as 0: `depth_max`, the same figure `bands::navigable_dm`
+/// labels on, so a crossing between two cells the band calls connected is
+/// never unusable at that band.
+fn has_flag(a: &dyn TileCells, b: &dyn TileCells, a_local: usize, b_local: usize, bit: u8) -> bool {
+    a.flags(a_local) & bit != 0 || b.flags(b_local) & bit != 0
 }
 
 // ---------------------------------------------------------------------------
