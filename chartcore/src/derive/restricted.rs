@@ -746,7 +746,10 @@ mod tests {
         assert!(f.attr("sym_cs").is_none());
         let f = derive(area("FSHFAC", &[("CATFIF", AttrValue::Int(1))]));
         assert_eq!(s(&f, "sym").as_deref(), Some("stake"));
-        assert_eq!(s(&derive(area("FSHFAC", &[])), "sym").as_deref(), Some("fish"));
+        assert_eq!(
+            s(&derive(area("FSHFAC", &[])), "sym").as_deref(),
+            Some("fish")
+        );
         assert_eq!(s(&derive(point("FSHFAC")), "sym").as_deref(), Some("fish"));
 
         // CTSARE: flat pick, no CS() call at all
