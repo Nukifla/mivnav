@@ -206,3 +206,89 @@ def test_timeout_from_a_nested_cache_does_not_poison_the_outer_key() -> None:
     # THE BUG: tile-T must not still be poisoned by a race that resolved
     # itself -- a fresh request for it should get a clean retry.
     assert tiles.get("tile-T", lambda: ("tile-data", 10)) == "tile-data"
+
+
+def test_entry_overhead_is_charged_to_the_budget() -> None:
+    cache: SingleFlightLRU = SingleFlightLRU(budget_bytes=1000, entry_overhead=100)
+    cache.get("a", lambda: ("v", 50))
+    assert cache.stats()["bytes"] == 150
+    with pytest.raises(ValueError):
+        cache.get("bad", lambda: (_ for _ in ()).throw(ValueError("x")))
+    assert cache.stats()["bytes"] == 250  # a memoized error holds a slot too
+    cache.clear_errors()
+    assert cache.stats()["bytes"] == 150
+    for i in range(20):
+        cache.get(i, lambda: ("v", 50))
+    assert cache.stats()["bytes"] <= 1000
+    assert cache.stats()["entries"] == 6
+
+
+def test_resolved_entries_hold_no_event() -> None:
+    """A per-entry threading.Event is ~1.1 KB; with ~1M tiles cached that
+    was ~1 GB nobody counted. Only waiters on an in-flight load get one."""
+    cache: SingleFlightLRU = SingleFlightLRU(budget_bytes=1 << 20)
+    cache.get("k", lambda: ("v", 1))
+    assert cache._entries["k"].event is None
+
+
+def test_a_waiter_still_gets_the_value_after_an_event_is_dropped() -> None:
+    cache: SingleFlightLRU = SingleFlightLRU(budget_bytes=1 << 20)
+    gate, started = threading.Event(), threading.Event()
+
+    def slow():
+        started.set()
+        gate.wait(5)
+        return "v", 1
+
+    t = threading.Thread(target=lambda: cache.get("k", slow))
+    t.start()
+    assert started.wait(2)
+    got = []
+    w = threading.Thread(target=lambda: got.append(cache.get("k", lambda: ("other", 1))))
+    w.start()
+    while cache._entries["k"].event is None:
+        threading.Event().wait(0.001)
+    gate.set()
+    t.join(5)
+    w.join(5)
+    assert got == ["v"]
+    assert cache._entries["k"].event is None
+
+
+def test_retain_false_loads_but_does_not_keep() -> None:
+    cache: SingleFlightLRU = SingleFlightLRU(budget_bytes=1 << 20, entry_overhead=100)
+    assert cache.get("k", lambda: ("v", 10), retain=False) == "v"
+    assert cache.stats()["entries"] == 0
+    assert cache.stats()["bytes"] == 0
+    assert cache.stats()["loads"] == 1
+    with pytest.raises(ValueError):
+        cache.get("bad", lambda: (_ for _ in ()).throw(ValueError("x")), retain=False)
+    assert cache.peek_error("bad") is None  # not memoized either
+
+
+def test_retain_false_is_joined_by_a_retaining_get() -> None:
+    """The warmer's pre-render does not keep its tile, but a user request
+    for the same tile mid-render must join it, not render it again."""
+    cache: SingleFlightLRU = SingleFlightLRU(budget_bytes=1 << 20)
+    gate, started = threading.Event(), threading.Event()
+    loads = []
+
+    def slow():
+        loads.append(1)
+        started.set()
+        gate.wait(5)
+        return "v", 1
+
+    t = threading.Thread(target=lambda: cache.get("k", slow, retain=False))
+    t.start()
+    assert started.wait(2)
+    got = []
+    w = threading.Thread(target=lambda: got.append(cache.get("k", slow)))
+    w.start()
+    while cache._entries["k"].event is None:
+        threading.Event().wait(0.001)
+    gate.set()
+    t.join(5)
+    w.join(5)
+    assert got == ["v"] and loads == [1]
+    assert "k" not in cache._entries

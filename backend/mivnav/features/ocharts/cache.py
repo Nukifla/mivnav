@@ -23,10 +23,21 @@ _WAIT_TIMEOUT = 30.0  # like the reference's waiter timeout, scaled for slow dec
 
 
 class _Entry(Generic[V]):
-    __slots__ = ("event", "value", "size", "error")
+    """One key's slot. ``done`` marks it resolved (value or error); ``event``
+    exists only while someone is waiting on an in-flight load.
+
+    No per-entry ``threading.Event``: one costs ~1.1 KB (a Condition, its
+    lock and a waiter deque) and the tile cache holds up to ~1M entries, so
+    on the boat it was ~1 GB of bookkeeping the byte budget never saw.
+    Waiters create the event lazily, under the cache lock; the loader sets
+    and drops it when it resolves the entry.
+    """
+
+    __slots__ = ("done", "event", "value", "size", "error")
 
     def __init__(self) -> None:
-        self.event = threading.Event()
+        self.done = False
+        self.event: threading.Event | None = None
         self.value: V | None = None
         self.size = 0
         self.error: BaseException | None = None
@@ -35,11 +46,17 @@ class _Entry(Generic[V]):
 class SingleFlightLRU(Generic[V]):
     """Byte-budgeted LRU with single-flight loads and error memoization."""
 
-    def __init__(self, budget_bytes: int, wait_timeout: float = _WAIT_TIMEOUT) -> None:
+    def __init__(
+        self, budget_bytes: int, wait_timeout: float = _WAIT_TIMEOUT, entry_overhead: int = 0
+    ) -> None:
         self.budget = budget_bytes
         # Per-instance so tests can shrink it (avoid a real ~30s sleep) and
         # cell/tile caches can use different budgets.
         self._wait_timeout = wait_timeout
+        # Bytes charged per resolved entry on top of its value's size: the
+        # key, the dict slot and the _Entry itself. Without it a cache of
+        # many small values (tiles, ~1 KB) overshoots its budget ~2x.
+        self.entry_overhead = entry_overhead
         self._lock = threading.Lock()
         self._entries: OrderedDict[Hashable, _Entry[V]] = OrderedDict()
         # Kept in step incrementally so eviction/stats are O(1); invariant
@@ -55,37 +72,53 @@ class SingleFlightLRU(Generic[V]):
         # count means contention/slow decodes, not broken cells.
         self.timeouts = 0
 
-    def get(self, key: Hashable, loader: Callable[[], tuple[V, int]]) -> V:
+    def get(self, key: Hashable, loader: Callable[[], tuple[V, int]], retain: bool = True) -> V:
         """Value for `key`, loading it at most once concurrently.
 
         `loader` returns ``(value, size_bytes)``. Raises the loader's
         exception (possibly memoized from an earlier attempt).
+
+        ``retain=False`` still joins (and is joined by) a concurrent load of
+        the same key, but does not keep what it loaded: the value goes to
+        whoever waited on it and the entry is dropped, error or not. For
+        bulk work whose result lives elsewhere (the warmer's pre-render,
+        which writes to the disk tile store) and would only flood the LRU.
         """
         while True:
             with self._lock:
                 entry = self._entries.get(key)
-                if entry is not None and entry.event.is_set():
+                if entry is not None and entry.done:
                     self._entries.move_to_end(key)
                     if entry.error is not None:
                         raise entry.error
                     self.hits += 1
-                    # `event.is_set()` is the loaded signal, NOT a non-None
-                    # check: a loaded entry may legitimately hold None (an
-                    # empty o-charts tile — OchartsService._tile).
+                    # `done` is the loaded signal, NOT a non-None check: a
+                    # loaded entry may legitimately hold None (an empty
+                    # o-charts tile — OchartsService._tile).
                     return entry.value
                 if entry is None:
                     entry = _Entry()
                     self._entries[key] = entry
-                    mine = True
+                    event = None
                 else:
-                    mine = False
-            if not mine:
-                # someone else is loading; wait and re-check
-                if not entry.event.wait(self._wait_timeout):
+                    if entry.event is None:
+                        entry.event = threading.Event()
+                    event = entry.event
+            if event is not None:
+                # someone else is loading; wait for it
+                if not event.wait(self._wait_timeout):
                     with self._lock:
                         self.timeouts += 1
                     raise TimeoutError(f"timed out waiting for cache load of {key!r}")
-                continue
+                with self._lock:
+                    if entry.done:
+                        # Read the outcome off the entry itself: it may have
+                        # been evicted or never kept (retain=False) since.
+                        if entry.error is not None:
+                            raise entry.error
+                        self.hits += 1
+                        return entry.value
+                continue  # the loader gave up (timeout): retry from scratch
             try:
                 value, size = loader()
             except TimeoutError:
@@ -95,21 +128,38 @@ class SingleFlightLRU(Generic[V]):
                     if self._entries.get(key) is entry:
                         del self._entries[key]
                     self.timeouts += 1
-                    entry.event.set()  # release any co-waiters on `key` too
+                    self._wake_locked(entry)  # release any co-waiters on `key` too
                 raise
             except BaseException as e:
                 with self._lock:
                     entry.error = e
+                    entry.done = True
                     self.errors += 1
-                    entry.event.set()
+                    if retain:
+                        self._set_size_locked(entry, self.entry_overhead)
+                    elif self._entries.get(key) is entry:
+                        del self._entries[key]
+                    self._wake_locked(entry)
                 raise
             with self._lock:
                 entry.value = value
-                self._set_size_locked(entry, max(size, 1))
-                entry.event.set()
+                entry.done = True
                 self.loads += 1
-                self._evict_locked(keep=key)
+                if retain:
+                    self._set_size_locked(entry, max(size, 1) + self.entry_overhead)
+                    self._evict_locked(keep=key)
+                elif self._entries.get(key) is entry:
+                    del self._entries[key]
+                self._wake_locked(entry)
             return value
+
+    @staticmethod
+    def _wake_locked(entry: _Entry[V]) -> None:
+        """Release whoever waits on `entry` and drop its event (caller holds
+        the lock, so no new waiter can pick the old event up)."""
+        event, entry.event = entry.event, None
+        if event is not None:
+            event.set()
 
     def _set_size_locked(self, entry: _Entry[V], size: int) -> None:
         """Assign ``entry.size`` and keep ``_bytes`` in step (caller holds
@@ -127,7 +177,7 @@ class SingleFlightLRU(Generic[V]):
             if self._bytes <= self.budget:
                 break
             e = self._entries[k]
-            if k == keep or not e.event.is_set():
+            if k == keep or not e.done:
                 continue  # never evict the entry just inserted or in-flight loads
             self._bytes -= e.size
             del self._entries[k]
@@ -143,7 +193,7 @@ class SingleFlightLRU(Generic[V]):
         """
         with self._lock:
             entry = self._entries.get(key)
-            if entry is None or not entry.event.is_set():
+            if entry is None or not entry.done:
                 return False
             self._entries.move_to_end(key)
             return True
@@ -157,7 +207,7 @@ class SingleFlightLRU(Generic[V]):
         """
         with self._lock:
             entry = self._entries.get(key)
-            if entry is None or not entry.event.is_set():
+            if entry is None or not entry.done:
                 return None
             return entry.error
 
@@ -165,7 +215,7 @@ class SingleFlightLRU(Generic[V]):
         """Forget memoized failures (e.g. after a daemon restart)."""
         with self._lock:
             for k in [k for k, e in self._entries.items() if e.error is not None]:
-                self._bytes -= self._entries[k].size  # error entries are size 0
+                self._bytes -= self._entries[k].size  # error entries carry only the overhead
                 del self._entries[k]
 
     def clear(self) -> None:
@@ -175,7 +225,7 @@ class SingleFlightLRU(Generic[V]):
 
     def stats(self) -> dict:
         with self._lock:
-            done = [e for e in self._entries.values() if e.event.is_set()]
+            done = [e for e in self._entries.values() if e.done]
             return {
                 "entries": len(done),
                 "bytes": self._bytes,
