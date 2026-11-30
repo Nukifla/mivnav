@@ -188,11 +188,9 @@ def test_ingest_spec_defaults_and_serialises():
 
 def test_ocharts_stats_wire_to_the_real_lru(client):
     o = {p["id"]: p for p in client.get("/providers").json()["providers"]}["ocharts"]
-    # wired straight to SingleFlightLRU.stats() for all four caches (cells,
-    # tiles, the HazardIndex cache the autorouting plugin builds through —
-    # and the LandHazardBake cache alongside it, not on any
-    # live serve path yet but a real cache with a real byte budget).
-    for cache in ("cell_cache", "tile_cache", "hazard_cache", "land_bake_cache"):
+    # wired straight to SingleFlightLRU.stats() for all three caches (cells,
+    # tiles, the HazardIndex cache the autorouting plugin builds through).
+    for cache in ("cell_cache", "tile_cache", "hazard_cache"):
         assert cache in o["stats"]
         assert {"entries", "bytes", "budget", "hits", "loads"} <= set(o["stats"][cache])
 

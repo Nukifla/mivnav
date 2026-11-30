@@ -336,18 +336,6 @@ class Runtime:
         client_id = str(uuid.uuid4())
         return self.patch_config({"signalk_client_id": client_id}).signalk_client_id
 
-    def ensure_routeiq_client_id(self) -> str:
-        """`ensure_signalk_client_id`'s twin for the RouteIQ access-request
-        grant (`Config.routeiq_client_id`, `RouteIQCredentials`) — a
-        SEPARATE device identity, minted independently, so the two grants
-        stay independently revocable in the SignalK admin even though both
-        typically point at the same box."""
-        config = self.config.get()
-        if config.routeiq_client_id:
-            return config.routeiq_client_id
-        client_id = str(uuid.uuid4())
-        return self.patch_config({"routeiq_client_id": client_id}).routeiq_client_id
-
     def _guard(self, current: Config, candidate: Config) -> None:
         """Veto a candidate config that would disrupt work in progress.
         Called under ConfigStore.patch's lock, so a ``Feature.guard`` hook

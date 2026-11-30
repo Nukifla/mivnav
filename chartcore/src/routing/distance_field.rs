@@ -1,44 +1,20 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Exact squared-distance-to-nearest-blocked-cell, for every cell of a
-//! [`super::Grid`] — the basis of the soft shallow-water preference (see
-//! `super`'s module docs): a free cell's own distance from the hazard
-//! union's hard `margin_m` boundary is what an A* edge-cost penalty decays
-//! against, so a route can drift toward open water when doing so costs
-//! little, without needing to know anything about real depth values.
+//! Exact squared-distance-to-nearest-blocked-cell over a row-major
+//! blocked mask — the basis of the fine search's soft shallow-water
+//! preference (`routing::artifact::search`) and of §8.2's portal-local
+//! `min_horizontal_width` (`crate::mivnav::portals`).
 //!
 //! Felzenszwalb–Huttenlocher two-pass 1D-parabola-envelope transform
 //! ("Distance Transforms of Sampled Functions", 2012) — exact, not a
 //! chamfer approximation, and O(cols·rows): a 1D pass down every column,
-//! then a 1D pass across every row of THAT result. At the search's own
-//! hard cap (900×900 = 810,000 cells, `super::HARD_MAX_DIM`) this is a few
-//! milliseconds, negligible next to the A* search itself — cheap enough to
-//! recompute per corridor-widen attempt with no caching, matching this
-//! module's whole "cost is bounded by grid resolution, not cached state"
-//! design.
+//! then a 1D pass across every row of THAT result. A few milliseconds at
+//! the fine search's hard grid cap, cheap enough to recompute per search.
 //!
-//! `size_grid` already guarantees SQUARE cells (one `cell_size_m` shared
-//! by both axes), so this module works entirely in cell units and lets
-//! [`DistanceField::dist_m`] apply the metres conversion once at read
-//! time — no anisotropic variant needed.
-//!
-//! # A second consumer, outside `routing::raster`
-//!
-//! [`crate::mivnav::portals`] measures §8.2's `min_horizontal_width` with
-//! this same transform (the plan's own explicit call: "portal-local width
-//! via a Felzenszwalb–Huttenlocher distance transform — reusing
-//! `routing::raster::distance_field::DistanceField` directly"), which is
-//! why this module and [`DistanceField`] itself are `pub(crate)` rather
-//! than private to `routing::raster`. It enters through
-//! [`DistanceField::from_blocked`] rather than [`DistanceField::build`]:
-//! [`Grid`] stays private to `routing::raster`, since its own
-//! off-grid-reads-as-blocked convention and its corridor-shaped
-//! construction are that module's vocabulary, not the artifact's — the
-//! shared thing is the transform, not the grid type. Nothing else about
-//! this module changed for that consumer.
-
-use super::Grid;
+//! Cells are square (one `cell_size_m` for both axes), so this works in
+//! cell units and [`DistanceField::dist_m`] converts to metres at read
+//! time.
 
 /// Squared distance (in CELL units) from every cell to the nearest
 /// blocked cell.
@@ -49,12 +25,6 @@ pub(crate) struct DistanceField {
 }
 
 impl DistanceField {
-    /// [`Self::from_blocked`] over `grid`'s own dimensions and blocked
-    /// mask — `routing::raster`'s own entry point, unchanged.
-    pub(super) fn build(grid: &Grid) -> Option<DistanceField> {
-        DistanceField::from_blocked(grid.cols, grid.rows, &grid.blocked)
-    }
-
     /// `None` when nothing is blocked at all — nothing for any cell to be
     /// "close to", so the caller should skip the whole soft preference
     /// (every edge unpenalized) rather than pay for an `O(cols*rows)`
@@ -119,7 +89,7 @@ impl DistanceField {
 
     /// Real-metre distance from grid cell `(x, y)` to the nearest blocked
     /// cell. Out-of-range reads as `0.0` — treated as "at the boundary",
-    /// consistent with [`super::Grid::blocked`]'s own off-grid-is-blocked
+    /// consistent with an off-grid-is-blocked
     /// convention.
     pub(crate) fn dist_m(&self, x: i32, y: i32, cell_size_m: f64) -> f64 {
         if x < 0 || y < 0 || x as u32 >= self.cols || y as u32 >= self.rows {
@@ -197,31 +167,25 @@ fn distance_transform_1d(f: &[f64], sentinel: f64) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::routing::raster::Grid;
 
-    fn grid(cols: u32, rows: u32, blocked_cells: &[(u32, u32)]) -> Grid {
+    /// A `cols`×`rows` field with `blocked_cells` blocked.
+    fn field(cols: u32, rows: u32, blocked_cells: &[(u32, u32)]) -> Option<DistanceField> {
         let mut blocked = vec![false; (cols * rows) as usize];
         for &(x, y) in blocked_cells {
             blocked[(y * cols + x) as usize] = true;
         }
-        Grid {
-            cols,
-            rows,
-            blocked,
-        }
+        DistanceField::from_blocked(cols, rows, &blocked)
     }
 
     #[test]
     fn all_free_grid_has_no_field() {
-        let g = grid(5, 5, &[]);
-        assert!(DistanceField::build(&g).is_none());
+        assert!(field(5, 5, &[]).is_none());
     }
 
     #[test]
     fn distance_from_a_single_blocked_cell_matches_known_offsets() {
         // 7x7, one blocked cell dead centre at (3,3).
-        let g = grid(7, 7, &[(3, 3)]);
-        let field = DistanceField::build(&g).expect("one blocked cell");
+        let field = field(7, 7, &[(3, 3)]).expect("one blocked cell");
         let d2 = |x: u32, y: u32| field.dist2_cells[(y * field.cols + x) as usize];
 
         assert_eq!(d2(3, 3), 0.0, "the blocked cell itself");
@@ -239,8 +203,7 @@ mod tests {
         // straight coastline. Distance perpendicular to it should grow
         // linearly with no lateral (x) dependence at all.
         let blocked: Vec<(u32, u32)> = (0..5).map(|x| (x, 4)).collect();
-        let g = grid(5, 9, &blocked);
-        let field = DistanceField::build(&g).expect("a blocked row");
+        let field = field(5, 9, &blocked).expect("a blocked row");
         for x in 0..5 {
             for dy in 0..=4u32 {
                 let north = field.dist_m(x as i32, 4 - dy as i32, 1.0);
@@ -253,8 +216,7 @@ mod tests {
 
     #[test]
     fn dist_m_applies_the_cell_size_and_treats_off_grid_as_boundary() {
-        let g = grid(3, 3, &[(1, 1)]);
-        let field = DistanceField::build(&g).unwrap();
+        let field = field(3, 3, &[(1, 1)]).unwrap();
         assert_eq!(field.dist_m(1, 1, 10.0), 0.0);
         assert_eq!(field.dist_m(0, 1, 10.0), 10.0);
         assert_eq!(

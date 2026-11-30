@@ -48,7 +48,6 @@ def build_ocharts_service(slice_: OchartsSlice) -> OchartsService:
         cell_budget=cfg.cell_budget_bytes,
         tile_budget=cfg.tile_budget_bytes,
         hazard_budget=cfg.hazard_budget_bytes,
-        land_bake_budget=cfg.land_bake_budget_bytes,
         s52_path=cfg.s52_path,
         rescan_interval=cfg.rescan_interval_s,
         warm_overview=cfg.prefetch,

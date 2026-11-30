@@ -27,7 +27,6 @@ from mivnav.features.ocharts.service import (
     DEFAULT_CHART_DETAIL_SPREAD,
     DEFAULT_DETAIL_GAP,
     DEFAULT_HAZARD_BUDGET,
-    DEFAULT_LAND_BAKE_BUDGET,
     DEFAULT_MAX_CELLS_PER_TILE,
     DEFAULT_OVER_ZOOM,
     DEFAULT_OVERVIEW_DETAIL_CUTOFF,
@@ -69,13 +68,12 @@ class OchartsConfig(Frozen):
     # None = auto-detect chartcore's `ingest --fetch-s52` cache; a real,
     # distinct setting here, not "unset".
     s52_path: Path | None = None
-    # o-charts holds FOUR RAM byte-LRUs (decoded cells, encoded tiles,
-    # `/routing/plan`'s HazardIndexes, LandHazardBakes); the descriptor sums
-    # them for its combined RAM budget.
+    # o-charts holds THREE RAM byte-LRUs (decoded cells, encoded tiles,
+    # `/routing/verify`'s HazardIndexes); the descriptor sums them for its
+    # combined RAM budget.
     cell_budget_bytes: int = Field(default=DEFAULT_CELL_BUDGET, ge=0)
     tile_budget_bytes: int = Field(default=DEFAULT_TILE_BUDGET, ge=0)
     hazard_budget_bytes: int = Field(default=DEFAULT_HAZARD_BUDGET, ge=0)
-    land_bake_budget_bytes: int = Field(default=DEFAULT_LAND_BAKE_BUDGET, ge=0)
     # NOT a cache: the admission budget for cold tile renders running at
     # once, in estimated peak RAM (3x the on-disk bytes of the cells each
     # render loads — see mivnav.features.ocharts.admission, which also has

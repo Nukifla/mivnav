@@ -77,12 +77,12 @@ use std::collections::{BinaryHeap, VecDeque};
 use crate::coords::{
     lat_lon_to_world, sm_from_world, worldx_to_lon, worldy_to_lat, Extent, WorldXy,
 };
-use crate::routing::hazards::radius_world_units;
-use crate::routing::raster::distance_field::DistanceField;
-use crate::routing::raster::{
+use crate::routing::corridor::{
     shallow_penalty, CORRIDOR_PAD_CAP_M, CORRIDOR_PAD_FACTORS, CORRIDOR_PAD_FLOOR_M, HARD_MAX_DIM,
     SHORTCUT_COST_TOLERANCE,
 };
+use crate::routing::distance_field::DistanceField;
+use crate::routing::hazards::radius_world_units;
 use crate::routing::visibility::RingBox;
 
 use super::cost::{heuristic_mm, step_cost_mm, turn_cost_mm, OpenNode};
@@ -102,7 +102,7 @@ use crate::routing::buoyage::{CardinalQuadrant, LateralSide, MarkKind};
 pub(super) const FORCE_FINEST_MAX_DIM: u32 = 3000;
 
 // `HARD_MAX_DIM`, `CORRIDOR_PAD_FACTORS`, `CORRIDOR_PAD_FLOOR_M` and
-// `CORRIDOR_PAD_CAP_M` are `routing::raster`'s own, imported above rather
+// `CORRIDOR_PAD_CAP_M` are `routing::corridor`'s, imported above rather
 // than copy-duplicated at the same literal values — the same "cost is a
 // function of grid resolution, not of route length or coastline density"
 // bound, and the same corridor-widen ladder `routing::raster`'s own docs
@@ -133,7 +133,7 @@ const GRACE_UNKNOWN_PENALTY: f64 = 8.0;
 /// find rather than wandering through the band.
 const DEPTH_BAND_PENALTY: f64 = 20.0;
 
-// `SHORTCUT_COST_TOLERANCE` is `routing::raster`'s own, imported above —
+// `SHORTCUT_COST_TOLERANCE` is `routing::corridor`'s, imported above —
 // same reasoning: generous enough never to reject a shortcut over
 // sampling noise, tight enough to still catch a real difference.
 

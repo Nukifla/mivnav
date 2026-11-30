@@ -13,7 +13,7 @@
 //! the two can be compared on a real boat rather than argued about. What
 //! it DOES reuse, unmodified, is `routing::hazards`' geometry plumbing
 //! (`finish_union`, the buffering helpers, the exact ring-containment
-//! primitives) and `routing::raster::verify_route_legs`, the exact
+//! primitives) and `routing::corridor::verify_route_legs`, the exact
 //! per-leg verifier — see "Verification" below.
 //!
 //! # What this algorithm does that the others do not
@@ -62,7 +62,7 @@
 //!
 //! Every returned route is re-checked leg by leg against the exact
 //! hard-constraint ring geometry by
-//! `routing::raster::verify_route_legs` — the SAME function
+//! `routing::corridor::verify_route_legs` — the SAME function
 //! `chartcore.verify_route` and the backend's `POST /routing/verify`
 //! already call. It is algorithm-agnostic in fact and not only in
 //! intention: it takes `(waypoints, hazard_rings)` and re-derives
@@ -497,7 +497,7 @@ pub struct ArtifactRoute {
     pub waypoints: Vec<(f64, f64)>,
     pub distance_m: f64,
     /// One entry per leg. `true` where the exact verifier
-    /// (`routing::raster::verify_route_legs`, reused unmodified) could
+    /// (`routing::corridor::verify_route_legs`, reused unmodified) could
     /// not confirm the leg clear of the hard-constraint union.
     pub approximate_legs: Vec<bool>,
     /// One entry per leg. `true` where the leg used §9.3 grace (crossed
@@ -663,14 +663,14 @@ fn route_with_attempts(
     // §16: the exact verifier, reused as-is. Its `true` means "this leg
     // crosses the union" — the same meaning `approximate_legs` already
     // carries for every other algorithm.
-    let approximate_legs = crate::routing::raster::verify_route_legs(&lonlat, &constraints.hard);
+    let approximate_legs = crate::routing::corridor::verify_route_legs(&lonlat, &constraints.hard);
     let crosses_flagged =
-        crate::routing::raster::verify_route_legs(&lonlat, &constraints.check_manually);
+        crate::routing::corridor::verify_route_legs(&lonlat, &constraints.check_manually);
     let legs = lonlat.len().saturating_sub(1);
     let depth_band_legs = if constraints.depth_band.is_empty() {
         vec![false; legs]
     } else {
-        crate::routing::raster::verify_route_legs(&lonlat, &constraints.depth_band)
+        crate::routing::corridor::verify_route_legs(&lonlat, &constraints.depth_band)
     };
     let check_manually_legs: Vec<bool> = (0..legs)
         .map(|i| {

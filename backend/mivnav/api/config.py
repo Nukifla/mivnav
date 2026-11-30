@@ -58,13 +58,6 @@ def _payload(runtime: Runtime, config: Config) -> dict[str, Any]:
             "signalk_token_set": bool(
                 config.credentials.signalk.token.get_secret_value()
             ),
-            # Whether the RouteIQ access token is configured — the routing
-            # settings UI shows "connected" vs "not connected" from this,
-            # the same role signalk_token_set plays for autopilot write
-            # access (the autorouting plugin's routes.py).
-            "routeiq_token_set": bool(
-                config.credentials.routeiq.token.get_secret_value()
-            ),
             "signalk_url": config.signalk.ws_url,
             # Random per-process, never persisted: the only signal a client
             # has that the backend RESTARTED, not just had its config

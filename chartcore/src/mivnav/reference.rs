@@ -61,7 +61,7 @@ impl ReferenceRoute {
     }
 
     /// Whether §16's exact verifier
-    /// ([`crate::routing::raster::verify_route_legs`], run inside the
+    /// ([`crate::routing::corridor::verify_route_legs`], run inside the
     /// fine search) confirmed **every** leg clear of the hard-constraint
     /// union. That union is already `lateral_margin_m`- and
     /// CATZOC-buffered and the grid is gated at `required_depth_m`, so a

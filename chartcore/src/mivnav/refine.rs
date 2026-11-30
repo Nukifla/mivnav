@@ -103,12 +103,12 @@
 //! either (a) hand `refine_segment` the band's non-navigable geometry
 //! alongside the hard rings, or (b) re-run the fine search's own
 //! draft-aware clearance / §16 leg verification
-//! (`routing::raster::verify_route_legs`) over the spliced result and
+//! (`routing::corridor::verify_route_legs`) over the spliced result and
 //! keep the splice only if it passes.
 //!
 //! [`refine_demoted_route`] is that production caller, and it takes
 //! route (b): every surviving splice's replacement legs are re-checked
-//! with `routing::raster::verify_route_legs` against the request's
+//! with `routing::corridor::verify_route_legs` against the request's
 //! draft-aware hard-constraint union before the splice is kept. The
 //! depth-blind `refine_rings` and the draft-aware `verify_rings` are
 //! two different sets, passed separately — see that function's docs.
@@ -527,14 +527,14 @@ fn refine_one_crossing(
     // detour it calls clear can still cross water too shallow for the
     // vessel — exactly the "shoal-narrowed portal" that got demoted.
     // `verify_rings` is the request's draft-aware hard union, the same
-    // set `routing::raster::verify_route_legs` checks the fine search's
+    // set `routing::corridor::verify_route_legs` checks the fine search's
     // own legs against (`routing::artifact::route_with_constraints`). A
     // straightened-aground splice is rejected here and `work` is kept.
     let repl_lonlat: Vec<(f64, f64)> = replacement
         .iter()
         .map(|&p| (worldx_to_lon(p.x), worldy_to_lat(p.y)))
         .collect();
-    if crate::routing::raster::verify_route_legs(&repl_lonlat, verify_rings)
+    if crate::routing::corridor::verify_route_legs(&repl_lonlat, verify_rings)
         .iter()
         .any(|&crosses| crosses)
     {

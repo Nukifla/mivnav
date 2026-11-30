@@ -20,7 +20,7 @@
 //! blocked case. This is not the same as calling a mixed cell safe: §8.4
 //! is explicit that "the topology is an acceleration structure and never
 //! overrides §5.2 or §16" — the exact verifier (§16,
-//! `routing::raster::verify_route_legs`, reused unmodified downstream)
+//! `routing::corridor::verify_route_legs`, reused unmodified downstream)
 //! is what actually enforces §5.2's `REFINE` against the real threshold,
 //! at the real corridor resolution, not at a band's own coarse one.
 //! Excluding mixed cells here instead would make components smaller and

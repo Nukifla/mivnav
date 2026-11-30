@@ -91,7 +91,7 @@
 //!
 //! The plan's own wording: "portal-local width via a Felzenszwalb–
 //! Huttenlocher distance transform — reusing
-//! `routing::raster::distance_field::DistanceField` directly". Reusing
+//! `routing::distance_field::DistanceField` directly". Reusing
 //! the transform is the easy half; every real decision is about what to
 //! run it over and what to read out of it. Five, each resolved here and
 //! each revisitable on its own:
@@ -193,7 +193,7 @@
 //!
 //! **Cost.** One transform per portal, bounded by the window ceiling
 //! rather than by how much coastline is nearby — the same property
-//! `routing::raster::distance_field`'s own docs claim for its first
+//! `routing::distance_field`'s own docs claim for its first
 //! consumer. Measured (release, the real DE6OSTIM region): ~500 µs per
 //! portal, essentially all of it the window fill plus the transform's
 //! own per-row/column allocations. Irrelevant beside `build_region`'s
@@ -224,7 +224,7 @@ use rayon::prelude::*;
 use crate::coords::WorldXy;
 use crate::routing::artifact::cost::{heuristic_mm, MIN_MULTIPLIER};
 use crate::routing::artifact::search::diagonal_step_allowed;
-use crate::routing::raster::distance_field::DistanceField;
+use crate::routing::distance_field::DistanceField;
 
 use super::build::BuiltRegion;
 use super::field::TileEntry;

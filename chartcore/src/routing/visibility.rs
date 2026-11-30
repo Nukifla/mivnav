@@ -4,12 +4,9 @@
 //! Exact segment-vs-hazard-ring geometry: is a straight chord between two
 //! points genuinely clear of every hazard ring's interior?
 //!
-//! Split out of the old visibility-graph search (`routing::graph`, retired
-//! in favor of `routing::raster` — see `ROUTING_TODO.md`'s "raster grid"
-//! entry) because [`raster`](super::raster) needs this exact primitive
-//! twice: once for the direct-line fast path, and again for string-pulling
-//! a raw grid path down to a handful of clean waypoints. Moved verbatim,
-//! not rewritten — `visible`'s own docs below record two real, hard-won
+//! Used by the exact per-leg verifier (`routing::corridor`), the fine
+//! search's string-pulling, and `mivnav::refine`. `visible`'s own docs
+//! below record two real, hard-won
 //! bugs (a missed hazard near the far end of a long segment; a
 //! non-monotonic-margin regression caused by ray-casting a boundary point)
 //! that a fresh reimplementation would risk reintroducing.
