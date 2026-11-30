@@ -36,8 +36,6 @@ not: 128 tiny Danish harbour cells cost 28 MB, 128 Dutch cells 700 MB).
 
 from __future__ import annotations
 
-import ctypes
-import ctypes.util
 import logging
 import threading
 import time
@@ -57,7 +55,9 @@ DEFAULT_RENDER_BUDGET = 1536 * 1024 * 1024
 DEFAULT_ADMIT_TIMEOUT = 60.0
 
 #: A render at least this heavy returns its heap to the OS afterwards (see
-#: :func:`trim_heap`).
+#: :func:`mivnav.memory.trim_heap`). Measured: after a heavy render, and
+#: after even dropping every cache, RSS stayed at 1.3 GB (one tile) / 2.4 GB
+#: (eight concurrent) until ``malloc_trim(0)`` took it to ~50-100 MB.
 TRIM_AFTER_BYTES = 256 * 1024 * 1024
 
 
@@ -151,36 +151,3 @@ class Admission:
         if charge:
             self._gate.release(charge)
         return charge
-
-
-def _load_malloc_trim():
-    try:
-        libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
-        fn = libc.malloc_trim
-    except (OSError, AttributeError):  # not glibc (musl, macOS): nothing to trim
-        return None
-    fn.argtypes = [ctypes.c_size_t]
-    fn.restype = ctypes.c_int
-    return fn
-
-
-_malloc_trim = _load_malloc_trim()
-
-
-def trim_heap() -> None:
-    """Hand freed heap back to the OS (glibc ``malloc_trim(0)``).
-
-    A heavy render's transient (cuts + merge, ~2 GB at worst) is freed when
-    it ends, but glibc keeps it: freed chunks below an arena's top, and the
-    per-thread arenas the AnyIO/rayon workers each allocate from, are never
-    returned on their own. Measured: after the render, and after even
-    dropping every cache, RSS stayed at 1.3 GB (one tile) / 2.4 GB (eight
-    concurrent) until ``malloc_trim(0)`` took it to ~50-100 MB. So without
-    this, RSS ratchets to the high-water mark of the worst concurrent burst
-    and stays there — memory the next burst (or anything else on the Pi)
-    cannot have. ``MALLOC_ARENA_MAX=2`` was measured as the alternative: it
-    cut the peak but made the same renders 2.7x slower (arena lock
-    contention), so trimming after heavy renders is the cheaper fix.
-    """
-    if _malloc_trim is not None:
-        _malloc_trim(0)
