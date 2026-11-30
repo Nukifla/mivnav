@@ -113,8 +113,8 @@ fn a_second_get_is_a_hit_and_the_band_decode_is_cached_too() {
     let path = dir.path("de6ostim.mivnav");
     let id = publish_at(&path, 1);
 
-    let a = artifact_cache::get(&path, id).expect("first get opens the file");
-    let b = artifact_cache::get(&path, id).expect("second get");
+    let a = artifact_cache::get(&path, id, None).expect("first get opens the file");
+    let b = artifact_cache::get(&path, id, None).expect("second get");
     assert!(
         std::sync::Arc::ptr_eq(&a, &b),
         "the same key must hand back the same OpenArtifact"
@@ -141,7 +141,7 @@ fn the_band_cache_evicts_the_oldest_one_at_a_time_never_wholesale() {
     let dir = TestDir::new("bands");
     let path = dir.path("de6ostim.mivnav");
     let id = publish_at(&path, 1);
-    let art = artifact_cache::get(&path, id).expect("open");
+    let art = artifact_cache::get(&path, id, None).expect("open");
 
     // Touch one more distinct band than the cache holds. The first is
     // the one that must be evicted; everything after it must survive.
@@ -183,7 +183,7 @@ fn the_cached_route_is_byte_identical_to_one_off_a_fresh_load() {
     let bi = select_band_index(REQUIRED_M);
     let direct_band = load_band(&reader, &direct_region, bi).expect("direct band");
 
-    let cached = artifact_cache::get(&path, id).expect("cached open");
+    let cached = artifact_cache::get(&path, id, None).expect("cached open");
     let cached_band = cached.band(bi).expect("cached band");
 
     let (from, to) = (world(CHANNEL_NORTH), world(CHANNEL_SOUTH));
@@ -232,12 +232,12 @@ fn a_bumped_sequence_reloads_and_never_serves_the_previous_entry() {
     let dir = TestDir::new("seq");
     let p1 = dir.path("de6ostim.v1.mivnav");
     let id1 = publish_at(&p1, 1);
-    let a1 = artifact_cache::get(&p1, id1).expect("get seq 1");
+    let a1 = artifact_cache::get(&p1, id1, None).expect("get seq 1");
 
     // A rebuild lands a new file and the request carries the new sequence.
     let p2 = dir.path("de6ostim.v2.mivnav");
     let id2 = publish_at(&p2, 2);
-    let a2 = artifact_cache::get(&p2, id2).expect("get seq 2");
+    let a2 = artifact_cache::get(&p2, id2, None).expect("get seq 2");
 
     assert!(
         !std::sync::Arc::ptr_eq(&a1, &a2),
@@ -248,7 +248,7 @@ fn a_bumped_sequence_reloads_and_never_serves_the_previous_entry() {
     assert_eq!(h1 - h0, 0, "neither get was a hit");
 
     // The old key is gone (capacity one): re-getting it is a fresh read.
-    let _ = artifact_cache::get(&p1, id1).expect("re-get seq 1");
+    let _ = artifact_cache::get(&p1, id1, None).expect("re-get seq 1");
     let (_, m2) = artifact_cache::cache_stats();
     assert_eq!(m2 - m1, 1, "the evicted key re-reads rather than hitting");
 }
@@ -264,14 +264,14 @@ fn a_stale_identity_is_refused_with_the_direct_paths_wording_and_not_cached() {
 
     // The request believes the chart set has moved on since the build.
     let newer = ChartSetIdentity::new("de6ostim", built_id.sequence + 1);
-    let err = artifact_cache::get(&path, newer).expect_err("a newer sequence is stale");
+    let err = artifact_cache::get(&path, newer, None).expect_err("a newer sequence is stale");
     assert!(
         err.contains("stale") || err.contains("sequence"),
         "expected §19 staleness wording, got: {err}"
     );
 
     let (_, m0) = artifact_cache::cache_stats();
-    let _ = artifact_cache::get(&path, newer);
+    let _ = artifact_cache::get(&path, newer, None);
     let (h1, m1) = artifact_cache::cache_stats();
     assert_eq!(m1 - m0, 1, "a stale get re-checks the file every time");
     assert_eq!(
@@ -281,5 +281,123 @@ fn a_stale_identity_is_refused_with_the_direct_paths_wording_and_not_cached() {
     );
 
     // The same file under its real identity still opens fine.
-    artifact_cache::get(&path, built_id).expect("the artifact itself is sound");
+    artifact_cache::get(&path, built_id, None).expect("the artifact itself is sound");
+}
+
+/// The sealed path (`chartcore::mivnav::sealed`) on the real cell: a
+/// sealed publish opens only under its key, never plaintext; every load
+/// off it equals the plaintext one; every per-cell column read through
+/// the block cache equals the decoded column; and sealing the plaintext
+/// file in place produces an artifact that reads the same.
+#[test]
+fn a_sealed_artifact_reads_exactly_like_the_plaintext_one() {
+    use chartcore::mivnav::{
+        load_artifact, publish_artifact_sealed, seal_artifact_in_place, FormatError,
+    };
+
+    let _g = SERIAL.lock().unwrap();
+    artifact_cache::clear();
+    let key = [42u8; 32];
+
+    let dir = TestDir::new("sealed");
+    let plain_path = dir.path("plain.mivnav");
+    let sealed_path = dir.path("sealed.mivnav");
+    let id = publish_at(&plain_path, 1);
+    publish_artifact_sealed(&sealed_path, id, fresh_artifact(), Some(&key))
+        .expect("sealed publish");
+
+    let raw = std::fs::read(&sealed_path).unwrap();
+    assert_eq!(&raw[..8], b"MIVNAVS1");
+    assert!(
+        !raw.windows(8).any(|w| w == b"MIVNAV01"),
+        "no plaintext header on disk"
+    );
+
+    // The open rules: key <=> sealed.
+    assert!(matches!(
+        ArtifactReader::open(&sealed_path, None),
+        Err(FormatError::Locked)
+    ));
+    assert!(matches!(
+        ArtifactReader::open(&sealed_path, Some(&[1u8; 32])),
+        Err(FormatError::WrongKey)
+    ));
+    assert!(matches!(
+        ArtifactReader::open(&plain_path, Some(&key)),
+        Err(FormatError::NotSealed)
+    ));
+
+    // Everything decodes identically.
+    let plain = ArtifactReader::open(&plain_path, None).unwrap();
+    let sealed = ArtifactReader::open(&sealed_path, Some(&key)).unwrap();
+    assert!(sealed.is_sealed() && !plain.is_sealed());
+    let a = load_artifact(&plain).unwrap();
+    let b = load_artifact(&sealed).unwrap();
+    assert_eq!(a.built.tiles, b.built.tiles);
+    assert_eq!(a.built.depth_min, b.built.depth_min);
+    assert_eq!(a.built.depth_max, b.built.depth_max);
+    assert_eq!(a.built.flags, b.built.flags);
+    assert_eq!(a.built.stitch, b.built.stitch);
+    assert_eq!(a.hazard_rings, b.hazard_rings);
+    for (x, y) in a.bands.iter().zip(&b.bands) {
+        assert_eq!(x.portals, y.portals);
+        assert_eq!(x.shortcuts, y.shortcuts);
+        assert_eq!(x.components.label, y.components.label);
+    }
+
+    // The cache's in-place column reads, every cell.
+    let pa = artifact_cache::get(&plain_path, id, None).expect("plain open");
+    let pa_depth: Vec<Option<u16>> = (0..a.built.flags.len())
+        .map(|g| pa.depth_min_at(g))
+        .collect();
+    let pa_nav: Vec<bool> = (0..a.built.flags.len())
+        .map(|g| pa.surely_navigable_cell(g, 20))
+        .collect();
+    let sa = artifact_cache::get(&sealed_path, id, Some(&key)).expect("sealed open");
+    assert!(sa.is_sealed());
+    for g in 0..a.built.flags.len() {
+        assert_eq!(sa.depth_min_at(g), pa_depth[g], "depth_min at {g}");
+        assert_eq!(Some(a.built.depth_min[g]), pa_depth[g]);
+        assert_eq!(
+            sa.surely_navigable_cell(g, 20),
+            pa_nav[g],
+            "navigable at {g}"
+        );
+    }
+    assert_eq!(sa.depth_min_at(a.built.flags.len()), None, "past the end");
+    let (_, _, resident) = sa.block_cache_stats().unwrap();
+    assert!(
+        resident * chartcore::mivnav::sealed::BLOCK_SIZE
+            <= chartcore::mivnav::sealed::DEFAULT_CACHE_BYTES
+    );
+
+    // The key is part of the cache key: the plaintext opening is never
+    // handed out for a keyed request, nor the reverse.
+    assert!(artifact_cache::get(&plain_path, id, Some(&key)).is_err());
+    assert!(artifact_cache::get(&sealed_path, id, None).is_err());
+
+    // Sealing the plaintext file in place.
+    let before = std::fs::metadata(&plain_path).unwrap().len();
+    let outcome = seal_artifact_in_place(&plain_path, &key).expect("seal in place");
+    assert_eq!(outcome.plaintext_bytes, before);
+    assert_eq!(
+        outcome.sealed_bytes,
+        std::fs::metadata(&plain_path).unwrap().len()
+    );
+    let resealed = ArtifactReader::open(&plain_path, Some(&key)).unwrap();
+    let c = load_artifact(&resealed).unwrap();
+    assert_eq!(c.built.depth_min, a.built.depth_min);
+    assert_eq!(c.built.flags, a.built.flags);
+    // ...and only once: a sealed file is not a plaintext artifact.
+    assert!(seal_artifact_in_place(&plain_path, &key).is_err());
+    let leftovers: Vec<_> = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with('.'))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "temp files left behind: {leftovers:?}"
+    );
+    artifact_cache::clear();
 }

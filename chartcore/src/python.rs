@@ -1596,6 +1596,7 @@ fn topology_from_artifact(
     topology_weights: crate::mivnav::TopologyWeights,
     min_beam_dm: u16,
     directional_rules: bool,
+    key: Option<&crate::mivnav::ArtifactKey>,
 ) -> Result<(TopologyDiagnostics, Option<RefineInputs>), String> {
     use crate::coords::{lat_lon_to_world, worldx_to_lon, worldy_to_lat};
     use crate::mivnav::{
@@ -1611,7 +1612,7 @@ fn topology_from_artifact(
     // file returns the same human string the direct read did, so the
     // caller's rebuild-and-say-why fallback is unchanged (and "never
     // built" still reads differently from "damaged").
-    let art = artifact_cache::get(artifact_path, chart_set)?;
+    let art = artifact_cache::get(artifact_path, chart_set, key)?;
     let built = art.region();
     let band_index = select_band_index(required_depth_m);
     let band = art.band(band_index)?;
@@ -2296,6 +2297,7 @@ impl MivnavRoute {
     artifact_path=None,
     chart_set_id=None,
     chart_set_sequence=0,
+    artifact_key=None,
     mivnav_beam_m=0.0,
     mivnav_directional_rules=false,
     route_time_unix=None,
@@ -2332,6 +2334,7 @@ fn mivnav_route(
     artifact_path: Option<PathBuf>,
     chart_set_id: Option<String>,
     chart_set_sequence: u64,
+    artifact_key: Option<Vec<u8>>,
     mivnav_beam_m: f64,
     mivnav_directional_rules: bool,
     route_time_unix: Option<f64>,
@@ -2423,8 +2426,20 @@ fn mivnav_route(
         // pays for the clone below — the whole point of the precompute
         // split is that a served request does no region rebuild at all
         // (`crate::mivnav::persist`'s own module docs).
+        let artifact_key = match artifact_key
+            .as_deref()
+            .map(<[u8; 32]>::try_from)
+            .transpose()
+        {
+            Ok(k) => Ok(k),
+            Err(_) => Err(
+                "artifact_key is not 32 bytes, so the sealed .mivnav could not be opened"
+                    .to_string(),
+            ),
+        };
         let from_artifact = match (artifact_path.as_deref(), chart_set_id.as_deref()) {
             (None, _) => None,
+            (Some(_), _) if artifact_key.is_err() => Some(Err(artifact_key.clone().unwrap_err())),
             (Some(_), None) => Some(Err(
                 "artifact_path was given without a chart_set_id, so the file's \
                  §19 identity could not be checked"
@@ -2442,6 +2457,7 @@ fn mivnav_route(
                 topology_weights,
                 min_beam_dm,
                 mivnav_directional_rules,
+                artifact_key.as_ref().ok().and_then(Option::as_ref),
             )),
         };
         // `from_artifact` no longer short-circuits with an early return:
@@ -2709,6 +2725,7 @@ fn ring_clip_probe(
     tss_avoidance_weight=0.0,
     fairway_preference_weight=0.0,
     mivnav_directional_rules=false,
+    artifact_key=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn mivnav_coarse_route(
@@ -2725,7 +2742,9 @@ fn mivnav_coarse_route(
     tss_avoidance_weight: f64,
     fairway_preference_weight: f64,
     mivnav_directional_rules: bool,
+    artifact_key: Option<Vec<u8>>,
 ) -> PyResult<Option<MivnavCoarseRoute>> {
+    let artifact_key = artifact_key_arg(artifact_key)?;
     use crate::coords::{lat_lon_to_world, worldx_to_lon, worldy_to_lat};
     use crate::mivnav::{
         artifact_cache, band_to_dm, select_band, select_band_index, topology_route_graced_demoting,
@@ -2741,6 +2760,7 @@ fn mivnav_coarse_route(
         let art = artifact_cache::get(
             &artifact_path,
             ChartSetIdentity::new(&chart_set_id, chart_set_sequence),
+            artifact_key.as_ref(),
         )
         .map_err(PyValueError::new_err)?;
         let built = art.region();
@@ -3057,7 +3077,9 @@ impl crate::mivnav::BuildProgress for PyProgress {
 #[pyfunction]
 #[pyo3(signature = (
     path, chart_set_id, chart_set_sequence, cells, catzoc_allowance_mode="full", progress=None,
+    key=None,
 ))]
+#[allow(clippy::too_many_arguments)]
 fn mivnav_build_artifact(
     py: Python<'_>,
     path: PathBuf,
@@ -3066,8 +3088,11 @@ fn mivnav_build_artifact(
     cells: Vec<PyRef<'_, Cell>>,
     catzoc_allowance_mode: &str,
     progress: Option<Py<PyAny>>,
+    key: Option<Vec<u8>>,
 ) -> PyResult<MivnavBuildReport> {
     use crate::coords::Extent;
+
+    let key = artifact_key_arg(key)?;
 
     let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
     let mut region_extent = Extent::invalid();
@@ -3110,6 +3135,7 @@ fn mivnav_build_artifact(
             region_extent,
             catzoc_mode,
             prog,
+            key.as_ref(),
         )
     })?;
 
@@ -3180,39 +3206,63 @@ impl MivnavBuildReport {
     }
 }
 
+/// A Python `bytes` machine key for a sealed `.mivnav` ([`crate::mivnav::
+/// sealed`]): exactly 32 bytes, or `ValueError`.
+fn artifact_key_arg(key: Option<Vec<u8>>) -> PyResult<Option<crate::mivnav::ArtifactKey>> {
+    key.map(|k| {
+        <[u8; 32]>::try_from(k.as_slice())
+            .map_err(|_| PyValueError::new_err("an artifact key is exactly 32 bytes"))
+    })
+    .transpose()
+}
+
 /// Whether the `.mivnav` at `path` may be used for this chart set right
 /// now, and if not, precisely why — [`crate::mivnav::ArtifactReader::
-/// staleness`] (§19) plus the two states it cannot describe because they
-/// stop the file being opened at all (absent, unreadable).
+/// staleness`] (§19) plus the states it cannot describe because they
+/// stop the file being opened at all (absent, unreadable, sealed).
+///
+/// `key` is the machine key a sealed artifact opens with
+/// ([`crate::mivnav::sealed`]); given, the file must be sealed, absent,
+/// it must be plaintext — the same rule the route path applies.
 ///
 /// Returns a dict:
 ///
-/// * `present` — the path exists and parsed as a `.mivnav`.
+/// * `present` — the path exists and opened as a `.mivnav`.
 /// * `usable` — present AND current for `(chart_set_id,
 ///   chart_set_sequence)` at this build's [`crate::mivnav::
 ///   ArtifactVersions::CURRENT`].
 /// * `reason` — human text when not usable, `None` when it is.
 /// * `kind` — machine-readable: `"missing"`, `"unreadable"`,
-///   `"chart_set"`, `"sequence"`, `"versions"`, or `None` when usable.
+///   `"locked"` (sealed, no key given), `"foreign"` (sealed under another
+///   key), `"unsealed"` (plaintext, but a key was given), `"chart_set"`,
+///   `"sequence"`, `"versions"`, or `None` when usable.
+/// * `sealed` — `True`/`False` from the file's magic, `None` when absent.
 /// * `bytes`, `built_sequence`, `current_sequence`.
 ///
-/// Never raises: "is there a usable artifact" is a question a status
-/// endpoint asks about a path that very often does not exist yet.
+/// Reads only the header and section table (sealed: plus the first and
+/// last blocks) — cheap on a multi-GB file. Never raises: "is there a
+/// usable artifact" is a question a status endpoint asks about a path
+/// that very often does not exist yet.
 #[pyfunction]
-#[pyo3(signature = (path, chart_set_id, chart_set_sequence))]
+#[pyo3(signature = (path, chart_set_id, chart_set_sequence, key=None))]
 fn mivnav_artifact_status<'py>(
     py: Python<'py>,
     path: PathBuf,
     chart_set_id: &str,
     chart_set_sequence: u64,
+    key: Option<Vec<u8>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    use crate::mivnav::{ArtifactReader, ArtifactVersions, ChartSetIdentity, Staleness};
+    use crate::mivnav::{
+        ArtifactReader, ArtifactVersions, ChartSetIdentity, FormatError, Staleness,
+    };
 
+    let key = artifact_key_arg(key)?;
     let d = PyDict::new(py);
     d.set_item("path", path.to_string_lossy())?;
     d.set_item("current_sequence", chart_set_sequence)?;
     d.set_item("bytes", std::fs::metadata(&path).map(|m| m.len()).ok())?;
     d.set_item("built_sequence", py.None())?;
+    d.set_item("sealed", artifact_file_sealed(&path))?;
 
     if !path.exists() {
         d.set_item("present", false)?;
@@ -3225,12 +3275,18 @@ fn mivnav_artifact_status<'py>(
         return Ok(d);
     }
 
-    let reader = match ArtifactReader::from_file(&path) {
+    let reader = match py.detach(|| ArtifactReader::open(&path, key.as_ref())) {
         Ok(r) => r,
         Err(e) => {
+            let kind = match e {
+                FormatError::Locked => "locked",
+                FormatError::WrongKey => "foreign",
+                FormatError::NotSealed => "unsealed",
+                _ => "unreadable",
+            };
             d.set_item("present", false)?;
             d.set_item("usable", false)?;
-            d.set_item("kind", "unreadable")?;
+            d.set_item("kind", kind)?;
             d.set_item("reason", format!("artifact could not be opened: {e}"))?;
             return Ok(d);
         }
@@ -3259,6 +3315,44 @@ fn mivnav_artifact_status<'py>(
         }
     }
     Ok(d)
+}
+
+/// `Some(true)` for a sealed `.mivnav`, `Some(false)` for any other file
+/// (plaintext or not an artifact at all), `None` when it cannot be read.
+fn artifact_file_sealed(path: &std::path::Path) -> Option<bool> {
+    use std::os::unix::fs::FileExt;
+    let f = std::fs::File::open(path).ok()?;
+    let mut magic = [0u8; 8];
+    let n = f.read_at(&mut magic, 0).ok()?;
+    Some(crate::mivnav::sealed::is_sealed(&magic[..n]))
+}
+
+/// Seal the plaintext `.mivnav` at `path` in place under `key`
+/// ([`crate::mivnav::seal_artifact_in_place`]): stream it into a sealed
+/// temp file beside it (bounded memory, blocks encrypted in parallel),
+/// check the result opens, and rename it over the plaintext. A reader
+/// holding the old file keeps its inode. Needs free disk for one more
+/// copy of the file while it runs.
+///
+/// Returns `(plaintext_bytes, sealed_bytes)`. `ValueError` when `path` is
+/// not a sound plaintext artifact (already sealed, damaged, replaced
+/// while sealing), `OSError` for I/O. Releases the GIL.
+#[pyfunction]
+fn mivnav_seal_artifact(py: Python<'_>, path: PathBuf, key: Vec<u8>) -> PyResult<(u64, u64)> {
+    use crate::mivnav::FormatError;
+    let key = artifact_key_arg(Some(key))?.expect("Some in, Some out");
+    match py.detach(|| crate::mivnav::seal_artifact_in_place(&path, &key)) {
+        Ok(o) => Ok((o.plaintext_bytes, o.sealed_bytes)),
+        Err(FormatError::Io(e)) => Err(e.into()),
+        Err(e) => Err(PyValueError::new_err(e.to_string())),
+    }
+}
+
+/// Drop the process-global opened-`.mivnav` cache — after the file it
+/// holds was deleted or sealed, so the old inode is let go of.
+#[pyfunction]
+fn mivnav_artifact_cache_clear() {
+    crate::mivnav::artifact_cache::clear()
 }
 
 /// `(hits, misses)` for the process-global opened-`.mivnav` cache
@@ -4291,6 +4385,8 @@ pub fn chartcore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mivnav_coarse_route, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_build_artifact, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_artifact_status, m)?)?;
+    m.add_function(wrap_pyfunction!(mivnav_seal_artifact, m)?)?;
+    m.add_function(wrap_pyfunction!(mivnav_artifact_cache_clear, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_artifact_cache_stats, m)?)?;
     m.add_function(wrap_pyfunction!(s52_default_cache_dir, m)?)?;
     m.add_function(wrap_pyfunction!(read_header, m)?)?;

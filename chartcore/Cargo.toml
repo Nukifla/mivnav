@@ -70,6 +70,13 @@ ureq = "3"
 usvg = { version = "0.47", default-features = false }
 roxmltree = "0.21"
 memmap2 = "0.9"
+# At-rest sealing of the `.mivnav` routing artifact (mivnav/sealed.rs):
+# XChaCha20-Poly1305 per 64 KiB block. ChaCha, not AES: the Pi 4 has no AES
+# instructions; chacha20 has NEON (aarch64) and AVX2 backends. Pure Rust.
+chacha20poly1305 = "0.11"
+# The per-file random nonce seed of a sealed `.mivnav` (already in the tree
+# via chacha20poly1305's own `aead/getrandom`).
+getrandom = "0.4"
 
 # The ingest CLI depends on the s57 module, so it only builds when the
 # S-57 feature is on. `cargo build` without it simply skips the bin (no

@@ -17,11 +17,11 @@
 //! an `O(1)` load, not an `O(region)` one.
 //!
 //! This module makes the load `O(1)` in the steady state: the file is
-//! memory-mapped once per `(path, identity)`, its tile lattice decoded
+//! opened once per `(path, identity, key)`, its tile lattice decoded
 //! once, and each band / the hazard rings / the semantics decoded at most
 //! once and then shared behind an [`Arc`]. A rebuild publishes at the same
 //! path with a new `dir_sequence`, so the key changes, the miss reloads,
-//! and the old [`OpenArtifact`] (and its mapping) drops.
+//! and the old [`OpenArtifact`] (and its file) drops.
 //!
 //! # Resident memory
 //!
@@ -32,8 +32,11 @@
 //! DK artifact (~9.7×10⁸ cells) the full decode was ~4.8 GB of region
 //! columns plus ~3.9 GB per cached band on top of a 4.9 GB owned file
 //! buffer — enough for the OOM killer on a 16 GB desktop, and impossible
-//! on the Pi. The file itself is mapped, so its pages are reclaimable
-//! page cache, faulted in only where a query reads.
+//! on the Pi. The per-cell columns a query does read
+//! ([`OpenArtifact::depth_min_at`], [`OpenArtifact::surely_navigable_cell`])
+//! are read in place: from the mmap for a plaintext file (reclaimable
+//! page cache), through the sealed reader's bounded block cache
+//! ([`super::sealed::DEFAULT_CACHE_BYTES`], 32 MiB) for a sealed one.
 //!
 //! # What it deliberately does NOT do yet
 //!
@@ -59,8 +62,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use crate::coords::WorldXy;
 
 use super::directional::DirectionalSemantics;
-use super::format::{ArtifactReader, ArtifactVersions, ChartSetIdentity};
+use super::format::{
+    ArtifactReader, ArtifactVersions, ChartSetIdentity, SectionEntry, SectionKind,
+};
 use super::persist::{load_band_for_query, load_hazard_rings, load_region_lattice, load_semantics};
+use super::sealed::ArtifactKey;
 use super::{BandTopology, BuiltRegion};
 
 /// How many decoded [`BandTopology`]s one [`OpenArtifact`] keeps. The
@@ -80,7 +86,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// One opened, staleness-checked `.mivnav`: the file mapped once,
+/// One opened, staleness-checked `.mivnav`: the file opened once,
 /// the tile lattice decoded once, bands / hazard rings / semantics
 /// decoded lazily and shared.
 ///
@@ -88,9 +94,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// [`ArtifactReader`]'s own `Debug` already elides its bytes.
 #[derive(Debug)]
 pub struct OpenArtifact {
-    /// Borrows `_map` (declared AFTER it so it drops first — Rust drops
-    /// fields in declaration order). `'static` only because the map is
-    /// owned right here and outlives every borrow; see [`open`].
+    /// Owns the file: memory-mapped (plaintext) or sealed (pread +
+    /// bounded block cache) — see [`ArtifactReader::open`].
     reader: ArtifactReader<'static>,
     region: Arc<BuiltRegion>,
     /// Decoded bands, newest last — a plain `Vec` because there are at
@@ -98,10 +103,21 @@ pub struct OpenArtifact {
     bands: Mutex<Vec<(u8, Arc<BandTopology>)>>,
     hazard_rings: OnceLock<Arc<Vec<Vec<WorldXy>>>>,
     semantics: OnceLock<Arc<DirectionalSemantics>>,
-    /// The file, memory-mapped read-only. Pages are faulted in on demand
-    /// and are reclaimable page cache, not process heap — the national DK
-    /// artifact is ~4.9 GB and a query touches a small fraction of it.
-    _map: Box<memmap2::Mmap>,
+    /// The two per-cell columns a query reads in place.
+    flags: Option<SectionEntry>,
+    depth_min: Option<SectionEntry>,
+}
+
+/// One line on stderr the first time an in-place column read fails (a
+/// sealed block that does not authenticate mid-file). The caller already
+/// treats the cell as unknown / not navigable — the safe direction.
+fn column_read_failed(e: &super::format::FormatError) {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        eprintln!(
+            "mivnav artifact_cache: per-cell column read failed, treating cells as unknown: {e}"
+        );
+    }
 }
 
 impl OpenArtifact {
@@ -112,16 +128,44 @@ impl OpenArtifact {
         &self.region
     }
 
+    /// Was the file sealed?
+    pub fn is_sealed(&self) -> bool {
+        self.reader.is_sealed()
+    }
+
+    /// The sealed reader's block cache `(hits, misses, resident blocks)`;
+    /// `None` for a plaintext artifact.
+    pub fn block_cache_stats(&self) -> Option<(u64, u64, usize)> {
+        self.reader.block_cache_stats()
+    }
+
+    fn read_cell<const N: usize>(
+        &self,
+        entry: Option<SectionEntry>,
+        global: usize,
+    ) -> Option<[u8; N]> {
+        let entry = entry?;
+        let offset = (global as u64).checked_mul(N as u64)?;
+        if offset.checked_add(N as u64)? > entry.len {
+            return None;
+        }
+        let mut b = [0u8; N];
+        match self.reader.read_section_at(entry, offset, &mut b) {
+            Ok(()) => Some(b),
+            Err(e) => {
+                column_read_failed(&e);
+                None
+            }
+        }
+    }
+
     /// Cell `global`'s shallowest charted depth (`depth_min`, dm), read in
-    /// place from the mapped column — the query-side region
-    /// ([`load_region_lattice`]) does not decode it. `None` out of range
-    /// or when the column is missing.
+    /// place from the column — the query-side region
+    /// ([`load_region_lattice`]) does not decode it. `None` out of range,
+    /// when the column is missing, or when it cannot be read.
     pub fn depth_min_at(&self, global: usize) -> Option<u16> {
-        let depth = self
-            .reader
-            .find_section(super::format::SectionKind::DepthMin)?;
-        let d = depth.get(global * 2..global * 2 + 2)?;
-        Some(u16::from_le_bytes([d[0], d[1]]))
+        self.read_cell::<2>(self.depth_min, global)
+            .map(u16::from_le_bytes)
     }
 
     /// Is cell `global` DEFINITELY deep enough for `draft_dm` — no
@@ -130,20 +174,16 @@ impl OpenArtifact {
     /// purpose: it is what [`super::straighten_polyline`] cuts corners
     /// across, and a straight line through "may be deep enough" water
     /// (DRVAL1 short, DRVAL2 enough) drags the fine search through it.
-    /// Read in place from the mapped columns. `false` for a missing
-    /// column or an out-of-range index.
+    /// Read in place from the columns. `false` for a missing column, an
+    /// out-of-range index, or a read that fails.
     pub fn surely_navigable_cell(&self, global: usize, draft_dm: u16) -> bool {
-        use super::format::{SectionKind, DEPTH_NO_COVERAGE};
-        let (Some(flags), Some(depth)) = (
-            self.reader.find_section(SectionKind::Flags),
-            self.reader.find_section(SectionKind::DepthMin),
+        use super::format::DEPTH_NO_COVERAGE;
+        let (Some([f]), Some(depth_min)) = (
+            self.read_cell::<1>(self.flags, global),
+            self.depth_min_at(global),
         ) else {
             return false;
         };
-        let (Some(&f), Some(d)) = (flags.get(global), depth.get(global * 2..global * 2 + 2)) else {
-            return false;
-        };
-        let depth_min = u16::from_le_bytes([d[0], d[1]]);
         depth_min != DEPTH_NO_COVERAGE
             && depth_min >= draft_dm
             && super::bands::navigable_dm(f, depth_min, draft_dm)
@@ -217,7 +257,10 @@ impl OpenArtifact {
     }
 }
 
-type CacheKey = (PathBuf, ChartSetIdentity);
+/// `(path, chart-set identity, key)`. The key is part of it so a file
+/// opened plaintext (no key) is reopened once the machine key appears and
+/// the file has been sealed — never served from the stale opening.
+type CacheKey = (PathBuf, ChartSetIdentity, Option<ArtifactKey>);
 /// The whole cache: at most one opened artifact, with the key it was
 /// opened under. Capacity one — see the module docs.
 type CacheSlot = Mutex<Option<(CacheKey, Arc<OpenArtifact>)>>;
@@ -241,9 +284,10 @@ pub fn cache_stats() -> (u64, u64) {
     )
 }
 
-/// Drop the cached artifact, if any. The `(path, identity)` key already
-/// invalidates on a rebuild; this is for tests and for a caller that
-/// knows the on-disk file is gone.
+/// Drop the cached artifact, if any. The `(path, identity, key)` key
+/// already invalidates on a rebuild; this is for tests and for a caller
+/// that knows the on-disk file is gone (a foreign one deleted, a
+/// plaintext one sealed — letting go of the old inode frees its disk).
 pub fn clear() {
     *lock(cache()) = None;
 }
@@ -252,57 +296,58 @@ pub fn clear() {
 /// from cache when the last opened one matches, otherwise read and
 /// decoded now and cached.
 ///
+/// `key`: the machine key a sealed artifact is opened with — given, the
+/// file must be sealed; `None`, it must be plaintext (see
+/// [`ArtifactReader::open`]).
+///
 /// `Err` is the human string for "never built" / "unreadable" /
-/// "$COMPONENT is stale" — the exact text the direct-read path returned,
-/// so the caller's fallback-and-explain behaviour does not change.
+/// "sealed and no key" / "$COMPONENT is stale" — the exact text the
+/// direct-read path returned, so the caller's fallback-and-explain
+/// behaviour does not change.
 ///
 /// The cache lock is held across the read+decode of a miss. That is
 /// seconds on a national artifact and it blocks a concurrent request for
 /// a *different* key — but `"mivnav"` routing is a sailor planning a
 /// route, not a hot path, there is one chart set per boat, and the
 /// alternative (decode outside the lock) lets N concurrent cold-cache
-/// requests each `std::fs::read` the whole multi-GB file at once, which
-/// is the exact memory spike this cache exists to remove. Serialising
-/// the rare cold open is the safe trade.
-pub fn get(path: &Path, identity: ChartSetIdentity) -> Result<Arc<OpenArtifact>, String> {
-    let key: CacheKey = (path.to_path_buf(), identity);
+/// requests each decode the region at once, which is the exact memory
+/// spike this cache exists to remove. Serialising the rare cold open is
+/// the safe trade.
+pub fn get(
+    path: &Path,
+    identity: ChartSetIdentity,
+    key: Option<&ArtifactKey>,
+) -> Result<Arc<OpenArtifact>, String> {
+    let cache_key: CacheKey = (path.to_path_buf(), identity, key.copied());
     let mut guard = lock(cache());
     if let Some((k, art)) = guard.as_ref() {
-        if *k == key {
+        if *k == cache_key {
             CACHE_HITS.fetch_add(1, Ordering::Relaxed);
             return Ok(Arc::clone(art));
         }
     }
     CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
-    let art = Arc::new(open(path, identity)?);
-    *guard = Some((key, Arc::clone(&art)));
+    // Let go of the previous artifact BEFORE opening the next: two
+    // national lattices resident at once is exactly the spike to avoid.
+    *guard = None;
+    let art = Arc::new(open(path, identity, key)?);
+    *guard = Some((cache_key, Arc::clone(&art)));
     Ok(art)
 }
 
-/// Read, staleness-check and partly decode one artifact. Never touches
+/// Open, staleness-check and partly decode one artifact. Never touches
 /// the cache — [`get`] owns that.
-fn open(path: &Path, identity: ChartSetIdentity) -> Result<OpenArtifact, String> {
-    let not_built = || format!("no .mivnav has been built at {}", path.to_string_lossy());
-    let file = std::fs::File::open(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => not_built(),
-        _ => format!("artifact could not be opened: {e}"),
+fn open(
+    path: &Path,
+    identity: ChartSetIdentity,
+    key: Option<&ArtifactKey>,
+) -> Result<OpenArtifact, String> {
+    let reader = ArtifactReader::open(path, key).map_err(|e| match e {
+        super::format::FormatError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
+            format!("no .mivnav has been built at {}", path.to_string_lossy())
+        }
+        other => format!("artifact could not be opened: {other}"),
     })?;
-    // SAFETY: the map is read-only and only ever read through `reader`.
-    // A `.mivnav` is published by atomic rename (`write_artifact_atomically`),
-    // never rewritten in place, so the mapped inode's bytes do not change
-    // under us; a rebuild replaces the path and is picked up on the next
-    // `(path, sequence)` cache miss.
-    let map = Box::new(
-        unsafe { memmap2::Mmap::map(&file) }
-            .map_err(|e| format!("artifact could not be mapped: {e}"))?,
-    );
-    // SAFETY: `map` is boxed (its address is stable) and stored in the same
-    // `OpenArtifact` as `reader`, declared after it, so it outlives every
-    // borrow `reader` (and anything decoded from it, which is all owned)
-    // can hold.
-    let bytes: &'static [u8] = unsafe { std::slice::from_raw_parts(map.as_ptr(), map.len()) };
-    let reader = ArtifactReader::from_slice(bytes)
-        .map_err(|e| format!("artifact could not be opened: {e}"))?;
     if let Some(stale) = reader.staleness(identity, &ArtifactVersions::CURRENT) {
         return Err(stale.to_string());
     }
@@ -310,12 +355,13 @@ fn open(path: &Path, identity: ChartSetIdentity) -> Result<OpenArtifact, String>
         load_region_lattice(&reader).map_err(|e| format!("artifact region is unusable: {e}"))?,
     );
     Ok(OpenArtifact {
+        flags: reader.section_entry(SectionKind::Flags),
+        depth_min: reader.section_entry(SectionKind::DepthMin),
         reader,
         region,
         bands: Mutex::new(Vec::new()),
         hazard_rings: OnceLock::new(),
         semantics: OnceLock::new(),
-        _map: map,
     })
 }
 
@@ -333,7 +379,7 @@ mod tests {
 
         let before = cache_stats().1;
         for _ in 0..2 {
-            let err = get(&path, id).expect_err("no such file");
+            let err = get(&path, id, None).expect_err("no such file");
             assert!(
                 err.contains("no .mivnav has been built"),
                 "want the never-built wording, got: {err}"

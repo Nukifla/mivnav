@@ -30,7 +30,7 @@ from .admission import (
 )
 from .cache import SingleFlightLRU
 from .disk_tiles import DEFAULT_TILE_DISK_BUDGET, MISSING, DiskTileStore, tile_bounds_deg
-from .licence import LicenceCheck, disk_key
+from .licence import TILE_CACHE_PURPOSE, LicenceCheck, key_for_identity, machine_identity
 from . import timing
 from .sets import CellInfo, OchartsSet, OchartsStore
 from .warm import CellWarmer
@@ -257,6 +257,9 @@ class OchartsService:
         self.store = OchartsStore(self.sets_dir, self._read_header, rescan_interval)
         self._daemon = None
         self._daemon_lock = threading.Lock()
+        # The stable part of the fingerprint, once known — see machine_key.
+        self._identity: str | None = None
+        self._identity_lock = threading.Lock()
         self._daemon_error: str | None = None
         # Composited tiles' cell-coverage seams can disagree in
         # generalization; tracked (not fixed) since the real fix costs
@@ -348,7 +351,23 @@ class OchartsService:
 
     def _fingerprint_key(self) -> bytes:
         """The disk tile cache key: this machine's o-charts fingerprint."""
-        return disk_key(*self.fingerprint())
+        return self.machine_key()
+
+    def machine_key(self, purpose: str = TILE_CACHE_PURPOSE) -> bytes:
+        """This machine's 32-byte key for ``purpose`` (see
+        :func:`.licence.key_for_identity`) — what plugins seal their own
+        derived chart data with (the autorouting plugin's ``.mivnav``
+        artifacts). Raises when the fingerprint cannot be had (no
+        ``oexserverd``, or it fails).
+
+        The stable identity is remembered once known: it does not change
+        while the process runs (that is what makes it usable as a key),
+        and ``oexserverd -g`` costs a subprocess."""
+        with self._identity_lock:
+            if self._identity is None:
+                self._identity = machine_identity(*self.fingerprint())
+            identity = self._identity
+        return key_for_identity(identity, purpose)
 
     # -- licence -----------------------------------------------------------
 

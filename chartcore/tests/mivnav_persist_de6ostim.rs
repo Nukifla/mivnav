@@ -339,6 +339,7 @@ fn the_streamed_publish_writes_the_identical_file_one_band_at_a_time() {
         &a.hazard_rings,
         &a.directional,
         None,
+        None,
     )
     .expect("streamed publish succeeds");
 
@@ -390,6 +391,7 @@ fn build_and_publish_region_streaming_matches_the_in_memory_build_end_to_end() {
         region_extent(),
         CatzocMode::Off,
         None,
+        None,
     )
     .expect("streamed build + publish");
 
@@ -425,7 +427,7 @@ fn a_corrupted_portals_section_never_panics_and_never_answers_anyway() {
         .sections()
         .find(|e| {
             e.kind == SectionKind::Portals
-                && BandTag::parse(reader.section_bytes(*e))
+                && BandTag::parse(&reader.section_bytes(*e).unwrap())
                     .map(|t| t.band_index == 3)
                     .unwrap_or(false)
         })
