@@ -19,6 +19,8 @@ from pathlib import Path
 
 import chartcore
 
+from mivnav.memory import trim_heap
+
 from .admission import (
     DEFAULT_ADMIT_TIMEOUT,
     DEFAULT_RENDER_BUDGET,
@@ -26,7 +28,6 @@ from .admission import (
     TRIM_AFTER_BYTES,
     Admission,
     RenderGate,
-    trim_heap,
 )
 from .cache import SingleFlightLRU
 from .disk_tiles import DEFAULT_TILE_DISK_BUDGET, MISSING, DiskTileStore, tile_bounds_deg
@@ -707,7 +708,7 @@ class OchartsService:
     @staticmethod
     def _finish_render(admission: Admission) -> None:
         if admission.release() >= TRIM_AFTER_BYTES:
-            trim_heap()
+            trim_heap("a heavy tile render")
 
     def _cut_tile(self, cs: OchartsSet, z: int, x: int, y: int) -> bytes | None:
         # Selection + cut + mask + merge live in Rust; Python keeps only cell

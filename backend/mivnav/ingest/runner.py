@@ -18,6 +18,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Generic, TypeVar
 
+from mivnav.memory import trim_heap
+
 log = logging.getLogger(__name__)
 
 #: ``(min_lon, min_lat, max_lon, max_lat)`` — the one bbox shape every
@@ -135,7 +137,13 @@ class IngestRunner(Generic[S]):
 
     def _run_guarded(self, job: Callable[[], None], cancel_event: threading.Event) -> None:
         try:
-            job()
+            try:
+                job()
+            finally:
+                # A bake or build frees GBs when it ends, but glibc keeps it
+                # (see mivnav.memory); plugins' builds run through here too.
+                # Before the status settles, so "done" comes after it.
+                trim_heap(self.job_name)
             if cancel_event.is_set():
                 # Job returned normally but cancel was requested mid-run —
                 # still report cancelled, not "done".

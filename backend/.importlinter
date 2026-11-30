@@ -12,7 +12,9 @@ root_package = mivnav
 #                 POI's and satellite's own sidecar.py share — see that
 #                 module's docstring for why it is kernel, mirroring rescan),
 #                 system (the server's own version + release-updater
-#                 mechanics; no data provider, so not a feature)
+#                 mechanics; no data provider, so not a feature),
+#                 memory (malloc_trim after big transient work, for
+#                 features and plugins alike)
 #   features    — mivnav.features.{poi,satellite,ocharts,autopilot,
 #                 route} (each self-contained: store/service lifecycle,
 #                 routes + its one Feature registration, ingest runner where
@@ -63,6 +65,7 @@ source_modules =
     mivnav.sidecar
     mivnav.system
     mivnav.plugins
+    mivnav.memory
 forbidden_modules =
     mivnav.features
     mivnav.signalk
