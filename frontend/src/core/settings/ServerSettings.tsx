@@ -321,7 +321,6 @@ const AdvancedSection: Component<{ cfg: ServerConfigController }> = (props) => {
         | "cell_budget_bytes"
         | "tile_budget_bytes"
         | "hazard_budget_bytes"
-        | "land_bake_budget_bytes"
         | "render_budget_bytes",
     ) =>
     (value: string) => {
@@ -387,14 +386,6 @@ const AdvancedSection: Component<{ cfg: ServerConfigController }> = (props) => {
         disabled={locked()}
         value={inMb(oc().hazard_budget_bytes)}
         onCommit={saveMb("hazard_budget_bytes")}
-      />
-      <Field
-        label="Routing land-hazard-bake cache (MB)"
-        type="number"
-        disabled={locked()}
-        value={inMb(oc().land_bake_budget_bytes)}
-        onCommit={saveMb("land_bake_budget_bytes")}
-        hint="Not on any live route-planning path yet — a per-cell primitive built for a future search optimisation."
       />
       <Field
         label="Concurrent chart render memory (MB)"

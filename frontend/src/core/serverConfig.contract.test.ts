@@ -96,11 +96,6 @@ const BACKEND_ONLY: Record<string, string> = {
   // (signalkAccess.ts); nothing in the settings UI reads or writes it.
   "Config.signalk_client_id":
     "device identity minted by the access-request flow; never shown or edited",
-  // signalk_client_id's twin for the RouteIQ access-request grant — same
-  // reasoning, same posture: the backend mints and owns it end to end
-  // (the autorouting plugin), nothing in the settings UI reads or writes it.
-  "Config.routeiq_client_id":
-    "device identity minted by the RouteIQ access-request flow; never shown or edited",
   // The autopilot write token: a secret, always null on the wire (redacted),
   // obtained via the access-request handshake and never typed by hand. Its
   // presence is surfaced through meta.signalk_token_set, so — unlike the
@@ -108,11 +103,6 @@ const BACKEND_ONLY: Record<string, string> = {
   // document type models no signalk credentials at all.
   "CredentialsConfig.signalk":
     "write-only token from the access-request flow; presence shown via meta.signalk_token_set",
-  // CredentialsConfig.signalk's exact twin for RouteIQ's own access-request
-  // grant — a write-only token, presence shown via meta.routeiq_token_set
-  // (the autorouting plugin's RouteIQ access UI), never modelled as an editable field.
-  "CredentialsConfig.routeiq":
-    "write-only token from the RouteIQ access-request flow; presence shown via meta.routeiq_token_set",
   // The boat-wide mivport login: the token is a secret (redacted on the
   // wire), set and dropped only by /mivport/account/{login,register,device,
   // logout}; the username and role reach the UI through GET /mivport/account

@@ -160,7 +160,7 @@ pub const TRIGGER_TSS_BOUNDARY: u32 = 1 << 5;
 // seams, until §4.2's stitch table is consumed by the component sweep.
 // The natural home is the same targeted second pass the topology
 // bottleneck trigger below needs, reusing
-// `routing::raster::distance_field::DistanceField` rather than a second
+// `routing::distance_field::DistanceField` rather than a second
 // Felzenszwalb–Huttenlocher implementation.
 pub const TRIGGER_NARROW_WATER: u32 = 1 << 6;
 /// §4.3's "a topology bottleneck identified in §8". **Not implemented in

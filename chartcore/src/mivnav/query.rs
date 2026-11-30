@@ -12,7 +12,7 @@
 //! §12.1's full pipeline is "topology search over portals/shortcuts →
 //! corridor-local clearance DT → fine search reusing
 //! `routing::artifact::search`'s grid A* → simplification → exact
-//! verification (`routing::raster::verify_route_legs`)". Still missing:
+//! verification (`routing::corridor::verify_route_legs`)". Still missing:
 //! the corridor-local clearance DT, the fine grid search itself,
 //! simplification, and §16's exact verification — this module has
 //! nothing yet that has looked at a single real depth sounding or hazard
@@ -1535,7 +1535,7 @@ fn finest_compilation_scale(cells: &[&Cell]) -> u32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerificationStatus {
     /// Every leg was confirmed clear of the hard-constraint union by
-    /// `routing::raster::verify_route_legs` (§16's exact check).
+    /// `routing::corridor::verify_route_legs` (§16's exact check).
     Verified,
     /// At least one leg could not be confirmed clear — the same meaning
     /// [`crate::routing::ArtifactRoute::approximate_legs`] carries. The
@@ -3056,7 +3056,7 @@ mod tests {
         // arithmetic; neither is reachable from here, both are three
         // lines).
         use crate::coords::sm_from_world;
-        use crate::routing::raster::{
+        use crate::routing::corridor::{
             CORRIDOR_PAD_CAP_M, CORRIDOR_PAD_FACTORS, CORRIDOR_PAD_FLOOR_M,
         };
 

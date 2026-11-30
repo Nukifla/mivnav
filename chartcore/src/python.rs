@@ -4,9 +4,11 @@
 //! Python bindings (`pyo3` feature): the chartcore↔backend bridge. Everything
 //! touching decrypted chart data runs in-process here, so the decoded cell
 //! model never crosses the daemon→client named pipe (see [`crate::oex`]).
-//! Besides tiling it exposes the auto-routing surface — [`HazardIndex`],
-//! `shortest_path`, `routing_corridor_bbox`, `macro_route`, `graph_route`
-//! (see [`crate::routing`]).
+//! Besides tiling it exposes the auto-routing surface — the fine search
+//! (`artifact_route`), the `.mivnav` engine (`mivnav_route`,
+//! `mivnav_coarse_route`, the build), `routing_corridor_bbox`, and
+//! [`HazardIndex`]/`verify_route` for checking a drawn route (see
+//! [`crate::routing`]).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -500,76 +502,6 @@ impl Cell {
             .map(|inner| HazardIndex { inner })
     }
 
-    /// The TSS-family "prefer to avoid" ring union for this cell —
-    /// traffic lanes, roundabouts, crossings, precautionary areas.
-    /// UNBUFFERED (no `margin_m`, unlike `hazard_index`): a legal-to-
-    /// cross preference zone has no clearance margin of its own the way
-    /// a charted hazard does. `None` when this cell charts none of those
-    /// classes. See `crate::routing::preference` for exactly which
-    /// classes and why (deliberately not the inshore traffic zone).
-    fn tss_union(&self, py: Python<'_>) -> Option<HazardIndex> {
-        py.detach(|| crate::routing::build_tss_union(self.tiler.cell()))
-            .map(|inner| HazardIndex { inner })
-    }
-
-    /// The preferred-route "prefer if it connects" ring union for this
-    /// cell — `FAIRWY`/`RECTRC`/`NAVLNE`/`DWRTPT`, unioned into ONE set
-    /// (`crate::routing::preference`'s own docs have the full reasoning
-    /// for folding all four into one union/weight rather than one per
-    /// class). Same unbuffered-for-area reasoning as `tss_union`; a
-    /// line-charted `NAVLNE`/`RECTRC` gets a small fixed buffer instead —
-    /// see `crate::routing::hazards::push_preferred_route_geometry`.
-    /// `None` when this cell charts none of the four. Method name kept as
-    /// `fairway_union` (not renamed to something like
-    /// `preferred_route_union`) so the Python call site
-    /// (`mivnav.features.routing.hazards.preference_indexes_for_line`)
-    /// needed no change for this broadened scope.
-    fn fairway_union(&self, py: Python<'_>) -> Option<HazardIndex> {
-        py.detach(|| crate::routing::build_preferred_route_union(self.tiler.cell()))
-            .map(|inner| HazardIndex { inner })
-    }
-
-    /// The "don't linger over/anchor near this" soft-avoid ring union for
-    /// this cell — `CBLSUB` (submarine cable), `PIPSOL` (submarine
-    /// pipeline). UNBUFFERED-when-Area/nominally-buffered-when-Point-or-
-    /// Line, same convention as `tss_union`/`fairway_union` — neither
-    /// class ever charts Area geometry, so this is always nominally
-    /// buffered in practice. `None` when this cell charts neither class.
-    /// See `crate::routing::preference::build_cable_union`'s own docs
-    /// (and `CABLE_AVOID_CLASSES`'s, for why this is a SEPARATE weight
-    /// from `caution_union` below rather than one shared dial).
-    fn cable_union(&self, py: Python<'_>) -> Option<HazardIndex> {
-        py.detach(|| crate::routing::build_cable_union(self.tiler.cell()))
-            .map(|inner| HazardIndex { inner })
-    }
-
-    /// The "navigate with general caution" soft-avoid ring union for this
-    /// cell — `ACHARE`/`CTNARE`, plus any `RESARE`/`MIPARE` NOT already
-    /// hard-blocked by `Cell.hazard_index(...)`'s own entry-prohibited
-    /// check (`RESTRN` containing `7`) — see
-    /// `crate::routing::preference::build_caution_union`'s own docs for
-    /// the full "never both, never neither" composition rule between this
-    /// and `hazard_index`. `None` when this cell charts none of them.
-    fn caution_union(&self, py: Python<'_>) -> Option<HazardIndex> {
-        py.detach(|| crate::routing::build_caution_union(self.tiler.cell()))
-            .map(|inner| HazardIndex { inner })
-    }
-
-    /// The low-confidence-survey soft-avoid ring union for this cell — the
-    /// union of every `M_QUAL` zone whose `CATZOC` reads as C, D, or U (or
-    /// carries no `CATZOC` at all — see
-    /// `crate::routing::preference::build_low_confidence_survey_union`'s
-    /// own docs for the CATZOC threshold and why a CATZOC-less zone counts
-    /// too). UNBUFFERED, same convention as `tss_union`/`fairway_union`/
-    /// `cable_union`/`caution_union` — `M_QUAL` is Area-only per the real
-    /// S-57 catalogue, so no point/line buffering path is ever exercised.
-    /// `None` when this cell charts no `M_QUAL` at all, or only zones at or
-    /// above grade B.
-    fn survey_union(&self, py: Python<'_>) -> Option<HazardIndex> {
-        py.detach(|| crate::routing::build_low_confidence_survey_union(self.tiler.cell()))
-            .map(|inner| HazardIndex { inner })
-    }
-
     /// The `UNSARE` (unsurveyed area) ring union for this cell ALONE — NOT
     /// the same object `survey_union` returns, even though `UNSARE`
     /// contributes to that union too (see
@@ -600,67 +532,6 @@ impl Cell {
     fn openable_bridge_union(&self, py: Python<'_>, air_draft_m: f64) -> Option<HazardIndex> {
         py.detach(|| crate::routing::build_openable_bridge_union(self.tiler.cell(), air_draft_m))
             .map(|inner| HazardIndex { inner })
-    }
-
-    /// The "wrong side of a lateral mark" penalty ring union for this
-    /// cell, given the straight `(from_lon, from_lat)` -> `(to_lon,
-    /// to_lat)` reference bearing the whole request is judged against —
-    /// see `crate::routing::buoyage` for what "wrong side" means and why
-    /// it needs a direction of travel at all, unlike `tss_union`/
-    /// `fairway_union`. `region` is `"A"`/`"B"` (case-sensitive,
-    /// `mivnav.features.routing.config.RoutingConfig.iala_region`'s own
-    /// wire shape); anything else is treated as `"A"`, the more common
-    /// region and this project's own default — a config-validation
-    /// concern the Python side's `Literal["A", "B"]` field already
-    /// enforces before this is ever called, not a case this needs to
-    /// reject. `None` when this cell charts no classifiable lateral mark
-    /// near the route, or when `from == to`.
-    #[pyo3(signature = (from_lon, from_lat, to_lon, to_lat, region, radius_m))]
-    #[allow(clippy::too_many_arguments)]
-    fn buoyage_penalty(
-        &self,
-        py: Python<'_>,
-        from_lon: f64,
-        from_lat: f64,
-        to_lon: f64,
-        to_lat: f64,
-        region: &str,
-        radius_m: f64,
-    ) -> Option<HazardIndex> {
-        let from = crate::coords::lat_lon_to_world(from_lat, from_lon);
-        let to = crate::coords::lat_lon_to_world(to_lat, to_lon);
-        let region = parse_iala_region(region);
-        py.detach(|| {
-            crate::routing::build_buoyage_penalty(self.tiler.cell(), from, to, region, radius_m)
-        })
-        .map(|inner| HazardIndex { inner })
-    }
-
-    /// The IALA region (`"A"`/`"B"`) this cell's own charted `M_NSYS`
-    /// meta-object declares, or `None` when it charts none — most cells
-    /// don't. `mivnav.features.routing.hazards` scans every candidate
-    /// cell for the first non-`None` answer, falling back to
-    /// `RoutingConfig.iala_region` when none has one. See
-    /// `crate::routing::buoyage::resolve_region`.
-    fn iala_region(&self) -> Option<&'static str> {
-        crate::routing::resolve_iala_region(self.tiler.cell()).map(|r| match r {
-            crate::routing::IalaRegion::A => "A",
-            crate::routing::IalaRegion::B => "B",
-        })
-    }
-
-    /// A precomputed, depth-independent distance-to-nearest-land-hazard
-    /// field over this cell's own full extent, buffered outward by
-    /// `margin_m` — see `crate::routing::raster::bake`'s own module docs
-    /// for what this is, why it exists standalone (not wired into the
-    /// live search — a smaller fix elsewhere closed the specific gap it
-    /// was built to investigate), and its self-limiting rule. `None` when
-    /// this cell charts no depth-independent hazard at all, or is too
-    /// large for a per-cell bake to be worth anything (that module's own
-    /// docs).
-    fn build_land_hazard_bake(&self, py: Python<'_>, margin_m: f64) -> Option<LandHazardBake> {
-        py.detach(|| crate::routing::CellHazardBake::build(self.tiler.cell(), margin_m))
-            .map(|inner| LandHazardBake { inner })
     }
 }
 
@@ -895,401 +766,13 @@ impl HazardIndex {
     }
 }
 
-/// Rough heap footprint of a [`LandHazardBake`]'s own distance field —
-/// same "estimate the actual resident size" role `hazard_bytes`/
-/// `cell_bytes` play for their own caches.
-fn land_bake_bytes(bake: &crate::routing::CellHazardBake) -> u64 {
-    bake.approx_bytes()
-}
-
-/// A precomputed, depth-independent distance-to-nearest-land-hazard field
-/// over one chart cell's own full extent (`crate::routing::raster::bake`).
-/// Handed out by [`Cell::build_land_hazard_bake`]. Opaque and immutable,
-/// same posture as [`HazardIndex`]: the field stays in Rust, Python only
-/// asks narrow questions.
-#[pyclass(module = "chartcore", frozen)]
-struct LandHazardBake {
-    inner: crate::routing::CellHazardBake,
-}
-
-#[pymethods]
-impl LandHazardBake {
-    /// (w, s, e, n) degrees — the cell's own extent this bake covers.
-    fn extent(&self) -> (f64, f64, f64, f64) {
-        self.inner.extent_lonlat()
-    }
-
-    #[getter]
-    fn cell_size_m(&self) -> f64 {
-        self.inner.cell_size_m()
-    }
-
-    #[getter]
-    fn dims(&self) -> (u32, u32) {
-        self.inner.dims()
-    }
-
-    /// Rough heap footprint, for the backend's own RAM budget
-    /// (`OchartsService.land_bakes`, a `SingleFlightLRU` keyed on cell +
-    /// margin — deliberately NOT depth, see this bake's own docs).
-    #[getter]
-    fn approx_bytes(&self) -> u64 {
-        land_bake_bytes(&self.inner)
-    }
-
-    /// Distance in real ground metres from `(lon, lat)` to the nearest
-    /// baked land hazard.
-    fn dist_m(&self, lon: f64, lat: f64) -> f64 {
-        self.inner.dist_m(lon, lat)
-    }
-
-    /// The minimum baked distance (ground metres) anywhere inside the
-    /// `(west, south, east, north)` degrees box — a coarse "how close does
-    /// charted land get in this smaller box" query cropped from the
-    /// already-built field, with no re-rasterizing. `None` when the box
-    /// doesn't overlap this bake's own extent at all.
-    fn min_dist_m_in_box(&self, west: f64, south: f64, east: f64, north: f64) -> Option<f64> {
-        self.inner.min_dist_m_in_box(west, south, east, north)
-    }
-
-    fn __repr__(&self) -> String {
-        let (w, s, e, n) = self.extent();
-        let (cols, rows) = self.dims();
-        format!(
-            "<LandHazardBake {cols}x{rows} @ {:.2}m/cell, extent ({w:.4}, {s:.4}, {e:.4}, {n:.4})>",
-            self.cell_size_m()
-        )
-    }
-}
-
-/// A found hazard-avoiding path (`crate::routing::raster::shortest_path`):
-/// waypoints in `(lon, lat)` order from start to end inclusive, total
-/// length in metres, and diagnostics from the search itself. Handed out by
-/// [`shortest_path`].
-#[pyclass(module = "chartcore", frozen)]
-struct RoutePath {
-    inner: crate::routing::RoutePath,
-}
-
-#[pymethods]
-impl RoutePath {
-    #[getter]
-    fn waypoints(&self) -> Vec<(f64, f64)> {
-        self.inner.waypoints.clone()
-    }
-
-    #[getter]
-    fn distance_m(&self) -> f64 {
-        self.inner.distance_m
-    }
-
-    /// One entry per LEG (`waypoints[i]` -> `waypoints[i+1]`,
-    /// `len(waypoints) - 1` entries): `True` where that leg is a
-    /// straight-line stand-in rather than an exactly-verified result —
-    /// the true start/end itself unreachable (inside the hazard union,
-    /// or no real path connects at all), OR any OTHER leg the final
-    /// route-wide verification pass couldn't confirm exact at this
-    /// grid's own resolution — see
-    /// `crate::routing::raster::shortest_path_weighted`'s own docs for
-    /// the mechanism and why it checks every leg, not just the ends.
-    /// Every entry `False` is the ordinary, fully-exact case.
-    #[getter]
-    fn approximate_legs(&self) -> Vec<bool> {
-        self.inner.approximate_legs.clone()
-    }
-
-    /// `True` when `from`/`to` had nothing in the way and the raster grid
-    /// was never touched — the fast path, and the common case.
-    #[getter]
-    fn used_direct_line(&self) -> bool {
-        self.inner.diagnostics.used_direct_line
-    }
-
-    /// `(cols, rows)` of the search grid, or `(0, 0)` on the direct-line
-    /// fast path.
-    #[getter]
-    fn grid_dims(&self) -> (u32, u32) {
-        (
-            self.inner.diagnostics.grid_cols,
-            self.inner.diagnostics.grid_rows,
-        )
-    }
-
-    #[getter]
-    fn cell_size_m(&self) -> f64 {
-        self.inner.diagnostics.cell_size_m
-    }
-
-    #[getter]
-    fn blocked_cells(&self) -> u32 {
-        self.inner.diagnostics.blocked_cells
-    }
-
-    #[getter]
-    fn nodes_expanded(&self) -> u32 {
-        self.inner.diagnostics.nodes_expanded
-    }
-
-    /// How many corridor-widening retries the winning search attempt
-    /// needed — 0 on the common case (the tight first corridor found a
-    /// path).
-    #[getter]
-    fn corridor_widen_attempts(&self) -> u32 {
-        self.inner.diagnostics.corridor_widen_attempts
-    }
-
-    fn __repr__(&self) -> String {
-        let n_approx = self.inner.approximate_legs.iter().filter(|&&a| a).count();
-        let approx = if n_approx == 0 {
-            String::new()
-        } else {
-            format!(", {n_approx} approximate leg(s)")
-        };
-        format!(
-            "<RoutePath {} waypoints, {:.0}m{approx}>",
-            self.inner.waypoints.len(),
-            self.inner.distance_m
-        )
-    }
-}
-
-/// The shortest hazard-avoiding path from `(from_lon, from_lat)` to
-/// `(to_lon, to_lat)` — routed as far as the search honestly can reach
-/// even when the start or end itself sits inside a hazard, or no real
-/// path connects them at any corridor size tried, with a straight line
-/// stitched on for whatever it couldn't reach or verify (`RoutePath.
-/// approximate_legs` says which leg(s) — not only the first/last).
-/// `None` only in the genuinely pathological case where no water at all
-/// exists to route
-/// through near either point. See `crate::routing::raster`'s module docs
-/// for exactly what this does and does not check.
-///
-/// `hazard_indexes` are the [`HazardIndex`]es of every cell the route
-/// might cross, concatenated internally rather than re-unioned — a
-/// correct input for a route spanning several cells; rasterization only
-/// needs area membership per grid cell, which a flat concatenated ring set
-/// gives for free.
-///
-/// Releases the GIL: rasterizing a bounded grid and running A* over it is
-/// comfortably sub-second on real fixtures
-/// (`chartcore/tests/routing_de6ostim.rs`), but no reason to hold the GIL
-/// for it.
-///
-/// `shallow_avoidance_radius_m`/`shallow_avoidance_weight`,
-/// `lateral_margin_radius_m`, `tss_indexes`/`tss_avoidance_weight`,
-/// `fairway_indexes`/`fairway_preference_weight` (built from `Cell.
-/// fairway_union()` — despite the name, the UNIONED `FAIRWY`/`RECTRC`/
-/// `NAVLNE`/`DWRTPT` preferred-route family, not `FAIRWY` alone; see
-/// `crate::routing::preference`'s own docs for why all four share one
-/// union and one weight), `buoyage_indexes`/`buoyage_avoidance_weight`,
-/// `cable_indexes`/`cable_avoidance_weight` (built from `Cell.
-/// cable_union()` — `CBLSUB`/`PIPSOL`), `caution_indexes`/
-/// `caution_area_avoidance_weight` (built from `Cell.caution_union()` —
-/// `ACHARE`/`CTNARE` plus permitted-transit `RESARE`/`MIPARE`; see
-/// `crate::routing::preference`'s own docs for why cable and caution are
-/// two SEPARATE weights rather than one shared dial), and `survey_indexes`/
-/// `low_confidence_survey_avoidance_weight` (built from `Cell.
-/// survey_union()` — a low-confidence `M_QUAL`/`CATZOC` zone) each default
-/// to
-/// `0.0`/`[]`
-/// — OFF, byte-identical to calling `crate::routing::shortest_path`
-/// directly (matching `RoutingConfig`'s own defaults,
-/// `mivnav.features.routing.config`) — see
-/// `crate::routing::raster::shortest_path_weighted`'s own docs for what
-/// turning any of them on changes. `lateral_margin_radius_m` has no
-/// matching `_weight` param — unlike every other preference here it is
-/// not user-tunable, only its reach is (see `LATERAL_MARGIN_PREFERENCE_
-/// WEIGHT`'s own docs in `raster.rs`); `hazard_indexes` itself is
-/// expected to already be buffered by a small, fixed HARD floor only
-/// (`mivnav.features.routing.routes`'s `_HARD_LATERAL_FLOOR_M`), not the
-/// caller's full preferred margin — that preferred margin belongs here
-/// instead. `tss_indexes`/`fairway_indexes`/`cable_indexes`/
-/// `caution_indexes`/`survey_indexes` are `HazardIndex`es the same way
-/// `hazard_indexes` is,
-/// but built via `Cell.tss_union()`/`Cell.fairway_union()`/
-/// `Cell.cable_union()`/`Cell.caution_union()`/`Cell.survey_union()`
-/// instead of
-/// `Cell.hazard_index(...)`; `buoyage_indexes` likewise, via
-/// `Cell.buoyage_penalty(...)`.
-///
-/// `turn_cost_weight` — unlike every other preference above, it has no
-/// matching ring set: it charges a per-heading-change cost DURING the
-/// search itself (`crate::routing::raster::search_grid_with_turn_cost`),
-/// not a zone/distance term over charted geometry, so there is nothing
-/// for it to intersect against. `0.0` (the default) is OFF, byte-
-/// identical to every call before this parameter existed — see that
-/// function's own docs for the state-space expansion this turns on, its
-/// real measured cost, and the admissibility argument for why it needs
-/// no heuristic change.
-///
-/// `theta_star` — `false` by default, byte-identical to every call before
-/// this parameter existed. Switches the search to an any-angle Lazy
-/// Theta* (`crate::routing::raster::search_grid_theta_star`) instead of
-/// the plain grid search, but ONLY when every preference weight above is
-/// off — with any of them nonzero this silently falls back to the
-/// ordinary weighted search rather than erroring, and wins over
-/// `turn_cost_weight` if both are somehow set. See that function's own
-/// docs for the full mechanism and why composing it with a soft
-/// preference or turn cost is deliberately out of scope this round.
-#[pyfunction]
-#[pyo3(signature = (
-    from_lon, from_lat, to_lon, to_lat, hazard_indexes,
-    shallow_avoidance_radius_m=0.0, shallow_avoidance_weight=0.0,
-    lateral_margin_radius_m=0.0,
-    tss_indexes=vec![], tss_avoidance_weight=0.0,
-    fairway_indexes=vec![], fairway_preference_weight=0.0,
-    buoyage_indexes=vec![], buoyage_avoidance_weight=0.0,
-    cable_indexes=vec![], cable_avoidance_weight=0.0,
-    caution_indexes=vec![], caution_area_avoidance_weight=0.0,
-    survey_indexes=vec![], low_confidence_survey_avoidance_weight=0.0,
-    turn_cost_weight=0.0,
-    theta_star=false,
-))]
-#[allow(clippy::too_many_arguments)]
-fn shortest_path(
-    py: Python<'_>,
-    from_lon: f64,
-    from_lat: f64,
-    to_lon: f64,
-    to_lat: f64,
-    hazard_indexes: Vec<PyRef<'_, HazardIndex>>,
-    shallow_avoidance_radius_m: f64,
-    shallow_avoidance_weight: f64,
-    lateral_margin_radius_m: f64,
-    tss_indexes: Vec<PyRef<'_, HazardIndex>>,
-    tss_avoidance_weight: f64,
-    fairway_indexes: Vec<PyRef<'_, HazardIndex>>,
-    fairway_preference_weight: f64,
-    buoyage_indexes: Vec<PyRef<'_, HazardIndex>>,
-    buoyage_avoidance_weight: f64,
-    cable_indexes: Vec<PyRef<'_, HazardIndex>>,
-    cable_avoidance_weight: f64,
-    caution_indexes: Vec<PyRef<'_, HazardIndex>>,
-    caution_area_avoidance_weight: f64,
-    survey_indexes: Vec<PyRef<'_, HazardIndex>>,
-    low_confidence_survey_avoidance_weight: f64,
-    turn_cost_weight: f64,
-    theta_star: bool,
-) -> Option<RoutePath> {
-    let from = crate::coords::lat_lon_to_world(from_lat, from_lon);
-    let to = crate::coords::lat_lon_to_world(to_lat, to_lon);
-    let flatten = |idxs: &[PyRef<'_, HazardIndex>]| -> Vec<Vec<crate::coords::WorldXy>> {
-        idxs.iter()
-            .flat_map(|idx| idx.inner.rings.iter().cloned())
-            .collect()
-    };
-    let rings = flatten(&hazard_indexes);
-    let tss_rings = flatten(&tss_indexes);
-    let fairway_rings = flatten(&fairway_indexes);
-    let buoyage_rings = flatten(&buoyage_indexes);
-    let cable_rings = flatten(&cable_indexes);
-    let caution_rings = flatten(&caution_indexes);
-    let survey_rings = flatten(&survey_indexes);
-    py.detach(|| {
-        crate::routing::shortest_path_weighted(
-            from,
-            to,
-            &rings,
-            shallow_avoidance_radius_m,
-            shallow_avoidance_weight,
-            lateral_margin_radius_m,
-            &tss_rings,
-            tss_avoidance_weight,
-            &fairway_rings,
-            fairway_preference_weight,
-            &buoyage_rings,
-            buoyage_avoidance_weight,
-            &cable_rings,
-            cable_avoidance_weight,
-            &caution_rings,
-            caution_area_avoidance_weight,
-            &survey_rings,
-            low_confidence_survey_avoidance_weight,
-            turn_cost_weight,
-            theta_star,
-        )
-    })
-    .map(|inner| RoutePath { inner })
-}
-
-/// One more exact, geometry-only shortcut + re-verify pass over an
-/// ALREADY-ASSEMBLED waypoint chain (`waypoints`, `(lon, lat)` pairs, in
-/// order) — for `mivnav.features.routing.routes._stitch_macro_route`,
-/// whose own several independent `shortest_path` calls (one per
-/// consecutive macro-waypoint pair) get concatenated in PYTHON, a real
-/// waypoint boundary no single `shortest_path` call, and no in-crate
-/// caller of `crate::routing::raster::resimplify_and_reverify`, ever
-/// sees. See that function's own docs for the real bug this exists for
-/// (#owqqcdqe, 2026-08-10) — the SAME mechanism `shortest_path` already
-/// applies internally across its own spliced-in refinements, exposed here
-/// so a caller that assembles a route across SEVERAL separate
-/// `shortest_path` calls can apply it too, once, over the whole thing.
-///
-/// `hazard_indexes` should be the UNION relevant to the whole chain —
-/// concatenating every sub-leg's own candidate indexes is correct (same
-/// "flat concatenation, no re-union needed" reasoning `shortest_path`'s
-/// own docs already state for rasterization-only membership tests).
-///
-/// `None` when `waypoints` has fewer than 2 points — nothing to simplify,
-/// and the real callers of this (`_stitch_macro_route`) never have fewer
-/// than that; every OTHER input, even two identical points, gets a real
-/// (possibly single-leg) `RoutePath` back.
-#[pyfunction]
-fn resimplify_route(
-    waypoints: Vec<(f64, f64)>,
-    hazard_indexes: Vec<PyRef<'_, HazardIndex>>,
-) -> Option<RoutePath> {
-    if waypoints.len() < 2 {
-        return None;
-    }
-    let rings: Vec<Vec<crate::coords::WorldXy>> = hazard_indexes
-        .iter()
-        .flat_map(|idx| idx.inner.rings.iter().cloned())
-        .collect();
-    let diagnostics = crate::routing::RouteDiagnostics {
-        used_direct_line: false,
-        grid_cols: 0,
-        grid_rows: 0,
-        cell_size_m: 0.0,
-        blocked_cells: 0,
-        nodes_expanded: 0,
-        corridor_widen_attempts: 0,
-    };
-    Some(RoutePath {
-        inner: crate::routing::raster::resimplify_and_reverify(&waypoints, &rings, diagnostics),
-    })
-}
-
 /// Exact per-leg hazard check over a waypoint chain the caller supplies
-/// AS-IS — no search, no [`simplify_path`] shortcutting, no waypoint
-/// dropped or added. One `bool` per LEG (`waypoints.len() - 1`), `True`
-/// where that exact straight segment crosses `hazard_indexes`' own union
-/// at whatever `safety_depth_m`/`margin_m`/`air_draft_m` those indexes
-/// were already built at (the caller's job, same as every other entry
-/// point here — see [`shortest_path`]'s own docs for why depth/margin
-/// live in the index, not this call).
+/// AS-IS — no search, no waypoint dropped or added. One `bool` per LEG
+/// (`waypoints.len() - 1`), `True` where that exact straight segment
+/// crosses `hazard_indexes`' union at whatever depth/margin/air draft
+/// those indexes were built at. For the backend's `/routing/verify`.
 ///
-/// For `mivnav.features.routing.routes`' standalone route-safety-check
-/// endpoint: a user drew (or already has) a route this app never
-/// searched, and wants to know which legs of THAT EXACT route cross
-/// charted danger — deliberately NOT [`resimplify_route`], whose own
-/// [`simplify_path`] pass can drop a user's own waypoint wherever a later
-/// one is directly visible, which would silently renumber the legs a
-/// caller asked about. A flagged leg here is never a hedge the way
-/// [`RoutePath::approximate_legs`] sometimes is for a SEARCHED route —
-/// nothing here was ever rasterized, so [`verify_legs`]'s own geometry
-/// check is the whole answer, not an approximation of one.
-///
-/// `force_start`/`force_end` are both always `false` — unlike
-/// `resimplify_and_reverify`'s internal callers, there is no already-known
-/// "this endpoint was itself a forced stub" fact to defend in depth for
-/// here; every leg gets the same, ordinary, exact geometry check.
-///
-/// `waypoints` are `(lon, lat)`, matching [`shortest_path`]'s and
-/// [`resimplify_route`]'s own convention. Empty on fewer than 2
-/// waypoints — same "nothing to check" case [`resimplify_route`] returns
-/// `None` for, just shaped as an empty `Vec<bool>` instead since there is
-/// no route object to omit here.
+/// `waypoints` are `(lon, lat)`. Empty on fewer than 2 waypoints.
 #[pyfunction]
 fn verify_route(
     waypoints: Vec<(f64, f64)>,
@@ -1299,120 +782,14 @@ fn verify_route(
         .iter()
         .flat_map(|idx| idx.inner.rings.iter().cloned())
         .collect();
-    crate::routing::raster::verify_route_legs(&waypoints, &rings)
+    crate::routing::corridor::verify_route_legs(&waypoints, &rings)
 }
 
-/// `resimplify_route`'s more capable sibling: for the SAME already-
-/// assembled `(waypoints, approximate_legs)` chain, RE-SEARCHES every
-/// still-flagged run for a real detour (same mechanism `shortest_path`
-/// already applies internally via `refine_flagged_legs`) before doing the
-/// same final geometric resimplify pass — not just a shortcut collapse.
-///
-/// Why this is what `mivnav.features.routing.routes._stitch_macro_route`
-/// actually needs, not `resimplify_route` alone (#owqqcdqe, 2026-08-10,
-/// found live, the second half of the same bug): a pure geometric
-/// shortcut pass can only DROP an existing waypoint when two OTHER
-/// existing waypoints already see each other directly — it can never
-/// propose a genuinely NEW bend point. A macro-stitch seam flagged
-/// because BOTH adjacent sub-legs independently hit a real, small, local
-/// hazard right at their shared macro waypoint (found live: a shallow
-/// spot at the tip of a real headland) needs an actual RE-SEARCH of that
-/// stretch to find the small real detour around it.
-///
-/// `waypoints.len()` must be `approximate_legs.len() + 1` — a caller
-/// mistake here (not a routing outcome) raises rather than panicking
-/// across the pyo3 boundary. Preference weights/rings all default to
-/// `0.0`/`[]`, matching every other weighted entry point in this module.
-#[pyfunction]
-#[pyo3(signature = (
-    waypoints, approximate_legs, hazard_indexes,
-    shallow_avoidance_radius_m=0.0, shallow_avoidance_weight=0.0,
-    lateral_margin_radius_m=0.0,
-    tss_indexes=vec![], tss_avoidance_weight=0.0,
-    fairway_indexes=vec![], fairway_preference_weight=0.0,
-    buoyage_indexes=vec![], buoyage_avoidance_weight=0.0,
-    cable_indexes=vec![], cable_avoidance_weight=0.0,
-    caution_indexes=vec![], caution_area_avoidance_weight=0.0,
-    survey_indexes=vec![], low_confidence_survey_avoidance_weight=0.0,
-    turn_cost_weight=0.0,
-    theta_star=false,
-))]
-#[allow(clippy::too_many_arguments)]
-fn refine_route(
-    waypoints: Vec<(f64, f64)>,
-    approximate_legs: Vec<bool>,
-    hazard_indexes: Vec<PyRef<'_, HazardIndex>>,
-    shallow_avoidance_radius_m: f64,
-    shallow_avoidance_weight: f64,
-    lateral_margin_radius_m: f64,
-    tss_indexes: Vec<PyRef<'_, HazardIndex>>,
-    tss_avoidance_weight: f64,
-    fairway_indexes: Vec<PyRef<'_, HazardIndex>>,
-    fairway_preference_weight: f64,
-    buoyage_indexes: Vec<PyRef<'_, HazardIndex>>,
-    buoyage_avoidance_weight: f64,
-    cable_indexes: Vec<PyRef<'_, HazardIndex>>,
-    cable_avoidance_weight: f64,
-    caution_indexes: Vec<PyRef<'_, HazardIndex>>,
-    caution_area_avoidance_weight: f64,
-    survey_indexes: Vec<PyRef<'_, HazardIndex>>,
-    low_confidence_survey_avoidance_weight: f64,
-    turn_cost_weight: f64,
-    theta_star: bool,
-) -> PyResult<RoutePath> {
-    if waypoints.len() != approximate_legs.len() + 1 {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "refine_route: {} waypoints needs exactly {} approximate_legs, got {}",
-            waypoints.len(),
-            waypoints.len().saturating_sub(1),
-            approximate_legs.len()
-        )));
-    }
-    let flatten = |idxs: &[PyRef<'_, HazardIndex>]| -> Vec<Vec<crate::coords::WorldXy>> {
-        idxs.iter()
-            .flat_map(|idx| idx.inner.rings.iter().cloned())
-            .collect()
-    };
-    let rings = flatten(&hazard_indexes);
-    let tss_rings = flatten(&tss_indexes);
-    let fairway_rings = flatten(&fairway_indexes);
-    let buoyage_rings = flatten(&buoyage_indexes);
-    let cable_rings = flatten(&cable_indexes);
-    let caution_rings = flatten(&caution_indexes);
-    let survey_rings = flatten(&survey_indexes);
-    Ok(RoutePath {
-        inner: crate::routing::raster::refine_stitched_route(
-            waypoints,
-            approximate_legs,
-            &rings,
-            shallow_avoidance_radius_m,
-            shallow_avoidance_weight,
-            lateral_margin_radius_m,
-            &tss_rings,
-            tss_avoidance_weight,
-            &fairway_rings,
-            fairway_preference_weight,
-            &buoyage_rings,
-            buoyage_avoidance_weight,
-            &cable_rings,
-            cable_avoidance_weight,
-            &caution_rings,
-            caution_area_avoidance_weight,
-            &survey_rings,
-            low_confidence_survey_avoidance_weight,
-            turn_cost_weight,
-            theta_star,
-        ),
-    })
-}
-
-/// The lon/lat area `shortest_path(from_lon, from_lat, to_lon, to_lat,
-/// ...)` might actually search — `(w, s, e, n)` degrees, same convention
-/// `HazardIndex.extent` uses. A candidate-hazard-cell selection (e.g.
-/// `mivnav.features.routing.hazards._candidate_cells`) should bound itself
-/// to this box rather than a separately-tuned pad around the line's own
-/// span, so the two stay in sync as the search's own corridor sizing
-/// changes — see `crate::routing::raster::corridor_bbox_lonlat`'s docs.
+/// The lon/lat area the fine search (`artifact_route`) for this
+/// `from`/`to` might search — `(w, s, e, n)` degrees, same convention
+/// `HazardIndex.extent` uses. The backend selects candidate cells by this
+/// box so the two stay in sync — see
+/// `crate::routing::corridor::corridor_bbox_lonlat`.
 #[pyfunction]
 fn routing_corridor_bbox(
     from_lon: f64,
@@ -1423,185 +800,6 @@ fn routing_corridor_bbox(
     let from = crate::coords::lat_lon_to_world(from_lat, from_lon);
     let to = crate::coords::lat_lon_to_world(to_lat, to_lon);
     crate::routing::corridor_bbox_lonlat(from, to)
-}
-
-/// A coarse, land-only topological path over a MUCH larger area than
-/// [`shortest_path`] ever searches — for the case even that function's own
-/// per-leg refinement cannot reach at all: a real detour around a whole
-/// landmass, entirely outside its corridor's own reach by construction
-/// (e.g. the only water connection between two points on either side of a
-/// peninsula runs via a channel a hundred-plus nm off the direct line).
-/// See `crate::routing::raster::macro_route`'s own docs for the full
-/// mechanism, and `ROUTING_TODO.md`'s Limfjord entry for the real request
-/// that motivated this.
-///
-/// `land_indexes` are [`HazardIndex`]es built LAND-ONLY — the same
-/// `Cell.hazard_index(safety_depth_m, margin_m)` call every other hazard
-/// index uses, called with `safety_depth_m=0.0, margin_m=0.0` so only
-/// LNDARE (plus anything charted as always-dry) contributes, not the
-/// draft-dependent DEPARE/DRGARE shallow-water union a real request uses
-/// — draft is the FINE per-leg re-search's question, not this coarse
-/// topology pass's.
-///
-/// `extra_land_rings` are additional land polygon EXTERIOR rings as plain
-/// `[(lon, lat), ...]` lists, unioned in alongside `land_indexes` — for
-/// land truth OUTSIDE any installed chart's own coverage. Found live, not
-/// hypothetical: with nothing here, a macro request wandering past the
-/// edge of the boat's installed chart set sees a total absence of hazard
-/// rings in the gap (no chart there = nothing to select, not "unknown"),
-/// which this coarse pass — asking only "where is the land" — reads as
-/// open water, and drew a real macro path straight across tens of km of
-/// dry, populated land with no chart to catch it. The caller
-/// (`mivnav.features.routing.hazards`) supplies these from the bundled
-/// Natural Earth Admin-0 country polygons (`mivnav.geo.countries`) —
-/// chart-independent, global, and small enough to filter and pass on
-/// every macro attempt. Exterior rings only (no interior/hole rings): a
-/// lone, unpaired ring's own interior is exact under nonzero-winding
-/// fill regardless of which way it winds (see [`rasterize`]'s own docs),
-/// so dropping holes trades a bounded, minor over-caution near a large
-/// lake for never risking an inverted (open ↔ closed) hole-pairing bug —
-/// a right trade for a land source whose whole job is never being
-/// false-CLOSED that mistakenly, but even worse, never false-OPEN either.
-///
-/// Returns `None` when no macro-scale path exists either — the caller's
-/// existing straight-line-with-a-warning fallback stays the honest
-/// answer. A returned waypoint chain is a coarse GUIDE, not a route to
-/// sail as-is: re-run [`shortest_path`] leg by leg along it for the real,
-/// safe, draft-aware path (see `macro_route`'s own docs for why this is
-/// by design, not an oversight).
-///
-/// Releases the GIL for the same reason [`shortest_path`] does.
-#[pyfunction]
-#[pyo3(signature = (from_lon, from_lat, to_lon, to_lat, land_indexes, extra_land_rings=vec![], box_pad_m=250_000.0, cell_size_m=300.0, max_dim=800))]
-#[allow(clippy::too_many_arguments)]
-fn macro_route(
-    py: Python<'_>,
-    from_lon: f64,
-    from_lat: f64,
-    to_lon: f64,
-    to_lat: f64,
-    land_indexes: Vec<PyRef<'_, HazardIndex>>,
-    extra_land_rings: Vec<Vec<(f64, f64)>>,
-    box_pad_m: f64,
-    cell_size_m: f64,
-    max_dim: u32,
-) -> Option<Vec<(f64, f64)>> {
-    let from = crate::coords::lat_lon_to_world(from_lat, from_lon);
-    let to = crate::coords::lat_lon_to_world(to_lat, to_lon);
-    let mut land_rings: Vec<Vec<crate::coords::WorldXy>> = land_indexes
-        .iter()
-        .flat_map(|idx| idx.inner.rings.iter().cloned())
-        .collect();
-    land_rings.extend(extra_land_rings.iter().map(|ring| {
-        ring.iter()
-            .map(|&(lon, lat)| crate::coords::lat_lon_to_world(lat, lon))
-            .collect()
-    }));
-    py.detach(|| {
-        crate::routing::macro_route(from, to, &land_rings, box_pad_m, cell_size_m, max_dim)
-    })
-}
-
-/// A found path over [`graph_route`]'s adaptive graph: waypoints in
-/// `(lon, lat)` order, start to end inclusive, and total length in real
-/// ground metres. See `crate::routing::raster::graph::GraphRoute`'s own
-/// docs for what this is and deliberately is not.
-#[pyclass(module = "chartcore", frozen)]
-struct GraphRoute {
-    inner: crate::routing::GraphRoute,
-}
-
-#[pymethods]
-impl GraphRoute {
-    #[getter]
-    fn waypoints(&self) -> Vec<(f64, f64)> {
-        self.inner.waypoints.clone()
-    }
-
-    #[getter]
-    fn distance_m(&self) -> f64 {
-        self.inner.distance_m
-    }
-
-    fn __repr__(&self) -> String {
-        format!(
-            "<GraphRoute {} waypoints, {:.0}m>",
-            self.inner.waypoints.len(),
-            self.inner.distance_m
-        )
-    }
-}
-
-/// The ADAPTIVE-GRAPH search — a second, structurally different routing
-/// algorithm from [`shortest_path`]'s uniform raster grid, modelled on
-/// signalk-routeiq's own documented approach (see
-/// `crate::routing::raster::graph`'s own module docs for the mechanism
-/// and the three deliberate simplifications from a literal port, stated
-/// there, not here, so there is one place this gets out of date rather
-/// than two).
-///
-/// `hazard_indexes` is the same HARD safety union [`shortest_path`] takes
-/// (draft/margin already baked in). `fairway_indexes`/`tss_indexes`/
-/// `buoyage_indexes` are the SAME soft-preference ring sets
-/// [`shortest_path`]'s own optional layers take too — `fairway_indexes`
-/// carries the same unioned `FAIRWY`/`RECTRC`/`NAVLNE`/`DWRTPT`
-/// preferred-route family `Cell.fairway_union()` now builds, not `FAIRWY`
-/// alone. This function reuses them as flat zone-membership multipliers
-/// (RouteIQ's own documented
-/// `fairwayMultiplier` et al.), not [`shortest_path`]'s distance-graded
-/// `CostModel`; see the module docs for why. `min_clearance_m` is a
-/// vessel's own beam-based hard constraint (half beam plus whatever
-/// margin the caller wants, already combined).
-///
-/// Unlike `shortest_path`, this has no partial/"as close as it can get"
-/// fallback of its own: `None` when either endpoint is itself unsafe, or
-/// no path connects them within this search's own node/edge budget — the
-/// caller's existing straight-line-with-a-warning fallback is still the
-/// honest answer in that case.
-///
-/// Releases the GIL for the same reason `shortest_path` does.
-#[pyfunction]
-#[pyo3(signature = (
-    from_lon, from_lat, to_lon, to_lat, hazard_indexes,
-    fairway_indexes=vec![], tss_indexes=vec![], buoyage_indexes=vec![],
-    min_clearance_m=0.0,
-))]
-#[allow(clippy::too_many_arguments)]
-fn graph_route(
-    py: Python<'_>,
-    from_lon: f64,
-    from_lat: f64,
-    to_lon: f64,
-    to_lat: f64,
-    hazard_indexes: Vec<PyRef<'_, HazardIndex>>,
-    fairway_indexes: Vec<PyRef<'_, HazardIndex>>,
-    tss_indexes: Vec<PyRef<'_, HazardIndex>>,
-    buoyage_indexes: Vec<PyRef<'_, HazardIndex>>,
-    min_clearance_m: f64,
-) -> Option<GraphRoute> {
-    let from = crate::coords::lat_lon_to_world(from_lat, from_lon);
-    let to = crate::coords::lat_lon_to_world(to_lat, to_lon);
-    let flatten = |idxs: &[PyRef<'_, HazardIndex>]| -> Vec<Vec<crate::coords::WorldXy>> {
-        idxs.iter()
-            .flat_map(|idx| idx.inner.rings.iter().cloned())
-            .collect()
-    };
-    let hazard_rings = flatten(&hazard_indexes);
-    let fairway_rings = flatten(&fairway_indexes);
-    let tss_rings = flatten(&tss_indexes);
-    let buoyage_rings = flatten(&buoyage_indexes);
-    py.detach(|| {
-        crate::routing::graph_route(
-            from,
-            to,
-            &hazard_rings,
-            &fairway_rings,
-            &tss_rings,
-            &buoyage_rings,
-            min_clearance_m,
-        )
-    })
-    .map(|inner| GraphRoute { inner })
 }
 
 /// A found route from the `"artifact"` algorithm
@@ -1633,10 +831,10 @@ impl ArtifactRoute {
     }
 
     /// One entry per LEG (`len(waypoints) - 1`): `True` where the EXACT
-    /// verifier — `crate::routing::raster::verify_route_legs`, the same
+    /// verifier — `crate::routing::corridor::verify_route_legs`, the same
     /// function [`verify_route`] and `POST /routing/verify` already use,
     /// reused unmodified — could not confirm that leg clear of the hard
-    /// constraint union. Same meaning as `RoutePath.approximate_legs`.
+    /// constraint union.
     #[getter]
     fn approximate_legs(&self) -> Vec<bool> {
         self.inner.approximate_legs.clone()
@@ -1770,23 +968,19 @@ impl ArtifactRoute {
     }
 }
 
-/// The `"artifact"` algorithm — the FOURTH `routing.algorithm` entry,
-/// alongside `raster`/`routeiq`/`graph`, implementing
-/// `mivnav_routing_architecture_v3.md`'s own hard-constraint model. See
-/// `crate::routing::artifact`'s module docs for exactly which parts of
-/// that architecture are in and out of scope (the persisted `.mivnav`
-/// artifact, the depth-band ladder, the portal topology and directional
-/// transitions are all OUT).
+/// The fine search — `mivnav_routing_architecture_v3.md`'s
+/// hard-constraint model over one corridor (`crate::routing::artifact`).
+/// The backend runs it for every stitched leg and smoothing window;
+/// `mivnav_route` runs it for the direct search.
 ///
-/// Unlike [`shortest_path`]/[`graph_route`], this takes decoded
-/// **`Cell`s**, not prebuilt [`HazardIndex`]es: the whole point of the
+/// It takes decoded **`Cell`s**, not prebuilt [`HazardIndex`]es: the whole point of the
 /// algorithm is that it re-derives chart truth itself with a wider class
 /// list (`PONTON`/`FLODOC`/`HULKES`/`DAMCON`/`DYKCON`/`CAUSWY`/`PILPNT`/
 /// `MORFAC`/`GATCON`, `SOUNDG`, `PIPOHD`/`CONVYR`, `RESARE` `RESTRN=8`,
 /// `MARCUL`/`FSHFAC`, `UNSARE`, absent `M_COVR`), and with a per-feature
 /// `CATZOC` buffer that no existing `HazardIndex` carries. Pass every
 /// cell the corridor might cross — `routing_corridor_bbox` gives the box
-/// to select them by, exactly as for `shortest_path`.
+/// to select them by.
 ///
 /// The three `artifact_*` options are this algorithm's own new config
 /// surface:
@@ -1815,8 +1009,7 @@ impl ArtifactRoute {
 /// (the same convention `Cell.hazard_index`'s `safety_depth_m` uses);
 /// `required_air_draft_m` is mast height, `0.0` = no overhead check at
 /// all; `lateral_margin_m` is buffered onto every hard feature as a HARD
-/// wall here (unlike the `raster` algorithm, where it is deliberately a
-/// soft preference — pass `0.0` if you want that behaviour). The six
+/// wall here. The six
 /// weights are the existing shared `RoutingConfig` dials, all defaulting
 /// to `0.0`/off. There is no shallow-water, lateral-clearance or buoyage
 /// term: those need machinery this MVP does not have (see the module
@@ -1825,10 +1018,9 @@ impl ArtifactRoute {
 /// `None` when no path exists within the corridor ladder, or when an
 /// endpoint is blocked and no navigable cell lies within the grace
 /// radius. There is no partial "get as close as you can" fallback — the
-/// caller's existing straight-line-with-a-warning path stays the honest
-/// answer, the same scope call [`graph_route`] makes.
+/// caller's straight-line-with-a-warning path stays the honest answer.
 ///
-/// Releases the GIL for the same reason [`shortest_path`] does.
+/// Releases the GIL: a search is pure CPU over owned data.
 #[pyfunction]
 #[pyo3(signature = (
     from_lon, from_lat, to_lon, to_lat, cells,
@@ -3065,7 +2257,7 @@ impl MivnavRoute {
 /// its rasterisation. A refined splice is kept only when it is no longer
 /// than the stretch it replaces AND its legs re-verify clear of the
 /// request's **draft-aware** hard-constraint union
-/// (`routing::raster::verify_route_legs`, the fine search's own §16
+/// (`routing::corridor::verify_route_legs`, the fine search's own §16
 /// verifier) — the pre-stored / re-derived hazard rings are HARD hazards
 /// at draft 0, so this second check is what stops a bend the fine search
 /// put in to clear a shoal being straightened aground.
@@ -3076,7 +2268,7 @@ impl MivnavRoute {
 /// == 0` (the default) disables the whole mechanism and the route is
 /// byte-for-byte `"artifact"`'s, exactly as before.
 ///
-/// Releases the GIL for the same reason [`shortest_path`] does.
+/// Releases the GIL: a search is pure CPU over owned data.
 #[pyfunction]
 #[pyo3(signature = (
     from_lon, from_lat, to_lon, to_lat, cells,
@@ -3317,7 +2509,7 @@ fn mivnav_route(
 /// This is deliberately NOT a routable answer on its own (§8.4: the
 /// topology is an acceleration structure, never the final word on
 /// routability — only the per-leg fine search + §16 verification is). Its
-/// only job is to escape `routing::raster`'s ±50 km straight-line
+/// only job is to escape the fine search's ±50 km straight-line
 /// corridor cap for a detour that genuinely leaves it — around an island,
 /// a peninsula, the whole top of a country — by using the portal graph's
 /// region-global connectivity, which has no such cap. See
@@ -3794,9 +2986,9 @@ fn refine_fine_route(
     // §9.3 grace bit) — acceptable since that flag never shapes or
     // refuses a route; see this function's docs for the one bounded
     // no-coverage case it can under-report.
-    let approximate_legs = crate::routing::raster::verify_route_legs(&lonlat, &vc.hard);
+    let approximate_legs = crate::routing::corridor::verify_route_legs(&lonlat, &vc.hard);
     let check_manually_legs =
-        crate::routing::raster::verify_route_legs(&lonlat, &vc.check_manually);
+        crate::routing::corridor::verify_route_legs(&lonlat, &vc.check_manually);
 
     Some(MivnavRefined {
         waypoints: lonlat,
@@ -5085,21 +4277,13 @@ pub fn chartcore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<S52>()?;
     m.add_class::<Coverage>()?;
     m.add_class::<HazardIndex>()?;
-    m.add_class::<LandHazardBake>()?;
-    m.add_class::<RoutePath>()?;
-    m.add_class::<GraphRoute>()?;
     m.add_class::<ArtifactRoute>()?;
     m.add_class::<MivnavRoute>()?;
     m.add_class::<MivnavCoarseRoute>()?;
     m.add_class::<MivnavBuildReport>()?;
     m.add_function(wrap_pyfunction!(charted_tiles, m)?)?;
-    m.add_function(wrap_pyfunction!(shortest_path, m)?)?;
-    m.add_function(wrap_pyfunction!(resimplify_route, m)?)?;
     m.add_function(wrap_pyfunction!(verify_route, m)?)?;
-    m.add_function(wrap_pyfunction!(refine_route, m)?)?;
     m.add_function(wrap_pyfunction!(routing_corridor_bbox, m)?)?;
-    m.add_function(wrap_pyfunction!(macro_route, m)?)?;
-    m.add_function(wrap_pyfunction!(graph_route, m)?)?;
     m.add_function(wrap_pyfunction!(artifact_route, m)?)?;
     m.add_function(wrap_pyfunction!(artifact_route_debug, m)?)?;
     m.add_function(wrap_pyfunction!(ring_clip_probe, m)?)?;

@@ -9,9 +9,9 @@ from mivnav.features.ocharts.runtime import OchartsRuntime
 
 
 def ocharts_data_provider(config: Config, runtime: OchartsRuntime) -> DataProvider:
-    """o-charts on-demand tiling — modelled as ONE provider: its four RAM
-    byte-LRUs (decoded cells, encoded tiles, routing `HazardIndex`es and
-    `LandHazardBake`s) share one policy shape and one combined budget, with
+    """o-charts on-demand tiling — modelled as ONE provider: its three RAM
+    byte-LRUs (decoded cells, encoded tiles, routing `HazardIndex`es) share
+    one policy shape and one combined budget, with
     ``stats()`` reporting their breakdown separately."""
     o = config.ocharts
     service = runtime.service()
@@ -21,7 +21,6 @@ def ocharts_data_provider(config: Config, runtime: OchartsRuntime) -> DataProvid
             "cell_cache": service.cells.stats(),
             "tile_cache": service.tiles.stats(),
             "hazard_cache": service.hazards.stats(),
-            "land_bake_cache": service.land_bakes.stats(),
             "render_gate": service.render_gate.stats(),
             "sets": len(service.sets()),
         }
@@ -33,8 +32,7 @@ def ocharts_data_provider(config: Config, runtime: OchartsRuntime) -> DataProvid
         cache=CachePolicy(
             budget_bytes=o.cell_budget_bytes
             + o.tile_budget_bytes
-            + o.hazard_budget_bytes
-            + o.land_bake_budget_bytes,
+            + o.hazard_budget_bytes,
             tier="ram",
             negative="error-memo",
             single_flight=True,

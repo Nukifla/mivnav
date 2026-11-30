@@ -92,40 +92,8 @@ DEFAULT_TILE_BUDGET = 2048 * 1024 * 1024
 # hazards`/`hazard_index` below, and the autorouting plugin's notes
 # ("HazardIndex cache"): `/routing/plan` rebuilt every candidate cell's
 # hazard union on every request, measured as the largest remaining
-# per-request cost (~0.44s/request even with the cell itself warm) before
-# the raster rewrite.
+# per-request cost (~0.44s/request even with the cell itself warm).
 DEFAULT_HAZARD_BUDGET = 32 * 1024 * 1024
-# `chartcore.LandHazardBake`s, keyed on (cell, margin_m) — deliberately NOT
-# depth (see `OchartsService.land_bakes`/`land_bake` below): a per-cell,
-# depth-independent land-hazard distance field, one whole-cell bake per
-# margin a caller has actually asked for. Not on any live serve path today
-# (`chartcore::routing::raster::bake`'s own module docs — a smaller fix
-# elsewhere closed the resolution-miss gap this was built to investigate),
-# but it is a real cache with a real byte cost once anything DOES build one,
-# so it gets its own budget rather than sharing `hazard_budget` silently.
-DEFAULT_LAND_BAKE_BUDGET = 16 * 1024 * 1024
-
-# Same role as TILE_SCHEMA_VERSION above, for `land_bake`'s own RAM cache
-# (`land_bake_key`): a hand-bumped counter for "the BUILD, not the input,
-# changed" — any chartcore-side change to `Cell::build_land_hazard_bake`
-# (its distance-field algorithm, its self-limiting MAX_CELL_M/HARD_MAX_DIM
-# rule, depth-independence handling, ...) that alters a `LandHazardBake`
-# for the SAME decoded cell + margin_m must bump this, or a long-lived
-# process that already built and cached a bake under the old code keeps
-# handing it out unchanged after the fix lands — same "cache key doesn't
-# know the code changed" shape as `TILE_SCHEMA_VERSION`'s own docstring
-# warns about (a re-`load_cell` after `cs.sequence` bumps is the ONLY
-# other thing that would evict an entry, and a code-only fix bumps
-# neither). Not wired into any live serve path yet (see the budget
-# comment above), so nothing external can observe a stale bake through an
-# HTTP ETag the way a stale tile can today — but the RAM cache itself
-# already has the identical staleness shape as soon as ANYTHING calls
-# `land_bake` more than once across a code change, so this is threaded
-# through now rather than left for whoever wires in the first live
-# consumer to discover missing, the same way TILE_SCHEMA_VERSION's own
-# history (v29-v35 above) shows is easy to forget under real time
-# pressure.
-LAND_BAKE_SCHEMA_VERSION = 1
 
 # Warm overview cells in background (see .warm); on by default since the
 # boat's server is always-on, mostly idle, and charts are local — only
@@ -226,7 +194,6 @@ class OchartsService:
         cell_budget: int = DEFAULT_CELL_BUDGET,
         tile_budget: int = DEFAULT_TILE_BUDGET,
         hazard_budget: int = DEFAULT_HAZARD_BUDGET,
-        land_bake_budget: int = DEFAULT_LAND_BAKE_BUDGET,
         s52_path: Path | None = None,
         rescan_interval: float | None = None,
         warm_overview: bool = DEFAULT_WARM_OVERVIEW,
@@ -287,12 +254,6 @@ class OchartsService:
         # `hazard_index` below.
         # A third RAM byte-LRU sibling to `cells`/`tiles`, same shape.
         self.hazards: SingleFlightLRU = SingleFlightLRU(hazard_budget)
-        # `chartcore.LandHazardBake`s, keyed on (set id, sequence, cell,
-        # margin_m) — NO depth in the key, deliberately (see
-        # `DEFAULT_LAND_BAKE_BUDGET`'s own docs and `land_bake_key`/
-        # `land_bake` below). A fourth RAM byte-LRU sibling to
-        # `cells`/`tiles`/`hazards`, same shape.
-        self.land_bakes: SingleFlightLRU = SingleFlightLRU(land_bake_budget)
         self.store = OchartsStore(self.sets_dir, self._read_header, rescan_interval)
         self._daemon = None
         self._daemon_lock = threading.Lock()
@@ -335,7 +296,6 @@ class OchartsService:
         self.cells.clear()
         self.tiles.clear()
         self.hazards.clear()
-        self.land_bakes.clear()
         self._seam_tiles.clear()
 
     # -- daemon ------------------------------------------------------------
@@ -361,13 +321,12 @@ class OchartsService:
                     )
                 self._daemon_error = None
                 # A restarted daemon may now succeed where a dead one failed;
-                # clear all four caches (cells, tiles, hazards, land bakes) so
+                # clear all three caches (cells, tiles, hazards) so
                 # a memoized decode failure doesn't stay a permanent hole even
                 # after recovery.
                 self.cells.clear_errors()
                 self.tiles.clear_errors()
                 self.hazards.clear_errors()
-                self.land_bakes.clear_errors()
                 return self._daemon
             except Exception as e:
                 self._daemon_error = str(e)
@@ -546,38 +505,6 @@ class OchartsService:
             return idx, idx.approx_bytes if idx is not None else 1
 
         return self.hazards.get(self.land_hazard_key(cs, cell, margin_m), load)
-
-    def land_bake_key(self, cs: OchartsSet, cell: CellInfo, margin_m: float) -> tuple:
-        """Land-bake cache key: `LAND_BAKE_SCHEMA_VERSION` plus `cell_key`
-        plus `margin_m` ONLY — no `safety_depth_m`, unlike `hazard_key`. A
-        `chartcore.LandHazardBake` is depth-independent by construction
-        (`chartcore::routing::raster::bake`'s own docs), so the same bake
-        genuinely serves every depth a caller might separately ask for;
-        folding depth into this key would just fragment one real cache
-        entry into several identical ones. See `LAND_BAKE_SCHEMA_VERSION`'s
-        own docs for why the version rides along even though nothing
-        external depends on it yet."""
-        return ("land_bake", LAND_BAKE_SCHEMA_VERSION, *self.cell_key(cs, cell), margin_m)
-
-    def land_bake(self, cs: OchartsSet, cell: CellInfo, margin_m: float):
-        """The cell's `chartcore.LandHazardBake` at `margin_m` — cached, or
-        built now via `load_cell` (itself cached). Same "`None` is a
-        legitimate cached value" contract `hazard_index` already has: a
-        cell with no depth-independent hazard, or too large to bake usefully
-        (`CellHazardBake::build`'s own self-limiting rule), caches `None`
-        rather than re-attempting the build on every call.
-
-        Not called anywhere on a live serve path yet — see this module's
-        own `DEFAULT_LAND_BAKE_BUDGET` docs for why the cache exists
-        regardless.
-        """
-
-        def load():
-            decoded = self.load_cell(cs, cell)
-            bake = decoded.build_land_hazard_bake(margin_m)
-            return bake, bake.approx_bytes if bake is not None else 1
-
-        return self.land_bakes.get(self.land_bake_key(cs, cell, margin_m), load)
 
     # -- catalog / tiles ---------------------------------------------------
 

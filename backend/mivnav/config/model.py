@@ -507,37 +507,6 @@ class SignalKCredentials(Frozen):
         return _reveal_or_mask(value, info)
 
 
-class RouteIQCredentials(Frozen):
-    """The write token for a signalk-routeiq plugin's own HTTP API
-    (``/plugins/signalk-routeiq/router/...``) — the alternative routing
-    ALGORITHM (the autorouting plugin's ``algorithm == "routeiq"``,
-    ``plugins/autorouting/backend/config.py``), not the boat's own SignalK
-    connection. Kept in core so the credentials file stays core-only.
-
-    A SEPARATE credential from :class:`SignalKCredentials` above, on
-    purpose, even though both are obtained from — and typically point at —
-    the same physical SignalK box: this one's own access-request grant is
-    independently revocable in the SignalK admin, and its own
-    ``routeiq_client_id`` (``Config``, top-level, same reasoning as
-    ``signalk_client_id``) is a genuinely different device identity to
-    SignalK, since a re-request has to reference the same id the earlier
-    grant was tied to. Confirmed by probing a real signalk-routeiq install
-    directly: every one of its routes (including the main ``POST /route``)
-    answers `401 — Please Login` unauthenticated, even though the plain
-    SignalK REST API right beside it is open for reads.
-
-    Stored in plaintext in its own 0600 file, same posture as the o-charts
-    password and the SignalK write token beside it — private-network
-    deployment.
-    """
-
-    token: SecretStr = SecretStr("")
-
-    @field_serializer("token", when_used="json")
-    def _serialise_token(self, value: SecretStr, info: SerializationInfo) -> str:
-        return _reveal_or_mask(value, info)
-
-
 class MivportCredentials(Frozen):
     """The boat-wide mivport login (``features/poi/mivport/account.py``): a
     bearer token from ``POST /v1/auth/token`` or the device flow, never a
@@ -563,7 +532,6 @@ class MivportCredentials(Frozen):
 class CredentialsConfig(Frozen):
     ocharts: OchartsCredentials = Field(default_factory=OchartsCredentials)
     signalk: SignalKCredentials = Field(default_factory=SignalKCredentials)
-    routeiq: RouteIQCredentials = Field(default_factory=RouteIQCredentials)
     mivport: MivportCredentials = Field(default_factory=MivportCredentials)
 
 
@@ -575,7 +543,6 @@ CREDENTIALS_KEY = "credentials"
 SECRET_FIELDS: tuple[tuple[str, ...], ...] = (
     (CREDENTIALS_KEY, "ocharts", "password"),
     (CREDENTIALS_KEY, "signalk", "token"),
-    (CREDENTIALS_KEY, "routeiq", "token"),
     (CREDENTIALS_KEY, "mivport", "token"),
 )
 
@@ -612,14 +579,6 @@ class Config(Frozen):
     # Top-level, not inside `signalk`: not a connection setting, so minting
     # it doesn't tear down and re-dial the boat's SignalKService.
     signalk_client_id: str = ""
-    # `signalk_client_id`'s twin for the RouteIQ access-request grant
-    # (`RouteIQCredentials`; used by the autorouting plugin's `routeiq.py`) — a
-    # SEPARATE device identity, minted independently the first time THAT
-    # flow runs, so the two grants stay independently revocable in the
-    # SignalK admin even though both typically point at the same box. Same
-    # "top-level, not a secret, changing it re-dials nothing" reasoning as
-    # `signalk_client_id`.
-    routeiq_client_id: str = ""
     # Boat-wide named areas of interest (see :class:`Region`), shared by
     # every bake picker. A bare `POST /ingest/poi` bakes the FIRST region.
     # Non-empty so there is always a default (Solent).

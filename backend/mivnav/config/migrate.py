@@ -58,6 +58,8 @@ DROPS: dict[str, set[str]] = {
         "finest_fill_max_cells",
         "finest_fill_reach",
         "sets_dir",
+        # The raster router's land-bake cache, removed with it.
+        "land_bake_budget_bytes",
     },
     "poi": {"dir"},
     "satellite": {"dir"},
@@ -74,7 +76,10 @@ MOVES: tuple[tuple[str, str, str], ...] = (
 #: Top-level sections retired OUTRIGHT (the section itself no longer exists,
 #: unlike a DROPS field within a section the model still declares). See
 #: docs/architecture/config-migrate.md.
-RETIRED_SECTIONS: frozenset[str] = frozenset({"charts", "osm"})
+RETIRED_SECTIONS: frozenset[str] = frozenset(
+    # `routeiq_client_id`: a top-level field, gone with the RouteIQ engine.
+    {"charts", "osm", "routeiq_client_id"}
+)
 
 #: Provider ids retired outright — a ``datasets`` entry naming one is DROPPED
 #: on load; baked bytes are left on disk (logged), not deleted. See

@@ -75,12 +75,11 @@ export interface OchartsServerConfig {
    * not "unset"; unlike the password, null here means null. */
   s52_path: string | null;
   /** RAM byte-LRU budgets — shared `*_budget_bytes` vocabulary (M-DATA-2).
-   * o-charts has four: decoded cells, rendered tiles, `/routing/plan`'s
-   * HazardIndex unions, and per-cell LandHazardBakes. */
+   * o-charts has three: decoded cells, rendered tiles, and the routing
+   * HazardIndex unions. */
   cell_budget_bytes: number;
   tile_budget_bytes: number;
   hazard_budget_bytes: number;
-  land_bake_budget_bytes: number;
   /** NOT a cache: the admission budget for cold tile renders running at once,
    * in estimated peak RAM (3x the on-disk bytes of the cells each render loads;
    * mivnav.features.ocharts.admission). A heavier render still runs, alone. */
@@ -259,13 +258,6 @@ export interface ConfigMeta {
    * shown as "granted" vs "not configured"; the access-request button
    * (signalkAccess.ts) is how it becomes true. */
   signalk_token_set: boolean;
-  /** Whether the RouteIQ access token is configured, never its value —
-   * the autorouting plugin's RouteIQ section shows "connected" vs "not
-   * connected" from this, and its own access-request button is how it
-   * becomes true. A SEPARATE grant from
-   * `signalk_token_set`: RouteIQ is a plugin on the same box, but its own
-   * device access-request grant is independently revocable. */
-  routeiq_token_set: boolean;
   signalk_url: string;
   /** Random per-process, minted fresh each backend start, never persisted —
    * the only way a client can tell "backend restarted" apart from "config

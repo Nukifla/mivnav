@@ -1016,7 +1016,7 @@ fn extent_center(e: &Extent) -> WorldXy {
 /// `secant(lat)` factor here is what turns a *real ground* metre figure
 /// into the projected-metre figure that function expects.
 ///
-/// `pub(crate)`, not private: `routing::raster::shortest_path` reuses this
+/// `pub(crate)`, not private: the retired raster search reused this
 /// exact conversion for its own corridor padding and grid cell sizing —
 /// same "one reference latitude is accurate enough at coastal scale" call,
 /// no reason to duplicate the secant(lat) arithmetic a second time.

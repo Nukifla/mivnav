@@ -41,8 +41,7 @@
 //! - `chartcore::mivnav` (this module) — the *persisted artifact* proper:
 //!   a real on-disk file format (`format.rs`), the build pipeline that
 //!   emits it (§20), and the query path that searches the compiled topology
-//!   inside it. This is the `"mivnav"` algorithm, a fifth option alongside
-//!   `raster`/`routeiq`/`graph`/`artifact`.
+//!   inside it. The backend's router is built on it.
 //!
 //! The rule of thumb: if it has an `offset` and a `len`, it is this module.
 //! If it takes a `Vec<Cell>` and returns a route without ever touching the
@@ -70,7 +69,7 @@
 //! chain-contracted shortcuts ([`mod@shortcuts`]).
 //! `min_horizontal_width` is the plan's own portal-local Felzenszwalb–
 //! Huttenlocher distance transform, reusing
-//! `routing::raster::distance_field` (widened to `pub(crate)` for exactly
+//! `routing::distance_field` (widened to `pub(crate)` for exactly
 //! this): the widest disc of band-navigable water that can be centred on
 //! a crossing, measured in a window sized off the crossing's own run,
 //! rasterized at the FINER of the two tiles' cell sizes, saturating
