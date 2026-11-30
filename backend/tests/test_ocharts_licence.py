@@ -151,6 +151,26 @@ def test_the_key_is_bound_to_the_hardware_macs_and_the_uuid() -> None:
     assert licence.disk_key(*_fpr(1793938736, _HW, uuid="ffffffff-0000-0000-0000-000000000000")) != base
 
 
+def test_each_purpose_has_its_own_key_and_the_tile_cache_keeps_its_own() -> None:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    fpr = _fpr(1793938736, _HW)
+    # The tile cache's key, as it was derived before purposes existed —
+    # a change here would wipe every boat's pre-rendered tiles.
+    legacy = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=b"mivnav disk tile cache",
+        info=b"chacha20-poly1305 v1",
+    ).derive(licence.machine_identity(*fpr).encode())
+    assert licence.disk_key(*fpr) == legacy
+    assert licence.disk_key(*fpr, purpose="disk tile cache") == legacy
+    routing = licence.disk_key(*fpr, purpose="routing artifact")
+    assert len(routing) == 32 and routing != legacy
+    assert licence.key_for_identity(licence.machine_identity(*fpr), "routing artifact") == routing
+
+
 @pytest.mark.parametrize(
     "name, value",
     [
@@ -372,4 +392,29 @@ def test_no_disk_cache_no_check(tmp_path: Path) -> None:
         disk_key_source=lambda: (_ for _ in ()).throw(AssertionError("must not be asked")),
     )
     assert svc.status()["licence"] == {"state": "off"}
+    svc.close()
+
+
+def test_machine_key_asks_for_the_fingerprint_once_and_keys_per_purpose(tmp_path: Path) -> None:
+    svc = OchartsService(
+        sets_dir=tmp_path / "sets",
+        daemon_dir=tmp_path / "daemon",
+        work_dir=tmp_path / "work",
+        warm_overview=False,
+    )
+    calls = []
+    fpr = _fpr(1793938736, _HW)
+
+    def fingerprint():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("oexserverd not there yet")
+        return fpr
+
+    svc.fingerprint = fingerprint
+    with pytest.raises(RuntimeError):
+        svc.machine_key("routing artifact")  # a failure is not remembered
+    assert svc.machine_key("routing artifact") == licence.disk_key(*fpr, purpose="routing artifact")
+    assert svc.machine_key() == licence.disk_key(*fpr)
+    assert len(calls) == 2
     svc.close()

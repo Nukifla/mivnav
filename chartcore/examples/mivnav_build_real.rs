@@ -263,6 +263,7 @@ fn main() {
             &hazard_rings,
             &directional,
             Some(&StderrProgress),
+            None,
         )
         .expect("build bands + write artifact");
         let d_bw = t_bw.elapsed();

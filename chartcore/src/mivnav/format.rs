@@ -53,6 +53,8 @@ use std::fmt;
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use super::sealed::{is_sealed, ArtifactKey, SealedFile, SealedWriter, DEFAULT_CACHE_BYTES};
+
 /// File magic. ASCII on purpose: `file`/`strings`/a hex dump identify a
 /// `.mivnav` at a glance, same debuggability `pmtiles`' `b"PMTiles"` has.
 ///
@@ -143,8 +145,17 @@ pub const FLAG_VECTOR_REQUIRED: u8 = 1 << 7;
 pub enum FormatError {
     Io(io::Error),
     /// Structurally invalid artifact: bad magic, truncated, or a section
-    /// entry that points outside the file.
+    /// entry that points outside the file. Also a sealed block that fails
+    /// authentication ([`super::sealed`]).
     Format(String),
+    /// A sealed artifact ([`super::sealed`]) and no key to open it.
+    Locked,
+    /// A sealed artifact whose first block does not open under the key
+    /// given: sealed on another machine (or its first block is damaged).
+    WrongKey,
+    /// A plaintext artifact where a key was given — i.e. a sealed one was
+    /// required. Not yet sealed (see [`super::sealed::seal_artifact_in_place`]).
+    NotSealed,
 }
 
 impl fmt::Display for FormatError {
@@ -152,6 +163,18 @@ impl fmt::Display for FormatError {
         match self {
             FormatError::Io(e) => write!(f, "I/O error: {e}"),
             FormatError::Format(m) => write!(f, "invalid .mivnav artifact: {m}"),
+            FormatError::Locked => write!(
+                f,
+                "the .mivnav is sealed and this machine's key is not available"
+            ),
+            FormatError::WrongKey => write!(
+                f,
+                "the .mivnav does not open under this machine's key (sealed on another machine)"
+            ),
+            FormatError::NotSealed => write!(
+                f,
+                "the .mivnav is not sealed yet (a plaintext file from before encryption)"
+            ),
         }
     }
 }
@@ -906,19 +929,60 @@ impl<W: Write + Seek> ArtifactWriter<W> {
     }
 }
 
-/// Write a `.mivnav` artifact to `path` atomically.
-///
-/// The artifact is written to a temporary file **in the target directory**
-/// (so the rename stays within one filesystem), `sync_all`'d, and renamed
-/// over `path`. A concurrent reader holding the old file open — the backend
-/// keeps the artifact mmapped — keeps the old inode and never sees a
-/// truncated or half-written file. Writing in place would yank pages out
-/// from under it: a page access past the new EOF is a SIGBUS, which no
-/// error handling in the reader can catch.
-///
-/// Same skeleton as [`crate::pmtiles::write_archive_to_path`], which is the
-/// repo's one settled convention for publishing a large derived artifact;
-/// only the inner writing differs.
+/// Where [`write_artifact_atomically`] writes: the temp file, plain or
+/// through a [`SealedWriter`]. One concrete type so the section writers
+/// (generic over `Write + Seek`) and the callers' closures stay as they
+/// were.
+pub enum ArtifactSink {
+    Plain(io::BufWriter<std::fs::File>),
+    Sealed(SealedWriter<io::BufWriter<std::fs::File>>),
+}
+
+impl ArtifactSink {
+    /// Seal the remaining blocks (sealed) and hand back the file.
+    fn into_file(self) -> io::Result<std::fs::File> {
+        let buffered = match self {
+            ArtifactSink::Plain(w) => w,
+            ArtifactSink::Sealed(w) => w.finish()?,
+        };
+        buffered
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)
+    }
+}
+
+impl Write for ArtifactSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            ArtifactSink::Plain(w) => w.write(buf),
+            ArtifactSink::Sealed(w) => w.write(buf),
+        }
+    }
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        match self {
+            ArtifactSink::Plain(w) => w.write_all(buf),
+            ArtifactSink::Sealed(w) => w.write_all(buf),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            ArtifactSink::Plain(w) => w.flush(),
+            ArtifactSink::Sealed(w) => w.flush(),
+        }
+    }
+}
+
+impl Seek for ArtifactSink {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        match self {
+            ArtifactSink::Plain(w) => w.seek(to),
+            ArtifactSink::Sealed(w) => w.seek(to),
+        }
+    }
+}
+
+/// Write a `.mivnav` artifact to `path` atomically, in plaintext. See
+/// [`write_artifact_atomically_sealed`].
 pub fn write_artifact_atomically<F>(
     path: &Path,
     chart_set: ChartSetIdentity,
@@ -926,7 +990,38 @@ pub fn write_artifact_atomically<F>(
     write_body: F,
 ) -> io::Result<()>
 where
-    F: FnOnce(&mut ArtifactWriter<io::BufWriter<std::fs::File>>) -> io::Result<()>,
+    F: FnOnce(&mut ArtifactWriter<ArtifactSink>) -> io::Result<()>,
+{
+    write_artifact_atomically_sealed(path, chart_set, versions, None, write_body)
+}
+
+/// Write a `.mivnav` artifact to `path` atomically — sealed under `key`
+/// ([`super::sealed`]) when one is given, plaintext otherwise.
+///
+/// The artifact is written to a temporary file **in the target directory**
+/// (so the rename stays within one filesystem), `sync_all`'d, and renamed
+/// over `path`. A concurrent reader holding the old file open — the backend
+/// keeps the artifact open — keeps the old inode and never sees a
+/// truncated or half-written file. Writing in place would yank pages out
+/// from under it: a page access past the new EOF is a SIGBUS, which no
+/// error handling in the reader can catch.
+///
+/// Sealed, no plaintext byte ever reaches the disk: the sealing writer
+/// holds the one block the header patch lands in (block 0) in memory
+/// until the end.
+///
+/// Same skeleton as [`crate::pmtiles::write_archive_to_path`], which is the
+/// repo's one settled convention for publishing a large derived artifact;
+/// only the inner writing differs.
+pub fn write_artifact_atomically_sealed<F>(
+    path: &Path,
+    chart_set: ChartSetIdentity,
+    versions: ArtifactVersions,
+    key: Option<&ArtifactKey>,
+    write_body: F,
+) -> io::Result<()>
+where
+    F: FnOnce(&mut ArtifactWriter<ArtifactSink>) -> io::Result<()>,
 {
     let file_name = path.file_name().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "output path has no file name")
@@ -939,15 +1034,17 @@ where
         std::process::id()
     ));
     let result = (|| {
-        let mut writer = ArtifactWriter::new(io::BufWriter::new(std::fs::File::create(&tmp)?))?;
+        let file = io::BufWriter::new(std::fs::File::create(&tmp)?);
+        let sink = match key {
+            None => ArtifactSink::Plain(file),
+            Some(key) => ArtifactSink::Sealed(SealedWriter::new(file, key)?),
+        };
+        let mut writer = ArtifactWriter::new(sink)?;
         write_body(&mut writer)?;
-        let buffered = writer.finish(chart_set, versions)?;
+        let sink = writer.finish(chart_set, versions)?;
         // flush and sync before the rename makes it visible: a reader must
         // never be able to open a complete-looking but unwritten file
-        buffered
-            .into_inner()
-            .map_err(io::IntoInnerError::into_error)?
-            .sync_all()?;
+        sink.into_file()?.sync_all()?;
         std::fs::rename(&tmp, path)
     })();
     if result.is_err() {
@@ -960,22 +1057,93 @@ where
 // Reader
 // ---------------------------------------------------------------------------
 
+/// Where an [`ArtifactReader`]'s plaintext bytes come from.
+enum Data<'a> {
+    /// In memory: an owned buffer, a test fixture, a caller's slice.
+    Bytes(Cow<'a, [u8]>),
+    /// A plaintext file, memory-mapped read-only. Pages are faulted in on
+    /// demand and are reclaimable page cache, not process heap.
+    Mapped(memmap2::Mmap),
+    /// A sealed file ([`super::sealed`]): pread + decrypt per block, into
+    /// a bounded cache.
+    Sealed(SealedFile),
+}
+
+impl Data<'_> {
+    fn len(&self) -> u64 {
+        match self {
+            Data::Bytes(b) => b.len() as u64,
+            Data::Mapped(m) => m.len() as u64,
+            Data::Sealed(s) => s.len(),
+        }
+    }
+
+    fn slice(&self) -> Option<&[u8]> {
+        match self {
+            Data::Bytes(b) => Some(b.as_ref()),
+            Data::Mapped(m) => Some(&m[..]),
+            Data::Sealed(_) => None,
+        }
+    }
+
+    /// `[offset, offset + len)`, borrowed when the bytes are in memory or
+    /// mapped, decrypted into an owned copy when sealed. Bounds-checked.
+    fn range(&self, offset: u64, len: u64) -> Result<Cow<'_, [u8]>, FormatError> {
+        let end = offset
+            .checked_add(len)
+            .filter(|&e| e <= self.len())
+            .ok_or_else(|| {
+                format_err(format!(
+                    "read [{offset}, +{len}) outside a {}-byte artifact",
+                    self.len()
+                ))
+            })?;
+        match self.slice() {
+            Some(b) => Ok(Cow::Borrowed(&b[offset as usize..end as usize])),
+            None => {
+                let Data::Sealed(s) = self else {
+                    unreachable!()
+                };
+                let len = usize::try_from(len)
+                    .map_err(|_| format_err("section larger than this machine's address space"))?;
+                Ok(Cow::Owned(s.read_range(offset, len)?))
+            }
+        }
+    }
+
+    /// Fill `buf` from `offset`. The random-access path: through the
+    /// sealed reader's block cache.
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), FormatError> {
+        match self {
+            Data::Sealed(s) => s.read_at(offset, buf),
+            _ => {
+                let src = self.range(offset, buf.len() as u64)?;
+                buf.copy_from_slice(&src);
+                Ok(())
+            }
+        }
+    }
+}
+
 /// A parsed `.mivnav` artifact: the header and section table, plus the
 /// bytes the sections point into.
 ///
-/// Byte ownership follows [`crate::pmtiles::Archive`] — [`from_file`] reads
-/// the file and owns the buffer, [`from_bytes`] takes an owned one — with
-/// one addition it does not need: [`from_slice`] borrows bytes the caller
-/// already has mapped. §15 mandates the artifact be memory-mapped, and
-/// chartcore has no mmap dependency (the backend maps files today), so the
-/// borrowed constructor is the seam that costs nothing now and needs no
-/// second reader type later. `Cow` keeps both in one type.
+/// Three byte sources behind one API: an in-memory buffer
+/// ([`from_bytes`]/[`from_slice`]), a memory-mapped plaintext file, or a
+/// sealed file ([`super::sealed`]) — the last two from [`open`]. Because
+/// a sealed file's bytes are not addressable in place, every accessor
+/// returns a [`Cow`] (borrowed when they are, a decrypted copy when not)
+/// and can fail (a block that does not authenticate). Big per-cell
+/// columns are never copied whole on the query side: read them with
+/// [`read_section_at`], which goes through the sealed reader's bounded
+/// block cache.
 ///
-/// [`from_file`]: ArtifactReader::from_file
 /// [`from_bytes`]: ArtifactReader::from_bytes
 /// [`from_slice`]: ArtifactReader::from_slice
+/// [`open`]: ArtifactReader::open
+/// [`read_section_at`]: ArtifactReader::read_section_at
 pub struct ArtifactReader<'a> {
-    data: Cow<'a, [u8]>,
+    data: Data<'a>,
     header: FileHeader,
     sections: Vec<SectionEntry>,
 }
@@ -985,6 +1153,7 @@ impl fmt::Debug for ArtifactReader<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ArtifactReader")
             .field("bytes", &self.data.len())
+            .field("sealed", &self.is_sealed())
             .field("header", &self.header)
             .field("sections", &self.sections)
             .finish()
@@ -992,27 +1161,66 @@ impl fmt::Debug for ArtifactReader<'_> {
 }
 
 impl ArtifactReader<'static> {
-    /// Read and parse a whole artifact file.
+    /// Open a plaintext artifact file (memory-mapped). For a file that may
+    /// be sealed, use [`ArtifactReader::open`].
     pub fn from_file(path: &Path) -> Result<ArtifactReader<'static>, FormatError> {
-        ArtifactReader::from_bytes(std::fs::read(path)?)
+        ArtifactReader::open(path, None)
+    }
+
+    /// Open an artifact file. With `key`, the file MUST be sealed
+    /// ([`FormatError::NotSealed`] otherwise) and is read through a
+    /// bounded block cache; without one it must be plaintext
+    /// ([`FormatError::Locked`] for a sealed file) and is memory-mapped.
+    /// Which of the two a chart set gets is the backend's policy; this
+    /// only refuses to quietly mix them.
+    ///
+    /// Only the header and section table are read here (plus, sealed, the
+    /// first and last blocks, which prove the key and the length) — never
+    /// the payload, so this is cheap on a multi-GB file.
+    pub fn open(
+        path: &Path,
+        key: Option<&ArtifactKey>,
+    ) -> Result<ArtifactReader<'static>, FormatError> {
+        use std::os::unix::fs::FileExt;
+
+        let file = std::fs::File::open(path)?;
+        let mut magic = [0u8; 8];
+        let n = file.read_at(&mut magic, 0)?;
+        let data = if is_sealed(&magic[..n]) {
+            let key = key.ok_or(FormatError::Locked)?;
+            Data::Sealed(SealedFile::open(file, key, DEFAULT_CACHE_BYTES)?)
+        } else if n == magic.len() && &magic == MAGIC {
+            if key.is_some() {
+                return Err(FormatError::NotSealed);
+            }
+            // SAFETY: read-only, and only ever read through this reader. A
+            // `.mivnav` is published by atomic rename
+            // (`write_artifact_atomically`, `seal_artifact_in_place`), never
+            // rewritten in place, so the mapped inode's bytes do not
+            // change under us.
+            Data::Mapped(unsafe { memmap2::Mmap::map(&file) }?)
+        } else {
+            return Err(format_err("bad magic (not a .mivnav artifact)"));
+        };
+        ArtifactReader::new(data)
     }
 
     /// Parse an owned buffer.
     pub fn from_bytes(data: Vec<u8>) -> Result<ArtifactReader<'static>, FormatError> {
-        ArtifactReader::new(Cow::Owned(data))
+        ArtifactReader::new(Data::Bytes(Cow::Owned(data)))
     }
 }
 
 impl<'a> ArtifactReader<'a> {
-    /// Parse bytes the caller already holds — an mmap, a test fixture, a
-    /// slice of a larger buffer. No copy.
+    /// Parse bytes the caller already holds — a test fixture, a slice of a
+    /// larger buffer. No copy.
     pub fn from_slice(data: &'a [u8]) -> Result<ArtifactReader<'a>, FormatError> {
-        ArtifactReader::new(Cow::Borrowed(data))
+        ArtifactReader::new(Data::Bytes(Cow::Borrowed(data)))
     }
 
-    fn new(data: Cow<'a, [u8]>) -> Result<ArtifactReader<'a>, FormatError> {
-        let header = FileHeader::parse(&data)?;
-        let total = data.len() as u64;
+    fn new(data: Data<'a>) -> Result<ArtifactReader<'a>, FormatError> {
+        let total = data.len();
+        let header = FileHeader::parse(&data.range(0, (HEADER_LEN as u64).min(total))?)?;
         let count = u64::from(header.section_count);
         let table_len = count
             .checked_mul(SECTION_ENTRY_LEN as u64)
@@ -1027,11 +1235,10 @@ impl<'a> ArtifactReader<'a> {
                 header.section_table_offset, table_end, total
             )));
         }
-        let table_start = header.section_table_offset as usize;
+        let table = data.range(header.section_table_offset, table_len)?;
         let mut sections = Vec::with_capacity(header.section_count as usize);
-        for i in 0..header.section_count as usize {
-            let at = table_start + i * SECTION_ENTRY_LEN;
-            let entry = SectionEntry::parse(&data[at..at + SECTION_ENTRY_LEN]);
+        for raw in table.chunks_exact(SECTION_ENTRY_LEN) {
+            let entry = SectionEntry::parse(raw);
             // Bounds are checked for EVERY entry, including kinds this
             // build does not know: skipping an unknown section means
             // trusting its offset/len, so they must be sane even though
@@ -1048,6 +1255,7 @@ impl<'a> ArtifactReader<'a> {
             }
             sections.push(entry);
         }
+        drop(table);
         Ok(ArtifactReader {
             data,
             header,
@@ -1059,10 +1267,30 @@ impl<'a> ArtifactReader<'a> {
         &self.header
     }
 
+    /// Was this opened from a sealed file?
+    pub fn is_sealed(&self) -> bool {
+        matches!(self.data, Data::Sealed(_))
+    }
+
+    /// The sealed reader's `(hits, misses, resident blocks)`, or `None`
+    /// for a plaintext artifact.
+    pub fn block_cache_stats(&self) -> Option<(u64, u64, usize)> {
+        match &self.data {
+            Data::Sealed(s) => Some(s.cache_stats()),
+            _ => None,
+        }
+    }
+
     /// Every section in the table, in file order, including kinds this
     /// build does not recognise.
     pub fn sections(&self) -> impl Iterator<Item = SectionEntry> + '_ {
         self.sections.iter().copied()
+    }
+
+    /// The table entry of the first section of `kind` — its length, and
+    /// the handle for [`read_section_at`](Self::read_section_at). No I/O.
+    pub fn section_entry(&self, kind: SectionKind) -> Option<SectionEntry> {
+        self.sections.iter().find(|e| e.kind == kind).copied()
     }
 
     /// The bytes of the first section of `kind`, or `None`.
@@ -1071,37 +1299,51 @@ impl<'a> ArtifactReader<'a> {
     /// hard error would break the forward compatibility the rest of this
     /// file is built around.
     ///
+    /// Sealed, this is a decrypted COPY of the whole section — fine for
+    /// the small ones, never for the per-cell columns (`Flags`,
+    /// `DepthMin`, `DepthMax`: gigabytes on a national set); read those
+    /// with [`read_section_at`](Self::read_section_at).
+    ///
     /// **Not for the per-band kinds.** [`SectionKind::Components`],
     /// [`SectionKind::Portals`] and [`SectionKind::Topology`] are written
     /// once per band, so this would hand back whichever band happens to sit
     /// earliest in the table — a 15 m band's connectivity answering a 1 m
     /// question, silently. Use [`find_band_section`](Self::find_band_section).
-    pub fn find_section(&self, kind: SectionKind) -> Option<&[u8]> {
-        self.sections
-            .iter()
-            .find(|e| e.kind == kind)
-            .map(|e| self.section_bytes(*e))
+    pub fn find_section(&self, kind: SectionKind) -> Result<Option<Cow<'_, [u8]>>, FormatError> {
+        self.section_entry(kind)
+            .map(|e| self.section_bytes(e))
+            .transpose()
     }
 
     /// Every per-band section of `kind`, in file order, paired with the
-    /// [`BandTag`] read off its own payload.
+    /// [`BandTag`] read off its own payload (only the tag's 8 bytes are
+    /// read; fetch the payload with [`section_bytes`](Self::section_bytes)).
     ///
     /// A section of `kind` whose payload is too short to carry a tag is
     /// SKIPPED, not an error: a truncated or foreign payload is exactly
     /// the case this module refuses to panic on, and a caller asking for
     /// "the 3 m band" wants the answer "not present", not an unopenable
-    /// file. The payload handed back INCLUDES its tag — the per-kind
-    /// decoders ([`super::portals::decode_portals`] &c.) parse the whole
-    /// payload, so no caller ever holds a half-stripped slice that would
-    /// silently misparse if passed to the wrong function.
-    pub fn band_sections(&self, kind: SectionKind) -> impl Iterator<Item = (BandTag, &[u8])> + '_ {
-        self.sections
-            .iter()
-            .filter(move |e| e.kind == kind)
-            .filter_map(|e| {
-                let bytes = self.section_bytes(*e);
-                Some((BandTag::parse(bytes)?, bytes))
-            })
+    /// file. A sealed block that does not authenticate IS an error. The
+    /// payload behind the entry INCLUDES its tag — the per-kind decoders
+    /// ([`super::portals::decode_portals`] &c.) parse the whole payload,
+    /// so no caller ever holds a half-stripped slice that would silently
+    /// misparse if passed to the wrong function.
+    pub fn band_sections(
+        &self,
+        kind: SectionKind,
+    ) -> Result<Vec<(BandTag, SectionEntry)>, FormatError> {
+        let mut out = Vec::new();
+        for e in self.sections.iter().filter(|e| e.kind == kind) {
+            if e.len < BAND_TAG_LEN as u64 {
+                continue;
+            }
+            let mut tag = [0u8; BAND_TAG_LEN];
+            self.read_section_at(*e, 0, &mut tag)?;
+            if let Some(tag) = BandTag::parse(&tag) {
+                out.push((tag, *e));
+            }
+        }
+        Ok(out)
     }
 
     /// The payload of the per-band section of `kind` tagged `band_index`,
@@ -1112,16 +1354,44 @@ impl<'a> ArtifactReader<'a> {
     /// against this build's own ladder one layer up, in
     /// [`super::persist::load_band`], which is where an error can name both
     /// values.
-    pub fn find_band_section(&self, kind: SectionKind, band_index: u8) -> Option<&[u8]> {
-        self.band_sections(kind)
+    pub fn find_band_section(
+        &self,
+        kind: SectionKind,
+        band_index: u8,
+    ) -> Result<Option<Cow<'_, [u8]>>, FormatError> {
+        self.band_sections(kind)?
+            .into_iter()
             .find(|(tag, _)| tag.band_index == band_index)
-            .map(|(_, bytes)| bytes)
+            .map(|(_, e)| self.section_bytes(e))
+            .transpose()
     }
 
-    /// The bytes of an entry from [`sections`](Self::sections). Infallible:
-    /// every entry's extent was validated at parse time.
-    pub fn section_bytes(&self, entry: SectionEntry) -> &[u8] {
-        &self.data[entry.offset as usize..(entry.offset + entry.len) as usize]
+    /// The bytes of an entry from [`sections`](Self::sections): borrowed
+    /// from memory or the map, a decrypted copy when sealed. Every entry's
+    /// extent was validated at parse time; a sealed block that does not
+    /// authenticate is the error case.
+    pub fn section_bytes(&self, entry: SectionEntry) -> Result<Cow<'_, [u8]>, FormatError> {
+        self.data.range(entry.offset, entry.len)
+    }
+
+    /// Fill `buf` from byte `offset` of section `entry` — a few bytes of a
+    /// big column, read in place (mapped) or through the bounded block
+    /// cache (sealed). `Err` past the section's end.
+    pub fn read_section_at(
+        &self,
+        entry: SectionEntry,
+        offset: u64,
+        buf: &mut [u8],
+    ) -> Result<(), FormatError> {
+        match offset.checked_add(buf.len() as u64) {
+            Some(end) if end <= entry.len => self.data.read_at(entry.offset + offset, buf),
+            _ => Err(format_err(format!(
+                "read [{offset}, +{}) past the end of a {}-byte {:?} section",
+                buf.len(),
+                entry.len,
+                entry.kind
+            ))),
+        }
     }
 
     /// Which version components differ from this build's
@@ -1236,15 +1506,15 @@ mod tests {
 
         // The known sections read back byte-for-byte...
         assert_eq!(
-            a.find_section(SectionKind::TileIndex).unwrap(),
+            &*a.find_section(SectionKind::TileIndex).unwrap().unwrap(),
             b"tile index bytes"
         );
         assert_eq!(
-            a.find_section(SectionKind::Flags).unwrap(),
+            &*a.find_section(SectionKind::Flags).unwrap().unwrap(),
             &[FLAG_LAND, FLAG_HARD_HAZARD, FLAG_VECTOR_REQUIRED]
         );
         // ...a kind this build never writes is simply absent...
-        assert!(a.find_section(SectionKind::Portals).is_none());
+        assert!(a.find_section(SectionKind::Portals).unwrap().is_none());
         // ...and the unrecognised one is enumerable, skippable by
         // offset/len, and does not stop the sections after it being read.
         let kinds: Vec<SectionKind> = a.sections().map(|e| e.kind).collect();
@@ -1259,7 +1529,10 @@ mod tests {
         let unknown: Vec<SectionEntry> = a.sections().filter(|e| !e.kind.is_known()).collect();
         assert_eq!(unknown.len(), 1);
         assert_eq!(unknown[0].len, "from a newer build".len() as u64);
-        assert_eq!(a.section_bytes(unknown[0]), b"from a newer build");
+        assert_eq!(
+            &*a.section_bytes(unknown[0]).unwrap(),
+            b"from a newer build"
+        );
     }
 
     #[test]
@@ -1287,6 +1560,8 @@ mod tests {
 
         let tags: Vec<BandTag> = a
             .band_sections(SectionKind::Portals)
+            .unwrap()
+            .into_iter()
             .map(|(t, _)| t)
             .collect();
         assert_eq!(
@@ -1311,9 +1586,10 @@ mod tests {
         for band_index in [0u8, 4, 9] {
             let payload = a
                 .find_band_section(SectionKind::Portals, band_index)
+                .unwrap()
                 .unwrap();
             assert_eq!(
-                BandTag::parse(payload).unwrap().band_index,
+                BandTag::parse(&payload).unwrap().band_index,
                 band_index,
                 "find_band_section must return the payload it was asked for"
             );
@@ -1326,16 +1602,22 @@ mod tests {
         // `find_section` is the WRONG tool here and this pins why: it
         // hands back band 4 no matter which band you wanted.
         assert_eq!(
-            BandTag::parse(a.find_section(SectionKind::Portals).unwrap())
+            BandTag::parse(&a.find_section(SectionKind::Portals).unwrap().unwrap())
                 .unwrap()
                 .band_index,
             4
         );
         // A band nobody wrote, and a kind nobody wrote, are both absent
         // rather than a wrong answer.
-        assert!(a.find_band_section(SectionKind::Portals, 7).is_none());
-        assert!(a.find_band_section(SectionKind::Components, 4).is_none());
-        assert_eq!(a.band_sections(SectionKind::Components).count(), 0);
+        assert!(a
+            .find_band_section(SectionKind::Portals, 7)
+            .unwrap()
+            .is_none());
+        assert!(a
+            .find_band_section(SectionKind::Components, 4)
+            .unwrap()
+            .is_none());
+        assert_eq!(a.band_sections(SectionKind::Components).unwrap().len(), 0);
     }
 
     #[test]
@@ -1535,7 +1817,7 @@ mod tests {
         let a = ArtifactReader::from_slice(&bytes).unwrap();
         assert_eq!(a.header().section_count, 0);
         assert_eq!(a.sections().count(), 0);
-        assert!(a.find_section(SectionKind::TileIndex).is_none());
+        assert!(a.find_section(SectionKind::TileIndex).unwrap().is_none());
     }
 
     /// The publish contract: a rebuild must replace the file without
@@ -1574,7 +1856,9 @@ mod tests {
             ArtifactReader::from_bytes(seen)
                 .unwrap()
                 .find_section(SectionKind::TileIndex)
-                .unwrap(),
+                .unwrap()
+                .unwrap()
+                .into_owned(),
             b"v1"
         );
 
@@ -1582,7 +1866,7 @@ mod tests {
         let fresh = ArtifactReader::from_file(&path).unwrap();
         assert_eq!(fresh.header().chart_set, v2_identity);
         assert_eq!(
-            fresh.find_section(SectionKind::TileIndex).unwrap(),
+            &*fresh.find_section(SectionKind::TileIndex).unwrap().unwrap(),
             b"version two, rather longer"
         );
         let leftovers: Vec<_> = std::fs::read_dir(&dir.0)

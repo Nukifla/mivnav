@@ -151,17 +151,19 @@ use super::directional::{
 };
 use super::field::{decode_tile_index, encode_tile_index, TileEntry, BAND_LADDER_M};
 use super::format::{
-    write_artifact_atomically, ArtifactReader, ArtifactVersions, ArtifactWriter, BandTag,
+    write_artifact_atomically_sealed, ArtifactReader, ArtifactVersions, ArtifactWriter, BandTag,
     ChartSetIdentity, FormatError, SectionKind,
 };
 use super::landmarks::{build_band_landmarks, decode_landmarks, encode_landmarks, BandLandmarks};
 use super::portals::{decode_portals, detect_portals, encode_portals, Portal};
+use super::sealed::ArtifactKey;
 use super::shortcuts::{build_shortcuts, decode_shortcuts, encode_shortcuts, Shortcut};
 use super::stitch::{decode_stitch, encode_stitch};
 use super::topology::{
     decode_components, decode_components_count, encode_components, label_band, Components,
 };
 use crate::routing::buoyage::LateralSide;
+use std::borrow::Cow;
 
 /// One band's whole precomputed topology: §8.1's labelling, §8.2's
 /// portals, §8.4's contracted shortcuts, and the [`BandTag`] tying all
@@ -679,7 +681,7 @@ fn write_band_sections<W: Write + Seek>(
 /// Publish `artifact` to `path` atomically, at this build's
 /// [`ArtifactVersions::CURRENT`].
 ///
-/// Thin by design: [`write_artifact_atomically`] already owns the part
+/// Thin by design: [`super::format::write_artifact_atomically`] already owns the part
 /// that has to be right (temp file in the same directory, `sync_all`,
 /// rename — so a rebuild never yanks pages out from under a reader that
 /// has the old file mapped).
@@ -688,7 +690,18 @@ pub fn publish_artifact(
     chart_set: ChartSetIdentity,
     artifact: &RegionArtifact,
 ) -> io::Result<()> {
-    write_artifact_atomically(path, chart_set, ArtifactVersions::CURRENT, |w| {
+    publish_artifact_sealed(path, chart_set, artifact, None)
+}
+
+/// [`publish_artifact`], sealed under `key` when one is given
+/// ([`super::sealed`]).
+pub fn publish_artifact_sealed(
+    path: &Path,
+    chart_set: ChartSetIdentity,
+    artifact: &RegionArtifact,
+    key: Option<&ArtifactKey>,
+) -> io::Result<()> {
+    write_artifact_atomically_sealed(path, chart_set, ArtifactVersions::CURRENT, key, |w| {
         write_artifact_body(w, artifact)
     })
 }
@@ -798,11 +811,20 @@ pub fn build_and_publish_region_streaming(
     region_extent: Extent,
     catzoc_mode: CatzocMode,
     prog: Option<&dyn BuildProgress>,
+    key: Option<&ArtifactKey>,
 ) -> io::Result<StreamedArtifactSummary> {
     let built = build_region_impl(cells, region_extent, catzoc_mode, true, prog);
     let hazard_rings = region_hazard_rings(cells, catzoc_mode);
     let directional = build_directional_semantics(cells);
-    publish_region_streaming(path, chart_set, &built, &hazard_rings, &directional, prog)
+    publish_region_streaming(
+        path,
+        chart_set,
+        &built,
+        &hazard_rings,
+        &directional,
+        prog,
+        key,
+    )
 }
 
 /// The band-pass-and-write half of [`build_and_publish_region_streaming`],
@@ -830,6 +852,7 @@ pub fn publish_region_streaming(
     hazard_rings: &[Vec<WorldXy>],
     directional: &DirectionalSemantics,
     prog: Option<&dyn BuildProgress>,
+    key: Option<&ArtifactKey>,
 ) -> io::Result<StreamedArtifactSummary> {
     let total = BAND_LADDER_M.len() as u64;
     if let Some(p) = prog {
@@ -847,7 +870,7 @@ pub fn publish_region_streaming(
     let mut bands = 0u32;
     let mut portals = 0u64;
     let mut shortcuts = 0u64;
-    write_artifact_atomically(path, chart_set, ArtifactVersions::CURRENT, |w| {
+    write_artifact_atomically_sealed(path, chart_set, ArtifactVersions::CURRENT, key, |w| {
         write_region_sections(w, built, hazard_rings, directional)?;
         for band_index in 0..BAND_LADDER_M.len() as u8 {
             // `0..BAND_LADDER_M.len()` never runs off the ladder, so this
@@ -1008,8 +1031,8 @@ fn load_region_impl(
     with_columns: bool,
 ) -> Result<BuiltRegion, FormatError> {
     let tiles = decode_tile_index(
-        reader
-            .find_section(SectionKind::TileIndex)
+        &reader
+            .find_section(SectionKind::TileIndex)?
             .ok_or_else(|| missing(SectionKind::TileIndex))?,
     )
     .ok_or_else(|| undecodable("tile index"))?;
@@ -1017,25 +1040,31 @@ fn load_region_impl(
     // `check_payload_partition` for why the second is not optional.
     let cells = check_payload_partition(&tiles)?;
 
-    let column = |kind: SectionKind, name: &str| -> Result<Vec<u16>, FormatError> {
-        let bytes = reader.find_section(kind).ok_or_else(|| missing(kind))?;
-        if !with_columns {
-            // Same length check, no decode.
-            return if bytes.len() as u64 == cells as u64 * 2 {
-                Ok(Vec::new())
-            } else {
-                Err(FormatError::Format(format!(
-                    "{name} column is {} bytes, {} expected for {} tiles",
-                    bytes.len(),
-                    cells.saturating_mul(2),
-                    tiles.len()
-                )))
-            };
+    // The per-cell columns: length-checked from the section table alone
+    // on the query side (no read — they are gigabytes on a national set,
+    // and a sealed file would have to decrypt them), decoded only when
+    // asked for.
+    let column_entry = |kind: SectionKind, name: &str, width: usize| {
+        let entry = reader.section_entry(kind).ok_or_else(|| missing(kind))?;
+        if entry.len != cells as u64 * width as u64 {
+            return Err(FormatError::Format(format!(
+                "{name} column is {} bytes, {} expected for {} tiles",
+                entry.len,
+                cells.saturating_mul(width),
+                tiles.len()
+            )));
         }
-        decode_u16_column(bytes, cells).ok_or_else(|| {
+        Ok(entry)
+    };
+    let column = |kind: SectionKind, name: &str| -> Result<Vec<u16>, FormatError> {
+        let entry = column_entry(kind, name, 2)?;
+        if !with_columns {
+            return Ok(Vec::new());
+        }
+        decode_u16_column(&reader.section_bytes(entry)?, cells).ok_or_else(|| {
             FormatError::Format(format!(
                 "{name} column is {} bytes, {} expected for {} tiles",
-                bytes.len(),
+                entry.len,
                 cells.saturating_mul(2),
                 tiles.len()
             ))
@@ -1043,21 +1072,16 @@ fn load_region_impl(
     };
     let depth_min = column(SectionKind::DepthMin, "depth_min")?;
     let depth_max = column(SectionKind::DepthMax, "depth_max")?;
-
-    let flags = reader
-        .find_section(SectionKind::Flags)
-        .ok_or_else(|| missing(SectionKind::Flags))?;
-    if flags.len() != cells {
-        return Err(FormatError::Format(format!(
-            "flags column is {} bytes, {cells} expected for {} tiles",
-            flags.len(),
-            tiles.len()
-        )));
-    }
+    let flags_entry = column_entry(SectionKind::Flags, "flags", 1)?;
+    let flags = if with_columns {
+        reader.section_bytes(flags_entry)?.into_owned()
+    } else {
+        Vec::new()
+    };
 
     let stitch = decode_stitch(
-        reader
-            .find_section(SectionKind::BoundaryStitch)
+        &reader
+            .find_section(SectionKind::BoundaryStitch)?
             .ok_or_else(|| missing(SectionKind::BoundaryStitch))?,
     )
     .ok_or_else(|| undecodable("boundary stitch"))?;
@@ -1066,11 +1090,7 @@ fn load_region_impl(
         tiles,
         depth_min,
         depth_max,
-        flags: if with_columns {
-            flags.to_vec()
-        } else {
-            Vec::new()
-        },
+        flags,
         stitch,
         report: Default::default(),
     })
@@ -1139,9 +1159,10 @@ fn load_band_impl(
     // arm was unreachable by construction (a section only reaches
     // `find_band_section` if its tag already parsed) — dead code that
     // read like a real check. Found by code review.
-    let section = |kind: SectionKind| -> Result<&[u8], FormatError> {
-        let (tag, bytes) = reader
-            .band_sections(kind)
+    let section = |kind: SectionKind| -> Result<Cow<'_, [u8]>, FormatError> {
+        let (tag, entry) = reader
+            .band_sections(kind)?
+            .into_iter()
             .find(|(t, _)| t.band_index == band_index)
             .ok_or_else(|| {
                 FormatError::Format(format!(
@@ -1155,7 +1176,7 @@ fn load_band_impl(
                 tag.band_dm, expect.band_dm
             )));
         }
-        Ok(bytes)
+        reader.section_bytes(entry)
     };
 
     let cells = total_cells(&built.tiles)
@@ -1168,17 +1189,17 @@ fn load_band_impl(
                 built.flags.len()
             )));
         }
-        decode_components(section(SectionKind::Components)?, cells)
+        decode_components(&section(SectionKind::Components)?, cells)
     } else {
         // Allocates nothing per cell, so the tile index's own (already
         // partition-checked) count needs no materialised cross-check.
-        decode_components_count(section(SectionKind::Components)?, cells)
+        decode_components_count(&section(SectionKind::Components)?, cells)
     }
     .ok_or_else(|| undecodable("components"))?;
     let portals =
-        decode_portals(section(SectionKind::Portals)?).ok_or_else(|| undecodable("portals"))?;
-    let shortcuts =
-        decode_shortcuts(section(SectionKind::Topology)?).ok_or_else(|| undecodable("topology"))?;
+        decode_portals(&section(SectionKind::Portals)?).ok_or_else(|| undecodable("portals"))?;
+    let shortcuts = decode_shortcuts(&section(SectionKind::Topology)?)
+        .ok_or_else(|| undecodable("topology"))?;
 
     // §14's ALT table. ABSENT is not an error — an artifact built before
     // this section was filled just carries no landmarks, and the caller
@@ -1187,10 +1208,11 @@ fn load_band_impl(
     // held to the same band-tag cross-check and structural decode as the
     // three above.
     let landmarks = match reader
-        .band_sections(SectionKind::Landmarks)
+        .band_sections(SectionKind::Landmarks)?
+        .into_iter()
         .find(|(t, _)| t.band_index == band_index)
     {
-        Some((tag, bytes)) => {
+        Some((tag, entry)) => {
             if tag.band_dm != expect.band_dm {
                 return Err(FormatError::Format(format!(
                     "Landmarks section for band {band_index} was built at {} dm, this build's \
@@ -1198,7 +1220,8 @@ fn load_band_impl(
                     tag.band_dm, expect.band_dm
                 )));
             }
-            decode_landmarks(bytes).ok_or_else(|| undecodable("landmarks"))?
+            decode_landmarks(&reader.section_bytes(entry)?)
+                .ok_or_else(|| undecodable("landmarks"))?
         }
         None => BandLandmarks::default(),
     };
@@ -1253,9 +1276,9 @@ pub fn load_artifact(reader: &ArtifactReader<'_>) -> Result<RegionArtifact, Form
 ///
 /// [`SectionKind::HazardRings`]: super::format::SectionKind::HazardRings
 pub fn load_hazard_rings(reader: &ArtifactReader<'_>) -> Result<Vec<Vec<WorldXy>>, FormatError> {
-    match reader.find_section(SectionKind::HazardRings) {
+    match reader.find_section(SectionKind::HazardRings)? {
         None => Ok(Vec::new()),
-        Some(bytes) => decode_hazard_rings(bytes).ok_or_else(|| undecodable("hazard rings")),
+        Some(bytes) => decode_hazard_rings(&bytes).ok_or_else(|| undecodable("hazard rings")),
     }
 }
 
@@ -1342,9 +1365,9 @@ pub fn decode_hazard_rings(bytes: &[u8]) -> Option<Vec<Vec<WorldXy>>> {
 ///
 /// [`SectionKind::Semantics`]: super::format::SectionKind::Semantics
 pub fn load_semantics(reader: &ArtifactReader<'_>) -> Result<DirectionalSemantics, FormatError> {
-    match reader.find_section(SectionKind::Semantics) {
+    match reader.find_section(SectionKind::Semantics)? {
         None => Ok(DirectionalSemantics::default()),
-        Some(bytes) => decode_semantics(bytes).ok_or_else(|| undecodable("directional semantics")),
+        Some(bytes) => decode_semantics(&bytes).ok_or_else(|| undecodable("directional semantics")),
     }
 }
 
@@ -1934,6 +1957,7 @@ mod tests {
             sample_extent(),
             CatzocMode::Off,
             None,
+            None,
         )
         .unwrap();
 
@@ -1992,6 +2016,7 @@ mod tests {
             sample_extent(),
             CatzocMode::Off,
             Some(&rec),
+            None,
         )
         .unwrap();
         let calls = rec.0.into_inner().unwrap();
@@ -2072,9 +2097,10 @@ mod tests {
         {
             let payload = reader
                 .find_band_section(kind, i)
+                .unwrap()
                 .unwrap_or_else(|| panic!("no {kind:?} section for band {i}"));
             assert_eq!(
-                BandTag::parse(payload),
+                BandTag::parse(&payload),
                 band_tag(i),
                 "the {kind:?} payload for band {i} does not name that band on disk"
             );
@@ -2262,7 +2288,10 @@ mod tests {
             .sections()
             .find(|e| {
                 e.kind == SectionKind::Portals
-                    && BandTag::parse(reader.section_bytes(*e)).unwrap().band_index == 4
+                    && BandTag::parse(&reader.section_bytes(*e).unwrap())
+                        .unwrap()
+                        .band_index
+                        == 4
             })
             .expect("band 4 has a portals section");
         // `SectionEntry` is `Copy` and borrows nothing, but the reader

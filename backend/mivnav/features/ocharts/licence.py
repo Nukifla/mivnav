@@ -109,14 +109,29 @@ def machine_identity(fpr_name: str, fpr_hex: str) -> str:
     return "uuid=" + uuid.group(1).lower() + ";mac=" + ",".join(macs)
 
 
-def disk_key(fpr_name: str, fpr_hex: str) -> bytes:
-    """The disk cache key for this machine — see :func:`machine_identity`."""
+#: :func:`disk_key`'s default purpose — the disk tile cache's. Its HKDF
+#: salt (``b"mivnav " + purpose``) is the one the tile cache was first
+#: sealed with, so its key stays byte-identical.
+TILE_CACHE_PURPOSE = "disk tile cache"
+
+
+def key_for_identity(identity: str, purpose: str = TILE_CACHE_PURPOSE) -> bytes:
+    """The 32-byte machine key for one ``purpose``, from a
+    :func:`machine_identity`. Each purpose has its own HKDF salt, so the
+    tile cache and, say, the routing plugin's sealed ``.mivnav`` artifacts
+    (purpose ``"routing artifact"``) never share a key."""
     return HKDF(
         algorithm=hashes.SHA256(),
         length=32,
-        salt=b"mivnav disk tile cache",
+        salt=b"mivnav " + purpose.encode(),
         info=b"chacha20-poly1305 v1",
-    ).derive(machine_identity(fpr_name, fpr_hex).encode())
+    ).derive(identity.encode())
+
+
+def disk_key(fpr_name: str, fpr_hex: str, purpose: str = TILE_CACHE_PURPOSE) -> bytes:
+    """The disk cache key for this machine — see :func:`machine_identity`
+    and :func:`key_for_identity`."""
+    return key_for_identity(machine_identity(fpr_name, fpr_hex), purpose)
 
 
 def probe_set(service: OchartsService, cs: OchartsSet) -> tuple[str, str]:

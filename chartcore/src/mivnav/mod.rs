@@ -158,6 +158,7 @@ pub mod portals;
 pub mod query;
 pub mod reference;
 pub mod refine;
+pub mod sealed;
 pub mod shortcuts;
 pub mod stitch;
 pub mod topology;
@@ -185,11 +186,11 @@ pub use field::{
     TRIGGER_OVERHEAD, TRIGGER_PREFERRED_ROUTE, TRIGGER_TOPOLOGY_BOTTLENECK, TRIGGER_TSS_BOUNDARY,
 };
 pub use format::{
-    chart_set_id_hash, write_artifact_atomically, ArtifactReader, ArtifactVersions, ArtifactWriter,
-    BandTag, ChartSetIdentity, FileHeader, FormatError, SectionEntry, SectionKind, Staleness,
-    VersionComponent, VersionMismatch, BAND_TAG_LEN, DEPTH_NO_COVERAGE, DEPTH_UNIT_DM_PER_M,
-    FLAG_FAIRWAY, FLAG_HARD_HAZARD, FLAG_LAND, FLAG_NO_COVERAGE, FLAG_OVERHEAD, FLAG_RESTRICTED,
-    FLAG_TSS, FLAG_VECTOR_REQUIRED,
+    chart_set_id_hash, write_artifact_atomically, write_artifact_atomically_sealed, ArtifactReader,
+    ArtifactSink, ArtifactVersions, ArtifactWriter, BandTag, ChartSetIdentity, FileHeader,
+    FormatError, SectionEntry, SectionKind, Staleness, VersionComponent, VersionMismatch,
+    BAND_TAG_LEN, DEPTH_NO_COVERAGE, DEPTH_UNIT_DM_PER_M, FLAG_FAIRWAY, FLAG_HARD_HAZARD,
+    FLAG_LAND, FLAG_NO_COVERAGE, FLAG_OVERHEAD, FLAG_RESTRICTED, FLAG_TSS, FLAG_VECTOR_REQUIRED,
 };
 pub use landmarks::{
     build_band_landmarks, decode_landmarks, encode_landmarks, BandLandmarks, LANDMARK_ANCHORS,
@@ -200,8 +201,8 @@ pub use persist::{
     build_artifact_reporting, build_band_topology, decode_hazard_rings, decode_semantics,
     encode_hazard_rings, encode_semantics, load_artifact, load_band, load_band_for_query,
     load_hazard_rings, load_region, load_region_lattice, load_semantics, publish_artifact,
-    publish_region_streaming, region_hazard_rings, select_band_index, write_artifact_body,
-    BandTopology, RegionArtifact, StreamedArtifactSummary,
+    publish_artifact_sealed, publish_region_streaming, region_hazard_rings, select_band_index,
+    write_artifact_body, BandTopology, RegionArtifact, StreamedArtifactSummary,
 };
 pub use portals::{
     decode_portals, detect_portals, encode_portals, portal_crossing_point, Portal,
@@ -219,6 +220,7 @@ pub use refine::{
     refine_demoted_route, refine_segment, segment_clear, splice, unit_cost, window_rings,
     RefineParams, RefinedRoute,
 };
+pub use sealed::{seal_artifact_in_place, ArtifactKey, SealOutcome};
 pub use shortcuts::{
     build_shortcuts, decode_shortcuts, encode_shortcuts, Shortcut, SHORTCUT_RECORD_LEN,
 };

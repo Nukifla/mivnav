@@ -137,14 +137,26 @@ fn the_build_publishes_atomically_and_reads_back_byte_identical() {
         chart_set_id_hash("de6ostim-test")
     );
 
-    let tiles = decode_tile_index(reader.find_section(SectionKind::TileIndex).unwrap()).unwrap();
+    let tiles = decode_tile_index(
+        &reader
+            .find_section(SectionKind::TileIndex)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(tiles, built.tiles);
 
-    let stitch = decode_stitch(reader.find_section(SectionKind::BoundaryStitch).unwrap()).unwrap();
+    let stitch = decode_stitch(
+        &reader
+            .find_section(SectionKind::BoundaryStitch)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(stitch, built.stitch);
 
-    let flags = reader.find_section(SectionKind::Flags).unwrap();
-    assert_eq!(flags, built.flags.as_slice());
+    let flags = reader.find_section(SectionKind::Flags).unwrap().unwrap();
+    assert_eq!(&*flags, built.flags.as_slice());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
