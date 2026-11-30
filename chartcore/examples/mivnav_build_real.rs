@@ -15,6 +15,13 @@
 //                             separately (`label_band` / `detect_portals`
 //                             / `build_shortcuts` / `build_band_landmarks`)
 //                             — which step is the single-threaded pole
+//   MIVNAV_LEGACY=1           with an out path: the old in-memory region +
+//                             streamed-band publish instead of the bounded
+//                             build (`build_and_publish_region_bounded`,
+//                             what the backend runs) — for before/after
+//   MIVNAV_BUDGET_MB=<n>      the bounded build's working-set budget
+//   MIVNAV_RSS=1              print each phase's peak RSS (VmHWM, reset
+//                             between phases)
 //   MIVNAV_CATZOC=<mode>      off|half|depth_only|full — match the
 //                             backend's `artifact_catzoc_allowance_mode`
 //                             (default here: off)
@@ -24,13 +31,45 @@ use std::time::Instant;
 
 use chartcore::coords::Extent;
 use chartcore::mivnav::{
-    build_all_bands_reporting, build_band_landmarks, build_directional_semantics, build_region,
-    build_shortcuts, detect_portals, label_band, load_band, load_region, publish_region_streaming,
-    region_hazard_rings, ArtifactReader, ChartSetIdentity, BAND_LADDER_M,
+    build_all_bands_reporting, build_and_publish_region_bounded, build_band_landmarks,
+    build_directional_semantics, build_region, build_shortcuts, detect_portals,
+    estimate_peak_bytes, label_band, load_band, load_region, publish_region_streaming,
+    region_hazard_rings, ArtifactReader, BuildBudget, ChartSetIdentity, BAND_LADDER_M,
 };
 use chartcore::model::Cell;
 use chartcore::osenc;
 use chartcore::routing::artifact::CatzocMode;
+
+/// `(VmHWM, VmRSS)` in MiB from `/proc/self/status` — the per-phase peak
+/// RSS probe (`MIVNAV_RSS=1`). Resetting the high-water mark between
+/// phases (`/proc/self/clear_refs` "5") makes each figure that phase's own
+/// peak rather than the run's.
+fn rss_mib() -> (u64, u64) {
+    let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let field = |k: &str| {
+        s.lines()
+            .find_map(|l| l.strip_prefix(k))
+            .and_then(|r| r.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+            .unwrap_or(0)
+            / 1024
+    };
+    (field("VmHWM:"), field("VmRSS:"))
+}
+
+/// Print this phase's peak/current RSS and reset the peak, iff
+/// `MIVNAV_RSS` is set.
+fn rss_phase(name: &str) {
+    if std::env::var_os("MIVNAV_RSS").is_none() {
+        return;
+    }
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    let dt = last.map_or(0.0, |t| t.elapsed().as_secs_f64());
+    *last = Some(Instant::now());
+    let (hwm, cur) = rss_mib();
+    eprintln!("  [rss] {name:<40} peak {hwm:>6} MiB  now {cur:>6} MiB  (+{dt:.1}s)");
+    let _ = std::fs::write("/proc/self/clear_refs", "5");
+}
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -116,6 +155,7 @@ fn main() {
             Err(e) => eprintln!("skip {}: {e:?}", p.file_name().unwrap().to_string_lossy()),
         }
     }
+    rss_phase("decode cells");
     println!(
         "decoded {} cells in {:.1}s",
         cells.len(),
@@ -144,9 +184,67 @@ fn main() {
         .unwrap_or(CatzocMode::Off);
     println!("CATZOC mode: {catzoc:?}");
 
+    // Print each band as it finishes — the same `BuildProgress` sink the
+    // backend bake job feeds to its progress bar / log.
+    struct StderrProgress;
+    impl chartcore::mivnav::BuildProgress for StderrProgress {
+        fn report(&self, phase: &str, done: u64, total: u64, note: Option<&str>) {
+            if let Some(n) = note {
+                eprintln!("  [{phase} {done}/{total}] {n}");
+            }
+            rss_phase(&format!("{phase} {done}/{total}"));
+        }
+    }
+
+    // The bounded build — the backend's path — straight from the cells.
+    if let Some(out) = out
+        .as_ref()
+        .filter(|_| std::env::var_os("MIVNAV_LEGACY").is_none())
+    {
+        let budget = std::env::var("MIVNAV_BUDGET_MB")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(|mb| BuildBudget::new(mb << 20))
+            .unwrap_or_default();
+        println!(
+            "bounded build, working budget {} MiB",
+            budget.working_bytes >> 20
+        );
+        let refs: Vec<&Cell> = cells.iter().collect();
+        let t = Instant::now();
+        let summary = build_and_publish_region_bounded(
+            out,
+            ChartSetIdentity::new("fnc-de", 1),
+            &refs,
+            region,
+            catzoc,
+            Some(&StderrProgress),
+            None,
+            budget,
+        )
+        .expect("bounded build + write");
+        let sz = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
+        println!(
+            "bounded build: {} tiles, {} cells, {} bands, {} portals, {} shortcuts",
+            summary.report.tile_count,
+            summary.report.total_cells,
+            summary.bands,
+            summary.portals,
+            summary.shortcuts
+        );
+        println!(
+            "projected peak for this region: {:.2} GB (+ cells/geometry)",
+            estimate_peak_bytes(summary.report.total_cells, budget, 0) as f64 / 1e9
+        );
+        println!("wrote {} ({:.1} MB)", out.display(), sz as f64 / 1e6);
+        println!("TOTAL build (bounded): {:.1}s", t.elapsed().as_secs_f64());
+        return;
+    }
+
     let t_reg = Instant::now();
     let built = build_region(&cells, region, catzoc);
     let d_reg = t_reg.elapsed();
+    rss_phase("build_region");
     let raster_cells: u64 = built
         .tiles
         .iter()
@@ -234,17 +332,6 @@ fn main() {
         return;
     }
 
-    // Print each band as it finishes — the same `BuildProgress` sink the
-    // backend bake job feeds to its progress bar / log.
-    struct StderrProgress;
-    impl chartcore::mivnav::BuildProgress for StderrProgress {
-        fn report(&self, phase: &str, done: u64, total: u64, note: Option<&str>) {
-            if let Some(n) = note {
-                eprintln!("  [{phase} {done}/{total}] {n}");
-            }
-        }
-    }
-
     if let Some(out) = out {
         // The path the backend bake job takes: build each band, write it
         // straight into the artifact, drop it — so the ten finished bands
@@ -255,6 +342,7 @@ fn main() {
         // already-built one, so it is not rebuilt here.
         let hazard_rings = region_hazard_rings(&cells, catzoc);
         let directional = build_directional_semantics(&cells);
+        rss_phase("hazard rings + semantics");
         let t_bw = Instant::now();
         let summary = publish_region_streaming(
             &out,

@@ -426,9 +426,17 @@ fn wrong_side(side: LateralSide, at: WorldXy, mark: WorldXy, bearing_deg: f64) -
 /// feature order within each cell. Never panics on degenerate input —
 /// an empty or feature-less cell simply contributes nothing.
 pub fn build_directional_semantics(cells: &[Cell]) -> DirectionalSemantics {
+    let refs: Vec<&Cell> = cells.iter().collect();
+    build_directional_semantics_refs(&refs)
+}
+
+/// [`build_directional_semantics`] over borrowed cells — the bounded
+/// build takes the caller's cells by reference rather than cloning a
+/// whole chart set ([`super::bounded`]).
+pub fn build_directional_semantics_refs(cells: &[&Cell]) -> DirectionalSemantics {
     let region = cells
         .iter()
-        .find_map(crate::routing::buoyage::resolve_region)
+        .find_map(|c| crate::routing::buoyage::resolve_region(c))
         .unwrap_or(IalaRegion::A);
 
     let mut flow_zones = Vec::new();

@@ -545,6 +545,12 @@ pub fn build_artifact_reporting(
 /// only, and that is why nothing in this commit consumes it on a route
 /// path yet.
 pub fn region_hazard_rings(cells: &[Cell], catzoc_mode: CatzocMode) -> Vec<Vec<WorldXy>> {
+    let refs: Vec<&Cell> = cells.iter().collect();
+    region_hazard_rings_refs(&refs, catzoc_mode)
+}
+
+/// [`region_hazard_rings`] over borrowed cells (the bounded build's form).
+pub fn region_hazard_rings_refs(cells: &[&Cell], catzoc_mode: CatzocMode) -> Vec<Vec<WorldXy>> {
     if cells.is_empty() {
         return Vec::new();
     }
@@ -560,8 +566,7 @@ pub fn region_hazard_rings(cells: &[Cell], catzoc_mode: CatzocMode) -> Vec<Vec<W
         build_charted_depth: false,
         split_depth_band: false,
     };
-    let refs: Vec<&Cell> = cells.iter().collect();
-    constraints::build(&refs, &params).hard
+    constraints::build(cells, &params).hard
 }
 
 /// Write every section of `artifact` into an open [`ArtifactWriter`], in
@@ -632,6 +637,18 @@ fn write_region_sections<W: Write + Seek>(
     w.write_section(SectionKind::DepthMin, &encode_u16_column(&built.depth_min))?;
     w.write_section(SectionKind::DepthMax, &encode_u16_column(&built.depth_max))?;
     w.write_section(SectionKind::Flags, &built.flags)?;
+    write_region_tail_sections(w, built, hazard_rings, directional)
+}
+
+/// The region sections after the three SoA columns: the boundary stitch
+/// and the two region-level stores. Shared with the bounded build
+/// ([`super::bounded`]), which writes the tile index and columns itself.
+pub(super) fn write_region_tail_sections<W: Write + Seek>(
+    w: &mut ArtifactWriter<W>,
+    built: &BuiltRegion,
+    hazard_rings: &[Vec<WorldXy>],
+    directional: &DirectionalSemantics,
+) -> io::Result<()> {
     w.write_section(SectionKind::BoundaryStitch, &encode_stitch(&built.stitch))?;
     // §12.4's pre-clipped hazard geometry. Written unconditionally (an
     // empty ring set is 4 bytes) so a reader can tell "built with the
@@ -655,26 +672,35 @@ fn write_band_sections<W: Write + Seek>(
     w: &mut ArtifactWriter<W>,
     band: &BandTopology,
 ) -> io::Result<()> {
-    w.write_section(
-        SectionKind::Components,
+    write_band_sections_encoded(
+        w,
+        band.tag,
         &encode_components(band.tag, &band.components),
-    )?;
-    w.write_section(
-        SectionKind::Portals,
-        &encode_portals(band.tag, &band.portals),
-    )?;
-    w.write_section(
-        SectionKind::Topology,
-        &encode_shortcuts(band.tag, &band.shortcuts),
-    )?;
+        &band.portals,
+        &band.shortcuts,
+        &band.landmarks,
+    )
+}
+
+/// [`write_band_sections`] with the components payload already encoded —
+/// the bounded build ([`super::bounded`]) run-length encodes a band tile
+/// by tile and never holds its per-cell `label` column.
+pub(super) fn write_band_sections_encoded<W: Write + Seek>(
+    w: &mut ArtifactWriter<W>,
+    tag: BandTag,
+    components: &[u8],
+    portals: &[Portal],
+    shortcuts: &[Shortcut],
+    landmarks: &BandLandmarks,
+) -> io::Result<()> {
+    w.write_section(SectionKind::Components, components)?;
+    w.write_section(SectionKind::Portals, &encode_portals(tag, portals))?;
+    w.write_section(SectionKind::Topology, &encode_shortcuts(tag, shortcuts))?;
     // §14's ALT table. Written unconditionally (an empty band's is 16
     // bytes) so a reader can tell "built with the section, no graph"
     // from "built before the section was filled" — same rule the
     // sections above and `HazardRings`/`Semantics` follow.
-    w.write_section(
-        SectionKind::Landmarks,
-        &encode_landmarks(band.tag, &band.landmarks),
-    )?;
+    w.write_section(SectionKind::Landmarks, &encode_landmarks(tag, landmarks))?;
     Ok(())
 }
 
@@ -764,6 +790,15 @@ pub struct StreamedArtifactSummary {
     pub shortcuts: u64,
 }
 
+/// [`build_and_publish_region_reporting`] in bounded memory — now
+/// [`super::bounded::build_and_publish_region_bounded`] at the default
+/// [`super::bounded::BuildBudget`], which also keeps the GRID off the heap
+/// (spilled, sealed) and labels each band per tile instead of in a
+/// whole-region `u32` column. Same bytes. Kept under this name for its
+/// callers; the history below is the band-streaming step that preceded it
+/// and is still what [`publish_region_streaming`] does over an in-memory
+/// region.
+///
 /// [`build_and_publish_region_reporting`], but it never accumulates the
 /// finished bands: each is written to the artifact and dropped before the
 /// next is built.
@@ -813,17 +848,16 @@ pub fn build_and_publish_region_streaming(
     prog: Option<&dyn BuildProgress>,
     key: Option<&ArtifactKey>,
 ) -> io::Result<StreamedArtifactSummary> {
-    let built = build_region_impl(cells, region_extent, catzoc_mode, true, prog);
-    let hazard_rings = region_hazard_rings(cells, catzoc_mode);
-    let directional = build_directional_semantics(cells);
-    publish_region_streaming(
+    let refs: Vec<&Cell> = cells.iter().collect();
+    super::bounded::build_and_publish_region_bounded(
         path,
         chart_set,
-        &built,
-        &hazard_rings,
-        &directional,
+        &refs,
+        region_extent,
+        catzoc_mode,
         prog,
         key,
+        super::bounded::BuildBudget::default(),
     )
 }
 

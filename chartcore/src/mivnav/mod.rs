@@ -147,6 +147,7 @@
 pub mod artifact_cache;
 pub mod authority;
 pub mod bands;
+pub mod bounded;
 pub mod build;
 pub mod coarse;
 pub mod directional;
@@ -160,12 +161,16 @@ pub mod reference;
 pub mod refine;
 pub mod sealed;
 pub mod shortcuts;
+mod spill;
 pub mod stitch;
 pub mod topology;
 
 pub use artifact_cache::OpenArtifact;
 pub use authority::{cell_descs, has_residual_in_region, region_authority, RegionCell};
 pub use bands::{band_to_dm, global_index, navigable, navigable_at, navigable_dm};
+pub use bounded::{
+    build_and_publish_region_bounded, estimate_peak_bytes, estimate_spill_bytes, BuildBudget,
+};
 pub use build::{
     build_region, decode_u16_column, encode_u16_column, BuildProgress, BuildReport, BuiltRegion,
 };

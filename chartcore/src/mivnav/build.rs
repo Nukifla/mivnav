@@ -73,7 +73,9 @@
 //!    national density once 1–3 landed) is itself memoised on the
 //!    ordered `kept` key, so siblings, cousins and the many scattered
 //!    open-water nodes that resolve to the same one or two overview
-//!    cells all share one union. See [`memoed_combine`].
+//!    cells all share one union. See [`memoed_combine`]. A union no node
+//!    has used for a refine pass is dropped ([`MEMO_KEEP_PASSES`]): kept
+//!    for the whole build the memo held ~650 MB on FNC-DE for ~3 % speed.
 //!
 //! All four are pure-function reuses keyed on the ordered `kept` set, so
 //! each is byte-identical, not an approximation
@@ -243,6 +245,53 @@ pub(super) fn build_region_impl(
     reuse_constraints: bool,
     prog: Option<&dyn BuildProgress>,
 ) -> BuiltRegion {
+    let refs: Vec<&Cell> = cells.iter().collect();
+    let mut built: Vec<(TileEntry, TileRaster)> = Vec::new();
+    refine_region(
+        &refs,
+        region_extent,
+        catzoc_mode,
+        reuse_constraints,
+        prog,
+        64,
+        &|tile, raster| (tile, raster),
+        &mut |leaf| {
+            built.push(leaf);
+            Ok(())
+        },
+    )
+    .expect("an in-memory leaf sink never fails");
+    finish(built)
+}
+
+/// The quadtree refine itself, handing each finished leaf through
+/// `prepare` (on the worker that built it) to `sink` (on the calling
+/// thread) instead of keeping it: [`build_region_impl`] collects them all
+/// (and [`finish`]es them in memory); the bounded build
+/// ([`super::bounded`]) encodes each raster on its worker and spills it as
+/// it arrives, so at most `in_flight` prepared leaves (plus one per busy
+/// worker) are ever resident at once.
+///
+/// That changes only WHEN and in what order a leaf reaches the sink,
+/// never which leaves exist or what they hold: every candidate is
+/// independent (see the comment at the frontier loop), the next frontier
+/// keeps the old order (splits are re-sorted by candidate index), and
+/// every consumer sorts the leaves canonically anyway.
+///
+/// Must not be called from inside a `rayon` pool: this thread blocks on
+/// the channel while the pool fills it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn refine_region<T: Send>(
+    cells: &[&Cell],
+    region_extent: Extent,
+    catzoc_mode: CatzocMode,
+    reuse_constraints: bool,
+    prog: Option<&dyn BuildProgress>,
+    in_flight: usize,
+    prepare: &(dyn Fn(TileEntry, TileRaster) -> T + Sync),
+    sink: &mut dyn FnMut(T) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let in_flight = in_flight.max(1);
     let params = ConstraintParams {
         required_depth_m: 0.0,
         // The bake is vessel-independent (§6): it stores raw depth, not a
@@ -263,7 +312,7 @@ pub(super) fn build_region_impl(
     let params = &params;
 
     let lattice = RegionLattice::for_region(region_extent);
-    let region_cells: Vec<RegionCell> = cells.iter().map(RegionCell::from_cell).collect();
+    let region_cells: Vec<RegionCell> = cells.iter().map(|c| RegionCell::from_cell(c)).collect();
     let descs = cell_descs(&region_cells);
     let all_idx: Vec<usize> = (0..cells.len()).collect();
 
@@ -273,8 +322,7 @@ pub(super) fn build_region_impl(
     // tile's constraints are then `constraints::combine` over just the
     // cells its own authority resolution kept, and neither the decode
     // nor the clip ever repeats.
-    let cell_refs: Vec<&Cell> = cells.iter().collect();
-    let cell_constraints = constraints::build_cells_ring_clipped(&cell_refs, params);
+    let cell_constraints = constraints::build_cells_ring_clipped(cells, params);
 
     // Level-synchronous BFS refine, one ladder rung per pass. Every
     // candidate in a frontier is INDEPENDENT — its resolution decision
@@ -310,13 +358,13 @@ pub(super) fn build_region_impl(
     // on `kept` returns the byte-identical set, exactly like the parent
     // fast-path does. A racing double-compute is possible and harmless
     // (identical result); the expensive `combine` runs OUTSIDE the lock.
-    let combine_memo: CombineMemo = Mutex::new(HashMap::new());
+    let combine_memo: CombineMemo = Mutex::new(MemoMap::default());
     let mut frontier: Vec<(TileEntry, Option<Arc<Inherited>>)> =
         root_tiles(&lattice, region_extent)
             .into_iter()
             .map(|t| (t, None))
             .collect();
-    let mut built: Vec<(TileEntry, TileRaster)> = Vec::new();
+    let mut finished = 0usize;
 
     // One pass per ladder rung, coarsest first — a bounded, always-forward
     // denominator for the progress bar (`pass` never exceeds the ladder
@@ -333,43 +381,80 @@ pub(super) fn build_region_impl(
                 Some(format!(
                     "refine pass {pass}: {} candidate tile(s), {} finished",
                     frontier.len(),
-                    built.len()
+                    finished
                 ))
             },
         );
-        let outcomes: Vec<TileOutcome> = frontier
-            .par_iter()
-            .map(|(candidate, inherited)| {
-                refine_candidate(
-                    candidate,
-                    inherited.as_deref(),
-                    cells,
-                    &descs,
-                    &lattice,
-                    &all_idx,
-                    &cell_constraints,
-                    &combine_memo,
-                    reuse_constraints,
-                )
-            })
-            .collect();
-
-        let mut next: Vec<(TileEntry, Option<Arc<Inherited>>)> = Vec::new();
-        for outcome in outcomes {
-            match outcome {
-                TileOutcome::Leaf(leaf, raster) => built.push((leaf, raster)),
-                TileOutcome::Split(children) => next.extend(children),
+        // The candidates fan out over `rayon` from a scoped thread; each
+        // finished leaf goes through `prepare` on its worker and then a
+        // `sync_channel` of `in_flight` slots to `sink` on THIS thread. A
+        // full channel blocks the workers, which is what bounds how many
+        // leaves exist at once — without a barrier per slice, so a slow
+        // candidate never idles the rest of the pool.
+        let (tx, rx) = std::sync::mpsc::sync_channel::<T>(in_flight);
+        let mut sink_err: Option<std::io::Error> = None;
+        let mut splits: Vec<(usize, Vec<Candidate>)> = std::thread::scope(|s| {
+            let frontier = &frontier;
+            let worker = s.spawn(|| {
+                frontier
+                    .par_iter()
+                    .enumerate()
+                    .map_with(tx, |tx, (i, (candidate, inherited))| {
+                        match refine_candidate(
+                            candidate,
+                            inherited.as_deref(),
+                            cells,
+                            &descs,
+                            &lattice,
+                            &all_idx,
+                            &cell_constraints,
+                            &combine_memo,
+                            reuse_constraints,
+                        ) {
+                            TileOutcome::Leaf(leaf, raster) => {
+                                // A closed channel means the sink
+                                // failed; the build is already lost.
+                                let _ = tx.send(prepare(leaf, raster));
+                                None
+                            }
+                            TileOutcome::Split(children) => Some((i, children)),
+                        }
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>()
+            });
+            for leaf in rx.iter() {
+                finished += 1;
+                if sink_err.is_none() {
+                    if let Err(e) = sink(leaf) {
+                        sink_err = Some(e);
+                    }
+                }
             }
+            match worker.join() {
+                Ok(v) => v,
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        });
+        if let Some(e) = sink_err {
+            return Err(e);
         }
+        splits.sort_unstable_by_key(|(i, _)| *i);
+        let next: Vec<(TileEntry, Option<Arc<Inherited>>)> =
+            splits.into_iter().flat_map(|(_, c)| c).collect();
         frontier = next;
         pass += 1;
+        combine_memo.lock().unwrap().next_pass(pass);
     }
 
     progress(prog, "refining tiles", max_passes, max_passes, || {
-        Some(format!("{} leaf tiles rasterized", built.len()))
+        Some(format!("{finished} leaf tiles rasterized"))
     });
-    finish(built)
+    Ok(())
 }
+
+/// A frontier candidate and what it inherits from its parent.
+type Candidate = (TileEntry, Option<Arc<Inherited>>);
 
 /// What a quadtree candidate inherits from its parent: the parent's own
 /// candidate cell set (`scope_idx`, the search space for this child's
@@ -391,9 +476,36 @@ enum TileOutcome {
 }
 
 /// Build-wide `constraints::combine` memo, keyed on the ordered
-/// authority-resolved `kept` cell-index set. See the comment at the
-/// frontier loop for why keying on `kept` is byte-identical.
-type CombineMemo = Mutex<HashMap<Vec<usize>, Arc<constraints::ArtifactConstraints>>>;
+/// authority-resolved `kept` cell-index set, forgetting unions unused for
+/// more than [`MEMO_KEEP_PASSES`] refine passes. See the comment at the
+/// frontier loop for why keying on `kept` is byte-identical (and so why
+/// forgetting an entry can only cost time, never change the output).
+type CombineMemo = Mutex<MemoMap>;
+
+/// The memo's map: each union plus the refine pass that last used it.
+#[derive(Default)]
+struct MemoMap {
+    map: HashMap<Vec<usize>, (Arc<constraints::ArtifactConstraints>, u64)>,
+    pass: u64,
+}
+
+impl MemoMap {
+    /// Start refine pass `pass`, forgetting every union no node used in
+    /// this pass or the [`MEMO_KEEP_PASSES`] before it.
+    fn next_pass(&mut self, pass: u64) {
+        self.pass = pass;
+        self.map
+            .retain(|_, (_, used)| *used + MEMO_KEEP_PASSES >= pass);
+    }
+}
+
+/// How many refine passes back a memoised union is kept after its last
+/// use. The memo used to live for the whole build — ~650 MB of unions on
+/// FNC-DE, held to the end; nearly every reuse is a sibling or cousin in
+/// the same or the next pass, so keeping one pass of history costs ~1 s of
+/// a 43 s refine (measured: 0 passes +11 s, 1 pass +1.5 s, 2 passes +0.9
+/// s) and leaves ~50 unions resident at the end instead of ~1 100.
+const MEMO_KEEP_PASSES: u64 = 1;
 
 /// `constraints::combine` over `kept`'s per-cell precompute, memoised in
 /// `memo` on the ordered `kept` key. The lock is taken only for the
@@ -408,8 +520,12 @@ fn memoed_combine(
     cell_constraints: &[constraints::CellConstraints],
 ) -> Arc<constraints::ArtifactConstraints> {
     let hit = {
-        let map = memo.lock().unwrap();
-        map.get(kept).cloned()
+        let mut m = memo.lock().unwrap();
+        let pass = m.pass;
+        m.map.get_mut(kept).map(|(c, used)| {
+            *used = pass;
+            Arc::clone(c)
+        })
     };
     if let Some(hit) = hit {
         return hit;
@@ -417,11 +533,12 @@ fn memoed_combine(
     let built = Arc::new(constraints::combine(
         kept.iter().map(|&i| &cell_constraints[i]),
     ));
-    let mut map = memo.lock().unwrap();
+    let mut m = memo.lock().unwrap();
+    let pass = m.pass;
     // A racing thread may have inserted first — keep whichever landed, so
     // every node with this `kept` shares one `Arc` (both are the same
     // union, so this is a memory tidy, not a correctness point).
-    Arc::clone(map.entry(kept.to_vec()).or_insert(built))
+    Arc::clone(&m.map.entry(kept.to_vec()).or_insert((built, pass)).0)
 }
 
 /// The per-candidate work of [`build_region`]'s refine — a pure function
@@ -431,7 +548,7 @@ fn memoed_combine(
 fn refine_candidate(
     candidate: &TileEntry,
     inherited: Option<&Inherited>,
-    cells: &[Cell],
+    cells: &[&Cell],
     descs: &[CellDesc<'_, Coverage>],
     lattice: &RegionLattice,
     all_idx: &[usize],
@@ -453,7 +570,7 @@ fn refine_candidate(
         .filter(|&i| cells[i].extent.intersects(&extent))
         .collect();
     let (kept, _redundant) = region_authority(descs, &candidate_idx, extent);
-    let kept_cells: Vec<&Cell> = kept.iter().map(|&i| &cells[i]).collect();
+    let kept_cells: Vec<&Cell> = kept.iter().map(|&i| cells[i]).collect();
 
     // Four ways to get this node's constraints, cheapest first:
     //  1. the parent's, verbatim, when this node resolved to the exact
@@ -553,7 +670,7 @@ fn finish(mut built: Vec<(TileEntry, TileRaster)>) -> BuiltRegion {
     }
 }
 
-fn accumulate(report: &mut BuildReport, tile: &TileEntry, tr: &TileReport) {
+pub(super) fn accumulate(report: &mut BuildReport, tile: &TileEntry, tr: &TileReport) {
     if tr.vector_required {
         report.vector_required_tiles += 1;
     }

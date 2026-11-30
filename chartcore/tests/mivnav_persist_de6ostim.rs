@@ -413,6 +413,48 @@ fn build_and_publish_region_streaming_matches_the_in_memory_build_end_to_end() {
 }
 
 #[test]
+fn the_bounded_build_matches_the_in_memory_one_even_on_a_starved_budget() {
+    // `build_and_publish_region_bounded` spills the grid and labels each
+    // band two-level (per-tile pieces, then a union-find over pieces),
+    // re-deriving tiles through a bounded cache. An 8 MiB budget (below
+    // `BuildBudget::new`'s floor, so set directly) drives the knobs near
+    // their minimum: a handful of rasters queued in the refine, a ~30-tile
+    // cache (of this region's 52) and a few stitch runs per portal step —
+    // tiles are evicted and recomputed over and over.
+    // The file must not change.
+    let dir = TestDir::new("bounded-starved");
+    let path = dir.path("bounded.mivnav");
+    let refs = [cell()];
+    let summary = chartcore::mivnav::build_and_publish_region_bounded(
+        &path,
+        chart_set(),
+        &refs,
+        region_extent(),
+        CatzocMode::Off,
+        None,
+        None,
+        chartcore::mivnav::BuildBudget {
+            working_bytes: 8 << 20,
+        },
+    )
+    .expect("bounded build + publish");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        published_bytes(),
+        "the bounded build must match the in-memory build byte-for-byte"
+    );
+    assert_eq!(summary.bands, 10);
+    assert_eq!(summary.report, fresh().built.report);
+    // Nothing but the artifact is left in the directory: the spills were
+    // unlinked at creation.
+    let names: Vec<_> = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("bounded.mivnav")]);
+}
+
+#[test]
 fn a_corrupted_portals_section_never_panics_and_never_answers_anyway() {
     // §19's own posture, one layer down: a damaged artifact must be
     // REFUSED, not misread. A portal record misparsed by even one field
