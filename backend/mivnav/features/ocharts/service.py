@@ -14,7 +14,9 @@ import hashlib
 import logging
 import math
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import chartcore
@@ -162,6 +164,18 @@ class DaemonUnavailable(RuntimeError):
     """oexserverd could not be acquired or started."""
 
 
+@dataclass(frozen=True)
+class LentDaemon:
+    """What :meth:`OchartsService.lend_daemon` hands the borrower: enough
+    to start its own oexserverd (``chartcore.Daemon(exe, work_dir)``)."""
+
+    #: The vendor binary.
+    exe: str
+    #: The service's daemon work dir. A borrower runs in its own
+    #: subdirectory of it.
+    work_dir: Path
+
+
 def _load_s52(explicit: Path | None) -> tuple[object | None, str | None, str | None]:
     """Resolve S-52 lookup tables for ATON symbol resolution.
 
@@ -269,6 +283,8 @@ class OchartsService:
         self.store = OchartsStore(self.sets_dir, self._read_header, rescan_interval)
         self._daemon = None
         self._daemon_lock = threading.Lock()
+        # Set while lend_daemon() holds the lock — read without it.
+        self._lent = False
         # The stable part of the fingerprint, once known — see machine_key.
         self._identity: str | None = None
         self._identity_lock = threading.Lock()
@@ -347,7 +363,40 @@ class OchartsService:
                 self._daemon_error = str(e)
                 raise
 
+    @contextmanager
+    def lend_daemon(self, timeout: float = 60.0) -> Iterator[LentDaemon]:
+        """Stop this service's oexserverd and keep it stopped while the
+        block runs, so another process can run its own.
+
+        oexserverd reads ONE system-wide request FIFO and starting one
+        reaps every other, so a second daemon (a child process decoding
+        cells, say) cannot run beside this one. The lend holds the daemon
+        lock: a decode here that needs the daemon waits until the block
+        exits, and the next one restarts the daemon. Raises
+        :class:`DaemonUnavailable` when the lock is not free within
+        ``timeout`` or the daemon does not stop."""
+        exe = self.daemon_exe()
+        if not self._daemon_lock.acquire(timeout=timeout):
+            raise DaemonUnavailable(f"the o-charts daemon stayed busy for {timeout:.0f} s")
+        try:
+            daemon = self._daemon
+            if daemon is not None and daemon.state() != "unknown":
+                daemon.stop()
+                if not daemon.wait_for_state("unknown", 20.0):
+                    raise DaemonUnavailable("oexserverd did not stop to be lent")
+            self._lent = True
+            log.info("oexserverd lent out")
+            try:
+                yield LentDaemon(exe=exe, work_dir=self.work_dir)
+            finally:
+                self._lent = False
+                log.info("oexserverd back")
+        finally:
+            self._daemon_lock.release()
+
     def daemon_status(self) -> dict:
+        if self._lent:  # not under the lock: a lend holds it for minutes
+            return {"state": "lent", "error": None}
         with self._daemon_lock:
             if self._daemon is None:
                 return {"state": "not started", "error": self._daemon_error}
@@ -356,6 +405,12 @@ class OchartsService:
     def daemon_exe(self) -> str:
         """Path to the vendor binary, downloading it if missing."""
         return chartcore.ensure_daemon(str(self.daemon_dir))
+
+    @property
+    def s52_source(self) -> str | None:
+        """Where the S-52 lookup tables were loaded from (``None``: none),
+        for another process that decodes cells the way this one does."""
+        return self._s52_source
 
     def fingerprint(self) -> tuple[str, str]:
         """(xfprName, xfpr hex) for shop registration."""
