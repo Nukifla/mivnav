@@ -1750,7 +1750,8 @@ fn nearest_walkable(
 /// cell ids), its integer cost, and the node-expansion count.
 ///
 /// The open set is a `BinaryHeap<Reverse<OpenNode>>`, i.e. ordered
-/// exactly `(f, h, cell_id)` — §13.1. `g` is an `i64` array indexed by
+/// exactly `(f, line_dev, h, cell_id)` — §13.1 plus the start→goal line
+/// tie-break (see [`OpenNode`]). `g` is an `i64` array indexed by
 /// cell id, never a `HashMap`, so no hash iteration order exists to leak
 /// into the result.
 fn astar(field: &Field, start: (i32, i32), goal: (i32, i32)) -> Option<(Vec<u32>, i64, u32)> {
@@ -1770,10 +1771,20 @@ fn astar(field: &Field, start: (i32, i32), goal: (i32, i32)) -> Option<(Vec<u32>
         let octile_m = (lo * std::f64::consts::SQRT_2 + (hi - lo)) * field.cell_size_m;
         heuristic_mm(octile_m, field.lowest_mult)
     };
+    // `OpenNode::line_dev`: twice the area of the triangle (start, goal,
+    // cell) — the cell's distance off the start→goal line, scaled by the
+    // line's length. Its magnitude is the same with start and goal
+    // swapped.
+    let (lx, ly) = ((goal.0 - start.0) as i64, (goal.1 - start.1) as i64);
+    let dev_of = |id: u32| -> i64 {
+        let (x, y) = ((id % field.cols) as i64, (id / field.cols) as i64);
+        ((x - start.0 as i64) * ly - (y - start.1 as i64) * lx).abs()
+    };
 
     g[start_id as usize] = 0;
     open.push(std::cmp::Reverse(OpenNode {
         f: h_of(start_id),
+        line_dev: 0,
         h: h_of(start_id),
         cell_id: start_id,
     }));
@@ -1836,6 +1847,7 @@ fn astar(field: &Field, start: (i32, i32), goal: (i32, i32)) -> Option<(Vec<u32>
                 let h = h_of(nid);
                 open.push(std::cmp::Reverse(OpenNode {
                     f: tentative.saturating_add(h),
+                    line_dev: dev_of(nid),
                     h,
                     cell_id: nid,
                 }));

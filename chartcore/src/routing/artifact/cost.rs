@@ -17,7 +17,7 @@
 //! actually enters the priority queue and the `g` array is an `i64` of
 //! millimetre-equivalents, rounded once per STEP.
 //!
-//! # Why `(f, h, cell_id)`
+//! # Why `(f, line_dev, h, cell_id)`
 //!
 //! §13.1: "Order by `(f, h, cell_id)` lexicographically. Never by
 //! insertion order, pointer, or hash iteration order." `f` alone leaves
@@ -25,7 +25,9 @@
 //! keys, which is stable for a given binary but not a property anything
 //! guarantees; `h` breaks ties toward the goal (the standard, and it
 //! genuinely reduces expansions), and `cell_id` — a plain
-//! `row * cols + col` — makes the remaining ties total. [`OpenNode`]'s
+//! `row * cols + col` — makes the remaining ties total. `line_dev` (see
+//! [`OpenNode`]) sits between `f` and `h`: still a pure function of the
+//! cell, so the order stays total and reproducible. [`OpenNode`]'s
 //! `Ord` IS that tuple, so a `BinaryHeap` cannot express any other order
 //! even by accident.
 
@@ -73,7 +75,7 @@ pub fn heuristic_mm(distance_m: f64, lowest_multiplier: f64) -> i64 {
     (distance_m * MM_PER_M * m).floor() as i64
 }
 
-/// One entry of the open set, ordered EXACTLY by `(f, h, cell_id)`
+/// One entry of the open set, ordered EXACTLY by `(f, line_dev, h, cell_id)`
 /// lexicographically — §13.1.
 ///
 /// `Ord` is ascending (smallest `f` is "least"), so the search pushes
@@ -84,6 +86,15 @@ pub fn heuristic_mm(distance_m: f64, lowest_multiplier: f64) -> i64 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenNode {
     pub f: i64,
+    /// How far the cell lies off the straight start→goal line (any
+    /// monotone measure; `0` when the caller has no line). Among equal-`f`
+    /// cells the search expands the ones nearest the line first, so of the
+    /// many equal-cost octile paths it settles on the one interleaving
+    /// straight and diagonal steps along the line, not "all straight, then
+    /// all diagonal" — which the string-pull, joining only path cells,
+    /// cannot always straighten (Hjelm: a 3.4 km due-west leg at 128 m
+    /// cells, 0.4 nm longer than the line).
+    pub line_dev: i64,
     pub h: i64,
     pub cell_id: u32,
 }
@@ -92,6 +103,7 @@ impl Ord for OpenNode {
     fn cmp(&self, other: &Self) -> Ordering {
         self.f
             .cmp(&other.f)
+            .then(self.line_dev.cmp(&other.line_dev))
             .then(self.h.cmp(&other.h))
             .then(self.cell_id.cmp(&other.cell_id))
     }
@@ -171,30 +183,42 @@ mod tests {
     }
 
     #[test]
-    fn open_nodes_order_by_f_then_h_then_cell_id() {
+    fn open_nodes_order_by_f_then_line_dev_then_h_then_cell_id() {
         let a = OpenNode {
             f: 10,
+            line_dev: 0,
             h: 5,
             cell_id: 7,
         };
         let b = OpenNode {
             f: 10,
+            line_dev: 0,
             h: 5,
             cell_id: 8,
         };
         let c = OpenNode {
             f: 10,
+            line_dev: 0,
             h: 6,
             cell_id: 0,
         };
         let d = OpenNode {
             f: 11,
+            line_dev: 0,
             h: 0,
             cell_id: 0,
         };
         assert!(a < b, "cell_id breaks the final tie");
         assert!(b < c, "h outranks cell_id");
         assert!(c < d, "f outranks everything");
+        let e = OpenNode {
+            f: 10,
+            line_dev: 1,
+            h: 0,
+            cell_id: 0,
+        };
+        assert!(c < e, "line_dev outranks h");
+        assert!(e < d, "f outranks line_dev");
     }
 
     #[test]
@@ -202,21 +226,25 @@ mod tests {
         let nodes = [
             OpenNode {
                 f: 11,
+                line_dev: 0,
                 h: 0,
                 cell_id: 0,
             },
             OpenNode {
                 f: 10,
+                line_dev: 0,
                 h: 6,
                 cell_id: 0,
             },
             OpenNode {
                 f: 10,
+                line_dev: 0,
                 h: 5,
                 cell_id: 8,
             },
             OpenNode {
                 f: 10,
+                line_dev: 0,
                 h: 5,
                 cell_id: 7,
             },
