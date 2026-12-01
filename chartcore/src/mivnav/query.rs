@@ -933,12 +933,14 @@ fn candidate_snaps(
             .iter()
             .enumerate()
             .filter(|&(i, _)| i as u32 != direct.tile)
-            .filter(|&(i, _)| tile_has_usable_portal(i as u32, portals, required_draft_dm))
             .filter_map(|(i, t)| {
                 let snap = tile_centre_snap(i as u32, t);
                 let d = world_distance_m(point, snap.cell_centre);
                 (d <= grace_radius_m).then_some((d, i as u32, snap))
             })
+            // After the distance test: the portal scan is per tile over
+            // every portal, too slow to run on all tiles (~0.5 s a call).
+            .filter(|&(_, i, _)| tile_has_usable_portal(i, portals, required_draft_dm))
             .collect();
         nearby.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         candidates.extend(
@@ -1109,8 +1111,24 @@ fn graced_core(
     // exists.
     let rules = portal_rules(built, portals, required_draft_dm, semantics);
     let mut best: Option<(RankKey, TopologyRoute, Snap, Snap)> = None;
+    // Pairs in rank-key order of displacement, so the search can stop once
+    // a pair connects and only pairs of larger displacement remain: those
+    // can never outrank it. Same winner as trying all of them.
+    let mut pairs: Vec<(f64, f64, Snap, f64, Snap)> = Vec::new();
     for &(start_d, start) in &starts {
         for &(goal_d, goal) in &goals {
+            pairs.push((start_d + goal_d, start_d, start, goal_d, goal));
+        }
+    }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for &(sum_d, start_d, start, goal_d, goal) in &pairs {
+        if best
+            .as_ref()
+            .is_some_and(|(k, ..)| sum_d.total_cmp(&k.0) == std::cmp::Ordering::Greater)
+        {
+            break;
+        }
+        {
             let Some(route) = route_core(
                 built,
                 portals,
