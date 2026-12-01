@@ -1,0 +1,68 @@
+# mivnav-autorouting
+
+Beta autorouting for the [mivnav](https://github.com/Nukifla/mivnav) chart
+plotter, as a mivnav plugin: plan a passage between two points on the boat's
+own installed charts, avoiding what the chart says is unsafe.
+
+- **Hazard-aware planning** (`POST /routing/plan`): draft and under-keel
+  margin, air draft against bridges and cables, TSS, IALA buoyage side,
+  fairways, cables, caution areas and CATZOC. A draft-aware fine search
+  along the direct line; when land is in the way, a coarse corridor from
+  the chart set's precomputed `.mivnav` graph, fine-searched leg by leg.
+- **Route check** (`POST /routing/verify`): flags legs of an existing
+  route that cross charted hazards.
+- **Precomputed `.mivnav` graphs** (`/routing/mivnav/build`, `/artifacts`):
+  a per-chart-set navigation database built on demand in the background,
+  stored under `data_root/routing/mivnav/` (Settings → Storage lists it as
+  "Routing graphs").
+
+The search itself is mivnav's (`chartcore/src/routing`,
+`chartcore/src/mivnav`, exposed through chartcore's Python module), as are
+the o-charts hazard-index caches. This plugin is the HTTP surface, the
+stitching around the search, and the settings.
+
+## Install
+
+It ships in the mivnav repository and release bundles. In a checkout, run
+`just plugins-link` once (plugins/node_modules -> frontend/node_modules).
+
+mivnav picks it up on the next backend start and frontend build (`just dev`,
+`just deploy` — deploy ships `plugins/` to the boat). Switch it off in
+Settings → Plugins (its `/routing/*` routes then answer 404).
+
+## Settings
+
+Server settings live in mivnav's `config.json` under `plugins.autorouting`
+(all optional): `default_draft_m`, `under_keel_margin_m`, `lateral_margin_m`,
+`air_draft_m`, the soft preferences (`shallow_avoidance_*`,
+`tss_avoidance_weight`, `fairway_preference_weight`, `cable_avoidance_weight`,
+`caution_area_avoidance_weight`, `low_confidence_survey_avoidance_weight`,
+`turn_cost_weight`, `avoid_depth_*`, `soft_prefer_depth_*`, `iala_region`,
+`buoyage_avoidance_*`), `artifact_*` and `mivnav_*` — see
+`backend/config.py`. Keys of the removed engines (`algorithm`, `routeiq_*`,
+`macro_route_enabled`, …) are dropped on load.
+
+A config from before autorouting was a plugin (a top-level `routing`
+section) is moved here on load. Its old `beta_enabled` switch is gone: unless
+it was `true`, the move switches the plugin off (`plugins_disabled`), so a
+boat that never turned the beta on doesn't get it now.
+
+## Layout
+
+- `backend/` — loaded by mivnav as `mivnav_plugin_autorouting`
+  (`backend/__init__.py` defines `PLUGIN`): the `/routing/*` routes, the
+  hazard/preference index plumbing over chartcore (`hazards.py`), the
+  `.mivnav` build runner (`artifact_build.py`, `mivnav_artifact.py`) and
+  the settings (`config.py`).
+- `frontend/` — the route editor and its settings.
+- `docs/` — working notes for the `mivnav` engine and its artifact.
+
+## Tests
+
+From the mivnav checkout: `just test-plugins` (backend tests run against
+mivnav's own test fixtures, including the real FNC cells under
+`backend/data/fnc/`; frontend tests with bun).
+
+## Licence
+
+GPL-2.0-only, like mivnav (it was part of mivnav until it became a plugin).

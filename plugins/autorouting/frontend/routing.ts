@@ -1,0 +1,248 @@
+// The fetch wrapper for POST /api/routing/plan (the plugin's backend half) —
+// same shape as the host's core/routes.ts client for the route store: a
+// thin, injectable wrapper, house lat/lon <-> GeoPoint {lng,lat} translation
+// at this one seam so nothing above it has to know the wire spells it
+// differently. See the backend's routes.py for the response shape this
+// mirrors. Request/response types are local, not `api.generated`'s.
+//
+// Used by the route editor (./editor.ts: "Go here" and the From/Stop/To
+// list) and the route-test probe (./routeTest).
+
+import type { GeoPoint } from "../../../frontend/src/core/chrome/geo";
+
+export interface PlanResult {
+  /** The real path: `[from, to]` when nothing was in the way, or a bent
+   * multi-point route around charted danger — never empty. */
+  waypoints: GeoPoint[];
+  distanceNm: number;
+  /** The standing "no rules stage yet" caveat on a found route, plus one
+   * entry per approximate RUN (see `approximateLegs`) explaining why —
+   * see the backend's own PlanResponse docstring. */
+  warnings: string[];
+  /** One entry per leg (`waypoints[i]` -> `waypoints[i + 1]`): `true`
+   * where that leg is a straight-line stand-in — a real hazard (start/end
+   * itself inside charted danger, or the search otherwise couldn't reach
+   * that far), or the grid resolution this corridor was searched at being
+   * too coarse to see a real, narrow hazard the exact per-leg re-check
+   * still caught — draw it as a warning, not an ordinary route leg. Not
+   * only `[0]`/`[length-1]`: a flagged leg can fall anywhere in the
+   * middle of a long route. All `false` is the ordinary, fully-exact
+   * case. */
+  approximateLegs: boolean[];
+  /** One entry per leg, same shape/order as `approximateLegs`: `true`
+   * where that leg needs a human's own judgement — crosses charted
+   * `UNSARE` (unsurveyed area) water, OR crosses a `BRIDGE` this boat
+   * can't clear closed but that can mechanically open (this app has no
+   * way to confirm an opening is actually available). Purely
+   * informational, never a reason a leg was routed differently — both
+   * are soft preferences for the search now, not hard hazards
+   * (`chartcore::routing::hazards`' own module-doc notes); this is a
+   * "check this stretch manually" flag, not a warning of danger. `[]`
+   * (never `undefined`) when the backend sent none. */
+  checkManuallyLegs: boolean[];
+  /** Present only when `planRoute` was called with `debug: true` — one
+   * entry per search worth showing (the direct search, or each stitched
+   * leg the fine search rejected), each the box it looked in and, for a
+   * rejected leg, its constraint rings and search grid. The debug layer's own core
+   * payload (#owqqcdqe, 2026-08-10): "add a debugging layer... to check
+   * why it puts points where they are". `undefined` when debug wasn't
+   * asked for — distinct from `[]` (asked for, genuinely nothing to
+   * show), so a caller can tell "not fetched" from "fetched, empty". */
+  debugLegs?: DebugLeg[];
+  /** Present only when `debug: true` AND the route was stitched along
+   * the coarse routing-graph corridor — that corridor, before the fine
+   * search refined it, so an odd bend can be told apart as the guide's
+   * or the fine search's. */
+  debugCoarseWaypoints?: GeoPoint[];
+}
+
+/** One real search's own debug geometry — see `PlanResult.debugLegs`.
+ *
+ * Two shapes land here. The direct search contributes
+ * `bbox` + `hazardRings` (`leg_debug_info`, backend). A coarse
+ * stitch leg that the fine search REJECTED contributes the richer
+ * `find_artifact_route_debug` set — `reason`, `constraintRings` by class,
+ * and `field` (the search grid raster). Every field is optional; a
+ * renderer draws whatever a given leg carries. */
+export interface DebugLeg {
+  /** `(w, s, e, n)` degrees — the candidate-cell box this leg's own search
+   * actually looked in. Direct-search legs only. */
+  bbox?: [number, number, number, number];
+  /** Every hazard ring this leg's search treated as unsafe, each a closed
+   * polygon ring. Rendered as-is (no hole/fill-rule reconstruction).
+   * Raster / direct-artifact legs only. */
+  hazardRings?: GeoPoint[][];
+  /** WHICH of the fine search's failure points fired: `"ok"` (the leg was
+   * fine — a partially-recovered stitch), `"no_field"`, `"start_blocked"`,
+   * `"goal_blocked"`, `"severed"` (walkable start and goal, no path
+   * between), `"grid_too_large"`. `find_artifact_route_debug` legs only. */
+  reason?: string;
+  /** The leg's own `(from, to)` — the coarse-guide pair the fine search
+   * was asked to connect. */
+  from?: GeoPoint;
+  to?: GeoPoint;
+  /** Ground metres from `from`/`to` to the cell `nearest_walkable` actually
+   * snapped to — `null` when that end never snapped at all (chartcore's
+   * `f64::NAN` sentinel, turned into JSON `null` server-side: a bare `NaN`
+   * literal isn't valid JSON and `JSON.parse` would throw on it), e.g. a
+   * `start_blocked`/`goal_blocked` leg's own blocked end.
+   * `find_artifact_route_debug` legs only. */
+  startSnapM?: number | null;
+  goalSnapM?: number | null;
+  /** Every constraint class the build produced for this leg's corridor,
+   * keyed by name (`hard`, `charted_depth`, `coverage`, `depth_avoid`,
+   * `depth_soft`, `unsurveyed`, `caution`, `cable`, `tss`, `preferred`,
+   * `survey`, `atba`, `check_manually`), each a list of rings. */
+  constraintRings?: Record<string, GeoPoint[][]>;
+  /** The fine search's own cell grid — `null` when no field was built. */
+  field?: DebugField | null;
+}
+
+/** The `"artifact"`/`"mivnav"` fine search's cell grid, for the debug
+ * overlay — a raster of what the search could and could not cross. */
+export interface DebugField {
+  cols: number;
+  rows: number;
+  cellSizeM: number;
+  /** NW, NE, SE, SW as `[lng, lat]` — MapLibre image-source corner order. */
+  corners: [[number, number], [number, number], [number, number], [number, number]];
+  /** `cols * rows` bytes, row-major from the NW corner — `0` open · `1`
+   * hard · `2` unknown-blocked · `3` unknown-graced · `4` soft-penalised.
+   * Empty when the grid was too large to serialise. */
+  codes: Uint8Array;
+  /** The snapped start/goal as `[col, row]`, or `null` when that endpoint
+   * had no walkable cell within the grace radius. */
+  startCell?: [number, number] | null;
+  goalCell?: [number, number] | null;
+}
+
+/** base64 (backend `codes_b64`) → one byte per cell. */
+function decodeFieldCodes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+const BASE = "/api/routing";
+
+export class PlanError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "PlanError";
+  }
+}
+
+export type PlanFetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** Is `plan` the "the router couldn't verify at least one leg of this
+ * request" case — a real hazard at an end, the search otherwise couldn't
+ * connect all the way, or a leg anywhere in the middle the exact per-leg
+ * re-check flagged — rather than the ordinary fully-exact route?
+ * Structured, not a warning-text substring match:
+ * `PlanResponse.approximate_legs` is exactly this fact, straight from
+ * `chartcore.shortest_path` itself. Shared by both callers that need to
+ * tell the two apart (./editor.ts's `goTo`, ./routeTest's pill). */
+export function planIsUnreachable(plan: Pick<PlanResult, "approximateLegs">): boolean {
+  return plan.approximateLegs.some(Boolean);
+}
+
+/** `fetchImpl` is the seam a test drives — same shape as
+ * `core/autopilot.ts`'s injected fetch, chosen over `mock.module` for the
+ * same reason: a module mock leaks across every test file in one bun run
+ * (see CLAUDE.md), and this module is reached from more than one. */
+export async function planRoute(
+  from: GeoPoint,
+  to: GeoPoint,
+  draftM?: number,
+  fetchImpl: PlanFetch = fetch,
+  debug = false,
+): Promise<PlanResult> {
+  const res = await fetchImpl(`${BASE}/plan`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: { lat: from.lat, lon: from.lng },
+      to: { lat: to.lat, lon: to.lng },
+      ...(draftM !== undefined ? { draft_m: draftM } : {}),
+      ...(debug ? { debug: true } : {}),
+    }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new PlanError(res.status, detail || `${res.status} ${res.statusText}`);
+  }
+  const body = (await res.json()) as {
+    waypoints: { lat: number; lon: number }[];
+    distance_nm: number;
+    warnings: string[];
+    approximate_legs: boolean[];
+    check_manually_legs: boolean[];
+    debug_legs:
+      | {
+          bbox?: [number, number, number, number];
+          hazard_rings?: [number, number][][];
+          reason?: string;
+          from?: [number, number];
+          to?: [number, number];
+          start_snap_m?: number | null;
+          goal_snap_m?: number | null;
+          constraint_rings?: Record<string, [number, number][][]>;
+          field?: {
+            cols: number;
+            rows: number;
+            cell_size_m: number;
+            corners: [number, number][];
+            codes_b64: string;
+            start_cell?: [number, number] | null;
+            goal_cell?: [number, number] | null;
+          } | null;
+        }[]
+      | null;
+    debug_coarse_waypoints: [number, number][] | null;
+  };
+  const ringsToPts = (rings: [number, number][][]): GeoPoint[][] =>
+    rings.map((ring) => ring.map(([lng, lat]) => ({ lng, lat })));
+  return {
+    waypoints: body.waypoints.map((w) => ({ lng: w.lon, lat: w.lat })),
+    distanceNm: body.distance_nm,
+    warnings: body.warnings,
+    approximateLegs: body.approximate_legs,
+    // `?? []`, not a bare pass-through: existing callers/tests built
+    // before this field existed send a response with no
+    // `check_manually_legs` key at all, and every consumer
+    // (`groupApproximateRuns`-shaped indexing, `.some()`) expects a real
+    // array, never `undefined`.
+    checkManuallyLegs: body.check_manually_legs ?? [],
+    debugLegs: body.debug_legs?.map((leg) => ({
+      bbox: leg.bbox,
+      hazardRings: leg.hazard_rings ? ringsToPts(leg.hazard_rings) : undefined,
+      reason: leg.reason,
+      from: leg.from ? { lng: leg.from[0], lat: leg.from[1] } : undefined,
+      to: leg.to ? { lng: leg.to[0], lat: leg.to[1] } : undefined,
+      startSnapM: leg.start_snap_m,
+      goalSnapM: leg.goal_snap_m,
+      constraintRings: leg.constraint_rings
+        ? Object.fromEntries(
+            Object.entries(leg.constraint_rings).map(([k, rings]) => [k, ringsToPts(rings)]),
+          )
+        : undefined,
+      field:
+        leg.field == null
+          ? leg.field
+          : {
+              cols: leg.field.cols,
+              rows: leg.field.rows,
+              cellSizeM: leg.field.cell_size_m,
+              corners: leg.field.corners as DebugField["corners"],
+              codes: decodeFieldCodes(leg.field.codes_b64),
+              startCell: leg.field.start_cell ?? null,
+              goalCell: leg.field.goal_cell ?? null,
+            },
+    })),
+    debugCoarseWaypoints: body.debug_coarse_waypoints?.map(([lng, lat]) => ({ lng, lat })),
+  };
+}

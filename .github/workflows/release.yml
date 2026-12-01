@@ -27,6 +27,7 @@ jobs:
         working-directory: frontend
         run: |
           bun install --frozen-lockfile
+          ln -s ../frontend/node_modules ../plugins/node_modules
           bun run build
       - uses: actions/upload-artifact@v4
         with:

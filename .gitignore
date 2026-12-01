@@ -35,5 +35,9 @@
 /backend/tools/spike_*
 
 # Out-of-tree plugins (mivnav.plugins / frontend/src/plugins.ts): each one is
-# its own repository, checked out here locally.
-/plugins/
+# its own repository, checked out here locally. autorouting ships in-tree.
+/plugins/*
+!/plugins/autorouting/
+/plugins/autorouting/docs/
+/plugins/autorouting/tools/
+/plugins/autorouting/.ruff_cache/
