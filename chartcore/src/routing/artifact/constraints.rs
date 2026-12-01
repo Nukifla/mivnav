@@ -221,6 +221,12 @@ pub struct ArtifactConstraints {
     /// cell, and blocking it left routing unusable. A no-coverage cell
     /// with NO `charted_depth` under it stays blocked.
     pub charted_depth: Vec<Vec<WorldXy>>,
+    /// `charted_depth`'s polygons not yet unioned, when the set was built
+    /// for a fine search ([`combine_cropped`] with `lazy_charted_depth`):
+    /// `search` reads it only where a cell lies outside `M_COVR`, so most
+    /// searches never pay for the union. Read through
+    /// [`ArtifactConstraints::charted_depth_rings`].
+    pub(crate) charted_depth_lazy: Option<Arc<LazyRings>>,
     /// `UNSARE`. Blocking, but GRACE-ELIGIBLE (§9.3) — unknown water, not
     /// known-bad water.
     ///
@@ -478,7 +484,12 @@ impl CellConstraints {
         let mut frames = [None; CLASS_COUNT];
         let mut out: [Vec<geo::Polygon<f64>>; CLASS_COUNT] = Default::default();
         for (k, polys) in full.iter().enumerate() {
-            frames[k] = union_input_frame(polys);
+            // A part cropped before (crop-before-clip, `clipped_parts`)
+            // keeps the frames of its whole uncropped geometry.
+            frames[k] = match &self.full_frames {
+                Some(f) => f[k],
+                None => union_input_frame(polys),
+            };
             out[k] = crop_polys(polys, crop);
         }
         const COVERAGE: usize = 6;
@@ -1096,17 +1107,25 @@ pub(crate) fn build_ring_clipped(
     crop: Option<&geo::Rect<f64>>,
     source: &dyn CellPartsSource,
 ) -> ArtifactConstraints {
-    combine_cropped(&clipped_parts(cells, params, source), crop)
+    combine_cropped(&clipped_parts(cells, params, source, None), crop, false)
 }
 
 /// [`build_ring_clipped`]'s first half: every cell's parts, clipped
-/// against the coverage of the finer cells before it, NOT cropped, in
-/// the order [`combine_cropped`] takes them. `source`'s parts are
-/// shared, so a part the clip changes is a copy.
+/// against the coverage of the finer cells before it, in the order
+/// [`combine_cropped`] takes them. `source`'s parts are shared, so a
+/// part the clip changes is a copy.
+///
+/// `within`, when given, must hold every crop the parts will later be
+/// cropped to: a part that gets clipped is cropped to it FIRST
+/// ([`CellConstraints::cropped`], which keeps the uncropped geometry's
+/// union frames), so the clip only sees the polygons the search can
+/// read. A coarse overview cell's whole-chart geometry was most of a
+/// fine search's cost on the Pi. Parts nothing clips stay uncropped.
 pub(crate) fn clipped_parts(
     cells: &[&Cell],
     params: &ConstraintParams,
     source: &dyn CellPartsSource,
+    within: Option<&geo::Rect<f64>>,
 ) -> Vec<Arc<CellConstraints>> {
     use rayon::prelude::*;
     if cells.len() < 2 {
@@ -1168,7 +1187,10 @@ pub(crate) fn clipped_parts(
             if finer.is_empty() {
                 Arc::clone(part)
             } else {
-                let mut own = (**part).clone();
+                let mut own = match within {
+                    Some(r) => part.cropped(r),
+                    None => (**part).clone(),
+                };
                 own.clip_hazard_classes(&finer);
                 Arc::new(own)
             }
@@ -1183,16 +1205,20 @@ pub(crate) fn clipped_parts(
 /// are the clipped set's, as `combine` on the uncropped set would see
 /// them — so one clipped set cropped to two boxes unions each the same
 /// way inside both.
+///
+/// `lazy_charted_depth` defers the `charted_depth` union to its first
+/// read ([`ArtifactConstraints::charted_depth_rings`]).
 pub(crate) fn combine_cropped(
     parts: &[Arc<CellConstraints>],
     crop: Option<&geo::Rect<f64>>,
+    lazy_charted_depth: bool,
 ) -> ArtifactConstraints {
     use rayon::prelude::*;
     match crop {
-        None => combine(parts.iter().map(|p| &**p)),
+        None => combine_with(parts.iter().map(|p| &**p), lazy_charted_depth),
         Some(r) => {
             let cropped: Vec<CellConstraints> = parts.par_iter().map(|p| p.cropped(r)).collect();
-            combine(&cropped)
+            combine_with(&cropped, lazy_charted_depth)
         }
     }
 }
@@ -1646,6 +1672,14 @@ fn depth_tier(eff: f64, p: &ConstraintParams) -> DepthTier {
 /// including the unzoned U fallback); `compilation_scale` is the
 /// numerically smallest nonzero.
 pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> ArtifactConstraints {
+    combine_with(parts, false)
+}
+
+/// [`combine`], optionally leaving `charted_depth` unioned on first read.
+fn combine_with<'a>(
+    parts: impl IntoIterator<Item = &'a CellConstraints>,
+    lazy_charted_depth: bool,
+) -> ArtifactConstraints {
     let mut classes: [Vec<geo::Polygon<f64>>; CLASS_COUNT] = Default::default();
     // `Some` once any part was cropped: then each class unions on the
     // frame of everything it held before the crop.
@@ -1675,6 +1709,15 @@ pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> Arti
         }
     }
 
+    const CHARTED_DEPTH: usize = 4;
+    let charted_depth_lazy = lazy_charted_depth.then(|| {
+        Arc::new(LazyRings {
+            polys: std::mem::take(&mut classes[CHARTED_DEPTH]),
+            frame: frames.and_then(|f| f[CHARTED_DEPTH]),
+            rings: std::sync::OnceLock::new(),
+        })
+    });
+
     // The 14 unions are independent; run them side by side (nested
     // inside the bake's own `rayon` frontier, too — work-stealing keeps
     // that from oversubscribing).
@@ -1702,6 +1745,7 @@ pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> Arti
         survey,
         atba,
         check_manually,
+        charted_depth_lazy,
         marks,
         catzoc_horizontal_m: coarsest_horizontal_m,
         compilation_scale: finest_scale,
@@ -1719,6 +1763,35 @@ fn rings_of(polys: Vec<geo::Polygon<f64>>, frame: Option<UnionFrame>) -> Vec<Vec
     finish_union_framed(polys, frame)
         .map(|idx| idx.rings)
         .unwrap_or_default()
+}
+
+/// A class union deferred until first read: the same `rings_of` the
+/// eager build runs, on the same polygons and frame.
+#[derive(Debug)]
+pub(crate) struct LazyRings {
+    polys: Vec<geo::Polygon<f64>>,
+    frame: Option<UnionFrame>,
+    rings: std::sync::OnceLock<Vec<Vec<WorldXy>>>,
+}
+
+impl ArtifactConstraints {
+    /// `charted_depth`, unioned now if it was deferred.
+    pub(crate) fn charted_depth_rings(&self) -> &[Vec<WorldXy>] {
+        match &self.charted_depth_lazy {
+            Some(l) => l.rings.get_or_init(|| rings_of(l.polys.clone(), l.frame)),
+            None => &self.charted_depth,
+        }
+    }
+
+    /// Whether `charted_depth` has anything in it, without forcing the
+    /// deferred union. `true` on a non-empty input whose union comes out
+    /// empty: the caller then rasterizes nothing, as it would have.
+    pub(crate) fn may_have_charted_depth(&self) -> bool {
+        match &self.charted_depth_lazy {
+            Some(l) => !l.polys.is_empty(),
+            None => !self.charted_depth.is_empty(),
+        }
+    }
 }
 
 /// Every `M_COVR` `CATCOV=1` area of `cell`, minus its `CATCOV=2` areas —

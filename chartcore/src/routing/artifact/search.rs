@@ -919,12 +919,12 @@ fn build_field(
         // inside `M_COVR` never reads it. Same guard shape as the
         // `depth_avoid`/`depth_soft` scratch passes above.
         let any_uncovered = (0..n).any(|i| covered.flags[i] & F_HARD == 0);
-        let charted = (any_uncovered && !constraints.charted_depth.is_empty()).then(|| {
+        let charted = (any_uncovered && constraints.may_have_charted_depth()).then(|| {
             let mut s = Field {
                 flags: vec![0u8; n],
                 ..clone_shape(&field)
             };
-            rasterize_into(&mut s, &constraints.charted_depth, F_HARD);
+            rasterize_into(&mut s, constraints.charted_depth_rings(), F_HARD);
             s.flags
         });
         for i in 0..n {
