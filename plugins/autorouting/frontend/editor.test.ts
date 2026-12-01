@@ -174,13 +174,38 @@ describe("go-here (the pressed-point action)", () => {
       expect(saved.waypoints[0]).toMatchObject({ id: "a", name: "Boat", lon: 0, lat: 0 });
       expect(saved.waypoints[1]).toMatchObject({ id: "b", name: "Waypoint 1", lon: 0.5, lat: 1 });
       expect(saved.waypoints[2]).toMatchObject({ id: "c", name: "Marina", lon: 1, lat: 2 });
-      // The LEG is the destination, not the last-minted id by coincidence.
+      // Followed from "Start route"'s target — the boat sits on point 0, so
+      // the first bend, not the destination (which would skip the bend).
       expect(h.client.activeCalls.at(-1)).toEqual({
         route_id: saved.id,
-        waypoint_id: saved.waypoints[2].id,
+        waypoint_id: saved.waypoints[1].id,
       });
       // A real route was found — no "couldn't avoid a hazard" notice.
       expect(h.notices).toHaveLength(0);
+      dispose();
+    });
+  });
+
+  test("follows from the same target as Start route — the leg the boat is on, not the destination", async () => {
+    await createRoot(async (dispose) => {
+      // The boat (fix at 0,0) is already past the first bend, on leg 1→2.
+      const h = harness(
+        ["a", "b", "c", "d"],
+        fixedPlanFetch({
+          waypoints: [
+            { lat: 0, lon: -2 },
+            { lat: 0, lon: -1 },
+            { lat: 0, lon: 1 },
+            { lat: 1, lon: 1 },
+          ],
+          distance_nm: 200,
+          warnings: [STANDING_CAVEAT],
+          approximate_legs: [false, false, false],
+        }),
+      );
+      expect(await h.model.goTo(P(1, 1), "Marina")).toBe(true);
+      const saved = h.client.saved[0];
+      expect(h.client.activeCalls.at(-1)?.waypoint_id).toBe(saved.waypoints[2].id);
       dispose();
     });
   });

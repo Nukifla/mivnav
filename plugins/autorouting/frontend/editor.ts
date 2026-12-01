@@ -842,9 +842,15 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
   const startRoute = async () => {
     const r = draft();
     if (!r || r.waypoints.length === 0) return;
+    await go(startTargetId(r));
+  };
+  /** "Start route"'s target on `r` (non-empty): `nearestLegTargetIndex` from
+   * the fix, else the first waypoint. "Go here" follows its route from the
+   * same point, so a router bend is steered to, not skipped. */
+  const startTargetId = (r: Route): string => {
     const self = signalk.self();
     const i = self ? nearestLegTargetIndex({ lng: self.lng, lat: self.lat }, r.waypoints) : 0;
-    await go(r.waypoints[i >= 0 ? i : 0].id);
+    return r.waypoints[i >= 0 ? i : 0].id;
   };
 
   const stop = () => deps.routes.stopFollowing();
@@ -922,7 +928,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
       });
     }
 
-    return deps.routes.followGoHere(built);
+    return deps.routes.followGoHere({ ...built, activeWaypointId: startTargetId(built.route) });
   };
   /** The staged From's display label — "Boat" (the default) unless a search
    * pick or "Choose on map" has staged a different start point. Only
