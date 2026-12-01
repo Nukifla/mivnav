@@ -612,6 +612,9 @@ class CourseState:
         if handler is not None:
             handler(self._course, value)
             return
+        if value is None and path in _COURSE_POINT_CLEARS:
+            _apply_course_position(self._course, _COURSE_POINT_CLEARS[path], None)
+            return
         if isinstance(value, dict) and depth < _MAX_DEPTH:
             for key, child in value.items():
                 if isinstance(key, str):
@@ -793,7 +796,18 @@ _HANDLERS: dict[str, _Setter] = {
 
 def _apply_course_position(course: Course, which: str, value: Any) -> None:
     """Accept one ``{"latitude", "longitude"}`` object as the course's
-    ``next`` or ``previous`` point. Both or neither, like `_set_position`."""
+    ``next`` or ``previous`` point. Both or neither, like `_set_position`.
+
+    ``None`` CLEARS that point: it is how SignalK reports a cleared course
+    (Stop following, or a new course with no previous point) — dropping it
+    left the old yellow line drawn after the course was gone."""
+    if value is None:
+        if which == "next":
+            course.next_lat = course.next_lng = None
+        else:
+            course.prev_lat = course.prev_lng = None
+        course.seen = True
+        return
     if not isinstance(value, dict):
         return
     lat, lng = value.get("latitude"), value.get("longitude")
@@ -815,6 +829,16 @@ _COURSE_HANDLERS: dict[str, Callable[[Course, Any], None]] = {
     "navigation.courseGreatCircle.previousPoint.position": lambda c, v: _apply_course_position(
         c, "previous", v
     ),
+}
+
+#: The v2 Course API reports a cleared point as ``nextPoint: null`` on the
+#: point itself, not on its ``.position`` — only a ``None`` there means
+#: anything (an object is walked down to ``.position`` as usual).
+_COURSE_POINT_CLEARS: dict[str, str] = {
+    "navigation.course.nextPoint": "next",
+    "navigation.course.previousPoint": "previous",
+    "navigation.courseGreatCircle.nextPoint": "next",
+    "navigation.courseGreatCircle.previousPoint": "previous",
 }
 
 #: SignalK ALARM_STATE values that mean "not actually active" — a defensive

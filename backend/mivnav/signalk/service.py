@@ -81,6 +81,9 @@ SUBSCRIPTION = {
         # legacy `courseGreatCircle.*` paths (see signalk-service-backend.md).
         {"path": "navigation.course.nextPoint.position"},
         {"path": "navigation.course.previousPoint.position"},
+        # A cleared course is `nextPoint: null` on the point itself (v2).
+        {"path": "navigation.course.nextPoint"},
+        {"path": "navigation.course.previousPoint"},
         {"path": "navigation.courseGreatCircle.nextPoint.position"},
         {"path": "navigation.courseGreatCircle.previousPoint.position"},
         # The course-provider plugin's own arrival notifications
