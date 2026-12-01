@@ -192,3 +192,111 @@ def test_search_by_source_poi_excludes_ais(search_client_with_ais):
 def test_search_by_category_vessel_returns_only_ais(search_client_with_ais):
     resp = search_client_with_ais.get("/search", params={"category": "vessel"})
     assert [r["title"] for r in resp.json()["results"]] == ["Nordic Star"]
+
+
+# -- marinas/harbours first for a text query ---------------------------------
+
+
+@pytest.fixture
+def harbour_town_client(tmp_path: Path, isolated_runtime):
+    """A town whose shops sit nearer the view centre than its harbour — the
+    real-data shape (Dragør, Helsingør) where nearest-first buried marinas."""
+    from mivnav.api.app import app
+    from mivnav.api.deps import get_search_index
+    from mivnav.search import SearchIndex
+
+    index = SearchIndex(tmp_path / "search.sqlite3")
+    recs = [
+        ("cafe", "Dragør Vinhandel", 55.594),
+        ("marina", "Dragør Havn", 55.590),
+        ("restaurant", "Dragør Kro", 55.593),
+        ("harbour", "Dragør Harbour", 55.591),
+        ("cafe", "Dragør", 55.5935),
+    ]
+    index.rebake(
+        "poi", "dk",
+        [
+            SearchRecord(id=str(i), category=c, title=t, text=t, lat=lat, lon=12.68, data={})
+            for i, (c, t, lat) in enumerate(recs)
+        ],
+        updated_at=1.0,
+    )
+    app.dependency_overrides[get_search_index] = lambda: index
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.pop(get_search_index, None)
+    index.close()
+
+
+def test_text_search_lists_marinas_and_harbours_first_then_nearest(harbour_town_client):
+    resp = harbour_town_client.get(
+        "/search", params={"q": "Dragør V", "lat": 55.594, "lon": 12.68}
+    )
+    assert [r["title"] for r in resp.json()["results"]] == ["Dragør Vinhandel"]
+
+    resp = harbour_town_client.get(
+        "/search", params={"q": "Drag", "lat": 55.594, "lon": 12.68}
+    )
+    assert [r["title"] for r in resp.json()["results"]] == [
+        # marinas/harbours first, nearest-first among them
+        "Dragør Harbour",
+        "Dragør Havn",
+        # then the rest, still nearest-first
+        "Dragør Vinhandel",
+        "Dragør",
+        "Dragør Kro",
+    ]
+
+
+def test_text_search_exact_title_match_still_leads(harbour_town_client):
+    resp = harbour_town_client.get(
+        "/search", params={"q": "dragør", "lat": 55.594, "lon": 12.68}
+    )
+    titles = [r["title"] for r in resp.json()["results"]]
+    assert titles[:3] == ["Dragør", "Dragør Harbour", "Dragør Havn"]
+
+
+def test_marinas_first_without_a_position(harbour_town_client):
+    resp = harbour_town_client.get("/search", params={"q": "Drag"})
+    cats = [r["category"] for r in resp.json()["results"]]
+    assert sorted(cats[:2]) == ["harbour", "marina"]
+
+
+def test_marina_reaches_the_list_past_a_full_candidate_pool(tmp_path: Path, isolated_runtime):
+    """The index pool is rowid-recency; a marina baked before 200 cafés
+    must still be found and listed first."""
+    from mivnav.api.app import app
+    from mivnav.api.deps import get_search_index
+    from mivnav.search import SearchIndex
+
+    index = SearchIndex(tmp_path / "search.sqlite3")
+    index.rebake(
+        "poi", "a",
+        [SearchRecord(id="m", category="marina", title="Port Marina", text="Port Marina",
+                      lat=50.0, lon=1.0, data={})],
+        updated_at=1.0,
+    )
+    index.rebake(
+        "poi", "b",
+        [
+            SearchRecord(id=str(i), category="cafe", title=f"Port Cafe {i}",
+                         text=f"Port Cafe {i}", lat=50.0, lon=1.0, data={})
+            for i in range(250)
+        ],
+        updated_at=1.0,
+    )
+    app.dependency_overrides[get_search_index] = lambda: index
+    with TestClient(app) as c:
+        resp = c.get("/search", params={"q": "Port", "lat": 50.0, "lon": 1.0, "limit": 20})
+    app.dependency_overrides.pop(get_search_index, None)
+    index.close()
+    assert resp.json()["results"][0]["title"] == "Port Marina"
+
+
+def test_empty_query_stays_nearest_first(harbour_town_client):
+    """`nearestPlace` reverse-geocodes a tap with an empty query — it wants
+    the nearest record, not the nearest marina."""
+    resp = harbour_town_client.get(
+        "/search", params={"lat": 55.594, "lon": 12.68, "limit": 1}
+    )
+    assert [r["title"] for r in resp.json()["results"]] == ["Dragør Vinhandel"]
