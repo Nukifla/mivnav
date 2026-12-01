@@ -1001,18 +1001,33 @@ def _stitch_mivnav_coarse_route(
     # itself, and so the route, is the same as one leg at a time.
     pool = ThreadPoolExecutor(max_workers=_RELAX_WORKERS)
     futures: dict[tuple[int, int], Any] = {}
+    done: dict[tuple[int, int], Any] = {}
 
     def search_leg(s: int, t: int):
         leg_cells = cells_for_line(ocharts, pts[s], pts[t], timings)
         return leg_cells, find_artifact_route(pts[s], pts[t], leg_cells, **leg_kwargs)
 
-    def submit(s: int, t: int):
-        if (s, t) not in futures:
+    def submit(s: int, t: int) -> None:
+        f = futures.get((s, t))
+        if (s, t) not in done and (f is None or f.cancelled()):
             futures[(s, t)] = pool.submit(search_leg, s, t)
-        return futures[(s, t)]
 
     def leg_at(s: int, t: int):
-        return submit(s, t).result()
+        # The leg the loop needs now: if it is still queued behind
+        # speculative ones, run it here instead of waiting for them.
+        if (s, t) not in done:
+            f = futures.pop((s, t), None)
+            if f is not None and not f.cancel():
+                done[(s, t)] = f.result()
+            else:
+                done[(s, t)] = search_leg(s, t)
+        return done[(s, t)]
+
+    def drop_queued() -> None:
+        # The chain changed (halved or skipped): queued guesses down the
+        # old chain would only compete with the legs needed now.
+        for f in futures.values():
+            f.cancel()
 
     def speculate(s: int) -> None:
         while s < len(pts) - 1:
@@ -1038,12 +1053,18 @@ def _stitch_mivnav_coarse_route(
             i = far_from(start_i, i)
             target = pts[i]
             leg_cells, leg = leg_at(start_i, i)
+            if leg is None:
+                drop_queued()
             while leg is None and max_leg_m is not None and i - start_i > 1:
                 # A grouped leg failed (its straight-line corridor misses the
                 # water the coarse route bends through): halve back toward the
                 # start along the corridor before declaring the leg failed.
                 i = (start_i + i) // 2
                 target = pts[i]
+                if i - start_i > 1:
+                    # Failures often come twice running: the next halving
+                    # step in the background meanwhile.
+                    submit(start_i, (start_i + i) // 2)
                 leg_cells, leg = leg_at(start_i, i)
             if leg is None:
                 if collect_debug:
@@ -1095,6 +1116,8 @@ def _stitch_mivnav_coarse_route(
 
         if first_leg is None or last_leg is None:
             return None, debug_legs
+        # Nothing queued is needed any more; free the cores for relax.
+        pool.shutdown(wait=False, cancel_futures=True)
         waypoints, approximate_legs, check_manually_legs, delta = _relax_joints(
             ocharts, waypoints, approximate_legs, check_manually_legs, joints, leg_kwargs, timings
         )
