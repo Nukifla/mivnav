@@ -16,6 +16,7 @@ outcomes, not errors."""
 from __future__ import annotations
 
 import base64
+import hashlib
 import logging
 import logging.handlers
 import time
@@ -315,7 +316,15 @@ def cells_for_line(ocharts, a: Point, b: Point, timings: Timings | None = None) 
         timings.record("artifact_candidate_cells", t0, f"{len(candidates)} cells")
 
     cells = []
+    seen: set[tuple[str, str]] = set()
     for cs, cell in sorted(candidates, key=lambda pair: (pair[1].scale, pair[1].path.name)):
+        # The same cell shipped in two chart sets (OC-47-0003A1, a 9 MB
+        # overview in both Norwegian sets) is read once: the second copy
+        # adds nothing but costs ~0.6 s of clipping on the Pi, every call.
+        key = (cell.path.name, _file_digest(cell.path) or str(cell.path))
+        if key in seen:
+            continue
+        seen.add(key)
         t1 = time.monotonic()
         try:
             decoded = ocharts.load_cell(cs, cell)
@@ -326,6 +335,28 @@ def cells_for_line(ocharts, a: Point, b: Point, timings: Timings | None = None) 
             timings.record(f"load_cell[{cell.path.name}]", t1, f"1:{cell.scale}")
         cells.append(decoded)
     return cells
+
+
+_DIGESTS: dict[tuple[str, int, int], str] = {}
+
+
+def _file_digest(path: Path) -> str:
+    """sha256 of a cell file, memoised by (path, size, mtime); `""` when
+    unreadable (such a cell is never treated as a duplicate)."""
+    try:
+        st = path.stat()
+    except OSError:
+        return ""
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    digest = _DIGESTS.get(key)
+    if digest is None:
+        try:
+            with open(path, "rb") as f:
+                digest = hashlib.file_digest(f, "sha256").hexdigest()
+        except OSError:
+            return ""
+        _DIGESTS[key] = digest
+    return digest
 
 
 def candidate_chart_sets_for_line(ocharts, a: Point, b: Point) -> list[tuple[str, int, int]]:
