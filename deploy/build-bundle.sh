@@ -9,6 +9,8 @@
 #   backend/         pyproject.toml, uv.lock, main.py, mivnav/ — no .venv, no
 #                    data/, no tests/, no __pycache__
 #   frontend/dist/   the built web UI
+#   plugins/         the in-tree plugins' backend halves (their frontend
+#                    halves are in the built UI); no tests/
 #   deploy/          installer, updater, units, polkit rule, default config
 #   wheels/          the prebuilt chartcore wheel (abi3: any CPython >= 3.12)
 #
@@ -47,6 +49,13 @@ cp "$repo/backend/pyproject.toml" "$repo/backend/uv.lock" "$repo/backend/.python
 tar -C "$repo/backend" --exclude='__pycache__' --exclude='*.pyc' -cf - mivnav | tar -C "$top/backend" -xf -
 
 cp -r "$dist" "$top/frontend/dist"
+
+# plugins: only the ones that ship in-tree (autorouting), backend half only.
+if [ -d "$repo/plugins/autorouting/backend" ]; then
+    mkdir -p "$top/plugins/autorouting"
+    tar -C "$repo/plugins/autorouting" --exclude='__pycache__' --exclude='*.pyc' --exclude='tests' \
+        -cf - backend | tar -C "$top/plugins/autorouting" -xf -
+fi
 
 # deploy/: everything the Pi side uses; not the tests or this script.
 for f in "$repo"/deploy/*; do

@@ -35,6 +35,9 @@ installing on those devices.
   alarms, and an autopilot remote.
 - **Routes and marks**: plan routes and follow them, and drop your own marks.
   Both are stored in Signal K, so other apps see them too.
+- **Autorouting (beta)**: plan a passage between two points on your own
+  charts, keeping clear of shallows, land and other charted hazards for your
+  draft. Always check the route yourself.
 - **Man overboard**: two taps mark the spot, raise the Signal K alarm and
   offer to navigate back to it.
 - **Buddies**: follow friends' boats by MMSI. They stay on the chart after
