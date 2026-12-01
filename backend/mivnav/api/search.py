@@ -29,6 +29,12 @@ __all__ = ["get_search_index", "router"]
 _NEAR_CANDIDATE_FACTOR = 5
 _NEAR_CANDIDATE_MAX = 200
 
+#: Categories a text search lists first (user: "the search should show
+#: marinas first"). A pure nearest-first sort buried them: a harbour sits at
+#: the waterfront, so the town's cafés and shops named after it are nearer the
+#: view centre and filled the top of the list.
+_PRIORITY_CATEGORIES = ("marina", "harbour")
+
 
 def _ais_results(targets: list[dict[str, Any]], bbox: tuple[float, ...] | None) -> list[dict]:
     """AIS wire targets (`SignalKService.search_targets`), reshaped into the
@@ -64,6 +70,16 @@ def _ais_results(targets: list[dict[str, Any]], bbox: tuple[float, ...] | None) 
     return results
 
 
+def _rank_key(query: str, result: dict) -> tuple[int, int]:
+    """Exact title match first (typing a whole name means *that* place), then
+    marinas/harbours, then the rest. Used as a stable sort key, so each group
+    keeps the order it already had (nearest-first, or index order)."""
+    title = (result.get("title") or "").strip().casefold()
+    exact = 0 if title == query.strip().casefold() else 1
+    priority = 0 if result.get("category") in _PRIORITY_CATEGORIES else 1
+    return (exact, priority)
+
+
 def _distance_or_infinite(near: Point, result: dict) -> float:
     lat, lon = result.get("lat"), result.get("lon")
     if lat is None or lon is None:
@@ -85,7 +101,8 @@ def search(
 ) -> dict:
     """``bbox``, if given, is ``"min_lon,min_lat,max_lon,max_lat"``. ``lat``/
     ``lon``, given together, sort nearest-first from that point (see the
-    module docstring)."""
+    module docstring). A non-empty ``q`` lists an exact title match, then
+    marinas/harbours, ahead of the rest (``_rank_key``)."""
     parsed_bbox = None
     if bbox is not None:
         parts = bbox.split(",")
@@ -105,8 +122,25 @@ def search(
     results = index.search(
         q, source=source, category=category, bbox=parsed_bbox, limit=fetch_limit
     )
+    ranked = bool(q and q.strip())
+    if ranked and category is None:
+        # The index's candidate pool is rowid-recency order, so a broad query
+        # can fill it with shops before any marina is read; top it up with the
+        # priority categories so ranking them first has them to rank.
+        seen = {r["id"] for r in results}
+        for cat in _PRIORITY_CATEGORIES:
+            for r in index.search(
+                q, source=source, category=cat, bbox=parsed_bbox, limit=fetch_limit
+            ):
+                if r["id"] not in seen:
+                    seen.add(r["id"])
+                    results.append(r)
     if source in (None, "ais") and category in (None, "vessel"):
         results = results + _ais_results(signalk.search_targets(q or ""), parsed_bbox)
     if near is not None:
         results.sort(key=lambda r: _distance_or_infinite(near, r))
+    if ranked:
+        # Not for an empty query: `nearestPlace` (frontend) reverse-geocodes a
+        # map tap with one, and wants the nearest record, not the nearest marina.
+        results.sort(key=lambda r: _rank_key(q, r))
     return {"results": results[:limit]}
