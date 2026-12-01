@@ -229,6 +229,7 @@ fn query_parts(
     cells: &[&Cell],
     params: &ConstraintParams,
     source: &dyn constraints::CellPartsSource,
+    within: Option<&geo::Rect<f64>>,
 ) -> Vec<std::sync::Arc<constraints::CellConstraints>> {
     let filtered = authority_filtered(cells);
     // Whole-cell drop first (`authority_filtered`), then the per-ring
@@ -240,7 +241,7 @@ fn query_parts(
     // the DK set; `clipped_parts` now skips the coverage union for cells
     // nothing later can be clipped by and bbox-gates every difference
     // (see `build_ring_clipped`'s docs).
-    constraints::clipped_parts(&filtered, params, source)
+    constraints::clipped_parts(&filtered, params, source, within)
 }
 
 /// A fine search's constraints, cropped per widen attempt and built
@@ -322,7 +323,8 @@ impl<'a> AttemptCrops<'a> {
 impl search::AttemptConstraints for AttemptCrops<'_> {
     fn attempt(&self, attempt: u32) -> &ArtifactConstraints {
         let i = self.set_of[attempt as usize];
-        self.built[i].get_or_init(|| constraints::combine_cropped(self.parts, Some(&self.crops[i])))
+        self.built[i]
+            .get_or_init(|| constraints::combine_cropped(self.parts, Some(&self.crops[i]), true))
     }
 
     fn may_relax(&self) -> bool {
@@ -584,6 +586,8 @@ pub(crate) fn artifact_route_with(
             split_depth_band: true,
         },
         source,
+        // Every widen attempt's crop (`AttemptCrops`) lies inside it.
+        Some(&extent_rect(&search_crop(from, to))),
     );
     route_with_attempts(
         from,
@@ -912,7 +916,13 @@ mod crop_tests {
             assert_eq!(want, route_with_constraints(from, to, &cropped, &p, &w));
             // Cropped per widen attempt: every attempt's field, both
             // passes, and the route.
-            let parts = query_parts(cells, &cparams(&p), &constraints::Fresh);
+            // As shipped: cropped to the search crop before the clip.
+            let parts = query_parts(
+                cells,
+                &cparams(&p),
+                &constraints::Fresh,
+                Some(&extent_rect(&search_crop(from, to))),
+            );
             // Every attempt on its own crop, then as shipped (some on the
             // widest).
             let mut own = AttemptCrops::new(&parts, from, to);
