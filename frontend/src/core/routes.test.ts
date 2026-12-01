@@ -371,3 +371,34 @@ describe("polling keeps identity for unchanged routes", () => {
     });
   });
 });
+
+describe("a poll answered before a write", () => {
+  test("does not put the old route and leg back over a fresh Go here", async () => {
+    await createRoot(async (dispose) => {
+      fakeBackend([{ id: "go", name: "Go here", waypoints: WPS }]);
+      const client = createRoutesClient({ pollMs: 0, followPollMs: 0 });
+      await client.refresh();
+      // A GET that left before the save and answers after it — the old state.
+      const backendFetch = globalThis.fetch;
+      let answer!: () => void;
+      const stale = new Promise<void>((r) => (answer = r));
+      const oldBody = await (await backendFetch("/api/routes")).text();
+      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url) === "/api/routes" && (init?.method ?? "GET") === "GET") {
+          await stale;
+          return new Response(oldBody, { headers: { "content-type": "application/json" } });
+        }
+        return backendFetch(url, init);
+      }) as typeof fetch;
+      const poll = client.refresh();
+      const wp2 = { id: "w2", name: "B", lat: 2, lon: 2 };
+      const saved = await client.save({ id: "go", name: "Go here", waypoints: [wp2], plan_speed_kn: 5, rev: 1, updated: 0 });
+      await client.setActive({ route_id: "go", waypoint_id: "w2" });
+      answer();
+      await poll;
+      expect(client.routes().find((r) => r.id === "go")).toBe(saved);
+      expect(client.active()?.waypoint_id).toBe("w2");
+      dispose();
+    });
+  });
+});

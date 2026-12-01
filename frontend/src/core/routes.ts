@@ -179,11 +179,30 @@ export function createRoutesClient(opts: Options = {}): RoutesClient {
   const [routes, setRoutes] = createSignal<Route[]>([]);
   const [active, setActiveState] = createSignal<ActiveLeg | null>(null);
 
+  // A poll answered from BEFORE a write must not land after it: it would put
+  // the old route/leg back (a just-followed "Go here" vanishing until the
+  // next poll). `writes` counts every write started or finished; a refresh
+  // that saw it move, or ends with one still in flight, is dropped.
+  let writes = 0;
+  let writing = 0;
+  const write = async <T>(run: () => Promise<T>): Promise<T> => {
+    writes++;
+    writing++;
+    try {
+      return await run();
+    } finally {
+      writing--;
+      writes++;
+    }
+  };
+
   const refresh = async () => {
+    const seen = writes;
     try {
       const res = await fetch(BASE);
       if (!res.ok) throw new Error(`GET ${BASE} → ${res.status}`);
       const body = (await res.json()) as { routes: Route[]; active: ActiveLeg | null };
+      if (writes !== seen || writing > 0) return; // stale: the next poll has it
       setRoutes((prev) => reuseUnchanged(prev, (body.routes ?? []).map(withPlanSpeed)));
       setActiveState((prev) => sameLeg(prev, withSteerMode(body.active ?? null)));
     } catch (e) {
@@ -194,7 +213,7 @@ export function createRoutesClient(opts: Options = {}): RoutesClient {
     }
   };
 
-  const save = async (route: Route): Promise<Route> => {
+  const save = (route: Route): Promise<Route> => write(async () => {
     const res = await fetch(`${BASE}/${encodeURIComponent(route.id)}`, {
       method: "PUT",
       headers: {
@@ -212,9 +231,9 @@ export function createRoutesClient(opts: Options = {}): RoutesClient {
       return [saved, ...rest];
     });
     return saved;
-  };
+  });
 
-  const remove = async (id: string, rev: number): Promise<void> => {
+  const remove = (id: string, rev: number): Promise<void> => write(async () => {
     const res = await fetch(`${BASE}/${encodeURIComponent(id)}`, {
       method: "DELETE",
       headers: rev > 0 ? { "If-Match": `"${rev}"` } : {},
@@ -225,9 +244,9 @@ export function createRoutesClient(opts: Options = {}): RoutesClient {
     // (RouteStore._settle_active). Reflect that here so band.top vanishes at
     // once rather than at the next poll.
     setActiveState((a) => (a?.route_id === id ? null : a));
-  };
+  });
 
-  const setActive = async (leg: ActiveLegRequest | null): Promise<void> => {
+  const setActive = (leg: ActiveLegRequest | null): Promise<void> => write(async () => {
     const res = await fetch(`${BASE}/active`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -237,7 +256,7 @@ export function createRoutesClient(opts: Options = {}): RoutesClient {
     const body = (await res.json()) as { active: ActiveLeg | null; publish?: { outcome?: string; detail?: string } };
     setActiveState(withSteerMode(body.active ?? null));
     if (body.publish?.outcome === "failed") opts.onPublishFailed?.(body.publish.detail ?? "");
-  };
+  });
 
   void refresh();
   const pollMs = opts.pollMs ?? 5000;

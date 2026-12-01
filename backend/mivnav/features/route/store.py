@@ -215,8 +215,8 @@ class RouteStore:
         # runs on the SignalK delta-listener thread and a publish timeout
         # must not be able to stall it.
         self._lock = threading.Lock()
-        # Serialises writers against each other (read-modify-write of `rev`);
-        # readers never touch it.
+        # Serialises writers against each other (read-modify-write of `rev`)
+        # and against `refresh`; plain readers never touch it.
         self._write_lock = threading.RLock()
         self._routes: dict[str, Route] = {}
         self._active: ActiveLeg | None = None
@@ -253,21 +253,25 @@ class RouteStore:
         from mivnav.features.route.wire import from_resource
 
         resources = self._require()
-        try:
-            listing = resources.list_route_resources()
-        except Exception as e:  # noqa: BLE001 — one class out, whatever came in
-            raise RouteStorageUnavailable(
-                f"could not read the routes from SignalK: {e}"
-            ) from e
-        fetched: dict[str, Route] = {}
-        for route_id, resource in listing.items():
-            route = from_resource(str(route_id), resource)
-            if route is not None:
-                fetched[route.id] = route
-        with self._lock:
-            self._routes = fetched
-            self._settle_active()
-            return self._sorted()
+        # Held across the read, like a save: a listing taken before a save
+        # and applied after it would put the OLD route back and drop the
+        # leg just followed on the new one ("Go here" vanishing).
+        with self._write_lock:
+            try:
+                listing = resources.list_route_resources()
+            except Exception as e:  # noqa: BLE001 — one class out, whatever came in
+                raise RouteStorageUnavailable(
+                    f"could not read the routes from SignalK: {e}"
+                ) from e
+            fetched: dict[str, Route] = {}
+            for route_id, resource in listing.items():
+                route = from_resource(str(route_id), resource)
+                if route is not None:
+                    fetched[route.id] = route
+            with self._lock:
+                self._routes = fetched
+                self._settle_active()
+                return self._sorted()
 
     def save(self, route_id: str, body: Any, if_match: int | None = None) -> Route:
         """Create or replace a route on SignalK; the mirror updates only
