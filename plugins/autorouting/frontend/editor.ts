@@ -97,6 +97,10 @@ export function routeFromPlan(
   return { route, activeWaypointId: wps[n - 1]!.id };
 }
 
+/** The id of the provisional "Go here" line drawn while it is planned —
+ * never saved, so never the real `GO_HERE_ROUTE_ID`. */
+const GO_HERE_PENDING_ID = "go-here-pending";
+
 /** A fresh, empty route with a client-minted id (idempotent PUT — see routes.py). */
 const newRoute = (mintId: () => string): Route => ({
   id: mintId(),
@@ -363,6 +367,9 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
   // different, already-notified failure mode, not "the router found
   // part of this unreachable".
   const [approximateLegs, setApproximateLegs] = createSignal<boolean[]>([]);
+  // The "Go here" being planned (`goTo`), drawn as the session's `pending`.
+  const [goHerePending, setGoHerePending] = createSignal<Route | null>(null);
+  let goToSeq = 0;
   // Auto-save: no Save/Discard. Every edit schedules a trailing-debounced save;
   // a drag's many `moveWaypoint` calls collapse to one at drag-end. `persist`
   // cancels any pending timer, so an explicit GO/close never races it.
@@ -853,6 +860,25 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     const self = signalk.self();
     if (!self) return false; // no fix → no route from an unknown start
     const from: GeoPoint = { lng: self.lng, lat: self.lat };
+    // While the router works, draw the SAME provisional dashed line the
+    // editor shows for a stop edit (`provisionalRebuild`) — until the real
+    // route is saved and followed, or the attempt ends. A newer tap owns it.
+    const seq = ++goToSeq;
+    setGoHerePending({
+      ...newRoute(() => GO_HERE_PENDING_ID),
+      name: label?.trim() || "Go here",
+      waypoints: provisionalRebuild([
+        { id: `${GO_HERE_PENDING_ID}-from`, label: "Boat", point: from },
+        { id: `${GO_HERE_PENDING_ID}-to`, label: label?.trim() || "Go here", point: to },
+      ]),
+    });
+    try {
+      return await planAndFollow(from, to, label);
+    } finally {
+      if (seq === goToSeq) setGoHerePending(null);
+    }
+  };
+  const planAndFollow = async (from: GeoPoint, to: GeoPoint, label?: string): Promise<boolean> => {
 
     // Ask the real hazard-avoiding search first; fall back to the plain
     // straight line only if the REQUEST ITSELF fails (network/server
@@ -1169,6 +1195,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
 
   const model: RouteEditorModel = {
     draft,
+    pending: goHerePending,
     editing: () => !!draft(),
     previewFrom,
     previewTo,

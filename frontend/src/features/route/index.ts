@@ -466,6 +466,10 @@ export interface RouteOverlay {
 export interface RouteEditSession {
   /** The route being edited, or null while the editor is closed. */
   draft: Accessor<Route | null>;
+  /** A route still being PLANNED outside the editor ("Go here"), drawn as
+   * its provisional dashed line until the real one is saved and followed.
+   * Not an edit: `editing` stays false. Optional for older sessions. */
+  pending?: Accessor<Route | null>;
   previewFrom: RouteOverlay["previewFrom"];
   previewTo: RouteOverlay["previewTo"];
   flashLeg: RouteOverlay["flashLeg"];
@@ -856,7 +860,7 @@ export function createRoutes(deps: {
   });
 
   const shownRoute = createMemo<Route | null>(() => {
-    const d = draft();
+    const d = draft() ?? session()?.pending?.() ?? null;
     if (d) return d;
     const hidden = deps.hiddenRouteId?.();
     const a = activeRoute();

@@ -90,6 +90,55 @@ describe("go-here (the pressed-point action)", () => {
     });
   });
 
+  test("while the router works, draws the editor's provisional dashed line; then the real route", async () => {
+    await createRoot(async (dispose) => {
+      let answer!: () => void;
+      const held = new Promise<void>((r) => (answer = r));
+      const echo = echoStraightLinePlanFetch();
+      const h = harness(["a", "b"], async (url, init) => {
+        await held;
+        return echo(url, init);
+      });
+      const going = h.model.goTo(P(2, 3), "Wreck");
+      // Pending: boat → point, the leg flagged like `provisionalRebuild`'s —
+      // the editor's dashed warning paint — and not an edit session.
+      const pending = h.model.route();
+      expect(pending?.waypoints.map((w) => [w.lon, w.lat, w.approximate])).toEqual([
+        [0, 0, false],
+        [2, 3, true],
+      ]);
+      expect(h.model.editing()).toBe(false);
+      let kinds: string[] = [];
+      const fakeMap = {
+        getSource: () => ({
+          setData: (fc: { features: { properties: { kind: string } }[] }) => {
+            kinds = fc.features.map((f) => f.properties.kind);
+          },
+        }),
+      };
+      updateRouteData(fakeMap as unknown as Parameters<typeof updateRouteData>[0], h.model);
+      expect(kinds).toContain("warn");
+      answer();
+      expect(await going).toBe(true);
+      // Landed: the saved, followed go-here route replaces the pending line.
+      expect(h.model.route()?.id).toBe(GO_HERE_ROUTE_ID);
+      expect(h.model.route()?.waypoints[1]).toMatchObject({ name: "Wreck", approximate: false });
+      dispose();
+    });
+  });
+
+  test("a failed Go here takes its pending line down", async () => {
+    await createRoot(async (dispose) => {
+      const h = harness();
+      h.client.save = async () => {
+        throw new Error("offline");
+      };
+      expect(await h.model.goTo(P(2, 3))).toBe(false);
+      expect(h.model.route()).toBeNull();
+      dispose();
+    });
+  });
+
   test("no fix → no route built, no leg set, resolves false", async () => {
     await createRoot(async (dispose) => {
       const client = fakeClient();

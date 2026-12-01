@@ -15,6 +15,7 @@ answer 503, which is its own test at the bottom.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from fastapi.testclient import TestClient
 
 from mivnav.api.app import app
 from mivnav.api.deps import Runtime, get_runtime
+from mivnav.features.route.client import CourseClient
 
 from conftest import isolated_runtime_at
 from fake_course import TOKEN, FakeCourse
@@ -371,3 +373,44 @@ def test_a_route_drawn_in_another_app_shows_up_here(client: TestClient, box: Fak
     # ...and it is a first-class route: followable, like any other.
     go = client.put("/routes/active", json={"route_id": "from-freeboard", "waypoint_id": "p1"})
     assert go.status_code == 200
+
+
+def test_a_poll_racing_a_go_here_does_not_drop_the_new_leg(
+    client: TestClient, box: FakeCourse, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A GET /routes whose SignalK listing was read BEFORE "Go here" saved
+    over the go-here route, and applied after, put the old route back and
+    dropped the leg just followed — the route vanished, course cleared."""
+    old = [{"id": "a1", "lat": 37.79, "lon": -122.28}, {"id": "a2", "lat": 37.80, "lon": -122.30}]
+    new = [{"id": "b1", "lat": 37.79, "lon": -122.28}, {"id": "b2", "lat": 37.81, "lon": -122.31}]
+    rev = client.put("/routes/go", json={"waypoints": old}).json()["rev"]
+    client.put("/routes/active", json={"route_id": "go", "waypoint_id": "a2"})
+
+    listing = CourseClient.list_route_resources
+    listed, release = threading.Event(), threading.Event()
+
+    def stalled_once(self: CourseClient) -> dict:
+        out = listing(self)
+        if not listed.is_set():
+            listed.set()
+            release.wait(5)
+        return out
+
+    monkeypatch.setattr(CourseClient, "list_route_resources", stalled_once)
+    poll = threading.Thread(target=lambda: client.get("/routes"))
+    poll.start()
+    assert listed.wait(5)
+
+    def go_here() -> None:
+        client.put("/routes/go", json={"waypoints": new}, headers={"If-Match": f'"{rev}"'})
+        client.put("/routes/active", json={"route_id": "go", "waypoint_id": "b2"})
+
+    writer = threading.Thread(target=go_here)
+    writer.start()
+    writer.join(timeout=0.5)  # unfixed: done by now; fixed: waiting on the poll
+    release.set()
+    poll.join(5)
+    writer.join(5)
+
+    assert client.get("/routes").json()["active"] == {"route_id": "go", "waypoint_id": "b2"}
+    assert box.active_route is not None
