@@ -2320,7 +2320,8 @@ export interface paths {
          * Search
          * @description ``bbox``, if given, is ``"min_lon,min_lat,max_lon,max_lat"``. ``lat``/
          *     ``lon``, given together, sort nearest-first from that point (see the
-         *     module docstring).
+         *     module docstring). A non-empty ``q`` lists an exact title match, then
+         *     marinas/harbours, ahead of the rest (``_rank_key``).
          */
         get: operations["search_search_get"];
         put?: never;
