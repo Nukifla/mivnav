@@ -380,6 +380,39 @@ bundle version="0.0.0-local":
     (cd "$(dirname "$out")" && sha256sum "$(basename "$out")" > SHA256SUMS)
     echo "==> $out (+ SHA256SUMS)"
 
+# Push main and publish a release: `just release` bumps the patch of the last
+# stable tag; `just release 0.4.0 "What's new."` picks the version and summary.
+# Moves `main` to the last commit (@-, the working copy must be empty), pushes
+# it, then tags and pushes `v<version>`.
+# Push main and tag a release; CI builds and publishes it.
+release version="" summary="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -n "$(jj diff --summary)" ]; then
+        echo "release: working copy has changes — commit them first" >&2; exit 1
+    fi
+    version="{{ version }}"; version="${version#v}"
+    if [ -z "$version" ]; then
+        last="$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)"
+        IFS=. read -r ma mi pa <<< "${last#v}"
+        version="${ma}.${mi}.$((pa + 1))"
+    fi
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "release: bad version '$version'" >&2; exit 1; }
+    tag="v${version}"
+    if git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git ls-remote --exit-code --tags origin "$tag" >/dev/null; then
+        echo "release: tag $tag already exists" >&2; exit 1
+    fi
+    commit="$(jj log -r @- --no-graph -T 'commit_id')"
+    echo "==> main -> $(jj log -r @- --no-graph -T 'commit_id.short() ++ " " ++ description.first_line()')"
+    jj bookmark set main -r @-   # refuses to move main backwards/sideways
+    jj git push -b main
+    summary={{ quote(summary) }}
+    msg="mivnav ${version}"
+    if [ -n "$summary" ]; then msg="${msg}"$'\n\n'"${summary}"; fi
+    git tag -a "$tag" -m "$msg" "$commit"
+    git push origin "$tag"
+    echo "==> pushed $tag — CI publishes it: https://github.com/Nukifla/mivnav/actions"
+
 # Shellcheck every deploy script and run the installer/updater test harness.
 test-deploy:
     uvx --from shellcheck-py shellcheck -x deploy/*.sh deploy/tests/*.sh
