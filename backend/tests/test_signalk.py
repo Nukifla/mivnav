@@ -276,6 +276,52 @@ def test_a_bare_next_point_goes_out_without_waiting_for_the_previous_one() -> No
     assert tracker.snapshot(now=0.0, ttl=600.0)["course"] == {"nextLat": 56.0, "nextLng": 12.7}
 
 
+_SET_COURSE = (
+    '{"context": "vessels.%s", "updates": [{"values": ['
+    '{"path": "navigation.course.nextPoint.position", '
+    '"value": {"latitude": 56.0, "longitude": 12.7}},'
+    '{"path": "navigation.course.previousPoint.position", '
+    '"value": {"latitude": 55.9, "longitude": 12.6}}]}]}' % SELF_ID
+)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        # What the real server sends on Stop following: v2 nulls the point...
+        '{"path": "navigation.course.nextPoint", "value": null},'
+        '{"path": "navigation.course.previousPoint", "value": null}',
+        # ...the legacy mirror nulls its `.position`...
+        '{"path": "navigation.courseGreatCircle.nextPoint.position", "value": null},'
+        '{"path": "navigation.courseGreatCircle.previousPoint.position", "value": null}',
+        # ...and a whole-subtree delta carries the nulls nested.
+        '{"path": "navigation.course", "value": {"nextPoint": null, "previousPoint": null}}',
+    ],
+)
+def test_a_cleared_course_stops_drawing(values: str) -> None:
+    """A stale point kept the yellow line drawn after Stop following."""
+    tracker = VesselTracker()
+    tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=0.0)
+    tracker.apply(_SET_COURSE, now=0.0)
+    tracker.apply('{"context": "vessels.%s", "updates": [{"values": [%s]}]}' % (SELF_ID, values), now=0.0)
+    assert tracker.snapshot(now=0.0, ttl=600.0)["course"] == {}
+
+
+def test_a_new_course_without_a_previous_point_drops_the_old_one() -> None:
+    """Otherwise the new line starts from the previous route's point."""
+    tracker = VesselTracker()
+    tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=0.0)
+    tracker.apply(_SET_COURSE, now=0.0)
+    tracker.apply(
+        '{"context": "vessels.%s", "updates": [{"values": ['
+        '{"path": "navigation.course.nextPoint.position", '
+        '"value": {"latitude": 57.0, "longitude": 11.0}},'
+        '{"path": "navigation.course.previousPoint", "value": null}]}]}' % SELF_ID,
+        now=0.0,
+    )
+    assert tracker.snapshot(now=0.0, ttl=600.0)["course"] == {"nextLat": 57.0, "nextLng": 11.0}
+
+
 def test_half_a_course_point_is_not_a_point() -> None:
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=0.0)
