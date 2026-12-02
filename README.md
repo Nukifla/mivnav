@@ -42,6 +42,10 @@ installing on those devices.
   offer to navigate back to it.
 - **Buddies**: follow friends' boats by MMSI. They stay on the chart after
   they go out of AIS range.
+- **Places from [mivport](https://mivport.nukifla.com)**: harbours, marinas,
+  anchorages, fuel and more from an open database of places for sailors
+  ([GitHub](https://github.com/Nukifla/mivport)). Add places, reviews and
+  photos from on board and they are sent when you are back online.
 - **Anchor alarm**, **Notices to Mariners**, **points of interest** (marinas,
   anchorages and fuel), search, and a measuring tool.
 - **Works on phones.** The UI suits touch screens, every screen on board can
