@@ -43,9 +43,9 @@ Server settings live in mivnav's `config.json` under `plugins.autorouting`
 `macro_route_enabled`, …) are dropped on load.
 
 A config from before autorouting was a plugin (a top-level `routing`
-section) is moved here on load. Its old `beta_enabled` switch is gone: unless
-it was `true`, the move switches the plugin off (`plugins_disabled`), so a
-boat that never turned the beta on doesn't get it now.
+section) is moved here on load; its old `beta_enabled` switch is dropped.
+The plugin is on by default, and is switched on once on boats that had it
+off (`plugins_switched_on` records it, so switching it off again sticks).
 
 ## Layout
 

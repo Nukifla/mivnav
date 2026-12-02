@@ -14,6 +14,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
+from mivnav.config.model import SWITCH_ON_ONCE
 from mivnav.features.notices.config import (
     DEFAULT_DATASET_ID,
     DEFAULT_TTL_S,
@@ -42,11 +43,8 @@ RENAMES: dict[str, dict[str, str]] = {
 #: section loads — and keeps it — when the plugin is not installed.
 PLUGIN_SECTIONS: dict[str, str] = {"weather": "weather", "routing": "autorouting"}
 
-#: ``section -> flag``: an old :data:`PLUGIN_SECTIONS` section whose own
-#: on/off flag became the plugin's switch. The flag is dropped from the moved
-#: block, and unless it was ``true`` the plugin lands in ``plugins_disabled``
-#: — the beta autorouting switch was off by default, and moving it must not
-#: turn the auto-router on for a boat that never had it.
+#: ``section -> flag``: an old :data:`PLUGIN_SECTIONS` section's own on/off
+#: flag, dropped from the moved block (the plugin switch replaced it).
 PLUGIN_SECTION_SWITCHES: dict[str, str] = {"routing": "beta_enabled"}
 
 #: ``section -> {retired field names}``, stripped before validation
@@ -139,16 +137,31 @@ def migrate(raw: Mapping[str, Any]) -> dict[str, Any]:
         if plugin_id not in plugins and isinstance(block, Mapping):
             moved = dict(block)
             switch = PLUGIN_SECTION_SWITCHES.get(section)
-            if switch is not None and moved.pop(switch, False) is not True:
-                disabled = list(out.get("plugins_disabled") or ())
-                if plugin_id not in disabled:
-                    disabled.append(plugin_id)
-                out["plugins_disabled"] = disabled
+            if switch is not None:
+                moved.pop(switch, None)
             plugins[plugin_id] = moved
         out["plugins"] = plugins
     out = drop_retired_provider_datasets(out)
     out = migrate_notices_datasets(out)
     return migrate_region_ids(out)
+
+
+def switch_on_once(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Switch each :data:`SWITCH_ON_ONCE` plugin on, unless this config has
+    already had it switched on (``plugins_switched_on``). A malformed list is
+    left for ``Config.model_validate``."""
+    out = dict(raw)
+    done = out.get("plugins_switched_on") or []
+    disabled = out.get("plugins_disabled") or []
+    if not isinstance(done, list | tuple) or not isinstance(disabled, list | tuple):
+        return out
+    pending = [p for p in SWITCH_ON_ONCE if p not in done]
+    if not pending:
+        return out
+    if any(p in disabled for p in pending):
+        out["plugins_disabled"] = [p for p in disabled if p not in pending]
+    out["plugins_switched_on"] = [*done, *pending]
+    return out
 
 
 def drop_retired_provider_datasets(raw: Mapping[str, Any]) -> dict[str, Any]:

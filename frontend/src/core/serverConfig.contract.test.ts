@@ -91,6 +91,8 @@ const BACKEND_ONLY: Record<string, string> = {
   // Read and written through /plugins (Settings → Plugins), not the config
   // document — the switch also has to list what is installed.
   "Config.plugins_disabled": "switched via /plugins (Settings → Plugins)",
+  // Load-time bookkeeping for the one-off switch-on of default-on plugins.
+  "Config.plugins_switched_on": "migration bookkeeping, never edited",
   // The device's stable SignalK identity, minted once by the access-request
   // handshake and never edited by a human. The backend owns it end to end
   // (signalkAccess.ts); nothing in the settings UI reads or writes it.

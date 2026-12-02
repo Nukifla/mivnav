@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from mivnav.config import ConfigError, ConfigStore
-from mivnav.config.migrate import migrate
+from mivnav.config.migrate import migrate, switch_on_once
 
 # A complete o-charts + weather block in the OLD vocabulary, as a boat set up
 # before M-DATA-2 has it on disk.
@@ -75,27 +75,34 @@ def test_migrate_moves_an_enabled_beta_routing_section_to_its_plugin() -> None:
 
 
 @pytest.mark.parametrize("section", [{}, {"beta_enabled": False}, {"beta_enabled": "yes"}])
-def test_migrate_switches_autorouting_off_unless_the_beta_was_on(section) -> None:
-    """The beta switch was off by default: moving it must not turn the
-    auto-router on for a boat that never had it."""
+def test_migrate_leaves_autorouting_on_whatever_the_old_beta_switch(section) -> None:
+    """Autorouting defaults to on now: the old beta switch no longer matters."""
     out = migrate({"routing": {**section, "algorithm": "graph"}})
     assert "routing" not in out
     assert out["plugins"]["autorouting"] == {"algorithm": "graph"}
-    assert out["plugins_disabled"] == ["autorouting"]
+    assert "autorouting" not in out.get("plugins_disabled", ())
 
 
-def test_migrate_does_not_list_autorouting_twice_in_plugins_disabled() -> None:
-    out = migrate({"routing": {}, "plugins_disabled": ["weather", "autorouting"]})
-    assert out["plugins_disabled"] == ["weather", "autorouting"]
-    # Idempotent: a second pass (no routing section left) changes nothing.
-    assert migrate(out) == out
+def test_migrate_switches_autorouting_on_once_on_an_existing_boat() -> None:
+    out = switch_on_once({"plugins_disabled": ["weather", "autorouting"]})
+    assert out["plugins_disabled"] == ["weather"]
+    assert out["plugins_switched_on"] == ["autorouting"]
+    assert switch_on_once(out) == out
 
 
-def test_an_old_routing_section_loads_switched_off(tmp_path: Path) -> None:
+def test_switching_autorouting_off_again_sticks() -> None:
+    raw = {"plugins_disabled": ["autorouting"], "plugins_switched_on": ["autorouting"]}
+    assert switch_on_once(raw) == raw
+
+
+def test_an_old_disabled_config_loads_with_autorouting_on(tmp_path: Path) -> None:
     path = write_config(tmp_path, {"routing": {"beta_enabled": False, "mivnav_beam_m": 3.0}})
-    config = ConfigStore(path).get()
+    store = ConfigStore(path)
+    config = store.get()
     assert config.plugins["autorouting"] == {"mivnav_beam_m": 3.0}
-    assert config.plugins_disabled == ("autorouting",)
+    assert config.plugins_disabled == ()
+    store.patch({"plugins_disabled": ["autorouting"]})
+    assert ConfigStore(path).get().plugins_disabled == ("autorouting",)
 
 
 def test_migrate_does_not_mutate_its_argument() -> None:

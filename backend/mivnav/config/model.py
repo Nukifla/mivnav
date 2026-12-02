@@ -79,6 +79,13 @@ def dataset_providers() -> tuple[str, ...]:
 
 CONFIG_VERSION = 1
 
+#: Plugins switched on ONCE on every existing boat (``config.migrate.
+#: switch_on_once``): taken out of ``plugins_disabled`` and recorded in
+#: ``plugins_switched_on``, so a sailor who switches one off again afterwards
+#: keeps it off. Autorouting: it used to land disabled when the old beta
+#: switch was off; it now defaults to on.
+SWITCH_ON_ONCE: tuple[str, ...] = ("autorouting",)
+
 # Placeholder for a secret when serialising without the reveal context.
 # Never a real value; see `redacted()` for what the API returns.
 SECRET_MASK = "**********"
@@ -597,6 +604,10 @@ class Config(Frozen):
     #: Installed plugins switched off (by id) — Settings → Plugins. A plugin
     #: listed here stays installed but serves nothing (``mivnav.plugins``).
     plugins_disabled: tuple[str, ...] = Field(default_factory=tuple)
+    #: Default-on plugins already switched on once (``config.migrate.
+    #: switch_on_once``), so switching one off again sticks.
+    #: A fresh install starts with them all done: they are on by default.
+    plugins_switched_on: tuple[str, ...] = Field(default_factory=lambda: SWITCH_ON_ONCE)
 
     @model_validator(mode="after")
     def _datasets_are_well_formed(self) -> "Config":
