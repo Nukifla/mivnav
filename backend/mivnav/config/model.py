@@ -154,6 +154,11 @@ _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 #: fallback can't drift apart on the literal.
 DEFAULT_REGION_ID = "solent"
 
+#: The built-in "All charts" region (:mod:`mivnav.data.regions`): computed from
+#: the installed charts, never stored in `Config.regions`. The "@" makes it an
+#: id `_SAFE_ID_RE` rejects, so no stored region can ever collide with it.
+ALL_CHARTS_REGION_ID = "@all-charts"
+
 
 def _validate_safe_id(kind: str, value: str, shape: str = "a safe token") -> str:
     """Shared body of `Region._safe_id`/`DatasetConfig._safe_id`."""
@@ -620,7 +625,7 @@ class Config(Frozen):
         region_ids = [r.id for r in self.regions]
         if len(region_ids) != len(set(region_ids)):
             raise ValueError("region ids must be unique")
-        region_id_set = set(region_ids)
+        region_id_set = {*region_ids, ALL_CHARTS_REGION_ID}
         referenced = {d.region_id for d in self.datasets if d.region_id is not None}
         for region_id in referenced:
             if region_id not in region_id_set:

@@ -15,7 +15,7 @@ import type { components } from "../../api.generated";
 import { AccordionSection } from "../ui/Accordion";
 import { Button } from "../ui/Button";
 import type { DatasetParamsRegistry } from "./datasetParams";
-import type { ConfigRegionsResponse, Region } from "./regions";
+import type { Region, RegionsResponse } from "./regions";
 import { dedupeId, slugify } from "./slug";
 import { fetchJsonDefault } from "./apiFetch";
 import { DatasetGroupCard, DatasetGroupEditForm, type DatasetActions } from "./DatasetGroupCard";
@@ -712,8 +712,8 @@ const DatasetListSection: Component<DatasetListProps> = (props) => {
   // rename elsewhere in the sidebar does not live-refresh this.
   const refreshRegions = async () => {
     try {
-      const body = await fetchJsonDefault<ConfigRegionsResponse>("/api/config");
-      setRegions(body.config.regions);
+      const body = await fetchJsonDefault<RegionsResponse>("/api/regions");
+      setRegions(body.regions);
     } catch {
       /* regions stay empty; the form's select just shows none */
     }

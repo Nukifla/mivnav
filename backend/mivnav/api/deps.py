@@ -22,7 +22,13 @@ from mivnav.collision.assess import assess
 from mivnav.config import Config, ConfigStore, Derived, LayoutStore, ProfileStore
 from mivnav.config.profiles import NamedBlobStore
 from mivnav.config.base import provider_root
-from mivnav.config.model import DatasetConfig, SignalKConfig, UpdatesConfig
+from mivnav.config.model import (
+    ALL_CHARTS_REGION_ID,
+    DatasetConfig,
+    Region,
+    SignalKConfig,
+    UpdatesConfig,
+)
 from mivnav.data.provider import (
     DatasetProviderNotBakeable,
     UnknownDatasetProvider,
@@ -31,6 +37,7 @@ from mivnav.data.provider import (
     disabled_dataset_ids,
     trigger_dataset_ingest,
 )
+from mivnav.data.regions import all_charts_region
 from mivnav.feature import Feature, FeatureCtx, FeatureRuntime
 from mivnav.features.ocharts.shop import load_credentials
 from mivnav.features.route.runtime import build_route_resources
@@ -319,10 +326,30 @@ class Runtime:
         if runner is None or runner.busy():
             return False
         try:
-            trigger_dataset_ingest(self.provider_registry(), config.regions, dataset, runner)
+            trigger_dataset_ingest(
+                self.provider_registry(), self.dataset_regions(dataset), dataset, runner
+            )
         except runner.busy_error:
             return False  # lost a race with another trigger: it is running
         return True
+
+    def all_charts_region(self) -> Region | None:
+        """The built-in "All charts" region as of now — every enabled chart
+        set, PMTiles and o-charts alike; ``None`` while there are none."""
+        bounds = [cs.archive.header.bounds for cs in self.store().sets().values()]
+        ocharts = self._ocharts_service()
+        if ocharts is not None:
+            bounds.extend(entry["bounds"] for entry in ocharts.catalog_entries())
+        return all_charts_region(bounds)
+
+    def dataset_regions(self, dataset: DatasetConfig) -> tuple[Region, ...]:
+        """The regions ``dataset.region_id`` is resolved against when a bake
+        starts. The charts are only looked at for a dataset that uses them."""
+        regions = self.config.get().regions
+        if dataset.region_id != ALL_CHARTS_REGION_ID:
+            return regions
+        charts = self.all_charts_region()
+        return regions if charts is None else (charts, *regions)
 
     def store(self) -> ChartStore:
         return self.stores.get(self.config.get())

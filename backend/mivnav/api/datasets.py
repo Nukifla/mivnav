@@ -386,7 +386,7 @@ def ingest_dataset(dataset_id: str, runtime: Runtime = Depends(get_runtime)) -> 
         )
     registry = runtime.provider_registry()
     try:
-        trigger_dataset_ingest(registry, config.regions, dataset, runner)
+        trigger_dataset_ingest(registry, runtime.dataset_regions(dataset), dataset, runner)
     except (UnknownDatasetProvider, DatasetProviderNotBakeable) as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     except (UnknownDatasetRegion, ValidationError, ValueError) as e:

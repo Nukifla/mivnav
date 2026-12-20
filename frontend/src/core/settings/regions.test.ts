@@ -151,6 +151,16 @@ describe("regionSummary", () => {
     };
     expect(regionSummary(r)).toBe("2 boxes");
   });
+
+  test("the built-in All charts region says it follows the charts", () => {
+    const box = { min_lon: 10, min_lat: 55, max_lon: 11, max_lat: 56 };
+    const r: Region = { id: "@all-charts", name: "All charts", bboxes: [], builtin: true };
+    expect(regionSummary(r)).toBe("No charts installed yet");
+    expect(regionSummary({ ...r, bboxes: [box] })).toBe("Follows your installed charts · 1 area");
+    expect(regionSummary({ ...r, bboxes: [box, box] })).toBe(
+      "Follows your installed charts · 2 areas",
+    );
+  });
 });
 
 interface Fake {
