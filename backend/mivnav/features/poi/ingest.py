@@ -234,7 +234,7 @@ class _BakeTarget:
     implementation: str = OVERPASS
     #: The region's individual boxes (bbox regions); a source that culls a
     #: bigger fetch locally tests each (:meth:`PoiBakeJob.cull_to_region`).
-    #: ``None`` → ``(bbox,)``. Overpass ignores it (fetches ``bbox``).
+    #: ``None`` → ``(bbox,)``. Overpass fetches each box on its own.
     bboxes: tuple[BBox, ...] | None = None
     #: The dataset's params, validated against the source's ``params_model``.
     params: BaseModel | None = None
@@ -444,10 +444,10 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
                     )
             elif country is not None:
                 clip_iso = country
-                elements = self._fetch_bbox_tiled(countries.country_bbox(country), urls, target)
+                elements = self._fetch_bbox_tiled((countries.country_bbox(country),), urls, target)
             else:
                 assert bbox is not None
-                elements = self._fetch_bbox_tiled(bbox, urls, target)
+                elements = self._fetch_bbox_tiled(target.bboxes or (bbox,), urls, target)
         except OverpassError as e:
             self._log(f"fetch failed: {e}")
             raise PoiIngestError(str(e)) from e
@@ -486,10 +486,10 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
         return report
 
     def _fetch_bbox_tiled(
-        self, bbox: BBox, urls: tuple[str, ...], target: _BakeTarget
+        self, bboxes: tuple[BBox, ...], urls: tuple[str, ...], target: _BakeTarget
     ) -> list[dict]:
-        """One Overpass bbox fetch per :func:`overpass.split_bbox` tile, in
-        turn, merged and deduped by OSM ``(type, id)`` (tiles share edges,
+        """One Overpass bbox fetch per :func:`overpass.split_bbox` tile of each
+        box (so the gaps between a region's boxes are never fetched), in turn, merged and deduped by OSM ``(type, id)`` (tiles share edges,
         and a way straddling one comes back from both). A small box is one
         tile, i.e. exactly the single request it always was. Cancel-aware
         between tiles; any tile failing (after every server's retries —
@@ -504,7 +504,7 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
         resume file; the next bake of this set re-uses the ones still fresh
         and fetches only the rest. Measured on the boat: a "Denmark" bake
         lost 7 fetched tiles to one tile's 504s."""
-        tiles = overpass.split_bbox(bbox)
+        tiles = list(dict.fromkeys(t for b in bboxes for t in overpass.split_bbox(b)))
         n = len(tiles)
         if n > 1:
             self._log(f"large area: fetching it as {n} tiles, one after another")

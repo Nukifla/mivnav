@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mivnav.plugins import feature_enabled
+from mivnav.config.model import ALL_CHARTS_REGION_ID
 from mivnav.config.base import dataset_dir, disabled_dataset_ids  # noqa: F401 -- re-exported
 from mivnav.feature import (
     DataProvider,
@@ -165,6 +166,10 @@ class UnknownDatasetRegion(Exception):
     """``DatasetConfig.region_id`` names no entry in ``Config.regions``."""
 
 
+class NoChartsInstalled(UnknownDatasetRegion):
+    """The dataset covers "All charts" and there are none (yet)."""
+
+
 def resolve_dataset_region(regions: Sequence[Region], region_id: str | None) -> Region | None:
     """The :class:`~mivnav.config.model.Region` a ``DatasetConfig.region_id``
     names, by ``id``. ``None`` in, ``None`` out — a non-region-shaped dataset
@@ -175,6 +180,10 @@ def resolve_dataset_region(regions: Sequence[Region], region_id: str | None) -> 
     for r in regions:
         if r.id == region_id:
             return r
+    if region_id == ALL_CHARTS_REGION_ID:
+        raise NoChartsInstalled(
+            "no charts are installed yet, so the All charts region is empty; install a chart first"
+        )
     raise UnknownDatasetRegion(f"no region with id {region_id!r}")
 
 

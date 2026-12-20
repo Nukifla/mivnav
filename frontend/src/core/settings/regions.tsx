@@ -50,6 +50,15 @@ export interface Region {
   name: string;
   country?: string | null;
   bboxes: BBox[];
+  /** The backend's computed "All charts" region: never stored, so it can be
+   * picked but not edited, deleted or PATCHed. */
+  builtin?: boolean;
+}
+
+/** `GET /api/regions`: every region a dataset can pick, "All charts" first.
+ * Read-modify-write uses `/api/config` instead, which has only stored ones. */
+export interface RegionsResponse {
+  regions: Region[];
 }
 
 /**
@@ -87,6 +96,11 @@ export function regionUsageCounts(
  * rounded bbox for a single box (eyeballing, not surveying — precision
  * editing is the per-box rows in the edit form), else box count. */
 export function regionSummary(r: Region): string {
+  if (r.builtin) {
+    const n = r.bboxes.length;
+    if (n === 0) return "No charts installed yet";
+    return `Follows your installed charts · ${n} ${n === 1 ? "area" : "areas"}`;
+  }
   if (r.country) return r.country;
   if (r.bboxes.length === 1) {
     const [w, s, e, n] = [r.bboxes[0].min_lon, r.bboxes[0].min_lat, r.bboxes[0].max_lon, r.bboxes[0].max_lat].map(
@@ -566,8 +580,8 @@ const RegionListSection: Component<{
   const refresh = async () => {
     setListError("");
     try {
-      const body = await fetchJsonDefault<ConfigRegionsResponse>("/api/config");
-      setRegions(body.config.regions);
+      const body = await fetchJsonDefault<RegionsResponse>("/api/regions");
+      setRegions(body.regions);
     } catch (e) {
       setListError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -596,14 +610,12 @@ const RegionListSection: Component<{
     try {
       const current = await fetchJsonDefault<ConfigRegionsResponse>("/api/config");
       const remaining = current.config.regions.filter((r) => r.id !== id).map(regionPatch);
-      // PATCH's response is the same shape GET returns — use it directly
-      // rather than a follow-up GET.
-      const patched = await fetchJsonDefault<ConfigRegionsResponse>("/api/config", {
+      await fetchJsonDefault("/api/config", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ regions: remaining }),
       });
-      setRegions(patched.config.regions);
+      await refresh();
       setConfirmDelete("");
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e));
@@ -626,12 +638,12 @@ const RegionListSection: Component<{
       const next = current.config.regions.map((r) =>
         r.id === id ? { ...r, bboxes: [...r.bboxes, ...boxes] } : r,
       );
-      const patched = await fetchJsonDefault<ConfigRegionsResponse>("/api/config", {
+      await fetchJsonDefault("/api/config", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ regions: next.map(regionPatch) }),
       });
-      setRegions(patched.config.regions);
+      await refresh();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -641,8 +653,9 @@ const RegionListSection: Component<{
 
   /** Every box every CURRENT region already has, overlaid on the map while
    * drawing. Deliberately not excluding the row's own region — seeing your
-   * own already-saved boxes avoids an accidental duplicate/overlap. */
-  const allExistingBoxes = () => regions().flatMap((r) => r.bboxes);
+   * own already-saved boxes avoids an accidental duplicate/overlap. "All
+   * charts" is left out: its boxes are just the charts on the map. */
+  const allExistingBoxes = () => regions().filter((r) => !r.builtin).flatMap((r) => r.bboxes);
 
   /** Start a draw-to-CREATE session. Unlike the row action, does not PATCH
    * anything itself — stages the result (`stageDrawnRegion`) for the fresh
@@ -727,7 +740,8 @@ const RegionListSection: Component<{
         <section class="space-y-2">
           <p class="text-xs text-fg-2">
             Boat-wide areas of interest — shared by every dataset that bakes a region (POI,
-            satellite imagery). A region can be one or more bounding boxes.
+            satellite imagery). A region can be one or more bounding boxes. All charts always
+            covers the charts you have installed; a new chart is included at a dataset's next update.
           </p>
 
           <Show
@@ -762,7 +776,7 @@ const RegionListSection: Component<{
                           used by {usage().get(r.id) ?? 0} dataset{(usage().get(r.id) ?? 0) === 1 ? "" : "s"}
                         </span>
                       </div>
-                      {rowActions(r)}
+                      <Show when={!r.builtin}>{rowActions(r)}</Show>
                     </Show>
                   </li>
                 )}

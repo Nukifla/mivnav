@@ -43,8 +43,8 @@ def _satellite_trigger(
     params: BaseModel | None,
     implementation: str | None = None,
 ) -> None:
-    """``POST /datasets/{id}/ingest`` trigger. Unlike POI, always consumes
-    ``region.bbox`` (an XYZ tile source has no polygon clip) — ``region.iso``
+    """``POST /datasets/{id}/ingest`` trigger. Unlike POI, always bakes
+    boxes (an XYZ tile source has no polygon clip) — ``region.iso``
     is never read. See docs/architecture/satellite-provider-shape.md."""
     del implementation
     if region is None:
@@ -54,7 +54,11 @@ def _satellite_trigger(
     if not isinstance(params, SatelliteDatasetParams):
         raise ValueError("a satellite dataset needs params.source_id")
     sat_runner = cast(SatelliteIngestRunner, runner)
-    sat_runner.ingest(source_id=params.source_id, bbox=region.bbox)
+    sat_runner.ingest(
+        source_id=params.source_id,
+        bbox=region.bbox,
+        bboxes=None if region.iso is not None else tuple(b.as_tuple() for b in region.bboxes),
+    )
 
 
 def satellite_data_provider(config: Config, runtime: SatelliteRuntime) -> DataProvider:

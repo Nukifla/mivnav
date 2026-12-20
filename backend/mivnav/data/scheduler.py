@@ -20,6 +20,7 @@ from mivnav.config.base import dataset_dir
 from mivnav.config.dataset_layout import dataset_disk_stats
 from mivnav.data.provider import (
     DatasetProviderNotBakeable,
+    NoChartsInstalled,
     UnknownDatasetProvider,
     UnknownDatasetRegion,
     dataset_due,
@@ -129,7 +130,14 @@ class DatasetScheduler:
         self._last_attempt[dataset.id] = now_monotonic
         try:
             registry = self._runtime.provider_registry()
-            trigger_dataset_ingest(registry, config.regions, dataset, runner)
+            regions = self._runtime.dataset_regions(dataset)
+            trigger_dataset_ingest(registry, regions, dataset, runner)
+        except NoChartsInstalled:
+            # Not an attempt: bake soon after the first chart is installed
+            # instead of a whole ttl_s later.
+            self._last_attempt.pop(dataset.id, None)
+            log.debug("dataset %r waits for a chart to be installed", dataset.id)
+            return
         except (
             UnknownDatasetProvider,
             DatasetProviderNotBakeable,

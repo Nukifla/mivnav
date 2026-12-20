@@ -5,11 +5,10 @@ docs/architecture/satellite-ingest.md for the pipeline shape."""
 
 from __future__ import annotations
 
-import itertools
 import logging
 import math
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -49,15 +48,38 @@ class SatelliteIngestError(Exception):
 PROGRESS_LOG_EVERY = 500
 
 
-def total_tile_count(bbox: BBox, min_zoom: int, max_zoom: int) -> int:
-    """The number of tiles a bake will ATTEMPT to fetch, not how many land —
-    the progress bar's denominator, so it reaches 100% even over a bbox with
-    partial coverage."""
-    total = 0
-    for z in range(min_zoom, max_zoom + 1):
+def zoom_runs(bboxes: Sequence[BBox], z: int) -> list[tuple[int, int, int]]:
+    """The tiles covering any of ``bboxes`` at zoom ``z``, each exactly once,
+    as inclusive ``(x, y_min, y_max)`` column runs. Boxes may overlap or share
+    tiles (at low zooms they nearly all do); a tile must not be written twice."""
+    columns: dict[int, list[tuple[int, int]]] = {}
+    for bbox in bboxes:
         x_min, y_min, x_max, y_max = tile_range(bbox, z)
-        total += (x_max - x_min + 1) * (y_max - y_min + 1)
-    return total
+        for x in range(x_min, x_max + 1):
+            columns.setdefault(x, []).append((y_min, y_max))
+    runs: list[tuple[int, int, int]] = []
+    for x in sorted(columns):
+        spans = sorted(columns[x])
+        lo, hi = spans[0]
+        for a, b in spans[1:]:
+            if a > hi + 1:
+                runs.append((x, lo, hi))
+                lo, hi = a, b
+            else:
+                hi = max(hi, b)
+        runs.append((x, lo, hi))
+    return runs
+
+
+def zoom_tile_count(bboxes: Sequence[BBox], z: int) -> int:
+    return sum(hi - lo + 1 for _x, lo, hi in zoom_runs(bboxes, z))
+
+
+def total_tile_count(bboxes: Sequence[BBox], min_zoom: int, max_zoom: int) -> int:
+    """The number of tiles a bake will ATTEMPT to fetch, not how many land —
+    the progress bar's denominator, so it reaches 100% even over an area with
+    partial coverage."""
+    return sum(zoom_tile_count(bboxes, z) for z in range(min_zoom, max_zoom + 1))
 
 
 def tile_range(bbox: BBox, z: int) -> tuple[int, int, int, int]:
@@ -133,7 +155,10 @@ class _BakeTarget:
     set_id: str
     name: str
     source: SatelliteSource
+    #: The enclosing box: the archive's bounds and the sidecar's ``bbox``.
     bbox: BBox
+    #: What is fetched — the region's own boxes, not the gaps between them.
+    bboxes: tuple[BBox, ...]
     min_zoom: int
     max_zoom: int
 
@@ -166,10 +191,14 @@ class SatelliteIngestRunner(IngestRunner[JobStatus]):
         self._dataset_id = dataset_id
 
     def ingest(
-        self, source_id: str, bbox: BBox, name: str | None = None
+        self,
+        source_id: str,
+        bbox: BBox,
+        name: str | None = None,
+        bboxes: tuple[BBox, ...] | None = None,
     ) -> None:
-        """Start a background bake of ``bbox`` from ``source_id``. Returns
-        immediately. Config is snapshotted here so a concurrent
+        """Start a background bake of ``bboxes`` (default: just ``bbox``, the
+        box enclosing them) from ``source_id``. Returns immediately. Config is snapshotted here so a concurrent
         ``PATCH /config`` can't change the source/zooms mid-run."""
         cfg = self._satellite_config()
         source = cfg.source(source_id)
@@ -191,6 +220,7 @@ class SatelliteIngestRunner(IngestRunner[JobStatus]):
             name=display,
             source=source,
             bbox=bbox,
+            bboxes=bboxes or (bbox,),
             min_zoom=min_zoom,
             max_zoom=max_zoom,
         )
@@ -206,12 +236,12 @@ class SatelliteIngestRunner(IngestRunner[JobStatus]):
         attempted = 0
         with ThreadPoolExecutor(max_workers=SAT_FETCH_WORKERS) as pool:
             for z in range(target.min_zoom, target.max_zoom + 1):
-                x_min, y_min, x_max, y_max = tile_range(target.bbox, z)
+                runs = zoom_runs(target.bboxes, z)
                 self._progress(attempted, total, task=f"fetching z{z} tiles")
                 self._log(
-                    f"z{z}: {(x_max - x_min + 1) * (y_max - y_min + 1)} tiles addressable"
+                    f"z{z}: {sum(hi - lo + 1 for _x, lo, hi in runs)} tiles addressable"
                 )
-                coords = itertools.product(range(x_min, x_max + 1), range(y_min, y_max + 1))
+                coords = ((x, y) for x, lo, hi in runs for y in range(lo, hi + 1))
 
                 def _fetch(xy: tuple[int, int], z: int = z) -> tuple[int, int, bytes | None]:
                     x, y = xy
@@ -235,7 +265,7 @@ class SatelliteIngestRunner(IngestRunner[JobStatus]):
 
     def _bake(self, target: _BakeTarget) -> None:
         self._update(state=ST_BAKE)
-        total = total_tile_count(target.bbox, target.min_zoom, target.max_zoom)
+        total = total_tile_count(target.bboxes, target.min_zoom, target.max_zoom)
         self._progress(0, total, task="fetching tiles")
         self._log(
             f"baking {target.name!r} from {target.source.id!r}, "

@@ -23,6 +23,7 @@ from mivnav.api.ingest import router as ingest_router
 from mivnav.api.plugins import plugin_gate
 from mivnav.api.plugins import router as plugins_router
 from mivnav.api.providers import router as providers_router
+from mivnav.api.regions import router as regions_router
 from mivnav.api.search import router as search_router
 from mivnav.api.signalk import router as signalk_router
 from mivnav.api.storage import router as storage_router
@@ -146,6 +147,7 @@ app.include_router(plugins_router)
 # Generic declared-dataset API (M-DATA-3's follow-on) — the only way to
 # declare/trigger a POI or satellite bake; see mivnav.api.datasets.
 app.include_router(datasets_router)
+app.include_router(regions_router)
 # Whole-disk storage breakdown (datasets + everything else); see mivnav.api.storage.
 app.include_router(storage_router)
 # Remaining shared, non-feature ingest helper: GET /ingest/countries.
