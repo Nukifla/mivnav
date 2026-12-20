@@ -23,7 +23,7 @@
  *      empty for that variant, so this form has nothing to prefill or edit
  *      there;
  *   7. a region needs at least one box to save (kolmnrsk);
- *   8. `initialBoxes` seeds a FRESH draft (never an edit) — the draw-to-
+ *   8. a `draft` resumes an unsaved form (new or edit) — the draw-to-
  *      create completion step: the sailor drew the shape on the map first,
  *      the form just fills it in and still asks for a Name (kolmnrsk TESTED
  *      feedback: drawing must be able to create a region, not just PATCH an
@@ -32,7 +32,15 @@
 
 import { describe, expect, test } from "bun:test";
 import { createRoot } from "solid-js";
-import { createRegionForm, regionPatch, regionSummary, regionUsageCounts, type Region } from "./regions";
+import {
+  createRegionForm,
+  drawableBoxes,
+  regionPatch,
+  regionSummary,
+  regionUsageCounts,
+  withDrawnBoxes,
+  type Region,
+} from "./regions";
 import type { FetchJson } from "./apiFetch";
 
 describe("regionPatch", () => {
@@ -291,17 +299,40 @@ describe("createRegionForm — add", () => {
       dispose();
     }));
 
-  test("initialBoxes seeds a fresh draft — the draw-to-create completion step (kolmnrsk)", () =>
+  test("a draw from the edit form keeps its unsaved edits and adds the boxes", () =>
+    createRoot((dispose) => {
+      const region: Region = {
+        id: "r",
+        name: "Stored",
+        bboxes: [{ min_lon: 0, min_lat: 0, max_lon: 1, max_lat: 1 }],
+      };
+      const half = { minLon: "9", minLat: "", maxLon: "", maxLat: "" };
+      const unsaved = { id: "r", name: "Renamed", boxes: [half] };
+      const ctrl = createRegionForm({
+        region,
+        existingIds: ["r"],
+        onSaved: () => {},
+        fetchJson: fakeBackend().fetchJson,
+        draft: withDrawnBoxes(unsaved, [{ min_lon: 1, min_lat: 2, max_lon: 3, max_lat: 4 }]),
+      });
+      expect(ctrl.name()).toBe("Renamed");
+      expect(ctrl.boxes()).toEqual([half, { minLon: "1", minLat: "2", maxLon: "3", maxLat: "4" }]);
+      // Only finished boxes are drawn as context on the map.
+      expect(drawableBoxes(ctrl.boxes())).toEqual([{ min_lon: 1, min_lat: 2, max_lon: 3, max_lat: 4 }]);
+      dispose();
+    }));
+
+  test("a drawn draft seeds a fresh form — the draw-to-create completion step (kolmnrsk)", () =>
     createRoot(async (dispose) => {
       const fake = fakeBackend();
       const ctrl = createRegionForm({
         existingIds: [],
         onSaved: () => {},
         fetchJson: fake.fetchJson,
-        initialBoxes: [
+        draft: withDrawnBoxes({ id: "", name: "", boxes: [] }, [
           { min_lon: 1, min_lat: 2, max_lon: 3, max_lat: 4 },
           { min_lon: 5, min_lat: 6, max_lon: 7, max_lat: 8 },
-        ],
+        ]),
       });
       expect(ctrl.boxes()).toEqual([
         { minLon: "1", minLat: "2", maxLon: "3", maxLat: "4" },

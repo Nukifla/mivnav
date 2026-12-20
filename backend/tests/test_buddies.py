@@ -230,3 +230,46 @@ def test_position_reports_carry_the_report_time_and_outlive_the_ttl() -> None:
     assert reports[0]["reportIso"] == "2026-10-31T16:00:00Z"
     assert reports[0]["online"] is False
     assert tracker.position_reports(frozenset({"999999999"})) == []
+
+
+def test_aiscast_is_asked_every_15_min_and_only_while_a_screen_is_open(tmp_path: Path) -> None:
+    now = {"t": NOW}
+    polls: list[float] = []
+    rt = runtime(tmp_path, lambda _m: polls.append(now["t"]) or [], clock=lambda: now["t"])
+    rt._start = lambda: None  # ticks are driven by hand
+    rt.add("219123456", None)
+    rt.tick()  # a new buddy is looked up at once, screen or not
+    assert len(polls) == 1
+    for _ in range(20):  # an hour with a screen open
+        now["t"] += 180
+        rt.list()
+        rt.tick()
+    assert len(polls) == 1 + 4
+    for _ in range(20):  # an hour with none
+        now["t"] += 180
+        rt.tick()
+    assert len(polls) == 1 + 4
+    rt.list()  # a screen opens: due at once
+    assert rt._wake.is_set()
+    rt.tick()
+    assert len(polls) == 1 + 4 + 1
+    rt.close()
+
+
+def test_a_failed_poll_is_retried_sooner(tmp_path: Path) -> None:
+    now = {"t": NOW}
+    tries = []
+
+    def poll(_m):
+        tries.append(now["t"])
+        raise OSError("no internet")
+
+    rt = runtime(tmp_path, poll, clock=lambda: now["t"])
+    rt._start = lambda: None
+    rt.add("219123456", None)
+    rt.tick()
+    now["t"] += 180
+    rt.list()
+    rt.tick()
+    assert len(tries) == 2
+    rt.close()

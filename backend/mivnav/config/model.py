@@ -86,6 +86,10 @@ CONFIG_VERSION = 1
 #: switch was off; it now defaults to on.
 SWITCH_ON_ONCE: tuple[str, ...] = ("autorouting",)
 
+#: One-off value migrations (``config.migrate.run_once``), recorded in
+#: ``migrations_done`` so a value the sailor sets back afterwards sticks.
+ONCE_MIGRATIONS: tuple[str, ...] = ("notices-6h",)
+
 # Placeholder for a secret when serialising without the reveal context.
 # Never a real value; see `redacted()` for what the API returns.
 SECRET_MASK = "**********"
@@ -374,6 +378,15 @@ class UpdatesConfig(Frozen):
     include_prereleases: bool = False
 
 
+class NetworkConfig(Frozen):
+    """How freely this server uses the internet. The uplink is often
+    cellular; see docs/architecture/data-use.md for what costs what."""
+
+    #: Boat-wide "Save data": no unattended downloads and no live layers.
+    #: Anything a person asks for explicitly still downloads.
+    save_data: bool = False
+
+
 class SignalKConfig(Frozen):
     """Where SignalK lives.
 
@@ -586,6 +599,7 @@ class Config(Frozen):
     track: TrackConfig = Field(default_factory=TrackConfig)
     notices: NoticesConfig = Field(default_factory=NoticesConfig)
     updates: UpdatesConfig = Field(default_factory=UpdatesConfig)
+    network: NetworkConfig = Field(default_factory=NetworkConfig)
     # This device's stable identity to the SignalK server, minted once and
     # never changed after (SignalK ties a granted device token to it).
     # Top-level, not inside `signalk`: not a connection setting, so minting
@@ -613,6 +627,8 @@ class Config(Frozen):
     #: switch_on_once``), so switching one off again sticks.
     #: A fresh install starts with them all done: they are on by default.
     plugins_switched_on: tuple[str, ...] = Field(default_factory=lambda: SWITCH_ON_ONCE)
+    #: :data:`ONCE_MIGRATIONS` already applied; a fresh install needs none.
+    migrations_done: tuple[str, ...] = Field(default_factory=lambda: ONCE_MIGRATIONS)
 
     @model_validator(mode="after")
     def _datasets_are_well_formed(self) -> "Config":

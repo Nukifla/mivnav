@@ -2,6 +2,7 @@
 """Shop client against mocked o-charts.org responses (formats per
 ochartsng's ShopLogin.js / ShopRequestHandler.h)."""
 
+import xml.etree.ElementTree as ET
 from urllib.parse import parse_qs
 
 import httpx
@@ -131,6 +132,7 @@ def test_chart_list_parses_slots_and_expiry() -> None:
         False,
     )
     assert (dk.order, dk.quantity_id) == ("PXZKCZPTB", "1")
+    assert dk.max_slots == 5
     # empty <slot/> elements (reference shows they occur) are dropped
     assert [(s.slot_uuid, s.assigned_system) for s in dk.slots] == [
         ("slot-1", "boatpc"),
@@ -206,3 +208,18 @@ def test_load_credentials_env_file(tmp_path) -> None:
     assert load_credentials(tmp_path / "missing.env") is None
     env.write_text("OCHARTS_USER=only-user\n")
     assert load_credentials(env) is None
+
+
+def test_chart_list_assigns_from_a_quantity_with_room() -> None:
+    xml = (
+        "<response><result>1</result><chart><chartId>DK</chartId><chartName>Denmark</chartName>"
+        "<maxSlots>1</maxSlots>"
+        "<quantity><quantityId>1</quantityId><slot><slotUuid>u</slotUuid>"
+        "<assignedSystemName>a</assignedSystemName></slot></quantity>"
+        "<quantity><quantityId>2</quantityId><slot></slot></quantity></chart></response>"
+    )
+    client = ShopClient(Credentials(user="u", password="p"))
+    client._key = "k"
+    client._task = lambda task, params: ET.fromstring(xml)  # type: ignore[method-assign]
+    _, [dk] = client.chart_list()
+    assert (dk.quantity_id, dk.max_slots, len(dk.slots)) == ("2", 2, 1)

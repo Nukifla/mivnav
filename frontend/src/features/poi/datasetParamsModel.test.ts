@@ -3,7 +3,7 @@
 // source (the backend 422s a dataset carrying another source's params).
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { implementationFor, paramsForSource, poiSourceOf, sourceToSwitchTo } from "./datasetParamsModel";
+import { implementationFor, paramsForSource, poiSourceOf, sourceChoices, sourceToSwitchTo } from "./datasetParamsModel";
 import { registerPoiSource, resetPoiSources } from "./sources";
 
 beforeAll(() => registerPoiSource({ id: "fake", label: "Fake", paramKeys: ["a", "b"] }));
@@ -37,6 +37,18 @@ describe("paramsForSource", () => {
     const input = { ...draft };
     paramsForSource(input, "overpass");
     expect(input).toEqual(draft);
+  });
+});
+
+describe("sourceChoices", () => {
+  const others = ["mivport"];
+  test("OSM is not offered while its imports are off", () => {
+    expect(sourceChoices("overpass", { isNew: true, osmImports: false, others })).toEqual(["mivport"]);
+    expect(sourceChoices("mivport", { isNew: false, osmImports: false, others })).toEqual(["mivport"]);
+  });
+  test("OSM is offered while imports are on, and kept for a saved OSM dataset", () => {
+    expect(sourceChoices("mivport", { isNew: true, osmImports: true, others })).toEqual(["overpass", "mivport"]);
+    expect(sourceChoices("overpass", { isNew: false, osmImports: false, others })).toEqual(["overpass", "mivport"]);
   });
 });
 

@@ -774,8 +774,10 @@ def normalize_bundle(bundle: dict[str, Any], *, today: date, opts: Options) -> N
         feeds.append((parse_messages(raw), forced))
 
     periods_by_mrn: dict[str, list[Window]] | None = None
-    periods = bundle.get("periods") or {}
-    if periods.get("data") is not None and periods.get("day") == today.isoformat():
+    # `periods_next` is tomorrow's schedule, pulled ahead late in the day.
+    held = (bundle.get("periods") or {}, bundle.get("periods_next") or {})
+    periods = next((p for p in held if p.get("day") == today.isoformat()), {})
+    if periods.get("data") is not None:
         periods_by_mrn = {}
         for entry in parse_periods(periods["data"]):
             if entry.area.mrn:

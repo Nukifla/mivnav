@@ -101,7 +101,8 @@ class MivportRuntime:
         return self._config.get().mivport.web_url
 
     def live_enabled(self) -> bool:
-        return self._config.get().mivport.live
+        cfg = self._config.get()
+        return cfg.mivport.live and not cfg.network.save_data
 
     def account_summary(self) -> dict:
         out = self.account.summary()
@@ -325,7 +326,7 @@ LIVE_CACHE_CONTROL = "public, max-age=60"
 
 
 class MivportLiveStatus(BaseModel):
-    #: ``Config.mivport.live``.
+    #: ``Config.mivport.live``, unless ``network.save_data`` holds it off.
     enabled: bool
     #: ``off`` (not enabled), ``offline`` (mivport didn't answer lately),
     #: ``ready``.

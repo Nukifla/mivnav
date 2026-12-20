@@ -3,7 +3,9 @@
 import { defineFeature, type AppFeature } from "../../core/chrome/feature";
 import { createSatelliteCatalog, type SatelliteCatalogOptions } from "./catalog";
 import SatelliteDatasetParams from "./DatasetParams";
+import { saveData } from "../../core/serverConfig";
 import { createSatelliteOverlay } from "./overlay";
+import { drawableSources } from "./sources";
 import { satelliteSettings, satelliteSourceSection } from "./settings";
 
 export type SatelliteDeps = SatelliteCatalogOptions;
@@ -24,7 +26,7 @@ export function createSatellite(deps: SatelliteDeps = {}): Satellite {
     onCatalogChanged: catalog.refetch,
     feature: defineFeature({
       id: "satellite",
-      overlay: createSatelliteOverlay({ sources: catalog.sources }),
+      overlay: createSatelliteOverlay({ sources: () => drawableSources(catalog.sources(), saveData()) }),
       settings: {
         settings: satelliteSettings,
         // Boat-section list+delete moved into the generic Datasets list

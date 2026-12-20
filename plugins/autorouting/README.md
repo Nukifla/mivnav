@@ -12,7 +12,8 @@ own installed charts, avoiding what the chart says is unsafe.
 - **Route check** (`POST /routing/verify`): flags legs of an existing
   route that cross charted hazards.
 - **Precomputed `.mivnav` graphs** (`/routing/mivnav/build`, `/artifacts`):
-  a per-chart-set navigation database built on demand in the background,
+  a per-chart-set navigation database, built in the background after a chart
+  download or update, or by hand at the top of Settings → Routes → Auto-routing,
   stored under `data_root/routing/mivnav/` (Settings → Storage lists it as
   "Routing graphs").
 

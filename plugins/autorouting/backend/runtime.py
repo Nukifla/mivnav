@@ -42,7 +42,10 @@ class RoutingRuntime:
         self._build: MivnavBuildRunner | None = None
         self._build_lock = threading.Lock()
         self.autobuild = AutoBuilder(
-            self.artifact_build_runner, self._config.get, service=ctx.ocharts
+            self.artifact_build_runner,
+            self._config.get,
+            service=ctx.ocharts,
+            installing=ctx.charts_installing,
         )
 
     def artifact_build_runner(self) -> MivnavBuildRunner:

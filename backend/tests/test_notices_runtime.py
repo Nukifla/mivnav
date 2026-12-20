@@ -85,11 +85,11 @@ def test_the_datasets_api_lists_it_like_any_other(rt):
     body = list_datasets(rt)
     (entry,) = [d for d in body["datasets"] if d["provider"] == "notices"]
     assert entry["status"] == "baked" and entry["size"] > 0 and entry["last_bake_at"]
-    assert entry["schedule"] == "ttl" and entry["ttl_s"] == 1800
+    assert entry["schedule"] == "ttl" and entry["ttl_s"] == 21600
     assert entry["params"] == {"regions": ["dk", "gl"]}
     (cat,) = [p for p in body["providers"] if p["id"] == "notices"]
     assert cat["creatable"] and cat["region_kind"] == "none"
-    assert (cat["schedule"], cat["ttl_s"]) == ("ttl", 1800)
+    assert (cat["schedule"], cat["ttl_s"]) == ("ttl", 21600)
     assert cat["default_implementation"] == "dk-niord"
 
 
@@ -209,19 +209,60 @@ def test_corrupt_snapshot_is_ignored(rt):
     assert notices_of(rt).served() is None
 
 
-def test_side_feeds_fall_back_to_the_previous_copy(rt, fake):
+def test_side_feeds_and_the_schedule_are_pulled_once_a_day(rt, fake):
     update(rt)
+    job = update(rt)
+    assert job["state"] == "done"
+    fa = [r for r in notices_of(rt).served().norm.items if r["fam"] == "fa"]
+    assert len(fa) == 2 and next(r for r in fa if r["sid"] == "FA/EK-R-18 2026")["win"]
+    assert fake.calls["messages:None"] == 2
+    for key in ("messages:niord-fa", "messages:niord-almanac", "messages:niord-annex", "periods"):
+        assert fake.calls[key] == 1, key
+
+
+def test_side_feeds_fall_back_to_the_previous_copy(rt, fake, clock):
+    update(rt)
+    clock.t += 25 * 3600
     fake.broken |= {"messages:niord-fa", "periods"}
     job = update(rt)
     assert job["state"] == "done"
     assert any("firing areas: failed" in line for line in job["log"])
-    served = notices_of(rt).served()
-    fa = [r for r in served.norm.items if r["fam"] == "fa"]
-    assert len(fa) == 2
-    # the schedule is the same day's, kept from the previous pull
-    assert next(r for r in fa if r["sid"] == "FA/EK-R-18 2026")["win"]
-    # EfS A/B are pulled at most daily
-    assert fake.calls["messages:niord-almanac"] == 1
+    assert len([r for r in notices_of(rt).served().norm.items if r["fam"] == "fa"]) == 2
+
+
+def test_tomorrows_schedule_is_pulled_ahead_and_used_after_midnight(rt, fake, clock):
+    update(rt)  # 10:00
+    clock.t += 9 * 3600  # 19:00: the next update may come after midnight
+    update(rt)
+    assert fake.calls["periods"] == 2
+    bundle = json.loads(snapshot(rt).read_text())
+    assert (bundle["periods"]["day"], bundle["periods_next"]["day"]) == ("2026-10-03", "2026-10-04")
+    clock.t += 6 * 3600  # 01:00 the next day
+    update(rt)
+    bundle = json.loads(snapshot(rt).read_text())
+    assert bundle["periods"]["day"] == "2026-10-04" and "periods_next" not in bundle
+    assert fake.calls["periods"] == 2
+
+
+def test_saving_data_does_not_stop_notices(rt, fake):
+    rt.patch_config({"network": {"save_data": True}})
+    DatasetScheduler(rt, interval_s=3600).tick()
+    wait(rt.dataset_runner(DATASET_ID))
+    assert fake.calls["messages:None"] == 1
+
+
+def test_a_failed_scheduled_pull_is_retried_in_half_an_hour(rt, fake):
+    fake.down = True
+    scheduler = DatasetScheduler(rt, interval_s=3600)
+    scheduler.tick()
+    wait(rt.dataset_runner(DATASET_ID))
+    fake.down = False
+    scheduler.tick()
+    assert fake.calls["messages:None"] == 0  # too soon
+    scheduler._last_attempt[DATASET_ID] -= 1801
+    scheduler.tick()
+    wait(rt.dataset_runner(DATASET_ID))
+    assert fake.calls["messages:None"] == 1
 
 
 def test_no_schedule_ever_falls_back_to_exercise_dates(tmp_path, fake):
@@ -340,8 +381,8 @@ def test_the_scheduler_drives_the_ttl_schedule(rt, fake):
     assert fake.calls["messages:None"] == 1 and snapshot(rt).exists()
     scheduler.tick()  # fresh: not due
     assert fake.calls["messages:None"] == 1
-    # age every file past ttl_s (1800) and forget the attempt floor
-    old = snapshot(rt).stat().st_mtime - 3600
+    # age every file past ttl_s (6 h) and forget the attempt floor
+    old = snapshot(rt).stat().st_mtime - 7 * 3600
     for f in notices_of(rt).dataset_dir(DATASET_ID).rglob("*"):
         os.utime(f, (old, old))
     scheduler._last_attempt.clear()
@@ -354,7 +395,7 @@ def test_a_failing_scheduled_update_keeps_serving(rt, fake):
     update(rt)
     version = notices_of(rt).served().version
     fake.down = True
-    old = snapshot(rt).stat().st_mtime - 3600
+    old = snapshot(rt).stat().st_mtime - 7 * 3600
     for f in notices_of(rt).dataset_dir(DATASET_ID).rglob("*"):
         os.utime(f, (old, old))
     scheduler = DatasetScheduler(rt, interval_s=3600)

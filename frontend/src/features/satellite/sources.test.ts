@@ -9,6 +9,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+  drawableSources,
   resolveSatelliteSource,
   tileTemplate,
   type SatelliteSourceInfo,
@@ -92,4 +93,10 @@ describe("resolveSatelliteSource", () => {
     expect(resolveSatelliteSource("", [])).toBeNull();
     expect(resolveSatelliteSource("anything", [])).toBeNull();
   });
+});
+
+test("saving data draws only imagery baked on the boat", () => {
+  expect(drawableSources([baked, esri], false)).toEqual([baked, esri]);
+  expect(drawableSources([baked, esri], true)).toEqual([baked]);
+  expect(resolveSatelliteSource(esri.id, drawableSources([esri], true))).toBeNull();
 });

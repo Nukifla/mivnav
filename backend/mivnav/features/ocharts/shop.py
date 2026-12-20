@@ -103,8 +103,9 @@ class ShopChart:
     edition: str
     expired: bool
     order: str  # order reference, needed for `assign`
-    quantity_id: str  # first purchased quantity, needed for `assign`
+    quantity_id: str  # a purchased quantity with a free slot, needed for `assign`
     slots: list[ChartSlot] = field(default_factory=list)
+    max_slots: int = 0  # licence slots bought in all; 0 = the shop did not say
 
 
 @dataclass
@@ -237,6 +238,23 @@ class ShopClient:
                 for slot in chart.iter("slot")
                 if (slot.findtext("slotUuid") or "").strip()
             ]
+            # `maxSlots` is per purchased quantity (normally one).
+            try:
+                per_quantity = int(chart.findtext("maxSlots", ""))
+            except ValueError:
+                per_quantity = 0
+            quantities = chart.findall("quantity")
+            free = [
+                q
+                for q in quantities
+                # empty <slot/> elements occur and take no licence
+                if sum(
+                    bool((s.findtext("assignedSystemName") or "").strip())
+                    for s in q.findall("slot")
+                )
+                < per_quantity
+            ]
+            quantity = next(iter(free or quantities), None)
             charts.append(
                 ShopChart(
                     chart_id=chart_id,
@@ -244,8 +262,13 @@ class ShopClient:
                     edition=edition,
                     expired=expired,
                     order=chart.findtext("order", "").strip(),
-                    quantity_id=(chart.findtext("quantity/quantityId") or "").strip(),
+                    quantity_id=(
+                        (quantity.findtext("quantityId") or "").strip()
+                        if quantity is not None
+                        else ""
+                    ),
                     slots=slots,
+                    max_slots=per_quantity * len(quantities),
                 )
             )
         return systems, charts

@@ -159,6 +159,8 @@ class Updater:
         # the publisher was last asked, and what went wrong if anything did.
         self._fnc_checked_at: float | None = None
         self._fnc_error = ""
+        # Regions a check-only run found a newer zip for.
+        self._fnc_available: list[str] = []
         self._lock = threading.Lock()  # guards the fields below
         self._running = threading.Lock()  # held for a whole check/run
         self._state = ST_IDLE
@@ -197,7 +199,11 @@ class Updater:
                     for u in self._updates
                 ],
                 "installed": list(self._installed),
-                "fnc": {"checked_at": self._fnc_checked_at, "error": self._fnc_error},
+                "fnc": {
+                    "checked_at": self._fnc_checked_at,
+                    "error": self._fnc_error,
+                    "available": list(self._fnc_available),
+                },
             }
 
     def busy(self) -> bool:
@@ -260,13 +266,23 @@ class Updater:
         creds: Credentials | None,
         stop: threading.Event | None = None,
         retry_failed: bool = False,
+        check_only: bool = False,
     ) -> None:
         """Update the shop's sets (given a login), then the
         freenauticalchart.net ones — one install at a time. Never raises: the
-        outcome is in :meth:`status`."""
+        outcome is in :meth:`status`. ``check_only`` (``network.save_data``)
+        records what is available and downloads nothing."""
         if not self._running.acquire(blocking=False):
             return
         try:
+            if check_only:
+                if creds is not None:
+                    try:
+                        self._check(service, creds)
+                    except Exception as e:  # noqa: BLE001 — already recorded by _check
+                        log.info("o-charts update check failed: %s", e)
+                self._update_fnc(service, installer, stop, retry_failed, check_only=True)
+                return
             if creds is not None and not self._update_shop(
                 service, installer, creds, stop, retry_failed
             ):
@@ -338,6 +354,7 @@ class Updater:
         installer: Installer,
         stop: threading.Event | None,
         retry_failed: bool,
+        check_only: bool = False,
     ) -> None:
         """Update each *installed* freenauticalchart.net region whose zip has
         changed at the publisher. One HEAD per installed region; a region that
@@ -347,10 +364,12 @@ class Updater:
         sets_dir = service.sets_dir
         regions = [r for r in fnc.REGIONS.values() if fnc.installed_marker(sets_dir, r.id)]
         if not regions:
+            self._set(fnc_available=[])
             return
-        self._set(state=ST_INSTALLING)
+        self._set(state=ST_CHECKING if check_only else ST_INSTALLING)
         client = self._fnc()
         errors: list[str] = []
+        available: list[str] = []
         for region in regions:
             if stop is not None and stop.is_set():
                 return
@@ -361,6 +380,9 @@ class Updater:
                 continue
             installed = fnc.installed_marker(sets_dir, region.id)
             if not fnc.update_available(version.as_dict(), installed):
+                continue
+            if check_only:
+                available.append(region.label)
                 continue
             if installer.parked():
                 break  # an o-charts install waits for its licence agreement
@@ -392,7 +414,7 @@ class Updater:
                 continue
             log.info("freenauticalchart %s updated to %s", region.id, edition)
             self._record_installed(f"fnc-{region.id}", region.label, edition)
-        self._set(fnc_checked_at=time.time(), fnc_error="; ".join(errors))
+        self._set(fnc_checked_at=time.time(), fnc_error="; ".join(errors), fnc_available=available)
 
     def _record_installed(self, chart_id: str, name: str, edition: str) -> None:
         with self._lock:
@@ -460,6 +482,7 @@ class UpdateLoop:
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._next_at = 0.0  # monotonic; 0 = due at the first tick
+        self._held_back = False  # the last run only checked (save_data)
 
     def start(self) -> None:
         if self._thread is not None:
@@ -493,13 +516,17 @@ class UpdateLoop:
         creds = credentials_from(config)
         if not config.ocharts.auto_update:
             return  # and stay due, so switching it on acts at the next tick
-        if time.monotonic() < self._next_at:
+        check_only = config.network.save_data
+        # "Save data" switched off: fetch what was held back now, not at the
+        # next daily slot.
+        if time.monotonic() < self._next_at and not (self._held_back and not check_only):
             return
         ocharts = cast("OchartsRuntime", self._runtime.feature("ocharts"))
         updater = ocharts.updater
         if updater.busy():
             return
-        updater.run(ocharts.service(), ocharts.installer(), creds, stop=self._stop_event)
+        updater.run(ocharts.service(), ocharts.installer(), creds, stop=self._stop_event, check_only=check_only)
+        self._held_back = check_only
         st = updater.status()
         failed = bool(st["error"] or st["fnc"]["error"])
         self._next_at = time.monotonic() + (RETRY_INTERVAL_S if failed else CHECK_INTERVAL_S)

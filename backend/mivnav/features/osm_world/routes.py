@@ -245,7 +245,7 @@ async def tile_all(
         return outcome
 
     if _live_serves(runtime, z):
-        live_tile = await runtime.live_cache().tile(z, x, y)
+        live_tile = await runtime.live_tile(z, x, y)
         if live_tile is not None:
             return _live_tile_response(live_tile, request)
     return Response(status_code=404, headers={**outcome.headers, "Cache-Control": NO_STORE})

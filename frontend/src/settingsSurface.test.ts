@@ -88,6 +88,7 @@ describe("the assembled settings surface", () => {
       // Datasets + the regions they are baked for.
       "datasets",
       "storage",
+      // The "Save data" switch.
       "signalk",
       // Collision, shallow-water, GNSS & connection.
       "alarms",
@@ -130,10 +131,9 @@ describe("the assembled settings surface", () => {
   });
 
   // The consolidation: two sections that spent their prose pointing at each other.
-  test("Charts is the library, the o-charts login, its screens and its licences, in that order", () => {
+  test("Charts is the library (with the o-charts login), its screens and its licences, in that order", () => {
     expect(reg.sectionsFor("charts").map((s) => s.id)).toEqual([
       "charts",
-      "ocharts",
       "ocharts-screens",
       "chart-licences",
     ]);
@@ -149,8 +149,7 @@ describe("the assembled settings surface", () => {
   // anymore.
   test("Datasets is the generic list (plus Regions) — POI/satellite folded in rather than joining", () => {
     expect(reg.sectionsFor("datasets").map((s) => s.id)).toEqual(["datasets", "regions"]);
-    // Dropping the features changes nothing here now (unlike Charts, whose
-    // o-charts login section IS feature-contributed) — confirms this pane
+    // Dropping the features changes nothing here now — confirms this pane
     // was never depending on a feature section to begin with.
     const core = createSettingsRegistry<SettingsCtx>(
       [...DEVICE_SETTINGS, ...BOAT_SETTINGS],

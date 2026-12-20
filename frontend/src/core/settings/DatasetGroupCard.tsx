@@ -29,6 +29,9 @@ import {
   groupStatus,
   planGroupSave,
   sharedSchedule,
+  startRegionIds,
+  startSchedule,
+  startVariants,
   variantKey,
   variantLabel,
   type DatasetGroup,
@@ -341,26 +344,35 @@ export const DatasetGroupCard: Component<CommonProps & { group: DatasetGroup }> 
  * them. New cells are baked straight away.
  */
 export const DatasetGroupEditForm: Component<
-  CommonProps & { group?: DatasetGroup; provider?: string; onDone: () => void }
+  CommonProps & {
+    group?: DatasetGroup;
+    provider?: string;
+    /** Opened from "Add dataset", not a card's Edit. */
+    adding?: boolean;
+    /** The source to start on when adding. */
+    implementation?: string;
+    onDone: () => void;
+  }
 > = (props) => {
   const provider = () => props.group?.provider ?? props.provider ?? "";
   const catalog = () => props.providers.find((p) => p.id === provider());
 
-  const [regionIds, setRegionIds] = createSignal<string[]>([...(props.group?.regionIds ?? [])]);
+  const [regionIds, setRegionIds] = createSignal<string[]>(
+    startRegionIds(props.group, props.regions, props.adding ?? false),
+  );
   const [variants, setVariants] = createSignal<GroupVariant[]>(
-    props.group?.variants.map((v) => ({ ...v, ids: [...v.ids] })) ?? [
-      { implementation: null, params: {}, ids: [] },
-    ],
+    startVariants(props.group, catalog(), props.implementation),
   );
   // A card whose datasets disagree starts on "keep each" — prefilling the
   // first one's schedule would silently overwrite the others' on Save.
+  const fresh = startSchedule(catalog());
   const shared = props.group ? sharedSchedule(props.group) : null;
   const [schedule, setSchedule] = createSignal<"manual" | "ttl" | "keep">(
     props.group
       ? (shared?.schedule ?? "keep")
-      : (catalog()?.schedule ?? "manual"),
+      : fresh.schedule,
   );
-  const initialTtl = props.group ? (shared?.ttl_s ?? null) : (catalog()?.ttl_s ?? null);
+  const initialTtl = props.group ? (shared?.ttl_s ?? null) : fresh.ttl_s;
   const [ttlHours, setTtlHours] = createSignal(initialTtl ? String(initialTtl / 3600) : "");
   const [pending, setPending] = createSignal<GroupSavePlan | null>(null);
   const [saving, setSaving] = createSignal(false);

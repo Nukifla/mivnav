@@ -112,12 +112,20 @@ class DatasetScheduler:
         if not dataset_due(dataset, last_bake_at, now=datetime.now(timezone.utc)):
             return
 
-        # Floor of one attempt per ttl_s — see docs/architecture/dataset-scheduler.md.
+        registry = self._runtime.provider_registry()
+        provider = next((p for p in registry if p.id == dataset.provider), None)
+        spec = provider.ingest if provider is not None else None
+        if config.network.save_data and not (spec is not None and spec.essential):
+            return  # stays due: baked once "Save data" is off, or by hand
+
+        # Floor of one attempt per ttl_s (or the source's shorter retry_s) —
+        # see docs/architecture/dataset-scheduler.md.
+        floor = dataset.ttl_s or 0
+        if spec is not None and spec.retry_s is not None:
+            floor = min(floor, spec.retry_s)
         last_attempt = self._last_attempt.get(dataset.id)
         now_monotonic = time.monotonic()
-        if last_attempt is not None and (now_monotonic - last_attempt) < (
-            dataset.ttl_s or 0
-        ):
+        if last_attempt is not None and (now_monotonic - last_attempt) < floor:
             return
 
         runner = self._runtime.dataset_runner(dataset.id)
@@ -129,7 +137,6 @@ class DatasetScheduler:
 
         self._last_attempt[dataset.id] = now_monotonic
         try:
-            registry = self._runtime.provider_registry()
             regions = self._runtime.dataset_regions(dataset)
             trigger_dataset_ingest(registry, regions, dataset, runner)
         except NoChartsInstalled:

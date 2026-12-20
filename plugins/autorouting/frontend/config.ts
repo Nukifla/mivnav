@@ -67,6 +67,8 @@ export interface AutoroutingConfig {
    * fishing facilities from hard block to soft cost. Entry-prohibited
    * stays blocked. */
   artifact_allow_restricted_entry: boolean;
+  /** Build missing or stale routing graphs in the background. */
+  artifact_auto_build: boolean;
   /** Metres, the vessel's beam: a narrower crossing on the topology route
    * is re-routed against the chart's exact hazard outlines. `0` = off. */
   mivnav_beam_m: number;
@@ -100,6 +102,7 @@ export const AUTOROUTING_DEFAULTS: AutoroutingConfig = {
   artifact_endpoint_grace_radius_m: 150,
   artifact_catzoc_allowance_mode: "off",
   artifact_allow_restricted_entry: false,
+  artifact_auto_build: true,
   mivnav_beam_m: 0,
   mivnav_directional_rules: true,
 };

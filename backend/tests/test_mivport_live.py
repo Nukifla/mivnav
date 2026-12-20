@@ -140,6 +140,13 @@ def test_off_and_below_min_zoom_ask_nothing(runtime, dc, fake):
     assert fake.bbox_calls == 0
 
 
+def test_saving_data_turns_it_off(runtime, dc, fake):
+    runtime.patch_config({"network": {"save_data": True}})
+    assert dc.get("/poi/live/mivport").json()["state"] == "off"
+    assert _tile(dc) == []
+    assert fake.bbox_calls == 0
+
+
 def test_offline_backs_off(runtime, dc, fake):
     fake.offline = True
     assert _tile(dc) == []

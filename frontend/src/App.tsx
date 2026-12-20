@@ -51,7 +51,7 @@ import { createMarks } from "./features/marks";
 import MarkList from "./features/marks/MarkList";
 import { createMivportEditing } from "./features/poi/mivport/editing";
 import MivportPanel from "./features/poi/mivport/MivportPanel";
-import type { BBox } from "./core/settings/regions";
+import type { BBox, RegionDraft } from "./core/settings/regions";
 import ModePill from "./core/chrome/ModePill";
 import { createModeState, tapRadius } from "./core/chrome/modes";
 import { dismissTopBackLayer, startBackStack, useBackDismiss } from "./core/chrome/backStack";
@@ -548,14 +548,14 @@ const App: Component = () => {
     regionDraw.model.start({ existing, onDone });
   };
   // Lives here, not in RegionListSection: drawing closes (unmounts) Settings
-  // first, so that component's own state can't carry the drawn boxes across
+  // first, so that component's own state can't carry the open form across
   // the round trip — this App-level signal survives it. `takeDrawnRegion`
   // clears on read so a later Settings open never resurrects a stale draft.
-  const [pendingRegionDraft, setPendingRegionDraft] = createSignal<BBox[] | null>(null);
+  const [pendingRegionDraft, setPendingRegionDraft] = createSignal<RegionDraft | null>(null);
   const takeDrawnRegion = () => {
-    const boxes = pendingRegionDraft();
+    const draft = pendingRegionDraft();
     setPendingRegionDraft(null);
-    return boxes;
+    return draft;
   };
   // Android/gesture Back peels the active chart mode instead of leaving the
   // app. `leave()` can veto in principle (`requestLeave`), but no mode does

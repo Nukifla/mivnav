@@ -25,7 +25,7 @@ from mivnav.features.notices.catalog import (
     IMPLEMENTATION_LABELS,
     resolve_source,
 )
-from mivnav.features.notices.config import DEFAULT_TTL_S
+from mivnav.features.notices.config import DEFAULT_TTL_S, RETRY_S
 from mivnav.features.notices.ingest import NoticesIngestRunner
 from mivnav.features.notices.runtime import NoticesRuntime
 from mivnav.ingest.runner import IngestRunner
@@ -109,6 +109,9 @@ def notices_data_provider(config: Config, runtime: NoticesRuntime) -> DataProvid
             # navigational warnings change during the day.
             schedule="ttl",
             ttl_s=DEFAULT_TTL_S,
+            retry_s=RETRY_S,
+            # Safety data, and a few MB a day: not stopped by "Save data".
+            essential=True,
             params_model=NoticesDatasetParams,
             runner_factory=_make_runner_factory(runtime),
             trigger=_notices_trigger,

@@ -35,6 +35,13 @@ describe("the auto-router's settings in the host's surface", () => {
     }
   });
 
+  test("building the routing graphs comes first, then its automatic switch", () => {
+    expect(reg.settingsFor("routing").slice(0, 2).map((s) => s.id)).toEqual([
+      "routing.mivnav_build",
+      "routing.artifact_auto_build",
+    ]);
+  });
+
   test("no section hides itself — the plugin switch is the only gate, and no Beta switch is left", () => {
     expect(ROUTING_SECTIONS.every((s) => s.hidden === undefined)).toBe(true);
     expect(reg.byId("routing.beta_enabled")).toBeUndefined();

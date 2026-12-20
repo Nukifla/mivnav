@@ -261,6 +261,11 @@ class OsmWorldLiveCache:
             return resp.content
         raise last or OsmWorldLiveError(f"osm_world live fetch of {url} failed")
 
+    def cached_tile(self, z: int, x: int, y: int) -> LiveTile | None:
+        """The tile as last fetched, however old; never the network."""
+        cached = self._read_cached(z, x, y)
+        return cached[0] if cached is not None else None
+
     async def tile(self, z: int, x: int, y: int) -> LiveTile | None:
         """The tile at (z, x, y), from cache if fresh, else fetched (and
         cached) from the resolved daily build — falling back to a stale

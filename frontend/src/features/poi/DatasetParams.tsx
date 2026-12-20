@@ -13,6 +13,7 @@ import {
   OVERPASS,
   paramsForSource,
   poiSourceOf,
+  sourceChoices,
   sourceToSwitchTo,
   type PoiSource,
 } from "./datasetParamsModel";
@@ -21,12 +22,14 @@ import { poiSource, poiSources } from "./sources";
 const PoiDatasetParams: Component<DatasetParamsProps> = (props) => {
   const source = () => poiSourceOf(props.implementation);
   const plugin = () => poiSource(source());
-  const choices = (): readonly { value: PoiSource; label: string; off?: boolean }[] => [
-    // Greyed out while OSM imports are off (Settings → Advanced): the
-    // backend refuses the bake.
-    { value: OVERPASS, label: "OpenStreetMap (Overpass)", off: !osmPoiImports() },
-    ...poiSources().map((s) => ({ value: s.id, label: s.label })),
-  ];
+  const opts = () => ({
+    isNew: props.isNew ?? false,
+    osmImports: osmPoiImports(),
+    others: poiSources().map((s) => s.id),
+  });
+  const choices = () => sourceChoices(source(), opts());
+  const label = (id: PoiSource) =>
+    id === OVERPASS ? "OpenStreetMap (Overpass)" : (poiSource(id)?.label ?? id);
 
   const setSource = (next: PoiSource) => {
     if (next === source()) return;
@@ -37,17 +40,13 @@ const PoiDatasetParams: Component<DatasetParamsProps> = (props) => {
   // A new dataset starts on OSM; with OSM imports off, on the first source
   // that can bake instead. A saved OSM dataset is never switched by itself.
   createEffect(() => {
-    const next = sourceToSwitchTo(source(), {
-      isNew: props.isNew ?? false,
-      osmImports: osmPoiImports(),
-      others: poiSources().map((s) => s.id),
-    });
+    const next = sourceToSwitchTo(source(), opts());
     if (next) setSource(next);
   });
 
   return (
     <div class="space-y-3">
-      <Show when={choices().length > 1}>
+      <Show when={choices().length > 0}>
         <div class="space-y-1">
           <span class="block text-xs text-fg-2" id="poi-source-label">
             Source
@@ -57,17 +56,16 @@ const PoiDatasetParams: Component<DatasetParamsProps> = (props) => {
               {(s) => (
                 <button
                   type="button"
-                  aria-pressed={source() === s.value}
+                  aria-pressed={source() === s}
                   class="flex-1 rounded border border-line px-1.5 py-1 text-center text-[11px] disabled:opacity-40"
                   classList={{
-                    "bg-accent! text-accent-fg! border-accent!": source() === s.value,
-                    "text-fg-2 hover:bg-chrome-2 hover:text-fg": source() !== s.value,
+                    "bg-accent! text-accent-fg! border-accent!": source() === s,
+                    "text-fg-2 hover:bg-chrome-2 hover:text-fg": source() !== s,
                   }}
-                  disabled={props.disabled || (s.off && source() !== s.value)}
-                  title={s.off ? "OpenStreetMap POI imports are off (Settings → Advanced)" : undefined}
-                  onClick={() => setSource(s.value)}
+                  disabled={props.disabled}
+                  onClick={() => setSource(s)}
                 >
-                  {s.label}
+                  {label(s)}
                 </button>
               )}
             </For>

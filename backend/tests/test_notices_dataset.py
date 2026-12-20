@@ -31,7 +31,7 @@ def test_a_first_start_seeds_one_notices_dataset(tmp_path):
     store = ConfigStore(tmp_path / "config.json")
     (ds,) = _notices(store)
     assert ds.id == "notices-dk" and ds.name == "Denmark + Greenland"
-    assert (ds.schedule, ds.ttl_s, ds.mode, ds.enabled) == ("ttl", 1800, "bake", True)
+    assert (ds.schedule, ds.ttl_s, ds.mode, ds.enabled) == ("ttl", 21600, "bake", True)
     assert ds.implementation == "dk-niord" and ds.params == {"regions": ["dk", "gl"]}
     # and it is on disk, so a restart does not re-decide
     on_disk = json.loads((tmp_path / "config.json").read_text())

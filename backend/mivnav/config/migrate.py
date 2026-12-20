@@ -14,7 +14,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
-from mivnav.config.model import SWITCH_ON_ONCE
+from mivnav.config.model import ONCE_MIGRATIONS, SWITCH_ON_ONCE
 from mivnav.features.notices.config import (
     DEFAULT_DATASET_ID,
     DEFAULT_TTL_S,
@@ -161,6 +161,36 @@ def switch_on_once(raw: Mapping[str, Any]) -> dict[str, Any]:
     if any(p in disabled for p in pending):
         out["plugins_disabled"] = [p for p in disabled if p not in pending]
     out["plugins_switched_on"] = [*done, *pending]
+    return out
+
+
+#: The notices refresh interval before "notices-6h": about 1.9 GB a month.
+_OLD_NOTICES_TTL_S = 1800.0
+
+
+def run_once(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Apply each :data:`ONCE_MIGRATIONS` entry this config has not had yet.
+
+    ``notices-6h``: a notices dataset still on the old 30 min default moves
+    to the new one; any other interval was chosen and is left alone."""
+    out = dict(raw)
+    done = out.get("migrations_done") or []
+    if not isinstance(done, list | tuple):
+        return out  # malformed: validation will say why
+    pending = [m for m in ONCE_MIGRATIONS if m not in done]
+    if not pending:
+        return out
+    datasets = out.get("datasets")
+    if "notices-6h" in pending and isinstance(datasets, list):
+        out["datasets"] = [
+            {**d, "ttl_s": DEFAULT_TTL_S}
+            if isinstance(d, Mapping)
+            and d.get("provider") == "notices"
+            and d.get("ttl_s") == _OLD_NOTICES_TTL_S
+            else d
+            for d in datasets
+        ]
+    out["migrations_done"] = [*done, *pending]
     return out
 
 

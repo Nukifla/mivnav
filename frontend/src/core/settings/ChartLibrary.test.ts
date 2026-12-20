@@ -13,6 +13,8 @@ import {
   fncAction,
   fncSize,
   fncUpdatesSummary,
+  licenceUse,
+  shopChartState,
   updatesSummary,
   type FncRegionState,
   type UpdatesStatus,
@@ -21,7 +23,7 @@ import {
 const shop = (registered: boolean) => ({ system_name: null, registered, charts: [] });
 
 describe("canRegister", () => {
-  test("not before the shop was connected on purpose", () => {
+  test("not before the shop answered", () => {
     expect(canRegister(null, "boatpc", false)).toBe(false);
   });
 
@@ -188,4 +190,36 @@ describe("fncUpdatesSummary", () => {
       fncUpdatesSummary(st({ checked_at: NOW - 7200, error: "cannot reach x" }), NOW),
     ).toContain("could not update (checked 2 h ago): cannot reach x");
   });
+
+  test("names what was found but not downloaded (saving data)", () => {
+    expect(
+      fncUpdatesSummary(st({ checked_at: NOW - 7200, error: "", available: ["Germany"] }), NOW),
+    ).toBe("Free charts: new edition of Germany available — checked 2 h ago.");
+  });
+});
+
+describe("shopChartState", () => {
+  const dk = { chart_id: "DK", edition: "2026/1-49" };
+  const set = (id: string, edition: string) => ({ id, edition });
+
+  test("same chart, same edition: installed", () => {
+    expect(shopChartState(dk, [set("oeuSENC-DK-2026-1-49-base", "2026/1-49")])).toBe("installed");
+  });
+
+  test("same chart, another edition: offered as an update", () => {
+    expect(shopChartState(dk, [set("oeuSENC-DK-2026-1-31-base", "2026/1-31")])).toBe(
+      "other-edition",
+    );
+  });
+
+  test("other charts and free sets do not count", () => {
+    const sets = [set("oeuSENC-NOs-2026-1-46-base", "2026/1-49"), set("fnc-DK-2026", "2026/1-49")];
+    expect(shopChartState(dk, sets)).toBe("none");
+  });
+});
+
+test("licenceUse: used of bought, full at the limit, no limit invented", () => {
+  expect(licenceUse(3, 5)).toEqual({ label: "3/5 licences used", full: false });
+  expect(licenceUse(5, 5)).toEqual({ label: "5/5 licences used", full: true });
+  expect(licenceUse(2, 0)).toEqual({ label: "2 licences used", full: false });
 });

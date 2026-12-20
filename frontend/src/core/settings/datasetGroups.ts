@@ -147,6 +147,53 @@ export function groupStatus(group: DatasetGroup): DatasetEntry["status"] {
   return "unbaked";
 }
 
+const DAY_S = 86400;
+
+/** Every bake of these downloads the whole region again, and the data rarely
+ * changes: the sailor decides when. */
+const MANUAL_BY_DEFAULT = new Set(["satellite", "osm_world"]);
+
+/** The schedule a new dataset starts on: the provider's own automatic one
+ * (notices: every 6 h), else automatic once a day — except the big ones
+ * above. */
+export function startSchedule(provider: ProviderCatalogEntry | undefined): {
+  schedule: "manual" | "ttl";
+  ttl_s: number | null;
+} {
+  if (provider && MANUAL_BY_DEFAULT.has(provider.id)) return { schedule: "manual", ttl_s: null };
+  const own = provider?.schedule === "ttl" ? provider.ttl_s : null;
+  return { schedule: "ttl", ttl_s: own || DAY_S };
+}
+
+/** The regions the card editor starts with. Adding a dataset always starts
+ * with "All charts" checked, on top of what the card has; a plain Edit
+ * starts on the card as it is. */
+export function startRegionIds(
+  group: DatasetGroup | undefined,
+  regions: readonly Region[],
+  adding: boolean,
+): string[] {
+  const ids = [...(group?.regionIds ?? [])];
+  const allCharts = regions.find((r) => r.builtin)?.id;
+  return adding && allCharts && !ids.includes(allCharts) ? [allCharts, ...ids] : ids;
+}
+
+/** The sources the card editor starts with: the card's own, plus
+ * `implementation` when the form was opened for a source it lacks. */
+export function startVariants(
+  group: DatasetGroup | undefined,
+  provider: ProviderCatalogEntry | undefined,
+  implementation?: string,
+): GroupVariant[] {
+  const variants = (group?.variants ?? []).map((v) => ({ ...v, ids: [...v.ids] }));
+  const wanted = resolvedImplementation(provider, implementation ?? null);
+  const has = variants.some((v) => resolvedImplementation(provider, v.implementation) === wanted);
+  if (variants.length === 0 || (implementation && !has)) {
+    variants.push({ implementation: implementation ?? null, params: {}, ids: [] });
+  }
+  return variants;
+}
+
 export interface GroupDraft {
   provider: string;
   regionIds: string[];
