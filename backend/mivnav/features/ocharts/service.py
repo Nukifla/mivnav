@@ -15,6 +15,7 @@ import logging
 import math
 import threading
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,11 +33,19 @@ from .admission import (
     RenderGate,
 )
 from .cache import SingleFlightLRU
-from .disk_tiles import DEFAULT_TILE_DISK_BUDGET, MISSING, DiskTileStore, tile_bounds_deg
+from .digests import DIGEST_WORKERS, CellDigests, file_key
+from .disk_tiles import (
+    DEFAULT_TILE_DISK_BUDGET,
+    MISSING,
+    DiskTileStore,
+    coverage_span,
+    tile_bounds_deg,
+)
+from .editions import tile_tags
 from .licence import TILE_CACHE_PURPOSE, LicenceCheck, key_for_identity, machine_identity
 from . import timing
 from .sets import CellInfo, OchartsSet, OchartsStore
-from .warm import CellWarmer
+from .warm import PRETILE_PARALLEL_FROM_ZOOM, CellWarmer
 
 log = logging.getLogger(__name__)
 
@@ -78,7 +87,7 @@ CHART_DETAIL_ANCHOR_MAX = 10_000_000.0
 # Bump when chartcore's tile bytes change for the same SENC input; folds
 # into BOTH the RAM cache key and the HTTP ETag (`_ocharts_tile`) — they
 # must move together, and only ever upward. See docs/architecture/tile-schema-version.md.
-TILE_SCHEMA_VERSION = 41
+TILE_SCHEMA_VERSION = 42
 
 # Per-tile cut parallelism (#PERF-CHARTCORE): `1` is the exact serial path;
 # `>1` reassembles in the same cell order, so output is byte-identical
@@ -158,6 +167,32 @@ def _charting_cells(
         if state != "none":
             charting.append((c, state))
     return charting
+
+
+class _SetFacts:
+    """What every tile asks of a set's cells, worked out once per cell list:
+    walking 1,289 cells in Python per tile was most of a cheap tile's cost on
+    the boat. ``cells`` is kept to tell when the set got a new list."""
+
+    def __init__(self, cs: OchartsSet) -> None:
+        self.cells = cs.cells
+        self.count = len(cs.cells)
+        self.bounds = cs.bounds
+        self.max_zoom = cs.max_zoom
+        # None for coverages that are not chartcore's (tests).
+        self._index = (
+            chartcore.ChartIndex([(tuple(c.extent), c.coverage) for c in cs.cells])
+            if all(
+                c.coverage is None or isinstance(c.coverage, chartcore.Coverage) for c in cs.cells
+            )
+            else None
+        )
+
+    def charting(self, z: int, x: int, y: int) -> list[CellInfo]:
+        """:func:`_charting_cells`, without the states."""
+        if self._index is None:
+            return [c for c, _ in _charting_cells(self.cells, z, x, y)]
+        return [self.cells[i] for i, _ in self._index.charting(z, x, y)]
 
 
 class DaemonUnavailable(RuntimeError):
@@ -261,6 +296,8 @@ class OchartsService:
         self._s52, self._s52_source, self._s52_error = _load_s52(s52_path)
         self.cells: SingleFlightLRU = SingleFlightLRU(cell_budget, entry_overhead=ENTRY_OVERHEAD)
         self.tiles: SingleFlightLRU = SingleFlightLRU(tile_budget, entry_overhead=ENTRY_OVERHEAD)
+        # set id -> its cells' facts, see `_facts`.
+        self._set_facts: dict[str, _SetFacts] = {}
         # Canonical copies of the version parts every tile key repeats.
         self._key_parts: dict[object, object] = {}
         # Rendered /tiles/all tiles, persisted across restarts (see
@@ -269,6 +306,11 @@ class OchartsService:
         # It starts locked: the licence check below supplies the
         # machine-bound key and opens it (see .licence).
         self.disk_tiles = DiskTileStore(tile_disk_dir, tile_disk_budget if tile_disk_dir else 0)
+        self._digests = CellDigests(
+            self.disk_tiles,
+            self._decode_for_digest,
+            repr((TILE_SCHEMA_VERSION, self._s52_source, self._s52.lookup_count if self._s52 else None)),
+        )
         # (set id, sequence) of sets this machine cannot decrypt — kept out
         # of the union tiles, see .licence.
         self._refused: frozenset[tuple[str, int]] = frozenset()
@@ -283,6 +325,8 @@ class OchartsService:
         self.store = OchartsStore(self.sets_dir, self._read_header, rescan_interval)
         self._daemon = None
         self._daemon_lock = threading.Lock()
+        # Decodes an overview tile's cells side by side, see `_load_ahead`.
+        self._decoders = ThreadPoolExecutor(parallelism, thread_name_prefix="ocharts-decode")
         # Set while lend_daemon() holds the lock — read without it.
         self._lent = False
         # The stable part of the fingerprint, once known — see machine_key.
@@ -317,6 +361,7 @@ class OchartsService:
             self._licence.stop()
         if self._warmer is not None:
             self._warmer.stop()
+        self._decoders.shutdown(wait=False, cancel_futures=True)
         with self._daemon_lock:
             daemon, self._daemon = self._daemon, None
         if daemon is not None:
@@ -460,21 +505,22 @@ class OchartsService:
         self._licensed[cs.id] = (cs.sequence, value)
         return value
 
-    def _union_sets(self, free_only: bool = False) -> list[OchartsSet]:
-        """The sets the union tiles are built from, sorted by id: every set
-        with cells that the licence check did not refuse — and, for
-        ``free_only`` (``/tiles/free``), that is not licensed."""
+    def _tagged_sets(self) -> list[tuple[str, OchartsSet]]:
+        """(tile tag, set) for every set the union tiles are built from — each
+        with cells that the licence check did not refuse — sorted by tag. Tag
+        and order are the same whichever edition of a set is installed (see
+        :func:`.editions.tile_tags`)."""
         refused = self._refused
-        return sorted(
-            (
-                cs
-                for cs in self.sets().values()
-                if cs.cells
-                and (cs.id, cs.sequence) not in refused
-                and not (free_only and self.licensed(cs))
-            ),
-            key=lambda cs: cs.id,
-        )
+        sets = [
+            cs for cs in self.sets().values() if cs.cells and (cs.id, cs.sequence) not in refused
+        ]
+        tags = tile_tags(sets)
+        return sorted(((tags[cs.id], cs) for cs in sets), key=lambda t: t[0])
+
+    def _union_sets(self, free_only: bool = False) -> list[OchartsSet]:
+        """The sets of :meth:`_tagged_sets`, in its order — and, for
+        ``free_only`` (``/tiles/free``), only those that are not licensed."""
+        return [cs for _, cs in self._tagged_sets() if not (free_only and self.licensed(cs))]
 
     # -- cells -------------------------------------------------------------
 
@@ -606,6 +652,7 @@ class OchartsService:
     def catalog_entries(self) -> list[dict]:
         """Catalog descriptors, shaped exactly like the PMTiles sets'."""
         entries = []
+        tags = {cs.id: tag for tag, cs in self._tagged_sets()}
         for cs in self.sets().values():
             if not cs.cells:
                 continue
@@ -629,6 +676,8 @@ class OchartsService:
                     # served them (see .devices); the client leaves such sets
                     # out and draws `/tiles/free` while it is not one.
                     "licensed": self.licensed(cs),
+                    # The `set` tag this set's features carry in the union.
+                    "tile_tag": tags.get(cs.id, cs.id),
                 }
             )
         return entries
@@ -700,6 +749,14 @@ class OchartsService:
 
         return self.tiles.get(cache_key, load)
 
+    def _facts(self, cs: OchartsSet) -> _SetFacts:
+        facts = self._set_facts.get(cs.id)
+        # The store replaces `cells` as a whole, so identity (plus the
+        # length, for a list built in place) says whether it is current.
+        if facts is None or facts.cells is not cs.cells or facts.count != len(cs.cells):
+            facts = self._set_facts[cs.id] = _SetFacts(cs)
+        return facts
+
     def _drop_broken_cells(
         self, items: list[tuple[OchartsSet, CellInfo]]
     ) -> list[tuple[OchartsSet, CellInfo]]:
@@ -760,6 +817,29 @@ class OchartsService:
             lambda idx: PEAK_PER_FILE_BYTE * sum(self._cell_weight(cells[i]) for i in set(idx)),
         )
 
+    def _load_ahead(
+        self, pool: list[tuple[OchartsSet, CellInfo]], indices: list[int], held: dict[int, object]
+    ) -> None:
+        """Decode the cells a tile is about to load, several at once, into
+        ``held``. chartcore asks for them one by one, and a zoomed-out tile
+        wants hundreds: minutes on the boat with one core busy. Holding them
+        here (the render does anyway) also saves decoding a cell twice when
+        the tile's own cells overflow the cell cache. One that fails is left
+        out: chartcore's own request for it raises the error."""
+
+        def load(i: int) -> None:
+            try:
+                held[i] = self.load_cell(*pool[i])
+            except Exception:  # noqa: BLE001 — see above
+                pass
+
+        wanted = list(dict.fromkeys(indices))
+        if len(wanted) > 1:
+            try:
+                list(self._decoders.map(load, wanted))
+            except RuntimeError:  # shut down: the service is closing
+                pass
+
     @staticmethod
     def _finish_render(admission: Admission) -> None:
         if admission.release() >= TRIM_AFTER_BYTES:
@@ -769,9 +849,11 @@ class OchartsService:
         # Selection + cut + mask + merge live in Rust; Python keeps only cell
         # enumeration, the cell LRU/daemon behind load_cell, and the
         # no-data precondition.
-        raw_charting = [c for c, _ in _charting_cells(cs.cells, z, x, y)]
+        raw_charting = self._facts(cs).charting(z, x, y) if cs.cells else []
         charting = [c for _, c in self._drop_broken_cells([(cs, c) for c in raw_charting])]
-        claim_allowed = bool(cs.cells) and _intersects(cs.bounds, tile_bounds_deg(z, x, y))
+        claim_allowed = bool(cs.cells) and _intersects(
+            self._facts(cs).bounds, tile_bounds_deg(z, x, y)
+        )
         while True:
             if raw_charting and not charting:
                 # Every cell that would chart this tile is broken; don't let
@@ -859,11 +941,12 @@ class OchartsService:
     # docs/architecture/ocharts-union-tile.md.
 
     def union_version(self, free_only: bool = False) -> tuple[tuple[str, int], ...]:
-        """(set id, sequence) per o-charts set with cells, sorted by id —
-        feeds both the RAM cache key and the ETag so they can't drift apart.
-        Sorted since mvt::select's tie-break falls back to cell name.
+        """(set id, sequence) per o-charts set with cells, in the order the
+        tiles pool them (:meth:`_tagged_sets`) — feeds both the RAM cache key
+        and the ETag so they can't drift apart. Ordered since mvt::select's
+        tie-break falls back to cell name.
         """
-        return tuple((cs.id, cs.sequence) for cs in self._union_sets(free_only))
+        return self._version_of(self._union_sets(free_only))
 
     def _shared(self, part: object) -> object:
         """The one canonical object equal to `part`. Every tile key repeats
@@ -882,8 +965,19 @@ class OchartsService:
         warmer (.warm), without keeping it in the RAM tile cache: a sweep is
         ~1M tiles that nobody asked for yet (0.4 % were ever hit on the
         boat), and holding them cost GBs of heap that glibc then could not
-        return. Still single-flight with a user request for the same tile."""
-        self._tile_all(z, x, y, retain=False)
+        return. Still single-flight with a user request for the same tile.
+
+        Where the warmer renders several tiles at once, each stays on its own
+        thread (same bytes for any ``parallelism``)."""
+        self._tile_all(
+            z, x, y, retain=False, parallelism=1 if z >= PRETILE_PARALLEL_FROM_ZOOM else None
+        )
+
+    def release_prepared(self) -> None:
+        """Drop the per-zoom geometry a pre-render left on the cached cells
+        (~0.16 MB a cell, outside the cell budget)."""
+        for cell in self.cells.values():
+            cell.release_prepared()
 
     def tile_all(self, z: int, x: int, y: int) -> bytes | None:
         """Gzipped MVT tile unioning every subscribed o-charts set, or None
@@ -896,7 +990,9 @@ class OchartsService:
         finally:
             self._warmer.note_done()
 
-    def _tile_all(self, z: int, x: int, y: int, retain: bool = True) -> bytes | None:
+    def _tile_all(
+        self, z: int, x: int, y: int, retain: bool = True, parallelism: int | None = None
+    ) -> bytes | None:
         # Like `_tile`'s cache_key, but keyed on `union_version()` (every
         # set's identity + sequence) in place of one set's.
         cache_key = (
@@ -910,14 +1006,20 @@ class OchartsService:
         )
 
         def load():
-            version = self.disk_version()
+            # One snapshot names the version and cuts the tile: a tile cut
+            # from a newer install but filed under the old version could be
+            # carried over into versions it does not belong to.
+            sets = self._union_sets()
+            version = self._disk_digest(self._version_of(sets))
             packed = self.disk_tiles.get(version, z, x, y)
             if packed is not MISSING:
                 timing.note("disk")
             else:
                 timing.note("render")
-                data = self._cut_tile_all(z, x, y)
+                missing: set[tuple[str, str]] = set()
+                data = self._cut_tile_all(z, x, y, sets, missing, parallelism, not retain)
                 packed = gzip.compress(data, 1) if data is not None else None
+                self.disk_tiles.taint(version, missing)
                 self.disk_tiles.put(version, z, x, y, packed)
             return packed, len(packed) if packed else 1
 
@@ -963,6 +1065,10 @@ class OchartsService:
         S-52 library), because the disk outlives the service."""
         return self._disk_digest(self.union_version())
 
+    @staticmethod
+    def _version_of(sets: list[OchartsSet]) -> tuple[tuple[str, int], ...]:
+        return tuple((cs.id, cs.sequence) for cs in sets)
+
     def _disk_digest(self, sets_part: object) -> str:
         # The tuple's shape is the on-disk directory name: changing it
         # orphans every tile on every boat, so leave it alone.
@@ -980,53 +1086,142 @@ class OchartsService:
         )
         return hashlib.sha1(repr(inputs).encode()).hexdigest()[:16]
 
-    def disk_manifest(self) -> tuple[str, dict]:
+    def _decode_for_digest(self, cs: OchartsSet, cell: CellInfo):
+        """:meth:`load_cell` without keeping the result: walking every cell
+        must not push out the ones in use."""
+
+        def load():
+            decoded = self.open_cell(cell.path, cell.key)
+            return decoded, decoded.approx_bytes
+
+        return self.cells.get(self.cell_key(cs, cell), load, retain=False)
+
+    def disk_manifest(
+        self,
+        stop: Callable[[], bool] | None = None,
+        workers: int = DIGEST_WORKERS,
+        digests: bool = True,
+    ) -> tuple[str, dict]:
         """The disk version and its manifest, from one snapshot of the sets
         — see .disk_tiles's "Carry-over". ``base`` is the version with the
         sets taken out, plus the one thing every union tile reads from all
-        of them (``set_max_zoom`` in ``_cut_tile_all``)."""
-        sets = self._union_sets()
-        version = self._disk_digest(tuple((cs.id, cs.sequence) for cs in sets))
-        set_max_zoom = max((cs.max_zoom for cs in sets), default=None)
+        of them (``set_max_zoom`` in ``_cut_tile_all``).
+
+        Decodes the cells whose content digest is not known yet, so background
+        threads only. ``complete`` is False when it has no digests, because
+        ``stop`` ended it or ``digests`` is off: every cell without one counts
+        as changed."""
+        tagged = self._tagged_sets()
+        version = self._disk_digest(self._version_of([cs for _, cs in tagged]))
+        set_max_zoom = max((cs.max_zoom for _, cs in tagged), default=None)
+        found: dict[str, str | None] = {}
+        complete = False
+        if digests:
+            found, complete = self._digests.of(
+                [(cs, c) for _, cs in tagged for c in cs.cells], stop, workers
+            )
         manifest = {
             "base": self._disk_digest(("all sets", set_max_zoom)),
+            "complete": complete,
             "sets": {
-                cs.id: {
-                    "sequence": cs.sequence,
+                tag: {
                     "bounds": list(cs.bounds),
-                    "cells": [list(c.extent) for c in cs.cells],
+                    "cells": {
+                        c.path.name: self._manifest_cell(c, file_key(cs, c), found)
+                        for c in cs.cells
+                    },
                 }
-                for cs in sets
+                for tag, cs in tagged
             },
         }
         return version, manifest
 
+    @staticmethod
+    def _manifest_cell(
+        cell: CellInfo, file: str | None, digests: dict[str, str | None]
+    ) -> dict:
+        """All that selection and the cut read from one cell, plus the file it
+        was read from (see :func:`.disk_tiles._same_cell`)."""
+        w, s, e, n = cell.extent
+        span = None
+        if cell.coverage is not None:
+            cov = cell.coverage.extent()
+            span = coverage_span(cov)
+            # Coverage decides which tiles the cell is asked for, and need not
+            # stay inside the header's extent.
+            if w <= e and cov[0] <= cov[2]:
+                w, s, e, n = min(w, cov[0]), min(s, cov[1]), max(e, cov[2]), max(n, cov[3])
+            else:
+                w, s, e, n = -180.0, -90.0, 180.0, 90.0
+        return {
+            "name": cell.name,
+            "scale": cell.scale,
+            "max_zoom": cell.max_zoom,
+            "extent": [w, s, e, n],
+            "span": span,
+            "file": file,
+            "digest": digests.get(file) if file else None,
+        }
+
     def _cut_tile_all(
-        self, z: int, x: int, y: int, sets: list[OchartsSet] | None = None
+        self,
+        z: int,
+        x: int,
+        y: int,
+        sets: list[OchartsSet] | None = None,
+        missing: set[tuple[str, str]] | None = None,
+        parallelism: int | None = None,
+        reuse: bool = False,
     ) -> bytes | None:
-        # Sorted by id so identically-named cells from overlapping
+        """Cut the union tile. ``missing``, if given, collects the (set tag,
+        file name) of cells that had to be left out because they are broken.
+        ``reuse`` keeps each cell's geometry as simplified for this zoom for
+        the next tile (see :meth:`release_prepared`): for bulk rendering."""
+        # In _tagged_sets' order so identically-named cells from overlapping
         # subscriptions flatten in a deterministic order (see union_version).
         if sets is None:
             sets = self._union_sets()
+        tags = tile_tags(sets)
+        if missing is not None:
+            for cs in sets:
+                missing.update((tags[cs.id], n) for n in cs.cell_errors)
         bounds = tile_bounds_deg(z, x, y)
         raw_pool: list[tuple[OchartsSet, CellInfo]] = [
-            (cs, c) for cs in sets for c, _ in _charting_cells(cs.cells, z, x, y)
+            (cs, c) for cs in sets for c in self._facts(cs).charting(z, x, y)
         ]
         pool = self._drop_broken_cells(raw_pool)
         # No-data only where NO subscribed set's bounds reach the tile.
-        claim_allowed = any(_intersects(cs.bounds, bounds) for cs in sets)
+        claim_allowed = any(_intersects(self._facts(cs).bounds, bounds) for cs in sets)
         # The real max_zoom over every set reaching this tile, not
         # serve_tile_union's fallback (max native zoom of charting cells).
-        set_max_zoom = max((cs.max_zoom for cs in sets), default=None)
+        set_max_zoom = max((self._facts(cs).max_zoom for cs in sets), default=None)
         while True:
+            if missing is not None and len(pool) < len(raw_pool):
+                kept = {id(c) for _, c in pool}
+                missing.update(
+                    (tags[cs.id], c.path.name)
+                    for cs, c in raw_pool
+                    if id(c) not in kept
+                )
             if raw_pool and not pool:
                 # See docs/architecture/ocharts-broken-cell-handling.md.
                 raise self._broken_cell_error(None, raw_pool)
             specs = [
-                (i, c.scale, c.max_zoom, c.name, c.coverage, cs.id)
+                (i, c.scale, c.max_zoom, c.name, c.coverage, tags[cs.id])
                 for i, (cs, c) in enumerate(pool)
             ]
             admission = self._admission([c for _, c in pool])
+            held: dict[int, object] = {}
+
+            def admit(indices: list[int]) -> None:
+                admission(indices)
+                if (parallelism or self.parallelism) > 1:
+                    self._load_ahead(pool, indices, held)
+
+            def load(i: int):
+                cell = held.get(i)
+                return cell if cell is not None else self.load_cell(*pool[i])
+
             try:
                 data, overflow = chartcore.serve_tile_union(
                     specs,
@@ -1041,11 +1236,12 @@ class OchartsService:
                     self.chart_detail,
                     self.chart_detail_spread,
                     self.chart_detail_anchor,
-                    self.parallelism,
+                    parallelism or self.parallelism,
                     claim_allowed,
-                    lambda i: self.load_cell(pool[i][0], pool[i][1]),
+                    load,
                     set_max_zoom,
-                    admission,
+                    admit,
+                    reuse,
                 )
             except Exception:
                 # Like `_cut_tile`: retry once excluding newly-broken cells
@@ -1058,6 +1254,7 @@ class OchartsService:
                 pool = retried
                 continue
             finally:
+                held.clear()
                 # Release this attempt's admission (and trim the heap after a
                 # heavy one) on EVERY exit — success, retry, or raise.
                 self._finish_render(admission)

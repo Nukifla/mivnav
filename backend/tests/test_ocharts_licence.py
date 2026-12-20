@@ -263,7 +263,8 @@ def _real_set(root: Path, sid: str, extent) -> OchartsSet:
     d = root / sid
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"{sid}1.oesu"
-    path.write_bytes(bytes(10))
+    if not path.exists():  # a restart does not re-write the charts
+        path.write_bytes(bytes(10))
     cs = OchartsSet(id=sid, directory=d, sequence=1, info=SetInfo(directory=d))
     cs.cells = [CellInfo(path=path, key="", name=f"{sid}1", scale=50000, extent=extent, min_zoom=4, max_zoom=12)]
     return cs
@@ -299,7 +300,7 @@ def _boot(tmp_path: Path, refuse: set[str], *, error=chartcore.DecryptError, key
     svc.open_cell = open_cell
     rendered: list[tuple] = []
 
-    def cut(z, x, y):
+    def cut(z, x, y, *_):
         rendered.append((z, x, y))
         return b"tile"
 

@@ -198,6 +198,11 @@ class SingleFlightLRU(Generic[V]):
             self._entries.move_to_end(key)
             return True
 
+    def values(self) -> list[V]:
+        """Every loaded value, without touching recency."""
+        with self._lock:
+            return [e.value for e in self._entries.values() if e.done and e.error is None]
+
     def peek_error(self, key: Hashable) -> BaseException | None:
         """The memoized error for `key`, or ``None`` if it isn't one (no
         entry, still in flight, or resolved successfully). No side effect

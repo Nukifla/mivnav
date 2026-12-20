@@ -47,22 +47,22 @@ const WIRE_VARINT: u32 = 0;
 const WIRE_FIXED64: u32 = 1;
 const WIRE_LEN: u32 = 2;
 
-fn write_key(buf: &mut Vec<u8>, field: u32, wire: u32) {
+pub(super) fn write_key(buf: &mut Vec<u8>, field: u32, wire: u32) {
     write_varint(buf, ((field << 3) | wire) as u64);
 }
 
-fn write_len_field(buf: &mut Vec<u8>, field: u32, data: &[u8]) {
+pub(super) fn write_len_field(buf: &mut Vec<u8>, field: u32, data: &[u8]) {
     write_key(buf, field, WIRE_LEN);
     write_varint(buf, data.len() as u64);
     buf.extend_from_slice(data);
 }
 
-fn write_varint_field(buf: &mut Vec<u8>, field: u32, v: u64) {
+pub(super) fn write_varint_field(buf: &mut Vec<u8>, field: u32, v: u64) {
     write_key(buf, field, WIRE_VARINT);
     write_varint(buf, v);
 }
 
-fn write_packed_field(buf: &mut Vec<u8>, field: u32, values: &[u64]) {
+pub(super) fn write_packed_field(buf: &mut Vec<u8>, field: u32, values: &[u64]) {
     let mut packed = Vec::new();
     for v in values {
         write_varint(&mut packed, *v);
@@ -81,7 +81,7 @@ pub fn encode_tile(layers: &BTreeMap<String, Vec<MvtFeature>>) -> Vec<u8> {
     out
 }
 
-fn encode_value(v: &TagValue) -> Vec<u8> {
+pub(super) fn encode_value(v: &TagValue) -> Vec<u8> {
     let mut b = Vec::new();
     match v {
         TagValue::Str(s) => write_len_field(&mut b, 1, s.as_bytes()),
@@ -177,7 +177,7 @@ fn zigzag32(v: i32) -> u32 {
 
 /// Flatten geometry into the MVT command/parameter stream. The cursor
 /// persists across all parts of one feature, per spec.
-fn geometry_commands(geom: &MvtGeometry) -> Vec<u32> {
+pub(super) fn geometry_commands(geom: &MvtGeometry) -> Vec<u32> {
     let mut cmds = Vec::new();
     let mut cx = 0i32;
     let mut cy = 0i32;

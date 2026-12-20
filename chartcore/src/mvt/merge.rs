@@ -93,7 +93,7 @@ pub fn merge_tiles_reconciled_tagged(
 /// Wall-clock budget for one reconciled merge's feature pass, checked once
 /// per feature (never mid geometry-op, #urlwssln). Exhausting it degrades
 /// the tile rather than failing it (#wzqvxxyk) — see mvt-merge-notes.md.
-const RECONCILE_BUDGET: Duration = Duration::from_secs(8);
+pub(super) const RECONCILE_BUDGET: Duration = Duration::from_secs(8);
 
 fn merge_tiles_reconciled_impl(
     masked: &[Vec<u8>],
@@ -183,7 +183,7 @@ impl LayerDonors {
 }
 
 /// Every donor tile's features, indexed per layer for [`reconcile_feature`].
-struct DonorIndex {
+pub(super) struct DonorIndex {
     layers: BTreeMap<String, LayerDonors>,
     /// Point-grid cell size, tile-local units: the unnamed fuse reach at this
     /// tile zoom, so a match can never be more than one cell away.
@@ -191,6 +191,78 @@ struct DonorIndex {
 }
 
 impl DonorIndex {
+    pub(super) fn new(z: u8) -> DonorIndex {
+        DonorIndex {
+            layers: BTreeMap::new(),
+            // ≥ 1 so `div_euclid` is well-defined; the reach is floored at 8 units
+            // anyway (`TOL_UNNAMED_FLOOR`), this is belt and braces.
+            cell: (tol_unnamed(z).ceil() as i32).max(1),
+        }
+    }
+
+    pub(super) fn has_layer(&self, layer: &str) -> bool {
+        self.layers.contains_key(layer)
+    }
+
+    pub(super) fn has_areas(&self, layer: &str) -> bool {
+        self.layers.get(layer).is_some_and(|l| !l.areas.is_empty())
+    }
+
+    fn layer_mut(&mut self, layer: &str) -> &mut LayerDonors {
+        if !self.layers.contains_key(layer) {
+            self.layers.insert(layer.to_string(), LayerDonors::new());
+        }
+        self.layers.get_mut(layer).expect("just inserted")
+    }
+
+    /// A donor point; `name` is its raw `OBJNAM`.
+    pub(super) fn add_point(
+        &mut self,
+        layer: &str,
+        pos: (i32, i32),
+        name: Option<String>,
+        colour: Option<String>,
+        scamin: Option<i64>,
+    ) {
+        let cell = self.cell_of(pos);
+        let name_key = name.map(|s| normalize_name(&s));
+        let l = self.layer_mut(layer);
+        let i = l.points.len() as u32;
+        l.grid.entry(cell).or_default().push(i);
+        if let Some(name) = &name_key {
+            l.by_name.entry(name.clone()).or_default().push(i);
+        }
+        l.points.push(PointDonor {
+            pos,
+            name_key,
+            colour,
+            scamin,
+        });
+    }
+
+    /// A donor area with its style signature (every tag but `scamin`, by key).
+    pub(super) fn add_area(
+        &mut self,
+        layer: &str,
+        signature: Vec<(String, String)>,
+        rings: Vec<Vec<(i32, i32)>>,
+        scamin: Option<i64>,
+    ) {
+        let Some(bbox) = rings_bbox(&rings) else {
+            return;
+        };
+        self.layer_mut(layer)
+            .areas
+            .entry(signature)
+            .or_default()
+            .push(AreaDonor {
+                centroid: poly_centroid(&rings),
+                rings,
+                bbox,
+                scamin,
+            });
+    }
+
     fn cell_of(&self, pos: (i32, i32)) -> (i32, i32) {
         (pos.0.div_euclid(self.cell), pos.1.div_euclid(self.cell))
     }
@@ -252,7 +324,7 @@ fn tol_unnamed(z: u8) -> f64 {
     (TOL_UNNAMED_Z_REF * scale).clamp(TOL_UNNAMED_FLOOR, TOL_UNNAMED_MAX)
 }
 
-fn tag_string(v: &TagValue) -> String {
+pub(super) fn tag_string(v: &TagValue) -> String {
     match v {
         TagValue::Str(s) => s.clone(),
         TagValue::Int(i) => i.to_string(),
@@ -277,47 +349,19 @@ fn dec_scamin(f: &DecodedFeature) -> Option<i64> {
 }
 
 fn build_donor_index(donors: &[Vec<u8>], z: u8) -> Result<DonorIndex, String> {
-    let mut index = DonorIndex {
-        layers: BTreeMap::new(),
-        // ≥ 1 so `div_euclid` is well-defined; the reach is floored at 8 units
-        // anyway (`TOL_UNNAMED_FLOOR`), this is belt and braces.
-        cell: (tol_unnamed(z).ceil() as i32).max(1),
-    };
-    let mut pending: Vec<(String, PointDonor)> = Vec::new();
+    let mut index = DonorIndex::new(z);
     for tile in donors {
         for layer in decode_tile(tile)?.layers {
-            for f in &layer.features {
-                let scamin = dec_scamin(f);
+            for f in layer.features {
+                let scamin = dec_scamin(&f);
                 match f.geom_type {
                     GeomType::Point => {
-                        let Some(pos) = dec_point(f) else { continue };
-                        pending.push((
-                            layer.name.clone(),
-                            PointDonor {
-                                pos,
-                                name_key: dec_str(f, "OBJNAM").map(|s| normalize_name(&s)),
-                                colour: dec_str(f, "COLOUR"),
-                                scamin,
-                            },
-                        ));
+                        let Some(pos) = dec_point(&f) else { continue };
+                        let (name, colour) = (dec_str(&f, "OBJNAM"), dec_str(&f, "COLOUR"));
+                        index.add_point(&layer.name, pos, name, colour, scamin);
                     }
                     GeomType::Polygon => {
-                        let Some(bbox) = rings_bbox(&f.parts) else {
-                            continue;
-                        };
-                        index
-                            .layers
-                            .entry(layer.name.clone())
-                            .or_insert_with(LayerDonors::new)
-                            .areas
-                            .entry(dec_signature(f))
-                            .or_default()
-                            .push(AreaDonor {
-                                centroid: poly_centroid(&f.parts),
-                                rings: f.parts.clone(),
-                                bbox,
-                                scamin,
-                            });
+                        index.add_area(&layer.name, dec_signature(&f), f.parts, scamin);
                     }
                     // Lines are deferred (see `reconcile_feature`): no line
                     // donors are indexed, so line survivors pay nothing.
@@ -325,17 +369,6 @@ fn build_donor_index(donors: &[Vec<u8>], z: u8) -> Result<DonorIndex, String> {
                 }
             }
         }
-    }
-    // Points second, so the grid/name buckets can hold `points` indices.
-    for (layer, donor) in pending {
-        let cell = index.cell_of(donor.pos);
-        let l = index.layers.entry(layer).or_insert_with(LayerDonors::new);
-        let i = l.points.len() as u32;
-        l.grid.entry(cell).or_default().push(i);
-        if let Some(name) = &donor.name_key {
-            l.by_name.entry(name.clone()).or_default().push(i);
-        }
-        l.points.push(donor);
     }
     Ok(index)
 }
@@ -367,15 +400,11 @@ fn own_scamin(f: &MvtFeature) -> Option<i64> {
 /// Write the survivor's `scamin` only when donors loosen it toward a bounded,
 /// higher gate — never to always-show (would be un-filterable server-side;
 /// see mvt-merge-notes.md).
-fn apply_lift(f: &mut MvtFeature, own: Option<i64>, _any_none: bool, max_some: Option<i64>) {
-    let reconciled = max_some;
-    let loosens = match (own, reconciled) {
-        (Some(o), Some(r)) => r > o, // a more-permissive (higher) SCAMIN
-        (Some(_), None) => false,    // no bounded donor: keep our own real gate
-        (None, _) => false,          // already always shown
-    };
-    if loosens {
-        set_scamin(f, reconciled);
+fn apply_lift(f: &mut MvtFeature, own: Option<i64>, donors: Option<i64>) {
+    if let (Some(o), Some(d)) = (own, donors) {
+        if d > o {
+            set_scamin(f, donors); // a more-permissive (higher) SCAMIN
+        }
     }
 }
 
@@ -404,25 +433,35 @@ fn reconcile_point(layer: &str, f: &mut MvtFeature, index: &DonorIndex, z: u8) {
     };
     let Some(&pos) = pts.first() else { return };
     let colour = mvt_str(f, "COLOUR");
-    let name_key = mvt_str(f, "OBJNAM").map(|s| normalize_name(&s));
+    let name = mvt_str(f, "OBJNAM");
+    let max = index.max_point_scamin(layer, pos, name.as_deref(), colour.as_deref(), z);
+    apply_lift(f, own, max);
+}
 
-    let mut any_none = false;
-    let mut max_some = own;
-    let mut take = |d: &PointDonor| match d.scamin {
-        None => any_none = true,
-        Some(v) => max_some = Some(max_some.map_or(v, |m| m.max(v))),
-    };
-    if let Some(l) = index.layers.get(layer) {
+impl DonorIndex {
+    /// The highest gate among the donor copies of this mark. Donors with no
+    /// gate at all don't count: a lift is only ever toward a bounded one.
+    pub(super) fn max_point_scamin(
+        &self,
+        layer: &str,
+        pos: (i32, i32),
+        name: Option<&str>,
+        colour: Option<&str>,
+        z: u8,
+    ) -> Option<i64> {
+        let l = self.layers.get(layer)?;
+        let name_key = name.map(normalize_name);
+        let mut max: Option<i64> = None;
         // Identity is COLOUR + tile-local proximity, NOT OBJNAM (spelling
         // splits across cells, e.g. "Aarhus"/"Århus") — see mvt-merge-notes.md.
         // Two lookups partition donors: name-agreeing via `by_name`, else grid.
         let tol2_id = tol2_unnamed(z);
-        let (cx, cy) = index.cell_of(pos);
+        let (cx, cy) = self.cell_of(pos);
         for gy in cy - 1..=cy + 1 {
             for gx in cx - 1..=cx + 1 {
                 for &i in l.grid.get(&(gx, gy)).into_iter().flatten() {
                     let d = &l.points[i as usize];
-                    if d.colour != colour {
+                    if d.colour.as_deref() != colour {
                         continue;
                     }
                     if matches!((&name_key, &d.name_key), (Some(a), Some(b)) if a == b) {
@@ -431,24 +470,42 @@ fn reconcile_point(layer: &str, f: &mut MvtFeature, index: &DonorIndex, z: u8) {
                     if dist2(pos, d.pos) > tol2_id {
                         continue;
                     }
-                    take(d);
+                    max = max.max(d.scamin);
                 }
             }
         }
         if let Some(name) = &name_key {
             for &i in l.by_name.get(name).into_iter().flatten() {
                 let d = &l.points[i as usize];
-                if d.colour != colour {
-                    continue;
+                if d.colour.as_deref() == colour && dist2(pos, d.pos) <= TOL2_NAMED {
+                    max = max.max(d.scamin);
                 }
-                if dist2(pos, d.pos) > TOL2_NAMED {
-                    continue;
-                }
-                take(d);
             }
         }
+        max
     }
-    apply_lift(f, own, any_none, max_some);
+
+    /// The highest gate among the donor copies of this area.
+    pub(super) fn max_area_scamin(
+        &self,
+        layer: &str,
+        signature: &Vec<(String, String)>,
+        rings: &[Vec<(i32, i32)>],
+    ) -> Option<i64> {
+        let bbox = rings_bbox(rings)?;
+        // Signature equality is a bucket key, not a per-donor test: areas of a
+        // different object class never enter the loop at all (see `LayerDonors`).
+        let list = self.layers.get(layer)?.areas.get(signature)?;
+        let centroid = poly_centroid(rings);
+        list.iter()
+            .filter(|d| {
+                // bboxes apart: nowhere near, no geometry test
+                !bbox_disjoint(bbox, d.bbox)
+                    && areas_overlap(rings, bbox, centroid, &d.rings, d.bbox, d.centroid)
+            })
+            .filter_map(|d| d.scamin)
+            .max()
+    }
 }
 
 fn dist2(a: (i32, i32), b: (i32, i32)) -> i64 {
@@ -471,48 +528,11 @@ fn reconcile_area(layer: &str, f: &mut MvtFeature, index: &DonorIndex) {
     if own.is_none() {
         return;
     }
-    let Some(l) = index.layers.get(layer) else {
-        return;
-    };
     let MvtGeometry::Polygons(rings) = &f.geom else {
         return;
     };
-    let Some(bbox) = rings_bbox(rings) else {
-        return;
-    };
-    let sig = mvt_signature(f);
-    let centroid = poly_centroid(rings);
-    // Signature equality is a bucket key now, not a per-donor test: areas of a
-    // different object class never enter the loop at all (see `LayerDonors`).
-    let Some(list) = l.areas.get(&sig) else {
-        return;
-    };
-
-    let mut any_none = false;
-    let mut max_some = own;
-    let mut matched = false;
-    for d in list {
-        let AreaDonor {
-            rings: drings,
-            bbox: dbbox,
-            centroid: dcentroid,
-            scamin: dscamin,
-        } = d;
-        if bbox_disjoint(bbox, *dbbox) {
-            continue; // nowhere near: no geometry test
-        }
-        if !areas_overlap(rings, bbox, centroid, drings, *dbbox, *dcentroid) {
-            continue;
-        }
-        matched = true;
-        match dscamin {
-            None => any_none = true,
-            Some(v) => max_some = Some(max_some.map_or(*v, |m| m.max(*v))),
-        }
-    }
-    if matched {
-        apply_lift(f, own, any_none, max_some);
-    }
+    let max = index.max_area_scamin(layer, &mvt_signature(f), rings);
+    apply_lift(f, own, max);
 }
 
 /// Strong overlap: mutual containment of representative interior points
@@ -637,7 +657,7 @@ fn mvt_signature(f: &MvtFeature) -> Vec<(String, String)> {
 /// Collapse the tile's no-data claims into one non-overlapping feature.
 /// Nothing paints `_nodata` today, but repealing this re-arms a double-blend
 /// bug the moment rendering returns; fails toward the claim — mvt-merge-notes.md.
-fn dissolve_claims(features: &mut Vec<MvtFeature>) {
+pub(super) fn dissolve_claims(features: &mut Vec<MvtFeature>) {
     if features.len() < 2 {
         return; // the overwhelming majority of tiles: nothing to dissolve
     }
@@ -993,7 +1013,6 @@ mod tests {
         let Some(&pos) = pts.first() else { return };
         let colour = mvt_str(f, "COLOUR");
         let name_key = mvt_str(f, "OBJNAM").map(|s| normalize_name(&s));
-        let mut any_none = false;
         let mut max_some = own;
         if let Some(l) = index.layers.get(layer) {
             let tol2_id = tol2_unnamed(z);
@@ -1006,13 +1025,10 @@ mod tests {
                 if dist2(pos, d.pos) > tol2 {
                     continue;
                 }
-                match d.scamin {
-                    None => any_none = true,
-                    Some(v) => max_some = Some(max_some.map_or(v, |m| m.max(v))),
-                }
+                max_some = max_some.max(d.scamin);
             }
         }
-        apply_lift(f, own, any_none, max_some);
+        apply_lift(f, own, max_some);
     }
 
     /// Deterministic xorshift — a seeded generator so the randomized

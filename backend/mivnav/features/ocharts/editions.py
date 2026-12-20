@@ -10,10 +10,16 @@ See docs/architecture/ocharts-updates.md.
 from __future__ import annotations
 
 import logging
+import re
 import shutil
+from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .keys import parse_set_info
+
+if TYPE_CHECKING:
+    from .sets import OchartsSet
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +50,45 @@ def set_family(set_id: str) -> tuple[str, str] | None:
     if code is None:
         return None
     return (set_id.split("-")[0], code)
+
+
+#: ``fnc-de-2026-12-13`` (``fnc.set_id_for``): the zip's directory, dated.
+_FNC_ID = re.compile(r"^(fnc-.+)-\d{4}-\d{2}-\d{2}$")
+
+
+def set_key(set_id: str) -> str:
+    """What every edition of one chart set shares (``oeuSENC-DK``,
+    ``fnc-de``), or the id itself when its name says nothing of editions."""
+    family = set_family(set_id)
+    if family is not None:
+        return "-".join(family)
+    match = _FNC_ID.match(set_id)
+    return match.group(1) if match else set_id
+
+
+def tile_tags(sets: Iterable[OchartsSet]) -> dict[str, str]:
+    """Set id -> the ``set`` tag its features carry in the union tiles.
+
+    :func:`set_key`, so a new edition of a set leaves the tiles of its
+    unchanged cells byte-identical. Tags are unique: while two editions are
+    installed side by side the newest has the key and the others go by their
+    id. A set whose *id* is the key keeps it, or two sets would share it."""
+    groups: dict[str, list[OchartsSet]] = {}
+    for cs in sets:
+        groups.setdefault(set_key(cs.id), []).append(cs)
+    tags = {}
+    for key, group in groups.items():
+        holder = max(
+            group,
+            key=lambda cs: (
+                cs.id == key,
+                (parse_edition(cs.info.edition) if cs.info else None) or (0, 0, 0),
+                cs.id,
+            ),
+        )
+        for cs in group:
+            tags[cs.id] = key if cs is holder else cs.id
+    return tags
 
 
 def parse_edition(text: str) -> Edition | None:

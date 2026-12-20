@@ -19,6 +19,51 @@ pub struct Coverage {
     /// region the cell has anything to say about. A superset of the rings;
     /// not itself a statement about the area it bounds.
     pub extent: Extent,
+    /// The rings simplified for the zoom last asked about. Not part of the
+    /// value: a clone starts empty and equality ignores it.
+    simplified: ZoomMemo,
+}
+
+/// One zoom's simplified rings. Selection, masking and classification each
+/// ask for them several times per tile, and neighbouring tiles ask again.
+#[derive(Default)]
+struct ZoomMemo(std::sync::RwLock<Option<(u8, std::sync::Arc<Vec<Vec<WorldXy>>>)>>);
+
+impl Clone for ZoomMemo {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for ZoomMemo {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for ZoomMemo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ZoomMemo")
+    }
+}
+
+impl Coverage {
+    /// `make()`'s rings for `zoom`, remembered until another zoom is asked.
+    /// The lock is never held while making them.
+    pub(crate) fn rings_at_zoom(
+        &self,
+        zoom: u8,
+        make: impl FnOnce() -> Vec<Vec<WorldXy>>,
+    ) -> std::sync::Arc<Vec<Vec<WorldXy>>> {
+        if let Some((z, rings)) = &*self.simplified.0.read().expect("zoom memo poisoned") {
+            if *z == zoom {
+                return rings.clone();
+            }
+        }
+        let rings = std::sync::Arc::new(make());
+        *self.simplified.0.write().expect("zoom memo poisoned") = Some((zoom, rings.clone()));
+        rings
+    }
 }
 
 /// Twice the signed area of a closed ring, y-down. i128: world coords span
@@ -78,7 +123,11 @@ impl Coverage {
                 }
             }
         }
-        has_data.then_some(Coverage { rings, extent })
+        has_data.then_some(Coverage {
+            rings,
+            extent,
+            simplified: Default::default(),
+        })
     }
 
     /// Is this coverage nothing but the extent rectangle — one positive ring
@@ -161,7 +210,11 @@ pub fn cell_coverage(cell: &Cell) -> Option<Coverage> {
             }
         }
     }
-    has_data.then_some(Coverage { rings, extent })
+    has_data.then_some(Coverage {
+        rings,
+        extent,
+        simplified: Default::default(),
+    })
 }
 
 #[cfg(test)]

@@ -35,6 +35,16 @@ export interface ChartSet {
   /** An o-charts set of encrypted cells: drawn only on a registered device
    * (core/ochartsDevice.ts). Absent on PMTiles sets and older servers. */
   licensed?: boolean;
+  /** The `set` tag this set's features carry in the o-charts union tiles: the
+   * same for every edition, unlike `id` (backend `editions.tile_tags`). Absent
+   * on PMTiles sets and older servers, whose tag is the id. */
+  tile_tag?: string;
+}
+
+/** The installed set a union tile's `set` tag names; the tag itself when the
+ * catalog does not know it. */
+export function setIdForTileTag(sets: readonly ChartSet[], tag: string): string {
+  return sets.find((s) => (s.tile_tag ?? s.id) === tag)?.id ?? tag;
 }
 
 /** How long one attempt waits, doubling per retry up to the cap. On the wrong
