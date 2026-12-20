@@ -60,15 +60,27 @@ updating one) used to orphan every tile on disk, everywhere, and the Pi spent
 up to ~17 hours re-rendering 238k tiles, most of them in waters the change
 never touched. Each version directory therefore holds a ``manifest.json``
 (:meth:`OchartsService.disk_manifest`): a ``base`` digest of everything in
-the version *except* the sets, plus each set's sequence, bounds and cell
-extents. When the version changes and the base did not,
-:meth:`DiskTileStore.carry_over` moves every tile that no changed set reaches
-from the old directory into the new one, so only the changed area renders
-again. A union tile's bytes depend only on the cells charting it and on
-whether any set's bounds reach it (``OchartsService._cut_tile_all``), so a
-tile clear of every changed set's cell extents (and, for an added, removed
-or reshaped set, its bounds) is byte-identical under the new version. A
-schema bump or a settings change alters the base and still rebuilds
+the version *except* the sets, plus, per set, its bounds and for each cell its
+name, scale, zoom, extent and **content digest** (:mod:`.digests`). When the
+version changes and the base did not, :meth:`DiskTileStore.carry_over` moves
+every tile that no *changed cell* reaches into the new directory. An update
+re-stamps every file but really changes a handful of cells, so comparing
+content keeps nearly everything.
+
+Why that is safe: a union tile's bytes depend only on the base, on the cells
+charting it, on each set's tag (:func:`.editions.tile_tags`, the same for every
+edition) and on whether any set's bounds reach it
+(``OchartsService._cut_tile_all``). :class:`_Changes` tests all of these and
+errs toward re-rendering. A cell that could not be decoded has no digest and
+counts as changed unless it is the very same file, and so does any cell a render in that version had to leave
+out (:meth:`DiskTileStore.taint`), or the hole would be carried along forever.
+
+Updates come in bursts, and for a moment the old and the new edition of a set
+are both installed, a version in which nearly every tile differs. So the
+superseded directories stay (:meth:`DiskTileStore.prune` with ``retain``) until
+the pre-render of the current version is complete, and every one of them is a
+source: a tile the short-lived version could not use is still there for the
+next. A schema bump or a settings change alters the base and still rebuilds
 everything.
 
 An empty tile (nothing charted there) is stored as a zero-length file:
@@ -111,6 +123,11 @@ _EVICT_TO = 0.9
 _SUFFIX = ".mvt.gz"
 
 MANIFEST = "manifest.json"
+#: Beside it: the cells some tile of this version was rendered without.
+TAINTED = "tainted.json"
+
+#: Superseded versions kept as carry-over sources, at most.
+_RETAIN = 4
 
 #: Proves the key at unlock: a sealed constant, see the module docs.
 KEYCHECK = "keycheck"
@@ -156,39 +173,108 @@ def _grow(b: Rect) -> Rect:
     return (b[0] - dx, b[1] - dy, b[2] + dx, b[3] + dy)
 
 
+def _mercator_y(lat: float) -> float:
+    """Web-mercator y as a fraction of the world, 0 at the top."""
+    lat = max(min(lat, 85.0511), -85.0511)
+    return (1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0
+
+
+def coverage_span(extent: Rect) -> float:
+    """The smaller side of a coverage extent, as a fraction of the world. See
+    :class:`_Changes` for what a tiny one means."""
+    w, s, e, n = extent
+    return min(abs(e - w) / 360.0, abs(_mercator_y(s) - _mercator_y(n)))
+
+
+#: One MVT unit at z0, as a fraction of the world, with room for rounding.
+_UNIT = 1.1 / 4096
+
+
+def _same_cell(a: dict, b: dict) -> bool:
+    """Do two manifest entries stand for the same content? By digest, or by
+    being the very same file when a manifest was written without digests."""
+
+    def rest(c: dict) -> dict:
+        return {k: v for k, v in c.items() if k not in ("digest", "file")}
+
+    same = any(a.get(k) and a.get(k) == b.get(k) for k in ("digest", "file"))
+    return same and rest(a) == rest(b)
+
+
 class _Changes:
-    """The area where tile bytes may differ between two manifests' sets."""
+    """Where tile bytes may differ between two manifests' sets.
 
-    def __init__(self, old: dict, new: dict) -> None:
-        # (bounds, cell extents, whole): `whole` when the set's bounds
-        # themselves changed, since `claim_allowed` reads them.
-        self.regions: list[tuple[Rect, list[Rect], bool]] = []
-        for sid in sorted(set(old) | set(new)):
-            a, b = old.get(sid), new.get(sid)
-            if a == b:
-                continue
-            whole = a is None or b is None or a.get("bounds") != b.get("bounds")
-            for entry in (a, b):
-                if entry is None:
+    ``tainted`` holds the (set, cell) pairs some old tile was rendered
+    without; they count as changed whatever their digests say."""
+
+    def __init__(
+        self, old: dict, new: dict, tainted: frozenset[tuple[str, str]] = frozenset()
+    ) -> None:
+        self.regions: list[Rect] = []
+        self.cells = 0
+        # Up to this zoom a changed cell reaches *every* tile: chartcore calls
+        # a coverage smaller than one MVT unit "partial" everywhere rather than
+        # lose it, so it takes part in selection for tiles nowhere near it.
+        self.whole_zoom = -1
+        for tag in set(old) | set(new):
+            a = old.get(tag, {}).get("cells", {})
+            b = new.get(tag, {}).get("cells", {})
+            for name in set(a) | set(b):
+                ca, cb = a.get(name), b.get(name)
+                if ca and cb and _same_cell(ca, cb) and (tag, name) not in tainted:
                     continue
-                bounds = tuple(entry["bounds"])
-                cells = [tuple(c) for c in entry["cells"]]
-                if any(r[0] > r[2] for r in [bounds, *cells]):
-                    # crosses the antimeridian: not worth the arithmetic
-                    bounds, whole = (-180.0, -90.0, 180.0, 90.0), True
-                self.regions.append((bounds, cells, whole))
+                self.cells += 1
+                for c in (ca, cb):
+                    if c is not None:
+                        self._add(c)
+        # `claim_allowed` asks whether any set's bounds reach the tile, so
+        # only a tile where that answer flips is touched by moved bounds.
+        self.old_bounds = {tuple(e["bounds"]) for e in old.values()}
+        self.new_bounds = {tuple(e["bounds"]) for e in new.values()}
+        self.moved_bounds = [tuple(b) for b in self.old_bounds ^ self.new_bounds]
 
-    def column_clear(self, z: int, x: int) -> bool:
-        """No changed set reaches any tile of this column."""
-        w, _s, e, _n = _grow(tile_bounds_deg(z, x, 0))
-        return all(e < b[0] or b[2] < w for b, _c, _w in self.regions)
+    def _add(self, cell: dict) -> None:
+        r = tuple(cell["extent"])
+        if r[0] > r[2]:
+            # crosses the antimeridian: not worth the arithmetic
+            r = (-180.0, -90.0, 180.0, 90.0)
+        self.regions.append(r)
+        span = cell.get("span")
+        if span is not None:
+            z = 30 if span <= 0 else math.floor(math.log2(_UNIT / span))
+            self.whole_zoom = max(self.whole_zoom, z)
 
-    def reaches(self, z: int, x: int, y: int) -> bool:
-        t = _grow(tile_bounds_deg(z, x, y))
-        for bounds, cells, whole in self.regions:
-            if _hits(t, bounds) and (whole or any(_hits(t, c) for c in cells)):
-                return True
-        return False
+    def column(self, z: int, x: int) -> _Column:
+        return _Column(self, z, x)
+
+
+class _Column:
+    """The changes that can matter to one column of tiles."""
+
+    def __init__(self, changes: _Changes, z: int, x: int) -> None:
+        w, _s, e, _n = tile_bounds_deg(z, x, 0)
+        m = (e - w) * _MARGIN
+        self._ch, self._z, self._x = changes, z, x
+        self._whole = z <= changes.whole_zoom
+        self._regions = [r for r in changes.regions if r[0] <= e + m and w - m <= r[2]]
+        self._claims = any(b[0] <= e and w <= b[2] for b in changes.moved_bounds)
+
+    @property
+    def clear(self) -> bool:
+        """No tile of this column can differ."""
+        return not (self._whole or self._regions or self._claims)
+
+    def reaches(self, y: int) -> bool:
+        if self._whole:
+            return True
+        bounds = tile_bounds_deg(self._z, self._x, y)
+        grown = _grow(bounds)
+        if any(_hits(grown, r) for r in self._regions):
+            return True
+        return self._claims and (
+            any(_hits(bounds, b) for b in self._ch.old_bounds)
+            != any(_hits(bounds, b) for b in self._ch.new_bounds)
+        )
 
 
 class DiskTileStore:
@@ -215,6 +301,10 @@ class DiskTileStore:
         self._warned: set[str] = set()
         self._aead: ChaCha20Poly1305 | None = None
         self._ready = False
+        #: The version being served, whose tiles are evicted last.
+        self._current: str | None = None
+        self._tainted: dict[str, set[tuple[str, str]]] = {}
+        self._taint_lock = threading.Lock()
         #: Why the store is still locked, for ``stats()`` (never the key).
         self.locked_reason = "waiting for the licence check"
         if key is not None:
@@ -294,8 +384,8 @@ class DiskTileStore:
             for dirpath, _dirs, files in os.walk(vdir):
                 for name in files:
                     path = Path(dirpath) / name
-                    if name == MANIFEST:
-                        aad = b"manifest"
+                    if name in (MANIFEST, TAINTED):
+                        aad = self._json_aad(name)
                     elif name.endswith(_SUFFIX):
                         try:
                             z, x = int(path.parent.parent.name), int(path.parent.name)
@@ -342,10 +432,13 @@ class DiskTileStore:
             if entry.is_dir() and _VERSION_DIR.match(entry.name):
                 shutil.rmtree(entry, ignore_errors=True)
                 removed += 1
-        try:
-            (self.root / KEYCHECK).unlink(missing_ok=True)
-        except OSError as e:
-            self._error("keycheck", e)
+        for name in (KEYCHECK, "digests.json"):
+            try:
+                (self.root / name).unlink(missing_ok=True)
+            except OSError as e:
+                self._error("keycheck", e)
+        with self._taint_lock:
+            self._tainted.clear()
         with self._lock:
             self._bytes = 0
             self._sized = False
@@ -444,14 +537,17 @@ class DiskTileStore:
 
     # -- maintenance (background thread) ------------------------------------
 
-    def read_manifest(self, version: str) -> dict | None:
+    def read_json(self, name: str) -> dict | None:
+        """A sealed JSON file of this store (``name`` relative to its root),
+        or None when it is missing or not ours."""
         if not self._unlocked:
             return None
+        path = self.root / name
         try:
-            sealed = (self.root / version / MANIFEST).read_bytes()
+            sealed = path.read_bytes()
         except OSError:
             return None
-        plain = self._open(self._aead, sealed, b"manifest")
+        plain = self._open(self._aead, sealed, self._json_aad(path.name))
         if plain is None:
             return None
         try:
@@ -459,62 +555,117 @@ class DiskTileStore:
         except ValueError:
             return None
 
-    def write_manifest(self, version: str, manifest: dict) -> None:
-        # Sealed like the tiles: it lists every cell's extent.
+    def write_json(self, name: str, data: dict) -> None:
+        # Sealed like the tiles: these files say what the charts hold where.
         if not self._unlocked:
             return
-        path = self.root / version / MANIFEST
-        tmp = path.with_name(f".{MANIFEST}.tmp")
+        path = self.root / name
+        tmp = path.with_name(f".{path.name}.tmp")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_bytes(self._seal(self._aead, json.dumps(manifest).encode(), b"manifest"))
+            tmp.write_bytes(
+                self._seal(self._aead, json.dumps(data).encode(), self._json_aad(path.name))
+            )
             os.replace(tmp, path)
         except OSError as e:
             self._error("manifest", e)
 
-    def carry_over(
-        self, version: str, manifest: dict, pause: Callable[[], bool] | None = None
-    ) -> tuple[str | None, int]:
-        """Move into ``version`` every tile of the newest superseded version
-        with the same ``base`` that no changed set reaches — see "Carry-over"
-        in the module docs. A tile already in ``version`` (rendered by a
-        request in the meantime) is kept. ``pause`` is called between
-        columns; returning True abandons the move (shutdown). Returns the
-        source version and the number of tiles moved."""
+    @staticmethod
+    def _json_aad(name: str) -> bytes:
+        return name.removesuffix(".json").encode()  # b"manifest" as ever
+
+    def read_manifest(self, version: str) -> dict | None:
+        return self.read_json(f"{version}/{MANIFEST}")
+
+    def write_manifest(self, version: str, manifest: dict) -> None:
+        self.write_json(f"{version}/{MANIFEST}", manifest)
+
+    def taint(self, version: str, cells: set[tuple[str, str]]) -> None:
+        """Remember that a tile of ``version`` was rendered without these
+        (set tag, cell) pairs: they were broken then and may not be later."""
+        if not cells or not self.enabled:
+            return
+        with self._taint_lock:
+            known = self._tainted.get(version)
+            if known is None:
+                known = self._tainted[version] = set(self._read_taint(version) or ())
+            if cells <= known:
+                return
+            known |= cells
+            self.write_json(f"{version}/{TAINTED}", {"cells": sorted(known)})
+
+    def _read_taint(self, version: str) -> frozenset[tuple[str, str]] | None:
+        """The pairs, or None when there is a record that cannot be read."""
+        stored = self.read_json(f"{version}/{TAINTED}")
+        if stored is None:
+            return None if (self.root / version / TAINTED).exists() else frozenset()
+        return frozenset((t, c) for t, c in stored["cells"])
+
+    def sources(self, version: str, base: str | None) -> list[tuple[str, dict]]:
+        """The superseded versions tiles can be carried over from — same
+        ``base``, with a manifest — newest first."""
         if not self._unlocked:
-            return None, 0
-        source, old = None, None
+            return []
         try:
             entries = list(self.root.iterdir()) if self.root.is_dir() else []
         except OSError as e:
             self._error("scan", e)
-            return None, 0
-        newest = -1.0
+            return []
+        found = []
         for entry in entries:
             if entry.name == version or not entry.is_dir():
                 continue
             m = self.read_manifest(entry.name)
-            if m is None or m.get("base") != manifest.get("base"):
+            if m is None or m.get("base") != base:
                 continue
             try:
                 mtime = (entry / MANIFEST).stat().st_mtime
             except OSError:
                 continue
-            if mtime > newest:
-                newest, source, old = mtime, entry.name, m
-        if source is None:
-            return None, 0
-        changes = _Changes(old.get("sets", {}), manifest.get("sets", {}))
+            found.append((mtime, entry.name, m))
+        found.sort(key=lambda f: f[:2], reverse=True)
+        return [(name, m) for _mtime, name, m in found]
+
+    def carry_over(
+        self, version: str, manifest: dict, pause: Callable[[], bool] | None = None
+    ) -> tuple[str | None, int]:
+        """Move into ``version``, from every superseded version with the same
+        ``base``, each tile that no change between the two reaches — see
+        "Carry-over" in the module docs. A tile already in ``version``
+        (rendered by a request in the meantime, or carried from a newer
+        source) is kept. ``pause`` is called between columns; returning True
+        abandons the move (shutdown). Returns the newest source version and
+        the number of tiles moved."""
+        sources = self.sources(version, manifest.get("base"))
+        moved = 0
+        for name, old in sources:
+            tainted = self._read_taint(name)
+            if tainted is None:
+                continue
+            changes = _Changes(old.get("sets", {}), manifest.get("sets", {}), tainted)
+            n, done = self._carry_from(name, version, changes, pause)
+            moved += n
+            if not done:
+                return sources[0][0], moved
+            log.info(
+                "disk tile cache: carried %d tiles over from %s to %s (%d cells changed)",
+                n, name, version, changes.cells,
+            )
+        return (sources[0][0] if sources else None), moved
+
+    def _carry_from(
+        self, source: str, version: str, changes: _Changes, pause: Callable[[], bool] | None
+    ) -> tuple[int, bool]:
         moved = 0
         src_root, dst_root = self.root / source, self.root / version
         for zdir in _int_dirs(src_root):
             z = int(zdir.name)
             for xdir in _int_dirs(zdir):
                 if pause is not None and pause():
-                    return source, moved
-                x = int(xdir.name)
+                    return moved, False
+                column = changes.column(z, int(xdir.name))
                 dst_x = dst_root / zdir.name / xdir.name
-                if changes.column_clear(z, x) and not dst_x.exists():
+                if column.clear and not dst_x.exists():
                     try:
                         dst_x.parent.mkdir(parents=True, exist_ok=True)
                         os.replace(xdir, dst_x)
@@ -523,11 +674,10 @@ class DiskTileStore:
                     except OSError as e:
                         self._error("carry", e)
                         continue
-                moved += self._carry_column(xdir, dst_x, z, x, changes)
-        log.info("disk tile cache: carried %d tiles over from %s to %s", moved, source, version)
-        return source, moved
+                moved += self._carry_column(xdir, dst_x, column)
+        return moved, True
 
-    def _carry_column(self, src: Path, dst: Path, z: int, x: int, changes: _Changes) -> int:
+    def _carry_column(self, src: Path, dst: Path, column: _Column) -> int:
         moved = 0
         try:
             names = os.listdir(src)
@@ -541,7 +691,7 @@ class DiskTileStore:
                 y = int(name[: -len(_SUFFIX)])
             except ValueError:
                 continue
-            if changes.reaches(z, x, y):
+            if not column.clear and column.reaches(y):
                 continue
             target = dst / name
             try:
@@ -554,12 +704,21 @@ class DiskTileStore:
                 self._error("carry", e)
         return moved
 
-    def prune(self, keep: str) -> int:
+    def prune(self, keep: str, retain: bool = False) -> int:
         """Delete every version directory except ``keep`` (superseded by a
         chart install/update, a schema bump or a settings change), then
-        (re)measure the store. Returns the number of directories removed."""
+        (re)measure the store. With ``retain``, the versions ``keep`` could
+        still carry tiles over from stay too (see "Carry-over"); call again
+        without it once ``keep`` is complete. Returns the number of
+        directories removed."""
         if not self._unlocked:
             return 0
+        self._current = keep
+        spared: set[str] = set()
+        if retain:
+            base = (self.read_manifest(keep) or {}).get("base")
+            if base is not None:
+                spared = {name for name, _m in self.sources(keep, base)[:_RETAIN]}
         removed = 0
         try:
             entries = list(self.root.iterdir()) if self.root.is_dir() else []
@@ -567,9 +726,11 @@ class DiskTileStore:
             self._error("scan", e)
             return 0
         for entry in entries:
-            if entry.name == keep or not entry.is_dir():
+            if entry.name == keep or entry.name in spared or not entry.is_dir():
                 continue
             shutil.rmtree(entry, ignore_errors=True)
+            with self._taint_lock:
+                self._tainted.pop(entry.name, None)
             removed += 1
         if removed:
             log.info("disk tile cache: removed %d superseded version(s)", removed)
@@ -601,8 +762,13 @@ class DiskTileStore:
             self._sized = True
 
     def evict(self) -> None:
-        """Delete least-recently-used tiles until under the budget's low mark."""
-        files = sorted(self._files())
+        """Delete tiles until under the budget's low mark: superseded versions'
+        first, then the least recently used."""
+        depth = len(self.root.parts)
+        files = sorted(
+            self._files(),
+            key=lambda f: (self._current is not None and f[2].parts[depth] == self._current, f),
+        )
         total = sum(size for _m, size, _p in files)
         target = int(self.budget * _EVICT_TO)
         evicted = 0

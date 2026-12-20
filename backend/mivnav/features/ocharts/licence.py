@@ -270,13 +270,21 @@ class LicenceCheck:
         svc.set_refused(frozenset(refused))
         # Move to the version without the refused sets and delete the rest
         # — without waiting for the pre-render (it may be switched off).
-        version, manifest = svc.disk_manifest()
+        # Compare the cells only if there are tiles to save by it: that can
+        # take a minute, and nothing is served from disk until this is done.
+        # Otherwise the warmer completes the manifest in its own time.
+        version, manifest = svc.disk_manifest(digests=False)
         if disk.read_manifest(version) is None:
+            if disk.sources(version, manifest["base"]):
+                version, manifest = svc.disk_manifest(stop=self._stop.is_set)
+                if self._stop.is_set():
+                    return True
             disk.carry_over(version, manifest, self._stop.is_set)
             if self._stop.is_set():
                 return True
             disk.write_manifest(version, manifest)
-        disk.prune(version)
+        # A refused set's tiles must go now; otherwise keep the sources.
+        disk.prune(version, retain=not refused)
         disk.mark_ready()
         self._set(
             state="refused" if refused else "ok",

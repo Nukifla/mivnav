@@ -12,9 +12,9 @@ use geo::{Coord, LineString, MultiLineString, MultiPolygon, Point, Polygon};
 
 use crate::geom_log;
 
-use super::encode::{MvtFeature, MvtGeometry};
+use super::encode::MvtGeometry;
 use super::{
-    cov_rings_at_zoom, oriented, project, ring_to_tile, signed_area2, tile_origin, unwrapped_col,
+    oriented, project, ring_to_tile, shared_cov_rings, signed_area2, tile_origin, unwrapped_col,
 };
 use super::{tile_range, BUFFERED_RECT};
 use crate::coords::{WorldXy, COORD_ZOOM_LEVEL};
@@ -49,6 +49,15 @@ fn outline_symbolized(layer: &str) -> bool {
 pub struct TileMask {
     geom: MultiPolygon,
     bbox: BBox,
+}
+
+/// Where a feature's bounding box lies against a mask.
+#[derive(PartialEq)]
+enum Side {
+    Inside,
+    Outside,
+    /// The mask's boundary comes near it: ask the boolean engine.
+    Unsure,
 }
 
 fn ring_bbox(pts: &[(i64, i64)]) -> BBox {
@@ -267,9 +276,6 @@ impl TileMask {
         // folding pairwise.
         let mut regions: Vec<Polygon> = Vec::new();
         for cov in covers {
-            let Some(rings) = cov_rings_at_zoom(cov, zoom) else {
-                continue;
-            };
             let ext = &cov.extent;
             let (txs, tys) = tile_range(
                 (
@@ -286,6 +292,11 @@ impl TileMask {
             let Some(tx) = unwrapped_col(&txs, x, n) else {
                 continue;
             };
+            // Only now, for a cell that reaches the tile: simplifying is the
+            // expensive part.
+            let Some(rings) = shared_cov_rings(cov, zoom) else {
+                continue;
+            };
             let origin = tile_origin(tx, y as i64, zoom);
             // A cell's coverage is one flat ring set under the nonzero
             // winding rule (crate::coverage): positive rings chart, negative
@@ -294,7 +305,7 @@ impl TileMask {
             // region for the non-overlapping M_COVR S-57 guarantees.
             let mut adds: Vec<Polygon> = Vec::new();
             let mut subs: Vec<Polygon> = Vec::new();
-            for ring in &rings {
+            for ring in rings.iter() {
                 let clipped = ring_to_tile(ring, origin, zoom, &BUFFERED_RECT);
                 let a2 = signed_area2(&clipped);
                 if clipped.len() < 3 || a2 == 0 {
@@ -351,7 +362,7 @@ impl TileMask {
         })
     }
 
-    /// `feature` with everything the mask covers removed, or `None` when
+    /// `geom` with everything the mask covers removed, or `None` when
     /// nothing of it survives.
     ///
     /// `layer` is the MVT layer the feature will land in (`super::layer_name`).
@@ -361,8 +372,8 @@ impl TileMask {
     /// The bbox tests before each boolean are what makes this affordable:
     /// most features of a masked cell are nowhere near the finer cell's
     /// footprint and are returned untouched.
-    pub fn subtract(&self, layer: &str, mut feature: MvtFeature) -> Option<MvtFeature> {
-        feature.geom = match feature.geom {
+    pub(super) fn subtract_geometry(&self, layer: &str, geom: MvtGeometry) -> Option<MvtGeometry> {
+        Some(match geom {
             MvtGeometry::Points(pts) => {
                 let kept: Vec<(i32, i32)> = pts
                     .into_iter()
@@ -392,8 +403,10 @@ impl TileMask {
                     .reduce(bbox_union)?;
                 if bbox_disjoint(self.bbox, bbox) {
                     // untouched: no boolean
-                    feature.geom = MvtGeometry::Lines(parts);
-                    return Some(feature);
+                    return Some(MvtGeometry::Lines(parts));
+                }
+                if self.side(bbox) == Side::Inside {
+                    return None;
                 }
                 let Some(ml) = geom_log::note(
                     parts_multilinestring(&parts),
@@ -401,8 +414,7 @@ impl TileMask {
                 ) else {
                     // construction failed — keep the original rather than
                     // silently drop chart data (fail safe)
-                    feature.geom = MvtGeometry::Lines(parts);
-                    return Some(feature);
+                    return Some(MvtGeometry::Lines(parts));
                 };
                 // `clip(_, invert=true)` keeps the part of the line OUTSIDE the
                 // mask — the line difference. Drawing a line twice is a cosmetic
@@ -430,8 +442,15 @@ impl TileMask {
                     .reduce(bbox_union)?;
                 if bbox_disjoint(self.bbox, bbox) {
                     // untouched: no boolean
-                    feature.geom = MvtGeometry::Polygons(rings);
-                    return Some(feature);
+                    return Some(MvtGeometry::Polygons(rings));
+                }
+                match self.side(bbox) {
+                    Side::Inside => return None,
+                    // what the all-or-nothing rule below would come to
+                    Side::Outside if outline_symbolized(layer) => {
+                        return Some(MvtGeometry::Polygons(rings))
+                    }
+                    _ => {}
                 }
                 // "each exterior followed by its interiors" (MvtGeometry)
                 let Some(mp) = geom_log::note(
@@ -439,8 +458,7 @@ impl TileMask {
                     "polygon feature had no usable ring",
                 ) else {
                     // construction failed — keep the original (fail safe)
-                    feature.geom = MvtGeometry::Polygons(rings);
-                    return Some(feature);
+                    return Some(MvtGeometry::Polygons(rings));
                 };
                 // A partial difference closes its surviving ring with a NEW
                 // straight edge along the mask boundary, which reads as a
@@ -452,8 +470,7 @@ impl TileMask {
                     return None; // genuinely all inside the finer cell
                 }
                 if outline_symbolized(layer) {
-                    feature.geom = MvtGeometry::Polygons(rings);
-                    return Some(feature);
+                    return Some(MvtGeometry::Polygons(rings));
                 }
                 let mut cut = Vec::new();
                 multipolygon_rings(&diff, &mut cut);
@@ -461,13 +478,40 @@ impl TileMask {
                     // the difference was non-empty but every ring degenerated
                     // on the way back to integer tile coordinates — keep the
                     // original rather than lose a charted area (fail safe)
-                    feature.geom = MvtGeometry::Polygons(rings);
-                    return Some(feature);
+                    return Some(MvtGeometry::Polygons(rings));
                 }
                 MvtGeometry::Polygons(cut)
             }
+        })
+    }
+
+    /// Which side of the mask's boundary `bbox` lies on, decided without a
+    /// boolean. One unit of clearance is demanded, so that a shape merely
+    /// touching the boundary is left to the exact test.
+    fn side(&self, bbox: BBox) -> Side {
+        let near = (
+            (bbox.0 - 1) as f64,
+            (bbox.1 + 1) as f64,
+            (bbox.2 - 1) as f64,
+            (bbox.3 + 1) as f64,
+        );
+        let rings = || {
+            (self.geom.0.iter()).flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
         };
-        Some(feature)
+        let crosses = rings().flat_map(|r| r.0.windows(2)).any(|e| {
+            let (a, b) = (e[0], e[1]);
+            a.x.min(b.x) <= near.1
+                && a.x.max(b.x) >= near.0
+                && a.y.min(b.y) <= near.3
+                && a.y.max(b.y) >= near.2
+        });
+        if crosses {
+            Side::Unsure
+        } else if self.covers_point(bbox.0 as i32, bbox.2 as i32) {
+            Side::Inside
+        } else {
+            Side::Outside
+        }
     }
 
     fn covers_point(&self, x: i32, y: i32) -> bool {

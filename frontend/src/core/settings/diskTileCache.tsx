@@ -64,7 +64,7 @@ export interface WarmStatus {
   state: string;
   pretile?: {
     /** "not started" | "disabled" | "waiting for the licence check" |
-     * "carrying over" | "planning" | "rendering z/x/y" | "complete" | "error" */
+     * "comparing charts" | "carrying over" | "planning" | "rendering z/x/y" | "complete" | "error" */
     state: string;
     total: number;
     done: number;
@@ -106,11 +106,13 @@ export function pretileProgress(w: WarmStatus | null | undefined): PretileProgre
   const label =
     p.state === "planning"
       ? "Planning…"
-      : p.state === "carrying over"
-        ? "Keeping tiles from the previous charts…"
-        : p.state === "waiting for the licence check"
-          ? "Waiting for the licence check"
-          : "Starting…";
+      : p.state === "comparing charts"
+        ? "Checking which charts changed…"
+        : p.state === "carrying over"
+          ? "Keeping tiles from the previous charts…"
+          : p.state === "waiting for the licence check"
+            ? "Waiting for the licence check"
+            : "Starting…";
   return { label, pct: null, busy: true };
 }
 

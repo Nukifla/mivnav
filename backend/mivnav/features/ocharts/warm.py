@@ -3,7 +3,8 @@
 coarse, shared cells so a viewport's decodes are already done when it asks,
 without competing with a live request for the daemon. After the cell sweep
 the same thread pre-renders ``/tiles/all`` into the disk tile cache, once per
-disk version, yielding one render at a time behind a longer idle grace. See
+disk version, on a few low-priority worker threads, each yielding after every
+render behind a longer idle grace. See
 docs/architecture/ocharts-warm.md for the measured decode-cost rationale.
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -65,6 +67,28 @@ VERSION_POLL_S = 5.0
 
 # Quiet required before each pre-render — see "Pre-rendering tiles".
 PRETILE_IDLE_GRACE = 10.0
+
+# From this zoom the pre-render runs `pretile_workers()` tiles at once, one
+# thread each. Coarser tiles are few but composite up to 128 cells, so they
+# go one at a time, each spread over `ocharts.parallelism` threads: several at
+# once would queue in the render gate ahead of a user's request.
+PRETILE_PARALLEL_FROM_ZOOM = 8
+
+# Tiles a worker takes from the plan at a time.
+PRETILE_BATCH = 16
+
+# How often a running pre-render looks for a changed disk version.
+PRETILE_VERSION_CHECK_S = 1.0
+
+# Worker threads run at this niceness, so SignalK and user requests win the
+# CPU whenever they want it.
+PRETILE_NICE = 10
+
+
+def pretile_workers() -> int:
+    """All cores but one (3 on the boat's Pi): the spare one keeps the
+    event loop and SignalK responsive. At most 8, as memory goes with it."""
+    return min(max(1, (os.cpu_count() or 1) - 1), 8)
 
 
 class CellWarmer:
@@ -294,28 +318,34 @@ class CellWarmer:
 
     def _switch_version(self, version: str) -> None:
         """First sight of a disk version: carry still-valid tiles over from
-        the previous one, record its manifest, drop the rest. See
-        .disk_tiles's "Carry-over"."""
+        the superseded ones and record its manifest. Those stay as sources
+        until this version is complete. See .disk_tiles's "Carry-over"."""
         svc = self._service
         disk = svc.disk_tiles
         manifest_of = getattr(svc, "disk_manifest", None)
-        if manifest_of is not None and disk.read_manifest(version) is None:
-            current, manifest = manifest_of()
-            if current != version:
-                return  # moved again under us; the next sweep starts over
-            self.pretile["state"] = "carrying over"
+        manifest = disk.read_manifest(version)
+        if manifest_of is not None and (manifest is None or not manifest.get("complete", True)):
+            # Decodes every cell file not seen before, to learn what it holds.
+            self.pretile["state"] = "comparing charts"
             started = time.monotonic()
-            deadline = [started + PLAN_SLICE_S]
+            current, manifest = manifest_of(
+                stop=lambda: self._stop.is_set() or svc.disk_version() != version
+            )
+            if self._stop.is_set() or current != version or svc.disk_version() != version:
+                return  # stopping, or moved again under us; the next sweep starts over
+            compared = time.monotonic()
+            self.pretile["state"] = "carrying over"
+            deadline = [compared + PLAN_SLICE_S]
             source, moved = disk.carry_over(version, manifest, lambda: self._rest(deadline))
             if self._stop.is_set():
-                return  # the old directory is still there; next start resumes
+                return  # the old directories are still there; next start resumes
             if source is not None:
                 log.info(
-                    "o-charts pre-render: kept %d tiles from %s in %.0f s",
-                    moved, source, time.monotonic() - started,
+                    "o-charts pre-render: kept %d tiles from %s (comparing cells took %.0f s, moving %.0f s)",
+                    moved, source, compared - started, time.monotonic() - compared,
                 )
             disk.write_manifest(version, manifest)
-        disk.prune(version)
+        disk.prune(version, retain=True)
         self._pruned_version = version
 
     def _pretile_sweep(self) -> None:
@@ -338,7 +368,7 @@ class CellWarmer:
             self.pretile.update(state="planning", total=0, done=0, rendered=0, failed=0)
             self.pretile.pop("finished_at", None)
             started = time.monotonic()
-            tiles = self._pretile_tiles()
+            tiles = _near_each_other(self._pretile_tiles())
             if self._stop.is_set():
                 return
             self._pretile_plan = (version, tiles)
@@ -351,30 +381,25 @@ class CellWarmer:
         if self.pretile["state"] == "complete":
             return  # this version is done; only a new one walks the plan again
         tiles = self._pretile_plan[1]
-        done = 0
-        for z, x, y in tiles:
-            if self._stop.is_set():
-                return
-            if svc.disk_version() != version:
-                return  # charts/settings changed under us; next sweep replans
-            if not disk.has(version, z, x, y):
-                if not self._await_idle(PRETILE_IDLE_GRACE):
+        self.pretile["done"] = 0
+        split = next(
+            (i for i, t in enumerate(tiles) if t[0] >= PRETILE_PARALLEL_FROM_ZOOM), len(tiles)
+        )
+        try:
+            for part, workers in ((tiles[:split], 1), (tiles[split:], pretile_workers())):
+                run = _PretileRun(self, version, part)
+                if not run.go(workers):
+                    return  # stopping, or charts/settings changed: next sweep replans
+                # A render that timed out waiting for memory (beside the other
+                # workers, or a user's burst) is not broken: once more, alone.
+                if run.timed_out and not _PretileRun(self, version, run.timed_out, last=True).go(1):
                     return
-                self.pretile["state"] = f"rendering z{z}/{x}/{y}"
-                try:
-                    # pretile, not tile_all: that one marks a *user*
-                    # request in flight, which would hold this thread off
-                    # itself. Straight to the disk store, never kept in RAM
-                    # (see OchartsService.pretile), but still single-flight:
-                    # a user asking for the same tile joins this render.
-                    svc.pretile(z, x, y)
-                    self.pretile["rendered"] += 1
-                except Exception as e:  # noqa: BLE001 — one bad tile must not stop the sweep
-                    self.pretile["failed"] += 1
-                    log.warning("pre-render z%d/%d/%d failed: %s", z, x, y, e)
-            done += 1
-            self.pretile["done"] = done
+        finally:
+            release = getattr(svc, "release_prepared", None)
+            if release is not None and self.pretile["rendered"]:
+                release()
         self.pretile.update(state="complete", finished_at=time.time())
+        disk.prune(version)  # the superseded versions have nothing left to give
         took = self.pretile["finished_at"] - self.pretile.get("started_at", self.pretile["finished_at"])
         log.info(
             "o-charts pre-render complete: %d tiles, %d rendered, %d failed, in %.1f h",
@@ -411,6 +436,126 @@ class CellWarmer:
             "warmed %s (1:%d) in %.0f ms", cell.name, cell.scale, (time.monotonic() - started) * 1000
         )
         return True
+
+
+class _PretileRun:
+    """One pass over part of the plan by a number of worker threads."""
+
+    def __init__(
+        self,
+        warmer: CellWarmer,
+        version: str,
+        tiles: list[tuple[int, int, int]],
+        last: bool = False,
+    ) -> None:
+        self._w = warmer
+        self._version = version
+        self._tiles = tiles
+        self._last = last  # a retry: a timeout now counts as a failure
+        self._lock = threading.Lock()  # guards everything below and the counters
+        self._next = 0
+        self._checked = time.monotonic()
+        self._abort = False
+        self._crash: BaseException | None = None
+        self.timed_out: list[tuple[int, int, int]] = []
+
+    def go(self, workers: int) -> bool:
+        """Render them all. False when interrupted."""
+        if workers <= 1 or len(self._tiles) <= 1:
+            self._work()
+        else:
+            threads = [
+                threading.Thread(
+                    target=self._work, args=(True,), name=f"ocharts-pretile-{i}", daemon=True
+                )
+                for i in range(workers)
+            ]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        if self._crash is not None:
+            raise self._crash
+        return not self._abort
+
+    def _take(self) -> list[tuple[int, int, int]]:
+        """The next few tiles; empty when done or interrupted."""
+        with self._lock:
+            if self._w._stop.is_set():
+                self._abort = True
+            now = time.monotonic()
+            if not self._abort and now - self._checked >= PRETILE_VERSION_CHECK_S:
+                self._checked = now
+                self._abort = self._w._service.disk_version() != self._version
+            if self._abort:
+                return []
+            batch = self._tiles[self._next : self._next + PRETILE_BATCH]
+            self._next += len(batch)
+            return batch
+
+    def _work(self, own_thread: bool = False) -> None:
+        if own_thread:
+            try:  # Linux: a thread id here sets only that thread's niceness
+                os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), PRETILE_NICE)
+            except (OSError, AttributeError):
+                pass
+        try:
+            while batch := self._take():
+                for tile in batch:
+                    if self._abort or not self._one(*tile):
+                        return
+        except BaseException as e:  # noqa: BLE001 — re-raised by go()
+            with self._lock:
+                self._crash = self._crash or e
+                self._abort = True
+
+    def _one(self, z: int, x: int, y: int) -> bool:
+        w = self._w
+        outcome = None
+        if not w._service.disk_tiles.has(self._version, z, x, y):
+            if not w._await_idle(PRETILE_IDLE_GRACE):
+                self._abort = True
+                return False
+            w.pretile["state"] = f"rendering z{z}/{x}/{y}"
+            try:
+                # pretile, not tile_all: that one marks a *user* request in
+                # flight, which would hold the workers off themselves.
+                # Straight to the disk store, never kept in RAM (see
+                # OchartsService.pretile), but still single-flight: a user
+                # asking for the same tile joins this render.
+                w._service.pretile(z, x, y)
+                outcome = "rendered"
+            except TimeoutError as e:
+                if not self._last:
+                    with self._lock:
+                        self.timed_out.append((z, x, y))
+                    return True
+                outcome = "failed"
+                log.warning("pre-render z%d/%d/%d failed: %s", z, x, y, e)
+            except Exception as e:  # noqa: BLE001 — one bad tile must not stop the sweep
+                outcome = "failed"
+                log.warning("pre-render z%d/%d/%d failed: %s", z, x, y, e)
+        with self._lock:
+            if outcome is not None:
+                w.pretile[outcome] += 1
+            w.pretile["done"] += 1
+        return True
+
+
+def _near_each_other(tiles: list[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
+    """The plan reordered, zoom by zoom, along a Z-order curve: successive
+    tiles are neighbours and share their decoded cells. Column by column, the
+    boat's plan runs from the Netherlands to Norway and back for every column,
+    and the cell cache evicts what the next one needs."""
+    return sorted(tiles, key=lambda t: (t[0], _spread(t[1]) | _spread(t[2]) << 1))
+
+
+def _spread(v: int) -> int:
+    """The low 16 bits of ``v`` with a zero between each two."""
+    v = (v | v << 8) & 0x00FF00FF
+    v = (v | v << 4) & 0x0F0F0F0F
+    v = (v | v << 2) & 0x33333333
+    return (v | v << 1) & 0x55555555
 
 
 def _lonlat_tile(lon: float, lat: float, n: int) -> tuple[int, int]:

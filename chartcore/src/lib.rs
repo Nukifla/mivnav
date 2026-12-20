@@ -4,6 +4,7 @@
 pub mod coords;
 pub mod coverage;
 pub mod derive;
+pub mod digest;
 pub mod geom_log;
 pub mod icons;
 pub mod mivnav;

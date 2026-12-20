@@ -10,6 +10,7 @@ import { isCompact } from "../media";
 import { measureObscured } from "../chrome/Sheet";
 import { createClock } from "../chrome/core";
 import { useBackDismiss } from "../chrome/backStack";
+import type { ChartSet } from "../catalog";
 import type { SignalKState } from "../signalk";
 import type { ChartSettings } from "../style/settings";
 import { createChartInfoProvider } from "./chartProvider";
@@ -34,6 +35,8 @@ const TAP_RADIUS = 8;
 
 export interface InfoAttachOptions {
   settings: Accessor<ChartSettings>;
+  /** The installed chart sets, so the panel can name the one a feature is from. */
+  sets?: Accessor<readonly ChartSet[]>;
   /** Live vessels. Given one, AIS targets and own ship answer taps alongside
    * the chart; omitted, they simply are not a source. */
   signalk?: SignalKState;
@@ -139,7 +142,7 @@ export function attachInfoPanel(map: maplibregl.Map, opts: InfoAttachOptions): I
           }),
         ]
       : []),
-    createChartInfoProvider({ map, settings: opts.settings }),
+    createChartInfoProvider({ map, settings: opts.settings, sets: opts.sets }),
     ...(opts.providers ?? []),
     // Last; never volunteers a hit, only resolves the fallback synthesized below.
     createPointInfoProvider(),

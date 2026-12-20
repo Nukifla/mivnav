@@ -335,6 +335,18 @@ impl Cell {
         &self.tiler.cell().meta.name
     }
 
+    /// Drop the simplified geometry `serve_tile_union(reuse=True)` left here.
+    fn release_prepared(&self) {
+        self.tiler.release_prepared();
+    }
+
+    /// Roughly what that geometry occupies now, in bytes; not part of
+    /// `approx_bytes`.
+    #[getter]
+    fn prepared_bytes(&self) -> u64 {
+        self.tiler.prepared_bytes()
+    }
+
     #[getter]
     fn edition(&self) -> u32 {
         self.tiler.cell().meta.edition
@@ -355,6 +367,13 @@ impl Cell {
     #[getter]
     fn approx_bytes(&self) -> u64 {
         self.approx_bytes
+    }
+
+    /// Hash of everything this cell contributes to tiles, equal across
+    /// editions that did not change it (`chartcore::digest`).
+    #[getter]
+    fn content_digest(&self, py: Python<'_>) -> String {
+        py.detach(|| crate::digest::content_digest(self.tiler.cell()))
     }
 
     #[getter]
@@ -3755,6 +3774,45 @@ fn serve_tile(
     Ok((Some(PyBytes::new(py, &merged).unbind()), overflow_out))
 }
 
+/// One chart set's cells, kept on the Rust side so asking which of them chart
+/// a tile is one call instead of one per cell.
+#[pyclass(frozen, module = "chartcore")]
+struct ChartIndex {
+    cells: Vec<(crate::mvt::plan::Extent, Option<Py<Coverage>>)>,
+}
+
+#[pymethods]
+impl ChartIndex {
+    /// `cells` is `(extent (w, s, e, n), coverage or None)` per cell.
+    #[new]
+    fn new(cells: Vec<((f64, f64, f64, f64), Option<Py<Coverage>>)>) -> ChartIndex {
+        ChartIndex {
+            cells: cells
+                .into_iter()
+                .map(|((w, s, e, n), c)| ([w, s, e, n], c))
+                .collect(),
+        }
+    }
+
+    /// `(position, "full" | "partial")` of every cell that charts the tile,
+    /// in order. A cell without a coverage goes by its extent: "partial".
+    fn charting(&self, z: u8, x: u32, y: u32) -> Vec<(usize, &'static str)> {
+        use crate::mvt::TileState;
+        self.cells
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (ext, cov))| {
+                let cov = cov.as_ref().map(|c| &c.get().inner);
+                match crate::mvt::plan::cell_tile_state(ext, cov, z, x, y) {
+                    TileState::Uncovered => None,
+                    TileState::Partial => Some((i, "partial")),
+                    TileState::Full => Some((i, "full")),
+                }
+            })
+            .collect()
+    }
+}
+
 /// Every z/x/y in `min_zoom..=max_zoom` that some cell charts, coarsest zoom
 /// first: the disk pre-render plan. `cells` is `(extent (w, s, e, n), coverage
 /// or None)` per cell. See `chartcore::mvt::plan` — the backend's Python
@@ -3777,7 +3835,7 @@ fn charted_tiles(
 /// [`serve_tile`], run once over pooled cells from every subscribed chart
 /// set, plus per-feature `"set"` tags. See docs/architecture/ocharts-union-tile.md.
 #[pyfunction]
-#[pyo3(signature = (specs, z, x, y, over_zoom, under_zoom, detail_gap, overview_detail_cutoff, max_cells, chart_detail, chart_detail_spread, chart_detail_anchor, parallelism, claim_allowed, load_cell, set_max_zoom=None, admit=None))]
+#[pyo3(signature = (specs, z, x, y, over_zoom, under_zoom, detail_gap, overview_detail_cutoff, max_cells, chart_detail, chart_detail_spread, chart_detail_anchor, parallelism, claim_allowed, load_cell, set_max_zoom=None, admit=None, reuse=false))]
 #[allow(clippy::too_many_arguments)]
 fn serve_tile_union(
     py: Python<'_>,
@@ -3810,12 +3868,16 @@ fn serve_tile_union(
     // job (a `finally` around this call), so no exit path here can leak an
     // admission. `None` = unmetered, the pre-#MEM-GATE behaviour.
     admit: Option<Py<PyAny>>,
+    // Keep the geometry each cell simplifies for this zoom, for the next tile
+    // (`Cell.release_prepared` drops it, `Cell.prepared_bytes` sizes it). For
+    // bulk renders that walk a zoom; same bytes either way.
+    reuse: bool,
 ) -> PyResult<(
     Option<Py<PyBytes>>,
     Option<(bool, usize, usize, Vec<(String, u32)>)>,
 )> {
-    use crate::mvt::merge::{merge_tiles_reconciled_tagged, merge_tiles_tagged};
     use crate::mvt::select::{select, CellDesc, Knobs};
+    use crate::mvt::union::{render, UnionCell, UnionTile};
 
     let (kept, masks, donors, claims_nodata, overflow) = {
         // `Coverage` is a frozen pyclass, so `Py::get` hands out `&inner`
@@ -3852,132 +3914,53 @@ fn serve_tile_union(
     let overflow_out = overflow.map(|o| (o.rescued, o.kept_before_trim, o.cap, o.dropped));
     admit_cells(py, admit.as_ref(), &specs, &kept, &donors)?;
 
-    let parallelism = parallelism.clamp(1, PARALLELISM_MAX);
-
-    let mut cuts: Vec<Vec<u8>> = Vec::new();
-    let mut cut_set_ids: Vec<Option<String>> = Vec::new();
-    if claim_allowed && claims_nodata {
-        cuts.push(crate::mvt::nodata_tile());
-        // The whole-tile claim has no single owning set.
-        cut_set_ids.push(None);
-    }
-    let want_donors = donors.len() > 1;
-    let mut donor_cuts: Vec<Vec<u8>> = Vec::new();
-
-    if parallelism <= 1 {
-        for (pos, &ci) in kept.iter().enumerate() {
-            // `masks[pos]`, not `kept[pos + 1..]`: only a strictly finer kept
-            // cell may mask (#vzvprkqo — see `select::Selection::masks`).
-            let finer: Vec<Py<Coverage>> = masks[pos]
-                .iter()
-                .filter_map(|&j| specs[j].4.as_ref().map(|c| c.clone_ref(py)))
-                .collect();
-            let cell = load_cell.call1(py, (specs[ci].0,))?;
-            let cut: Option<Vec<u8>> = cell
-                .call_method1(py, "cut", (z, x, y, finer))?
-                .extract(py)?;
-            if let Some(data) = cut {
-                cuts.push(data);
-                cut_set_ids.push(Some(specs[ci].5.clone()));
-            }
-        }
-        if want_donors {
-            for &ci in &donors {
-                let cell = load_cell.call1(py, (specs[ci].0,))?;
-                let none: Option<Vec<Py<Coverage>>> = None;
-                let d: Option<Vec<u8>> =
-                    cell.call_method1(py, "cut", (z, x, y, none))?.extract(py)?;
-                if let Some(data) = d {
-                    donor_cuts.push(data);
-                }
-            }
-        }
-    } else {
-        // Mirrors `serve_tile`'s parallel branch; additionally zips each
-        // kept cut back with `specs[ci].5` so `cut_set_ids` stays aligned
-        // with `cuts` (see docs/architecture/ocharts-union-tile.md).
-        let kept_objs: Vec<Py<PyAny>> = kept
+    let load = |indices: &[usize]| -> PyResult<Vec<Py<PyAny>>> {
+        indices
             .iter()
             .map(|&ci| load_cell.call1(py, (specs[ci].0,)))
-            .collect::<PyResult<_>>()?;
-        let kept_cells: Vec<&Cell> = kept_objs
-            .iter()
-            .map(|o| {
-                o.bind(py)
-                    .downcast::<Cell>()
-                    .map(|b| b.get())
-                    .map_err(PyErr::from)
-            })
-            .collect::<PyResult<_>>()?;
-        let kept_tasks: Vec<crate::mvt::CutTask<'_>> = kept_cells
-            .iter()
-            .enumerate()
-            .map(|(pos, cell)| crate::mvt::CutTask {
-                tiler: &cell.tiler,
-                // `masks[pos]` — see the serial branch above (#vzvprkqo).
-                finer: masks[pos]
-                    .iter()
-                    .filter_map(|&j| specs[j].4.as_ref().map(|c| &c.bind(py).get().inner))
-                    .collect(),
-            })
-            .collect();
-
-        let donor_objs: Vec<Py<PyAny>> = if want_donors {
-            donors
-                .iter()
-                .map(|&ci| load_cell.call1(py, (specs[ci].0,)))
-                .collect::<PyResult<_>>()?
-        } else {
-            Vec::new()
-        };
-        let donor_cells: Vec<&Cell> = donor_objs
-            .iter()
-            .map(|o| {
-                o.bind(py)
-                    .downcast::<Cell>()
-                    .map(|b| b.get())
-                    .map_err(PyErr::from)
-            })
-            .collect::<PyResult<_>>()?;
-        let donor_tasks: Vec<crate::mvt::CutTask<'_>> = donor_cells
-            .iter()
-            .map(|cell| crate::mvt::CutTask {
-                tiler: &cell.tiler,
-                finer: Vec::new(),
-            })
-            .collect();
-
-        let (kept_res, donor_res) = py.detach(|| {
-            (
-                crate::mvt::cut_tiles(&kept_tasks, z, x, y, parallelism),
-                crate::mvt::cut_tiles(&donor_tasks, z, x, y, parallelism),
-            )
-        });
-        for (&ci, cut) in kept.iter().zip(kept_res) {
-            if let Some(data) = cut {
-                cuts.push(data);
-                cut_set_ids.push(Some(specs[ci].5.clone()));
-            }
-        }
-        donor_cuts.extend(donor_res.into_iter().flatten());
-    }
-    if cuts.is_empty() {
-        return Ok((None, overflow_out));
-    }
-
-    // Always through the tagging merge — see docs/architecture/ocharts-union-tile.md.
-    let merged = if !donor_cuts.is_empty() {
-        py.detach(|| merge_tiles_reconciled_tagged(&cuts, &cut_set_ids, &donor_cuts, z))
-            .map_err(|e| ChartError::new_err(format!("tile merge failed: {e}")))?
-    } else {
-        py.detach(|| merge_tiles_tagged(&cuts, &cut_set_ids))
-            .map_err(|e| ChartError::new_err(format!("tile merge failed: {e}")))?
+            .collect()
     };
-    let max_zoom = set_max_zoom.unwrap_or_else(|| specs.iter().map(|s| s.2).max().unwrap_or(0));
-    let bias = ScaminBias::new(chart_detail, chart_detail_spread, chart_detail_anchor);
-    let merged = py
-        .detach(|| crate::mvt::drop_scamin_hidden_tile(&merged, z, max_zoom, bias))
-        .map_err(|e| ChartError::new_err(format!("scamin drop failed: {e}")))?;
+    fn cells<'a>(py: Python<'a>, objs: &'a [Py<PyAny>]) -> PyResult<Vec<&'a Cell>> {
+        objs.iter()
+            .map(|o| Ok(o.bind(py).downcast::<Cell>()?.get()))
+            .collect()
+    }
+    let kept_objs = load(&kept)?;
+    // a lone donor has nothing to reconcile with
+    let donor_objs = load(if donors.len() > 1 { &donors } else { &[] })?;
+    let kept_cells: Vec<UnionCell<'_>> = cells(py, &kept_objs)?
+        .into_iter()
+        .enumerate()
+        .map(|(pos, cell)| UnionCell {
+            tiler: &cell.tiler,
+            // `masks[pos]`, not `kept[pos + 1..]`: only a strictly finer kept
+            // cell may mask (#vzvprkqo — see `select::Selection::masks`).
+            finer: masks[pos]
+                .iter()
+                .filter_map(|&j| specs[j].4.as_ref().map(|c| &c.get().inner))
+                .collect(),
+            set_id: &specs[kept[pos]].5,
+        })
+        .collect();
+    let donor_cells: Vec<&crate::mvt::CellTiler> = cells(py, &donor_objs)?
+        .into_iter()
+        .map(|c| &c.tiler)
+        .collect();
+    let tile = UnionTile {
+        zoom: z,
+        x,
+        y,
+        claim: claim_allowed && claims_nodata,
+        max_zoom: set_max_zoom.unwrap_or_else(|| specs.iter().map(|s| s.2).max().unwrap_or(0)),
+        bias: ScaminBias::new(chart_detail, chart_detail_spread, chart_detail_anchor),
+        parallelism: parallelism.clamp(1, PARALLELISM_MAX),
+        keep: if reuse {
+            crate::mvt::Keep::Reuse
+        } else {
+            crate::mvt::Keep::Nothing
+        },
+    };
+    let merged = py.detach(|| render(&kept_cells, &donor_cells, &tile));
     if merged.is_empty() {
         return Ok((None, overflow_out));
     }
@@ -4424,6 +4407,7 @@ pub fn chartcore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<MivnavRoute>()?;
     m.add_class::<MivnavCoarseRoute>()?;
     m.add_class::<MivnavBuildReport>()?;
+    m.add_class::<ChartIndex>()?;
     m.add_function(wrap_pyfunction!(charted_tiles, m)?)?;
     m.add_function(wrap_pyfunction!(verify_route, m)?)?;
     m.add_function(wrap_pyfunction!(routing_corridor_bbox, m)?)?;

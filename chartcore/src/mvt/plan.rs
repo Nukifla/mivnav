@@ -14,7 +14,10 @@
 
 use std::collections::HashSet;
 
-use super::{cov_rings_at_zoom, tile_state_with_rings, TileState};
+use super::{
+    cov_rings_at_zoom, coverage_tile_state, mvt_unit_world, tile_range, tile_state_with_rings,
+    unwrapped_col, TileState,
+};
 use crate::coords::COORD_ZOOM_LEVEL;
 use crate::coverage::Coverage;
 
@@ -65,6 +68,42 @@ pub fn charted_tiles(
         out.extend(tiles.into_iter().map(|(x, y)| (z, x, y)));
     }
     out
+}
+
+/// Whether one cell charts tile `z`/`x`/`y`: [`TileState::Uncovered`] is no.
+/// The same answer as asking [`coverage_tile_state`] (or, without a coverage,
+/// the extent), but a cell whose coverage is nowhere near the tile is turned
+/// away before its rings are simplified. Every tile asks every installed cell
+/// (1,289 on the boat) and only a handful are near it.
+pub fn cell_tile_state(ext: &Extent, cov: Option<&Coverage>, z: u8, x: u32, y: u32) -> TileState {
+    match cov {
+        None if intersects(ext, &tile_bounds_deg(z, x, y)) => TileState::Partial,
+        None => TileState::Uncovered,
+        Some(c) if out_of_reach(c, z, x, y) => TileState::Uncovered,
+        Some(c) => coverage_tile_state(c, z, x, y),
+    }
+}
+
+/// True only where [`coverage_tile_state`] is certain to say `Uncovered`
+/// from the coverage's extent alone. A coverage under one MVT unit reads
+/// `Partial` everywhere, so it is never out of reach.
+fn out_of_reach(cov: &Coverage, z: u8, x: u32, y: u32) -> bool {
+    if (z as u32) > COORD_ZOOM_LEVEL {
+        return true;
+    }
+    let n = 1i64 << z;
+    if (x as i64) >= n || (y as i64) >= n {
+        return true;
+    }
+    let e = &cov.extent;
+    let (x0, x1) = (e.xmin as i64, e.xmax as i64);
+    let (y0, y1) = (e.ymin as i64, e.ymax as i64);
+    let unit = mvt_unit_world(z);
+    if ((x1 - x0) as f64) < unit || ((y1 - y0) as f64) < unit {
+        return false;
+    }
+    let (txs, tys) = tile_range((x0, x1, y0, y1), z);
+    !tys.contains(&(y as i64)) || unwrapped_col(&txs, x, n).is_none()
 }
 
 /// Web-mercator tile holding lon/lat, clamped to the grid. Same arithmetic,
@@ -180,6 +219,30 @@ mod tests {
             .collect();
         assert!(states.contains(&TileState::Full) && states.contains(&TileState::Partial));
         assert!(got.len() > 50, "{}", got.len());
+    }
+
+    /// The early exit never changes an answer, near or far, including for a
+    /// coverage under one MVT unit (`Partial` everywhere).
+    #[test]
+    fn cell_tile_state_matches_the_plain_question() {
+        let (cx, cy) = (lon_to_worldx(11.0) as f64, lat_to_worldy(56.0) as f64);
+        let r = (1u64 << (COORD_ZOOM_LEVEL + 8 + 1 - 12)) as f64 * 4.0;
+        for cov in [star(cx, cy, r), star(cx, cy, 40.0)] {
+            let ext = extent_of(&cov);
+            for z in [0u8, 4, 8, 11, 12, 14] {
+                let n = 1u32 << z;
+                let (tx, ty) = lonlat_tile(11.0, 56.0, n);
+                for x in tx.saturating_sub(9)..=(tx + 9).min(n) {
+                    for y in ty.saturating_sub(9)..=(ty + 9).min(n) {
+                        assert_eq!(
+                            cell_tile_state(&ext, Some(&cov), z, x, y),
+                            coverage_tile_state(&cov, z, x, y),
+                            "z{z}/{x}/{y}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

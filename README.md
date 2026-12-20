@@ -166,8 +166,8 @@ journalctl -u mivnav -f      # live log
 1. **Get some charts.** Open ☰ → **Settings** → **Server settings** →
    **Charts**:
    - **Check for free charts** installs the free German and Dutch charts.
-   - **Connect to shop** signs in to your o-charts account. You can then buy
-     sets and install them on this Pi. Registering the Pi uses one of the
+   - **Sign in** with your o-charts account to install the charts you bought;
+     **Buy charts at o-charts.org** opens the shop. Registering the Pi uses one of the
      licence's device slots.
 2. **Download a basemap** under **Datasets** / **Regions**. Draw the area you
    sail in, and the OpenStreetMap land and satellite imagery for that area
@@ -178,6 +178,36 @@ journalctl -u mivnav -f      # live log
 4. **Set up each screen** under ☰ → **Settings** → **This device**:
    palette, chart text and symbol size, the safety contour for your draught, and the AIS alarm
    distances.
+
+### The first launch
+
+Once charts are installed, mivnav draws them all in advance and stores the
+result **encrypted** on the Pi, so zooming and panning are fast from then on.
+The encryption key is tied to that Pi, so the stored charts can't be opened if
+the files are copied to another machine.
+
+- **It will probably take about half an hour**, depending on how many charts
+  you have and which Pi. All of Denmark, Germany and the Netherlands plus
+  southern and western Norway took 33 minutes on a Pi 5 (8 GB). A few charts
+  take only minutes. We have not timed a Pi 4; expect it to be slower.
+- **It pauses while anyone is viewing charts** and carries on about 10 seconds
+  after the last chart has loaded. To get it done quickly, install your
+  charts, open the map once, then leave it alone for a while.
+- **You can use mivnav in the meantime.** Areas that are not ready yet load
+  more slowly, most noticeably when zoomed far out.
+- **Follow it** under ☰ → **Settings** → **Server settings** → **Advanced**:
+  the **Pre-rendering** line shows how far it is.
+- **You can restart the Pi.** It continues where it left off.
+- **Keep the Pi cool and well powered.** It works three of its four cores
+  while this runs.
+- **Disk space:** the charts above took about 1 GB. It never uses more than
+  4 GB unless you raise the limit.
+
+Later chart updates redraw only the areas that changed, so they are usually
+much quicker. A mivnav update sometimes has to redraw everything once.
+
+Do the downloads (charts, basemap, satellite imagery) while the Pi has
+internet, before you leave the harbour.
 
 ## Where things live on the Pi
 

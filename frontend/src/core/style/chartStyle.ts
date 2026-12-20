@@ -69,6 +69,8 @@ export interface StyleOptions {
    * tile geometry so caches miss and the backend re-cuts. See
    * docs/architecture/chart-style-options.md. */
   chartEpoch?: number;
+  /** The boat is saving data: OpenSeaMap (tiles off the internet) stays hidden. */
+  saveData?: boolean;
   /** Boat-wide SCAMIN bias (serverConfig `chart_detail*`). See
    * docs/architecture/chart-style-options.md. */
   chartDetail?: ScaminBias | number;
@@ -286,7 +288,8 @@ export function chartSetLayers(
   // space), always applied. See docs/architecture/scamin-fade-and-enc-groups.md.
   const chartDetail = opts.chartDetail ?? 1;
   const gateExpr = scaminVisible(chartDetail);
-  // disabledSets only matters for the chart-all union source; see
+  // disabledSets only matters for the chart-all union source, and holds tile
+  // tags there (buildStyle maps the ids); see
   // docs/architecture/scamin-fade-and-enc-groups.md.
   const disabled = opts.disabledSets;
   const setFilter: ExpressionSpecification | undefined =
@@ -1039,7 +1042,13 @@ export function buildStyle(
       if (ochartsSets.every((s) => disabledSets.includes(s.id))) continue;
       const unionSet = ochartsUnionSet(ochartsSets, opts.ochartsUnion);
       addChartSource(style, unionSet, bumpEpoch, opts.chartEpoch);
-      chart.push(...chartSetLayers(unionSet, settings, opts));
+      // The tile tags features by edition-independent `tile_tag`, not by id.
+      const disabledTags = ochartsSets
+        .filter((s) => disabledSets.includes(s.id))
+        .map((s) => s.tile_tag ?? s.id);
+      chart.push(
+        ...chartSetLayers(unionSet, settings, { ...opts, disabledSets: disabledTags }),
+      );
       continue;
     }
     addChartSource(style, set, bumpEpoch, opts.chartEpoch);
@@ -1064,7 +1073,7 @@ export function buildStyle(
     id: "openseamap",
     type: "raster",
     source: "openseamap",
-    layout: { visibility: settings.showOpenSeaMap ? "visible" : "none" },
+    layout: { visibility: settings.showOpenSeaMap && !opts.saveData ? "visible" : "none" },
     // Same dimming as satellite: seamark symbols drawn for a day chart would
     // otherwise be the brightest marks on a near-black night screen.
     paint: rasterPaint(settings.palette),

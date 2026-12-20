@@ -7,6 +7,7 @@ import type { Component } from "solid-js";
 import WavesHorizontal from "lucide-solid/icons/waves-horizontal";
 import ArrowDownToLine from "lucide-solid/icons/arrow-down-to-line";
 import CircleQuestionMark from "lucide-solid/icons/circle-question-mark";
+import { setIdForTileTag, type ChartSet } from "../catalog";
 import { WreckGlyph } from "./WreckGlyph";
 import { createSectorLightGlyph, type LightSegment } from "./SectorLightGlyph";
 import { createChartIconStack, type AidLayerSprite } from "./ChartSpriteIcon";
@@ -42,11 +43,11 @@ const CHART_SOURCE_PREFIX = "chart-";
 
 /** The chart set a hit's feature came from (#snyzntrn): the tile's own `set`
  * tag first (o-charts sets share one `chart-all` source, so a plain slice
- * would misname them `"all"`), else the old `source.slice` fallback. */
-function chartSetIdOf(hit: { source: string; props: Props }): string {
+ * would misname them `"all"`), resolved to the installed edition, else the old `source.slice` fallback. */
+function chartSetIdOf(hit: { source: string; props: Props }, sets: readonly ChartSet[]): string {
   const tagged = hit.props.set;
   return typeof tagged === "string" && tagged
-    ? tagged
+    ? setIdForTileTag(sets, tagged)
     : hit.source.slice(CHART_SOURCE_PREFIX.length);
 }
 
@@ -433,6 +434,8 @@ export interface ChartProviderOptions {
    * safety contour, so the same tap answers differently after a settings
    * change — exactly as the chart repaints. */
   settings: () => ChartSettings;
+  /** The installed sets, to name the edition a tile's `set` tag stands for. */
+  sets?: () => readonly ChartSet[];
   /** Fetch an external S-57 text file (`TXTDSC`/`NTXTDS`) by chart-set id and
    * filename. Injected for tests; defaults to the backend `/api/text`
    * endpoint, which enforces the path-safety contract on the filename. */
@@ -595,6 +598,7 @@ const GENERIC_ICON: Component<InfoIconProps> = CircleQuestionMark;
 
 export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvider {
   const loadText = opts.loadText ?? fetchChartText;
+  const setIdOf = (hit: { source: string; props: Props }) => chartSetIdOf(hit, opts.sets?.() ?? []);
   // Bound once to CHART_QUERY_SCOPE, so the loop below never re-checks the
   // source or excludes the highlight itself.
   const query = scopedQuery(opts.map, CHART_QUERY_SCOPE);
@@ -642,7 +646,7 @@ export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvide
         return { sections: [{ rows: [{ label: "Detail", value: "not available" }] }] };
       }
       const { sourceLayer, props, danger, components } = payload;
-      const setId = chartSetIdOf(payload);
+      const setId = setIdOf(payload);
       const sections: InfoSection[] = [{ rows: rowsFor(sourceLayer, props, danger) }];
       const notes = textNotes(setId, props, loadText);
       // One titled section per folded-in component. Each fetches text notes
@@ -653,7 +657,7 @@ export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvide
           label: componentSectionLabel(comp.sourceLayer),
           rows: rowsFor(comp.sourceLayer, comp.props, comp.danger, false),
         });
-        notes.push(...textNotes(chartSetIdOf(comp), comp.props, loadText));
+        notes.push(...textNotes(setIdOf(comp), comp.props, loadText));
       }
       // One Chart section for the whole aid — the components share a set, so
       // repeating the chart-set row per section would be noise.

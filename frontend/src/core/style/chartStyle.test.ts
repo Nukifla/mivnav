@@ -754,6 +754,14 @@ describe("the chart-all union source (#snyzntrn)", () => {
     expect(passes(depare(disabled), {})).toBe(true);
   });
 
+  test("disabledSets filters by the set's edition-independent tile tag", () => {
+    const dated = { ...ocA, id: "fnc-de-2026-12-13", tile_tag: "fnc-de" };
+    const s = buildStyle([dated, ocB], DEFAULT_SETTINGS, { disabledSets: ["fnc-de-2026-12-13"] });
+    const filter = s.layers.find((l) => l.id === "chart-all-depare")!.filter;
+    expect(passes(filter, { set: "fnc-de" })).toBe(false);
+    expect(passes(filter, { set: "oc-b" })).toBe(true);
+  });
+
   test("disabledSets never touches a PMTiles-kind set's own layers", () => {
     // `set` (kind-less/PMTiles) disabled the OLD way: the caller (App.tsx)
     // simply leaves it out of `sets`. If it were left IN and named in

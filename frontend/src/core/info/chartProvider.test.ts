@@ -27,7 +27,9 @@ import {
   isIsolatedDanger,
   lightSegments,
 } from "./chartProvider";
+import type { ChartSet } from "../catalog";
 import type { ChartHitPayload } from "./chartProvider";
+import type { InfoDetail } from "./types";
 import { dedupeHits, rankHits } from "./rank";
 import type { InfoQuery } from "./types";
 
@@ -633,6 +635,27 @@ describe("external text descriptions (TXTDSC/NTXTDS)", () => {
     const [hit] = provider.queryAt(QUERY);
     const detail = provider.detail(hit) as { notes?: unknown };
     expect(detail.notes).toBeUndefined();
+  });
+
+  test("the edition-independent `set` tag resolves to the installed set", () => {
+    const feature = feat(
+      "ACHARE",
+      { OBJNAM: "Anchorage", set: "fnc-de" },
+      areaGeom,
+      "chart-all",
+    );
+    const chartSetRow = (sets: ChartSet[]) => {
+      const provider = createChartInfoProvider({
+        map: { queryRenderedFeatures: () => [feature] },
+        settings: () => DEFAULT_SETTINGS,
+        sets: () => sets,
+      });
+      const { sections } = provider.detail(provider.queryAt(QUERY)[0]) as InfoDetail;
+      return sections.flatMap((s) => s.rows).find((r) => r.label === "Chart set")?.value;
+    };
+    const installed = { id: "fnc-de-2026-12-13", tile_tag: "fnc-de" } as ChartSet;
+    expect(chartSetRow([installed])).toBe("fnc-de-2026-12-13");
+    expect(chartSetRow([])).toBe("fnc-de"); // catalog not there (yet)
   });
 
   test("#snyzntrn: under chart-all, the text fetch keys on the feature's `set` tag", async () => {

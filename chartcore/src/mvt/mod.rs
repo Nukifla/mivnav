@@ -12,8 +12,11 @@ pub(crate) mod mask;
 pub mod merge;
 pub mod plan;
 pub mod points;
+mod prepared;
 pub mod select;
 mod simplify;
+mod tags;
+pub mod union;
 mod vector;
 
 pub use encode::{encode_tile, MvtFeature, MvtGeometry, TagValue, EXTENT};
@@ -30,7 +33,9 @@ use crate::coverage::{cell_coverage, Coverage};
 use crate::model::{AttrValue, Cell, Feature, Geometry, PointZ, Polygon};
 use clip::{clip_polyline, clip_ring, ClipPt, ClipRect};
 use mask::TileMask;
+use prepared::ZoomPrep;
 use simplify::simplify;
+use tags::CellTags;
 
 /// Tile buffer beyond the nominal EXTENT×EXTENT square, in MVT units.
 /// 64/4096 of a tile — the conventional default; enough for line joins and
@@ -220,23 +225,145 @@ pub fn drop_scamin_hidden_tile(
 /// filesystem, no caching (the backend owns that).
 pub struct CellTiler {
     cell: Cell,
-    tags: Vec<Vec<(String, TagValue)>>,
+    /// Every feature's tags, sorted by key, interned once per cell.
+    tags: CellTags,
+    /// What the per-tile scan asks of each feature, packed so that a tile
+    /// walks a flat array and not the features themselves.
+    briefs: Vec<FeatureBrief>,
+    /// The layer names `FeatureBrief::layer` indexes.
+    layer_names: Vec<String>,
+    /// Per layer, the highest `scamin` any point or area in it carries.
+    layer_max_scamin: Vec<Option<i64>>,
     coverage: Option<Coverage>,
     /// Cell namespace for this cell's feature ids — see [`cell_namespace`].
     namespace: u32,
+    /// Geometry simplified for one zoom, kept across tiles only when a bulk
+    /// render asks ([`Keep::Reuse`]).
+    prepared: std::sync::RwLock<Option<std::sync::Arc<ZoomPrep>>>,
 }
+
+/// One feature as the tile scan sees it.
+struct FeatureBrief {
+    extent: crate::coords::Extent,
+    layer: u16,
+    kind: FeatureKind,
+    scamin: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FeatureKind {
+    /// No geometry: never drawn.
+    None,
+    Point,
+    Line,
+    Area,
+    /// An area that also emits a label point ([`wants_label_point`]).
+    LabelledArea,
+}
+
+/// Whether a cut keeps the geometry it simplifies for the next tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    /// One-off: read a kept zoom if it happens to match, store nothing.
+    Nothing,
+    /// Bulk render: keep this zoom, replacing any other.
+    Reuse,
+}
+
+/// One feature cut into a tile, its tags left behind in the cell.
+pub(crate) struct CutFeature {
+    /// Index into the cell's features; `None` for the `_nodata` claim.
+    pub feature: Option<u32>,
+    pub id: Option<u64>,
+    /// The sounding's depth, for a split multipoint.
+    pub depth: Option<f64>,
+    pub geom: MvtGeometry,
+}
+
+/// One cell's cut of one tile, by layer. Never empty.
+pub(crate) type CutLayers<'a> = BTreeMap<&'a str, Vec<CutFeature>>;
 
 impl CellTiler {
     /// Takes ownership of the decoded cell (run [`crate::derive::apply`] on it
     /// first). Owning rather than borrowing keeps the backend's `Cell` pyclass
     /// a plain Rust value with no self-reference.
     pub fn new(cell: Cell) -> CellTiler {
+        let tags = CellTags::new(cell.features.iter().map(attr_tags));
+        let mut layer_names: Vec<String> = Vec::new();
+        let mut layer_max_scamin: Vec<Option<i64>> = Vec::new();
+        let briefs = cell
+            .features
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let name = layer_name(f);
+                let layer = layer_names
+                    .iter()
+                    .position(|n| n == name)
+                    .unwrap_or_else(|| {
+                        layer_names.push(name.to_string());
+                        layer_max_scamin.push(None);
+                        layer_names.len() - 1
+                    });
+                let kind = match &f.geometry {
+                    None => FeatureKind::None,
+                    Some(Geometry::Point(_) | Geometry::MultiPoint(_)) => FeatureKind::Point,
+                    Some(Geometry::Lines(_)) => FeatureKind::Line,
+                    Some(Geometry::Areas(_)) if wants_label_point(f) => FeatureKind::LabelledArea,
+                    Some(Geometry::Areas(_)) => FeatureKind::Area,
+                };
+                let scamin = tags.int(i, "scamin");
+                if !matches!(kind, FeatureKind::None | FeatureKind::Line) {
+                    layer_max_scamin[layer] = layer_max_scamin[layer].max(scamin);
+                }
+                FeatureBrief {
+                    extent: f.extent,
+                    layer: u16::try_from(layer).expect("fewer layers than object classes"),
+                    kind,
+                    scamin,
+                }
+            })
+            .collect();
         CellTiler {
-            tags: cell.features.iter().map(attr_tags).collect(),
+            tags,
+            briefs,
+            layer_names,
+            layer_max_scamin,
             coverage: cell_coverage(&cell),
             namespace: cell_namespace(&cell.meta.name),
             cell,
+            prepared: Default::default(),
         }
+    }
+
+    /// Drop the geometry kept by [`Keep::Reuse`] cuts.
+    pub fn release_prepared(&self) {
+        *self.prepared.write().expect("prepared lock poisoned") = None;
+    }
+
+    /// Roughly what the kept geometry occupies right now, in bytes.
+    pub fn prepared_bytes(&self) -> u64 {
+        let guard = self.prepared.read().expect("prepared lock poisoned");
+        guard.as_ref().map_or(0, |p| p.bytes())
+    }
+
+    /// The kept geometry to use for a cut at `zoom`. The lock is held only to
+    /// swap or clone the `Arc`; features fill in one by one behind it.
+    fn prepared_for(&self, zoom: u8, keep: Keep) -> Option<std::sync::Arc<ZoomPrep>> {
+        let have = |p: &Option<std::sync::Arc<ZoomPrep>>| p.clone().filter(|p| p.zoom == zoom);
+        if let Some(p) = have(&self.prepared.read().expect("prepared lock poisoned")) {
+            return Some(p);
+        }
+        if keep == Keep::Nothing {
+            return None;
+        }
+        let mut guard = self.prepared.write().expect("prepared lock poisoned");
+        if let Some(p) = have(&guard) {
+            return Some(p); // another thread got here first
+        }
+        let fresh = std::sync::Arc::new(ZoomPrep::new(zoom, self.briefs.len()));
+        *guard = Some(fresh.clone());
+        Some(fresh)
     }
 
     /// The owned decoded cell (metadata, features) — for callers that need to
@@ -262,6 +389,44 @@ impl CellTiler {
     }
 
     fn cut_masked(&self, zoom: u8, x: u32, y: u32, mask: Option<&TileMask>) -> Option<Vec<u8>> {
+        let cut = self.cut_layers(zoom, x, y, mask, Keep::Nothing, |_, _, _| true)?;
+        let layers: BTreeMap<String, Vec<MvtFeature>> = cut
+            .into_iter()
+            .map(|(name, feats)| {
+                let feats = feats
+                    .into_iter()
+                    .map(|f| {
+                        let mut tags = f
+                            .feature
+                            .map_or_else(Vec::new, |i| self.tags.owned(i as usize));
+                        if let Some(z) = f.depth {
+                            tags.push(("DEPTH".to_string(), TagValue::Double(z)));
+                        }
+                        MvtFeature {
+                            id: f.id,
+                            tags,
+                            geom: f.geom,
+                        }
+                    })
+                    .collect();
+                (name.to_string(), feats)
+            })
+            .collect();
+        Some(encode_tile(&layers))
+    }
+
+    /// The cut itself, before any encoding. `wanted` is asked once per
+    /// feature reaching the tile, ahead of the geometry work; a feature it
+    /// refuses is left out. `None` when nothing is left.
+    pub(crate) fn cut_layers(
+        &self,
+        zoom: u8,
+        x: u32,
+        y: u32,
+        mask: Option<&TileMask>,
+        keep: Keep,
+        wanted: impl Fn(&str, FeatureKind, Option<i64>) -> bool,
+    ) -> Option<CutLayers<'_>> {
         if (zoom as u32) > COORD_ZOOM_LEVEL {
             return None;
         }
@@ -269,10 +434,11 @@ impl CellTiler {
         if (x as i64) >= n || (y as i64) >= n {
             return None;
         }
+        let prep = self.prepared_for(zoom, keep);
         // coverage classification for this one tile; None = no usable
         // coverage at this zoom → extent-based assignment, no gating
         let tile_cov: Option<TileCov> = self.coverage.as_ref().and_then(|cov| {
-            let rings = cov_rings_at_zoom(cov, zoom)?;
+            let rings = shared_cov_rings(cov, zoom)?;
             let ext = &cov.extent;
             let (txs, tys) = tile_range(
                 (
@@ -300,22 +466,32 @@ impl CellTiler {
 
         let tolerance = mvt_unit_world(zoom);
         let buffer_world = (BUFFER as f64 * tolerance).ceil() as i64;
-        let mut layers: BTreeMap<String, Vec<MvtFeature>> = BTreeMap::new();
+        let mut layers: CutLayers<'_> = BTreeMap::new();
         if tile_cov.as_ref().is_none_or(|t| t.covered) {
-            for (i, feature) in self.cell.features.iter().enumerate() {
-                let Some(geometry) = &feature.geometry else {
-                    continue;
-                };
+            let mut feats: Vec<CutFeature> = Vec::new();
+            for (i, brief) in self.briefs.iter().enumerate() {
                 // cheap pre-filter on the stored extent before the clone +
                 // simplify work in prepare()
-                if !extent_may_hit(&feature.extent, zoom, x, y, buffer_world) {
+                if brief.kind == FeatureKind::None
+                    || !extent_may_hit(&brief.extent, zoom, x, y, buffer_world)
+                {
                     continue;
                 }
-                let simplifier = Simplifier::for_feature(zoom, feature);
-                let Some(prepared) = prepare(geometry, &simplifier) else {
+                let layer = self.layer_names[brief.layer as usize].as_str();
+                if !wanted(layer, brief.kind, brief.scamin) {
                     continue;
+                }
+                let feature = &self.cell.features[i];
+                let prepare = || prepared::prepare_feature(zoom, feature);
+                let once;
+                let ready = match &prep {
+                    Some(p) => p.feature(i, prepare),
+                    None => {
+                        once = prepare();
+                        once.as_ref()
+                    }
                 };
-                let Some((xmin, xmax, ymin, ymax)) = prepared_extent(&prepared) else {
+                let Some((prepared, (xmin, xmax, ymin, ymax))) = ready else {
                     continue;
                 };
                 let (txs, tys) = tile_range(
@@ -334,43 +510,46 @@ impl CellTiler {
                     continue;
                 };
                 let origin = tile_origin(tx, y as i64, zoom);
-                let label_mid =
-                    wants_label_point(feature).then(|| ((xmin + xmax) / 2, (ymin + ymax) / 2));
-                let feats = cut_feature(
-                    &prepared,
-                    &self.tags[i],
-                    feature.rcid.map(|r| namespaced_id(self.namespace, r)),
-                    label_mid,
-                    origin,
-                    zoom,
-                );
-                // the mask's polygon branch is per-layer (fill-only classes are
-                // cut for real, stroked ones stay all-or-nothing), so the
-                // layer name is resolved before the cut, not after it
-                let layer = layer_name(feature);
-                let feats: Vec<MvtFeature> = match mask {
-                    None => feats,
-                    Some(m) => feats
-                        .into_iter()
-                        .filter_map(|f| m.subtract(layer, f))
-                        .collect(),
-                };
+                let label_mid = (brief.kind == FeatureKind::LabelledArea)
+                    .then(|| ((xmin + xmax) / 2, (ymin + ymax) / 2));
+                cut_geometry(prepared, label_mid, origin, zoom, |part, geom| {
+                    // the mask's polygon branch is per-layer (fill-only classes
+                    // are cut for real, stroked ones stay all-or-nothing)
+                    let geom = match mask {
+                        None => Some(geom),
+                        Some(m) => m.subtract_geometry(layer, geom),
+                    };
+                    if let Some(geom) = geom {
+                        feats.push(CutFeature {
+                            feature: Some(i as u32),
+                            id: match part {
+                                CutPart::Whole => {
+                                    feature.rcid.map(|r| namespaced_id(self.namespace, r))
+                                }
+                                CutPart::Label | CutPart::Sounding(_) => None,
+                            },
+                            depth: match part {
+                                CutPart::Sounding(z) => Some(z),
+                                CutPart::Whole | CutPart::Label => None,
+                            },
+                            geom,
+                        });
+                    }
+                });
                 if !feats.is_empty() {
-                    layers.entry(layer.to_string()).or_default().extend(feats);
+                    layers.entry(layer).or_default().append(&mut feats);
                 }
             }
         }
         if let Some(rings) = tile_cov.and_then(|t| t.nodata) {
-            layers
-                .entry(NODATA_LAYER.to_string())
-                .or_default()
-                .push(MvtFeature {
-                    id: None,
-                    tags: Vec::new(),
-                    geom: MvtGeometry::Polygons(rings),
-                });
+            layers.entry(NODATA_LAYER).or_default().push(CutFeature {
+                feature: None,
+                id: None,
+                depth: None,
+                geom: MvtGeometry::Polygons(rings),
+            });
         }
-        (!layers.is_empty()).then(|| encode_tile(&layers))
+        (!layers.is_empty()).then_some(layers)
     }
 }
 
@@ -621,9 +800,23 @@ const BUFFERED_RECT: ClipRect = ClipRect {
 /// selection (which has enumerated the whole set) — deliberately not
 /// something a [`CellTiler`] can emit itself. See docs/architecture/mvt-nodata-claim.md.
 pub fn nodata_tile() -> Vec<u8> {
+    let mut layers: BTreeMap<String, Vec<MvtFeature>> = BTreeMap::new();
+    layers.insert(
+        NODATA_LAYER.to_string(),
+        vec![MvtFeature {
+            id: None,
+            tags: Vec::new(),
+            geom: MvtGeometry::Polygons(vec![whole_tile_ring()]),
+        }],
+    );
+    encode_tile(&layers)
+}
+
+/// The buffered tile square, as a polygon ring.
+fn whole_tile_ring() -> Vec<(i32, i32)> {
     let r = &BUFFERED_RECT;
     // clockwise in y-down tile space: positive shoelace = MVT exterior
-    let ring: Vec<(i32, i32)> = [
+    [
         (r.x0, r.y0),
         (r.x1, r.y0),
         (r.x1, r.y1),
@@ -632,17 +825,7 @@ pub fn nodata_tile() -> Vec<u8> {
     ]
     .into_iter()
     .map(|(x, y)| (x as i32, y as i32))
-    .collect();
-    let mut layers: BTreeMap<String, Vec<MvtFeature>> = BTreeMap::new();
-    layers.insert(
-        NODATA_LAYER.to_string(),
-        vec![MvtFeature {
-            id: None,
-            tags: Vec::new(),
-            geom: MvtGeometry::Polygons(vec![ring]),
-        }],
-    );
-    encode_tile(&layers)
+    .collect()
 }
 
 /// Coverage state of one tile at one zoom (see module docs).
@@ -660,24 +843,32 @@ struct TileCov {
 /// fails to simplify to >= 4 points is kept UNSIMPLIFIED — dropping it would
 /// erase a declared hole and mask another cell's chart (task kkkqkumv, docs/architecture/mvt-nodata-claim.md).
 fn cov_rings_at_zoom(cov: &Coverage, zoom: u8) -> Option<Vec<Vec<WorldXy>>> {
+    (!below_one_unit(cov, zoom)).then(|| simplified_rings(cov, zoom))
+}
+
+/// [`cov_rings_at_zoom`], remembered on the coverage between tiles of a zoom.
+fn shared_cov_rings(cov: &Coverage, zoom: u8) -> Option<std::sync::Arc<Vec<Vec<WorldXy>>>> {
+    (!below_one_unit(cov, zoom)).then(|| cov.rings_at_zoom(zoom, || simplified_rings(cov, zoom)))
+}
+
+fn below_one_unit(cov: &Coverage, zoom: u8) -> bool {
     let unit = mvt_unit_world(zoom);
-    if ((cov.extent.xmax as i64 - cov.extent.xmin as i64) as f64) < unit
+    ((cov.extent.xmax as i64 - cov.extent.xmin as i64) as f64) < unit
         || ((cov.extent.ymax as i64 - cov.extent.ymin as i64) as f64) < unit
-    {
-        return None;
-    }
-    Some(
-        cov.rings
-            .iter()
-            .filter_map(|r| {
-                let simplified = simplify(r, unit);
-                if simplified.len() >= 4 {
-                    return Some(simplified);
-                }
-                (crate::coverage::signed_area2_world(r) < 0).then(|| r.clone())
-            })
-            .collect(),
-    )
+}
+
+fn simplified_rings(cov: &Coverage, zoom: u8) -> Vec<Vec<WorldXy>> {
+    let unit = mvt_unit_world(zoom);
+    cov.rings
+        .iter()
+        .filter_map(|r| {
+            let simplified = simplify(r, unit);
+            if simplified.len() >= 4 {
+                return Some(simplified);
+            }
+            (crate::coverage::signed_area2_world(r) < 0).then(|| r.clone())
+        })
+        .collect()
 }
 
 /// The nominal tile square — the region a tile is classified against.
@@ -780,7 +971,8 @@ pub fn coverage_tile_state(cov: &Coverage, zoom: u8, x: u32, y: u32) -> TileStat
     if (x as i64) >= n || (y as i64) >= n {
         return TileState::Uncovered;
     }
-    tile_state_with_rings(cov, cov_rings_at_zoom(cov, zoom).as_deref(), zoom, x, y)
+    let rings = shared_cov_rings(cov, zoom);
+    tile_state_with_rings(cov, rings.as_ref().map(|r| r.as_slice()), zoom, x, y)
 }
 
 /// [`coverage_tile_state`] given `cov_rings_at_zoom(cov, zoom)` already
@@ -1127,10 +1319,8 @@ fn emit_feature(
     }
 }
 
-/// Project, clip and encode one prepared feature into one tile (soundings
-/// split per point); possibly none. `label_mid`, if in this tile's
-/// half-open nominal square (exactly one tile per zoom), appends an extra
-/// Point ([`wants_label_point`]) even if the polygon itself degenerates here.
+/// Project and clip one prepared feature into one tile, with its tags
+/// (soundings split per point); possibly none.
 fn cut_feature(
     prepared: &Prepared,
     tags: &[(String, TagValue)],
@@ -1139,8 +1329,47 @@ fn cut_feature(
     origin: (i64, i64),
     zoom: u8,
 ) -> Vec<MvtFeature> {
-    let rect = BUFFERED_RECT;
     let mut out = Vec::new();
+    cut_geometry(prepared, label_mid, origin, zoom, |part, geom| {
+        let mut tags = tags.to_vec();
+        if let CutPart::Sounding(z) = part {
+            tags.push(("DEPTH".to_string(), TagValue::Double(z)));
+        }
+        out.push(MvtFeature {
+            id: if matches!(part, CutPart::Whole) {
+                id
+            } else {
+                None
+            },
+            tags,
+            geom,
+        });
+    });
+    out
+}
+
+/// What one emitted geometry is of its source feature.
+#[derive(Debug, Clone, Copy)]
+enum CutPart {
+    Whole,
+    /// The derived label point ([`wants_label_point`]).
+    Label,
+    /// One sounding of a multipoint, with its depth.
+    Sounding(f64),
+}
+
+/// Project and clip one prepared feature into one tile, handing each piece to
+/// `emit`. `label_mid`, if in this tile's half-open nominal square (exactly
+/// one tile per zoom), emits an extra Point ([`wants_label_point`]) even if
+/// the polygon itself degenerates here.
+fn cut_geometry(
+    prepared: &Prepared,
+    label_mid: Option<(i64, i64)>,
+    origin: (i64, i64),
+    zoom: u8,
+    mut emit: impl FnMut(CutPart, MvtGeometry),
+) {
+    let rect = BUFFERED_RECT;
     if let Some((mx, my)) = label_mid {
         let wpt = world_per_tile(zoom);
         if (origin.0..origin.0 + wpt).contains(&mx) && (origin.1..origin.1 + wpt).contains(&my) {
@@ -1148,35 +1377,22 @@ fn cut_feature(
                 project_axis(mx as World, origin.0, zoom),
                 project_axis(my as World, origin.1, zoom),
             );
-            out.push(MvtFeature {
-                id: None,
-                tags: tags.to_vec(),
-                geom: MvtGeometry::Points(vec![to_i32(q)]),
-            });
+            emit(CutPart::Label, MvtGeometry::Points(vec![to_i32(q)]));
         }
     }
     match prepared {
         Prepared::Point(p) => {
             let q = project(*p, origin, zoom);
             if rect.contains(q) {
-                out.push(MvtFeature {
-                    id,
-                    tags: tags.to_vec(),
-                    geom: MvtGeometry::Points(vec![to_i32(q)]),
-                });
+                emit(CutPart::Whole, MvtGeometry::Points(vec![to_i32(q)]));
             }
         }
         Prepared::MultiPoint(pts) => {
             for pz in pts {
                 let q = project(pz.pos, origin, zoom);
                 if rect.contains(q) {
-                    let mut t = tags.to_vec();
-                    t.push(("DEPTH".to_string(), TagValue::Double(pz.z)));
-                    out.push(MvtFeature {
-                        id: None,
-                        tags: t,
-                        geom: MvtGeometry::Points(vec![to_i32(q)]),
-                    });
+                    let geom = MvtGeometry::Points(vec![to_i32(q)]);
+                    emit(CutPart::Sounding(pz.z), geom);
                 }
             }
         }
@@ -1189,11 +1405,7 @@ fn cut_feature(
                 }
             }
             if !parts.is_empty() {
-                out.push(MvtFeature {
-                    id,
-                    tags: tags.to_vec(),
-                    geom: MvtGeometry::Lines(parts),
-                });
+                emit(CutPart::Whole, MvtGeometry::Lines(parts));
             }
         }
         Prepared::Areas(polys) => {
@@ -1215,15 +1427,10 @@ fn cut_feature(
                 }
             }
             if !rings.is_empty() {
-                out.push(MvtFeature {
-                    id,
-                    tags: tags.to_vec(),
-                    geom: MvtGeometry::Polygons(rings),
-                });
+                emit(CutPart::Whole, MvtGeometry::Polygons(rings));
             }
         }
     }
-    out
 }
 
 fn to_i32(p: ClipPt) -> (i32, i32) {

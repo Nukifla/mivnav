@@ -26,7 +26,7 @@ import { createHoldToFire } from "./core/autopilot";
 import type { ChartSet } from "./core/catalog";
 import { drawingStatus, tileFault, tilesStalled, type TileTally } from "./core/splash";
 import { chartEpoch, registerChartProtocol } from "./core/chartProtocol";
-import { scaminBias } from "./core/serverConfig";
+import { saveData, scaminBias } from "./core/serverConfig";
 import type { GotoTarget } from "./core/chrome/commands";
 import type { CursorModel } from "./core/chrome/cursor";
 import type { MeasureModel } from "./features/measure";
@@ -341,6 +341,7 @@ function mapStyle(props: MapViewProps): maplibregl.StyleSpecification {
     // Boat-wide SCAMIN bias: tracked so the "Chart detail" sliders' save
     // regenerates the style against the server's effective-scamin boundary.
     chartDetail: scaminBias(),
+    saveData: saveData(),
     // #snyzntrn: a disabled o-charts set stays IN `props.sets()` (needed for
     // the union) and is excluded here instead — see `disabledSets`'s prop doc.
     disabledSets: props.disabledSets(),
@@ -1222,6 +1223,7 @@ const MapView: Component<MapViewProps> = (props) => {
     setInfoState(attachInfoPanel(map, {
       vesselActions: props.vesselActions,
       settings: props.settings,
+      sets: () => props.sets(),
       signalk: props.signalk,
       tapRadius: props.tapRadius,
       // FEATURE providers (C4), projected from App's `features` list; slot
