@@ -65,6 +65,20 @@ class BuildNotFoundError(OsmWorldLiveError):
     thread. See docs/architecture/osm-world-live-cache.md."""
 
 
+class LiveTileUnavailable(OsmWorldLiveError):
+    """The tile could not be had: upstream unreachable (or save-data on)
+    and no copy cached. NOT "upstream has no such tile" — that is ``None``.
+    The route answers it with a 503, not a 404: MapLibre takes a 404 as an
+    empty tile and draws nothing, but an error makes it keep drawing the
+    deepest parent tile it can load (the baked basemap, overzoomed)."""
+
+
+def _stale_or_unavailable(stale: LiveTile | None, z: int, x: int, y: int) -> LiveTile:
+    if stale is None:
+        raise LiveTileUnavailable(f"z{z}/{x}/{y}: upstream unreachable and not cached")
+    return stale
+
+
 class RemoteArchive:
     """Async, HTTP-range-backed PMTiles v3 reader, ported from
     :class:`mivnav.charts.pmtiles.Archive`'s mmap reader. ``fetch`` is
@@ -261,15 +275,19 @@ class OsmWorldLiveCache:
             return resp.content
         raise last or OsmWorldLiveError(f"osm_world live fetch of {url} failed")
 
-    def cached_tile(self, z: int, x: int, y: int) -> LiveTile | None:
-        """The tile as last fetched, however old; never the network."""
+    def cached_tile(self, z: int, x: int, y: int) -> LiveTile:
+        """The tile as last fetched, however old; never the network.
+        Raises :class:`LiveTileUnavailable` when none is cached."""
         cached = self._read_cached(z, x, y)
-        return cached[0] if cached is not None else None
+        if cached is None:
+            raise LiveTileUnavailable(f"z{z}/{x}/{y} not cached")
+        return cached[0]
 
     async def tile(self, z: int, x: int, y: int) -> LiveTile | None:
         """The tile at (z, x, y), from cache if fresh, else fetched (and
         cached) from the resolved daily build — falling back to a stale
-        cached copy on fetch failure, else ``None``."""
+        cached copy on fetch failure, else :class:`LiveTileUnavailable`.
+        ``None`` only when upstream answered that the tile does not exist."""
         key = (z, x, y)
         cached = self._read_cached(z, x, y)
         if cached is not None and time.time() - cached[1] < self._refresh_s:
@@ -286,6 +304,7 @@ class OsmWorldLiveCache:
             self._inflight.pop(key, None)
             if not fut.done():
                 fut.set_exception(e)
+                fut.exception()  # retrieved: a future with no waiters must not log it
             raise
         self._inflight.pop(key, None)
         fut.set_result(result)
@@ -293,7 +312,7 @@ class OsmWorldLiveCache:
 
     async def _fetch_or_fallback(self, z: int, x: int, y: int, stale: LiveTile | None) -> LiveTile | None:
         if time.monotonic() < self._down_until:
-            return stale  # upstream just failed: cache only, no network wait
+            return _stale_or_unavailable(stale, z, x, y)  # upstream just failed: cache only, no network wait
         try:
             url, _datestr = await self._resolve()
             archive = self._archive_for(url)
@@ -302,7 +321,7 @@ class OsmWorldLiveCache:
         except PMTilesError as e:
             # this tile's bytes, not the link — says nothing about upstream
             log.warning("osm_world live fetch z%d/%d/%d failed, falling back to cache: %s", z, x, y, e)
-            return stale
+            return _stale_or_unavailable(stale, z, x, y)
         except (OsmWorldLiveError, httpx.HTTPError) as e:
             if time.monotonic() >= self._down_until:  # once per outage, not per tile
                 log.warning(
@@ -310,7 +329,7 @@ class OsmWorldLiveCache:
                     z, x, y, UPSTREAM_DOWN_RETRY_S, e,
                 )
             self._down_until = time.monotonic() + UPSTREAM_DOWN_RETRY_S
-            return stale
+            return _stale_or_unavailable(stale, z, x, y)
         self._down_until = 0.0
         if data is None:
             # Authoritative negative from upstream (not a failure to ask):

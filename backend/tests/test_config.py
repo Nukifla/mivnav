@@ -768,3 +768,16 @@ def test_data_root_defaults_and_round_trips(tmp_path: Path) -> None:
     store.patch({"data_root": str(custom)})
     reopened = ConfigStore(store.path).get()
     assert reopened.data_root == custom
+
+
+def test_first_start_seeds_the_live_and_one_press_basemap(tmp_path: Path) -> None:
+    """A new boat's map works online from the first start (the live
+    whole-world cache) and is one press of Bake from offline-ready."""
+    store = store_at(tmp_path)
+    world = {d.id: d for d in store.get().datasets if d.provider == "osm_world"}
+    live, bake = world["osm-world-live"], world["osm-world-all-charts"]
+    assert (live.mode, live.region_id, live.enabled) == ("live-cache", None, True)
+    assert (bake.mode, bake.region_id, bake.schedule) == ("bake", "@all-charts", "manual")
+    # only a NEW config: a boat that has one keeps the basemap it chose
+    store.patch({"datasets": []})
+    assert ConfigStore(store.path).get().datasets == ()

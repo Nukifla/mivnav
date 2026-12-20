@@ -60,6 +60,24 @@ DEFAULT_OSM_WORLD_PLACE_INDEX_TILE_BUDGET = 16384
 # re-check still serves stale cached bytes rather than a hole (OsmWorldLiveCache.tile).
 DEFAULT_OSM_WORLD_LIVE_REFRESH_S = 24 * 60 * 60
 
+#: The basemap a brand-new boat starts with (``first_start_datasets``): the
+#: live whole-world cache, so the map works online from the first start, and
+#: an unbaked "All charts" bake, so going offline-ready is one press of Bake.
+DEFAULT_LIVE_DATASET_ID = "osm-world-live"
+DEFAULT_BAKE_DATASET_ID = "osm-world-all-charts"
+
+
+def default_osm_world_datasets() -> tuple[dict, ...]:
+    """The first-start basemap datasets, as ``DatasetConfig`` documents."""
+    common = {"provider": "osm_world", "implementation": None, "schedule": "manual",
+              "ttl_s": None, "params": {}, "enabled": True}
+    return (
+        {**common, "id": DEFAULT_LIVE_DATASET_ID, "name": "OSM world basemap - Live, whole world",
+         "region_id": None, "mode": "live-cache"},
+        {**common, "id": DEFAULT_BAKE_DATASET_ID, "name": "OSM world basemap - All charts",
+         "region_id": "@all-charts", "mode": "bake"},
+    )
+
 
 class OsmWorldConfig(Frozen):
     """The ``osm_world`` feature module's config slice: boat-wide zoom

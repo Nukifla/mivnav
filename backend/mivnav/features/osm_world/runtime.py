@@ -66,7 +66,8 @@ class OsmWorldRuntime:
 
     async def live_tile(self, z: int, x: int, y: int) -> LiveTile | None:
         """A live-fallback tile; only what is already cached while
-        ``network.save_data`` is on."""
+        ``network.save_data`` is on. ``None``: upstream has no such tile;
+        :class:`LiveTileUnavailable`: it could not be had right now."""
         cache = self.live_cache()
         if self._config.get().network.save_data:
             return cache.cached_tile(z, x, y)

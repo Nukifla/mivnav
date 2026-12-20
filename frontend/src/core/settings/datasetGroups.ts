@@ -24,15 +24,19 @@ export interface GroupVariant {
 
 export interface DatasetGroup {
   provider: string;
+  /** The baked cells. */
   datasets: DatasetEntry[];
+  /** The provider's live-cache dataset (osm_world's live whole-world
+   * basemap), shown and edited on the same card as its baked regions. */
+  live?: DatasetEntry;
   /** Region ids in first-seen order. */
   regionIds: string[];
   variants: GroupVariant[];
 }
 
-/** Which providers get a grouped card: creatable, baked per region. Notices
- * (its own region list in params), weather/osm_world (no region) and
- * o-charts (own UI) keep their plain rows. */
+/** Which providers get a grouped card: creatable, baked per region (POI,
+ * satellite, osm_world). Notices (its own region list in params), weather
+ * (no region) and o-charts (own UI) keep their plain rows. */
 export function isGroupedProvider(p: ProviderCatalogEntry | undefined): boolean {
   return !!p && p.creatable && (p.region_kind === "bbox" || p.region_kind === "country");
 }
@@ -82,7 +86,8 @@ export function groupDatasets(
   const rest: DatasetEntry[] = [];
   for (const ds of datasets) {
     const p = providers.find((e) => e.id === ds.provider);
-    if (!isGroupedProvider(p) || !groupable(ds)) {
+    const live = ds.declared && ds.mode === "live-cache" && p?.live_cache === true;
+    if (!isGroupedProvider(p) || !(groupable(ds) || live)) {
       rest.push(ds);
       continue;
     }
@@ -90,6 +95,10 @@ export function groupDatasets(
     if (!g) {
       g = { provider: ds.provider, datasets: [], regionIds: [], variants: [] };
       groups.set(ds.provider, g);
+    }
+    if (live) {
+      g.live = ds; // at most one per provider (the backend enforces it)
+      continue;
     }
     g.datasets.push(ds);
     if (ds.region_id && !g.regionIds.includes(ds.region_id)) g.regionIds.push(ds.region_id);
@@ -203,6 +212,14 @@ export interface GroupDraft {
    * copies a sibling of the same source, else any dataset of the card. */
   schedule: "manual" | "ttl" | "keep";
   ttl_s: number | null;
+  /** Keep (or add) the provider's live-cache dataset. Absent: leave it. */
+  live?: boolean;
+}
+
+/** Whether the card editor starts with "Live, whole world" ticked: as the
+ * card has it, and on for a brand-new card (a new boat's default). */
+export function startLive(group: DatasetGroup | undefined): boolean {
+  return group ? group.live !== undefined : true;
 }
 
 /** The one schedule every dataset of a card shares, or `null` if they
@@ -220,7 +237,8 @@ export function sharedSchedule(
 
 export interface GroupSavePlan {
   /** Every dataset to `PUT`: an existing cell whose declaration changed, or
-   * a new one (`isNew` — baked right after saving). */
+   * a new one (`isNew` — baked right after saving, unless it is the live
+   * cache, which has no bake). */
   puts: { id: string; body: DatasetPutBody; isNew: boolean }[];
   /** Existing datasets the new grid no longer has a cell for — their region
    * or source was removed. Deleting one removes only its own data. */
@@ -293,5 +311,26 @@ export function planGroupSave(
     }
   }
   const deletes = datasets.filter((d) => !kept.has(d.id));
+  if (draft.live === true && !group?.live) {
+    const label = providers.find((e) => e.id === draft.provider)?.label ?? draft.provider;
+    const name = `${label} - Live, whole world`;
+    const id = makeId(name, taken);
+    puts.push({
+      id,
+      isNew: true,
+      body: {
+        provider: draft.provider as DatasetPutBody["provider"],
+        name,
+        region_id: null,
+        mode: "live-cache",
+        implementation: null,
+        schedule: "manual",
+        ttl_s: null,
+        params: {},
+      },
+    });
+  } else if (draft.live === false && group?.live) {
+    deletes.push(group.live);
+  }
   return { puts, deletes };
 }
