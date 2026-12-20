@@ -5,6 +5,9 @@ import {
   groupStatus,
   planGroupSave,
   sharedSchedule,
+  startRegionIds,
+  startSchedule,
+  startVariants,
   variantLabel,
   type GroupDraft,
 } from "./datasetGroups";
@@ -217,6 +220,34 @@ describe("planGroupSave", () => {
       makeId,
     );
     expect(plan.puts.map((p) => p.id)).toEqual(["poi-osm-denmark-2"]);
+  });
+});
+
+describe("what the card editor starts with", () => {
+  const group = groupDatasets([osmDk, osmNo], providers).groups[0]!;
+  const withAll = [{ id: "@all-charts", name: "All charts", builtin: true, bboxes: [] }, ...regions];
+
+  test("adding always checks All charts; Edit leaves the card's regions alone", () => {
+    expect(startRegionIds(undefined, withAll, true)).toEqual(["@all-charts"]);
+    expect(startRegionIds(group, withAll, true)).toEqual(["@all-charts", "dk", "no"]);
+    expect(startRegionIds(group, withAll, false)).toEqual(["dk", "no"]);
+  });
+
+  test("a new dataset updates daily unless its provider has its own interval", () => {
+    expect(startSchedule(providers[0])).toEqual({ schedule: "ttl", ttl_s: 86400 });
+    expect(startSchedule(providers[1])).toEqual({ schedule: "manual", ttl_s: null });
+    expect(startSchedule({ ...providers[2]!, schedule: "manual", ttl_s: null }).ttl_s).toBe(86400);
+    expect(startSchedule({ ...providers[2]!, schedule: "ttl", ttl_s: 1800 }).ttl_s).toBe(1800);
+  });
+
+  test("a requested source is added only when the card lacks it", () => {
+    const impls = (g: typeof group | undefined, impl?: string) =>
+      startVariants(g, providers[0], impl).map((v) => v.implementation);
+    expect(impls(undefined)).toEqual([null]);
+    expect(impls(undefined, "acme")).toEqual(["acme"]);
+    expect(impls(group)).toEqual([null]);
+    expect(impls(group, "acme")).toEqual([null, "acme"]);
+    expect(impls(group, "overpass")).toEqual([null]);
   });
 });
 

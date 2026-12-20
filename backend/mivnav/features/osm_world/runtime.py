@@ -17,7 +17,7 @@ from mivnav.config.model import DatasetConfig
 from mivnav.feature import FeatureCtx
 from mivnav.features.osm_world.config import OsmWorldConfig
 from mivnav.features.osm_world.ingest import OsmWorldIngestRunner
-from mivnav.features.osm_world.live import OsmWorldLiveCache
+from mivnav.features.osm_world.live import LiveTile, OsmWorldLiveCache
 from mivnav.features.osm_world.places import sync_places
 from mivnav.features.osm_world.store import OsmWorldStore
 
@@ -63,6 +63,14 @@ class OsmWorldRuntime:
 
     def store(self) -> OsmWorldStore:
         return self.stores.get(self._config.get())
+
+    async def live_tile(self, z: int, x: int, y: int) -> LiveTile | None:
+        """A live-fallback tile; only what is already cached while
+        ``network.save_data`` is on."""
+        cache = self.live_cache()
+        if self._config.get().network.save_data:
+            return cache.cached_tile(z, x, y)
+        return await cache.tile(z, x, y)
 
     def live_cache(self) -> OsmWorldLiveCache:
         return self.live_caches.get(self._config.get())

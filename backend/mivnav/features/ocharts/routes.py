@@ -142,6 +142,7 @@ def _chart_dict(c) -> dict:
         "expired": c.expired,
         "order": c.order,
         "quantity_id": c.quantity_id,
+        "max_slots": c.max_slots,
         "slots": [
             {"slot_uuid": s.slot_uuid, "assigned_system": s.assigned_system} for s in c.slots
         ],

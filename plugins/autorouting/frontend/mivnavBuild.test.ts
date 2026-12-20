@@ -122,6 +122,30 @@ describe("createMivnavBuild", () => {
     });
   });
 
+  test("picks up a build the server started on its own", async () => {
+    await createRoot(async (dispose) => {
+      let state: MivnavJobStatus["state"] = "idle";
+      const ctl = createMivnavBuild({
+        getArtifacts: async () => [entry()],
+        getJob: async () => job({ state }),
+        wait: () => new Promise((r) => setTimeout(r, 1)),
+        idlePollMs: 2,
+      });
+      const until = async (done: () => boolean) => {
+        for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 2));
+      };
+      await until(ctl.loaded);
+      expect(ctl.running()).toBe(false);
+      state = "bake";
+      await until(ctl.running);
+      expect(ctl.running()).toBe(true);
+      state = "done";
+      await until(() => !ctl.running());
+      expect(ctl.job()?.state).toBe("done");
+      dispose();
+    });
+  });
+
   test("build() starts a job, then polls until it settles", async () => {
     await createRoot(async (dispose) => {
       // job goes fetch -> bake -> done over successive polls

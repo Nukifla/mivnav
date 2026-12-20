@@ -56,7 +56,7 @@ EXPORT = [
 
 
 def _gz_lines(rows) -> bytes:
-    return gzip.compress("".join(json.dumps(r) + "\n" for r in rows).encode())
+    return gzip.compress("".join(json.dumps(r) + "\n" for r in rows).encode(), mtime=0)
 
 
 class FakeMivport:
@@ -82,8 +82,25 @@ class FakeMivport:
         }
         self.requests: list[str] = []
         self.fail_media = False
+        self.fail_photo_records = False
+        #: ``/v1/photos/changes`` rows, oldest first; ``None``: a server
+        #: without the feed.
+        self.photo_feed: list[dict] | None = [self.photo_change(1, PH, P1)]
         #: Also export ``all`` cut into GRID-degree cells, as mivport does.
         self.grid = False
+
+    @staticmethod
+    def photo(pid: str) -> dict:
+        return {
+            "id": pid, "user": "anna", "caption": "Pier",
+            "urls": {"view": f"/media/photos/{pid}/view.jpg", "thumb": f"/media/photos/{pid}/thumb.jpg"},
+            "attribution": "© anna, CC BY-SA 4.0",
+            "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+        }
+
+    def photo_change(self, seq: int, pid: str, place: str, deleted: bool = False) -> dict:
+        row = {"seq": seq, "id": pid, "place_id": place, "deleted": deleted}
+        return row if deleted else {**row, "photo": self.photo(pid)}
 
     GRID = 2
 
@@ -133,13 +150,18 @@ class FakeMivport:
             return httpx.Response(200, json={
                 "revisions": revs, "next_since": max([since, *(r["seq"] for r in revs)]), "more": False,
             })
+        if path.startswith("/v1/p") and "/photos" in path and self.fail_photo_records:
+            return httpx.Response(500)
+        if path == "/v1/photos/changes":
+            if self.photo_feed is None:
+                return httpx.Response(405)
+            since = int(request.url.params["since"])
+            rows = [c for c in self.photo_feed if c["seq"] > since]
+            return httpx.Response(200, json={
+                "changes": rows, "next_since": rows[-1]["seq"] if rows else since, "more": False,
+            })
         if path == f"/v1/places/{P1}/photos":
-            return httpx.Response(200, json={"photos": [{
-                "id": PH, "user": "anna", "caption": "Pier",
-                "urls": {"view": f"/media/photos/{PH}/view.jpg", "thumb": f"/media/photos/{PH}/thumb.jpg"},
-                "attribution": "© anna, CC BY-SA 4.0",
-                "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
-            }]})
+            return httpx.Response(200, json={"photos": [self.photo(PH)]})
         if path.startswith("/v1/places/") and path.endswith("/photos"):
             return httpx.Response(200, json={"photos": []})
         if path.startswith("/v1/places/"):
@@ -339,6 +361,47 @@ def test_second_bake_keeps_tiles_and_skips_downloaded_photos(tmp_path, fake, bui
     assert not any(p.startswith("/media/") for p in fake.requests)
 
 
+def test_second_bake_downloads_only_the_export_files_that_changed(tmp_path, fake, builds):
+    fake.grid = True
+    runner, root = _runner(tmp_path, fake)
+    assert _bake(runner)["state"] == "done"
+    first = {p for p in fake.requests if p.startswith("/exports/")}
+    assert "/exports/grid/10_56.geojsonl.gz" in first
+
+    fake.requests.clear()
+    assert _bake(runner)["state"] == "done"
+    assert [p for p in fake.requests if p.startswith("/exports/")] == ["/exports/manifest.json"]
+    assert len(builds) == 1  # same places read back from the kept files
+
+    fake.requests.clear()
+    fake.export.append(_feature("osm:n7", "marina", 10.3, 56.2, source="osm"))
+    assert _bake(runner)["state"] == "done"
+    assert {p for p in fake.requests if p.startswith("/exports/")} == {
+        "/exports/manifest.json", "/exports/grid/10_56.geojsonl.gz"}
+    assert "osm:n7" in {props["ref"] for _, _, props in builds[1]}
+    # The replaced file is gone: one per file the bake read.
+    assert len(list(mp_store.exports_dir(root, "mp").iterdir())) == len(first) - 1
+
+
+def test_a_damaged_kept_export_is_downloaded_again(tmp_path, fake, builds):
+    runner, root = _runner(tmp_path, fake)
+    assert _bake(runner)["state"] == "done"
+    for path in mp_store.exports_dir(root, "mp").iterdir():
+        path.write_bytes(b"broken")
+    fake.requests.clear()
+    assert _bake(runner)["state"] == "done"
+    assert "/exports/all.geojsonl.gz" in fake.requests
+
+
+def test_unanswered_photo_records_keep_the_downloaded_photos(tmp_path, fake, builds):
+    runner, root = _runner(tmp_path, fake)
+    assert _bake(runner)["state"] == "done"
+    fake.fail_photo_records = True
+    assert _bake(runner)["state"] == "done"
+    assert (mp_store.photos_dir(root, "mp") / f"{PH}.view.jpg").is_file()
+    assert mp_store.read_all(mp_store.details_path(root, "mp"))[P1]["photos"][0]["id"] == PH
+
+
 def test_photos_off_removes_them(tmp_path, fake, builds):
     runner, root = _runner(tmp_path, fake)
     assert _bake(runner)["state"] == "done"
@@ -452,14 +515,64 @@ def test_extra_files_never_collide_with_another_sources(tmp_path):
             assert not ours & set(source.extra_files(tmp_path, "s")), sid
 
 
-def test_a_photo_uploaded_after_the_export_is_still_found(tmp_path, fake, builds):
-    """The photo dump is as old as the export, and uploads are not in
-    /v1/changes: every place of ours is asked for its photos."""
-    fake.photos = []  # the dump doesn't know P1's photo yet
+def _photo_refs(root) -> dict[str, list[str]]:
+    details = mp_store.read_all(mp_store.details_path(root, "mp"))
+    return {ref: [p["id"] for p in d["photos"]] for ref, d in details.items() if d.get("photos")}
+
+
+def test_photo_feed_is_read_from_where_the_last_bake_stopped(tmp_path, fake, builds):
+    ph2 = "55555555-5555-5555-5555-555555555555"
     runner, root = _runner(tmp_path, fake)
     assert _bake(runner)["state"] == "done"
-    details = mp_store.read_all(mp_store.details_path(root, "mp"))
-    assert [p["id"] for p in details[P1]["photos"]] == [PH]
-    assert (mp_store.photos_dir(root, "mp") / f"{PH}.view.jpg").is_file()
+    assert _photo_refs(root) == {P1: [PH]}
+    assert not any(p.endswith("/photos") for p in fake.requests)  # no place asked on its own
+
+    # A new photo: only its files are downloaded. One outside the region: none.
+    fake.photo_feed = [fake.photo_change(2, ph2, P3),
+                       fake.photo_change(3, "66666666-6666-6666-6666-666666666666", "elsewhere")]
+    fake.requests.clear()
+    assert _bake(runner)["state"] == "done"
+    assert _photo_refs(root) == {P1: [PH], P3: [ph2]}
+    assert {p for p in fake.requests if p.startswith("/media/")} == {
+        f"/media/photos/{ph2}/view.jpg", f"/media/photos/{ph2}/thumb.jpg"}
+
+    # A deleted one goes, files included.
+    fake.photo_feed = [fake.photo_change(4, PH, P1, deleted=True)]
+    assert _bake(runner)["state"] == "done"
+    assert _photo_refs(root) == {P3: [ph2]}
+    assert sorted(p.name for p in mp_store.photos_dir(root, "mp").iterdir()) == [
+        f"{ph2}.thumb.jpg", f"{ph2}.view.jpg"]
+
+
+def test_a_place_new_to_the_region_gets_its_older_photos(tmp_path, fake, builds):
+    runner, root = _runner(tmp_path, fake)
+    exported, fake.export = fake.export, [f for f in fake.export if f["properties"]["id"] != P1]
+    assert _bake(runner)["state"] == "done"
+    assert _photo_refs(root) == {}
+    fake.export = exported
+    # If it can't be asked now, the next bake reads the feed from the start.
+    fake.fail_photo_records = True
+    assert _bake(runner)["state"] == "done"
+    fake.fail_photo_records = False
+    assert _bake(runner)["state"] == "done"
+    assert _photo_refs(root) == {P1: [PH]}
+
+
+def test_a_place_new_to_the_region_is_asked_for_its_photos(tmp_path, fake, builds):
+    runner, root = _runner(tmp_path, fake)
+    exported, fake.export = fake.export, [f for f in fake.export if f["properties"]["id"] != P1]
+    assert _bake(runner)["state"] == "done"
+    fake.export = exported
+    fake.requests.clear()
+    assert _bake(runner)["state"] == "done"
+    assert [p for p in fake.requests if p.endswith("/photos")] == [f"/v1/places/{P1}/photos"]
+    assert _photo_refs(root) == {P1: [PH]}
+
+
+def test_a_server_without_the_photo_feed_is_asked_place_by_place(tmp_path, fake, builds):
+    fake.photo_feed = None
+    runner, root = _runner(tmp_path, fake)
+    assert _bake(runner)["state"] == "done"
+    assert _photo_refs(root) == {P1: [PH]}
     asked = {p for p in fake.requests if p.endswith("/photos")}
     assert asked == {f"/v1/places/{P1}/photos", f"/v1/places/{P3}/photos"}  # ours only, not OSM

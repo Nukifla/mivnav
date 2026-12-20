@@ -115,10 +115,8 @@ const ARTIFACT_TONE = {
  * sailor their artifact went stale (charts changed under it, or an older
  * mivnav built it). "Build" is `POST /routing/mivnav/build` — a
  * minutes-of-Pi-CPU background job, polled here through
- * `createMivnavBuild`. This never fires on its own: a build is only ever
- * started by the button below (repeated project decision — an
- * `O(bands × region)` build as a side effect of installing charts would
- * wedge the boat's server exactly when a sailor is loading charts).
+ * `createMivnavBuild`. The server also builds on its own after a chart
+ * download or update (backend autobuild.py, `artifact_auto_build`).
  */
 const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = () => {
   const ctl = createMivnavBuild();
@@ -132,7 +130,7 @@ const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = () => {
     void ctl.build(multiSet() ? entry.chart_set_id : undefined);
 
   return (
-    <div class="space-y-1.5 border-t border-line-2 pt-2">
+    <div class="space-y-1.5 border-b border-line-2 pb-2">
         <div class="flex items-baseline justify-between gap-2">
           <span class="text-xs font-medium text-fg-2">Routing graphs</span>
           <button
@@ -145,8 +143,8 @@ const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = () => {
         </div>
         <p class="text-xs text-fg-3">
           One precomputed graph per chart set. The router needs it to find a way around land
-          that blocks the direct route. A build takes minutes of the server's CPU, runs in the
-          background, and is only ever started here. Status is for the current CATZOC
+          that blocks the direct route. A build takes minutes of the server's CPU and runs in the
+          background. Status is for the current CATZOC
           allowance; one built under another mode shows as not built.
         </p>
 
@@ -260,6 +258,28 @@ const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = () => {
  * graph options. Defaults track the backend's `RoutingConfig`.
  */
 export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
+  defineSetting<SettingsCtx>({
+    id: "routing.mivnav_build",
+    scope: "server",
+    control: { kind: "custom", component: MivnavBuild },
+    label: "Routing graphs",
+    group: ROUTING_SECTION_ID,
+    order: 1,
+  }),
+  routingSetting({
+    id: "routing.artifact_auto_build",
+    group: ROUTING_SECTION_ID,
+    control: { kind: "toggle" },
+    label: "Build routing graphs automatically",
+    help: "After a chart download or update, once nobody is planning a route.",
+    order: 2,
+    default: true,
+    coerce: (raw) => raw !== false,
+    read: (config) => config.artifact_auto_build,
+    toPatch: (value) => ({ artifact_auto_build: value as boolean }),
+    done: "Saved.",
+    writeSideEffect: "Off: graphs are only built with the Build button. A running build is not stopped.",
+  }),
   routingSetting({
     id: "routing.default_draft_m",
     group: ROUTING_SECTION_ID,
@@ -609,14 +629,6 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     done: "Saved.",
     writeSideEffect: "Affects every route plan request from here on.",
   }),
-  defineSetting<SettingsCtx>({
-    id: "routing.mivnav_build",
-    scope: "server",
-    control: { kind: "custom", component: MivnavBuild },
-    label: "Routing graphs",
-    group: ROUTING_ENGINES_SECTION,
-    order: 69.5,
-  }),
   // Section intros — display-only notes, the `DepthNote` idiom (device.tsx).
   defineSetting<SettingsCtx>({
     id: "routing-prefs.note",
@@ -641,7 +653,7 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
       kind: "custom",
       component: () => (
         <p class="text-xs text-fg-2">
-          How strictly charts are read, and the precomputed routing graphs.
+          How strictly charts are read.
         </p>
       ),
     },

@@ -7,6 +7,8 @@
 // screen is logged in as the same user, and uploads happen with no screen
 // open (docs/architecture/mivport-editing.md).
 
+import ChevronRight from "lucide-solid/icons/chevron-right";
+import Download from "lucide-solid/icons/download";
 import UserRound from "lucide-solid/icons/user-round";
 import { createSignal, For, onCleanup, Show, type Component } from "solid-js";
 import { AccordionSection } from "../../../core/ui/Accordion";
@@ -14,6 +16,7 @@ import { Button } from "../../../core/ui/Button";
 import { Toggle } from "../../../core/ui/Controls";
 import { Segmented } from "../../../core/ui/SegmentedControl";
 import type { SettingsCtx } from "../../../core/settings/ctx";
+import { openDatasetDraft } from "../../../core/settings/datasetDraft";
 import type { MivportEditing } from "./editing";
 import { accountStatus, ago, canDiscard, conflictLines, outboxGroups, wireTime } from "./model";
 import type { MivportOutboxItem } from "./types";
@@ -356,6 +359,18 @@ export const MivportSettingsSection: Component<{ ctx: SettingsCtx; editing: Mivp
       </p>
       <ServerFields ctx={props.ctx} onSaved={() => props.editing.live.refresh()} />
       <LiveState editing={props.editing} />
+      <button
+        type="button"
+        class="flex w-full items-center gap-2 rounded border border-line px-2.5 py-2 text-left text-xs text-fg hover:bg-chrome-2 focus-ring"
+        onClick={() => openDatasetDraft({ provider: "poi", implementation: "mivport" })}
+      >
+        <Download size={14} aria-hidden="true" class="shrink-0 text-fg-2" />
+        <span class="flex-1">
+          Download for offline use
+          <span class="block text-fg-3">Opens Datasets with a mivport download ready to confirm</span>
+        </span>
+        <ChevronRight size={14} aria-hidden="true" class="shrink-0 text-fg-3" />
+      </button>
       <div class="space-y-2 border-t border-line-2 pt-2">
         <p class="text-xs text-fg-2">{accountStatus(acct())}</p>
         <Show when={acct()?.last_error}>

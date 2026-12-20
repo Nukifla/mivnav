@@ -27,10 +27,17 @@ from mivnav.signalk import SignalKService
 
 log = logging.getLogger(__name__)
 
-#: How often aiscast is asked. The anonymous endpoint's limit is unknown and
-#: a cruising boat's position does not need to be fresher than this.
-POLL_INTERVAL_S = 180.0
-#: SignalK is folded in on the same tick and on every read.
+#: How often aiscast is asked, and only while a screen is open: each request is
+#: ~8 KB (mostly the TLS handshake) and the uplink is often cellular.
+POLL_INTERVAL_S = 900.0
+#: After a failed poll, so positions return soon after the internet does.
+RETRY_INTERVAL_S = 180.0
+#: Every screen reads ``/buddies`` every 30 s (a background tab about once a
+#: minute); no read for this long means no screen is open.
+SCREEN_OPEN_S = 150.0
+#: The thread's own wake-up. SignalK is folded in on it and on every read; that
+#: is the boat's own network, so it goes on with no screen open.
+TICK_S = 180.0
 #: Disk writes are capped separately: the Pi's SD card has finite writes.
 SAVE_INTERVAL_S = 600.0
 
@@ -65,6 +72,9 @@ class BuddiesRuntime:
         self._dirty = False
         self._saved_at = 0.0
         self._last_poll: dict[str, Any] = {}
+        self._polled_at: float | None = None
+        self._read_at: float | None = None
+        self._asked = False  # a new buddy: poll without waiting for the interval
         self._stop = threading.Event()
         self._wake = threading.Event()  # poll now, not at the next interval
         self._thread: threading.Thread | None = None
@@ -92,11 +102,33 @@ class BuddiesRuntime:
 
     def _run(self) -> None:
         while True:
-            self._wake.wait(POLL_INTERVAL_S)
+            self._wake.wait(TICK_S)
             self._wake.clear()
             if self._stop.is_set():
                 return
+            self.tick()
+
+    def tick(self) -> None:
+        """One wake-up: ask aiscast if that is due, else only fold in what
+        SignalK has heard."""
+        with self._lock:
+            now = self._clock()
+            due = self._asked or self._poll_due(now)
+            self._asked = False
+            if not due:
+                self._fold_signalk(now)
+                self._save(now)
+        if due:
             self.refresh()
+
+    def _poll_due(self, now: float) -> bool:
+        if self._read_at is None or not 0 <= now - self._read_at < SCREEN_OPEN_S:
+            return False
+        if self._polled_at is None:
+            return True
+        interval = POLL_INTERVAL_S if self._last_poll.get("ok") else RETRY_INTERVAL_S
+        # A clock set back (no NTP at sea) must not stop polling.
+        return not 0 <= now - self._polled_at < interval
 
     # -- the list ----------------------------------------------------------
 
@@ -111,6 +143,7 @@ class BuddiesRuntime:
             self._start()
             # Never waited for: a slow or absent internet must not hold up the
             # button that asked. The position follows on the next read.
+            self._asked = True
             self._wake.set()
             return self._wire(buddy, self._clock())
 
@@ -156,6 +189,7 @@ class BuddiesRuntime:
                 reports, error = [], str(exc)
         now = self._clock()
         with self._lock:
+            self._polled_at = now
             self._last_poll = {"atIso": format_instant(now), "ok": error is None}
             for report in reports:
                 self._fold(report)
@@ -264,7 +298,10 @@ class BuddiesRuntime:
             self._start()
             first = not self._last_poll and any(b.mmsi for b in buddies)
             now = self._clock()
+            self._read_at = now
             self._fold_signalk(now)
+            if not first and self._poll_due(now):
+                self._wake.set()  # a screen opened after a quiet spell
         if first:
             # Outside the lock: a slow network must not stall writers.
             self.refresh()

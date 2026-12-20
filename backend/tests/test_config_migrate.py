@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from mivnav.config import ConfigError, ConfigStore
-from mivnav.config.migrate import migrate, switch_on_once
+from mivnav.config.migrate import migrate, run_once, switch_on_once
 
 # A complete o-charts + weather block in the OLD vocabulary, as a boat set up
 # before M-DATA-2 has it on disk.
@@ -649,3 +649,15 @@ def test_folding_the_legacy_schedule_is_pure_and_idempotent() -> None:
     once = fold_legacy_dataset_schedule(raw)
     assert raw["schedule"] == "on-demand", "the fold must not mutate its input"
     assert once == fold_legacy_dataset_schedule(once)
+
+
+def test_notices_on_the_old_30_min_default_move_to_6_h_once() -> None:
+    def doc(ttl: float, provider: str = "notices") -> dict:
+        return {"id": f"{provider}-{ttl}", "provider": provider, "ttl_s": ttl}
+
+    raw = {"datasets": [doc(1800.0), doc(3600.0), doc(1800.0, "poi")]}
+    out = run_once(raw)
+    assert [d["ttl_s"] for d in out["datasets"]] == [21600.0, 3600.0, 1800.0]
+    # set back to 30 min afterwards: that is a choice, and sticks
+    again = {**out, "datasets": [doc(1800.0)]}
+    assert run_once(again) == again

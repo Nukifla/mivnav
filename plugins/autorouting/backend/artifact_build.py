@@ -4,10 +4,10 @@ artifact, in a child process.
 
 **Triggers.** ``POST /routing/mivnav/build``, and the idle-time
 auto-build (:mod:`.autobuild`, ``RoutingConfig.artifact_auto_build``)
-for a set with no current artifact. Still never a side effect of
-installing charts: an install or update only makes a set "unbuilt"; the
-build waits until no route has been asked for in a while and nothing
-else builds, and the memory checks below can refuse it.
+for a set with no current artifact, soon after a chart download or update.
+Never part of the install itself: the scheduler waits for it to finish,
+until no route has been asked for in a while and nothing else builds, and
+the memory checks below can refuse it.
 
 **The report is the point.** ``chartcore.mivnav_build_artifact`` hands
 back §20's record per run — tile counts, tiles per resolution rung,

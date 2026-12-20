@@ -9,9 +9,13 @@ A bake, all of it while online, none of it needed at sea:
    ``all`` — culled to the region in chunks, so no file sits in RAM whole;
 2. ``/v1/changes`` since the export's ``core_seq``: every place changed
    since is fetched fresh, so a bake shows edits made minutes ago;
-3. reviews and photo records from the dumps, attached to their places;
+3. reviews from the dump and photo records from ``/v1/photos/changes``,
+   attached to their places;
 4. the points published (tiles + search), then the details file;
 5. the photos (view + thumb) downloaded for offline use.
+
+A later bake downloads only what is new: export files are kept by checksum
+(``store.exports_dir``) and a photo already on the boat is never refetched.
 
 mivport already merges OpenStreetMap into its places, so a mivport set is
 used INSTEAD of an OpenStreetMap one, never beside it: no merge ``family``.
@@ -63,6 +67,10 @@ REQUEST_INTERVAL_S = 0.05
 
 #: This many failures in a row end a per-item pass (offline, server down).
 MAX_CONSECUTIVE_FAILURES = 20
+
+#: Up to this many places new to the region are asked for their photos one by
+#: one; with more, the photo feed is read from the start instead.
+MAX_PHOTO_PLACES = 50
 
 #: A view is at most 2 MB, a thumb 200 KB (mivport's own limits).
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
@@ -277,7 +285,9 @@ def _dump(job: PoiBakeJob, base_url: str, manifest: dict, name: str) -> Iterator
     if entry is None:
         job.log(f"warning: exports have no dump/{name}.jsonl.gz")
         return iter(())
-    return mp_client.fetch_export_lines(job.http, base_url, entry)
+    return mp_client.fetch_export_lines(
+        job.http, base_url, entry, mp_store.exports_dir(job.root, job.set_id)
+    )
 
 
 def _review(row: dict) -> dict | None:
@@ -331,19 +341,80 @@ def _photo(row: dict, base_url: str) -> dict | None:
     return out
 
 
-def _attach_photos(job: PoiBakeJob, base_url: str, manifest: dict, places: dict[str, Place]) -> int:
-    """Photo records for the region's places, asked of mivport place by
-    place (the record carries the URLs and the credit).
+def _attach_photos(
+    job: PoiBakeJob, base_url: str, places: dict[str, Place], meta: dict[str, str]
+) -> tuple[int, int | None]:
+    """Photo records (URLs and credit) for the region's places: those of the
+    last bake, plus what mivport's photo feed reports since. Returns how many,
+    and the feed's next ``since`` — ``None`` when the records are not known to
+    be complete, so the next bake reads the feed from the start.
 
-    Every place of OUR OWN in the region is asked, not just those the photo
-    dump lists: the dump is as old as the export, and an upload is not a
-    revision, so ``/v1/changes`` never reports one — a photo added since the
-    export would otherwise be missed until the next export. Photos only ever
-    hang on our own places (an upload to an OSM place links it first, and
-    that link IS in the change feed), so OSM-only places are skipped."""
-    with_photos = {ref for ref, (_, _, detail) in places.items() if detail.get("source") == "core"}
-    count = failed = streak = 0
-    for i, ref in enumerate(sorted(with_photos)):
+    ``meta`` is the last bake's. Photos only ever hang on our own places (an
+    upload to an OSM place links it first), so OSM-only places are skipped."""
+    ours = {ref for ref, (_, _, detail) in places.items() if detail.get("source") == "core"}
+    path = mp_store.details_path(job.root, job.set_id)
+    by_ref: dict[str, list[dict]] = {}
+    known: set[str] = set()
+    for ref in ours:
+        stored = mp_store.read_detail(path, ref)
+        if stored is not None:
+            known.add(ref)
+            by_ref[ref] = list(stored[0].get("photos") or ())
+
+    seq = meta.get("photo_seq", "")
+    since = int(seq) if seq.isdigit() and meta.get("base_url") == base_url else 0
+    # Places the last bake did not have: their older photos are behind
+    # ``since``. Ask for a few one by one, else read the feed from the start.
+    new = ours - known
+    if len(new) > MAX_PHOTO_PLACES:
+        since = 0
+    complete = True
+    try:
+        feed = mp_client.fetch_photo_changes(job.http, base_url, since)
+    except MivportError as e:
+        job.log(f"warning: photo changes not fetched ({e}); keeping the last bake's photos")
+        feed, complete = ([], since), False
+    if feed is None:
+        job.log("this mivport has no photo feed: asking place by place")
+        _ask_photos(job, base_url, ours, by_ref)
+        complete = False
+    elif complete:
+        if since == 0:
+            by_ref.clear()
+        elif new:
+            complete = _ask_photos(job, base_url, new, by_ref)
+        _apply_photo_changes(feed[0], base_url, ours, by_ref)
+        job.log(f"photo feed: {len(feed[0])} changes since {since}")
+
+    count = 0
+    for ref, photos in by_ref.items():
+        if photos:
+            photos.sort(key=lambda p: p.get("created_at", ""), reverse=True)
+            places[ref][2]["photos"] = photos
+            count += len(photos)
+    return count, feed[1] if feed is not None and complete else None
+
+
+def _apply_photo_changes(
+    changes: list[dict], base_url: str, ours: set[str], by_ref: dict[str, list[dict]]
+) -> None:
+    """Each entry shows the photo as it now stands, so the last one wins."""
+    latest = {c["id"]: c for c in changes if isinstance(c.get("id"), str)}
+    for ref, photos in by_ref.items():
+        by_ref[ref] = [p for p in photos if p["id"] not in latest]
+    for change in latest.values():
+        ref, row = change.get("place_id"), change.get("photo")
+        photo = _photo(row, base_url) if isinstance(row, dict) and not change.get("deleted") else None
+        if photo is not None and ref in ours:
+            by_ref.setdefault(ref, []).append(photo)
+
+
+def _ask_photos(job: PoiBakeJob, base_url: str, refs: set[str], by_ref: dict[str, list[dict]]) -> bool:
+    """Ask mivport for the photos of each place in ``refs``; whether all
+    answered. One that didn't keeps its records: without them the photo pass
+    would delete its files and download them again."""
+    failed = streak = 0
+    for i, ref in enumerate(sorted(refs)):
         if i and REQUEST_INTERVAL_S > 0:
             job.wait(REQUEST_INTERVAL_S)
         job.check_cancel()
@@ -358,11 +429,8 @@ def _attach_photos(job: PoiBakeJob, base_url: str, manifest: dict, places: dict[
                 break
             continue
         streak = 0
-        photos = [p for p in (_photo(r, base_url) for r in rows) if p is not None]
-        if photos:
-            places[ref][2]["photos"] = photos
-            count += len(photos)
-    return count
+        by_ref[ref] = [p for p in (_photo(r, base_url) for r in rows) if p is not None]
+    return failed == 0
 
 
 # -- photo files ---------------------------------------------------------
@@ -437,11 +505,14 @@ def bake(job: PoiBakeJob) -> None:
             manifest = mp_client.fetch_manifest(job.http, base_url)
         entries = pick_exports(manifest, _target_bbox(job))
         names = entries[0]["path"] if len(entries) == 1 else f"{len(entries)} grid cells"
-        job.log(f"export {names} ({_size(entries) / 1e6:.1f} MB), core_seq {manifest.get('core_seq')}")
+        exports = mp_store.exports_dir(job.root, job.set_id)
+        new = [e for e in entries if not (exports / (mp_client.export_cache_name(e) or "-")).is_file()]
+        job.log(f"export {names} ({_size(entries) / 1e6:.1f} MB, "
+                f"{_size(new) / 1e6:.1f} MB new), core_seq {manifest.get('core_seq')}")
         with job.heartbeat("downloading the export"):
             places, seen = _cull_stream(
                 itertools.chain.from_iterable(
-                    mp_client.fetch_export_lines(job.http, base_url, e) for e in entries
+                    mp_client.fetch_export_lines(job.http, base_url, e, exports) for e in entries
                 ),
                 cull,
                 job,
@@ -456,7 +527,8 @@ def bake(job: PoiBakeJob) -> None:
         _catch_up(job, base_url, core_seq, places, cull)
 
     reviews = _attach_reviews(job, base_url, manifest, places)
-    photos = _attach_photos(job, base_url, manifest, places)
+    last = mp_store.read_meta(mp_store.details_path(job.root, job.set_id))
+    photos, photo_seq = _attach_photos(job, base_url, places, last)
     job.log(f"{reviews} reviews and {photos} photos in the region")
 
     features = sorted(
@@ -469,13 +541,19 @@ def bake(job: PoiBakeJob) -> None:
     else:
         job.write_set(features, content_hash=digest)
 
+    read = [*entries, mp_client.manifest_file(manifest, "dump/reviews.jsonl.gz")]
+    mp_store.prune_exports(exports, {mp_client.export_cache_name(e) for e in read if e} - {None})
+
     attribution = manifest.get("attribution")
     meta = {
         "attribution": attribution if isinstance(attribution, str) and attribution else DEFAULT_ATTRIBUTION,
         "fetched_at": str(time.time()),
         "started_at": str(started_at),
         "export": " ".join(str(e["path"]) for e in entries),
+        "base_url": base_url,
     }
+    if photo_seq is not None:
+        meta["photo_seq"] = str(photo_seq)
     stored = mp_store.write_details(
         mp_store.details_path(job.root, job.set_id),
         # The position too: an edit made on the boat redraws the place

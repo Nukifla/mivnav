@@ -43,7 +43,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -62,6 +62,7 @@ from mivnav.features.notices.client import (
     NiordError,
     NiordNotFound,
 )
+from mivnav.features.notices.config import DEFAULT_TTL_S
 from mivnav.features.notices.ids import SOURCE_DK_NIORD
 from mivnav.features.notices.model import Message
 from mivnav.features.notices.normalize import (
@@ -101,9 +102,14 @@ BUNDLE_SCHEMA = 1
 #: than this (the scheduler's own floor is one attempt per ``ttl_s``).
 OFFLINE_BACKOFF_S = 5 * 60.0
 
-#: EfS A/B (yearly general info, ice service) change rarely: pulled at most
-#: daily rather than with every update.
+#: EfS A/B (yearly general info, ice service) and the firing-area definitions
+#: change rarely: pulled at most daily rather than with every update.
 SIDE_FEED_MAX_AGE_S = 24 * 3600.0
+
+#: The firing schedule (453 KB on the wire, ~5 KB kept) is pulled once per day
+#: it covers. Tomorrow's is pulled once less than this is left of today, so it
+#: is there at midnight and not at the first update after it.
+NEXT_DAY_LEAD_S = DEFAULT_TTL_S + 1800.0
 
 SEARCH_SOURCE = "notices"
 
@@ -494,7 +500,7 @@ class NoticesRuntime:
                     bundle[key] = old
 
         if cfg.include_firing_areas:
-            side("fa", "firing areas", lambda: client.fetch_messages(DOMAIN_FIRING_AREAS))
+            side("fa", "firing areas", lambda: client.fetch_messages(DOMAIN_FIRING_AREAS), SIDE_FEED_MAX_AGE_S)
         elif prev.get("fa"):
             bundle["fa"] = prev["fa"]
         side("almanac", "EfS A", lambda: client.fetch_messages(DOMAIN_ALMANAC), SIDE_FEED_MAX_AGE_S)
@@ -504,19 +510,32 @@ class NoticesRuntime:
             if cancelled():
                 raise NoticesCancelled("cancelled")
             progress(step, steps, "firing schedule")
-            day = self._today()
-            try:
-                periods = _trim_periods(client.fetch_firing_periods(day))
-                bundle["periods"] = {"at": now, "day": day.isoformat(), "data": periods}
-                note(f"firing schedule {day.isoformat()}: {len(periods)} areas")
-            except NiordError as e:
-                # Unofficial endpoint: expected to break some day. The
-                # firing-exercise messages' own dates are the fallback.
-                log.info("notices: firing schedule unavailable, using exercise dates: %s", e)
-                note(f"firing schedule unavailable ({e}); using the exercises' own dates")
-                old = prev.get("periods")
-                if old and old.get("day") == day.isoformat():
-                    bundle["periods"] = old
+            held = {
+                p["day"]: p
+                for p in (prev.get("periods"), prev.get("periods_next"))
+                if p and p.get("day") and p.get("data") is not None
+            }
+
+            def schedule(key: str, day: date) -> None:
+                iso = day.isoformat()
+                if iso in held:
+                    bundle[key] = held[iso]
+                    note(f"firing schedule {iso}: kept (pulled once a day)")
+                    return
+                try:
+                    periods = _trim_periods(client.fetch_firing_periods(day))
+                    bundle[key] = {"at": now, "day": iso, "data": periods}
+                    note(f"firing schedule {iso}: {len(periods)} areas")
+                except NiordError as e:
+                    # Unofficial endpoint: expected to break some day. The
+                    # firing-exercise messages' own dates are the fallback.
+                    log.info("notices: firing schedule unavailable, using exercise dates: %s", e)
+                    note(f"firing schedule {iso} unavailable ({e}); using the exercises' own dates")
+
+            today = self._today()
+            schedule("periods", today)
+            if datetime.fromtimestamp(now + NEXT_DAY_LEAD_S, NIORD_TZ).date() > today:
+                schedule("periods_next", today + timedelta(days=1))
         progress(steps, steps, "saving")
         return bundle
 

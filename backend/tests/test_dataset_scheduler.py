@@ -143,6 +143,21 @@ def test_tick_skips_a_disabled_ttl_dataset(runtime, monkeypatch):
     assert calls == []
 
 
+def test_saving_data_holds_back_a_due_dataset(runtime, monkeypatch):
+    _set_datasets(runtime, [_poi_dataset("a", schedule="ttl", ttl_s=3600)])
+    calls = []
+    monkeypatch.setattr(
+        scheduler_module, "trigger_dataset_ingest", lambda *a: calls.append(1)
+    )
+    scheduler = DatasetScheduler(runtime)
+    runtime.patch_config({"network": {"save_data": True}})
+    scheduler.tick()
+    assert calls == []
+    runtime.patch_config({"network": {"save_data": False}})
+    scheduler.tick()  # was still due
+    assert calls == [1]
+
+
 def test_tick_skips_a_busy_dataset(runtime, monkeypatch):
     _set_datasets(runtime, [_poi_dataset("a", schedule="ttl", ttl_s=1)])
     runner = runtime.dataset_runner("a")

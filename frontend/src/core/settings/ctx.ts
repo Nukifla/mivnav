@@ -9,7 +9,7 @@ import type { ServerConfigController } from "../serverConfig";
 import type { SignalKStatus } from "../signalk";
 import type { ChartSettings } from "../style/settings";
 import type { DatasetParamsRegistry } from "./datasetParams";
-import type { BBox } from "./regions";
+import type { BBox, RegionDraft } from "./regions";
 
 /** Live inputs a DEVICE setting's read/write closes over. Built once over
  * live getters, so every field re-reads its reactive source on touch. */
@@ -48,13 +48,13 @@ export interface BoatCtx {
    * `region-draw` mode, calls back with every committed box, reopens
    * Settings. Absent under `bun test` (no map, no modes). */
   regionDraw?: (existing: readonly BBox[], onDone: (boxes: BBox[]) => void) => void;
-  /** Stage a draw-to-CREATE result (kolmnrsk). Drawing closes Settings, which
+  /** Stage the unsaved region form around a draw session (kolmnrsk). Drawing closes Settings, which
    * unmounts `RegionListSection`, so this lives in App.tsx instead;
    * `takeDrawnRegion` picks it back up once Settings reopens. */
-  stageDrawnRegion?: (boxes: BBox[]) => void;
+  stageDrawnRegion?: (draft: RegionDraft) => void;
   /** Read-and-clear (one-shot, so a later Settings open never resurrects a
    * stale draft), called once on `RegionListSection` mount. */
-  takeDrawnRegion?: () => BBox[] | null;
+  takeDrawnRegion?: () => RegionDraft | null;
 }
 
 /** Context every descriptor (device, boat, or a feature's) is declared

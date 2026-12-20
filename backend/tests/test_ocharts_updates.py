@@ -448,7 +448,7 @@ def test_only_one_run_at_a_time(service: OchartsService) -> None:
 class FakeRuntime:
     """Just what UpdateLoop reads off the process Runtime."""
 
-    def __init__(self, service, installer, updater, *, auto_update=True, password="pw"):
+    def __init__(self, service, installer, updater, *, auto_update=True, password="pw", save_data=False):
         from types import SimpleNamespace
 
         from pydantic import SecretStr
@@ -456,6 +456,7 @@ class FakeRuntime:
         self.service_, self.installer_, self.updater = service, installer, updater
         self.cfg = SimpleNamespace(
             ocharts=SimpleNamespace(auto_update=auto_update),
+            network=SimpleNamespace(save_data=save_data),
             credentials=SimpleNamespace(
                 ocharts=SimpleNamespace(user="sailor@example.com", password=SecretStr(password))
             ),
@@ -499,6 +500,37 @@ def test_the_loop_does_nothing_when_switched_off_or_without_a_login(
         assert asked == []  # no free charts installed: the publisher is not asked
 
 
+def test_saving_data_the_loop_finds_updates_and_downloads_them_once_it_is_off(
+    service: OchartsService, tmp_path: Path
+) -> None:
+    install(Installer(service), chart_zip(tmp_path, "oeuSENC-DK-2026-1-31", "2026-31"))
+    installer, _ = downloading(service, chart_zip(tmp_path, "oeuSENC-DK-2026-1-38", "2026-38"))
+    updater = Updater(shop=FakeShop([shop_chart("2026/1-38")]))
+    runtime = FakeRuntime(service, installer, updater, save_data=True)
+    loop = UpdateLoop(runtime)
+
+    loop.tick()
+    assert sorted(service.sets()) == ["oeuSENC-DK-2026-1-31"]
+    assert len(updater.status()["updates"]) == 1 and updater.status()["state"] == "idle"
+
+    runtime.cfg.network.save_data = False
+    loop.tick()  # at once, not at the next daily slot
+    assert sorted(service.sets()) == ["oeuSENC-DK-2026-1-38"]
+
+
+def test_a_check_only_run_names_the_free_region_without_downloading(
+    service: OchartsService,
+) -> None:
+    install_fnc(service)
+    fetched: list[str] = []
+    updater = Updater(fnc_client=lambda: fnc_client(b""))
+    installer = Installer(service, http=fnc_http(b"", ETAG_NEW, LM_NEW, asked=fetched))
+    updater.run(service, installer, None, check_only=True)
+    assert fetched == []
+    assert updater.status()["fnc"]["available"] == [fnc.region("de").label]
+    assert sorted(service.sets()) == ["fnc-de-2026-07-19"]
+
+
 def test_the_loop_retries_a_failed_check_sooner_than_a_day(service: OchartsService) -> None:
     from mivnav.features.ocharts import updates
 
@@ -517,7 +549,7 @@ def test_updates_routes_without_a_login(client) -> None:
     body = client.get("/ocharts/updates").json()
     assert body["state"] == "idle" and body["updates"] == []
     assert client.get("/ocharts/status").json()["updates"]["state"] == "idle"
-    assert body["fnc"] == {"checked_at": None, "error": ""}
+    assert body["fnc"] == {"checked_at": None, "error": "", "available": []}
     # no credentials in the isolated config: the shop check is refused before
     # any network; a run is not — the free charts need no login, and with
     # none installed it has nothing to ask anyone

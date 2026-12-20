@@ -151,7 +151,8 @@ class RoutingConfig(Frozen):
     #: Build a chart set's `.mivnav` automatically, in the background, when
     #: it has no current one (after a chart update) and no route has been
     #: asked for in `artifact_auto_build_idle_min` minutes. Same memory
-    #: checks as a manual build.
+    #: checks as a manual build. After a chart download or update a minute
+    #: without routes is enough.
     artifact_auto_build: bool = True
     artifact_auto_build_idle_min: float = Field(default=10.0, ge=1, le=1440)
     #: While a chart set has no current `.mivnav`, use the newest older

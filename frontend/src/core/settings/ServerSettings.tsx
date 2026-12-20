@@ -2,7 +2,6 @@ import { createSignal, Show, type Component, type JSX } from "solid-js";
 import Database from "lucide-solid/icons/database";
 import FlaskConical from "lucide-solid/icons/flask-conical";
 import HardDrive from "lucide-solid/icons/hard-drive";
-import KeyRound from "lucide-solid/icons/key-round";
 import Library from "lucide-solid/icons/library";
 import MapPin from "lucide-solid/icons/map-pin";
 import Package from "lucide-solid/icons/package";
@@ -29,10 +28,8 @@ import { HistoryProviderField } from "./historyProvider";
 import {
   clampChartDetail,
   clampChartDetailSpread,
-  createOchartsLogin,
   DEFAULT_CHART_DETAIL,
   DEFAULT_CHART_DETAIL_SPREAD,
-  OCHARTS_SCOPE,
   type OchartsServerConfig,
   type ServerConfigController,
 } from "../serverConfig";
@@ -231,69 +228,6 @@ const WriteAccess: Component<{ cfg: ServerConfigController }> = (props) => {
         <p class={`text-xs ${ACCESS_MESSAGE_CLASS[access.phase()]}`}>{access.message()}</p>
       </Show>
     </div>
-  );
-};
-
-/**
- * The o-charts.org account login. Password is write-only both ways — server
- * never sends it, empty box means "unchanged" (`createOchartsLogin` owns
- * these rules). No registration button, deliberately: that permanent,
- * one-attempt-per-run act already lives in ChartLibrary.tsx behind an
- * explicit warning, and a second casual path to it is not worth building.
- */
-const OchartsSection: Component<{ cfg: ServerConfigController }> = (props) => {
-  const login = createOchartsLogin(props.cfg);
-
-  return (
-    <AccordionSection value={OCHARTS_SCOPE} title="o-charts account" icon={KeyRound}>
-      <p class="text-xs text-fg-2">
-        Your o-charts.org login, used to download the charts you bought. Kept on the server only,
-        in its own file — never sent back to a screen.
-      </p>
-      <Field
-        label="Username"
-        placeholder="you@example.com"
-        // Live: Save is gated on dirty, and a disabled button can't take the
-        // blur that would make it dirty.
-        live
-        disabled={props.cfg.busy()}
-        value={login.user()}
-        onCommit={login.setUser}
-      />
-      <label class="block">
-        <span class="text-xs text-fg-2">Password</span>
-        <input
-          type="password"
-          autocomplete="off"
-          class="mt-1 w-full rounded border border-line px-2 py-1 focus:border-accent focus:outline-none disabled:opacity-40"
-          // The stored password never comes back here; the placeholder carries
-          // the only fact we have.
-          placeholder={login.stored() ? "Stored — leave blank to keep it" : "Not set"}
-          disabled={props.cfg.busy()}
-          value={login.password()}
-          onInput={(e) => login.setPassword(e.currentTarget.value)}
-        />
-      </label>
-      <div class="flex items-center gap-2">
-        <Button
-          variant="primary"
-          size="md"
-          disabled={props.cfg.busy() || !login.dirty()}
-          onClick={() => void login.save()}
-        >
-          Save
-        </Button>
-        <Show when={login.stored()}>
-          <Button disabled={props.cfg.busy()} onClick={() => void login.forget()}>
-            Forget password
-          </Button>
-        </Show>
-      </div>
-      <p class="text-xs text-fg-2">
-        Registering this machine with o-charts is permanent and lives in the chart library above.
-      </p>
-      <Feedback cfg={props.cfg} scope={OCHARTS_SCOPE} />
-    </AccordionSection>
   );
 };
 
@@ -667,15 +601,6 @@ export const BOAT_SECTIONS: readonly SettingsSection<SettingsCtx>[] = [
     render: (p) => <ChartLibrarySection cfg={p.ctx.cfg} onCatalogChanged={p.ctx.onCatalogChanged} />,
   }),
   defineSettingsSection<SettingsCtx>({
-    id: OCHARTS_SCOPE,
-    title: "o-charts account",
-    icon: KeyRound,
-    group: "server",
-    category: "charts",
-    order: 20,
-    render: (p) => <OchartsSection cfg={p.ctx.cfg} />,
-  }),
-  defineSettingsSection<SettingsCtx>({
     id: OCHARTS_SCREENS_SCOPE,
     title: "Screens",
     icon: MonitorSmartphone,
@@ -702,6 +627,7 @@ export const BOAT_SECTIONS: readonly SettingsSection<SettingsCtx>[] = [
     order: 10,
     render: (p) => (
       <DatasetListSection
+        cfg={p.ctx.cfg}
         paramsComponents={p.ctx.datasetParams}
         onCatalogChanged={p.ctx.onCatalogChanged}
       />

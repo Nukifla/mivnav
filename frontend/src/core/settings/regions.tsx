@@ -139,6 +139,31 @@ export interface DraftBox {
   maxLat: string;
 }
 
+/** An unsaved region form, carried across a draw session on the map. */
+export interface RegionDraft {
+  /** The region being edited, `""` for a new one. */
+  id: string;
+  name: string;
+  boxes: DraftBox[];
+}
+
+/** `draft` with the boxes drawn on the map added. */
+export function withDrawnBoxes(draft: RegionDraft, drawn: readonly BBox[]): RegionDraft {
+  return { ...draft, boxes: [...draft.boxes, ...drawn.map(draftFromBox)] };
+}
+
+/** The draft's finished boxes; half-typed ones are left out. */
+export function drawableBoxes(boxes: readonly DraftBox[]): BBox[] {
+  return boxes
+    .filter((b) => Object.values(b).every((v) => v.trim() !== "" && Number.isFinite(Number(v))))
+    .map((b) => ({
+      min_lon: Number(b.minLon),
+      min_lat: Number(b.minLat),
+      max_lon: Number(b.maxLon),
+      max_lat: Number(b.maxLat),
+    }));
+}
+
 const draftFromBox = (b: BBox): DraftBox => ({
   minLon: String(b.min_lon),
   minLat: String(b.min_lat),
@@ -153,10 +178,9 @@ export interface RegionFormDeps {
   /** Every region id already in use, so a fresh draft's derived id can
    * dedupe against them. Unused when editing (id never changes). */
   existingIds: readonly string[];
-  /** Seed a FRESH draft's boxes (ignored when `region` is set) — the
-   * draw-to-create completion step: the sailor drew the shape first, so the
-   * form opens prefilled and only asks for a Name. */
-  initialBoxes?: readonly BBox[];
+  /** Resume an unsaved form after drawing on the map; wins over `region`'s
+   * stored name and boxes. */
+  draft?: RegionDraft;
   /** A region was added or edited: the caller re-reads its own regions list. */
   onSaved: () => void;
   /** The JSON fetch seam (tests stub it). */
@@ -202,11 +226,9 @@ export function createRegionForm(deps: RegionFormDeps): RegionFormController {
   const isCountryEdit = !!editing?.country;
 
   const [installedCharts, setInstalledCharts] = createSignal<ChartBoundsOption[]>([]);
-  const [name, setName] = createSignal(editing?.name ?? "");
+  const [name, setName] = createSignal(deps.draft?.name ?? editing?.name ?? "");
   const [boxes, setBoxes] = createSignal<DraftBox[]>(
-    editing && !isCountryEdit
-      ? editing.bboxes.map(draftFromBox)
-      : (deps.initialBoxes?.map(draftFromBox) ?? []),
+    isCountryEdit ? [] : (deps.draft?.boxes ?? editing?.bboxes.map(draftFromBox) ?? []),
   );
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
@@ -418,22 +440,18 @@ const BoxRow: Component<{
  * The "add" / "edit" region form mounted for both "+ Add region" and each
  * row's Edit. Self-contained (builds its own `createRegionForm`).
  *
- * **No LIVE "Draw on map" button inside this form itself.** Settings is a
- * true modal that unmounts this form when it closes (which it must, for the
- * chart to be tappable) — a draw session started from a button HERE would
- * return to a form instance that no longer exists, taking any unsaved edits
- * down with it. `RegionListSection` routes around that instead: an
- * already-saved row's "Draw a box on the map" PATCHes directly; "Draw a
- * region on the map" stages the boxes in `SettingsCtx.stageDrawnRegion`
- * (survives the unmount, lives above Settings) and hands them to a FRESH
- * mount via `initialBoxes` once Settings reopens.
+ * Drawing on the map closes Settings (a true modal), which unmounts this
+ * form. So `onDraw` hands over the whole unsaved draft; `RegionListSection`
+ * stages it above Settings and mounts a fresh form from it afterwards, with
+ * the drawn boxes added. Nothing is stored until Save.
  */
 export const RegionForm: Component<{
   region?: Region;
   existingIds: readonly string[];
-  /** Prefill a fresh draft's boxes — ignored when `region` is set (the
-   * draw-to-create completion step, see the docstring above). */
-  initialBoxes?: readonly BBox[];
+  /** Resume this unsaved draft (see the docstring above). */
+  draft?: RegionDraft;
+  /** Draw boxes on the map for this draft. Absent: no button. */
+  onDraw?: (draft: RegionDraft) => void;
   disabled?: boolean;
   onSaved: () => void;
   onCancel?: () => void;
@@ -442,7 +460,7 @@ export const RegionForm: Component<{
   const ctrl = createRegionForm({
     region: props.region,
     existingIds: props.existingIds,
-    initialBoxes: props.initialBoxes,
+    draft: props.draft,
     onSaved: props.onSaved,
     fetchJson: props.fetchJson,
   });
@@ -483,6 +501,18 @@ export const RegionForm: Component<{
             <Button disabled={props.disabled} onClick={ctrl.addBlankBox}>
               + Add a box
             </Button>
+            <Show when={props.onDraw}>
+              {(onDraw) => (
+                <Button
+                  disabled={props.disabled || ctrl.busy()}
+                  onClick={() =>
+                    onDraw()({ id: props.region?.id ?? "", name: ctrl.name(), boxes: ctrl.boxes() })
+                  }
+                >
+                  Draw a box on the map
+                </Button>
+              )}
+            </Show>
           </div>
           <Show when={ctrl.installedCharts().length > 0}>
             <label class="block space-y-1">
@@ -546,15 +576,13 @@ interface DatasetsResponse {
  */
 const RegionListSection: Component<{
   /** Draw one or more bounding boxes on the map, `existing` shown for
-   * context. Absent under `bun test` (no map/modes), in which case
-   * `rowActions`/`startCreateDraw` don't offer the action. */
+   * context. Absent under `bun test` (no map/modes): nothing offers it. */
   startDraw?: (existing: readonly BBox[], onDone: (boxes: BBox[]) => void) => void;
-  /** Stage a draw-to-create session's result so it survives Settings
-   * unmounting this component (`startCreateDraw`, below). */
-  stageDrawnRegion?: (boxes: BBox[]) => void;
+  /** Keep the unsaved form while Settings is closed for drawing. */
+  stageDrawnRegion?: (draft: RegionDraft) => void;
   /** Read + clear whatever `stageDrawnRegion` staged — called once, on
    * mount, so a freshly-remounted instance picks up a just-finished draw. */
-  takeDrawnRegion?: () => BBox[] | null;
+  takeDrawnRegion?: () => RegionDraft | null;
 }> = (props) => {
   const [regions, setRegions] = createSignal<Region[]>([]);
   const [datasets, setDatasets] = createSignal<DatasetRegionRef[]>([]);
@@ -565,17 +593,17 @@ const RegionListSection: Component<{
   // The region id being edited, `""` for a fresh draft, or `null` for none.
   const [editing, setEditing] = createSignal<string | null>(null);
   const [actionError, setActionError] = createSignal("");
-  // A fresh draft's boxes, prefilled from a just-finished draw-to-create
-  // session — undefined for the ordinary "+ Add region" path.
-  const [draftInitialBoxes, setDraftInitialBoxes] = createSignal<BBox[] | undefined>(undefined);
-
-  // Consumed ONCE per mount: if Settings just reopened after a draw-to-
-  // create session, land straight in the prefilled "Add region" draft.
-  const drawnOnMount = props.takeDrawnRegion?.();
-  if (drawnOnMount && drawnOnMount.length > 0) {
-    setDraftInitialBoxes(drawnOnMount);
-    setEditing("");
-  }
+  // The unsaved form a draw session left behind, taken ONCE per mount: when
+  // Settings reopens after drawing, land back in that same form.
+  const [draft, setDraft] = createSignal(props.takeDrawnRegion?.() ?? undefined);
+  const resumed = draft();
+  if (resumed) setEditing(resumed.id);
+  /** Open a form from the stored region (or close it): drops the draft. */
+  const edit = (id: string | null) =>
+    batch(() => {
+      setDraft(undefined);
+      setEditing(id);
+    });
 
   const refresh = async () => {
     setListError("");
@@ -624,46 +652,21 @@ const RegionListSection: Component<{
     }
   };
 
-  /** Append every box a draw session produced to an ALREADY-SAVED region:
-   * read-modify-write, PATCHing straight onto the stored region by `id`.
-   * Deliberately bypasses `RegionForm`'s draft (see that form's docstring:
-   * Settings closing to draw would unmount it) — this is why "Draw on map"
-   * lives here, on the row. Not offered for a country region (`bboxes` is
-   * meaningless there). */
-  const addBoxesToRegion = async (id: string, boxes: readonly BBox[]) => {
-    setBusyId(id);
-    setActionError("");
-    try {
-      const current = await fetchJsonDefault<ConfigRegionsResponse>("/api/config");
-      const next = current.config.regions.map((r) =>
-        r.id === id ? { ...r, bboxes: [...r.bboxes, ...boxes] } : r,
-      );
-      await fetchJsonDefault("/api/config", {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ regions: next.map(regionPatch) }),
-      });
-      await refresh();
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusyId("");
-    }
-  };
+  /** The boxes shown on the map while drawing: every other region's, plus
+   * this draft's own as they stand in the form. "All charts" is left out:
+   * its boxes are just the charts on the map. */
+  const existingBoxes = (d: RegionDraft) => [
+    ...regions().filter((r) => !r.builtin && r.id !== d.id).flatMap((r) => r.bboxes),
+    ...drawableBoxes(d.boxes),
+  ];
 
-  /** Every box every CURRENT region already has, overlaid on the map while
-   * drawing. Deliberately not excluding the row's own region — seeing your
-   * own already-saved boxes avoids an accidental duplicate/overlap. "All
-   * charts" is left out: its boxes are just the charts on the map. */
-  const allExistingBoxes = () => regions().filter((r) => !r.builtin).flatMap((r) => r.bboxes);
-
-  /** Start a draw-to-CREATE session. Unlike the row action, does not PATCH
-   * anything itself — stages the result (`stageDrawnRegion`) for the fresh
-   * mount once Settings reopens (`takeDrawnRegion`) to land in a prefilled
-   * "Add region" draft, so the sailor still types a Name and gets validation. */
-  const startCreateDraw = () => {
-    props.startDraw?.(allExistingBoxes(), (boxes) => props.stageDrawnRegion?.(boxes));
+  /** Draw boxes into an open form. Staged up front too, so Cancel on the map
+   * comes back to the form as it was. */
+  const drawInto = (d: RegionDraft) => {
+    props.stageDrawnRegion?.(d);
+    props.startDraw?.(existingBoxes(d), (boxes) => props.stageDrawnRegion?.(withDrawnBoxes(d, boxes)));
   };
+  const onDraw = () => (props.startDraw ? drawInto : undefined);
 
   const rowActions = (r: Region) => {
     const count = () => usage().get(r.id) ?? 0;
@@ -672,19 +675,9 @@ const RegionListSection: Component<{
         when={confirmDelete() === r.id}
         fallback={
           <span class="flex flex-wrap items-center gap-1">
-            <Button disabled={busyId() === r.id} onClick={() => setEditing(r.id)}>
+            <Button disabled={busyId() === r.id} onClick={() => edit(r.id)}>
               Edit
             </Button>
-            <Show when={!!props.startDraw && !r.country}>
-              <Button
-                disabled={busyId() === r.id}
-                onClick={() =>
-                  props.startDraw?.(allExistingBoxes(), (boxes) => void addBoxesToRegion(r.id, boxes))
-                }
-              >
-                Draw a box on the map
-              </Button>
-            </Show>
             <Show
               when={count() === 0}
               fallback={
@@ -759,9 +752,11 @@ const RegionListSection: Component<{
                           region={r}
                           existingIds={regions().map((x) => x.id)}
                           disabled={busyId() === r.id}
-                          onCancel={() => setEditing(null)}
+                          draft={draft()?.id === r.id ? draft() : undefined}
+                          onDraw={onDraw()}
+                          onCancel={() => edit(null)}
                           onSaved={() => {
-                            setEditing(null);
+                            edit(null);
                             void refresh();
                           }}
                         />
@@ -787,26 +782,18 @@ const RegionListSection: Component<{
           <Show
             when={editing() === ""}
             fallback={
-              <span class="flex flex-wrap gap-1">
-                <Button variant="primary" class="font-medium" onClick={() => setEditing("")}>
-                  + Add region
-                </Button>
-                <Show when={!!props.startDraw}>
-                  <Button onClick={startCreateDraw}>Draw a region on the map</Button>
-                </Show>
-              </span>
+              <Button variant="primary" class="font-medium" onClick={() => edit("")}>
+                + Add region
+              </Button>
             }
           >
             <RegionForm
               existingIds={regions().map((r) => r.id)}
-              initialBoxes={draftInitialBoxes()}
-              onCancel={() => {
-                setEditing(null);
-                setDraftInitialBoxes(undefined);
-              }}
+              draft={draft()}
+              onDraw={onDraw()}
+              onCancel={() => edit(null)}
               onSaved={() => {
-                setEditing(null);
-                setDraftInitialBoxes(undefined);
+                edit(null);
                 void refresh();
               }}
             />

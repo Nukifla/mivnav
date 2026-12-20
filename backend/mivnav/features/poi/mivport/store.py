@@ -5,6 +5,8 @@
   reviews, photo records) plus the data attribution. Every bake gets the
   whole region in one go (the export), so the file is written whole, to a
   temp name, and renamed over the old one: a reader never sees half a bake.
+- ``<set_id>.mivport-exports/`` — the export files the last bake read, named
+  by checksum, so the next one downloads only those that changed.
 - ``<set_id>.mivport-photos/`` — ``<photo uuid>.view.jpg`` and ``.thumb.jpg``.
 
 The routes only ever read these (the boat has no internet at sea).
@@ -24,6 +26,7 @@ log = logging.getLogger(__name__)
 
 DETAILS_SUFFIX = ".mivport.sqlite"
 PHOTOS_SUFFIX = ".mivport-photos"
+EXPORTS_SUFFIX = ".mivport-exports"
 
 #: The only photo names stored and served: a uuid + the part + ``.jpg``.
 PHOTO_NAME_RE = re.compile(
@@ -43,6 +46,19 @@ def photos_dir(dataset_dir: Path, set_id: str) -> Path:
     return dataset_dir / f"{set_id}{PHOTOS_SUFFIX}"
 
 
+def exports_dir(dataset_dir: Path, set_id: str) -> Path:
+    return dataset_dir / f"{set_id}{EXPORTS_SUFFIX}"
+
+
+def prune_exports(directory: Path, keep: Collection[str]) -> None:
+    """Drop the cached exports the last bake did not read."""
+    if not directory.is_dir():
+        return
+    for path in directory.iterdir():
+        if path.name not in keep:
+            path.unlink(missing_ok=True)
+
+
 def photo_name(photo_id: str, part: str) -> str:
     return f"{photo_id}.{part}.jpg"
 
@@ -54,6 +70,7 @@ def extra_files(dataset_dir: Path, set_id: str) -> list[Path]:
         Path(f"{details}.part"),
         Path(f"{details}-journal"),
         photos_dir(dataset_dir, set_id),
+        exports_dir(dataset_dir, set_id),
     ]
 
 

@@ -256,6 +256,7 @@ class Runtime:
             search_index=self.search_index,
             signalk=self.signalk,
             ocharts=self._ocharts_service,
+            charts_installing=self._charts_installing,
         )
         self._features: dict[str, FeatureRuntime] = {
             f.id: f.build_runtime(ctx) for f in self._feature_specs
@@ -284,6 +285,11 @@ class Runtime:
         runtime with its own feature list)."""
         ocharts = getattr(self, "_features", {}).get("ocharts")
         return ocharts.service() if ocharts is not None else None
+
+    def _charts_installing(self) -> bool:
+        """For :attr:`FeatureCtx.charts_installing`."""
+        ocharts = getattr(self, "_features", {}).get("ocharts")
+        return ocharts is not None and (ocharts.installer_busy() or ocharts.updater.busy())
 
     def _mob_wire(self) -> dict | None:
         """The active MOB for the snapshot, or ``None`` (also when no ``mob``

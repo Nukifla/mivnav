@@ -20,6 +20,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from mivnav.features.osm_world.live import LiveTile, OsmWorldLiveCache
+
 
 def _build_fixture_archive(path: Path) -> None:
     import chartcore
@@ -405,3 +407,18 @@ def _parse(datestr: str):
     from datetime import date
 
     return date(int(datestr[0:4]), int(datestr[4:6]), int(datestr[6:8]))
+
+
+def test_cached_tile_is_served_however_old_and_never_asks_the_network(tmp_path: Path):
+    def no_network(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("no request expected")
+
+    cache = OsmWorldLiveCache(
+        cache_dir=tmp_path, cache_budget=10**6, build_host="https://example.test",
+        lookback_days=1, refresh_s=0,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(no_network)),
+    )
+    assert cache.cached_tile(12, 1, 2) is None
+    tile = LiveTile(data=b"x", tile_compression=1, tile_type=1)
+    cache._write_cache(12, 1, 2, tile)
+    assert cache.cached_tile(12, 1, 2) == tile

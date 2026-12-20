@@ -55,7 +55,7 @@ export async function postNoticesRefresh(fetchImpl: typeof fetch = fetch): Promi
 
 /** How soon to ask again: fast while the backend pulls (so notices appear
  * seconds after they land), a little slower before the first pull is kicked,
- * slow once settled — a snapshot only moves every `refresh_s` (30 min). */
+ * slow once settled — a snapshot only moves every `refresh_s` (6 h). */
 export function nextPollMs(state: NoticesStatus["state"] | undefined): number {
   switch (state) {
     case "loading":

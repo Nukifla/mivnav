@@ -86,6 +86,11 @@ class IngestSpec:
     artifact: IngestArtifact
     schedule: IngestSchedule = "manual"
     ttl_s: float | None = None
+    #: After a failed scheduled run, retry this soon instead of after the
+    #: dataset's whole ``ttl_s``. Only for sources whose failures are cheap.
+    retry_s: float | None = None
+    #: Keeps its schedule while ``network.save_data`` is on.
+    essential: bool = False
     params: dict = field(default_factory=dict)
     params_model: "type[BaseModel] | None" = field(default=None, repr=False)
     runner_factory: "Callable[[Path], IngestRunner] | None" = field(default=None, repr=False)
@@ -198,6 +203,9 @@ class FeatureCtx:
     #: ``None`` when no ``ocharts`` feature is registered; the field is
     #: ``None`` only for a test that builds a ctx by hand.
     ocharts: "Callable[[], Any] | None" = None
+    #: Whether a chart install, or a run of chart updates, is going on —
+    #: for background work that should wait for it to finish.
+    charts_installing: "Callable[[], bool] | None" = None
 
 
 class FeatureRuntime(Protocol):

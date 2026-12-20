@@ -72,6 +72,9 @@ def _stub_live_cache(runtime, tile):
             self.calls.append((z, x, y))
             return tile
 
+        def cached_tile(self, z: int, x: int, y: int):
+            return None
+
         def stats(self) -> dict:
             return {"tiles": 0, "bytes": 0, "budget": 0}
 
@@ -328,3 +331,13 @@ def test_baked_tile_all_stays_synchronous(dc, runtime):
     from mivnav.features.osm_world.routes import _baked_tile_all
 
     assert not inspect.iscoroutinefunction(_baked_tile_all)
+
+
+def test_saving_data_serves_only_what_is_cached(runtime, dc):
+    _set_datasets(runtime, [{"id": "live", "provider": "osm_world", "name": "live", "mode": "live-cache"}])
+    stub = _stub_live_cache(runtime, _live_tile())
+    runtime.patch_config({"network": {"save_data": True}})
+    assert dc.get("/osm_world/tiles/all/12/2167/1276").status_code == 404
+    assert stub.calls == []
+    runtime.patch_config({"network": {"save_data": False}})
+    assert dc.get("/osm_world/tiles/all/12/2167/1276").status_code == 200

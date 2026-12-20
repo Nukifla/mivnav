@@ -6,7 +6,9 @@ boat that only builds by hand soon has no current artifact and every
 route rebuilds its topology (90–240 s and up to 5.5 GB on the Pi for a
 DK route). This builds the missing one when the boat is idle: no route
 request for ``RoutingConfig.artifact_auto_build_idle_min`` minutes, none
-running, no build running. One build at a time, through the same runner,
+running, no build running. After the installed charts change (a download
+or an update) it waits only :data:`AFTER_CHARTS_IDLE_S` instead, once
+the installs are finished and the sets have held still for a tick. One build at a time, through the same runner,
 child process and memory checks as a manual one
 (:mod:`.artifact_build`); ``artifact_auto_build: false`` turns it off.
 
@@ -52,6 +54,8 @@ TICK_S = 60.0
 #: This plugin's id (``mivnav.plugins.Plugin.id``).
 PLUGIN_ID = "autorouting"
 RETRY_AFTER_FAILURE_S = 6 * 3600.0
+#: Idle time that is enough after a chart download or update.
+AFTER_CHARTS_IDLE_S = 60.0
 
 
 class AutoBuilder:
@@ -61,11 +65,18 @@ class AutoBuilder:
         config: Callable[[], object],
         clock: Callable[[], float] = time.monotonic,
         service: Callable[[], object | None] | None = None,
+        installing: Callable[[], bool] | None = None,
     ) -> None:
         self._runner = runner
         self._config = config
         #: The host's live chart-service accessor (``FeatureCtx.ocharts``).
         self._service_source = service
+        #: The host's "a chart install is running" (``FeatureCtx.charts_installing``).
+        self._installing = installing
+        #: Set id -> sequence at the last tick (``None``: no tick yet).
+        self._installed: dict[str, int] | None = None
+        #: The charts changed and what that left unbuilt is not built yet.
+        self._charts_changed = False
         self._clock = clock
         self._lock = threading.Lock()
         self._service: weakref.ReferenceType | None = None
@@ -185,16 +196,25 @@ class AutoBuilder:
             idle_s = self._clock() - self._last_route
         if ocharts is None:
             return self._decide("waiting: no chart service seen yet")
+        if self._installing is not None and self._installing():
+            return self._decide("waiting: charts are being installed")
+        sets = ocharts.sets()
+        installed = {sid: cs.sequence for sid, cs in sets.items()}
+        before, self._installed = self._installed, installed
+        if before is not None and before != installed:
+            self._charts_changed = True
+            return self._decide("waiting: the installed charts just changed")
         if runner.busy():
             return self._decide("waiting: a build is running")
-        if active or idle_s < cfg.artifact_auto_build_idle_min * 60.0:
+        idle_needed = cfg.artifact_auto_build_idle_min * 60.0
+        if self._charts_changed:
+            idle_needed = min(idle_needed, AFTER_CHARTS_IDLE_S)
+        if active or idle_s < idle_needed:
             return self._decide("waiting: routes were asked for recently")
 
         data_root: Path = config.data_root
         mode = cfg.artifact_catzoc_allowance_mode
         directory = artifact_dir(data_root)
-        sets = ocharts.sets()
-        installed = {sid: cs.sequence for sid, cs in sets.items()}
         collect_stale(directory, installed, KEYRING.cached(), ARTIFACT_LOCK, mode)
 
         now = self._clock()
@@ -219,6 +239,7 @@ class AutoBuilder:
             )
             candidates.append((0 if had_one else 1, set_id))
         if not candidates:
+            self._charts_changed = False
             if held:
                 return self._decide(f"idle: nothing to build ({held} held back after a failure)")
             return self._decide("idle: every installed chart set has a current artifact")

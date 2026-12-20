@@ -532,6 +532,53 @@ def test_auto_build_waits_for_idle_then_builds_the_missing_set(
     assert auto.tick().startswith("off")
 
 
+def test_a_chart_download_is_built_soon_after_it_finishes(
+    client: TestClient, ocharts: OchartsService, routing: RoutingRuntime, isolated_runtime
+) -> None:
+    """New charts do not wait out the long idle time, but do wait for the
+    install, for the sets to hold still, and for a recent route."""
+    isolated_runtime.config.patch(
+        {"plugins": {"autorouting": {
+            "artifact_auto_build": True,
+            "artifact_auto_build_idle_min": 60,
+        }}}
+    )
+    now = [0.0]
+    installing = [False]
+    charts: dict = {}
+
+    class _Charts:
+        def sets(self):
+            return dict(charts)
+
+        def __getattr__(self, name):
+            return getattr(ocharts, name)
+
+    service = _Charts()
+    auto = AutoBuilder(
+        routing.artifact_build_runner, isolated_runtime.config.get, lambda: now[0],
+        service=lambda: service, installing=lambda: installing[0],
+    )
+    auto._halt.set()
+    now[0] += 120
+    assert auto.tick() == "waiting: routes were asked for recently"
+    installing[0] = True
+    charts.update(ocharts.sets())
+    assert auto.tick() == "waiting: charts are being installed"
+    installing[0] = False
+    assert auto.tick() == "waiting: the installed charts just changed"
+    with auto.route_activity(service):
+        assert auto.tick() == "waiting: routes were asked for recently"
+    now[0] += 61
+    assert auto.tick() == f"building {_CURRENT}"
+    status = _wait(client)
+    assert status["state"] == "done" and status["auto"] is True, status
+    # Built: back to the long idle time.
+    assert auto.tick() == "idle: every installed chart set has a current artifact"
+    assert auto.tick() == "waiting: routes were asked for recently"
+    isolated_runtime.config.patch({"plugins": {"autorouting": {"artifact_auto_build": False}}})
+
+
 def test_a_refused_auto_build_is_held_back(
     client: TestClient, ocharts: OchartsService, routing: RoutingRuntime, isolated_runtime
 ) -> None:
@@ -607,6 +654,11 @@ def test_the_routing_runtime_resolves_the_hosts_chart_service(
     source = routing.autobuild._service_source
     assert source is not None
     assert source() is isolated_runtime.feature("ocharts").service()
+    installing = routing.autobuild._installing
+    assert installing is not None and installing() is False
+    updater = isolated_runtime.feature("ocharts").updater
+    with updater._running:
+        assert installing() is True
 
 
 # -- lending the server's oexserverd -------------------------------------------------

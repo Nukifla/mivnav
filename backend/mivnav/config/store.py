@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from .dataset_layout import migrate_legacy_dataset_dirs
-from .migrate import migrate, switch_on_once
+from .migrate import migrate, run_once, switch_on_once
 from mivnav.plugins import migrate_config as migrate_plugin_config
 from mivnav.plugins import set_disabled as set_plugins_disabled
 from .model import (
@@ -200,6 +200,7 @@ class ConfigStore:
         raw = migrate(raw)
         # One-off plugin switch-ons, recorded so they never repeat.
         raw = switch_on_once(raw)
+        raw = run_once(raw)
         # Then each installed plugin's own key moves (mivnav.plugins).
         raw = migrate_plugin_config(raw)
         version = raw.get("version", CONFIG_VERSION)

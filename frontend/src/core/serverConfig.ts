@@ -51,6 +51,13 @@ export { osmPoiImports };
 const osmImportsFrom = (config: Partial<ServerConfig> | undefined): boolean =>
   config?.poi?.osm_imports === true;
 
+// `network.save_data`, mirrored the same way: the map's internet-only layers
+// (online satellite, OpenSeaMap), fetched by each screen itself, obey it.
+const [saveData, setSaveData] = createSignal(false);
+export { saveData };
+const saveDataFrom = (config: Partial<ServerConfig> | undefined): boolean =>
+  config?.network?.save_data === true;
+
 /** Read the three bias numbers off a config payload, clamped, falling back
  * to neutral. One function so `seedChartDetail`/`accept` can't drift. */
 const biasFromConfig = (oc: Partial<OchartsServerConfig> | undefined): ScaminBias => ({
@@ -176,6 +183,13 @@ export interface UpdatesServerConfig {
   include_prereleases: boolean;
 }
 
+/** How freely the boat uses the internet (mivnav.config.model.NetworkConfig)
+ * — Settings → Datasets. */
+export interface NetworkServerConfig {
+  /** No unattended downloads and no live layers. */
+  save_data: boolean;
+}
+
 /** The POI slice (mivnav.features.poi.config.PoiConfig) — only the part the
  * UI edits; the Overpass tuning stays backend-only. */
 export interface PoiServerConfig {
@@ -231,6 +245,8 @@ export interface ServerConfig {
   shallow: ShallowServerConfig;
   track: TrackServerConfig;
   updates: UpdatesServerConfig;
+  /** Absent from a server older than the "Save data" switch. */
+  network?: NetworkServerConfig;
   /** Absent from a server older than the mivport source. */
   mivport?: MivportServerConfig;
   /** Absent from a server older than the OSM-imports switch. */
@@ -291,6 +307,7 @@ export interface ConfigPatch {
   shallow?: Partial<ShallowServerConfig>;
   track?: Partial<TrackServerConfig>;
   updates?: Partial<UpdatesServerConfig>;
+  network?: Partial<NetworkServerConfig>;
   mivport?: Partial<MivportServerConfig>;
   poi?: Partial<PoiServerConfig>;
   /** Whole-list replace. Entries must be in the country-XOR-bbox wire shape
@@ -358,6 +375,7 @@ export async function seedChartDetail(): Promise<void> {
     const payload = await fetchServerConfig();
     setScaminBiasSignal(biasFromConfig(payload.config.ocharts));
     setOsmPoiImports(osmImportsFrom(payload.config));
+    setSaveData(saveDataFrom(payload.config));
     noteBootId(payload.meta.boot_id);
   } catch {
     // unreachable server → keep the neutral default
@@ -443,6 +461,7 @@ export function createServerConfig(): ServerConfigController {
       // Keep the SCAMIN-bias global in step: style must use the same B/k/A the server drops features by.
       setScaminBiasSignal(biasFromConfig(payload.config.ocharts));
       setOsmPoiImports(osmImportsFrom(payload.config));
+      setSaveData(saveDataFrom(payload.config));
         // Also a chance to notice the backend restarted mid-session
       // (`noteBootId`, shared module scope with `seedChartDetail`).
       noteBootId(payload.meta.boot_id);

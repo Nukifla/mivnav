@@ -75,6 +75,15 @@ function resolve(src: SatelliteSourceInfo): ResolvedSatellite {
   };
 }
 
+/** What the map may draw: only imagery baked on the boat while it is saving
+ * data. The picker still lists every source. */
+export function drawableSources(
+  sources: SatelliteSourceInfo[],
+  savingData: boolean,
+): SatelliteSourceInfo[] {
+  return savingData ? sources.filter((s) => !s.requires_network) : sources;
+}
+
 /**
  * Flatten pick + live list to the active source. An explicit id that matches
  * wins; anything else (empty, or a deleted set's stale id) falls back to

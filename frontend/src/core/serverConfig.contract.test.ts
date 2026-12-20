@@ -93,6 +93,7 @@ const BACKEND_ONLY: Record<string, string> = {
   "Config.plugins_disabled": "switched via /plugins (Settings → Plugins)",
   // Load-time bookkeeping for the one-off switch-on of default-on plugins.
   "Config.plugins_switched_on": "migration bookkeeping, never edited",
+  "Config.migrations_done": "migration bookkeeping, never edited",
   // The device's stable SignalK identity, minted once by the access-request
   // handshake and never edited by a human. The backend owns it end to end
   // (signalkAccess.ts); nothing in the settings UI reads or writes it.
@@ -167,6 +168,7 @@ const SECTIONS: { py: string; fields: string[] }[] = [
   { py: "SignalKConfig", fields: tsInterfaceFields(tsSrc, "SignalKServerConfig") },
   { py: "TrackConfig", fields: tsInterfaceFields(tsSrc, "TrackServerConfig") },
   { py: "UpdatesConfig", fields: tsInterfaceFields(tsSrc, "UpdatesServerConfig") },
+  { py: "NetworkConfig", fields: tsInterfaceFields(tsSrc, "NetworkServerConfig") },
   { py: "MivportConfig", fields: tsInterfaceFields(tsSrc, "MivportServerConfig") },
   { py: "PoiConfig", fields: tsInterfaceFields(tsSrc, "PoiServerConfig") },
   { py: "Config", fields: tsInterfaceFields(tsSrc, "ServerConfig") },

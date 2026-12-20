@@ -7,10 +7,9 @@
 // reads instead of rebuilding the topology per request, and needs for any
 // detour around land. It is MINUTES of Pi CPU over the whole chart set, so the build
 // is a background job with a polled status — never part of a route
-// request, and (repeated project decision, see `artifact_build.py`'s own
-// module docstring) NEVER auto-triggered by installing or deleting a
-// chart set. This module only ever starts a build on an explicit call
-// from the "Build" button in Settings → Routes.
+// request. The "Build" button in Settings → Routes starts one here; the
+// server also starts its own after a chart download or update
+// (backend autobuild.py), which the idle poll below picks up.
 //
 // Shape mirrors `signalkAccess.ts`: the fetch
 // functions here, an injectable-seam controller (`createMivnavBuild`)
@@ -157,6 +156,8 @@ export interface MivnavBuildSeams {
   /** Sleep between polls while a build runs. Injected so a test drives
    * the loop without real time; defaults to a 1s timer. */
   wait?: () => Promise<void>;
+  /** Milliseconds between checks for a build the server started itself. */
+  idlePollMs?: number;
 }
 
 const defaultSeams: MivnavBuildSeams = {
@@ -187,6 +188,7 @@ export function createMivnavBuild(seams: Partial<MivnavBuildSeams> = {}) {
   let looping = false;
   onCleanup(() => {
     alive = false;
+    clearInterval(idlePoll);
   });
 
   const running = () => jobIsRunning(job());
@@ -250,6 +252,24 @@ export function createMivnavBuild(seams: Partial<MivnavBuildSeams> = {}) {
       setBusy(false);
     }
   };
+
+  // The server builds on its own after a chart download or update. Quiet: a
+  // missed check is not worth an error line.
+  const checkIdle = async () => {
+    if (running() || busy()) return;
+    try {
+      const [list, next] = await Promise.all([s.getArtifacts(), s.getJob()]);
+      // A build started by hand meanwhile is newer than this answer.
+      if (!alive || running() || busy()) return;
+      setArtifacts(list);
+      setLoaded(true);
+      setJob(next);
+      void pollWhileRunning();
+    } catch {
+      // Tried again at the next check.
+    }
+  };
+  const idlePoll = setInterval(() => void checkIdle(), s.idlePollMs ?? 10_000);
 
   // Initial load, and pick up a build already running (started on another
   // device, or before this panel was opened).

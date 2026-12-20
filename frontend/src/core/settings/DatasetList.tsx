@@ -14,12 +14,15 @@ import Database from "lucide-solid/icons/database";
 import type { components } from "../../api.generated";
 import { AccordionSection } from "../ui/Accordion";
 import { Button } from "../ui/Button";
+import type { ServerConfigController } from "../serverConfig";
+import SaveData from "./SaveData";
+import { takeDatasetDraft, type DatasetDraftRequest } from "./datasetDraft";
 import type { DatasetParamsRegistry } from "./datasetParams";
 import type { Region, RegionsResponse } from "./regions";
 import { dedupeId, slugify } from "./slug";
 import { fetchJsonDefault } from "./apiFetch";
 import { DatasetGroupCard, DatasetGroupEditForm, type DatasetActions } from "./DatasetGroupCard";
-import { groupDatasets, isGroupedProvider, type DatasetGroup } from "./datasetGroups";
+import { groupDatasets, isGroupedProvider, startSchedule, type DatasetGroup } from "./datasetGroups";
 
 // The generic, provider-agnostic dataset list + create/edit form — the
 // frontend half of `mivnav.api.datasets`. Supersedes the RETIRED
@@ -96,9 +99,9 @@ export interface ProviderCatalogEntry {
   /** "none" for a provider with no region concept at all. Read by
    * `DatasetEditForm` to hide its Region <select> for such a provider. */
   region_kind: "bbox" | "country" | "chart-set" | "none";
-  /** The schedule a NEW dataset of this provider starts with (its
-   * `IngestSpec`'s): "manual" for most, notices "ttl" every 30 min. A fresh
-   * draft pre-fills Schedule/interval from these. Optional for an older
+  /** The provider's own default schedule (its `IngestSpec`'s): "manual" for
+   * most, notices "ttl" every 6 h. See `startSchedule` for what a fresh
+   * draft makes of it. Optional for an older
    * backend or a test fixture (→ manual). */
   schedule?: "manual" | "ttl";
   ttl_s?: number | null;
@@ -358,6 +361,8 @@ interface DatasetEditFormProps {
    * regions/sources are picked several at a time. */
   groups?: readonly DatasetGroup[];
   actions?: DatasetActions;
+  /** For a fresh draft opened from a cross-link: what to start on. */
+  request?: DatasetDraftRequest;
 }
 
 /**
@@ -368,7 +373,10 @@ interface DatasetEditFormProps {
 const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
   const isNew = () => props.dataset === undefined;
   const [provider, setProvider] = createSignal(
-    props.dataset?.provider ?? creatableProviders(props.providers)[0]?.id ?? "",
+    props.dataset?.provider ??
+      creatableProviders(props.providers).find((p) => p.id === props.request?.provider)?.id ??
+      creatableProviders(props.providers)[0]?.id ??
+      "",
   );
   const [name, setName] = createSignal(props.dataset?.name ?? "");
   const [nameDirty, setNameDirty] = createSignal(false);
@@ -413,11 +421,9 @@ const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
     const id = provider();
     if (!isNew()) return;
     setImplementation(null);
-    // A fresh draft starts on its provider's own default schedule (notices:
-    // automatic, every 30 min — safety data), not always "manual".
-    const p = props.providers.find((entry) => entry.id === id);
-    setSchedule(p?.schedule ?? "manual");
-    setTtlHours(p?.ttl_s ? String(p.ttl_s / 3600) : "");
+    const start = startSchedule(props.providers.find((entry) => entry.id === id));
+    setSchedule(start.schedule);
+    setTtlHours(start.ttl_s ? String(start.ttl_s / 3600) : "");
   });
 
   createEffect(() => {
@@ -514,6 +520,10 @@ const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
           actions={props.actions!}
           provider={provider()}
           group={props.groups?.find((g) => g.provider === provider())}
+          adding
+          implementation={
+            props.request?.provider === provider() ? props.request.implementation : undefined
+          }
           onDone={props.onCancel}
         />
       </Show>
@@ -602,7 +612,7 @@ const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
         <Show when={mode() === "bake" && schedule() === "ttl"}>
           <label class="block space-y-1">
             <span class="text-xs text-fg-2">Re-bake every (hours)</span>
-            {/* Fractions allowed: notices default to 0.5 h (30 min). */}
+            {/* Fractions allowed: e.g. 0.5 h for notices. */}
             <input
               type="number"
               min="0"
@@ -657,6 +667,7 @@ const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
 };
 
 interface DatasetListProps {
+  cfg: ServerConfigController;
   /** Per-provider params sub-form registry, assembled by
    * `featureDatasetParams` and threaded down via Sidebar.tsx. */
   paramsComponents: DatasetParamsRegistry;
@@ -687,13 +698,16 @@ const DatasetListSection: Component<DatasetListProps> = (props) => {
   // until then so the form never mounts with no valid provider default.
   const [providers, setProviders] = createSignal<ProviderCatalogEntry[]>([]);
   const [regions, setRegions] = createSignal<Region[]>([]);
+  // The add form starts with "All charts" checked, so it waits for these.
+  const [regionsSettled, setRegionsSettled] = createSignal(false);
   const [listError, setListError] = createSignal("");
   const [loading, setLoading] = createSignal(true);
   const [busyId, setBusyId] = createSignal("");
   const [confirmDelete, setConfirmDelete] = createSignal("");
   // `""` for a fresh draft, `null` for none — `""` never collides with a
   // real `rowKey` (always has a `:`).
-  const [editing, setEditing] = createSignal<string | null>(null);
+  const [request, setRequest] = createSignal(takeDatasetDraft() ?? undefined);
+  const [editing, setEditing] = createSignal<string | null>(request() ? "" : null);
   const [actionError, setActionError] = createSignal("");
 
   const refresh = async () => {
@@ -716,6 +730,8 @@ const DatasetListSection: Component<DatasetListProps> = (props) => {
       setRegions(body.regions);
     } catch {
       /* regions stay empty; the form's select just shows none */
+    } finally {
+      setRegionsSettled(true);
     }
   };
   const regionName = (id: string | null): string | null =>
@@ -927,6 +943,7 @@ const DatasetListSection: Component<DatasetListProps> = (props) => {
 
   return (
     <AccordionSection value="datasets" title="Datasets" icon={Database}>
+      <SaveData cfg={props.cfg} />
       <Show
         when={!listError()}
         fallback={
@@ -1054,7 +1071,7 @@ const DatasetListSection: Component<DatasetListProps> = (props) => {
 
           {/* Gated on the provider catalog (not just `datasets`) having
               loaded — before then a fresh draft would default to an empty provider. */}
-          <Show when={creatableProviders(providers()).length > 0}>
+          <Show when={creatableProviders(providers()).length > 0 && regionsSettled()}>
             <Show
               when={editing() === ""}
               fallback={
@@ -1063,17 +1080,28 @@ const DatasetListSection: Component<DatasetListProps> = (props) => {
                 </Button>
               }
             >
-              <DatasetEditForm
-                regions={regions()}
-                providers={providers()}
-                existingIds={datasets().map((d) => d.id)}
-                paramsComponents={props.paramsComponents}
-                busy={false}
-                onCancel={() => setEditing(null)}
-                onSave={save}
-                groups={grouped().groups}
-                actions={groupActions}
-              />
+              {/* Opened by a cross-link, the form can sit below a long list. */}
+              <div
+                ref={(el) => {
+                  if (request()) requestAnimationFrame(() => el.scrollIntoView({ block: "start" }));
+                }}
+              >
+                <DatasetEditForm
+                  regions={regions()}
+                  providers={providers()}
+                  existingIds={datasets().map((d) => d.id)}
+                  paramsComponents={props.paramsComponents}
+                  busy={false}
+                  onCancel={() => {
+                    setEditing(null);
+                    setRequest(undefined);
+                  }}
+                  onSave={save}
+                  groups={grouped().groups}
+                  actions={groupActions}
+                  request={request()}
+                />
+              </div>
             </Show>
           </Show>
 

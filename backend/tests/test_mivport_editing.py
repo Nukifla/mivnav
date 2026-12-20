@@ -99,7 +99,7 @@ class FakeWrites(FakeMivport):
                                              "results": [self._edit(e) for e in body["edits"]]})
         if path.endswith("/review") and method == "PUT":
             return httpx.Response(200, json={"id": str(uuid.uuid4()), **body})
-        if path.startswith("/v1/reviews/") or path.startswith("/v1/photos/"):
+        if path.startswith(("/v1/reviews/", "/v1/photos/")) and method == "DELETE":
             return httpx.Response(204)
         if path.endswith("/photos") and method == "POST":
             if self.photo_status != 201:

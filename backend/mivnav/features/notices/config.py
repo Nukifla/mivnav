@@ -25,9 +25,13 @@ from mivnav.features.notices.ids import REGION_DK, REGION_GL, SOURCE_DK_NIORD
 DEFAULT_BASE_URL = "https://niord.dma.dk"
 
 
-#: Full pull of the feed (~1 MB, no gzip, no ETag upstream) every 30 min:
-#: navigational warnings change during the day and this is safety data.
-DEFAULT_TTL_S = 1800.0
+#: Full pull of the feed (~0.7 MB, no gzip, no ETag upstream) every 6 h: it is
+#: safety data, but the uplink is often cellular and every 30 min, with the
+#: side feeds, came to 60 MB a day. "Refresh" in the notices list pulls now.
+DEFAULT_TTL_S = 6 * 3600.0
+#: After a failed pull, try again this soon rather than a whole TTL later: the
+#: link comes and goes, and a failed attempt costs next to nothing.
+RETRY_S = 1800.0
 
 #: The dataset a boat starts with (first start, or migrated from the old
 #: slice). User decision 2026-10-03 (efs.md Q1): Greenland included.

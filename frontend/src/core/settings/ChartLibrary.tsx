@@ -1,9 +1,9 @@
-import { createResource, createSignal, For, onCleanup, Show, type Component } from "solid-js";
+import { createEffect, createResource, createSignal, For, on, onCleanup, Show, type Component } from "solid-js";
 import Library from "lucide-solid/icons/library";
 import type { components } from "../../api.generated";
-import type { ServerConfigController } from "../serverConfig";
+import { createOchartsLogin, OCHARTS_SCOPE, type ServerConfigController } from "../serverConfig";
 import { AccordionSection } from "../ui/Accordion";
-import { Button } from "../ui/Button";
+import { Button, buttonClass } from "../ui/Button";
 import { Toggle } from "../ui/Controls";
 import { EulaFrame } from "../chrome/EulaFrame";
 import { NOT_OFFICIAL_CHARTS } from "../ochartsLicence";
@@ -25,6 +25,9 @@ type InstallAcceptBody = components["schemas"]["InstallAcceptBody"];
 // (ChartSetsSection). This section is also the ONLY path to the irreversible
 // half of the o-charts relationship: registering this machine's fingerprint
 // to the account, which cannot be undone at o-charts.org (see `canRegister`).
+
+/** Where charts are bought; purchases then show up under "Your charts". */
+const SHOP_PAGE = "https://o-charts.org/shop/";
 
 interface OchartsStatus {
   credentials_present: boolean;
@@ -64,7 +67,13 @@ export interface UpdatesStatus {
   installed: { chart_id: string; name: string; edition: string; at: number }[];
   /** The freenauticalchart.net half of the last run: asked only about the
    * regions installed here, so `checked_at` stays null on a boat with none. */
-  fnc: { checked_at: number | null; error: string };
+  fnc: {
+    checked_at: number | null;
+    error: string;
+    /** Regions with a newer edition not downloaded, because the boat is saving
+     * data. Absent from an older server. */
+    available?: string[];
+  };
 }
 
 /** The one line under "Updates". Pulled out of the JSX and tested like
@@ -91,6 +100,9 @@ export function fncUpdatesSummary(u: UpdatesStatus | null | undefined, now: numb
   if (!u || u.fnc.checked_at == null) return "";
   const when = `checked ${ago(now - u.fnc.checked_at)}`;
   if (u.fnc.error) return `Free charts: could not update (${when}): ${u.fnc.error}`;
+  const available = u.fnc.available ?? [];
+  if (available.length > 0)
+    return `Free charts: new edition of ${available.join(", ")} available — ${when}.`;
   return `Free charts ${when}.`;
 }
 
@@ -124,6 +136,8 @@ interface ShopChart {
   order: string;
   quantity_id: string;
   slots: ShopSlot[];
+  /** Licence slots bought for this chart; 0 = the shop did not say. */
+  max_slots: number;
 }
 
 interface ShopState {
@@ -134,10 +148,30 @@ interface ShopState {
 
 /** Every condition on the one permanent act in this app: registering binds
  * this machine's fingerprint to a system name at o-charts.org for good, so
- * the shop must be connected on purpose, not already registered, nothing
+ * the shop must have answered, the machine not be registered yet, nothing
  * else in flight, and a name must be *typed* — no default to fall into. */
 export function canRegister(shop: ShopState | null, systemName: string, busy: boolean): boolean {
   return shop != null && !shop.registered && !busy && systemName.trim() !== "";
+}
+
+/** Where a purchased chart stands on this boat. The set directory carries the
+ * shop's chart code (`oeuSENC-DK-2026-1-49-base` → `DK`), the same match the
+ * server's updater makes (`editions.py`'s `chart_code`). */
+export function shopChartState(
+  chart: { chart_id: string; edition: string },
+  sets: readonly { id: string; edition: string }[],
+): "none" | "installed" | "other-edition" {
+  const mine = sets.filter(
+    (s) => /^oeu(SENC|RNC)/.test(s.id) && s.id.split("-")[1] === chart.chart_id,
+  );
+  if (mine.length === 0) return "none";
+  return mine.some((s) => s.edition === chart.edition) ? "installed" : "other-edition";
+}
+
+/** Licence slots used, as the sailor reads it before spending one. */
+export function licenceUse(used: number, max: number): { label: string; full: boolean } {
+  if (max <= 0) return { label: `${used} licences used`, full: false };
+  return { label: `${used}/${max} licences used`, full: used >= max };
 }
 
 // -- freenauticalchart.net (free CC0 charts, no account) ---------------------
@@ -212,12 +246,19 @@ const PHASE_LABEL: Record<string, string> = {
   cancelled: "Cancelled — licence agreement declined, nothing installed",
 };
 
+const INPUT =
+  "w-full rounded border border-line px-2 py-1 focus:border-accent focus:outline-none disabled:opacity-40";
+
 interface ChartLibraryProps {
-  /** For the one config field this section owns: `ocharts.auto_update`. */
+  /** For `ocharts.auto_update` and the o-charts login. */
   cfg: ServerConfigController;
   /** A set was installed or deleted: the catalog needs a refetch. */
   onCatalogChanged: () => void;
 }
+
+/** The shop's last answer, kept across openings of this surface: it takes
+ * seconds to reply, so show the previous list while asking again. */
+let lastShop: { user: string; state: ShopState } | null = null;
 
 /** Mounted with the sidebar: the status fetch and install poll start when a
  * sailor opens this surface and stop when they leave. An install outlives
@@ -226,7 +267,13 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
   const [status, { refetch: refetchStatus }] = createResource(() =>
     getJson<OchartsStatus>("/api/ocharts/status"),
   );
+  const login = createOchartsLogin(props.cfg);
+  const account = () => props.cfg.config()?.credentials.ocharts.user ?? "";
+  const signedIn = () => login.stored() && account() !== "";
   const [shop, setShop] = createSignal<ShopState | null>(null);
+  const [shopLoading, setShopLoading] = createSignal(false);
+  const [shopError, setShopError] = createSignal("");
+  const [showExpired, setShowExpired] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const [systemName, setSystemName] = createSignal("");
@@ -290,10 +337,38 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
     }
   };
 
-  const connect = () =>
-    act(async () => {
-      setShop(await getJson<ShopState>("/api/ocharts/shop/connect", { method: "POST" }));
-    });
+  // The account's charts load by themselves once signed in. Kept out of `act`:
+  // at sea this waits for a timeout, and must not disable the rest meanwhile.
+  let shopRequest = 0;
+  const connect = async () => {
+    const request = ++shopRequest;
+    setShopLoading(true);
+    setShopError("");
+    try {
+      const state = await getJson<ShopState>("/api/ocharts/shop/connect", { method: "POST" });
+      if (request !== shopRequest) return;
+      lastShop = { user: account(), state };
+      setShop(state);
+    } catch (e) {
+      if (request === shopRequest) setShopError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (request === shopRequest) setShopLoading(false);
+    }
+  };
+  createEffect(
+    on(
+      () => (signedIn() ? account() : ""),
+      (user) => {
+        shopRequest++; // whatever is in flight was for another login
+        if (lastShop?.user !== user) lastShop = null;
+        setShop(lastShop?.state ?? null);
+        setShopError("");
+        setShopLoading(false);
+        if (user) void connect();
+      },
+    ),
+  );
+  onCleanup(() => shopRequest++);
 
   const register = () =>
     act(async () => {
@@ -402,6 +477,11 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
       props.onCatalogChanged();
     });
 
+  const updatesFound = () =>
+    (updatesState()?.updates ?? []).length > 0 || (updatesState()?.fnc.available ?? []).length > 0;
+  const canSignIn = () =>
+    !props.cfg.busy() && login.user().trim() !== "" && login.password() !== "";
+
   const installState = () => install() ?? status()?.install ?? null;
 
   return (
@@ -424,12 +504,69 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
           </div>
         }
       >
+        <Show when={installState()}>
+          {(st) => (
+            <Show when={st().state !== "idle"}>
+              <section class="space-y-1">
+                <h3 class="font-medium">Install</h3>
+                <div class="text-xs">
+                  {st().detail && <span class="font-medium">{st().detail}: </span>}
+                  <span>{PHASE_LABEL[st().state] ?? st().state}</span>
+                  <Show when={st().state === "download"}> — {st().progress}%</Show>
+                </div>
+                <Show when={ACTIVE_INSTALL_STATES.has(st().state)}>
+                  <div class="h-1.5 w-full overflow-hidden rounded bg-chrome-2">
+                    {/* Only download has a real fraction; other phases pulse. */}
+                    <div
+                      class="h-full rounded bg-accent transition-all"
+                      classList={{ "animate-pulse": st().state !== "download" }}
+                      style={{
+                        width: st().state === "download" ? `${st().progress}%` : "100%",
+                      }}
+                    />
+                  </div>
+                </Show>
+                <Show when={st().state === "awaiting_eula" && st().eula}>
+                  {(eula) => (
+                    <div class="space-y-2">
+                      <p class="text-xs text-fg-2">
+                        Downloaded, not installed yet. Read the licence agreement that comes with
+                        this chart set; it is installed only once you accept it.
+                      </p>
+                      <EulaFrame id={eula().id} sets={[eula().set]} />
+                      <p class="text-xs font-medium">{NOT_OFFICIAL_CHARTS}</p>
+                      <div class="flex gap-2">
+                        <Button
+                          variant="primary"
+                          disabled={busy()}
+                          onClick={() => acceptEula(eula().id)}
+                        >
+                          Accept and install
+                        </Button>
+                        <Button disabled={busy()} onClick={declineEula}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </Show>
+                <Show when={st().state === "error"}>
+                  <p class="text-xs text-alarm">{st().error}</p>
+                </Show>
+                <Show when={st().state === "done"}>
+                  <p class="text-xs text-ok">Installed {st().set_id}.</p>
+                </Show>
+              </section>
+            </Show>
+          )}
+        </Show>
+
         <section class="space-y-1">
-          <h3 class="font-medium">Installed o-charts sets</h3>
+          <h3 class="font-medium">Installed charts</h3>
           <Show
             when={(status()?.sets ?? []).length > 0}
             fallback={
-              <p class="text-fg-2">{status.loading ? "Loading…" : "No o-charts sets installed."}</p>
+              <p class="text-fg-2">{status.loading ? "Loading…" : "No charts installed yet."}</p>
             }
           >
             <ul class="space-y-1">
@@ -496,11 +633,15 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
               <p class="text-xs text-alarm">{props.cfg.error()}</p>
             </Show>
             <p class="text-xs text-fg-2">
-              About once a day, when the boat has internet, newer editions of the installed
-              o-charts sets and free charts are downloaded and replace the old ones. No licence
-              slot is used.
+              Checked about once a day when the boat has internet. New editions replace the old ones
+              and use no licence slot.
             </p>
-            <Show when={status()?.credentials_present}>
+            <Show when={props.cfg.config()?.network?.save_data}>
+              <p class="text-xs text-notice">
+                Saving data: new editions are found but not downloaded until you tap “Update now”.
+              </p>
+            </Show>
+            <Show when={signedIn()}>
               <p class="text-xs" classList={{ "text-notice": !!updatesState()?.error }}>
                 {updatesSummary(updatesState(), Date.now() / 1000)}
               </p>
@@ -524,7 +665,7 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
                       </Show>
                       <Show when={u.awaiting_eula}>
                         <div class="text-notice">
-                          Its licence agreement changed — read and accept it under Install below.
+                          Its licence agreement changed — read and accept it under Install above.
                         </div>
                       </Show>
                     </li>
@@ -540,7 +681,8 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
               )}
             </For>
             <div class="flex gap-2">
-              <Show when={status()?.credentials_present}>
+              {/* One button: look first, then install what was found. */}
+              <Show when={signedIn() && !updatesFound()}>
                 <Button
                   disabled={busy() || updatesState()?.state !== "idle"}
                   onClick={checkUpdates}
@@ -548,11 +690,13 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
                   Check for updates
                 </Button>
               </Show>
-              {/* Always offered: it also brings the free charts up to date,
-                  which "Check for updates" (the shop's list) says nothing about. */}
-              <Show when={(status()?.sets ?? []).length > 0}>
+              {/* Without a login there is no shop list to check, only the free
+                  charts, which this brings up to date. */}
+              <Show
+                when={(status()?.sets ?? []).length > 0 && (updatesFound() || !signedIn())}
+              >
                 <Button
-                  variant={(updatesState()?.updates ?? []).length > 0 ? "primary" : "secondary"}
+                  variant={updatesFound() ? "primary" : "secondary"}
                   disabled={
                     busy() ||
                     updatesState()?.state !== "idle" ||
@@ -567,31 +711,82 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
         </section>
 
         <section class="space-y-2">
-          <h3 class="font-medium">o-charts shop</h3>
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="font-medium">o-charts</h3>
+            <a
+              href={SHOP_PAGE}
+              target="_blank"
+              rel="noopener noreferrer"
+              class={buttonClass({ class: "shrink-0" })}
+            >
+              Buy charts at o-charts.org
+            </a>
+          </div>
           <p class="text-xs font-medium">{NOT_OFFICIAL_CHARTS}</p>
-          <Show when={installState()?.state === "awaiting_eula"}>
-            <p class="text-xs text-notice">
-              An install is waiting for its licence agreement — see Install below.
-            </p>
-          </Show>
           <Show
-            when={status()?.credentials_present}
+            when={signedIn()}
             fallback={
-              // The env file this used to name is gone; point at the config form instead.
-              <p class="text-fg-2">
-                No o-charts login configured. Add one under{" "}
-                <span class="font-medium">o-charts account</span> below.
-              </p>
+              <form
+                class="space-y-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (canSignIn()) void login.save();
+                }}
+              >
+                <p class="text-xs text-fg-2">
+                  Sign in with your o-charts.org account to install the charts you bought. The login
+                  stays on the boat's server.
+                </p>
+                <input
+                  class={INPUT}
+                  aria-label="Email or username"
+                  placeholder="Email or username"
+                  autocomplete="off"
+                  autocapitalize="none"
+                  disabled={props.cfg.busy()}
+                  value={login.user()}
+                  onInput={(e) => login.setUser(e.currentTarget.value)}
+                />
+                <input
+                  class={INPUT}
+                  type="password"
+                  aria-label="Password"
+                  placeholder="Password"
+                  autocomplete="off"
+                  disabled={props.cfg.busy()}
+                  value={login.password()}
+                  onInput={(e) => login.setPassword(e.currentTarget.value)}
+                />
+                <Button type="submit" variant="primary" size="md" disabled={!canSignIn()}>
+                  Sign in
+                </Button>
+              </form>
             }
           >
-            <Show
-              when={shop()}
-              fallback={
-                <Button variant="primary" size="lg" disabled={busy()} onClick={connect}>
-                  {busy() ? "Connecting…" : "Connect to shop"}
+            <div class="flex items-center justify-between gap-2">
+              <p class="min-w-0 break-words">
+                Signed in as <span class="font-medium">{account()}</span>
+              </p>
+              <Button
+                class="shrink-0"
+                disabled={props.cfg.busy() || busy()}
+                onClick={() => void login.forget()}
+              >
+                Sign out
+              </Button>
+            </div>
+            <Show when={shopLoading() && !shop()}>
+              <p class="text-xs text-fg-2">Loading your charts…</p>
+            </Show>
+            <Show when={shopError()}>
+              <div class="space-y-1">
+                <p class="text-xs text-notice">Could not load your charts: {shopError()}</p>
+                <Button disabled={shopLoading()} onClick={() => void connect()}>
+                  Try again
                 </Button>
-              }
-            >
+              </div>
+            </Show>
+            <Show when={shop()}>
               {(state) => (
                 <>
                   <Show
@@ -604,7 +799,7 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
                         </p>
                         <div class="flex gap-2">
                           <input
-                            class="w-full rounded border border-line px-2 py-1 focus:border-accent focus:outline-none"
+                            class={INPUT}
                             placeholder="System name (e.g. boatpc)"
                             value={systemName()}
                             onInput={(e) => setSystemName(e.currentTarget.value)}
@@ -621,8 +816,9 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
                       </div>
                     }
                   >
-                    <p>
-                      Registered as <span class="font-medium">{state().system_name}</span>
+                    <p class="text-xs text-fg-2">
+                      This boat is registered as{" "}
+                      <span class="font-medium">{state().system_name}</span>.
                     </p>
                   </Show>
 
@@ -633,32 +829,46 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
                       fallback={<p class="text-fg-2">No charts in this account.</p>}
                     >
                       <ul class="space-y-1">
-                        <For each={state().charts}>
+                        <For each={state().charts.filter((c) => showExpired() || !c.expired)}>
                           {(chart) => {
                             const mySlot = () =>
                               chart.slots.find((s) => s.assigned_system === state().system_name) ??
                               null;
+                            const onBoat = () =>
+                              chart.expired ? "none" : shopChartState(chart, status()?.sets ?? []);
+                            const licences = licenceUse(
+                              chart.slots.filter((s) => s.assigned_system).length,
+                              chart.max_slots,
+                            );
                             const canInstall = () =>
+                              state().registered &&
                               !chart.expired &&
-                              (mySlot() !== null || (!!chart.order && !!chart.quantity_id));
+                              onBoat() !== "installed" &&
+                              (mySlot() !== null ||
+                                (!licences.full && !!chart.order && !!chart.quantity_id));
                             return (
                               <li class="rounded border border-line-2 p-2">
                                 <div class="flex items-center justify-between gap-2">
                                   <div>
                                     <div class="font-medium">{chart.name}</div>
                                     <div class="text-xs text-fg-2">
-                                      edition {chart.edition}
-                                      {chart.expired && " · expired"}
+                                      edition {chart.edition} · {licences.label}
                                       {!chart.expired &&
                                         !mySlot() &&
-                                        " · installing binds a license slot"}
+                                        (licences.full ? " · none left" : " · installing uses one")}
                                     </div>
                                   </div>
                                   <Show
                                     when={canInstall()}
                                     fallback={
                                       <span class="text-xs text-fg-3">
-                                        {chart.expired ? "expired" : "not installable"}
+                                        {chart.expired
+                                          ? "Expired"
+                                          : onBoat() === "installed"
+                                            ? "Installed"
+                                            : state().registered
+                                              ? "Not installable"
+                                              : "Register first"}
                                       </span>
                                     }
                                   >
@@ -670,7 +880,7 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
                                       }
                                       onClick={() => installChart(chart, mySlot())}
                                     >
-                                      Install
+                                      {onBoat() === "other-edition" ? "Update" : "Install"}
                                     </Button>
                                   </Show>
                                 </div>
@@ -679,20 +889,29 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
                           }}
                         </For>
                       </ul>
+                      <Show when={state().charts.some((c) => c.expired)}>
+                        <Button onClick={() => setShowExpired(!showExpired())}>
+                          {showExpired()
+                            ? "Hide expired"
+                            : `Show ${state().charts.filter((c) => c.expired).length} expired`}
+                        </Button>
+                      </Show>
                     </Show>
                   </div>
                 </>
               )}
             </Show>
           </Show>
+          <Show when={props.cfg.scope() === OCHARTS_SCOPE && props.cfg.error()}>
+            <p class="text-xs text-alarm">{props.cfg.error()}</p>
+          </Show>
         </section>
 
         <section class="space-y-2">
           <h3 class="font-medium">Free charts</h3>
           <p class="text-xs text-fg-2">
-            Public-domain (CC0) vector charts from freenauticalchart.net, built from BSH and
-            Rijkswaterstaat open data. No account and no licence — they install alongside the
-            o-charts sets above.
+            German and Dutch charts from freenauticalchart.net, built from BSH and Rijkswaterstaat
+            open data. No account needed.
           </p>
           <Show
             when={fnc()}
@@ -754,9 +973,9 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
         </section>
 
         <section class="space-y-1">
-          <h3 class="font-medium">Manual install</h3>
+          <h3 class="font-medium">Install from a file</h3>
           <label class="block text-xs text-fg-2">
-            Upload a chart zip (offline shop download)
+            A chart zip downloaded from o-charts.org
             <input
               type="file"
               accept=".zip"
@@ -770,63 +989,6 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
             />
           </label>
         </section>
-
-        <Show when={installState()}>
-          {(st) => (
-            <Show when={st().state !== "idle"}>
-              <section class="space-y-1">
-                <h3 class="font-medium">Install</h3>
-                <div class="text-xs">
-                  {st().detail && <span class="font-medium">{st().detail}: </span>}
-                  <span>{PHASE_LABEL[st().state] ?? st().state}</span>
-                  <Show when={st().state === "download"}> — {st().progress}%</Show>
-                </div>
-                <Show when={ACTIVE_INSTALL_STATES.has(st().state)}>
-                  <div class="h-1.5 w-full overflow-hidden rounded bg-chrome-2">
-                    {/* Only download has a real fraction; other phases pulse. */}
-                    <div
-                      class="h-full rounded bg-accent transition-all"
-                      classList={{ "animate-pulse": st().state !== "download" }}
-                      style={{
-                        width: st().state === "download" ? `${st().progress}%` : "100%",
-                      }}
-                    />
-                  </div>
-                </Show>
-                <Show when={st().state === "awaiting_eula" && st().eula}>
-                  {(eula) => (
-                    <div class="space-y-2">
-                      <p class="text-xs text-fg-2">
-                        Downloaded, not installed yet. Read the licence agreement that comes with
-                        this chart set; it is installed only once you accept it.
-                      </p>
-                      <EulaFrame id={eula().id} sets={[eula().set]} />
-                      <p class="text-xs font-medium">{NOT_OFFICIAL_CHARTS}</p>
-                      <div class="flex gap-2">
-                        <Button
-                          variant="primary"
-                          disabled={busy()}
-                          onClick={() => acceptEula(eula().id)}
-                        >
-                          Accept and install
-                        </Button>
-                        <Button disabled={busy()} onClick={declineEula}>
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </Show>
-                <Show when={st().state === "error"}>
-                  <p class="text-xs text-alarm">{st().error}</p>
-                </Show>
-                <Show when={st().state === "done"}>
-                  <p class="text-xs text-ok">Installed {st().set_id}.</p>
-                </Show>
-              </section>
-            </Show>
-          )}
-        </Show>
 
         <Show when={error()}>
           <p class="text-xs text-alarm">{error()}</p>

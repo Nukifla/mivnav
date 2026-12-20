@@ -38,6 +38,17 @@ export function implementationFor(source: PoiSource): string | null {
   return source === OVERPASS ? null : source;
 }
 
+/** The source ids the picker offers. OpenStreetMap is left out while its
+ * imports are off (Settings → Advanced), except for a saved dataset already
+ * on it, which must still show what it is. */
+export function sourceChoices(
+  current: PoiSource,
+  opts: { isNew: boolean; osmImports: boolean; others: readonly PoiSource[] },
+): PoiSource[] {
+  const osm = opts.osmImports || (!opts.isNew && current === OVERPASS);
+  return osm ? [OVERPASS, ...opts.others] : [...opts.others];
+}
+
 /** The source a draft should switch to, or `undefined` to leave it: a NEW
  * draft on OpenStreetMap moves to the first other source while OSM imports
  * are off (Settings → Advanced). A saved dataset is never switched. */
