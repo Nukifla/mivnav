@@ -73,7 +73,9 @@ def _stub_live_cache(runtime, tile):
             return tile
 
         def cached_tile(self, z: int, x: int, y: int):
-            return None
+            from mivnav.features.osm_world.live import LiveTileUnavailable
+
+            raise LiveTileUnavailable("not cached")
 
         def stats(self) -> dict:
             return {"tiles": 0, "bytes": 0, "budget": 0}
@@ -152,6 +154,26 @@ def test_tile_all_404s_without_caching_when_the_live_cache_itself_has_nothing(dc
     stub = _stub_live_cache(runtime, None)
     r = dc.get("/osm_world/tiles/all/9/100/100")
     assert r.status_code == 404
+    assert stub.calls == [(9, 100, 100)]
+
+
+def test_tile_all_503s_not_404s_when_the_live_tile_cannot_be_had(dc, runtime):
+    """Offline and not cached: an error, never a 404 — MapLibre draws a 404
+    as an empty tile (the basemap vanishes when zoomed in), but on an error
+    it keeps the deepest parent it can load, the baked tiles overzoomed."""
+    from mivnav.features.osm_world.live import LiveTileUnavailable
+
+    _set_datasets(runtime, [_on_demand_dataset(max_zoom=10)])
+    stub = _stub_live_cache(runtime, None)
+
+    async def unavailable(z: int, x: int, y: int):
+        stub.calls.append((z, x, y))
+        raise LiveTileUnavailable("offline")
+
+    stub.tile = unavailable
+    r = dc.get("/osm_world/tiles/all/9/100/100")
+    assert r.status_code == 503
+    assert r.headers["Cache-Control"] == "no-store"
     assert stub.calls == [(9, 100, 100)]
 
 
@@ -337,7 +359,7 @@ def test_saving_data_serves_only_what_is_cached(runtime, dc):
     _set_datasets(runtime, [{"id": "live", "provider": "osm_world", "name": "live", "mode": "live-cache"}])
     stub = _stub_live_cache(runtime, _live_tile())
     runtime.patch_config({"network": {"save_data": True}})
-    assert dc.get("/osm_world/tiles/all/12/2167/1276").status_code == 404
+    assert dc.get("/osm_world/tiles/all/12/2167/1276").status_code == 503
     assert stub.calls == []
     runtime.patch_config({"network": {"save_data": False}})
     assert dc.get("/osm_world/tiles/all/12/2167/1276").status_code == 200

@@ -1,6 +1,7 @@
-// One card per region-based provider (POI, satellite) in the Datasets
-// section: its datasets as a compact regions × sources grid, with one editor
-// for the whole grid. Behind it every cell is still its own dataset (own
+// One card per region-based provider (POI, satellite, OSM basemap) in the
+// Datasets section: its datasets as a compact regions × sources grid, plus
+// the provider's live cache if it has one, with one editor for the whole
+// card. Behind it every cell is still its own dataset (own
 // region, own directory) — see ./datasetGroups.ts for why and for the pure
 // grouping/save planning this renders.
 
@@ -30,6 +31,7 @@ import {
   planGroupSave,
   sharedSchedule,
   startRegionIds,
+  startLive,
   startSchedule,
   startVariants,
   variantKey,
@@ -79,15 +81,18 @@ export const DatasetGroupCard: Component<CommonProps & { group: DatasetGroup }> 
   const [error, setError] = createSignal("");
 
   const datasets = () => props.group.datasets;
+  /** Every dataset of the card, the live cache included — what Delete,
+   * Enable/Disable and the size total act on. */
+  const all = () => (props.group.live ? [...datasets(), props.group.live] : datasets());
   const status = () => groupStatus(props.group);
-  const size = () => datasets().reduce((n, d) => n + d.size, 0);
+  const size = () => all().reduce((n, d) => n + d.size, 0);
   const lastBake = () =>
     datasets()
       .map((d) => d.last_bake_at)
       .filter((x): x is string => !!x)
       .sort()
       .at(-1);
-  const anyEnabled = () => datasets().some((d) => d.enabled);
+  const anyEnabled = () => all().some((d) => d.enabled);
   const regionName = (id: string) => props.regions.find((r) => r.id === id)?.name ?? id;
   const label = (v: GroupVariant) =>
     variantLabel(props.providers, props.group.provider, v, props.group.variants);
@@ -145,61 +150,85 @@ export const DatasetGroupCard: Component<CommonProps & { group: DatasetGroup }> 
             </div>
             <div class="text-xs text-fg-2">
               {props.group.regionIds.length}{" "}
-              {props.group.regionIds.length === 1 ? "region" : "regions"} ·{" "}
-              {formatBytes(size())}
+              {props.group.regionIds.length === 1 ? "region" : "regions"}
+              {props.group.live ? " + live" : ""} · {formatBytes(size())}
               <Show when={lastBake()}>{(iso) => ` · Updated ${timeAgo(iso())}`}</Show>
             </div>
           </div>
-          <span class={`shrink-0 text-xs ${STATUS_TONE[status()]}`}>{STATUS_LABEL[status()]}</span>
+          <Show
+            when={datasets().length > 0}
+            fallback={<span class="shrink-0 text-xs text-ok">Live</span>}
+          >
+            <span class={`shrink-0 text-xs ${STATUS_TONE[status()]}`}>{STATUS_LABEL[status()]}</span>
+          </Show>
         </div>
 
         {/* Regions down, sources across. A cell is one dataset; tapping it
             selects it for its own Re-bake / log below. */}
-        <table class="w-full table-fixed text-xs">
-          <thead>
-              <tr class="text-left text-[11px] text-fg-3">
-                <th class="font-normal" />
-                <For each={props.group.variants}>
-                  {(v) => <th class="truncate px-1 font-normal">{label(v)}</th>}
-                </For>
-              </tr>
-            </thead>
-          <tbody>
-            <For each={props.group.regionIds}>
-              {(regionId) => (
-                <tr>
-                  <td class="truncate py-0.5 pr-1 text-fg-2">{regionName(regionId)}</td>
+        <Show when={props.group.regionIds.length > 0}>
+          <table class="w-full table-fixed text-xs">
+            <thead>
+                <tr class="text-left text-[11px] text-fg-3">
+                  <th class="font-normal" />
                   <For each={props.group.variants}>
-                    {(v) => {
-                      const ds = () => cellDataset(props.group, v, regionId);
-                      return (
-                        <td class="px-0.5 py-0.5">
-                          <Show when={ds()} fallback={<span class="px-1 text-fg-3">–</span>}>
-                            {(d) => (
-                              <button
-                                type="button"
-                                title={d().name}
-                                class={`w-full truncate rounded px-1 py-0.5 text-left tabular-nums hover:bg-chrome-2 ${
-                                  d().enabled ? STATUS_TONE[d().status] : "text-fg-3"
-                                }`}
-                                classList={{ "bg-chrome-2 ring-1 ring-line": selected() === d().id }}
-                                onClick={() => setSelected(selected() === d().id ? null : d().id)}
-                              >
-                                {cellText(d())}
-                              </button>
-                            )}
-                          </Show>
-                        </td>
-                      );
-                    }}
+                    {(v) => <th class="truncate px-1 font-normal">{label(v)}</th>}
                   </For>
                 </tr>
-              )}
-            </For>
-          </tbody>
-        </table>
+              </thead>
+            <tbody>
+              <For each={props.group.regionIds}>
+                {(regionId) => (
+                  <tr>
+                    <td class="truncate py-0.5 pr-1 text-fg-2">{regionName(regionId)}</td>
+                    <For each={props.group.variants}>
+                      {(v) => {
+                        const ds = () => cellDataset(props.group, v, regionId);
+                        return (
+                          <td class="px-0.5 py-0.5">
+                            <Show when={ds()} fallback={<span class="px-1 text-fg-3">–</span>}>
+                              {(d) => (
+                                <button
+                                  type="button"
+                                  title={d().name}
+                                  class={`w-full truncate rounded px-1 py-0.5 text-left tabular-nums hover:bg-chrome-2 ${
+                                    d().enabled ? STATUS_TONE[d().status] : "text-fg-3"
+                                  }`}
+                                  classList={{ "bg-chrome-2 ring-1 ring-line": selected() === d().id }}
+                                  onClick={() => setSelected(selected() === d().id ? null : d().id)}
+                                >
+                                  {cellText(d())}
+                                </button>
+                              )}
+                            </Show>
+                          </td>
+                        );
+                      }}
+                    </For>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </Show>
 
-        <Show when={selectedDs()}>
+        <Show when={props.group.live}>
+          {(l) => (
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="truncate text-fg-2" title={l().name}>
+                Live, whole world
+              </span>
+              <span class={`shrink-0 tabular-nums ${l().enabled ? "text-fg-2" : "text-fg-3"}`}>
+                {!l().enabled
+                  ? "Disabled"
+                  : l().size > 0
+                    ? `${formatBytes(l().size)} kept offline`
+                    : "Nothing kept yet"}
+              </span>
+            </div>
+          )}
+        </Show>
+
+      <Show when={selectedDs()}>
           {(d) => (
             <div class="space-y-1 rounded border border-line-2 bg-chrome-2/40 p-1.5">
               <div class="flex flex-wrap items-center gap-1">
@@ -259,13 +288,13 @@ export const DatasetGroupCard: Component<CommonProps & { group: DatasetGroup }> 
           fallback={
             <span class="flex flex-wrap items-center gap-1">
               <span class="text-xs text-fg-2">
-                Delete all {datasets().length} ({formatBytes(size())})?
+                Delete all {all().length} ({formatBytes(size())})?
               </span>
               <Button
                 variant="danger"
                 disabled={busy()}
                 onClick={() =>
-                  void each(datasets(), props.actions.remove).then(() => setConfirmDelete(false))
+                  void each(all(), props.actions.remove).then(() => setConfirmDelete(false))
                 }
               >
                 Really delete
@@ -277,7 +306,7 @@ export const DatasetGroupCard: Component<CommonProps & { group: DatasetGroup }> 
           }
         >
           <span class="flex flex-wrap gap-1">
-            <Show when={anyEnabled()}>
+            <Show when={anyEnabled() && datasets().length > 0}>
               <Show
                 when={status() !== "baking"}
                 fallback={
@@ -313,7 +342,7 @@ export const DatasetGroupCard: Component<CommonProps & { group: DatasetGroup }> 
               disabled={busy()}
               onClick={() =>
                 void each(
-                  datasets().filter((d) => d.enabled === anyEnabled()),
+                  all().filter((d) => d.enabled === anyEnabled()),
                   (d) => props.actions.setEnabled(d.id, !anyEnabled()),
                 )
               }
@@ -374,6 +403,9 @@ export const DatasetGroupEditForm: Component<
   );
   const initialTtl = props.group ? (shared?.ttl_s ?? null) : fresh.ttl_s;
   const [ttlHours, setTtlHours] = createSignal(initialTtl ? String(initialTtl / 3600) : "");
+  const [live, setLive] = createSignal(startLive(props.group));
+  /** Offer "Live, whole world" — a provider with a live cache (osm_world). */
+  const hasLive = () => catalog()?.live_cache === true;
   const [pending, setPending] = createSignal<GroupSavePlan | null>(null);
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal("");
@@ -387,8 +419,12 @@ export const DatasetGroupEditForm: Component<
 
   const plan = (): GroupSavePlan | null => {
     setError("");
-    if (regionIds().length === 0) {
-      setError("Pick at least one region (or Delete the whole card instead).");
+    if (regionIds().length === 0 && !(hasLive() && live())) {
+      setError(
+        hasLive()
+          ? "Pick a region or Live (or Delete the whole card instead)."
+          : "Pick at least one region (or Delete the whole card instead).",
+      );
       return null;
     }
     if (variants().length === 0) {
@@ -421,6 +457,7 @@ export const DatasetGroupEditForm: Component<
         variants: variants(),
         schedule: schedule(),
         ttl_s: ttl,
+        live: hasLive() ? live() : undefined,
       },
       props.regions,
       props.providers,
@@ -436,7 +473,7 @@ export const DatasetGroupEditForm: Component<
       for (const put of p.puts) await props.actions.put(put.id, put.body);
       for (const ds of p.deletes) await props.actions.remove(ds);
       await props.actions.refresh();
-      for (const put of p.puts.filter((x) => x.isNew)) {
+      for (const put of p.puts.filter((x) => x.isNew && x.body.mode === "bake")) {
         await props.actions.bake(put.id).catch(() => {
             /* shows as "Not baked" on the card; Bake from there */
           });
@@ -491,52 +528,74 @@ export const DatasetGroupEditForm: Component<
         </Show>
       </div>
 
-      <div class="space-y-1">
-        <span class="block text-xs text-fg-2">Sources</span>
-        <Index each={variants()}>
-          {(v, i) => (
-            <div class="space-y-1 rounded border border-line-2 p-1.5">
-              <Show
-                when={ParamsForm()}
-                fallback={<p class="text-xs text-fg-3">No options for this provider.</p>}
-              >
-                {(Comp) => (
-                  <Dynamic
-                    component={Comp()}
-                    provider={provider()}
-                    mode="bake"
-                    implementation={v().implementation}
-                    onImplementationChange={(impl: string | null) =>
-                      updateVariant(i, { implementation: impl })
-                    }
-                    region={props.regions.find((r) => r.id === regionIds()[0])}
-                    value={v().params}
-                    onChange={(params: Record<string, unknown>) => updateVariant(i, { params })}
-                    disabled={busy()}
-                    isNew={v().ids.length === 0}
-                  />
-                )}
-              </Show>
-              <Show when={variants().length > 1}>
-                <Button
-                  disabled={busy()}
-                  onClick={() => setVariants((vs) => vs.filter((_, j) => j !== i))}
+      <Show when={hasLive()}>
+        <label class="flex items-start gap-1.5 text-xs">
+          <input
+            type="checkbox"
+            class="mt-0.5"
+            checked={live()}
+            disabled={busy()}
+            onChange={(e) => setLive(e.currentTarget.checked)}
+          />
+          <span>
+            Live, whole world
+            <span class="block text-[11px] leading-snug text-fg-3">
+              Fetched online as you look, and kept so it still shows offline. Baked regions work
+              offline everywhere in them.
+            </span>
+          </span>
+        </label>
+      </Show>
+
+      {/* No options and one source (the OSM basemap): nothing to show. */}
+      <Show when={ParamsForm() || variants().length > 1}>
+        <div class="space-y-1">
+          <span class="block text-xs text-fg-2">Sources</span>
+          <Index each={variants()}>
+            {(v, i) => (
+              <div class="space-y-1 rounded border border-line-2 p-1.5">
+                <Show
+                  when={ParamsForm()}
+                  fallback={<p class="text-xs text-fg-3">No options for this provider.</p>}
                 >
-                  Remove source
-                </Button>
-              </Show>
-            </div>
-          )}
-        </Index>
-        <Button
-          disabled={busy()}
-          onClick={() =>
-            setVariants((vs) => [...vs, { implementation: null, params: {}, ids: [] }])
-          }
-        >
-          + Add source
-        </Button>
-      </div>
+                  {(Comp) => (
+                    <Dynamic
+                      component={Comp()}
+                      provider={provider()}
+                      mode="bake"
+                      implementation={v().implementation}
+                      onImplementationChange={(impl: string | null) =>
+                        updateVariant(i, { implementation: impl })
+                      }
+                      region={props.regions.find((r) => r.id === regionIds()[0])}
+                      value={v().params}
+                      onChange={(params: Record<string, unknown>) => updateVariant(i, { params })}
+                      disabled={busy()}
+                      isNew={v().ids.length === 0}
+                    />
+                  )}
+                </Show>
+                <Show when={variants().length > 1}>
+                  <Button
+                    disabled={busy()}
+                    onClick={() => setVariants((vs) => vs.filter((_, j) => j !== i))}
+                  >
+                    Remove source
+                  </Button>
+                </Show>
+              </div>
+            )}
+          </Index>
+          <Button
+            disabled={busy()}
+            onClick={() =>
+              setVariants((vs) => [...vs, { implementation: null, params: {}, ids: [] }])
+            }
+          >
+            + Add source
+          </Button>
+        </div>
+      </Show>
 
       <label class="block space-y-1">
         <span class="text-xs text-fg-2">Schedule</span>
@@ -585,9 +644,16 @@ export const DatasetGroupEditForm: Component<
                 }}
               >
                 <Show when={added().length > 0}>
-                  <p class="text-xs text-fg-2">Adds and bakes now:</p>
+                  <p class="text-xs text-fg-2">Adds now:</p>
                   <ul class="text-xs text-fg-2">
-                    <For each={added()}>{(x) => <li>· {x.body.name}</li>}</For>
+                    <For each={added()}>
+                      {(x) => (
+                        <li>
+                          · {x.body.name}
+                          {x.body.mode === "live-cache" ? " (fetched as you look)" : " (baked now)"}
+                        </li>
+                      )}
+                    </For>
                   </ul>
                 </Show>
                 <Show when={p().deletes.length > 0}>

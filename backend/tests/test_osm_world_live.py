@@ -20,7 +20,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mivnav.features.osm_world.live import LiveTile, OsmWorldLiveCache
+from mivnav.features.osm_world.live import LiveTile, LiveTileUnavailable, OsmWorldLiveCache
 
 
 def _build_fixture_archive(path: Path) -> None:
@@ -282,7 +282,8 @@ def test_live_cache_stops_asking_a_dead_upstream_and_answers_from_cache(tmp_path
         assert (await cache.tile(0, 0, 0)).data == first.data  # stale, after ONE probe
         assert len(attempts) == 1
         assert (await cache.tile(0, 0, 0)).data == first.data
-        assert await cache.tile(5, 1, 1) is None  # never cached: nothing, but instantly
+        with pytest.raises(live_mod.LiveTileUnavailable):  # never cached: unavailable, but instantly
+            await cache.tile(5, 1, 1)
         assert len(attempts) == 1
 
         clock["now"] += live_mod.UPSTREAM_DOWN_RETRY_S + 1
@@ -418,7 +419,8 @@ def test_cached_tile_is_served_however_old_and_never_asks_the_network(tmp_path: 
         lookback_days=1, refresh_s=0,
         http=httpx.AsyncClient(transport=httpx.MockTransport(no_network)),
     )
-    assert cache.cached_tile(12, 1, 2) is None
+    with pytest.raises(LiveTileUnavailable):
+        cache.cached_tile(12, 1, 2)
     tile = LiveTile(data=b"x", tile_compression=1, tile_type=1)
     cache._write_cache(12, 1, 2, tile)
     assert cache.cached_tile(12, 1, 2) == tile

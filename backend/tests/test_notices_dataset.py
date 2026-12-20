@@ -35,7 +35,7 @@ def test_a_first_start_seeds_one_notices_dataset(tmp_path):
     assert ds.implementation == "dk-niord" and ds.params == {"regions": ["dk", "gl"]}
     # and it is on disk, so a restart does not re-decide
     on_disk = json.loads((tmp_path / "config.json").read_text())
-    assert [d["id"] for d in on_disk["datasets"]] == ["notices-dk"]
+    assert [d["id"] for d in on_disk["datasets"] if d["provider"] == "notices"] == ["notices-dk"]
 
 
 def test_the_old_notices_slice_becomes_a_dataset(tmp_path):

@@ -38,7 +38,7 @@ from mivnav.config.base import Frozen
 from mivnav.feature import DatasetMode, IngestSchedule
 from mivnav.features.notices.config import NoticesConfig, default_notices_dataset
 from mivnav.features.ocharts.config import OchartsConfig
-from mivnav.features.osm_world.config import OsmWorldConfig
+from mivnav.features.osm_world.config import OsmWorldConfig, default_osm_world_datasets
 from mivnav.features.poi.config import PoiConfig
 from mivnav.features.poi.mivport.config import MivportConfig
 from mivnav.collision.config import CollisionConfig
@@ -344,12 +344,16 @@ class DatasetConfig(Frozen):
 def first_start_datasets() -> tuple[DatasetConfig, ...]:
     """The datasets a brand-new config starts with (``ConfigStore._seed``),
     not ``Config.datasets``' default — a ``Config()`` built in code stays
-    empty. Only notices to mariners: safety data that should work out of
-    the box (on a ttl schedule), where every other dataset is a deliberate
-    download the sailor sizes and places. A config that predates notices
-    datasets gets the same one by migration
-    (:func:`mivnav.config.migrate.migrate_notices_datasets`)."""
-    return (DatasetConfig.model_validate(default_notices_dataset()),)
+    empty. Notices to mariners: safety data that should work out of the box
+    (on a ttl schedule); a config that predates notices datasets gets the
+    same one by migration (:func:`mivnav.config.migrate.migrate_notices_datasets`).
+    And the basemap: the live whole-world cache plus an unbaked "All charts"
+    bake, one press from offline (:func:`default_osm_world_datasets`). Only
+    new boats — an existing one keeps the basemap datasets it chose."""
+    return tuple(
+        DatasetConfig.model_validate(d)
+        for d in (default_notices_dataset(), *default_osm_world_datasets())
+    )
 
 
 class SearchConfig(Frozen):

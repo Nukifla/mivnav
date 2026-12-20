@@ -28,7 +28,7 @@ from mivnav.api.deps import Runtime, get_runtime
 from mivnav.charts.pmtiles import COMPRESSION_GZIP, COMPRESSION_NONE, TILE_TYPE_MVT, PMTilesError, decompress
 from mivnav.feature import CacheDir, Feature
 from mivnav.features.osm_world.live import close_live_http_client
-from mivnav.features.osm_world.live import LiveTile
+from mivnav.features.osm_world.live import LiveTile, LiveTileUnavailable
 from mivnav.features.osm_world.provider import osm_world_data_provider
 from mivnav.features.osm_world.runtime import OsmWorldRuntime, build_osm_world_runtime
 from mivnav.features.osm_world.store import OsmWorldSet, OsmWorldStore
@@ -245,7 +245,13 @@ async def tile_all(
         return outcome
 
     if _live_serves(runtime, z):
-        live_tile = await runtime.live_tile(z, x, y)
+        try:
+            live_tile = await runtime.live_tile(z, x, y)
+        except LiveTileUnavailable:
+            # Not a 404: MapLibre draws a 404 as an empty tile (the basemap
+            # vanishes offline), but on an error it falls back to the
+            # deepest parent it can load — the baked tiles, overzoomed.
+            return Response(status_code=503, headers={**outcome.headers, "Cache-Control": NO_STORE})
         if live_tile is not None:
             return _live_tile_response(live_tile, request)
     return Response(status_code=404, headers={**outcome.headers, "Cache-Control": NO_STORE})

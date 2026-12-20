@@ -5,6 +5,7 @@ import {
   groupStatus,
   planGroupSave,
   sharedSchedule,
+  startLive,
   startRegionIds,
   startSchedule,
   startVariants,
@@ -282,5 +283,73 @@ describe("mixed schedules", () => {
     expect(plan.deletes).toEqual([]);
     expect(plan.puts).toHaveLength(1);
     expect(plan.puts[0]!.body).toMatchObject({ region_id: "se", schedule: "ttl", ttl_s: 86400 });
+  });
+});
+
+describe("the basemap's live cache on its card", () => {
+  const world: ProviderCatalogEntry = {
+    id: "osm_world",
+    label: "OSM world basemap",
+    creatable: true,
+    region_kind: "bbox",
+    live_cache: true,
+  };
+  const all = [...providers, world];
+  const bake = ds({ id: "world-dk", provider: "osm_world" });
+  const live = ds({ id: "world-live", provider: "osm_world", mode: "live-cache", region_id: null });
+  const makeId = (name: string, taken: readonly string[]) => {
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    return taken.includes(id) ? `${id}-2` : id;
+  };
+  const draft = (over: Partial<GroupDraft>): GroupDraft => ({
+    provider: "osm_world",
+    regionIds: ["dk"],
+    variants: [{ implementation: null, params: {}, ids: ["world-dk"] }],
+    schedule: "manual",
+    ttl_s: null,
+    ...over,
+  });
+
+  test("joins the same card as the baked regions, not a row of its own", () => {
+    const { groups, rest } = groupDatasets([bake, live], all);
+    expect(rest).toEqual([]);
+    expect(groups[0]!.live?.id).toBe("world-live");
+    expect(groups[0]!.datasets.map((d) => d.id)).toEqual(["world-dk"]);
+  });
+
+  test("a card of only the live cache has no regions", () => {
+    const g = groupDatasets([live], all).groups[0]!;
+    expect(g.regionIds).toEqual([]);
+    expect(g.live?.id).toBe("world-live");
+  });
+
+  test("ticking Live adds the one live-cache dataset, with no region", () => {
+    const g = groupDatasets([bake], all).groups[0]!;
+    const plan = planGroupSave(g, draft({ live: true }), regions, all, ["world-dk"], makeId);
+    expect(plan.deletes).toEqual([]);
+    expect(plan.puts).toHaveLength(1);
+    expect(plan.puts[0]!.isNew).toBe(true);
+    expect(plan.puts[0]!.body).toMatchObject({ mode: "live-cache", region_id: null, provider: "osm_world" });
+  });
+
+  test("unticking Live deletes it; leaving Live alone plans nothing", () => {
+    const g = groupDatasets([bake, live], all).groups[0]!;
+    const off = planGroupSave(g, draft({ live: false }), regions, all, ["world-dk", "world-live"], makeId);
+    expect(off.deletes.map((d) => d.id)).toEqual(["world-live"]);
+    const same = planGroupSave(g, draft({ live: true }), regions, all, ["world-dk", "world-live"], makeId);
+    expect(same).toEqual({ puts: [], deletes: [] });
+  });
+
+  test("a new basemap card starts with Live ticked", () => {
+    expect(startLive(undefined)).toBe(true);
+    expect(startLive(groupDatasets([bake], all).groups[0]!)).toBe(false);
+  });
+
+  test("a live cache of a provider without a region grid stays a plain row", () => {
+    const weather: ProviderCatalogEntry = {
+      id: "weather", label: "Weather", creatable: true, region_kind: "none", live_cache: true,
+    };
+    const w = ds({ id: "weather-live", provider: "weather", mode: "live-cache", region_id: null });
+    expect(groupDatasets([w], [...all, weather]).rest.map((d) => d.id)).toEqual(["weather-live"]);
   });
 });

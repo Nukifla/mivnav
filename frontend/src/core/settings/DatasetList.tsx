@@ -407,7 +407,6 @@ const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
   const groupedDraft = (): string | false =>
     isNew() &&
     props.actions !== undefined &&
-    mode() !== "live-cache" &&
     isGroupedProvider(props.providers.find((p) => p.id === provider()))
       ? provider()
       : false;
@@ -510,25 +509,6 @@ const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
         </Show>
       </Show>
 
-      {/* Kind is its OWN control, not a third Schedule option (jt rsmpwtmw):
-          a live cache has no cadence, so putting it in Schedule conflated
-          "when do we re-bake" with "does this bake at all". Above the card-editor
-          handoff: a live cache has no region grid, so it keeps this plain form. */}
-      <Show when={supportsLiveCache(props.providers, provider())}>
-        <label class="block space-y-1">
-          <span class="text-xs text-fg-2">Kind</span>
-          <select
-            class="w-full rounded border border-line px-2 py-1 focus:border-accent focus:outline-none"
-            value={mode()}
-            disabled={busy()}
-            onChange={(e) => setMode(e.currentTarget.value as "bake" | "live-cache")}
-          >
-            <option value="bake">Baked — downloaded to this boat</option>
-            <option value="live-cache">Live cache — fetched as you use it</option>
-          </select>
-        </label>
-      </Show>
-
       {/* Keyed on the provider id: switching provider remounts the card
           editor with that provider's own card state. */}
       <Show when={groupedDraft()} keyed>
@@ -578,6 +558,23 @@ const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
           </label>
         </Show>
 
+        {/* Kind is its OWN control, not a third Schedule option (jt rsmpwtmw):
+            a live cache has no cadence, so putting it in Schedule conflated
+            "when do we re-bake" with "does this bake at all". */}
+        <Show when={supportsLiveCache(props.providers, provider())}>
+          <label class="block space-y-1">
+            <span class="text-xs text-fg-2">Kind</span>
+            <select
+              class="w-full rounded border border-line px-2 py-1 focus:border-accent focus:outline-none"
+              value={mode()}
+              disabled={busy()}
+              onChange={(e) => setMode(e.currentTarget.value as "bake" | "live-cache")}
+            >
+              <option value="bake">Baked — downloaded to this boat</option>
+              <option value="live-cache">Live cache — fetched as you use it</option>
+            </select>
+          </label>
+        </Show>
         {/* Schedule is about a BAKE, so it is hidden entirely when there is no
             bake to schedule — an offered-but-inert control reads as a bug. */}
         <Show when={mode() === "bake"}>
