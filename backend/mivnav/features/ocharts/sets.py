@@ -25,7 +25,11 @@ __all__ = ["DEFAULT_RESCAN_INTERVAL"]
 
 log = logging.getLogger(__name__)
 
-CELL_EXTENSIONS = {".oesu", ".oesenc", ".senc", ".osenc"}
+# `.000` is an S-57 base cell; its `.001`, `.002`… update files sit beside it
+# and are applied when it is decoded (chartcore.s57), so they are not cells of
+# their own. They still change the set's `dir_sequence` — and with it every
+# cache key and ETag — when installed or replaced.
+CELL_EXTENSIONS = {".oesu", ".oesenc", ".senc", ".osenc", ".000"}
 
 _ID_OK = re.compile(r"^[A-Za-z0-9._-]+$")
 
