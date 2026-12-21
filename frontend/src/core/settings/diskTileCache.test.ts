@@ -71,7 +71,12 @@ describe("pretileProgress", () => {
     expect(p.label).toContain("2 failed");
   });
 
-  test("stopped when overview cells do not fit", () => {
-    expect(pretileProgress({ state: "oversized" }).busy).toBe(false);
+  test("oversized warming still shows the pre-render's progress", () => {
+    const p = pretileProgress({
+      state: "oversized",
+      pretile: { state: "rendering 7/15/38", total: 1000, done: 250, rendered: 240, failed: 0 },
+    });
+    expect(p.busy).toBe(true);
+    expect(p.label).toBe("Working 25% (250 of 1,000)");
   });
 });

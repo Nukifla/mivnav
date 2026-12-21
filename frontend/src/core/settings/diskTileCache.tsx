@@ -84,8 +84,8 @@ export interface PretileProgress {
 /** Pure, so it is testable without a DOM. */
 export function pretileProgress(w: WarmStatus | null | undefined): PretileProgress {
   if (!w || w.state === "disabled") return { label: "Off", pct: null, busy: false };
-  if (w.state === "oversized")
-    return { label: "Stopped: overview cells exceed the cell cache", pct: null, busy: false };
+  // "oversized" ends only the overview warming; the pre-render carries on,
+  // so it reads from `pretile` like any other state.
   const p = w.pretile;
   if (!p || p.state === "disabled") return { label: "Off", pct: null, busy: false };
   if (p.state === "complete") {
