@@ -70,6 +70,15 @@ fn osenc_err(e: OsencError) -> PyErr {
     }
 }
 
+fn s57_err(e: crate::s57::S57Error) -> PyErr {
+    match e {
+        crate::s57::S57Error::Io(ref io) if io.kind() == std::io::ErrorKind::NotFound => {
+            pyo3::exceptions::PyFileNotFoundError::new_err(e.to_string())
+        }
+        _ => ChartError::new_err(e.to_string()),
+    }
+}
+
 fn state_str(s: OexState) -> &'static str {
     match s {
         OexState::Unknown => "unknown",
@@ -302,8 +311,10 @@ fn cached_parts<'a>(
 #[pymethods]
 impl Cell {
     /// Open and fully decode a chart cell. Plain files read directly;
-    /// encrypted `.oesu`/`.oesenc` go through `daemon` with `key`. Without
-    /// `s52`, ATON `sym_s`/`lbl_*` stay absent (documented graceful skip).
+    /// encrypted `.oesu`/`.oesenc` go through `daemon` with `key`; an S-57
+    /// base cell (`.000`) is read by the pure-Rust S-57 reader with its
+    /// sibling `.001`… updates applied. Without `s52`, ATON `sym_s`/`lbl_*`
+    /// stay absent (documented graceful skip).
     #[staticmethod]
     #[pyo3(signature = (path, key="", daemon=None, s52=None))]
     fn open(
@@ -316,8 +327,12 @@ impl Cell {
         let daemon = daemon.as_deref();
         let s52 = s52.as_deref();
         py.detach(|| {
-            let stream = open_stream(daemon, &path, key, false)?;
-            let mut cell = osenc::read_cell(stream).map_err(osenc_err)?;
+            let mut cell = if crate::s57::is_base_cell(&path) {
+                crate::s57::read_cell(&path, &Default::default()).map_err(s57_err)?
+            } else {
+                let stream = open_stream(daemon, &path, key, false)?;
+                osenc::read_cell(stream).map_err(osenc_err)?
+            };
             crate::derive::apply_with(&mut cell, s52.map(|s| &s.data));
             let approx_bytes = cell_bytes(&cell);
             let feature_count = cell.features.len();
@@ -570,7 +585,8 @@ fn llbox_tuple(b: &LLBox) -> (f64, f64, f64, f64) {
 
 /// Header-only cell identification (name/edition/update/scale/extent). Uses
 /// the header-only daemon command for encrypted cells — cheap enough for
-/// startup scans of a whole chart set.
+/// startup scans of a whole chart set. For an S-57 `.000` the edition and
+/// update are those after applying its sibling update files.
 #[pyfunction]
 #[pyo3(signature = (path, key="", daemon=None))]
 fn read_header<'py>(
@@ -581,6 +597,14 @@ fn read_header<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let daemon_ref = daemon.as_deref();
     let header = py.detach(|| {
+        if crate::s57::is_base_cell(&path) {
+            let h = crate::s57::read_header(&path).map_err(s57_err)?;
+            return Ok(osenc::CellHeader {
+                meta: h.meta,
+                extent: h.extent,
+                coverage: h.coverage,
+            });
+        }
         let stream = open_stream(daemon_ref, &path, key, true)?;
         osenc::read_header(stream).map_err(osenc_err)
     })?;
@@ -4366,9 +4390,13 @@ fn build_raster_pmtiles(
 }
 
 /// Is this file a chart this bridge can open, and does it need the daemon?
-/// Returns "oesu" / "oesenc" / "senc" or None.
+/// Returns "oesu" / "oesenc" (daemon), "senc" or "s57" (S-57 base cell,
+/// `.000`; read directly with its update files) or None.
 #[pyfunction]
 fn chart_kind(path: PathBuf) -> Option<&'static str> {
+    if crate::s57::is_base_cell(&path) {
+        return Some("s57");
+    }
     match ChartKind::from_path(&path)? {
         ChartKind::Oesu => Some("oesu"),
         ChartKind::Oesenc => Some("oesenc"),
