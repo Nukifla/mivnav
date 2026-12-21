@@ -404,3 +404,17 @@ def test_planning_stops_at_shutdown(monkeypatch) -> None:
     monkeypatch.setattr(warm, "PLAN_SLICE_S", 0.0)
     w._pretile_tiles_py([cell], 11)
     assert rests == [warm.PLAN_REST_S], "planning must end at its first rest"
+
+
+def test_an_oversized_plan_still_reaches_the_pre_render(svc) -> None:
+    """Oversized ends the overview warming, not the disk pre-render: with a
+    large chart library the pre-render is what makes zooming out fast."""
+    svc.cells = SingleFlightLRU(100)
+    svc.sizes = {"GEN": 80, "COAST": 80, "APPR": 80}
+    w = CellWarmer(svc, **FAST)
+    try:
+        w.start()
+        assert _until(lambda: w.state == "oversized"), w.state
+        assert _until(lambda: w.pretile["state"] != "not started"), w.pretile
+    finally:
+        w.stop()

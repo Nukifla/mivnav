@@ -177,13 +177,14 @@ class CellWarmer:
         if self._stop.wait(self.startup_grace):
             return
         while not self._stop.is_set():
-            try:
-                self._sweep()
-            except Exception:  # noqa: BLE001 — a warm failure must never kill the thread
-                log.exception("o-charts cell warming sweep failed")
-                self.state = "error"
-            if self.state == "oversized":
-                return
+            # Oversized ends the overview warming for good, but not the
+            # pre-render: that writes tiles to disk and needs no cells held.
+            if self.state != "oversized":
+                try:
+                    self._sweep()
+                except Exception:  # noqa: BLE001 — a warm failure must never kill the thread
+                    log.exception("o-charts cell warming sweep failed")
+                    self.state = "error"
             try:
                 self._pretile_sweep()
             except Exception:  # noqa: BLE001 — same isolation as the cell sweep
