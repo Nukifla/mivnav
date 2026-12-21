@@ -454,7 +454,7 @@ class EncInstallJob:
             _write_marker(new_dir, plan.provider, {k: v for k, v in catalogs.items() if k in used},
                           charts, when)
             (new_dir / "Chartinfo.txt").write_text(
-                f"ChartInfo:{plan.provider.name} ENC;{when.date().isoformat()}\n"
+                f"ChartInfo:{set_title(plan.provider)};{when.date().isoformat()}\n"
             )
             self.sets_dir.mkdir(parents=True, exist_ok=True)
             os.rename(new_dir, self.sets_dir / set_id)
@@ -494,6 +494,13 @@ class EncInstallJob:
                 time.sleep(self._retry_wait * (attempt + 1))
         assert last is not None
         raise last
+
+
+def set_title(provider: Provider) -> str:
+    """``NOAA Office of Coast Survey ENC``; a catalogue label that already
+    says ENC (``Germany Inland ENC Charts``) as it is."""
+    name = provider.name.replace(";", ",")
+    return name if "ENC" in name.split() else f"{name} ENC"
 
 
 def _failed_text(failed: dict[str, str], n: int) -> str:
