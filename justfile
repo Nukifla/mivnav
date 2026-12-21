@@ -133,9 +133,9 @@ fmt:
     cd {{ chartcore }} && cargo fmt
 
 # chartcore: cargo test. Two passes: the default (gdal-free) build is what the
-# Pi wheel is compiled as — it must stay green with the S-57 ingest path gated
-# out (`s57-ingest` off) — and then `--features s57-ingest` so the dev box keeps
-# running the GDAL-backed s57/golden/derive tests that the default pass skips.
+# Pi wheel is compiled as (the S-57 reader is pure Rust and in it), and then
+# `--features s57-ingest`, which adds the GDAL-backed S-57 reader as an oracle
+# the pure one must match (`tests/s57_oracle.rs`).
 test-chartcore:
     cd {{ chartcore }} && cargo test
     cd {{ chartcore }} && cargo test --features s57-ingest
@@ -249,13 +249,10 @@ sync-chartcore-if-stale:
         just sync-chartcore
     fi
 
-# Re-ingest the fixture cell to the archive the dev backend serves.
-# Needs `--features s57-ingest`: the `.000` reader and this CLI bin are gated
-# behind it (GDAL-backed, dev-box-only — the Pi wheel links no libgdal). The
-# bin also carries `required-features = ["s57-ingest"]`, so without the flag
-# `cargo run --bin chartcore` errors out rather than silently doing nothing.
+# Re-ingest the fixture cell to the archive the dev backend serves (pure-Rust
+# S-57 reader; no GDAL needed).
 ingest:
-    cd {{ chartcore }} && cargo run --release --quiet --features s57-ingest --bin chartcore -- \
+    cd {{ chartcore }} && cargo run --release --quiet --bin chartcore -- \
         ingest {{ cell }} -o {{ pmtiles }}
 
 # --- frontend ----------------------------------------------------------
