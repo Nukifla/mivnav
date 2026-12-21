@@ -41,7 +41,18 @@ def file_key(cs: OchartsSet, cell: CellInfo) -> str | None:
         st = cell.path.stat()
     except OSError:
         return None
-    return f"{cs.id}/{cell.path.name}|{st.st_size}|{st.st_mtime_ns}"
+    key = f"{cs.id}/{cell.path.name}|{st.st_size}|{st.st_mtime_ns}"
+    if cell.path.suffix.lower() == ".000":
+        # An S-57 cell's content is its base file plus its .001… updates: a
+        # new update must not reuse the old digest and carry stale tiles over.
+        for upd in sorted(cell.path.parent.glob(f"{cell.path.stem}.[0-9][0-9][0-9]")):
+            if upd.suffix != cell.path.suffix:
+                try:
+                    u = upd.stat()
+                except OSError:
+                    continue
+                key += f"|{upd.suffix}:{u.st_size}:{u.st_mtime_ns}"
+    return key
 
 
 def cell_digest(decoded, coverage) -> str:

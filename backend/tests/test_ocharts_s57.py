@@ -117,3 +117,17 @@ def test_new_update_file_changes_the_set_sequence(tmp_path: Path) -> None:
     # the update moves the coastline north: extent grows
     assert after.bounds != old_bounds
     assert after.bounds[3] > old_bounds[3]
+
+
+def test_digest_key_changes_when_an_update_file_arrives(tmp_path):
+    from types import SimpleNamespace
+
+    from mivnav.features.ocharts.digests import file_key
+
+    base = tmp_path / "US5TEST1.000"
+    base.write_bytes(b"x")
+    cs = SimpleNamespace(id="enc-noaa")
+    cell = SimpleNamespace(path=base)
+    before = file_key(cs, cell)
+    (tmp_path / "US5TEST1.001").write_bytes(b"u")
+    assert file_key(cs, cell) != before
