@@ -1,11 +1,6 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-// Golden checks on the decoded NOAA `.000` fixture — needs the GDAL-backed
-// reader, so the whole file compiles out of the default (gdal-free) build.
-// See the `s57-ingest` feature in Cargo.toml.
-#![cfg(feature = "s57-ingest")]
-
 //! Phase 5 golden tests: the aids-&-hazards derived attributes on the real
 //! NOAA fixture cell (US5OAKIQ.000 — 20 LIGHTS, 15 BCNLAT, 4 BCNSPP,
 //! 16 DAYMAR, 6 OBSTRN, 3 WRECKS, 6 RESARE, 6 CTNARE).

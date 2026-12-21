@@ -1,11 +1,6 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-// GDAL-backed `.000` ingest — dev-box-only, off the Pi wheel. Whole file
-// compiles out of the default (gdal-free) build, same reasoning as
-// `tests/mivnav_tss_us5oakee.rs`. See the `s57-ingest` feature in Cargo.toml.
-#![cfg(feature = "s57-ingest")]
-
 //! Phase 7 (§11) directional / buoyage semantics, proven on the SAME real
 //! NOAA ENC cell `tests/mivnav_tss_us5oakee.rs` uses — `US5OAKEE.000`,
 //! which charts a real `TSSLPT` traffic lane with a real `ORIENT` plus

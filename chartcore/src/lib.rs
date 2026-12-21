@@ -15,9 +15,8 @@ pub mod osenc;
 pub mod pmtiles;
 pub mod routing;
 pub mod s52;
-// S-57 `.000` decode is GDAL-backed and dev-box-only (`just ingest`); gated
-// so the Pi wheel links no libgdal. See CLAUDE.md / the `s57-ingest` feature.
-#[cfg(feature = "s57-ingest")]
+// S-57 `.000` decode is pure Rust (default build, Pi wheel included); its
+// GDAL-backed twin `s57::gdal` stays behind `s57-ingest` as a test oracle.
 pub mod s57;
 mod union_find;
 mod varint;

@@ -9,7 +9,7 @@ use gdal::vector::geometry_type_to_name;
 use gdal::vector::Feature as OgrFeature;
 use gdal::vector::{FieldValue, Geometry as OgrGeometry, OGRwkbGeometryType as Wkb};
 
-use super::S57Error;
+use super::GdalS57Error as S57Error;
 use crate::coords::lat_lon_to_world;
 use crate::model::{AttrValue, CellMeta, Feature, Geometry, PointZ, Polygon};
 
