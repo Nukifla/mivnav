@@ -1,0 +1,47 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<IENCU37ProductCatalog>
+<Header>
+<title>IENC U37 Product Catalog</title>
+<date_created>12/01/2026</date_created>
+<time_created>21:18:25</time_created>
+<ref_spec>USACE IENC Product Catalog Technical Specifications</ref_spec>
+<ref_spec_vers>1</ref_spec_vers>
+</Header>
+<Cell>
+<name>U37AG001</name>
+<location>
+<from>Pittsburgh, PA</from>
+<to>Allegheny Lock No. 8</to>
+</location>
+<river_name>Allegheny</river_name>
+<river_miles>
+<begin>1</begin>
+<end>46</end>
+</river_miles>
+<area>
+<north>40.821667</north>
+<south>40.44224</south>
+<east>-79.514143</east>
+<west>-80.012797</west>
+</area>
+<edition>22.16</edition>
+<shp_file>
+<location>https://ienccloud.us/ienc/products/files/u37/ienc_shp/U37AG001_shape.zip</location>
+<date_posted>07/01/2026</date_posted>
+<time_posted />
+<file_size />
+</shp_file>
+<s57_file>
+<location>https://ienccloud.us/ienc/products/files/u37/ienc_s57/U37AG001.zip</location>
+<date_posted>06/30/2026</date_posted>
+<time_posted>09:40</time_posted>
+<file_size>7.7 MB</file_size>
+</s57_file>
+<kml_file>
+<location>https://ienccloud.us/ienc/products/files/u37/ienc_kml/U37AG001.kmz</location>
+<date_posted>10/21/2025</date_posted>
+<time_posted />
+<file_size />
+</kml_file>
+</Cell>
+</IENCU37ProductCatalog>

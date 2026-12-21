@@ -54,15 +54,18 @@ def set_family(set_id: str) -> tuple[str, str] | None:
 
 #: ``fnc-de-2026-12-13`` (``fnc.set_id_for``): the zip's directory, dated.
 _FNC_ID = re.compile(r"^(fnc-.+)-\d{4}-\d{2}-\d{2}$")
+#: ``enc-noaa-20261221-082911`` (``enc_install._set_id``): provider, dated.
+_ENC_ID = re.compile(r"^(enc-.+)-\d{8}-\d{6}$")
 
 
 def set_key(set_id: str) -> str:
     """What every edition of one chart set shares (``oeuSENC-DK``,
-    ``fnc-de``), or the id itself when its name says nothing of editions."""
+    ``fnc-de``, ``enc-noaa``), or the id itself when its name says nothing
+    of editions."""
     family = set_family(set_id)
     if family is not None:
         return "-".join(family)
-    match = _FNC_ID.match(set_id)
+    match = _FNC_ID.match(set_id) or _ENC_ID.match(set_id)
     return match.group(1) if match else set_id
 
 
