@@ -5,20 +5,12 @@
 //! the RAM-only OSENC → derive → tile pipeline.
 
 use chartcore::coords::LLBox;
-use chartcore::mvt::{decode::decode_tile, zoom_range_for_scale, CellTiler};
-use chartcore::osenc::write::{reference_point, sm, RawTuple, SencWriter};
-// The `.000`-cell half of this file needs the GDAL-backed reader; gated so
-// the default (gdal-free) build still runs the pure-Rust OSENC pipeline test
-// below — the o-charts path the Pi actually serves. See the `s57-ingest`
-// feature in Cargo.toml.
-#[cfg(feature = "s57-ingest")]
 use chartcore::mvt::build_tileset;
-#[cfg(feature = "s57-ingest")]
+use chartcore::mvt::{decode::decode_tile, zoom_range_for_scale, CellTiler};
 use chartcore::mvt::{drop_scamin_hidden_tile, ScaminBias};
-#[cfg(feature = "s57-ingest")]
+use chartcore::osenc::write::{reference_point, sm, RawTuple, SencWriter};
 use chartcore::s57::{read_cell, S57OpenOptions};
 
-#[cfg(feature = "s57-ingest")]
 fn fixture_path() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/US5OAKIQ.000")
 }
@@ -31,7 +23,6 @@ fn fixture_path() -> std::path::PathBuf {
 /// (`build_tileset` bakes it in; the serve path applies `drop_scamin_hidden_tile`
 /// to the single-cell cut), so the comparison finalizes the raw cut the same
 /// way. The drop is byte-identical because both feed it the same raw cut bytes.
-#[cfg(feature = "s57-ingest")]
 #[test]
 fn cut_matches_build_tileset_on_real_cell() {
     let mut cell = read_cell(&fixture_path(), &S57OpenOptions::default()).expect("fixture reads");

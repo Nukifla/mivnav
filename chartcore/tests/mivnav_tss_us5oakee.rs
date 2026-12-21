@@ -1,11 +1,6 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-// GDAL-backed `.000` ingest — dev-box-only, off the Pi wheel. Whole file
-// compiles out of the default (gdal-free) build, same reasoning as
-// `tests/s57_read.rs`. See the `s57-ingest` feature in Cargo.toml.
-#![cfg(feature = "s57-ingest")]
-
 //! `Portal::touches_tss`/`TopologyWeights::tss_avoidance_weight` (Phase 5),
 //! proven on a REAL charted Traffic Separation Scheme — the mirror image of
 //! `tests/mivnav_fairway_de6osbrh.rs`'s fairway proof, and the same kind of
@@ -61,6 +56,10 @@
 //!   NOAA cell's unambiguous public-domain status.
 //!
 //! ## Why this is chartcore-only (no backend HTTP-level TSS test)
+//!
+//! (Historical: `chartcore::s57` is now a pure-Rust reader in the default
+//! build and the Pi wheel, and the backend serves `.000` sets, so the
+//! reasoning below no longer holds; kept for the record.)
 //!
 //! Unlike the FNC fixtures (which are plain OSENC despite their `.S57`
 //! name — see `backend/data/fnc/SOURCE.txt`), a NOAA ENC `.000` file is

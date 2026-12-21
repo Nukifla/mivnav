@@ -36,10 +36,9 @@
 //! (`DE6OSTIM.S57` — a real harbour with moles and a narrow channel;
 //! `DE6OSBRH.S57` — a real charted fairway). Neither charts a passage the
 //! raster genuinely *closes*, an `UNSARE`, or a `RESARE` restricted area,
-//! and the one compact real TSS cell (`US5OAKEE.000`) is GDAL-only. Those
+//! and the one compact real TSS cell (`US5OAKEE.000`) is S-57. Those
 //! §23 shapes are `#[ignore]`d stubs here with a one-line reason each;
-//! the TSS case runs in `mivnav_regression_us5oakee.rs` under the
-//! `s57-ingest` feature.
+//! the TSS case runs in `mivnav_regression_us5oakee.rs`.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -414,6 +413,6 @@ fn unsurveyed_area_transit() {}
 fn restricted_area_entry() {}
 
 #[test]
-#[ignore = "TSS-against-flow runs in mivnav_regression_us5oakee.rs (feature s57-ingest) — \
-            the only compact real TSS cell is GDAL-only"]
+#[ignore = "TSS-against-flow runs in mivnav_regression_us5oakee.rs — \
+            the only compact real TSS cell is an S-57 .000"]
 fn traffic_separation_scheme() {}

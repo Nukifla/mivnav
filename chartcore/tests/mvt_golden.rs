@@ -1,11 +1,6 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-// Golden tiles built from the decoded NOAA `.000` fixture (and the ingest
-// CLI), so this needs the GDAL-backed reader; the whole file compiles out of
-// the default (gdal-free) build. See the `s57-ingest` feature in Cargo.toml.
-#![cfg(feature = "s57-ingest")]
-
 //! Golden-tile tests: NOAA fixture cell → MVT tileset → PMTiles archive →
 //! decode fixed z/x/y tiles and assert layer names, feature counts and
 //! spot-checked geometry.

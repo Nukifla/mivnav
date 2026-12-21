@@ -1,0 +1,12 @@
+Small S-57 test cells from GDAL's autotest suite (autotest/ogr/data/s57/,
+GDAL commit b5fd6513436efc2b211a059242fecca3d099dea0, MIT licence). Used by
+chartcore/tests/s57_read_pure.rs and tests/s57_oracle.rs; expected values
+come from GDAL's own autotest/ogr/ogr_s57.py.
+
+- bug1526.000: national attributes (NATF) in UCS-2, lexical level 2
+- bug2147_3R7D0889.000: line feature with disconnected edges (multilinestring)
+- fake_s57_straight_edge_update.000/.001: edge coordinates updated with SG2D
+  but no SGCC (GDAL issue #5306; fixed after GDAL 3.10)
+- fake_s57_straight_edge_update_sgcc.000/.001: the same update with SGCC
+- fake_s57_update_dsid.000/.001: update changing DSID edition fields
+- fake_s57_variant_C151.000: zero-length record (ISO 8211 Annex C.1.5.1)

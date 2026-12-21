@@ -1,11 +1,6 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-// GDAL-backed `.000` ingest — dev-box-only, off the Pi wheel. Whole file
-// compiles out of the default (gdal-free) build, same as
-// `tests/mivnav_directional_us5oakee.rs` / `tests/mivnav_tss_us5oakee.rs`.
-#![cfg(feature = "s57-ingest")]
-
 //! §23's Traffic Separation Scheme case, on the real NOAA ENC cell
 //! `US5OAKEE.000` (San Francisco Bay approach — a real charted `TSSLPT`
 //! lane with a real `ORIENT`, plus real `BOYLAT` marks). The gdal-free

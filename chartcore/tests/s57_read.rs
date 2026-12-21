@@ -1,12 +1,7 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-// GDAL-backed `.000` ingest — dev-box-only, off the Pi wheel. Whole file
-// compiles out of the default (gdal-free) build. See the `s57-ingest`
-// feature in Cargo.toml.
-#![cfg(feature = "s57-ingest")]
-
-//! Integration tests for the GDAL-backed S-57 reader against a real NOAA
+//! Integration tests for the S-57 reader against a real NOAA
 //! ENC cell.
 //!
 //! Fixture: `US5OAKIQ.000` (edition 1, update 0, 1:12000 harbor cell,
