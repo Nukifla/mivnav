@@ -1006,6 +1006,28 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
           onInstallStarted={(st) => setInstall((prev) => ({ ...(prev ?? EMPTY_INSTALL), ...st }))}
           installsFinished={installsFinished}
         />
+        {/* The Install block sits at the top of the section, out of sight
+            from here: repeat the progress where the install was started. */}
+        <Show when={installState()}>
+          {(st) => (
+            <Show when={ACTIVE_INSTALL_STATES.has(st().state)}>
+              <div class="space-y-1">
+                <div class="text-xs">
+                  {st().detail && <span class="font-medium">{st().detail}: </span>}
+                  <span>{PHASE_LABEL[st().state] ?? st().state}</span>
+                  <Show when={st().state === "download"}> — {st().progress}%</Show>
+                </div>
+                <div class="h-1.5 w-full overflow-hidden rounded bg-chrome-2">
+                  <div
+                    class="h-full rounded bg-accent transition-all"
+                    classList={{ "animate-pulse": st().state !== "download" }}
+                    style={{ width: st().state === "download" ? `${st().progress}%` : "100%" }}
+                  />
+                </div>
+              </div>
+            </Show>
+          )}
+        </Show>
 
         <section class="space-y-1">
           <h3 class="font-medium">Install from a file</h3>
