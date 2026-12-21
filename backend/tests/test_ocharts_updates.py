@@ -68,7 +68,9 @@ def wait_done(installer: Installer, timeout: float = 15.0) -> dict:
     deadline = time.time() + timeout
     while time.time() < deadline:
         st = installer.status()
-        if st["state"] in ("done", "error"):
+        # "done" is set before the worker removes its staging dir and exits;
+        # until then the installer is still busy and refuses the next job.
+        if st["state"] in ("done", "error") and not installer.busy():
             return st
         time.sleep(0.02)
     raise TimeoutError(f"install did not finish: {installer.status()}")
