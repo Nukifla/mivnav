@@ -369,8 +369,8 @@ def _installed_enc(service: OchartsService) -> list[dict]:
 
 @router.get("/enc/catalogs")
 def enc_catalogs(service: OchartsService = Depends(get_service)) -> dict:
-    """The ENC catalogues there are, and what is installed from them. No
-    network: the list is the last one fetched, or the one mivnav ships."""
+    """The ENC catalogues there are, and what is installed from them.
+    Fetches OpenCPN's list when the copy is missing or a day old."""
     store = _enc_catalogs(service)
     try:
         sources = store.sources()
@@ -382,10 +382,6 @@ def enc_catalogs(service: OchartsService = Depends(get_service)) -> dict:
         ],
         "sources": store.sources_info(),
         "installed": _installed_enc(service),
-        "limits": {
-            "max_charts": enc_install.MAX_CHARTS_PER_INSTALL,
-            "max_bytes": enc_install.MAX_BYTES_PER_INSTALL,
-        },
     }
 
 
@@ -417,6 +413,7 @@ def enc_catalog(
         code = 404 if "unknown chart catalogue" in str(e) else 502
         raise HTTPException(status_code=code, detail=str(e)) from e
     installed = enc_install.installed_charts(service.sets_dir, cat.group)
+    elsewhere = enc_install.cells_elsewhere(service.sets_dir, cat.group)
     charts = []
     for chart in contents.charts:
         have = installed.get(chart.id)
@@ -426,6 +423,8 @@ def enc_catalog(
                 "installed": None
                 if have is None
                 else {"version": have.get("version", ""), "date": have.get("date", "")},
+                # Installed in another provider's set: never installed twice.
+                "installed_from": elsewhere.get(chart.id) if have is None else None,
                 "update_available": have is not None
                 and not chart.withdrawn
                 and have.get("version") != chart.version,
@@ -463,7 +462,7 @@ def enc_install_route(
 ) -> dict:
     """Add, update or remove charts of one provider's set, from the cached
     copy of the catalogue (the one the sailor picked from). Refuses more
-    than one install's worth (``limits`` in ``GET /enc/catalogs``)."""
+    than fits on disk."""
     store = _enc_catalogs(service)
     try:
         cat = store.catalog(body.catalog)

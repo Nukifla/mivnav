@@ -472,7 +472,8 @@ class Updater:
             provider = _provider_of(marker)
             contents: dict[str, enc.CatalogContents] = {}
             used: dict[str, enc.EncCatalog] = {}
-            for cat_id in sorted({str(e.get("catalog", "")) for e in charts.values()}):
+            wanted = enc_install.check_catalogs(charts, set(sources), enc.LARGE_CATALOGS)
+            for cat_id in wanted:
                 cat = sources.get(cat_id) or _catalog_from_marker(marker, cat_id, provider)
                 if cat is None:
                     continue

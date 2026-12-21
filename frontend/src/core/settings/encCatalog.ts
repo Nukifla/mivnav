@@ -1,6 +1,6 @@
 // Free official ENC (S-57) charts from the OpenCPN chart catalogues — the
 // DOM-free half of `EncCharts.tsx`: wire types, filtering, the selection's
-// size and limits, and the Updates line. Backend: `/api/ocharts/enc/*`
+// size, and the Updates line. Backend: `/api/ocharts/enc/*`
 // (`mivnav.features.ocharts.enc`, `.enc_install`).
 
 import type { BBox } from "./regions";
@@ -21,6 +21,8 @@ export interface EncCatalog {
   url: string;
   group: string;
   provider: EncProvider;
+  /** NOAA's whole-US catalogue (10 MB): offered last, labelled large. */
+  large?: boolean;
   /** Epoch seconds of the copy on the boat; null if never fetched. */
   fetched_at?: number | null;
 }
@@ -34,16 +36,14 @@ export interface EncInstalledSet {
   installed_at: string;
 }
 
-export interface EncLimits {
-  max_charts: number;
-  max_bytes: number;
-}
+/** Above this the UI asks before downloading (nothing is refused but what
+ * does not fit on the boat's disk — the server checks that). */
+export const CONFIRM_BYTES = 1_000_000_000;
 
 export interface EncCatalogList {
   catalogs: EncCatalog[];
   sources: { fetched_at: number | null; bundled: boolean };
   installed: EncInstalledSet[];
-  limits: EncLimits;
 }
 
 export interface EncChart {
@@ -60,6 +60,8 @@ export interface EncChart {
   bbox: [number, number, number, number] | null;
   withdrawn: boolean;
   installed: { version: string; date: string } | null;
+  /** Installed in another provider's set (its name): never installed twice. */
+  installed_from?: string | null;
   update_available: boolean;
 }
 
@@ -116,8 +118,8 @@ export interface EncFilter {
 }
 
 /** The catalogue rows the filter lets through. A chart without a bbox is
- * kept by a region filter only if it is installed: the chartcatalogs files
- * have no coverage at all, so "in this region" cannot be said of them. */
+ * always kept by a region filter: the chartcatalogs files have no coverage
+ * at all, and "not known to be here" must not read as "not here". */
 export function filterCharts(charts: readonly EncChart[], f: EncFilter): EncChart[] {
   const q = f.query.trim().toLowerCase();
   return charts.filter((c) => {
@@ -126,8 +128,7 @@ export function filterCharts(charts: readonly EncChart[], f: EncFilter): EncChar
     if (f.band && bandOf(c) !== f.band) return false;
     if (q && !c.id.toLowerCase().includes(q) && !c.title.toLowerCase().includes(q)) return false;
     if (f.boxes) {
-      if (!c.bbox) return false;
-      if (!f.boxes.some((box) => intersects(c.bbox!, box))) return false;
+      if (c.bbox && !f.boxes.some((box) => intersects(c.bbox!, box))) return false;
     }
     return true;
   });
@@ -141,8 +142,8 @@ export interface SelectionSummary {
   unknown: number;
   /** Selected and installed: what "Remove" would remove. */
   removable: number;
-  tooMany: boolean;
-  tooBig: boolean;
+  /** Big enough that the UI asks first ({@link CONFIRM_BYTES}). */
+  needsConfirm: boolean;
   /** One line for under the list. */
   label: string;
 }
@@ -150,7 +151,6 @@ export interface SelectionSummary {
 export function selectionSummary(
   charts: readonly EncChart[],
   selected: ReadonlySet<string>,
-  limits: EncLimits,
 ): SelectionSummary {
   let download = 0;
   let bytes = 0;
@@ -159,14 +159,12 @@ export function selectionSummary(
   for (const c of charts) {
     if (!selected.has(c.id)) continue;
     if (c.installed) removable += 1;
-    if (c.withdrawn) continue;
+    if (c.withdrawn || c.installed_from) continue;
     if (c.installed && !c.update_available) continue;
     download += 1;
     if (c.size == null) unknown += 1;
     else bytes += c.size;
   }
-  const tooMany = download > limits.max_charts;
-  const tooBig = bytes > limits.max_bytes;
   let label = "";
   if (download > 0) {
     const size = encSize(bytes);
@@ -176,16 +174,11 @@ export function selectionSummary(
   } else if (selected.size > 0) {
     label = "Nothing to download — selected charts are up to date.";
   }
-  if (tooMany) label += ` — at most ${limits.max_charts} per install, pick a smaller area.`;
-  else if (tooBig) label += ` — at most ${encSize(limits.max_bytes)} per install, pick a smaller area.`;
-  return { download, bytes, unknown, removable, tooMany, tooBig, label };
+  return { download, bytes, unknown, removable, needsConfirm: bytes > CONFIRM_BYTES, label };
 }
 
-/** "Select all shown" may never exceed one install: on NOAA's whole-US
- * catalogue the unfiltered list is 7,000 charts. */
-export function canSelectAll(shown: readonly EncChart[], limits: EncLimits): boolean {
-  const selectable = shown.filter((c) => !c.withdrawn);
-  return selectable.length > 0 && selectable.length <= limits.max_charts;
+export function selectable(c: EncChart): boolean {
+  return !c.withdrawn && !c.installed_from;
 }
 
 export function encSize(bytes: number): string {
@@ -220,5 +213,6 @@ export function chartBadge(c: EncChart): { text: string; tone: "ok" | "notice" |
   if (c.withdrawn) return { text: c.installed ? "Withdrawn — installed" : "Withdrawn", tone: "alarm" };
   if (c.update_available) return { text: "Update", tone: "notice" };
   if (c.installed) return { text: "Installed", tone: "ok" };
+  if (c.installed_from) return { text: `Installed (from ${c.installed_from})`, tone: "ok" };
   return { text: "", tone: "" };
 }

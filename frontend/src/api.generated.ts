@@ -1492,8 +1492,8 @@ export interface paths {
         };
         /**
          * Enc Catalogs
-         * @description The ENC catalogues there are, and what is installed from them. No
-         *     network: the list is the last one fetched, or the one mivnav ships.
+         * @description The ENC catalogues there are, and what is installed from them.
+         *     Fetches OpenCPN's list when the copy is missing or a day old.
          */
         get: operations["enc_catalogs_ocharts_enc_catalogs_get"];
         put?: never;
@@ -1559,7 +1559,7 @@ export interface paths {
          * Enc Install Route
          * @description Add, update or remove charts of one provider's set, from the cached
          *     copy of the catalogue (the one the sailor picked from). Refuses more
-         *     than one install's worth (``limits`` in ``GET /enc/catalogs``).
+         *     than fits on disk.
          */
         post: operations["enc_install_route_ocharts_enc_install_post"];
         delete?: never;

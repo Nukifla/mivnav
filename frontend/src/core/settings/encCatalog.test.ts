@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   bandOf,
-  canSelectAll,
   chartBadge,
   encSize,
   encUpdatesSummary,
   filterCharts,
   groupBySection,
+  selectable,
   selectionSummary,
   type EncCatalog,
   type EncChart,
@@ -32,7 +32,6 @@ const chart = (id: string, over: Partial<EncChart> = {}): EncChart => ({
 });
 
 const ALL: EncFilter = { query: "", boxes: null, band: "", show: "all" };
-const LIMITS = { max_charts: 3, max_bytes: 1_000_000 };
 
 describe("bandOf", () => {
   test("the usage band is the third character of an IHO cell name", () => {
@@ -58,9 +57,13 @@ describe("filterCharts", () => {
     expect(filterCharts(charts, { ...ALL, query: "mohács" }).map((c) => c.id)).toEqual(["410899898"]);
   });
 
-  test("a region keeps charts whose box touches it, and drops charts with no box", () => {
+  test("a region keeps charts whose box touches it, and never hides charts with no box", () => {
     const boxes = [{ min_lon: -122.5, min_lat: 47.5, max_lon: -122.2, max_lat: 47.7 }];
-    expect(filterCharts(charts, { ...ALL, boxes }).map((c) => c.id)).toEqual(["US5WA17M", "US5WA99M"]);
+    expect(filterCharts(charts, { ...ALL, boxes }).map((c) => c.id)).toEqual([
+      "US5WA17M",
+      "410899898",
+      "US5WA99M",
+    ]);
   });
 
   test("band, installed and updates filters", () => {
@@ -73,16 +76,16 @@ describe("filterCharts", () => {
 describe("selectionSummary", () => {
   test("counts what would be downloaded and its size", () => {
     const charts = [chart("A", { size: 300_000 }), chart("B", { size: 200_000 })];
-    const s = selectionSummary(charts, new Set(["A", "B"]), LIMITS);
+    const s = selectionSummary(charts, new Set(["A", "B"]));
     expect(s.download).toBe(2);
     expect(s.bytes).toBe(500_000);
     expect(s.label).toBe("2 charts to download, 500 kB");
-    expect(s.tooMany || s.tooBig).toBe(false);
+    expect(s.needsConfirm).toBe(false);
   });
 
   test("installed current charts are not downloaded again, but can be removed", () => {
     const charts = [chart("A", { installed: { version: "1.0", date: "" } })];
-    const s = selectionSummary(charts, new Set(["A"]), LIMITS);
+    const s = selectionSummary(charts, new Set(["A"]));
     expect(s.download).toBe(0);
     expect(s.removable).toBe(1);
     expect(s.label).toMatch(/up to date/);
@@ -93,28 +96,33 @@ describe("selectionSummary", () => {
       chart("A", { installed: { version: "1.0", date: "" }, update_available: true }),
       chart("W", { withdrawn: true }),
     ];
-    expect(selectionSummary(charts, new Set(["A", "W"]), LIMITS).download).toBe(1);
+    expect(selectionSummary(charts, new Set(["A", "W"])).download).toBe(1);
   });
 
   test("unknown sizes are said, not counted as zero silently", () => {
     const charts = [chart("A", { size: null }), chart("B", { size: 1000 })];
-    expect(selectionSummary(charts, new Set(["A", "B"]), LIMITS).label).toMatch(/1 of unknown size/);
-    expect(selectionSummary(charts, new Set(["A"]), LIMITS).label).toMatch(/size not stated/);
+    expect(selectionSummary(charts, new Set(["A", "B"])).label).toMatch(/1 of unknown size/);
+    expect(selectionSummary(charts, new Set(["A"])).label).toMatch(/size not stated/);
   });
 
-  test("over the limits is flagged", () => {
+  test("over a gigabyte asks first; nothing is capped", () => {
     const many = ["A", "B", "C", "D"].map((id) => chart(id, { size: 10 }));
-    expect(selectionSummary(many, new Set(["A", "B", "C", "D"]), LIMITS).tooMany).toBe(true);
-    const big = [chart("A", { size: 2_000_000 })];
-    expect(selectionSummary(big, new Set(["A"]), LIMITS).tooBig).toBe(true);
+    expect(selectionSummary(many, new Set(["A", "B", "C", "D"])).download).toBe(4);
+    const big = [chart("A", { size: 2_000_000_000 })];
+    expect(selectionSummary(big, new Set(["A"])).needsConfirm).toBe(true);
+  });
+
+  test("a chart installed from another provider is not downloaded again", () => {
+    const charts = [chart("A", { installed_from: "NOAA" })];
+    expect(selectionSummary(charts, new Set(["A"])).download).toBe(0);
   });
 });
 
-describe("canSelectAll", () => {
-  test("never more than one install's worth — no one-tap 'all of the US'", () => {
-    expect(canSelectAll([chart("A"), chart("B")], LIMITS)).toBe(true);
-    expect(canSelectAll(["A", "B", "C", "D"].map((id) => chart(id)), LIMITS)).toBe(false);
-    expect(canSelectAll([], LIMITS)).toBe(false);
+describe("selectable", () => {
+  test("not withdrawn, not installed from another provider", () => {
+    expect(selectable(chart("A"))).toBe(true);
+    expect(selectable(chart("A", { withdrawn: true }))).toBe(false);
+    expect(selectable(chart("A", { installed_from: "NOAA" }))).toBe(false);
   });
 });
 
@@ -126,6 +134,7 @@ describe("chartBadge", () => {
     );
     expect(chartBadge(chart("A", { installed: { version: "1", date: "" } })).text).toBe("Installed");
     expect(chartBadge(chart("A")).text).toBe("");
+    expect(chartBadge(chart("A", { installed_from: "NOAA" })).text).toBe("Installed (from NOAA)");
   });
 });
 

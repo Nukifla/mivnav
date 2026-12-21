@@ -48,13 +48,6 @@ MARKER = ".enc-source.json"
 SOURCE_ID = "enc-catalog"
 MARKER_FORMAT = 1
 
-#: One install may add at most this many charts…
-MAX_CHARTS_PER_INSTALL = 300
-#: …and download at most this much (charts whose size the catalogue does
-#: not state count as nothing here; the chart count still bounds them).
-#: All of NOAA's ENCs are ~7,200 charts and ~0.8 GB, so "the whole US"
-#: takes many deliberate installs, never one tap.
-MAX_BYTES_PER_INSTALL = 1_000_000_000
 #: Free space wanted per downloaded byte: the zip, the cells unpacked
 #: (S-57 compresses about 3:1), and slack.
 DISK_FACTOR = 5
@@ -140,6 +133,8 @@ class Plan:
     remove: list[str] = field(default_factory=list)
     #: Asked for, but already installed at the catalogue's version.
     current: list[str] = field(default_factory=list)
+    #: Asked for, but installed in another provider's set: never twice.
+    elsewhere: list[str] = field(default_factory=list)
 
     @property
     def group(self) -> str:
@@ -163,6 +158,7 @@ class Plan:
             "download": [c.id for _, c in self.download],
             "remove": list(self.remove),
             "current": list(self.current),
+            "elsewhere": list(self.elsewhere),
             "download_bytes": self.download_bytes,
             "unknown_sizes": self.unknown_sizes,
         }
@@ -178,9 +174,11 @@ def plan_install(
 ) -> Plan:
     """Check a request against the catalogue and the installed set. Raises
     :class:`EncInstallError` for anything it will not do: unknown or
-    withdrawn charts, or more than one install's worth."""
+    withdrawn charts. A chart whose cell is already installed in another
+    provider's set is skipped (``elsewhere``), never installed twice."""
     plan = Plan(provider=catalog.provider, catalogs={catalog.id: catalog})
     installed = installed_charts(sets_dir, catalog.group)
+    other = cells_elsewhere(sets_dir, catalog.group)
     by_id = contents.by_id()
     add = list(dict.fromkeys(add))
     remove = list(dict.fromkeys(remove))
@@ -191,6 +189,9 @@ def plan_install(
         chart = by_id[chart_id]
         if chart.withdrawn:
             raise EncInstallError(f"{chart.id} has been withdrawn by its publisher")
+        if chart_id in other:
+            plan.elsewhere.append(chart_id)
+            continue
         have = installed.get(chart_id)
         if have is not None and have.get("version") == chart.version and not force:
             plan.current.append(chart_id)
@@ -200,22 +201,25 @@ def plan_install(
     if missing:
         raise EncInstallError(f"not installed: {', '.join(missing[:10])}")
     plan.remove = [i for i in remove if i not in add]
-    check_limits(plan)
     return plan
 
 
-def check_limits(plan: Plan) -> None:
-    n = len(plan.download)
-    if n > MAX_CHARTS_PER_INSTALL:
-        raise EncInstallError(
-            f"{n} charts is too many for one install (at most {MAX_CHARTS_PER_INSTALL}) — "
-            "pick a smaller area"
-        )
-    if plan.download_bytes > MAX_BYTES_PER_INSTALL:
-        raise EncInstallError(
-            f"{plan.download_bytes / 1e6:.0f} MB is too much for one install "
-            f"(at most {MAX_BYTES_PER_INSTALL / 1e6:.0f} MB) — pick a smaller area"
-        )
+def cells_elsewhere(sets_dir: Path, group: str) -> dict[str, str]:
+    """Cell name → provider name, for the cells installed in *other*
+    providers' ENC sets (newest set of each)."""
+    newest: dict[str, dict] = {}
+    for _, marker in installed_sets(sets_dir):
+        newest[str(marker.get("group", ""))] = marker
+    out: dict[str, str] = {}
+    for g, marker in newest.items():
+        if g == group:
+            continue
+        name = (marker.get("provider") or {}).get("name") or g
+        for entry in marker["charts"].values():
+            for f in entry.get("files", []):
+                if f.endswith(".000"):
+                    out.setdefault(f[:-4], name)
+    return out
 
 
 def check_disk(sets_dir: Path, plan: Plan) -> None:
@@ -236,21 +240,57 @@ def find_updates(
     """Installed charts whose catalogue lists another version: ``(updates,
     withdrawn ids)``. A chart its catalogue no longer lists, or lists as
     withdrawn, is reported, never removed — that is the sailor's call.
-    Catalogues missing from ``contents`` (not reachable, never fetched)
-    are skipped."""
+    A chart is looked up in its own catalogue, else in a smaller one that
+    also lists it (``also_in``); catalogues missing from ``contents`` (not
+    fetched, not reachable) are skipped, and only the chart's own catalogue
+    can say it was withdrawn by leaving it out."""
     updates: list[tuple[str, EncChart]] = []
     withdrawn: list[str] = []
     for chart_id, entry in sorted(installed.items()):
         cat_id = entry.get("catalog", "")
-        if cat_id not in contents:
-            continue
+        own = cat_id in contents
+        if not own:
+            cat_id = next((c for c in entry.get("also_in", []) if c in contents), "")
+            if not cat_id:
+                continue
         chart = contents[cat_id].by_id().get(chart_id)
+        if chart is None and not own:
+            continue
         if chart is None or chart.withdrawn:
             withdrawn.append(chart_id)
             continue
         if chart.version != entry.get("version"):
             updates.append((cat_id, chart))
     return updates, withdrawn
+
+
+def check_catalogs(installed: dict[str, dict], known: set[str], large: set[str]) -> list[str]:
+    """Which catalogues the update check fetches for these charts: a chart's
+    own catalogue unless that is a large one (NOAA's whole-US, 10.5 MB) and
+    smaller ones also list it; then the fewest small catalogues covering
+    them (greedy set cover over ``also_in``)."""
+    picked: set[str] = set()
+    todo: dict[str, set[str]] = {}
+    for chart_id, entry in installed.items():
+        own = str(entry.get("catalog", ""))
+        small = {c for c in entry.get("also_in", []) if c in known and c not in large}
+        if own not in large or not small:
+            picked.add(own)
+        else:
+            todo[chart_id] = small
+    for chart_id in [c for c, cands in todo.items() if cands & picked]:
+        del todo[chart_id]
+    while todo:
+        counts: dict[str, int] = {}
+        for cands in todo.values():
+            for c in cands:
+                counts[c] = counts.get(c, 0) + 1
+        # Ties go to a state over a Coast Guard district: measured
+        # 2026-12-21, WA 0.44 MB vs 13 CGD 0.76 MB, FL 1.0 vs 07 CGD 1.5.
+        best = max(sorted(counts), key=lambda c: (counts[c], not c.endswith("cgd")))
+        picked.add(best)
+        todo = {k: v for k, v in todo.items() if best not in v}
+    return sorted(picked)
 
 
 # -- the job ------------------------------------------------------------------
@@ -267,14 +307,16 @@ def is_iso8211(path: Path) -> bool:
     return len(head) == 24 and head[:5].isdigit() and head[5:7] == b"3L"
 
 
-def extract_cells(zip_path: Path, dest: Path) -> list[str]:
+def extract_cells(zip_path: Path, dest: Path, skip: frozenset[str] | set[str] = frozenset()) -> list[str]:
     """Unpack the cells (and their side files) of one chart zip flat into
     ``dest``; return the file names written. Every member is written by
     *name only* — directories in the zip never become paths on disk.
     Each file goes through a temp file and ``os.replace``: ``dest`` holds
     hard links into the installed set, which must never be written
-    through."""
+    through. Cells (and their updates) named in ``skip`` — installed in
+    another provider's set — are left out."""
     written: list[str] = []
+    skipped = False
     with zipfile.ZipFile(zip_path) as zf:
         members = [m for m in zf.infolist() if not m.is_dir()]
         if sum(m.file_size for m in members) > MAX_UNPACKED_PER_ZIP:
@@ -288,7 +330,9 @@ def extract_cells(zip_path: Path, dest: Path) -> list[str]:
             p = PurePosixPath(m.filename)
             name = p.name
             if CELL_FILE.match(name):
-                pass
+                if PurePosixPath(name).stem.upper() in skip:
+                    skipped = True
+                    continue
             elif p.suffix.lower() in SIDE_SUFFIXES and str(p.parent) in cell_dirs:
                 if name.upper() in ("README.TXT", "USERAGREEMENT.TXT"):
                     continue
@@ -303,7 +347,7 @@ def extract_cells(zip_path: Path, dest: Path) -> list[str]:
             os.replace(tmp, dest / name)
             if name not in written:
                 written.append(name)
-    if not any(n.endswith(".000") for n in written):
+    if not any(n.endswith(".000") for n in written) and not skipped:
         raise EncInstallError("no S-57 base cell (.000) in the download")
     return written
 
@@ -415,6 +459,7 @@ class EncInstallJob:
         total = plan.download_bytes
         done_bytes = 0
         n = len(plan.download)
+        skip = {k.upper() for k in cells_elsewhere(self.sets_dir, group)}
         for i, (cat_id, chart) in enumerate(plan.download):
             progress(
                 state="download",
@@ -424,7 +469,7 @@ class EncInstallJob:
             zip_path = staging / "chart.zip"
             try:
                 self._download(chart.url, zip_path)
-                files = extract_cells(zip_path, new_dir)
+                files = extract_cells(zip_path, new_dir, skip)
             except (httpx.HTTPError, OSError, zipfile.BadZipFile, EncInstallError) as e:
                 log.warning("ENC chart %s not installed: %s", chart.id, e)
                 failed[chart.id] = str(e)
@@ -439,7 +484,8 @@ class EncInstallJob:
             finally:
                 zip_path.unlink(missing_ok=True)
             done_bytes += chart.size or 0
-            charts[chart.id] = _chart_entry(cat_id, chart, files, when)
+            if files:  # else every cell of it is in another provider's set
+                charts[chart.id] = _chart_entry(cat_id, chart, files, when)
 
         if plan.download and len(failed) == n and not plan.remove:
             raise EncInstallError(_failed_text(failed, n))
@@ -521,6 +567,7 @@ def _chart_entry(cat_id: str, chart: EncChart, files: list[str], when: datetime)
         "size": chart.size,
         "scale": chart.scale,
         "bbox": chart.bbox,
+        "also_in": list(chart.also_in),
         "files": sorted(files),
         "installed_at": when.isoformat(timespec="seconds"),
     }
