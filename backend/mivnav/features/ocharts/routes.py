@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """/ocharts — o-charts account, fingerprint, and chart-set management, plus
-``/ocharts/fnc/*`` (freenauticalchart.net CC0 charts), and the ``FEATURE``
+``/ocharts/fnc/*`` (freenauticalchart.net CC0 charts), ``/ocharts/enc/*`` (free
+official ENCs from the OpenCPN chart catalogues), and the ``FEATURE``
 registration. See docs/architecture/ocharts-routes.md."""
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from pydantic import BaseModel
 
 from mivnav.api.deps import Runtime, get_runtime
 from mivnav.feature import Feature
-from mivnav.features.ocharts import fnc
+from mivnav.features.ocharts import enc, enc_install, fnc
 from mivnav.features.ocharts.devices import (
     COOKIE,
     COOKIE_MAX_AGE_S,
@@ -339,6 +340,167 @@ def fnc_install(
     except InstallError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     return installer.status()
+
+
+# -- ENC catalogues (free official S-57 charts) --------------------------------
+
+
+def _enc_catalogs(service: OchartsService) -> enc.EncCatalogs:
+    return enc.EncCatalogs(enc.cache_dir_for(service.sets_dir))
+
+
+def _installed_enc(service: OchartsService) -> list[dict]:
+    out = []
+    for group, (set_dir, marker) in sorted(
+        {m.get("group", ""): (d, m) for d, m in enc_install.installed_sets(service.sets_dir)}.items()
+    ):
+        out.append(
+            {
+                "group": group,
+                "set_id": set_dir.name,
+                "provider": marker.get("provider", {}),
+                "charts": len(marker["charts"]),
+                "size": sum(int(e.get("size") or 0) for e in marker["charts"].values()),
+                "installed_at": marker.get("installed_at", ""),
+            }
+        )
+    return out
+
+
+@router.get("/enc/catalogs")
+def enc_catalogs(service: OchartsService = Depends(get_service)) -> dict:
+    """The ENC catalogues there are, and what is installed from them. No
+    network: the list is the last one fetched, or the one mivnav ships."""
+    store = _enc_catalogs(service)
+    try:
+        sources = store.sources()
+    except enc.EncError as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    return {
+        "catalogs": [
+            {**c.as_dict(), "fetched_at": store.cached_at(c.id)} for c in sources
+        ],
+        "sources": store.sources_info(),
+        "installed": _installed_enc(service),
+        "limits": {
+            "max_charts": enc_install.MAX_CHARTS_PER_INSTALL,
+            "max_bytes": enc_install.MAX_BYTES_PER_INSTALL,
+        },
+    }
+
+
+@router.post("/enc/catalogs/refresh")
+def enc_catalogs_refresh(service: OchartsService = Depends(get_service)) -> dict:
+    """Fetch OpenCPN's current list of catalogues."""
+    try:
+        _enc_catalogs(service).refresh_sources()
+    except enc.EncError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+    return enc_catalogs(service)
+
+
+@router.get("/enc/catalogs/{catalog_id}")
+def enc_catalog(
+    catalog_id: str,
+    refresh: bool = False,
+    coverage: bool = True,
+    service: OchartsService = Depends(get_service),
+) -> dict:
+    """One catalogue's charts, each with what is installed of it. Fetched
+    when ``refresh`` is set or never fetched before; otherwise (and when a
+    fetch fails) the copy on disk — ``error`` then says why it is not new."""
+    store = _enc_catalogs(service)
+    try:
+        cat = store.catalog(catalog_id)
+        contents, fetched = store.contents(cat, refresh=refresh)
+    except enc.EncError as e:
+        code = 404 if "unknown chart catalogue" in str(e) else 502
+        raise HTTPException(status_code=code, detail=str(e)) from e
+    installed = enc_install.installed_charts(service.sets_dir, cat.group)
+    charts = []
+    for chart in contents.charts:
+        have = installed.get(chart.id)
+        charts.append(
+            {
+                **chart.as_dict(coverage=coverage),
+                "installed": None
+                if have is None
+                else {"version": have.get("version", ""), "date": have.get("date", "")},
+                "update_available": have is not None
+                and not chart.withdrawn
+                and have.get("version") != chart.version,
+            }
+        )
+    listed = {c.id for c in contents.charts}
+    return {
+        "catalog": cat.as_dict(),
+        "title": contents.title,
+        "created": contents.created,
+        "fetched_at": fetched.fetched_at or None,
+        "error": fetched.error,
+        "charts": charts,
+        # Installed from this provider but not in this catalogue — maybe
+        # from another of its catalogues, maybe withdrawn.
+        "installed_elsewhere": sorted(set(installed) - listed),
+    }
+
+
+class EncInstallBody(BaseModel):
+    catalog: str
+    #: Chart ids to install, or to update if the catalogue has a newer version.
+    add: list[str] = []
+    #: Installed chart ids (of this catalogue's provider) to remove.
+    remove: list[str] = []
+    #: Download again even what is current.
+    force: bool = False
+
+
+@router.post("/enc/install")
+def enc_install_route(
+    body: EncInstallBody,
+    installer: Installer = Depends(get_installer),
+    service: OchartsService = Depends(get_service),
+) -> dict:
+    """Add, update or remove charts of one provider's set, from the cached
+    copy of the catalogue (the one the sailor picked from). Refuses more
+    than one install's worth (``limits`` in ``GET /enc/catalogs``)."""
+    store = _enc_catalogs(service)
+    try:
+        cat = store.catalog(body.catalog)
+        contents, _ = store.contents(cat)
+        plan = enc_install.plan_install(
+            service.sets_dir, cat, contents, body.add, body.remove, body.force
+        )
+        if not plan.empty:
+            enc_install.check_disk(service.sets_dir, plan)
+    except enc.EncError as e:
+        code = 404 if "unknown chart catalogue" in str(e) else 502
+        raise HTTPException(status_code=code, detail=str(e)) from e
+    except enc_install.EncInstallError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    if plan.empty:
+        current = enc_install.installed_set(service.sets_dir, cat.group)
+        return {
+            "state": "current",
+            "progress": 0,
+            "detail": cat.provider.name,
+            "error": "",
+            "set_id": current[0].name if current else "",
+            "plan": plan.summary(),
+        }
+    what = []
+    if plan.download:
+        what.append(f"{len(plan.download)} charts")
+    if plan.remove:
+        what.append(f"removing {len(plan.remove)}")
+    try:
+        installer.install_job(
+            f"{cat.provider.name} — {', '.join(what)}",
+            enc_install.EncInstallJob(service.sets_dir, plan, installer.http),
+        )
+    except InstallError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return {**installer.status(), "plan": plan.summary()}
 
 
 @router.get("/updates")

@@ -142,6 +142,11 @@ class Installer:
         with self._lock:
             return self._status.as_dict()
 
+    @property
+    def http(self) -> httpx.Client:
+        """The download client, for jobs that fetch their own files."""
+        return self._http
+
     def busy(self) -> bool:
         with self._lock:
             return self._thread is not None and self._thread.is_alive()
@@ -255,6 +260,25 @@ class Installer:
             args=(self._url_job, chart_url, prepare, on_installed),
             daemon=True,
         )
+        self._thread.start()
+
+    def install_job(self, detail: str, job: Callable[[Callable[..., None]], str]) -> None:
+        """Start a source-specific install that does its own downloading and
+        placing (the ENC catalogues, :mod:`~mivnav.features.ocharts.enc_install`),
+        in this installer's one place and with its status: ``job(update)``
+        reports through ``update(state=…, progress=…, detail=…)`` and returns
+        the installed set id. The store is invalidated afterwards, whether the
+        job succeeded or not — a failed job may still have replaced a set."""
+        self._begin(detail)
+
+        def body(_staging: Path) -> None:
+            try:
+                set_id = job(self._update)
+            finally:
+                self.service.invalidate()
+            self._update(set_id=set_id)
+
+        self._thread = threading.Thread(target=self._run_guarded, args=(body,), daemon=True)
         self._thread.start()
 
     def install_zip_bytes(self, zip_bytes: bytes, detail: str = "upload") -> None:
