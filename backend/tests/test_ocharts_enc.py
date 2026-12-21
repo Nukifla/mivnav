@@ -80,6 +80,9 @@ class Server:
         if self.down:
             raise httpx.ConnectError("no route to host")
         body = self.files.get(url)
+        if body is None and url.endswith("_ENCProdCat.xml"):
+            # NOAA's district/state catalogues: here, the same cells as "All".
+            body = self.files.get(NOAA_URL)
         if body is None:
             return httpx.Response(404)
         etag = f'"{hash(body) & 0xFFFFFFFF:x}"'
@@ -116,6 +119,7 @@ def catalogs_for(service: OchartsService, server: Server) -> enc.EncCatalogs:
     store = enc.EncCatalogs(enc.cache_dir_for(service.sets_dir), http=server.client())
     store.cache_dir.mkdir(parents=True, exist_ok=True)
     (store.cache_dir / enc.SOURCES_FILE).write_bytes(SOURCES_XML)
+    store._write_meta(enc.SOURCES_FILE, {"fetched_at": time.time()})
     return store
 
 
@@ -176,14 +180,24 @@ def test_only_enc_catalogues_are_offered_with_stable_ids() -> None:
     assert cats["nl-ienc"].group == "nl-ienc" and cats["nl-ienc"].provider.licence == ""
 
 
-def test_the_bundled_list_is_used_until_a_newer_one_is_fetched(tmp_path: Path) -> None:
+def test_the_list_is_fetched_on_demand_and_reused_for_a_day(tmp_path: Path) -> None:
     server = Server({enc.SOURCES_URL: SOURCES_XML.replace(b"All ENCs", b"Every ENC")})
     store = enc.EncCatalogs(tmp_path / "cache", http=server.client())
-    assert store.sources_info()["bundled"] is True
-    assert any(c.id == "noaa-all" for c in store.sources())
-    store.refresh_sources()
-    assert store.sources_info()["bundled"] is False
     assert store.catalog("noaa-all").section.endswith("Every ENC")
+    store.sources()
+    assert server.asked == [enc.SOURCES_URL]
+    # The whole-US catalogue is offered last, flagged large.
+    cats = store.sources()
+    noaa = [c.id for c in cats if c.group == "noaa"]
+    assert noaa[-1] == "noaa-all" and noaa[0] != "noaa-all"
+    assert cats[[c.id for c in cats].index("noaa-all")].as_dict()["large"] is True
+
+
+def test_no_list_and_offline_is_an_error(tmp_path: Path) -> None:
+    server = Server({})
+    server.down = True
+    with pytest.raises(enc.EncError, match="cannot fetch"):
+        enc.EncCatalogs(tmp_path / "cache", http=server.client()).sources()
 
 
 # -- parsing ------------------------------------------------------------------
@@ -433,9 +447,7 @@ def test_zip_paths_never_leave_the_set(tmp_path: Path) -> None:
 # -- what an install may not do --------------------------------------------------
 
 
-def test_withdrawn_unknown_and_too_many_charts_are_refused(
-    service: OchartsService, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_withdrawn_and_unknown_charts_are_refused(service: OchartsService) -> None:
     store = catalogs_for(service, noaa_server())
     cat = store.catalog("noaa-all")
     contents, _ = store.contents(cat)
@@ -445,18 +457,70 @@ def test_withdrawn_unknown_and_too_many_charts_are_refused(
         enc_install.plan_install(service.sets_dir, cat, contents, ["US9NOPE1"])
     with pytest.raises(enc_install.EncInstallError, match="not installed"):
         enc_install.plan_install(service.sets_dir, cat, contents, remove=["US5WA4KT"])
-    monkeypatch.setattr(enc_install, "MAX_CHARTS_PER_INSTALL", 1)
-    with pytest.raises(enc_install.EncInstallError, match="too many"):
-        enc_install.plan_install(service.sets_dir, cat, contents, ["US5WA4KT", "US5WA3CB"])
-    monkeypatch.setattr(enc_install, "MAX_CHARTS_PER_INSTALL", 300)
-    monkeypatch.setattr(enc_install, "MAX_BYTES_PER_INSTALL", 10_000)
-    with pytest.raises(enc_install.EncInstallError, match="too much"):
-        enc_install.plan_install(service.sets_dir, cat, contents, ["US5WA4KT", "US5WA3CB"])
 
 
-def test_the_real_whole_us_catalogue_cannot_be_installed_in_one_go() -> None:
-    """The limits are sized against NOAA's real numbers: ~7,200 charts."""
-    assert enc_install.MAX_CHARTS_PER_INSTALL < 7000 / 20
+def test_a_cell_in_another_providers_set_is_not_installed_twice(service: OchartsService) -> None:
+    server = noaa_server()
+    install(service, server, add=["US5WA4KT"])
+    # Another provider's catalogue (a chartcatalogs-style zip) that holds the
+    # same cell plus one of its own.
+    other_url = "https://example.invalid/other.zip"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("US5WA4KT.000", cell_bytes("dup"))
+        zf.writestr("US5WA4KT.001", cell_bytes("dupu"))
+        zf.writestr("XX5OWN01.000", cell_bytes("own"))
+    server.files[other_url] = buf.getvalue()
+    provider = enc.Provider("other", "Other")
+    cat = enc.EncCatalog("other", "Other", "s", "https://example.invalid/c.xml", provider)
+    chart = enc.EncChart(id="1", title="t", url=other_url, version="v")
+    plan = enc_install.Plan(provider=provider, catalogs={"other": cat}, download=[("other", chart)])
+    installer = Installer(service, http=server.client())
+    installer.install_job("t", enc_install.EncInstallJob(service.sets_dir, plan, installer.http))
+    assert wait(installer)["state"] == "done"
+    other = [d for d in listing(service) if d.startswith("enc-other-")][0]
+    assert [f for f in listing(service)[other] if not f.startswith((".", "Chart"))] == ["XX5OWN01.000"]
+    # And a catalogue row for it says where it is installed.
+    noaa_cat = catalogs_for(service, server).catalog("noaa-all")
+    assert enc_install.cells_elsewhere(service.sets_dir, "other") == {
+        "US5WA4KT": "NOAA Office of Coast Survey"
+    }
+    contents, _ = catalogs_for(service, server).contents(noaa_cat)
+    plan = enc_install.plan_install(service.sets_dir, noaa_cat, contents, ["US5WA4KT"])
+    assert plan.current == ["US5WA4KT"]  # its own provider: just current
+
+
+def test_update_check_uses_small_catalogues_not_the_whole_us() -> None:
+    known = {"noaa-all", "noaa-wa", "noaa-or", "noaa-13cgd"}
+    installed = {
+        "A": {"catalog": "noaa-all", "also_in": ["noaa-wa", "noaa-13cgd"]},
+        "C": {"catalog": "noaa-all", "also_in": ["noaa-wa", "noaa-13cgd"]},
+    }
+    # A tie between a state and its district goes to the (smaller) state.
+    assert enc_install.check_catalogs(installed, known, {"noaa-all"}) == ["noaa-wa"]
+    installed["B"] = {"catalog": "noaa-or", "also_in": ["noaa-or", "noaa-13cgd"]}
+    # B's own catalogue is small: used as is, and it covers nothing else.
+    assert enc_install.check_catalogs(installed, known, {"noaa-all"}) == ["noaa-or", "noaa-wa"]
+    # A chart no smaller catalogue lists: the big one is unavoidable for it.
+    installed["D"] = {"catalog": "noaa-all", "also_in": []}
+    assert "noaa-all" in enc_install.check_catalogs(installed, known, {"noaa-all"})
+
+
+def test_updater_checks_a_state_catalogue_instead_of_the_whole_us(service: OchartsService) -> None:
+    server = noaa_server()
+    small_url = "https://www.charts.noaa.gov/ENCs/13CGD_ENCProdCat.xml"
+    install(service, server, add=["US5WA4KT", "US5WA3CB"])
+    marker = enc_install.installed_set(service.sets_dir, "noaa")[1]  # type: ignore[index]
+    assert "noaa-13cgd" in marker["charts"]["US5WA4KT"]["also_in"]
+    server.files[small_url] = with_version(NOAA_XML, "US5WA4KT", "1", "1")
+    server.files[NOAA_ZIP.format("US5WA4KT")] = noaa_zip("US5WA4KT", tag="new")
+    server.asked.clear()
+    updater = Updater(enc_catalogs=lambda d: catalogs_for(service, server))
+    updater.run(service, Installer(service, http=server.client()), None)
+    # Both cells are in 13 CGD (and in different states): one small file.
+    assert [u for u in server.asked if u.endswith(".xml")] == [small_url]
+    assert server.zips() == [NOAA_ZIP.format("US5WA4KT")]
+    assert not updater.status()["enc"]["error"]
 
 
 def test_an_installed_current_chart_is_not_downloaded_again(service: OchartsService) -> None:
@@ -505,8 +569,13 @@ def test_updater_offline_is_an_error_not_up_to_date(service: OchartsService) -> 
 def test_updater_reports_withdrawn_charts_and_keeps_them(service: OchartsService) -> None:
     server = noaa_server()
     install(service, server, add=["US5WA4KT"])
-    xml = NOAA_XML.replace(b"<name>US5WA4KT</name>", b"<name>US5WA4KX</name>")
-    server.files[NOAA_URL] = xml
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(NOAA_XML)
+    for c in root.findall("cell"):
+        if c.findtext("name") == "US5WA4KT":
+            c.find("status").text = "Cancelled"  # type: ignore[union-attr]
+    server.files[NOAA_URL] = ET.tostring(root)
     updater = Updater(enc_catalogs=lambda d: catalogs_for(service, server))
     updater.run(service, Installer(service, http=server.client()), None)
     assert updater.status()["enc"]["withdrawn"] == ["US5WA4KT"]
@@ -530,7 +599,6 @@ def test_routes_list_browse_and_install(client, service_for_client) -> None:
     body = client.get("/ocharts/enc/catalogs").json()
     ids = {c["id"] for c in body["catalogs"]}
     assert "noaa-all" in ids and body["installed"] == []
-    assert body["limits"]["max_charts"] == enc_install.MAX_CHARTS_PER_INSTALL
 
     cat = client.get("/ocharts/enc/catalogs/noaa-all").json()
     assert cat["error"] == "" and len(cat["charts"]) == 4
@@ -572,6 +640,7 @@ def service_for_client(client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     service = app.dependency_overrides[get_service]()
     server = noaa_server()
+    server.files[enc.SOURCES_URL] = SOURCES_XML
     real = enc.EncCatalogs.__init__
 
     def init(self, cache_dir, http=None):

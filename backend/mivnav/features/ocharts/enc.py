@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Free official ENC (S-57) charts from the public catalogues OpenCPN's
 chart downloader uses — the catalogue half: which catalogues exist, what
-charts each lists, fetched and cached for a boat that is offline most of
-the time. Installing them is :mod:`.enc_install`.
+charts each lists, fetched when the sailor browses them (downloading
+charts needs the internet anyway; a short-lived cache only saves refetching
+while browsing). Installing them is :mod:`.enc_install`.
 
 The list of catalogues is OpenCPN's own ``chart_sources.xml``
-(plugins/chartdldr_pi/data/, GPLv2), a copy of which ships with the
-package so the list works offline from the first start; a newer one is
-fetched on request. Only ENC catalogues are offered (no raster, CM93,
+(plugins/chartdldr_pi/data/, GPLv2), fetched on demand. Only ENC catalogues are offered (no raster, CM93,
 S-63 or anything encrypted).
 
 The catalogue XML comes in three shapes, all handled the way chartdldr_pi
@@ -46,9 +45,12 @@ SOURCES_URL = (
     "https://raw.githubusercontent.com/OpenCPN/OpenCPN/master/"
     "plugins/chartdldr_pi/data/chart_sources.xml"
 )
-#: The copy that ships with mivnav, used until a newer one was fetched.
-BUNDLED_SOURCES = Path(__file__).with_name("data") / "chart_sources.xml"
 SOURCES_FILE = "chart_sources.xml"
+#: How long a fetched list / catalogue is reused before asking again.
+SOURCES_TTL_S = 24 * 3600.0
+CATALOG_TTL_S = 3600.0
+#: NOAA's whole-US catalogue (10.5 MB): offered last, flagged large.
+LARGE_CATALOGS = {"noaa-all"}
 
 
 class EncError(Exception):
@@ -148,6 +150,7 @@ class EncCatalog:
             "url": self.url,
             "group": self.group,
             "provider": asdict(self.provider),
+            "large": self.id in LARGE_CATALOGS,
         }
 
 
@@ -189,6 +192,8 @@ def parse_sources(xml_bytes: bytes) -> list[EncCatalog]:
 
     for top in root.findall("sections/section"):
         walk(top, [])
+    # The small district/state catalogues first; the whole-US one last.
+    out.sort(key=lambda c: c.id in LARGE_CATALOGS)
     return out
 
 
@@ -218,6 +223,10 @@ class EncChart:
     bbox: list[float] | None = None
     #: Coverage rings of ``[lon, lat]`` pairs, or None.
     coverage: list[list[list[float]]] | None = None
+    #: Smaller catalogues of the same publisher that also list this chart
+    #: (NOAA: its state and Coast Guard district catalogue ids) — what the
+    #: update check fetches instead of the whole-US file.
+    also_in: list[str] = field(default_factory=list)
 
     @property
     def withdrawn(self) -> bool:
@@ -225,6 +234,7 @@ class EncChart:
 
     def as_dict(self, coverage: bool = True) -> dict:
         d = asdict(self)
+        d.pop("also_in")
         if not coverage:
             d.pop("coverage")
         d["withdrawn"] = self.withdrawn
@@ -323,6 +333,9 @@ def _parse_noaa_cell(cell: ET.Element) -> EncChart | None:
         size=_int(_text(cell, "zipfile_size")),
         bbox=_bbox_of(rings),
         coverage=rings or None,
+        also_in=[f"noaa-{_slug(st.text or '')}" for st in cell.findall("states/state")]
+        + [f"noaa-{int(d.text):02d}cgd" for d in cell.findall("coast_guard_districts/coast_guard_district")
+           if (d.text or "").strip().isdigit()],
     )
 
 
@@ -428,12 +441,10 @@ class Fetched:
 
 
 class EncCatalogs:
-    """The catalogues, cached under ``cache_dir`` (``<data_root>/enc-catalogs``,
-    beside the chart sets: the boat is offline most of the time, so the last
-    fetched copy is what it works from, and it must survive a cache clear).
-
-    Nothing here fetches unless asked: :meth:`contents` uses the cached copy
-    when there is one and ``refresh`` is false.
+    """The catalogues, fetched on demand into ``cache_dir``
+    (``<data_root>/enc-catalogs``) and reused for a short while
+    (:data:`CATALOG_TTL_S`) so browsing does not refetch. A failed fetch
+    falls back to an older copy if there is one, with the error reported.
     """
 
     #: (read, connect). The whole-US catalogue is 10 MB over a slow uplink.
@@ -448,23 +459,22 @@ class EncCatalogs:
 
     # -- sources --
 
-    def sources(self) -> list[EncCatalog]:
-        """The ENC catalogues: from the last fetched list, else the bundled one."""
-        fetched = self.cache_dir / SOURCES_FILE
-        for path in (fetched, BUNDLED_SOURCES):
-            try:
-                return parse_sources(path.read_bytes())
-            except (OSError, EncError) as e:
-                if path == fetched and fetched.exists():
-                    log.warning("cached chart catalogue list unusable, using the bundled one: %s", e)
-        raise EncError("no list of chart catalogues")
+    def sources(self, refresh: bool = False) -> list[EncCatalog]:
+        """The ENC catalogues, fetched when the copy is missing or older than
+        :data:`SOURCES_TTL_S` (or ``refresh``)."""
+        path = self.cache_dir / SOURCES_FILE
+        got = self._fetched(SOURCES_FILE)
+        error = ""
+        if refresh or not path.is_file() or time.time() - got.fetched_at > SOURCES_TTL_S:
+            error = self._fetch(SOURCES_FILE, SOURCES_URL, validate=parse_sources).error
+        try:
+            return parse_sources(path.read_bytes())
+        except OSError:
+            raise EncError(error or "no list of chart catalogues") from None
 
     def sources_info(self) -> dict:
         meta = self._read_meta(SOURCES_FILE)
-        return {
-            "fetched_at": meta.get("fetched_at") if meta else None,
-            "bundled": not (self.cache_dir / SOURCES_FILE).exists(),
-        }
+        return {"fetched_at": meta.get("fetched_at") if meta else None}
 
     def refresh_sources(self) -> list[EncCatalog]:
         """Fetch OpenCPN's current list; keep it only if it parses."""
@@ -472,6 +482,13 @@ class EncCatalogs:
         if got.error:
             raise EncError(got.error)
         return self.sources()
+
+    def sources_cached(self) -> list[EncCatalog]:
+        """The list as last fetched, never fetching (the updater's lookup)."""
+        try:
+            return parse_sources((self.cache_dir / SOURCES_FILE).read_bytes())
+        except (OSError, EncError):
+            return []
 
     def catalog(self, catalog_id: str) -> EncCatalog:
         for cat in self.sources():
@@ -484,16 +501,15 @@ class EncCatalogs:
     def contents(
         self, cat: EncCatalog, refresh: bool = False
     ) -> tuple[CatalogContents, Fetched]:
-        """A catalogue's charts. Fetches when ``refresh`` is set or there is
-        no cached copy; a failed fetch falls back to the cached copy (with
+        """A catalogue's charts. Fetches when ``refresh`` is set, or the copy
+        is missing or older than :data:`CATALOG_TTL_S`; a failed fetch falls back to the cached copy (with
         the error in the returned :class:`Fetched`), and raises only when
         there is none at all."""
         name = f"{cat.id}.xml"
         path = self.cache_dir / name
-        if refresh or not path.is_file():
+        got = self._fetched(name)
+        if refresh or not path.is_file() or time.time() - got.fetched_at > CATALOG_TTL_S:
             got = self._fetch(name, cat.url, validate=parse_catalog)
-        else:
-            got = self._fetched(name)
         if not path.is_file():
             raise EncError(got.error or f"catalogue {cat.id} was never downloaded")
         st = path.stat()

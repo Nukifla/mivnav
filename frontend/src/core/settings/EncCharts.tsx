@@ -5,7 +5,7 @@ import type { Region, RegionsResponse } from "./regions";
 import {
   BANDS,
   bandOf,
-  canSelectAll,
+  selectable,
   chartBadge,
   encSize,
   filterCharts,
@@ -115,13 +115,13 @@ const EncChartsSection: Component<EncChartsProps> = (props) => {
     ),
   );
 
-  const limits = () => list()?.limits ?? { max_charts: 0, max_bytes: 0 };
+  const [confirmBig, setConfirmBig] = createSignal(false);
   const filter = (): EncFilter => {
     const region = regions().find((r) => r.id === regionId());
     return { query: query(), boxes: region ? region.bboxes : null, band: band(), show: show() };
   };
   const shown = createMemo(() => filterCharts(contents()?.charts ?? [], filter()));
-  const summary = createMemo(() => selectionSummary(contents()?.charts ?? [], selected(), limits()));
+  const summary = createMemo(() => selectionSummary(contents()?.charts ?? [], selected()));
   const updates = createMemo(() => (contents()?.charts ?? []).filter((c) => c.update_available));
   const hasBands = createMemo(() => (contents()?.charts ?? []).some((c) => bandOf(c) != null));
   const hasBoxes = createMemo(() => (contents()?.charts ?? []).some((c) => c.bbox));
@@ -211,7 +211,9 @@ const EncChartsSection: Component<EncChartsProps> = (props) => {
                 <For each={groupBySection(l().catalogs)}>
                   {([section, cats]) => (
                     <optgroup label={section}>
-                      <For each={cats}>{(c) => <option value={c.id}>{c.label}</option>}</For>
+                      <For each={cats}>
+                        {(c) => <option value={c.id}>{c.large ? `${c.label} (whole US, 10 MB list)` : c.label}</option>}
+                      </For>
                     </optgroup>
                   )}
                 </For>
@@ -286,9 +288,8 @@ const EncChartsSection: Component<EncChartsProps> = (props) => {
                   <div class="flex flex-wrap items-center gap-2 text-xs">
                     <span class="text-fg-2">{shown().length} shown</span>
                     <Button
-                      disabled={!canSelectAll(shown(), limits())}
-                      title={canSelectAll(shown(), limits()) ? "" : `Narrow the filter to ${limits().max_charts} charts or fewer`}
-                      onClick={() => setSelected(new Set([...selected(), ...shown().filter((x) => !x.withdrawn).map((x) => x.id)]))}
+                      disabled={!shown().some(selectable)}
+                      onClick={() => setSelected(new Set([...selected(), ...shown().filter(selectable).map((x) => x.id)]))}
                     >
                       Select shown
                     </Button>
@@ -308,7 +309,7 @@ const EncChartsSection: Component<EncChartsProps> = (props) => {
                                 type="checkbox"
                                 class="mt-0.5"
                                 checked={selected().has(chart.id)}
-                                disabled={chart.withdrawn && !chart.installed}
+                                disabled={!chart.installed && !selectable(chart)}
                                 onChange={() => toggle(chart.id)}
                               />
                               <span class="min-w-0 flex-1">
@@ -349,7 +350,7 @@ const EncChartsSection: Component<EncChartsProps> = (props) => {
                   </ul>
 
                   <Show when={summary().label}>
-                    <p class="text-xs" classList={{ "text-alarm": summary().tooMany || summary().tooBig }}>
+                    <p class="text-xs" classList={{ "text-notice": summary().needsConfirm }}>
                       {summary().label}
                     </p>
                   </Show>
@@ -357,16 +358,25 @@ const EncChartsSection: Component<EncChartsProps> = (props) => {
                     <Button
                       variant="success"
                       disabled={
-                        busy() || props.installHeld() || summary().download === 0 || summary().tooMany || summary().tooBig
+                        busy() || props.installHeld() || summary().download === 0
                       }
-                      onClick={installSelected}
+                      onClick={() => {
+                        if (summary().needsConfirm && !confirmBig()) setConfirmBig(true);
+                        else {
+                          setConfirmBig(false);
+                          void installSelected();
+                        }
+                      }}
                     >
-                      Install selected
+                      {summary().needsConfirm && confirmBig() ? `Really download ${encSize(summary().bytes)}` : "Install selected"}
                     </Button>
+                    <Show when={confirmBig()}>
+                      <Button onClick={() => setConfirmBig(false)}>Cancel</Button>
+                    </Show>
                     <Show when={updates().length > 0}>
                       <Button
                         variant="primary"
-                        disabled={busy() || props.installHeld() || updates().length > limits().max_charts}
+                        disabled={busy() || props.installHeld()}
                         onClick={updateAll}
                       >
                         Update {updates().length} installed
