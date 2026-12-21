@@ -7,6 +7,8 @@ import { Button, buttonClass } from "../ui/Button";
 import { Toggle } from "../ui/Controls";
 import { EulaFrame } from "../chrome/EulaFrame";
 import { NOT_OFFICIAL_CHARTS } from "../ochartsLicence";
+import EncChartsSection from "./EncCharts";
+import { encUpdatesSummary, type EncUpdatesStatus } from "./encCatalog";
 
 /** The three chart-install request bodies this section sends, straight off
  * the OpenAPI schema (`mivnav.api.ocharts.routes`) rather than hand-mirrored. */
@@ -74,6 +76,8 @@ export interface UpdatesStatus {
      * data. Absent from an older server. */
     available?: string[];
   };
+  /** The ENC catalogue charts' half (`enc_install`); absent from an older server. */
+  enc?: EncUpdatesStatus;
 }
 
 /** The one line under "Updates". Pulled out of the JSX and tested like
@@ -104,6 +108,13 @@ export function fncUpdatesSummary(u: UpdatesStatus | null | undefined, now: numb
   if (available.length > 0)
     return `Free charts: new edition of ${available.join(", ")} available — ${when}.`;
   return `Free charts ${when}.`;
+}
+
+/** The ENC catalogues' line, with the same "checked … ago" wording. */
+export function encUpdatesLine(u: UpdatesStatus | null | undefined, now: number): string {
+  const enc = u?.enc;
+  if (!enc || enc.checked_at == null) return "";
+  return encUpdatesSummary(enc, `checked ${ago(now - enc.checked_at)}`);
 }
 
 function ago(seconds: number): string {
@@ -230,6 +241,8 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+const EMPTY_INSTALL: InstallStatus = { state: "idle", progress: 0, detail: "", error: "", set_id: "" };
+
 const ACTIVE_INSTALL_STATES = new Set(["download", "unpack", "test", "parse"]);
 /** An install waiting for its EULA holds the server's one install place too:
  * nothing else can start until it is accepted or declined. */
@@ -284,6 +297,9 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
   const [fnc, setFnc] = createSignal<FncRegionState[] | null>(null);
   const [fncNote, setFncNote] = createSignal("");
   const [updates, setUpdates] = createSignal<UpdatesStatus | null>(null);
+  // Bumped whenever an install or update run ends: the ENC section reloads.
+  const [installsFinished, setInstallsFinished] = createSignal(0);
+  const finished = () => setInstallsFinished((n) => n + 1);
   const updatesState = () => updates() ?? status()?.updates ?? null;
 
   // poll install progress while a job runs
@@ -301,6 +317,7 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
           setInstall(await getJson<InstallStatus>("/api/ocharts/install"));
           void refetchStatus();
           props.onCatalogChanged();
+          finished();
         }
       } catch {
         /* transient poll failure: keep the last status */
@@ -312,7 +329,10 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
     try {
       const st = await getJson<InstallStatus>("/api/ocharts/install");
       setInstall(st);
+      // An ENC install that partly failed still changed the installed set.
+      if (st.state === "error") finished();
       if (st.state === "done") {
+        finished();
         void refetchStatus();
         props.onCatalogChanged();
         // Only if the list is already on screen — a HEAD per region must not
@@ -478,7 +498,9 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
     });
 
   const updatesFound = () =>
-    (updatesState()?.updates ?? []).length > 0 || (updatesState()?.fnc.available ?? []).length > 0;
+    (updatesState()?.updates ?? []).length > 0 ||
+    (updatesState()?.fnc.available ?? []).length > 0 ||
+    (updatesState()?.enc?.available ?? []).length > 0;
   const canSignIn = () =>
     !props.cfg.busy() && login.user().trim() !== "" && login.password() !== "";
 
@@ -649,6 +671,13 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
             <Show when={fncUpdatesSummary(updatesState(), Date.now() / 1000)}>
               {(line) => (
                 <p class="text-xs" classList={{ "text-notice": !!updatesState()?.fnc.error }}>
+                  {line()}
+                </p>
+              )}
+            </Show>
+            <Show when={encUpdatesLine(updatesState(), Date.now() / 1000)}>
+              {(line) => (
+                <p class="text-xs" classList={{ "text-notice": !!updatesState()?.enc?.error }}>
                   {line()}
                 </p>
               )}
@@ -971,6 +1000,12 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
             <p class="text-xs text-fg-2">{fncNote()}</p>
           </Show>
         </section>
+
+        <EncChartsSection
+          installHeld={() => INSTALL_HELD_STATES.has(installState()?.state ?? "")}
+          onInstallStarted={(st) => setInstall((prev) => ({ ...(prev ?? EMPTY_INSTALL), ...st }))}
+          installsFinished={installsFinished}
+        />
 
         <section class="space-y-1">
           <h3 class="font-medium">Install from a file</h3>

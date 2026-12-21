@@ -1483,6 +1483,91 @@ export interface paths {
         patch: operations["device_rename_ocharts_devices__device_id__patch"];
         trace?: never;
     };
+    "/ocharts/enc/catalogs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Enc Catalogs
+         * @description The ENC catalogues there are, and what is installed from them. No
+         *     network: the list is the last one fetched, or the one mivnav ships.
+         */
+        get: operations["enc_catalogs_ocharts_enc_catalogs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ocharts/enc/catalogs/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enc Catalogs Refresh
+         * @description Fetch OpenCPN's current list of catalogues.
+         */
+        post: operations["enc_catalogs_refresh_ocharts_enc_catalogs_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ocharts/enc/catalogs/{catalog_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Enc Catalog
+         * @description One catalogue's charts, each with what is installed of it. Fetched
+         *     when ``refresh`` is set or never fetched before; otherwise (and when a
+         *     fetch fails) the copy on disk — ``error`` then says why it is not new.
+         */
+        get: operations["enc_catalog_ocharts_enc_catalogs__catalog_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ocharts/enc/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enc Install Route
+         * @description Add, update or remove charts of one provider's set, from the cached
+         *     copy of the catalogue (the one the sailor picked from). Refuses more
+         *     than one install's worth (``limits`` in ``GET /enc/catalogs``).
+         */
+        post: operations["enc_install_route_ocharts_enc_install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ocharts/eula/{eula_id}": {
         parameters: {
             query?: never;
@@ -2975,6 +3060,26 @@ export interface components {
             nickname?: string | null;
             /** Note */
             note?: string | null;
+        };
+        /** EncInstallBody */
+        EncInstallBody: {
+            /**
+             * Add
+             * @default []
+             */
+            add: string[];
+            /** Catalog */
+            catalog: string;
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+            /**
+             * Remove
+             * @default []
+             */
+            remove: string[];
         };
         /** EulaOut */
         EulaOut: {
@@ -5964,6 +6069,121 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeviceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enc_catalogs_ocharts_enc_catalogs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    enc_catalogs_refresh_ocharts_enc_catalogs_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    enc_catalog_ocharts_enc_catalogs__catalog_id__get: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+                coverage?: boolean;
+            };
+            header?: never;
+            path: {
+                catalog_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enc_install_route_ocharts_enc_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EncInstallBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
