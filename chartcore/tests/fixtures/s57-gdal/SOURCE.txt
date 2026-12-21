@@ -10,3 +10,4 @@ come from GDAL's own autotest/ogr/ogr_s57.py.
 - fake_s57_straight_edge_update_sgcc.000/.001: the same update with SGCC
 - fake_s57_update_dsid.000/.001: update changing DSID edition fields
 - fake_s57_variant_C151.000: zero-length record (ISO 8211 Annex C.1.5.1)
+See ../../../src/s57/LICENSE-GDAL for GDAL's MIT notice.

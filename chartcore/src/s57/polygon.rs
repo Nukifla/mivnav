@@ -5,6 +5,7 @@
 // (ogr/ograssemblepolygon.cpp, Frank Warmerdam) and the fast path of
 // OGRGeometryFactory::organizePolygons (ogr/ogrgeometryfactory.cpp) with
 // OGRLinearRing::isPointInRing / isPointOnRingBoundary (ogrlinearring.cpp).
+// GDAL's MIT copyright and permission notice: see LICENSE-GDAL in this directory.
 
 //! S-57 area assembly: chain the edges of an area feature into rings, then
 //! decide which rings are holes of which — exactly as GDAL's S-57 driver

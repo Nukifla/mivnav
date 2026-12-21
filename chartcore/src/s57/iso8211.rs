@@ -4,6 +4,7 @@
 // Ported from GDAL's ISO 8211 library (frmts/iso8211: ddfmodule.cpp,
 // ddffielddefn.cpp, ddfsubfielddefn.cpp, ddfrecord.cpp, ddffield.cpp;
 // MIT, Frank Warmerdam / Even Rouault), GDAL v3.10.3.
+// GDAL's MIT copyright and permission notice: see LICENSE-GDAL in this directory.
 
 //! ISO/IEC 8211 reader: the container format S-57 cells are written in.
 //!

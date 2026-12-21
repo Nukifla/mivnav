@@ -7,6 +7,7 @@
 // `data/s57objectclasses.csv` and `data/s57attributes.csv` (MIT), vendored
 // verbatim: they decide which attributes a class keeps and how each value
 // is typed, so the reader matches the GDAL ingest path it replaced.
+// GDAL's MIT copyright and permission notice: see LICENSE-GDAL in this directory.
 
 //! The S-57 object catalogue as GDAL's class-based schema sees it.
 

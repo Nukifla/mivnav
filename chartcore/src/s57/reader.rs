@@ -5,6 +5,7 @@
 // ogrs57datasource.cpp, ddfrecordindex.cpp; MIT, Frank Warmerdam / Even
 // Rouault), GDAL v3.10.3, plus the upstream fix for vector-record updates
 // that carry SG2D without SGCC (GDAL issue #5306, in GDAL after 3.10).
+// GDAL's MIT copyright and permission notice: see LICENSE-GDAL in this directory.
 
 //! S-57 record ingest, update application and feature assembly.
 
