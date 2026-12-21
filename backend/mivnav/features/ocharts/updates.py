@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Chart updates: find the installed sets the o-charts shop has a newer
 edition of, install those, do the same for the installed freenauticalchart.net
-regions, and do it all unattended on a clock.
+regions and ENC catalogue charts, and do it all unattended on a clock.
 
 The comparison is ochartsng's (gui/src/ShopView.js ``findLocalChart`` +
 ``compareEdition``: a shop chart is the installed set with the same chart id,
@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from . import fnc
+from . import enc, enc_install, fnc
 from .editions import chart_code, is_newer
 from .install import ST_ERROR, InstallError, Installer
 from .service import OchartsService
@@ -152,9 +152,19 @@ class Updater:
         self,
         shop: Callable[[Credentials], ShopClient] = ShopClient,
         fnc_client: Callable[[], fnc.FncClient] = fnc.FncClient,
+        enc_catalogs: Callable[[Path], enc.EncCatalogs] = enc.EncCatalogs,
     ) -> None:
         self._shop = shop
         self._fnc = fnc_client
+        self._enc = enc_catalogs
+        # The ENC catalogue charts, the same way: asked about only when some
+        # are installed. `available`: providers with newer charts not
+        # downloaded (save data); `withdrawn`: installed charts their
+        # catalogue no longer offers.
+        self._enc_checked_at: float | None = None
+        self._enc_error = ""
+        self._enc_available: list[str] = []
+        self._enc_withdrawn: list[str] = []
         # freenauticalchart.net, checked on every run beside the shop: when
         # the publisher was last asked, and what went wrong if anything did.
         self._fnc_checked_at: float | None = None
@@ -203,6 +213,12 @@ class Updater:
                     "checked_at": self._fnc_checked_at,
                     "error": self._fnc_error,
                     "available": list(self._fnc_available),
+                },
+                "enc": {
+                    "checked_at": self._enc_checked_at,
+                    "error": self._enc_error,
+                    "available": list(self._enc_available),
+                    "withdrawn": list(self._enc_withdrawn),
                 },
             }
 
@@ -282,12 +298,16 @@ class Updater:
                     except Exception as e:  # noqa: BLE001 — already recorded by _check
                         log.info("o-charts update check failed: %s", e)
                 self._update_fnc(service, installer, stop, retry_failed, check_only=True)
+                self._update_enc(service, installer, stop, retry_failed, check_only=True)
                 return
             if creds is not None and not self._update_shop(
                 service, installer, creds, stop, retry_failed
             ):
                 return
             self._update_fnc(service, installer, stop, retry_failed)
+            if stop is not None and stop.is_set():
+                return
+            self._update_enc(service, installer, stop, retry_failed)
         finally:
             self._set(state=ST_IDLE)
             self._running.release()
@@ -416,6 +436,97 @@ class Updater:
             self._record_installed(f"fnc-{region.id}", region.label, edition)
         self._set(fnc_checked_at=time.time(), fnc_error="; ".join(errors), fnc_available=available)
 
+    def _update_enc(
+        self,
+        service: OchartsService,
+        installer: Installer,
+        stop: threading.Event | None,
+        retry_failed: bool,
+        check_only: bool = False,
+    ) -> None:
+        """Update the installed ENC catalogue charts: per provider set,
+        fetch the catalogues its charts came from (conditional GETs) and
+        download only the charts whose version changed. A boat with none
+        installed makes no request."""
+        sets_dir = service.sets_dir
+        installed = enc_install.installed_sets(sets_dir)
+        newest: dict[str, tuple[Path, dict]] = {}
+        for set_dir, marker in installed:
+            newest[str(marker.get("group", ""))] = (set_dir, marker)
+        if not newest:
+            self._set(enc_available=[], enc_withdrawn=[])
+            return
+        self._set(state=ST_CHECKING if check_only else ST_INSTALLING)
+        catalogs = self._enc(enc.cache_dir_for(sets_dir))
+        try:
+            sources = {c.id: c for c in catalogs.sources()}
+        except enc.EncError:
+            sources = {}
+        errors: list[str] = []
+        available: list[str] = []
+        withdrawn: list[str] = []
+        for group, (_set_dir, marker) in sorted(newest.items()):
+            if stop is not None and stop.is_set():
+                return
+            charts: dict[str, dict] = marker["charts"]
+            provider = _provider_of(marker)
+            contents: dict[str, enc.CatalogContents] = {}
+            used: dict[str, enc.EncCatalog] = {}
+            for cat_id in sorted({str(e.get("catalog", "")) for e in charts.values()}):
+                cat = sources.get(cat_id) or _catalog_from_marker(marker, cat_id, provider)
+                if cat is None:
+                    continue
+                try:
+                    got, fetched = catalogs.contents(cat, refresh=True)
+                except enc.EncError as e:
+                    errors.append(f"{cat.label}: {e}")
+                    continue
+                if fetched.error:
+                    # The cached copy says nothing new; don't call it current.
+                    errors.append(f"{cat.label}: {fetched.error}")
+                    continue
+                contents[cat_id] = got
+                used[cat_id] = cat
+            updates, gone = enc_install.find_updates(charts, contents)
+            withdrawn.extend(gone)
+            if not updates:
+                continue
+            if check_only:
+                available.append(f"{provider.name} ({len(updates)} charts)")
+                continue
+            if installer.parked():
+                break  # an o-charts install waits for its licence agreement
+            key = (f"enc-{group}", ",".join(f"{c.id}={c.version}" for _, c in updates))
+            if key in self._failed and not retry_failed:
+                errors.append(f"{provider.name}: {self._failed[key]}")
+                continue
+            plan = enc_install.Plan(provider=provider, catalogs=used, download=updates)
+            try:
+                installer.install_job(
+                    f"{provider.name} — {len(updates)} chart updates",
+                    enc_install.EncInstallJob(sets_dir, plan, installer.http),
+                )
+            except InstallError as e:
+                errors.append(str(e))
+                break
+            error = self._wait(installer, stop)
+            if error is None:
+                return
+            if error:
+                log.warning("ENC %s update failed: %s", group, error)
+                with self._lock:
+                    self._failed[key] = error
+                errors.append(f"{provider.name}: {error}")
+                continue
+            log.info("ENC %s: %d charts updated", group, len(updates))
+            self._record_installed(f"enc-{group}", provider.name, f"{len(updates)} charts")
+        self._set(
+            enc_checked_at=time.time(),
+            enc_error="; ".join(errors),
+            enc_available=available,
+            enc_withdrawn=withdrawn,
+        )
+
     def _record_installed(self, chart_id: str, name: str, edition: str) -> None:
         with self._lock:
             self._installed.append(
@@ -468,6 +579,28 @@ class Updater:
         with self._lock:
             for name, value in fields.items():
                 setattr(self, f"_{name}", value)
+
+
+def _provider_of(marker: dict) -> enc.Provider:
+    p = marker.get("provider") or {}
+    return enc.Provider(
+        id=str(p.get("id") or marker.get("group", "")),
+        name=str(p.get("name") or marker.get("group", "")),
+        licence=str(p.get("licence", "")),
+        terms_url=str(p.get("terms_url", "")),
+    )
+
+
+def _catalog_from_marker(
+    marker: dict, cat_id: str, provider: enc.Provider
+) -> enc.EncCatalog | None:
+    """A catalogue the current list no longer has: still checked, from the
+    URL recorded at install."""
+    entry = (marker.get("catalogs") or {}).get(cat_id) or {}
+    url = entry.get("url")
+    if not url:
+        return None
+    return enc.EncCatalog(cat_id, entry.get("label", cat_id), entry.get("section", ""), url, provider)
 
 
 class UpdateLoop:
@@ -528,5 +661,5 @@ class UpdateLoop:
         updater.run(ocharts.service(), ocharts.installer(), creds, stop=self._stop_event, check_only=check_only)
         self._held_back = check_only
         st = updater.status()
-        failed = bool(st["error"] or st["fnc"]["error"])
+        failed = bool(st["error"] or st["fnc"]["error"] or st["enc"]["error"])
         self._next_at = time.monotonic() + (RETRY_INTERVAL_S if failed else CHECK_INTERVAL_S)
