@@ -1163,9 +1163,11 @@ function piecemeal() {
             headers: { "Content-Type": "text/event-stream" },
           })
         : new Response("{}")) as PlanFetch,
-    sketch: (...ps: GeoPoint[]) => say({ kind: "sketch", waypoints: wire(ps) }),
-    checked: (...ways: GeoPoint[][]) =>
-      say({ kind: "checked", ways: ways.map((w) => ({ waypoints: wire(w) })) }),
+    ways: (...ways: [boolean, ...GeoPoint[]][]) =>
+      say({
+        kind: "ways",
+        ways: ways.map(([checked, ...ps]) => ({ waypoints: wire(ps), checked })),
+      }),
     done: (...ps: GeoPoint[]) =>
       say({
         kind: "done",
@@ -1192,8 +1194,11 @@ describe("a plan is shown while it is made", () => {
       await wait(5);
       expect(h.host.model.sketching!()).toBe(false);
 
-      await planner.sketch(P(0, 0), P(4, 0), P(10, 10));
+      const other = [P(0, 0), P(0, 9), P(10, 10)];
+      await planner.ways([false, P(0, 0), P(4, 0), P(10, 10)], [false, ...other]);
       expect(h.host.model.sketching!()).toBe(true);
+      expect(h.host.model.uncheckedWays!()).toEqual([other]);
+      expect(h.host.model.otherWays!()).toEqual([]);
       expect(line(h.host.model.route())).toEqual([[0, 0, false], [4, 0, true], [10, 10, true]]);
       // The draft knows nothing of it: it cannot be saved, or followed.
       expect(h.model.draft()!.waypoints).toHaveLength(2);
@@ -1203,12 +1208,14 @@ describe("a plan is shown while it is made", () => {
       expect(h.client.saved).toEqual([]);
       expect(h.client.activeCalls).toEqual([]);
 
-      const other = [P(0, 0), P(0, 9), P(10, 10)];
-      await planner.checked([P(0, 0), P(5, 0), P(10, 10)], other);
+      await planner.ways([true, P(0, 0), P(5, 0), P(10, 10)], [false, ...other]);
       expect(line(h.host.model.route())).toEqual([[0, 0, false], [5, 0, false], [10, 10, false]]);
+      expect(h.host.model.uncheckedWays!()).toEqual([other]);
+      await planner.ways([true, P(0, 0), P(5, 0), P(10, 10)], [true, ...other]);
+      expect(h.host.model.uncheckedWays!()).toEqual([]);
       expect(h.host.model.otherWays!()).toEqual([other]);
 
-      await planner.sketch(); // that led nowhere
+      await planner.ways(); // they led nowhere
       expect(line(h.host.model.route())).toEqual([[0, 0, false], [10, 10, true]]);
 
       await planner.done(P(0, 0), P(6, 0), P(10, 10));
@@ -1227,7 +1234,7 @@ describe("a plan is shown while it is made", () => {
       const h = harness(undefined, planner.fetch);
       const go = h.model.goTo(P(10, 10));
       await wait(5);
-      await planner.sketch(P(0, 0), P(4, 0), P(10, 10));
+      await planner.ways([false, P(0, 0), P(4, 0), P(10, 10)]);
       expect(line(h.host.model.route())).toEqual([[0, 0, false], [4, 0, true], [10, 10, true]]);
       expect(h.client.saved).toEqual([]);
       await planner.done(P(0, 0), P(6, 0), P(10, 10));

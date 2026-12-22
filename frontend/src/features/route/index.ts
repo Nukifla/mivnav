@@ -461,6 +461,8 @@ export interface RouteOverlay {
   /** Other ways the planner offers, each a line to draw faintly under the
    * route. Empty when there is no choice to make. */
   otherWays?: Accessor<readonly (readonly GeoPoint[])[]>;
+  /** Of a plan being made, the other ways not yet known to be clear. */
+  uncheckedWays?: Accessor<readonly (readonly GeoPoint[])[]>;
   /** `route` is a plan still being made (`RouteEditSession.sketch`): its
    * bends are passing thoughts and get no dots. */
   sketching?: Accessor<boolean>;
@@ -484,6 +486,7 @@ export interface RouteEditSession {
   previewFrom: RouteOverlay["previewFrom"];
   previewTo: RouteOverlay["previewTo"];
   otherWays?: RouteOverlay["otherWays"];
+  uncheckedWays?: RouteOverlay["uncheckedWays"];
   flashLeg: RouteOverlay["flashLeg"];
   moveWaypoint: RouteOverlay["moveWaypoint"];
   beginWaypointDrag: RouteOverlay["beginWaypointDrag"];
@@ -1042,6 +1045,7 @@ export function createRoutes(deps: {
     previewFrom: () => session()?.previewFrom() ?? null,
     previewTo: () => session()?.previewTo() ?? null,
     otherWays: () => session()?.otherWays?.() ?? [],
+    uncheckedWays: () => session()?.uncheckedWays?.() ?? [],
     sketching: () => !!session()?.sketch?.(),
     following,
     hasFix,

@@ -131,8 +131,9 @@ fn mesh_status<'py>(
 /// `max_ways=0` only gets the mesh ready for this boat, so the next route is
 /// found at once; the points are not looked at.
 ///
-/// `sketch(points)` is called with the best way as it takes shape, several
-/// times: a rough one first, each better than the one before.
+/// `sketch(ways)` is called with the ways as they take shape, many times:
+/// the likely best first, each rough at first. Which ones there are and in
+/// what order may still change.
 ///
 /// The answer is NOT checked against the charts: that is [`MeshCheck`]'s,
 /// whose blocked points go back in as `avoid`.
@@ -217,16 +218,17 @@ fn mesh_route<'py>(
         };
         // Python is called from here, never from a search thread: one that
         // waits for the interpreter could hold up whoever has it.
-        let (send, sketches) = channel::<Vec<P>>();
+        let (send, sketches) = channel::<Vec<Vec<P>>>();
         std::thread::scope(|s| {
             let search = s.spawn(move || {
-                find(&|way| {
-                    let _ = send.send(way);
+                find(&|ways| {
+                    let _ = send.send(ways);
                 })
             });
-            for way in sketches {
-                let points: Vec<_> = way.into_iter().map(lonlat).collect();
-                Python::attach(|py| sketch.call1(py, (points,)).map(drop))?;
+            for ways in sketches {
+                let line = |way: Vec<P>| way.into_iter().map(lonlat).collect::<Vec<_>>();
+                let ways: Vec<_> = ways.into_iter().map(line).collect();
+                Python::attach(|py| sketch.call1(py, (ways,)).map(drop))?;
             }
             Ok(search.join().unwrap_or_else(|p| resume_unwind(p)))
         })

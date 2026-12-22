@@ -9,6 +9,7 @@
 //! one from each end.
 
 use std::collections::HashSet;
+use std::sync::Mutex;
 
 use rayon::prelude::*;
 
@@ -46,15 +47,42 @@ const LAID_OUT: usize = 4;
 /// How far off the network's idea of a way may be.
 const ROUGH: f64 = 1.1;
 
-/// Shown a way that is not finished.
-pub type Sketch<'a> = &'a (dyn Fn(Vec<P>) + Sync);
+/// Shown the ways while none is finished, the likely best first.
+pub type Sketch<'a> = &'a (dyn Fn(Vec<Vec<P>>) + Sync);
+
+/// What [`Sketch`] is shown: every way as far as it has got.
+struct Board<'a> {
+    ways: Mutex<Vec<Vec<P>>>,
+    max: usize,
+    show: Sketch<'a>,
+}
+
+impl Board<'_> {
+    /// Changes and showings stay in step: one at a time.
+    fn change(&self, change: impl FnOnce(&mut Vec<Vec<P>>)) {
+        let mut ways = self.ways.lock().unwrap_or_else(|p| p.into_inner());
+        change(&mut ways);
+        ways.truncate(self.max);
+        (self.show)(ways.clone());
+    }
+
+    /// Way `i` is known (better) now.
+    fn put(&self, i: usize, way: Vec<P>) {
+        if i < self.max {
+            self.change(|ways| match ways.get_mut(i) {
+                Some(w) => *w = way,
+                None => ways.push(way),
+            });
+        }
+    }
+}
 
 /// Up to `max` ways from `from` to `to` that differ in kind, not in detail:
 /// the best first, `Ok` never empty. `params.relaxed` is ignored: strict
 /// first, relaxed when strict finds nothing (or would move an end where
 /// relaxed need not). Ends move at most `snap_m`. `avoid`: points an earlier
 /// answer was refused at; the triangles they lie in are closed. `sketch` is
-/// shown the best way as it takes shape: roughly, pulled tight, chosen.
+/// shown the ways as they take shape: roughly, pulled tight, chosen.
 #[allow(clippy::too_many_arguments)]
 pub fn find_ways(
     mesh: &OpenMesh,
@@ -136,6 +164,11 @@ impl Laid {
 
 fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<(Vec<P>, f64)> {
     let trip = Trip::new(search);
+    let board = Board {
+        ways: Mutex::new(vec![]),
+        max,
+        show: sketch,
+    };
     let mut found: Vec<Laid> = direct(&trip, ends).into_iter().collect();
     let hooks = (trip.hooks(&ends.0), trip.hooks(&ends.1));
     let (out, back) = rayon::join(
@@ -143,26 +176,31 @@ fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<
         || Tree::grow(&trip, &hooks.1),
     );
     if let Some(path) = out.best(&hooks.1) {
-        let anchors = path.iter().map(|p| trip.net.anchors[*p as usize].0);
-        sketch(
-            [ends.0.at]
-                .into_iter()
-                .chain(anchors)
-                .chain([ends.1.at])
-                .collect(),
-        );
+        let rough = |path: &Vec<u32>| -> Vec<P> {
+            let anchors = path.iter().map(|p| trip.net.anchors[*p as usize].0);
+            let from = [ends.0.at].into_iter();
+            from.chain(anchors).chain([ends.1.at]).collect()
+        };
+        board.put(0, rough(&path));
         let lay = |p: &Vec<u32>| Laid::new(search, trip.line(ends, p)?);
         // The way itself, and what became of it: when a rival round the
         // other side of something big won, both are ways worth giving.
         let best = || {
             let first = lay(&path)?;
-            sketch(first.points());
+            board.put(0, first.points());
             let better = beat_rivals(&trip, &out, &back, &path, &first.line);
             Some([Some(first), better.and_then(|l| Laid::of(search, l))])
         };
         let rest = || {
             let paths = others(&trip, &out, &back, &path);
-            paths.par_iter().filter_map(lay).collect::<Vec<Laid>>()
+            board.change(|ways| ways.extend(paths.iter().map(rough)));
+            let lay = |(i, p)| {
+                let laid = lay(p)?;
+                board.put(i + 1, laid.points());
+                Some(laid)
+            };
+            let ways = paths.par_iter().enumerate();
+            ways.filter_map(lay).collect::<Vec<Laid>>()
         };
         let (best, rest) = rayon::join(best, rest);
         found.extend(best.into_iter().flatten().flatten());
@@ -182,9 +220,7 @@ fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<
     let mut out: Vec<Laid> = out.into_iter().map(|o| o.0).collect();
     out.sort_by(|a, b| a.worth.total_cmp(&b.worth));
     keep_useful(&mut out, |l| (l.long, l.worth), 1.0, max);
-    if let Some(best) = out.first() {
-        sketch(best.points());
-    }
+    board.change(|ways| *ways = out.iter().map(Laid::points).collect());
     let mut out: Vec<Laid> = out
         .into_par_iter()
         .filter_map(|l| Laid::of(search, look_closer(&trip, l.line)))

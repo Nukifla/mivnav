@@ -41,6 +41,10 @@ const ROUTE_WARN_LAYER = "route-warn-line";
 // Other ways the planner offers (`RouteOverlay.otherWays`): the route's own
 // colour, faint and thin, so they read as "or this way". Not hit-tested.
 const ROUTE_OTHER_LAYER = "route-other-ways";
+// Those not checked yet (`RouteOverlay.uncheckedWays`): as thin, and dashed in
+// the warning colour like an unchecked leg of the route. Less faint: orange
+// hardly shows on white.
+const ROUTE_UNCHECKED_LAYER = "route-unchecked-ways";
 
 // Boat → active waypoint, dashed/accent-coloured so it reads as steering
 // intent, not part of the route. Not hit-tested, so the mode never names it.
@@ -69,6 +73,7 @@ const ROUTE_BENDS_LAYER = "route-bends";
  */
 export const ROUTE_LAYER_IDS = [
   ROUTE_OTHER_LAYER,
+  ROUTE_UNCHECKED_LAYER,
   ROUTE_LINE_LAYER,
   // Right after the real line — a stub reads as "part of this same
   // route", not a separate thing, so it belongs at the same tier.
@@ -213,6 +218,7 @@ const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
 const KIND = {
   line: "line",
   other: "other",
+  unchecked: "unchecked",
   warn: "warn",
   activeLeg: "active-leg",
   steer: "steer",
@@ -256,6 +262,14 @@ export function ensureRouteLayers(map: MLMap, paint: RoutePaint): void {
     filter: isKind(KIND.other),
     layout: { "line-cap": "round", "line-join": "round" },
     paint: { "line-opacity": 0.5 },
+  });
+  layer({
+    id: ROUTE_UNCHECKED_LAYER,
+    type: "line",
+    source: SOURCE,
+    filter: isKind(KIND.unchecked),
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-opacity": 0.8 },
   });
 
   // Solid: a route is a plan for a thing that will be there, unlike the
@@ -368,6 +382,9 @@ export function applyRoutePaint(map: MLMap, { palette, density }: RoutePaint): v
   };
   set(ROUTE_OTHER_LAYER, "line-color", c.route);
   set(ROUTE_OTHER_LAYER, "line-width", s.line * 0.7);
+  set(ROUTE_UNCHECKED_LAYER, "line-color", ROUTE_WARNING);
+  set(ROUTE_UNCHECKED_LAYER, "line-width", s.line * 0.7);
+  set(ROUTE_UNCHECKED_LAYER, "line-dasharray", [3, 2.5]);
   set(ROUTE_LINE_LAYER, "line-color", c.route);
   set(ROUTE_LINE_LAYER, "line-width", s.line);
   // The approximate stub(s): bare, not per-palette (see `ROUTE_WARNING`'s
@@ -459,16 +476,17 @@ export function updateRouteData(map: MLMap, model: RouteOverlay | undefined): vo
     });
   }
 
-  for (const way of model.otherWays?.() ?? []) {
+  const drawWay = (way: readonly GeoPoint[], kind: string) =>
     features.push({
       type: "Feature",
-      properties: { kind: KIND.other },
+      properties: { kind },
       geometry: {
         type: "LineString",
         coordinates: unwrappedLine(way.map((p) => ({ lat: p.lat, lon: p.lng }))),
       },
     });
-  }
+  for (const way of model.otherWays?.() ?? []) drawWay(way, KIND.other);
+  for (const way of model.uncheckedWays?.() ?? []) drawWay(way, KIND.unchecked);
 
   const target = model.targetLine?.();
   // Suppresses the LOCAL steering cues below: showing "you're steering this

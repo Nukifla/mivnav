@@ -414,6 +414,7 @@ describe("Go to (straight line) and the overlay's data", () => {
       route: () => null,
       activeWaypoint: () => null,
       otherWays: () => [[{ lng: 179, lat: 1 }, { lng: -179, lat: 2 }]],
+      uncheckedWays: () => [[{ lng: 1, lat: 1 }, { lng: 2, lat: 2 }]],
     } as unknown as Parameters<typeof updateRouteData>[1];
     let pushed: { properties: { kind: string }; geometry: { coordinates: unknown } }[] = [];
     const fakeMap = {
@@ -424,7 +425,7 @@ describe("Go to (straight line) and the overlay's data", () => {
       }),
     };
     updateRouteData(fakeMap as unknown as Parameters<typeof updateRouteData>[0], fakeModel);
-    expect(pushed.map((f) => f.properties.kind)).toEqual(["other"]);
+    expect(pushed.map((f) => f.properties.kind)).toEqual(["other", "unchecked"]);
     expect(pushed[0]!.geometry.coordinates).toEqual([[179, 1], [181, 2]]); // the short way round
   });
 

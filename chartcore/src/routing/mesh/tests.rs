@@ -557,21 +557,31 @@ fn ways_keep_off_what_is_refused() {
 }
 
 #[test]
-fn a_way_is_shown_while_it_takes_shape() {
-    let mesh = meshed(&sea(vec![area("LNDARE", 0.0, 0.0, 500.0, &[])]));
+fn every_way_is_shown_while_it_takes_shape() {
+    // An island nearly in the middle: round it either side.
+    let mesh = meshed(&sea(vec![area("LNDARE", 0.0, 50.0, 1200.0, &[])]));
     let (from, to) = (at(-2500.0, 0.0), at(2500.0, 0.0));
-    let seen = std::sync::Mutex::new(vec![]);
-    let ways = find_ways(&mesh, &params(), from, to, 100.0, &[], 1, &|way| {
-        seen.lock().unwrap().push(way)
-    });
-    let seen = seen.into_inner().unwrap();
-    assert!(seen.len() >= 2, "{}", seen.len());
-    for way in &seen {
+    let shown = |max| {
+        let seen = std::sync::Mutex::new(vec![]);
+        let show = |ways| seen.lock().unwrap().push(ways);
+        let ways = find_ways(&mesh, &params(), from, to, 100.0, &[], max, &show);
+        (seen.into_inner().unwrap(), ways.expect("a way"))
+    };
+    let (seen, ways) = shown(3);
+    assert_eq!(ways.len(), 2);
+    for way in seen.iter().flatten() {
         assert!(dist(way[0], from) < 1.0 && dist(way[way.len() - 1], to) < 1.0);
     }
-    // Rough first, all but finished last.
+    // The best alone, then both; rough first, all but finished last.
     let long = |w: &[P]| w.windows(2).map(|l| dist(l[0], l[1])).sum::<f64>();
-    let done = length(&ways.expect("a way")[0]);
-    assert!(long(&seen[0]) >= long(&seen[seen.len() - 1]));
-    assert!((long(&seen[seen.len() - 1]) - done).abs() < 50.0);
+    assert_eq!(seen[0].len(), 1);
+    let both = seen.iter().find(|s| s.len() == 2).expect("both");
+    let last = &seen[seen.len() - 1];
+    assert_eq!(last.len(), 2);
+    for i in 0..2 {
+        assert!(long(&both[i]) >= long(&last[i]) - 50.0);
+        assert!((long(&last[i]) - length(&ways[i])).abs() < 50.0);
+    }
+    // Never more than asked for.
+    assert!(shown(1).0.iter().all(|s| s.len() == 1));
 }
