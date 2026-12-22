@@ -3,8 +3,11 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { calmPlacement } from "./calmPlacement";
+import { paceMessages } from "./paceMessages";
 import { mergeShaders } from "./shaderWarm";
+import { layersWithContent, skipEmptyLayers } from "./skipEmptyLayers";
 import { extentOf, sparseGeojson, touches } from "./sparseGeojson";
+import { premultiply, SpreadUpload, type UploadTile } from "./spreadUpload";
 import { loadTilesAhead } from "./tileAhead";
 import { isStill, planTiles, tilesIn, type View } from "./tilePlan";
 
@@ -149,6 +152,7 @@ function fakeMap(zoom: number) {
   const map = {
     style: { tileManagers: { "chart-all": tm } },
     getZoom: () => zoom,
+    isMoving: () => false,
     getBounds: () => ({ getWest: () => deg(view.x0), getEast: () => deg(view.x1), getNorth: () => lat(view.y0), getSouth: () => lat(view.y1) }),
     on: () => {},
     off: () => {},
@@ -218,6 +222,133 @@ describe("loadTilesAhead", () => {
   });
 });
 
+describe("spreading uploads", () => {
+  test("premultiply gives what MapLibre's own loop gives", () => {
+    const src = new Uint8Array(4 * 256 * 3);
+    for (let i = 0; i < src.length; i++) src[i] = (i * 97) % 256;
+    for (let p = 0; p < src.length / 4; p++) src[p * 4 + 3] = p % 256; // every alpha
+    const want = src.map((v, i) => (i % 4 === 3 ? v : Math.round((v * src[i - (i % 4) + 3]) / 255)));
+    expect(premultiply(src)).toEqual(want);
+    const inParts = new Uint8Array(src.length);
+    premultiply(src, inParts, 0, 400);
+    premultiply(src, inParts, 400);
+    expect(inParts).toEqual(want);
+  });
+
+  class FakeUploadTile {
+    state = "loaded";
+    sent: string[] = [];
+    buckets: UploadTile["buckets"] = {};
+    constructor(clock: { t: number }, ...names: string[]) {
+      for (const n of names) {
+        let pending = true;
+        this.buckets[n] = {
+          uploadPending: () => pending,
+          upload: () => {
+            pending = false;
+            clock.t += 2;
+            this.sent.push(n);
+          },
+          ...(n.startsWith("label") ? { text: {} } : {}),
+        };
+      }
+    }
+    hasData() { return this.state === "loaded"; }
+    upload() {}
+  }
+
+  test("a tile joins once its parts are up, over several frames, labels left to MapLibre", () => {
+    const clock = { t: 1000 };
+    let ready = 0;
+    const s = new SpreadUpload(() => ({ gl: { RGBA: 1 } }), () => ready++, () => clock.t);
+    const tile = new FakeUploadTile(clock, "a", "b", "c", "label");
+    s.hold(tile);
+    expect(tile.hasData()).toBe(false);
+    s.frame(1);
+    s.frame(1); // another source, same frame
+    expect(tile.sent).toEqual(["a", "b"]);
+    expect(tile.hasData()).toBe(false);
+    clock.t += 10;
+    s.frame(2);
+    expect(tile.sent).toEqual(["a", "b", "c"]);
+    expect([tile.hasData(), ready, Object.hasOwn(tile, "hasData")]).toEqual([true, 1, false]);
+  });
+
+  test("nothing to upload, nothing held; released early it is MapLibre's again", () => {
+    const clock = { t: 0 };
+    const s = new SpreadUpload(() => undefined, () => {}, () => clock.t);
+    const empty = new FakeUploadTile(clock, "label");
+    s.hold(empty);
+    expect(s.isHeld(empty)).toBe(false);
+    const tile = new FakeUploadTile(clock, "a");
+    s.hold(tile);
+    s.release(tile);
+    expect(tile.hasData()).toBe(true);
+    s.hold(tile);
+    expect(s.isHeld(tile)).toBe(false); // it may be on the chart: never take it off
+  });
+});
+
+describe("paceMessages", () => {
+  const setup = (urgent = false) => {
+    const got: number[] = [];
+    const frames: (() => void)[] = [];
+    const spin = (n: number) => {
+      const until = performance.now() + 5;
+      while (performance.now() < until);
+      got.push(n);
+    };
+    const actor = { receive: spin };
+    const raf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = ((f: () => void) => frames.push(f)) as never;
+    paceMessages({ style: { dispatcher: { actors: [actor] } }, on: () => {}, isMoving: () => true } as never, () => urgent);
+    return { got, actor, frame: () => frames.shift()?.(), done: () => void (globalThis.requestAnimationFrame = raf) };
+  };
+
+  test("under a moving chart heavy results wait for the next frame, in order", () => {
+    const { got, actor, frame, done } = setup();
+    for (const n of [1, 2, 3]) actor.receive(n);
+    expect(got).toEqual([1]);
+    for (let i = 0; i < 4; i++) frame();
+    expect(got).toEqual([1, 2, 3]);
+    done();
+  });
+
+  test("with a hole on screen nothing waits", () => {
+    const { got, actor, done } = setup(true);
+    for (const n of [1, 2, 3]) actor.receive(n);
+    expect(got).toEqual([1, 2, 3]);
+    done();
+  });
+});
+
+describe("skipEmptyLayers", () => {
+  const layer = (type: string, source?: string, hidden = false) => ({ type, source, isHidden: () => hidden });
+  const style = () => ({
+    _order: ["bg", "land", "gone", "buoys", "off", "custom", "sat"],
+    _layers: {
+      bg: layer("background"), land: layer("fill", "c"), gone: layer("line", "c"), buoys: layer("symbol", "c"),
+      off: layer("fill", "c", true), custom: layer("custom"), sat: layer("raster", "r"),
+    } as Record<string, ReturnType<typeof layer>>,
+    tileManagers: { c: { _inViewTiles: { getAllTiles: () => [{ buckets: { land: {}, off: {} } }, { buckets: { buoys: {} } }] } }, r: {} },
+  });
+
+  test("keeps what any tile on screen holds, and everything not made of tiles", () => {
+    expect(layersWithContent(style(), 9)).toEqual(["bg", "land", "buoys", "custom", "sat"]);
+  });
+
+  test("the style has its own list back afterwards, even if drawing throws", () => {
+    const s = style();
+    const before = s._order;
+    const seen: number[] = [];
+    const map = { getZoom: () => 9, painter: { render: (st: typeof s) => { seen.push(st._order.length); throw new Error("lost context"); } } };
+    skipEmptyLayers(map as never);
+    expect(() => map.painter.render(s)).toThrow("lost context");
+    expect(seen).toEqual([5]);
+    expect(s._order).toBe(before);
+  });
+});
+
 test("calmPlacement never asks for a full placement per frame", () => {
   const fades: number[] = [];
   const placement = Object.assign(Object.create({ stillRecent: () => false }), { commitTime: 1000 }) as { stillRecent: unknown };
@@ -241,7 +372,7 @@ test("shaders of earlier sessions are kept for a while, this session's first", (
 // just without any of the above — which nobody would notice until underway.
 test("MapLibre still has the internals these hook into", () => {
   const code = readFileSync(new URL("../../../node_modules/maplibre-gl/dist/maplibre-gl.js", import.meta.url), "utf8");
-  for (const name of ["_updateRetainedTiles(", "_inViewTiles", "_outOfViewCache", "getTileById(", "_addTile(", "_updatePlacement(", "stillRecent(", "commitTime", "hasTile(", "tileManagers", "getRenderableIds("]) {
+  for (const name of ["_updateRetainedTiles(", "_inViewTiles", "_outOfViewCache", "getTileById(", "_addTile(", "_updatePlacement(", "stillRecent(", "commitTime", "hasTile(", "tileManagers", "getRenderableIds(", "_tileLoaded(", "getAllTiles(", "imageAtlasTexture", "glyphAtlasImage", "uploadPending(", "receive(", "dispatcher", "actors", "_order", "isHidden(", "latestFeatureIndex"]) {
     expect(code.includes(name) ? name : `${name} is gone`).toBe(name);
   }
 });

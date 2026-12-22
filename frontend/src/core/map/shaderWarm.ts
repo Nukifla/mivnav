@@ -75,6 +75,10 @@ export function warmShaders(map: MLMap): () => void {
     return p;
   };
   let saving: ReturnType<typeof setTimeout> | undefined;
+  const save = () => {
+    if (map.isMoving?.()) saving = setTimeout(save, SAVE_MS);
+    else remember(KEY, mergeShaders([...used.values()], before));
+  };
   const { createShader, shaderSource, attachShader, bindAttribLocation, linkProgram } = gl;
   gl.createShader = (type) => {
     const shader = createShader.call(gl, type);
@@ -98,7 +102,7 @@ export function warmShaders(map: MLMap): () => void {
     if (vertex && fragment) {
       used.set(vertex + fragment, { vertex, fragment, attributes });
       clearTimeout(saving);
-      saving = setTimeout(() => remember(KEY, mergeShaders([...used.values()], before)), SAVE_MS);
+      saving = setTimeout(save, SAVE_MS);
     }
     linkProgram.call(gl, program);
   };

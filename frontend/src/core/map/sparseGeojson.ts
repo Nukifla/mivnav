@@ -74,7 +74,13 @@ interface GeoSource {
   hasTile?(id: { canonical: { z: number; x: number; y: number } }): boolean;
 }
 
-function makeSparse(src: GeoSource, data: unknown): void {
+interface TileManager {
+  _updated?: boolean;
+  _inViewTiles?: { getAllIds?(): string[] };
+  update?(...args: unknown[]): void;
+}
+
+function makeSparse(src: GeoSource, data: unknown, tm: TileManager | undefined): void {
   let extent = extentOf(data);
   let old: Extent = null;
   let changedAt = 0;
@@ -88,6 +94,15 @@ function makeSparse(src: GeoSource, data: unknown): void {
   };
   src.hasTile = ({ canonical: { z, x, y } }) =>
     touches(extent, z, x, y) || (performance.now() - changedAt < OVERLAP_MS && touches(old, z, x, y));
+  // A source with nothing in it needn't look for its tiles every frame either.
+  // The first look is MapLibre's own: that is what makes the source "loaded".
+  const update = tm?.update;
+  if (!tm || !update || !tm._inViewTiles?.getAllIds) return;
+  tm.update = function (...args) {
+    const empty = extent === null && (old === null || performance.now() - changedAt >= OVERLAP_MS);
+    if (empty && tm._updated && tm._inViewTiles!.getAllIds!().length === 0) return;
+    update.apply(this, args);
+  };
 }
 
 /** From here on, every GeoJSON source added to `map` is sparse. */
@@ -96,7 +111,9 @@ export function sparseGeojson(map: MLMap): void {
   map.addSource = function (id, spec) {
     const out = addSource.call(this, id, spec);
     const src = map.getSource(id) as unknown as GeoSource | undefined;
-    if (spec.type === "geojson" && src?.setData) makeSparse(src, spec.data);
+    if (spec.type === "geojson" && src?.setData) {
+      makeSparse(src, spec.data, (map.style as unknown as { tileManagers?: Record<string, TileManager> } | undefined)?.tileManagers?.[id]);
+    }
     return out;
   };
 }
