@@ -202,6 +202,16 @@ fn a_restricted_area_follows_the_setting() {
     assert!(west_to_east(&mesh, &allowed).is_ok());
 }
 
+#[test]
+fn covered_ground_the_chart_says_nothing_about_is_not_water() {
+    // Coverage is 6 km across; the middle third has no depth area at all.
+    let mesh = meshed(&strait(vec![]));
+    assert_eq!(
+        west_to_east(&mesh, &params()).unwrap_err(),
+        NoRoute::NotConnected
+    );
+}
+
 /// Where the route crosses the line `east = 0`, metres north.
 fn north_at_centre(r: &MeshRoute) -> f64 {
     let c = at(0.0, 0.0);

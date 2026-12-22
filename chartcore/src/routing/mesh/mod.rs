@@ -59,7 +59,8 @@ pub const FLAG_CAUTION: u16 = 1 << 1;
 pub const FLAG_ATBA: u16 = 1 << 2;
 /// Under a bridge that can open.
 pub const FLAG_OPENABLE: u16 = 1 << 3;
-/// A chart covers this triangle. Without it, never routed through.
+/// The chart says what is here (depth, land, unsurveyed). Without it, never
+/// routed through.
 pub const FLAG_CHARTED: u16 = 1 << 4;
 /// Low-confidence survey (`CATZOC` C/D/U) or `UNSARE`.
 pub const FLAG_SURVEY: u16 = 1 << 5;

@@ -12,6 +12,11 @@
 //! bump `store::MESH_VERSIONS`.** Not carried: the `CATZOC` allowance and the
 //! lateral margin (both grow outlines per request).
 //!
+//! "Charted" ([`FLAG_CHARTED`]) means the chart says what is there: a depth,
+//! land, a structure, or "unsurveyed". Lying inside a chart's coverage is not
+//! enough — inland, charts cover ground they say nothing about, and a mesh
+//! that took it for water once sailed across Jutland.
+//!
 //! Overlapping cells resolve as there: the finest chart wins, coarser ones
 //! are clipped to what it does not cover.
 
@@ -143,25 +148,7 @@ fn cell_polygons(
             push_rings(&t, p, &mut out);
         }
     }
-    let mut coverage = Vec::new();
-    push_cell_coverage(cell, &mut coverage);
-    clip_polys(&mut coverage, finer);
-    for p in &coverage {
-        push_rings(&soft(p.clone(), FLAG_CHARTED), p, &mut out);
-    }
     out
-}
-
-/// A polygon that never blocks, only marks.
-fn soft(shape: geo::Polygon<f64>, flags: u16) -> Tagged<geo::Polygon<f64>> {
-    Tagged {
-        shape,
-        lo: DEPTH_ANY,
-        hi: DEPTH_ANY,
-        air: DEPTH_ANY,
-        flags,
-        point: false,
-    }
 }
 
 /// Round to the integer chart grid, dropping what collapses.

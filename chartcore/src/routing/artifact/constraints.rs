@@ -1803,7 +1803,7 @@ impl ArtifactConstraints {
 /// chart" cannot mean two different things in two subsystems. A cell that
 /// declares no positive coverage at all falls back to its own declared
 /// extent rectangle, which is exactly what `read_header`'s own callers do.
-pub(crate) fn push_cell_coverage(cell: &Cell, out: &mut Vec<geo::Polygon<f64>>) {
+fn push_cell_coverage(cell: &Cell, out: &mut Vec<geo::Polygon<f64>>) {
     if let Some(cov) = crate::coverage::cell_coverage(cell) {
         for ring in &cov.rings {
             out.push(geo::Polygon::new(geo_ring(ring), vec![]));
