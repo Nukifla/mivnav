@@ -1,0 +1,256 @@
+@import "../nav/tokens.css";
+
+.ac {
+  --a-bg: var(--color-alarm);
+  --a-ink: var(--color-chrome);
+  --a-pale: color-mix(in oklab, var(--color-alarm) 18%, var(--color-chrome));
+  --a-seen: color-mix(in oklab, var(--color-alarm) 70%, var(--color-fg));
+}
+.ac-spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ac-hang {
+  position: absolute;
+  top: 0;
+  height: 0;
+}
+.ac-row {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  --round: 22px;
+  color: var(--a-ink);
+  white-space: nowrap;
+}
+.ac[data-pc] .ac-row {
+  --round: 14px;
+}
+.ac-row.seen {
+  color: var(--a-seen);
+}
+.ac-shade {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--card);
+  border-radius: var(--round);
+  box-shadow: var(--v-shade);
+}
+.ac-shade.low {
+  height: var(--strip);
+}
+.ac-top,
+.ac-cut {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  overflow: clip;
+  border-radius: var(--round);
+}
+.ac-cut {
+  background: var(--a-bg);
+}
+.ac-body {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+.ac-pale {
+  position: absolute;
+  inset: 0;
+  background: var(--a-pale);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.ac-row.seen .ac-pale {
+  opacity: 1;
+}
+/* Red at once when it comes back. */
+.ac-row:not(.seen) .ac-pale {
+  transition: none;
+}
+.ac-body > :is(.ac-icon, .ac-title, .ac-value, .ac-big, .ac-label, .ac-plain) {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  line-height: 1;
+  pointer-events: none;
+}
+.ac svg {
+  display: block;
+  overflow: visible;
+}
+.ac .stroke {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ac .stroke.thin {
+  stroke-width: 3;
+  opacity: 0.45;
+}
+.ac-title {
+  display: flex;
+  line-height: 1.2 !important;
+  font-weight: 600;
+}
+.ac-title b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.ac-title span {
+  flex: none;
+  white-space: pre;
+}
+.ac-value b {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+.ac-value small {
+  margin-left: 5px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.ac-value small.up {
+  font-size: 23px;
+}
+.ac-body > .ac-big {
+  left: auto;
+  right: 18px;
+  transform-origin: 100% 0;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+}
+.ac-row.old .ac-big {
+  text-decoration: line-through;
+  text-decoration-thickness: 3px;
+}
+.ac-body > .ac-label {
+  left: auto;
+  right: 18px;
+  top: 62px;
+  font-size: 14px;
+}
+.ac-row.plain :is(.ac-title, .ac-value, .ac-big, .ac-label) {
+  display: none;
+}
+.ac-row:not(.plain) .ac-plain {
+  display: none;
+}
+.ac-body > .ac-plain {
+  left: 86px;
+  top: 14px;
+  white-space: normal;
+}
+.ac-plain b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.ac-plain span {
+  display: block;
+  margin-top: 3px;
+  font-size: 14px;
+  line-height: 18px;
+}
+.ac-body > .ac-plain.low {
+  left: 52px;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.ac-row:not(.plain) .ac-body > .ac-plain.low {
+  display: none;
+}
+.ac-plain.low :is(b, span) {
+  display: block;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  line-height: 18px;
+}
+.ac-plain.low span {
+  font-size: 13px;
+  line-height: 16px;
+}
+.ac-buttons {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  gap: 8px;
+}
+.ac-buttons > button {
+  flex: 1.7;
+  border-radius: 15px;
+  background: var(--a-ink);
+  color: var(--a-bg);
+  font-size: 18px;
+  font-weight: 600;
+}
+.ac-row.seen .ac-buttons > button {
+  background: var(--a-seen);
+  color: var(--a-pale);
+}
+.ac-buttons > .mute {
+  flex: 1;
+  background: none;
+  color: inherit;
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, currentColor 60%, transparent);
+}
+.ac-buttons > .mute:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.ac[data-pc] .ac-buttons > button {
+  border-radius: 8px;
+  font-size: 14px;
+}
+.ac[data-pc] .ac-buttons > button:not(:disabled):hover {
+  filter: brightness(0.94);
+}
+.ac .ac-open {
+  position: absolute;
+  inset: 0 0 auto;
+  border-radius: var(--round);
+}
+.ac .ac-answer {
+  position: absolute;
+  right: 0;
+  top: 0;
+  padding: 6px 8px 6px 0;
+}
+.ac-answer > span {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  border-radius: 14px;
+  background: var(--a-ink);
+  color: var(--a-bg);
+  font-weight: 600;
+  font-size: 16px;
+}
+.ac[data-pc] .ac-answer > span {
+  border-radius: 8px;
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ac * {
+    transition: none !important;
+  }
+}
