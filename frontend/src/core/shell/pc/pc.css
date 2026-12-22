@@ -1,0 +1,766 @@
+/* The PC dashboard. Colours only from the palette's tokens. */
+
+.pc-shell {
+  --p-cd: var(--color-chrome-2);
+  --p-cd2: color-mix(in oklab, var(--color-chrome-2) 94%, var(--color-fg));
+  --p-in3: color-mix(in oklab, var(--color-fg-2) 55%, var(--color-chrome-2));
+  --p-soft: color-mix(in oklab, var(--color-fg-2) 20%, var(--color-chrome));
+  --p-sh: 0 8px 26px var(--color-shadow), 0 1px 3px var(--color-shadow);
+
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  color: var(--color-fg);
+  font: 500 13px/1.2 ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pc-shell > * {
+  pointer-events: auto;
+}
+.pc-shell button {
+  border-radius: 7px;
+  text-align: left;
+  white-space: nowrap;
+}
+.pc-shell :is(button, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+.pc-shell :is(.pc-v, .pc-name):focus-visible {
+  outline-offset: -2px;
+}
+.pc-shell .pc-pop:is(:focus, :focus-visible) {
+  outline: none;
+}
+.pc-shell svg {
+  display: block;
+}
+.pc-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- small controls ---- */
+.pc-i {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  color: var(--color-fg-2);
+}
+.pc-t {
+  flex: none;
+  height: 30px;
+  padding: 0 11px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--color-fg-2);
+}
+.pc-i:hover,
+.pc-t:hover {
+  background: var(--p-cd);
+  color: var(--color-fg);
+}
+.pc-i[aria-pressed="true"] {
+  background: var(--p-cd2);
+  color: var(--color-fg);
+}
+.pc-shell .pc-on {
+  background: var(--color-fg);
+  color: var(--color-chrome);
+}
+.pc-b {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  font-weight: 600;
+  background: var(--p-cd);
+}
+.pc-b:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--p-in3);
+}
+.pc-b:disabled {
+  opacity: 0.45;
+}
+.pc-main {
+  background: var(--color-fg);
+  color: var(--color-chrome);
+}
+.pc-red {
+  background: var(--color-alarm);
+  color: var(--color-chrome);
+}
+
+/* ---- the row ---- */
+.pc-low {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 6;
+}
+.pc-strip {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 8px;
+  background: var(--color-chrome);
+  box-shadow: 0 -1px 0 var(--p-soft);
+}
+.pc-vs {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+.pc-v {
+  flex: none;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  contain: layout style;
+}
+.pc-v-in {
+  display: inline-flex;
+}
+/* Laid out, so its width stays known, but not there. */
+.pc-gone {
+  position: absolute;
+  visibility: hidden;
+  opacity: 0; /* parts of a value set their own visibility */
+}
+.pc-v:hover,
+.pc-sel {
+  background: var(--p-cd);
+}
+.pc-v.pc-lift {
+  position: relative;
+  z-index: 2;
+  background: var(--p-cd);
+  box-shadow: 0 1px 5px var(--color-shadow);
+  cursor: grabbing;
+}
+.pc-more {
+  flex: none;
+  height: 28px;
+  padding: 0 9px;
+  font-weight: 600;
+  color: var(--color-fg-2);
+}
+.pc-more:hover {
+  background: var(--p-cd);
+}
+.pc-more[data-u] {
+  color: var(--color-chrome);
+}
+.pc-more[data-u="alarm"] {
+  background: var(--color-alarm);
+}
+.pc-more[data-u="notice"] {
+  background: var(--color-notice);
+}
+.pc-more[data-u="seen"] {
+  background: color-mix(in oklab, var(--color-alarm) 18%, var(--color-chrome));
+  color: color-mix(in oklab, var(--color-alarm) 70%, var(--color-fg));
+}
+.pc-status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--color-fg-2);
+  contain: strict;
+  height: 40px;
+}
+.pc-status .pc-ic {
+  flex: none;
+  width: 17px;
+}
+.pc-status svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+}
+.pc-status b {
+  display: block;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--color-fg);
+}
+.pc-status i {
+  display: block;
+  font-style: normal;
+  font-weight: 400;
+}
+.pc-bad i {
+  color: var(--color-notice);
+  font-weight: 600;
+}
+.pc-old b {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+/* ---- a value's card over the row ---- */
+.pc-tip {
+  position: absolute;
+  left: 0;
+  z-index: 8;
+  border-radius: 14px;
+  background: var(--color-chrome);
+  box-shadow: var(--p-sh);
+}
+.pc-pass {
+  z-index: 9;
+  pointer-events: none;
+}
+.pc-tip-in {
+  border-radius: 14px;
+  overflow: hidden;
+}
+.pc-tip-in > .vc[data-fine] {
+  border-radius: 14px;
+}
+.pc-tip-x {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+}
+.pc-shell .pc-tip-in:has(> .vc[data-u="alarm"]) + .pc-tip-x:not(:hover) {
+  color: var(--color-chrome);
+}
+
+/* ---- the panel ---- */
+.pc-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 40px;
+  z-index: 3;
+}
+.pc-panel-in {
+  position: absolute;
+  inset: 0;
+}
+/* Wider than the panel: when the edge is pulled out there is no hole behind. */
+.pc-panel-in::before {
+  content: "";
+  position: absolute;
+  inset: 0 -100vw 0 0;
+  background: var(--color-chrome);
+}
+.pc-nav {
+  position: relative;
+  z-index: 1;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 12px;
+}
+.pc-tabs {
+  /* More of them than fit: the last one fades instead of ending. */
+  mask-image: linear-gradient(to left, transparent, black 14px);
+  min-width: 0;
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 14px 2px 1px;
+  margin: 0 -1px;
+}
+.pc-tab {
+  flex: none;
+  height: 30px;
+  padding: 0 11px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--color-fg-2);
+}
+.pc-tab:hover {
+  color: var(--color-fg);
+  background: var(--p-cd);
+}
+.pc-shell .pc-tab[aria-selected="true"] {
+  color: var(--color-fg);
+  box-shadow: inset 0 -2px 0 var(--color-fg);
+  border-radius: 7px 7px 0 0;
+}
+.pc-editing .pc-tab {
+  cursor: grab;
+}
+.pc-tab.pc-lift {
+  position: relative;
+  z-index: 2;
+  background: var(--p-cd);
+  cursor: grabbing;
+}
+.pc-shell .pc-target {
+  background: var(--color-fg);
+  color: var(--color-chrome);
+}
+.pc-pages {
+  isolation: isolate;
+  position: absolute;
+  inset: 44px 0 0 0;
+}
+.pc-page {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--p-in3) transparent;
+  content-visibility: hidden; /* unlike visibility, costs its contents nothing */
+}
+.pc-current {
+  content-visibility: visible;
+  z-index: 1; /* the boxes of the others would take its clicks */
+}
+.pc-cards {
+  position: relative;
+}
+.pc-empty {
+  margin: 0;
+  padding: 12px;
+  max-width: 330px;
+  line-height: 1.45;
+  font-weight: 400;
+  color: var(--color-fg-2);
+}
+.pc-edge {
+  position: absolute;
+  z-index: 2;
+  left: -5px;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  cursor: col-resize;
+}
+.pc-edge::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--p-soft);
+}
+.pc-shell .pc-edge:focus-visible {
+  outline: none;
+}
+.pc-edge:hover::after,
+.pc-pulled .pc-edge::after,
+.pc-edge:focus-visible::after {
+  left: 3px;
+  width: 3px;
+  background: var(--color-fg);
+}
+.pc-shut .pc-edge {
+  display: none;
+}
+
+/* ---- cards ---- */
+.pc-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 12px;
+  contain: layout style;
+}
+.pc-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+}
+.pc-body {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: var(--p-cd);
+}
+/* While a card waits to be drawn at its new size it already fills its box. */
+.pc-body > .vc {
+  width: 100% !important;
+  height: 100% !important;
+}
+.pc-asleep > .pc-face > .pc-body > .vc {
+  opacity: 0;
+}
+.pc-face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  pointer-events: none;
+}
+.pc-editing .pc-face::after {
+  pointer-events: auto; /* nothing in a card can be pressed while editing */
+}
+.pc-card:hover > .pc-face::after {
+  box-shadow: inset 0 0 0 1px var(--p-in3);
+}
+.pc-open {
+  inset: 0 auto auto 0;
+  overflow: hidden;
+}
+.pc-card > .pc-open::after,
+.pc-fly > .pc-open::after {
+  box-shadow: none;
+}
+.pc-open > .pc-body {
+  inset: 0 auto auto 0;
+}
+.pc-open .vc[data-fine] {
+  border-radius: 0;
+}
+.pc-ghost {
+  pointer-events: none;
+}
+.pc-editing .pc-card {
+  cursor: grab;
+}
+.pc-off > .pc-face {
+  opacity: 0.45;
+}
+.pc-knob {
+  position: absolute;
+  z-index: 1;
+  display: none;
+  place-items: center;
+}
+.pc-editing .pc-current .pc-corner,
+.pc-editing .pc-current .pc-card:is(:hover, :focus-within) > .pc-x {
+  display: grid;
+}
+.pc-shell .pc-x {
+  left: -7px;
+  top: -7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--color-fg);
+  color: var(--color-chrome);
+  box-shadow: 0 0 0 2px var(--color-chrome);
+  cursor: pointer;
+}
+/* A larger area to hit than to see. */
+.pc-x::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+.pc-corner {
+  right: -7px;
+  bottom: -7px;
+  width: 30px;
+  height: 30px;
+  cursor: nwse-resize;
+  color: var(--color-fg-2);
+}
+.pc-corner:hover,
+.pc-grip {
+  color: var(--color-fg);
+}
+.pc-corner svg,
+.pc-grip svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+/* The box left behind while its card is in the hand. */
+.pc-slot {
+  box-shadow: inset 0 0 0 2px var(--p-in3);
+}
+.pc-editing .pc-current .pc-card.pc-slot.pc-slot > .pc-knob {
+  display: none;
+}
+.pc-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.pc-fly {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 12px;
+  box-shadow: var(--p-sh);
+  pointer-events: auto;
+  cursor: grab;
+}
+.pc-held {
+  cursor: grabbing;
+}
+.pc-to-tab {
+  opacity: 0.75;
+}
+.pc-sizing {
+  box-shadow: none;
+  pointer-events: none;
+}
+.pc-rim {
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  background: var(--p-in3);
+}
+.pc-grip {
+  position: absolute;
+  left: -19px;
+  top: -19px;
+}
+
+/* ---- menus and dialogs ---- */
+.pc-pop {
+  position: absolute;
+  z-index: 40;
+  min-width: 190px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--p-in3) transparent;
+  padding: 5px;
+  border-radius: 11px;
+  background: var(--color-chrome);
+  box-shadow: var(--p-sh), 0 0 0 1px var(--p-soft);
+}
+.pc-line {
+  width: 100%;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+}
+.pc-line > .pc-grow {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pc-line:hover:not(:disabled),
+.pc-line:focus-visible {
+  background: var(--p-cd);
+}
+.pc-shell .pc-line:focus-visible {
+  outline-offset: -2px;
+}
+.pc-line:disabled {
+  color: var(--p-in3);
+}
+.pc-line kbd,
+.pc-help kbd {
+  margin-left: 16px;
+  font: inherit;
+  font-weight: 400;
+  color: var(--color-fg-2);
+}
+.pc-line svg {
+  flex: none;
+}
+.pc-pop .pc-ic {
+  width: 17px;
+  color: var(--color-fg-2);
+}
+.pc-pop .pc-ic svg {
+  width: 17px;
+  height: 17px;
+}
+.pc-pop .pc-asked {
+  background: var(--color-alarm);
+  color: var(--color-chrome);
+}
+.pc-pop .pc-asked .pc-ic {
+  color: inherit;
+}
+.pc-pop hr {
+  height: 1px;
+  margin: 5px 4px;
+  border: 0;
+  background: var(--p-soft);
+}
+.pc-pop h5 {
+  margin: 10px 10px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-fg-2);
+}
+.pc-pick {
+  padding: 5px 5px 6px 10px;
+}
+.pc-pick-l {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 22px;
+  margin-bottom: 4px;
+}
+.pc-seg {
+  display: flex;
+  gap: 4px;
+}
+.pc-seg button {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  text-align: center;
+  font-weight: 600;
+  background: var(--p-cd);
+}
+.pc-seg button:hover {
+  box-shadow: inset 0 0 0 1px var(--p-in3);
+}
+.pc-seg button[aria-checked="true"] {
+  background: var(--color-fg);
+  color: var(--color-chrome);
+}
+.pc-note {
+  margin: 0;
+  padding: 6px 10px;
+  line-height: 1.4;
+  font-weight: 400;
+  color: var(--color-fg-2);
+  overflow-wrap: anywhere;
+}
+.pc-pop :is(input, select) {
+  height: 30px;
+  min-width: 0;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--p-cd);
+  color: var(--color-fg);
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.pc-pop input::placeholder {
+  color: var(--color-fg-2);
+  opacity: 1;
+}
+.pc-find {
+  position: sticky;
+  top: -5px;
+  z-index: 1;
+  margin: -5px -5px 0;
+  padding: 7px 7px 5px;
+  background: var(--color-chrome);
+}
+.pc-find input {
+  width: 100%;
+}
+.pc-path {
+  height: 42px;
+}
+.pc-path em {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--color-fg-2);
+}
+.pc-form {
+  display: grid;
+  gap: 8px;
+  padding: 5px;
+}
+.pc-form .pc-note {
+  padding: 0;
+}
+.pc-form label {
+  display: grid;
+  gap: 4px;
+  color: var(--color-fg-2);
+}
+.pc-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}
+.pc-ask {
+  width: 250px;
+  padding: 7px 8px 6px;
+}
+.pc-ask p {
+  margin: 0 0 10px;
+  line-height: 1.4;
+}
+.pc-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pc-lay form.pc-row,
+.pc-q {
+  padding: 2px 5px;
+}
+.pc-row > .pc-i {
+  width: 28px;
+  height: 28px;
+}
+.pc-help {
+  padding: 13px 17px 9px;
+}
+.pc-help h4 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.pc-help h5 {
+  margin: 12px 0 2px;
+}
+.pc-help > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+}
+.pc-help .pc-note {
+  padding: 10px 0 4px;
+}
+.pc-help > .pc-i {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+}
+.pc-name {
+  flex: none;
+  width: 104px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--p-cd);
+  color: var(--color-fg);
+  font: inherit;
+  font-weight: 600;
+  font-size: 14px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pc-pop,
+  .pc-tip-in {
+    animation: pc-in 0.13s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+}
+@keyframes pc-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
