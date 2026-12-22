@@ -1,8 +1,6 @@
-// The menu: the app's own items (`ctx.menu()`), after the two that are ours.
+// The menu: the app's own items (`ctx.menu()`).
 
 import { clearTop } from "./layout";
-import LayoutGrid from "lucide-solid/icons/layout-grid";
-import Pencil from "lucide-solid/icons/pencil";
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from "solid-js";
 import { prefersReducedMotion } from "../../media";
 import type { MenuItem } from "../ctx";
@@ -14,21 +12,8 @@ export const MenuList: Component<{ t: Touch; onClose: (byPress?: boolean) => voi
   const { t } = p;
   let el!: HTMLDivElement;
   const [armed, setArmed] = createSignal("");
-  const own: MenuItem[] = [
-    { id: "ts-open", label: "Dashboard", icon: () => <LayoutGrid size={22} />, run: () => t.open(true), group: "screen" },
-    {
-      id: "ts-edit",
-      label: "Change the dashboard",
-      icon: () => <Pencil size={22} />,
-      run: () => {
-        t.open(true);
-        t.setEdit("board");
-      },
-      group: "screen",
-    },
-  ];
   const groups = createMemo(() => {
-    const all = [...own, ...t.ctx.menu()];
+    const all = t.ctx.menu();
     return GROUPS.map((g) => all.filter((i) => i.group === g)).filter((g) => g.length);
   });
   const run = (i: MenuItem): void => {
