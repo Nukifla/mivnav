@@ -9,6 +9,7 @@ import { defineWidget } from "../../core/chrome/widget";
 import { createAutopilotController, type AutopilotController } from "../../core/autopilot";
 import type { SignalKState } from "../../core/signalk";
 import { padDeg } from "../../core/format";
+import { pilotGraphics } from "./shellPilot";
 import { apControlCell, apMode, apRudderCell, isWind } from "./ui";
 
 export interface AutopilotDeps {
@@ -40,11 +41,14 @@ export function createAutopilot(deps: AutopilotDeps): AppFeature {
       wind: () => isWind(signalk.autopilot()?.mode),
     });
 
+  const graphics = pilotGraphics(signalk, controller);
+
   // Rail status readout. `maxUrgency:"none"` keeps it invisible to `alerts()`.
   // Listing `ap.status` FIRST on the pilot page below is what resolves a
   // tap's tile→tab mapping to the Pilot tab.
   const apStatus: Instrument = {
     id: "ap.status",
+    graphics: graphics.status,
     short: "AP",
     label: "Autopilot",
     band: "rail",
@@ -81,7 +85,7 @@ export function createAutopilot(deps: AutopilotDeps): AppFeature {
     spec: [],
     deletable: false,
     wide: true,
-    build: (id) => cell(id, "Autopilot control"),
+    build: (id) => ({ ...cell(id, "Autopilot control"), graphics: graphics.control }),
     render: apControlCell(signalk, controller),
   });
 
@@ -93,7 +97,7 @@ export function createAutopilot(deps: AutopilotDeps): AppFeature {
     spec: [],
     deletable: false,
     wide: true,
-    build: (id) => cell(id, "Rudder angle"),
+    build: (id) => ({ ...cell(id, "Rudder angle"), graphics: graphics.rudder }),
     render: apRudderCell(signalk),
   });
 

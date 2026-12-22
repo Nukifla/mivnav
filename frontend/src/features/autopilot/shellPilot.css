@@ -1,0 +1,223 @@
+/* The pilot's buttons in the new dashboard. Colours: core/shell/values/values.css. */
+.vp {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.vp [hidden] {
+  display: none !important;
+}
+.vp-b {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  min-width: 0;
+  border-radius: 14px;
+  background: var(--v-cd2);
+  color: var(--v-ink);
+  font: 600 17px/1.1 ui-sans-serif, system-ui, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  transition: transform 0.12s;
+}
+.vp.pull .vp-b {
+  background: var(--v-cd);
+}
+.vp-b > span {
+  position: relative;
+}
+.vp-b:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.vp-b:disabled,
+.vp-list:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.vp :is(.vp-b, .vp-list):focus-visible {
+  outline: 3px solid var(--v-ink);
+  outline-offset: 2px;
+}
+.vp-b.go,
+.vp-b.stop {
+  position: absolute;
+}
+.vp-b.go {
+  font-size: 16px;
+  touch-action: none;
+}
+.vp-b.go::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--v-in3);
+  transform: scaleX(0);
+  transform-origin: 0 0;
+  transition: transform 0.15s;
+}
+/* As long as the hold in core/autopilot.ts. */
+.vp-b.go.held::before {
+  transform: none;
+  transition: transform 0.6s linear;
+}
+.vp.vp.vp .vp-b.stop,
+.vp.vp.vp .vp-seg .vp-b[aria-pressed="true"] {
+  background: var(--v-ink);
+  color: var(--v-bg);
+}
+.vp-rows {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.vp-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.vp-row .vp-b {
+  height: 56px;
+}
+.vp-row.tack .vp-b {
+  font-size: 14px;
+}
+.vp-seg {
+  display: flex;
+  height: 52px;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--v-cd2);
+}
+.vp.pull .vp-seg {
+  background: var(--v-cd);
+}
+.vp-seg .vp-b {
+  flex: 1 1 auto;
+  padding: 0 5px;
+  border-radius: 11px;
+  background: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--v-in2);
+}
+.vp-seg .vp-b[aria-pressed="true"] {
+  font-weight: 600;
+}
+.vp-mode {
+  margin: auto;
+  color: var(--v-in2);
+}
+.vp-list {
+  flex: 1;
+  padding: 0 12px;
+  border-radius: 11px;
+  background: none;
+  color: var(--v-ink);
+  font: 600 15px/1 ui-sans-serif, system-ui, sans-serif;
+  pointer-events: auto;
+}
+/* A third row for tacking: all three a little lower, still finger sized. */
+.vp.windy .vp-rows {
+  bottom: 10px;
+  gap: 5px;
+}
+.vp.windy .vp-row .vp-b {
+  height: 44px;
+}
+.vp.windy .vp-seg {
+  height: 46px;
+  padding: 1px;
+}
+.vp-note {
+  position: absolute;
+  left: 16px;
+  top: 88px;
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--v-in2);
+}
+.vp:not(.large) .vp-note {
+  top: auto;
+  bottom: 8px;
+}
+.vp.windy .vp-note {
+  top: 72px;
+}
+/* Over the number's side, never over Standby. */
+.vp-b.vp-bad {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  height: calc(100% - 16px);
+  max-height: 102px;
+  padding: 0 10px;
+  background: var(--color-alarm);
+  color: var(--color-chrome);
+  font-size: 13.5px;
+  line-height: 1.25;
+  text-align: left;
+  white-space: normal;
+  right: var(--vp-right);
+}
+.vp.large.windy .vp-b.vp-bad {
+  max-height: 78px;
+}
+
+.vp.fine .vp-b {
+  border-radius: 7px;
+  font-size: 13px;
+}
+.vp.fine .vp-rows {
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+}
+.vp.fine .vp-row {
+  gap: 6px;
+}
+.vp.fine .vp-row .vp-b {
+  height: 32px;
+}
+.vp.fine .vp-seg {
+  height: 32px;
+  padding: 0;
+  gap: 6px;
+  border-radius: 7px;
+}
+.vp.fine .vp-seg:not(.list) {
+  background: none;
+}
+.vp.fine .vp-seg .vp-b {
+  background: var(--v-cd2);
+  color: var(--v-ink);
+  font-weight: 600;
+}
+.vp.fine.pull :is(.vp-row .vp-b, .vp-seg .vp-b, .vp-seg.list) {
+  background: var(--v-cd);
+}
+.vp.fine.windy .vp-seg {
+  gap: 4px;
+}
+.vp.fine.windy .vp-seg .vp-b {
+  padding: 0 3px;
+  font-size: 12px;
+}
+.vp.fine.windy.pull :is(.vp-row .vp-b, .vp-seg) {
+  height: 28px;
+}
+.vp.fine .vp-note {
+  left: 12px;
+  top: 62px;
+}
+.vp.vp.vp.fine .vp-b.vp-bad {
+  max-height: 56px;
+  font-size: 12px;
+}

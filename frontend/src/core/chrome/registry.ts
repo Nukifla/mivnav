@@ -8,6 +8,7 @@ import { BANDS, type BandId, type Room } from "./bands";
 // Type-only import: erases at runtime, breaking the cycle with ./modes.ts
 // (which needs `Registry`/`Mode` from here) — same trick as ./bands.ts.
 import type { ModeClick, ModePillCtx, ModePillView } from "./modes";
+import type { InstrumentGraphics } from "../shell/values/types";
 
 export type Urgency = "none" | "notice" | "alarm";
 
@@ -134,6 +135,9 @@ export interface Instrument {
    * uses the harsh siren, not the plain beep (`alarmSound.ts`). Depth and
    * the link/GNSS alarms stay on the beep. */
   alertCritical?: boolean;
+  /** How the new dashboard draws it (`core/shell/values`). Absent = a plain
+   * name, number and unit. Never a way round the urgency clamp. */
+  graphics?: InstrumentGraphics;
 }
 
 /**

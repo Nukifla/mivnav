@@ -1,0 +1,313 @@
+/* The new dashboard's values. Every colour comes from the palette's own tokens
+   (index.css, themes.css), so a boat's own theme works too. */
+
+.vc {
+  --v-ink: var(--color-fg);
+  --v-in2: var(--color-fg-2);
+  --v-in3: color-mix(in oklab, var(--color-fg-2) 55%, var(--color-chrome-2));
+  --v-sf: var(--color-chrome);
+  --v-cd: var(--color-chrome-2);
+  --v-cd2: color-mix(in oklab, var(--color-chrome-2) 94%, var(--color-fg));
+  --v-bed: color-mix(in oklab, var(--color-fg-2) 28%, var(--color-chrome-2));
+  --v-soft: color-mix(in oklab, var(--color-fg-2) 14%, var(--color-chrome-2));
+  --v-acc: var(--color-route);
+  --v-ntl: var(--color-notice);
+  --v-alarm-ink: var(--color-alarm);
+  --v-bg: var(--v-cd);
+  /* What lies on a filled notice or alarm. The ground colour reads on both in
+     every palette, and stays dark at night where white would dazzle. */
+  --v-nt: var(--color-notice);
+  --v-nti: var(--color-chrome);
+
+  position: relative;
+  box-sizing: border-box;
+  overflow: hidden;
+  contain: layout paint style;
+  border-radius: 20px;
+  background: var(--v-bg);
+  color: var(--v-ink);
+  font: 500 14px/1.2 ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* By day a full amber plate is too heavy: a light one with dark text. */
+@supports (color: light-dark(red, oklch(from red l c h))) {
+  .vc {
+    --v-nt: light-dark(oklch(from var(--color-notice) 0.88 0.12 h), var(--color-notice));
+    --v-nti: light-dark(color-mix(in oklab, var(--color-notice) 38%, var(--color-fg)), var(--color-chrome));
+  }
+}
+/* Its size is given, so a new number lays out this card and nothing else. */
+.vc:not([data-form="row"]) {
+  contain: strict;
+}
+.vc[data-fine] {
+  border-radius: 12px;
+}
+.vc[data-form="pull"] {
+  --v-bg: var(--v-sf);
+}
+
+/* ---- name and number ---- */
+.vc-lb,
+.vc-nm {
+  position: absolute;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.vc-lb {
+  display: flex;
+  gap: 5px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--v-in2);
+}
+.vc-lb > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vc-lb > u {
+  flex: none;
+  text-decoration: none;
+  opacity: 0.8;
+}
+.vc-old .vc-lb > u,
+.vc-old[data-form="row"] small {
+  opacity: 1;
+  font-weight: 600;
+  color: var(--v-ntl);
+}
+.vc-nm {
+  line-height: 1;
+}
+.vc-nm > b {
+  font-weight: 600;
+  letter-spacing: -0.045em;
+}
+.vc-nm > small {
+  margin-left: 0.35em; /* of the small text: .14em of the number */
+  font-size: 0.4em;
+  font-weight: 500;
+  color: var(--v-in2);
+}
+.vc-nm > small:empty {
+  display: none;
+}
+.vc[data-fine]:not([data-form="row"]) .vc-nm > small {
+  margin-left: 3px;
+  font-size: 13px;
+}
+.vc-nm[data-kind="t"],
+.vc-nm[data-kind="l"] {
+  white-space: pre;
+}
+.vc-nm[data-kind="t"] > b {
+  display: block;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+.vc-nm[data-kind="l"] > b {
+  display: block;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+}
+.vc-none .vc-nm > b {
+  color: var(--v-in2);
+}
+.vc-old .vc-nm {
+  opacity: 0.6;
+}
+.vc-old .vc-nm > b {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+}
+.vc-old :is(.vc-art, .vc-mk, .vc-st, .vc-sub) {
+  opacity: 0.4;
+}
+
+.vc-old[data-form="shelf"] .vc-art {
+  display: none;
+}
+
+/* ---- drawing and facts ---- */
+.vc-art {
+  position: absolute;
+  pointer-events: none;
+}
+.vc svg {
+  display: block;
+  overflow: visible;
+}
+.vc-st {
+  position: absolute;
+  display: flex;
+  gap: 24px;
+  pointer-events: none;
+}
+.vc-st > div {
+  min-width: 0;
+  white-space: nowrap;
+}
+.vc-st > div[hidden] {
+  display: none;
+}
+.vc-st b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.vc-st span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.25;
+  color: var(--v-in2);
+}
+.vc-st.col {
+  flex-direction: column;
+  gap: 9px;
+}
+.vc-st.side {
+  visibility: hidden;
+}
+.vc-blank .vc-st.side {
+  visibility: visible;
+}
+.vc-blank[data-size="M"] .vc-art {
+  visibility: hidden;
+}
+.vc[data-fine] .vc-st {
+  gap: 16px;
+}
+.vc[data-fine] .vc-st b {
+  font-size: 15px;
+}
+.vc[data-fine] .vc-st.col {
+  gap: 3px;
+}
+.vc[data-fine] .vc-st.col > div {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+}
+.vc[data-fine] .vc-st.col b {
+  flex: none;
+}
+.vc-sub {
+  position: absolute;
+  bottom: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--v-in2);
+}
+.vc[data-fine] .vc-sub {
+  bottom: 9px;
+  font-size: 13px;
+}
+.vc-host {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+}
+.vc:has(> .vc-host) > :is(.vc-lb, .vc-nm) {
+  display: none;
+}
+
+/* ---- the shelf: no plate until it says something ---- */
+.vc[data-form="shelf"] {
+  --v-bg: var(--v-sf);
+  background: none;
+  border-radius: 0;
+}
+.vc[data-form="shelf"]::before {
+  content: "";
+  position: absolute;
+  inset: 2px 3px;
+  border-radius: 15px;
+  background: var(--v-bg);
+  opacity: 0;
+  transition: opacity 0.16s;
+}
+/* The shelf puts `vc-sel` around the value that is pulled out. */
+.vc-sel .vc[data-form="shelf"]::before {
+  background: var(--v-cd);
+  opacity: 1;
+}
+.vc[data-form="shelf"][data-u]::before {
+  background: var(--v-bg);
+  opacity: 1;
+}
+
+/* ---- the PC row ---- */
+.vc[data-form="row"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: none;
+  white-space: nowrap;
+}
+.vc[data-form="row"] > :is(.vc-lb, .vc-nm) {
+  position: static;
+}
+.vc[data-form="row"] .vc-lb > u {
+  display: none;
+}
+.vc[data-form="row"] .vc-mk:empty {
+  display: none;
+}
+.vc[data-form="row"] .vc-nm {
+  display: flex;
+  align-items: baseline;
+  font-size: 20px;
+}
+.vc[data-form="row"] .vc-nm > b {
+  letter-spacing: -0.04em;
+  text-align: right;
+}
+.vc[data-form="row"] .vc-nm[data-kind="l"] > b {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+.vc[data-form="row"] .vc-nm > small {
+  margin-left: 3px;
+  font-size: 13px;
+}
+.vc[data-form="row"][data-u] {
+  background: var(--v-bg);
+}
+
+/* ---- urgency: recoloured in place ---- */
+.vc[data-u="notice"] {
+  --v-bg: var(--v-nt);
+  --v-ink: var(--v-nti);
+}
+.vc[data-u="alarm"] {
+  --v-bg: var(--color-alarm);
+  --v-ink: var(--color-chrome);
+}
+.vc[data-u="seen"] {
+  --v-bg: color-mix(in oklab, var(--color-alarm) 18%, var(--color-chrome));
+  --v-ink: color-mix(in oklab, var(--color-alarm) 70%, var(--color-fg));
+}
+.vc[data-u] {
+  --v-in2: var(--v-ink);
+  --v-ntl: var(--v-ink);
+  --v-acc: var(--v-ink);
+  --v-alarm-ink: var(--v-ink);
+  --v-in3: color-mix(in oklab, var(--v-ink) 45%, var(--v-bg));
+  --v-bed: color-mix(in oklab, var(--v-ink) 26%, var(--v-bg));
+  --v-soft: color-mix(in oklab, var(--v-ink) 14%, var(--v-bg));
+  --v-cd2: color-mix(in oklab, var(--v-ink) 16%, var(--v-bg));
+}
