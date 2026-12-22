@@ -114,6 +114,8 @@ export interface TileTally {
  * boat often doesn't have, so those failing is no fault of boot's. */
 const ESSENTIAL = ["charts", "basemap"];
 
+export const isEssentialSource = (id: string): boolean => ESSENTIAL.includes(sourceLabel(id));
+
 function essentialTally(tally: Record<string, TileTally>): Record<string, TileTally> {
   const out: Record<string, TileTally> = {};
   for (const [id, t] of Object.entries(tally)) {

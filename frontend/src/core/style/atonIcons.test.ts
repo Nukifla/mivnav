@@ -469,3 +469,60 @@ describe("a palette change re-colours what is already on the map", () => {
     expect(map.painted.get("ISODGR51")).toContain(NIGHT["obj-red"]);
   });
 });
+
+describe("remembered icons", () => {
+  const load = (map: ReturnType<typeof fakeMap>, fetchImpl: unknown, more: object = {}) =>
+    installAtonIconLoader(map, { fetchImpl: fetchImpl as typeof fetch, decode, remembered: { pilpnt: SVG }, ...more });
+
+  test("are there the moment a tile asks, with no request and no placeholder", async () => {
+    const map = fakeMap();
+    const fetchImpl = okFetch();
+    load(map, fetchImpl);
+    await settle();
+    map.missing("pilpnt");
+    expect(map.painted.has("pilpnt")).toBe(true);
+    expect(fetchImpl.mock.calls.length).toBe(0);
+  });
+
+  test("are redrawn when the server's drawing has changed", async () => {
+    const map = fakeMap();
+    const changed = SVG.replace("<svg", '<svg data-new="1"');
+    let saved: Record<string, string> = {};
+    const loader = load(map, mock(async () => new Response(changed, { status: 200 })), {
+      remember: (d: Record<string, string>) => (saved = d),
+    });
+    await settle();
+    map.missing("pilpnt");
+    await loader.confirm();
+    expect(JSON.stringify(map.painted.get("pilpnt"))).toContain("data-new");
+    expect(saved.pilpnt).toBe(changed);
+  });
+
+  test("stand when the server can't be asked", async () => {
+    const map = fakeMap();
+    const loader = load(map, mock(async () => Promise.reject(new Error("offline"))));
+    await settle();
+    map.missing("pilpnt");
+    await loader.confirm();
+    expect(map.hasImage("pilpnt")).toBe(true);
+  });
+});
+
+test("icons that load together are applied together", async () => {
+  const map = fakeMap();
+  let release!: () => void;
+  const slow = new Promise<void>((r) => (release = r));
+  const fetchImpl = mock(async (url: string) => {
+    if (url.includes("slow")) await slow;
+    return new Response(SVG, { status: 200 });
+  });
+  installAtonIconLoader(map, { fetchImpl: fetchImpl as unknown as typeof fetch, decode });
+  map.missing("quick");
+  map.missing("slow");
+  await settle();
+  const drawn = () => ["quick", "slow"].filter((id) => map.painted.get(id) !== undefined);
+  expect(drawn()).toEqual([]); // both still the placeholder
+  release();
+  await new Promise((r) => setTimeout(r, 20));
+  expect(drawn()).toEqual(["quick", "slow"]);
+});

@@ -1,4 +1,8 @@
-import { defineConfig, type ProxyOptions } from "vite";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { brotliCompress, gzip } from "node:zlib";
+import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 import solid from "vite-plugin-solid";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
@@ -28,8 +32,80 @@ const badGatewayOnRefused: NonNullable<ProxyOptions["configure"]> = (proxy) =>
     res.writeHead(502, { "content-type": "text/plain" }).end("backend unreachable");
   });
 
+/** Write `.br`/`.gz` beside the big build outputs, for the backend to send
+ * as they are (backend/mivnav/api/spa.py): compressing 2.6 MB of JS per open is
+ * no work for the Pi. Browsers only accept brotli over https. */
+function precompress(): Plugin {
+  let outDir = "";
+  return {
+    name: "mivnav-precompress",
+    apply: "build",
+    enforce: "post",
+    configResolved: (config) => void (outDir = resolve(config.root, config.build.outDir)),
+    async writeBundle() {
+      const files = (await readdir(outDir, { recursive: true })).filter((f) => /\.(js|css|wasm|pbf|html)$/.test(f) && f !== "sw.js");
+      await Promise.all(
+        files.map(async (f) => {
+          const path = join(outDir, f);
+          const raw = await readFile(path);
+          if (raw.length < 1024) return;
+          await writeFile(`${path}.gz`, await promisify(gzip)(raw, { level: 9 }));
+          await writeFile(`${path}.br`, await promisify(brotliCompress)(raw));
+        }),
+      );
+    },
+  };
+}
+
+/** Two cuts in MapLibre's own work, both for styles like ours that put the
+ * same long expression (the SCAMIN fade) on most of ~175 layers. The regexes
+ * are on the minified source, so an upgrade that moves things fails the build:
+ * check the reasoning here still holds, then adjust. */
+function leanMapLibre(): Plugin {
+  const patches: { what: string; find: RegExp; times: number; put: string }[] = [
+    {
+      // Workers send each tile back with the parsed form of every data-driven
+      // paint expression in it: most of the cost of a tile, there and again on
+      // arrival. The main thread needs only the zoom stops, and swaps in the
+      // layer's own expression before evaluating one
+      // (`ProgramConfiguration.updatePaintArrays`).
+      what: "leave parsed expressions out of tile messages",
+      find: /(\w+)\("(ZoomDependentExpression|ZoomConstantExpression)",(\w+)\)/g,
+      times: 2,
+      put: '$1("$2",$3,{omit:["_styleExpression"]})',
+    },
+    {
+      // Every layer parses its own copy, on the main thread and in each
+      // worker, before the first tile is touched. A parsed expression holds
+      // nothing of its layer and is evaluated synchronously, so equal ones
+      // (same property spec, same global state) can be one object.
+      what: "parse equal expressions once",
+      find: /const r=(\w+)\(t,e,n\);if\("error"===r\.result\)throw new Error\(r\.value\.map/g,
+      times: 1,
+      put:
+        "const r=(()=>{const a=$1.seen??=new WeakMap,g=n??$1;let b=a.get(e);b||a.set(e,b=new WeakMap);" +
+        "let c=b.get(g);c||b.set(g,c=new Map);const k=JSON.stringify(t);let v=c.get(k);" +
+        'return v||(c.size>500&&c.clear(),c.set(k,v=$1(t,e,n))),v})();if("error"===r.result)throw new Error(r.value.map',
+    },
+  ];
+  return {
+    name: "mivnav-lean-maplibre",
+    transform(code, id) {
+      if (!/maplibre-gl\/dist\/maplibre-gl\.js$/.test(id)) return;
+      for (const { what, find, times, put } of patches) {
+        const found = code.match(find)?.length ?? 0;
+        if (found !== times) this.error(`maplibre-gl has changed, can't ${what}: ${found} matches, not ${times}`);
+        code = code.replace(find, put);
+      }
+      return { code, map: null };
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
+    leanMapLibre(),
+    precompress(),
     solid(),
     tailwindcss(),
     // ── PWA: installable app shell, SAFE offline policy ──────────────────

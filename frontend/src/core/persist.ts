@@ -17,6 +17,16 @@ export function hasStored(key: string): boolean {
   }
 }
 
+/** The raw stored value for `key`, uncoerced; undefined if missing/corrupt. */
+export function storedJson(key: string): unknown {
+  try {
+    const text = localStorage.getItem(PREFIX + key);
+    return text === null ? undefined : JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 export interface DeviceSettingOptions<T> {
   /** Turn stored JSON (or `undefined`, if missing/corrupt/migrate threw) into
    * a valid `T`, field by field. MUST be total — not wrapped in a `try` on

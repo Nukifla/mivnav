@@ -14,6 +14,7 @@ import type { RouteOverlay } from "./index";
 import { unwrappedLine, type GeoPoint } from "../../core/chrome/geo";
 import { lerpDensity, type Density } from "../../core/chrome/registry";
 import { groupApproximateRuns } from "./runs";
+import { lazyImage } from "../../core/map/lazyImages";
 import { isMultiTouch } from "../../core/map/userGesture";
 import {
   PALETTES,
@@ -236,7 +237,7 @@ export function ensureRouteLayers(map: MLMap, paint: RoutePaint): void {
   // palette switch is a layout-property swap, not an image rebuild.
   for (const palette of PALETTES) {
     const id = arrowIcon(palette);
-    if (!map.hasImage(id)) map.addImage(id, directionImage(ROUTE_OVERLAY_COLORS[palette]), { pixelRatio: RATIO });
+    lazyImage(map, id, () => directionImage(ROUTE_OVERLAY_COLORS[palette]), RATIO);
   }
 
   const layer = (spec: Parameters<MLMap["addLayer"]>[0]) => {

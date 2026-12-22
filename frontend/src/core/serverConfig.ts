@@ -6,6 +6,7 @@ import type { CollisionSettings } from "./collisionSettings";
 import type { GnssSettings } from "./gnssSettings";
 import type { ShallowSettings } from "./shallow";
 import { batch, createSignal, type Accessor } from "solid-js";
+import { remember, remembered, sameJson } from "./bootMemory";
 import { bumpChartEpoch } from "./chartProtocol";
 import { DEFAULT_SCAMIN_ANCHOR, NEUTRAL_SCAMIN_BIAS, type ScaminBias } from "./style/expr";
 import type { Region } from "./settings/regions";
@@ -36,7 +37,7 @@ export const clampChartDetailSpread = (k: number): number =>
 // The boat-wide SCAMIN bias, mirrored as a module GLOBAL (parallel to
 // chartProtocol's `chartEpoch`) so the chart style can read it without
 // threading the controller. Defaults to neutral: "no bias yet", never wrong.
-const [scaminBias, setScaminBiasSignal] = createSignal<ScaminBias>(NEUTRAL_SCAMIN_BIAS);
+const [scaminBias, setScaminBiasSignal] = createSignal<ScaminBias>(NEUTRAL_SCAMIN_BIAS, { equals: sameJson });
 export { scaminBias };
 
 /** Just the `B` multiplier of {@link scaminBias} — the historical accessor
@@ -367,13 +368,25 @@ function noteBootId(bootId: string): void {
   lastBootId = bootId;
 }
 
+/** Boot: start from what the config said last time; `seedChartDetail` confirms
+ * it. False when there is nothing remembered. */
+export function recallChartDetail(): boolean {
+  const last = remembered<{ bias: ScaminBias; saveData: boolean }>("config");
+  if (typeof last?.bias?.detail !== "number") return false;
+  setScaminBiasSignal(last.bias);
+  setSaveData(last.saveData === true);
+  return true;
+}
+
 /** Prime the chart-detail global `B` and check for a restart — once at app
  * start and on every periodic re-poll, since the settings panel that would
  * otherwise sync `B` is lazily mounted. Errors swallowed: keeps neutral default. */
 export async function seedChartDetail(): Promise<void> {
   try {
     const payload = await fetchServerConfig();
-    setScaminBiasSignal(biasFromConfig(payload.config.ocharts));
+    const bias = biasFromConfig(payload.config.ocharts);
+    remember("config", { bias, saveData: saveDataFrom(payload.config) });
+    setScaminBiasSignal(bias);
     setOsmPoiImports(osmImportsFrom(payload.config));
     setSaveData(saveDataFrom(payload.config));
     noteBootId(payload.meta.boot_id);

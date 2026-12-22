@@ -69,6 +69,7 @@ import {
   highlightMagenta,
 } from "../../core/info/highlight";
 import { addLayer } from "../../core/layers/addLayer";
+import { styleLayers } from "../../core/map/styleRead";
 import { Z, type Overlay } from "../../core/layers/overlay";
 import { noticesColors, paletteColors, type Palette } from "../../core/style/colors";
 import { TEXT_FONT } from "../../core/style/expr";
@@ -407,11 +408,11 @@ function highlightSpecs(palette: Palette): LayerSpecification[] {
  * ship. On a style load the generic hoist (`ensureOverlays`) re-seats it by
  * `Z.notices` anyway; this only keeps the between-loads stack right. */
 export function insertBeforeId(map: MLMap): string | undefined {
-  const layers = map.getStyle?.()?.layers ?? [];
+  const layers = styleLayers(map);
   let top = -1;
   for (let i = 0; i < layers.length; i++) {
     const l = layers[i]!;
-    const src = (l as { source?: unknown }).source;
+    const src = l.source;
     const below =
       l.type === "background" ||
       (typeof src === "string" && (src.startsWith("chart-") || src === "openseamap" || src === "osm-world")) ||

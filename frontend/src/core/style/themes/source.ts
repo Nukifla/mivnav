@@ -3,6 +3,7 @@
 // mechanisms for two consumer kinds — see docs/architecture/theme-runtime-source.md.
 
 import { createSignal } from "solid-js";
+import { remember, remembered, sameJson } from "../../bootMemory";
 import { BUNDLED_THEMES } from "./bundled.generated";
 import { resolveTheme } from "./derivedIcons";
 import type { AuthoredThemeDef, ThemeDef } from "./types";
@@ -78,8 +79,24 @@ export async function loadThemes(fetchImpl: typeof fetch = fetch): Promise<boole
   try {
     const res = await fetchImpl(THEMES_URL);
     if (!res.ok) return false;
-    return setThemes(await res.json());
+    const payload: unknown = await res.json();
+    // Unchanged from what boot recalled: nothing to restyle.
+    if (recalled !== undefined && sameJson(payload, recalled)) return true;
+    const took = setThemes(payload);
+    if (took) remember("themes", payload);
+    return took;
   } catch {
     return false;
   }
+}
+
+let recalled: unknown;
+
+/** Boot: install the set the server sent last time; `loadThemes` confirms it.
+ * False when there is nothing (usable) remembered. */
+export function recallThemes(): boolean {
+  recalled = remembered("themes");
+  if (setThemes(recalled)) return true;
+  recalled = undefined;
+  return false;
 }

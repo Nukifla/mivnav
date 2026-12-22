@@ -4,6 +4,7 @@
 // no visible client-side effect.
 
 import { createSignal, onCleanup, type Accessor } from "solid-js";
+import { remember, remembered } from "../../core/bootMemory";
 
 export interface OsmWorldCatalogSet {
   id: string;
@@ -15,6 +16,7 @@ export async function fetchOsmWorldCatalog(): Promise<OsmWorldCatalogSet[]> {
   const res = await fetch("/api/osm_world/catalog");
   if (!res.ok) throw new Error(`osm_world catalog: HTTP ${res.status}`);
   const body = (await res.json()) as { sets: OsmWorldCatalogSet[] };
+  remember("osmWorld", body.sets);
   return body.sets;
 }
 
@@ -60,9 +62,11 @@ export function createOsmWorldCatalog(options: OsmWorldCatalogOptions = {}): Osm
   // Adopt the boot prefetch once (real fetcher only — never a test's).
   const initial = options.fetch ? undefined : prefetched;
   prefetched = undefined;
-  const seeded = initial !== undefined && initial.length > 0;
-  const [minZoom, setMinZoom] = createSignal(seeded ? Math.min(...initial.map((s) => s.min_zoom)) : FALLBACK_MIN_ZOOM);
-  const [maxZoom, setMaxZoom] = createSignal(seeded ? Math.max(...initial.map((s) => s.max_zoom)) : FALLBACK_MAX_ZOOM);
+  // Not in yet: start from last time's answer; `run` below confirms it.
+  const recalled = options.fetch ? undefined : remembered<OsmWorldCatalogSet[]>("osmWorld");
+  const seed = initial ?? (Array.isArray(recalled) ? recalled : []);
+  const [minZoom, setMinZoom] = createSignal(seed.length ? Math.min(...seed.map((s) => s.min_zoom)) : FALLBACK_MIN_ZOOM);
+  const [maxZoom, setMaxZoom] = createSignal(seed.length ? Math.max(...seed.map((s) => s.max_zoom)) : FALLBACK_MAX_ZOOM);
   let live = true;
 
   const run = () => {

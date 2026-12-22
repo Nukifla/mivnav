@@ -229,7 +229,8 @@ const App: Component = () => {
   // waits for this: a catalog in hand, or the server's word that there isn't
   // one. NOT a failure: that's the splash's fault state below, and readiness
   // must stay unclaimed through it so boot resumes when the server comes back.
-  const chartsSettled = () => catalog.sets().length > 0 || (catalog.error() === "" && !catalog.loading());
+  // Nor a remembered catalog the server has yet to confirm.
+  const chartsSettled = () => catalog.confirmed() || (catalog.error() === "" && !catalog.loading());
   // While the splash is up it says where boot stands on the catalog: still
   // asking, or why it failed and when it asks again (a 1 s tick drives the
   // countdown). A failure holds the splash as a fault; reaching the app
@@ -242,16 +243,16 @@ const App: Component = () => {
   const [now, setNow] = createSignal(Date.now());
   const tick = setInterval(() => (splashShowing() ? setNow(Date.now()) : clearInterval(tick)), 1000);
   onCleanup(() => clearInterval(tick));
-  const catalogFailed = () => catalog.error() !== "" && catalog.sets().length === 0;
+  const catalogFailed = () => catalog.error() !== "" && !catalog.confirmed();
   let catalogFaultShown = false;
   createEffect(() => {
     const err = catalog.error();
-    if (catalog.sets().length > 0 || err === "") {
-      if (catalogFaultShown && catalog.sets().length > 0 && splashShowing()) {
+    if (catalog.confirmed() || err === "") {
+      if (catalogFaultShown && catalog.confirmed() && splashShowing()) {
         location.reload();
         return;
       }
-      if (catalog.sets().length === 0 && catalog.loading()) {
+      if (!catalog.confirmed() && catalog.loading()) {
         setSplashStatus("Connecting to server…", "Still waiting for an answer.");
       }
       return;

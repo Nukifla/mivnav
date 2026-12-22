@@ -8,9 +8,7 @@ import chartcore
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
-from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from mivnav.api.charts import accepts_gzip_header
@@ -26,6 +24,7 @@ from mivnav.api.providers import router as providers_router
 from mivnav.api.regions import router as regions_router
 from mivnav.api.search import router as search_router
 from mivnav.api.signalk import router as signalk_router
+from mivnav.api.spa import SPAFiles
 from mivnav.api.storage import router as storage_router
 from mivnav.api.system import router as system_router
 from mivnav.collision.publisher import CollisionPublisher
@@ -208,31 +207,6 @@ def healthz() -> dict[str, str]:
 _DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 
 
-class _SPAFiles(StaticFiles):
-    """Serve built assets, falling back to ``index.html`` for unknown paths
-    (SPA routing); also sets ``Permissions-Policy`` for Local Network Access
-    and forces `no-cache` on index.html/sw.js for PWA updates."""
-
-    _NO_CACHE_PATHS = frozenset({"index.html", "sw.js"})
-
-    async def get_response(self, path: str, scope: Scope):
-        try:
-            response = await super().get_response(path, scope)
-            # StaticFiles resolves the bare mount root ("/") to "." (see
-            # get_path's os.path.normpath), not "index.html" — normalize so
-            # the no-cache check below still matches it.
-            served_path = "index.html" if path == "." else path
-        except StarletteHTTPException as exc:
-            if exc.status_code != 404:
-                raise
-            response = await super().get_response("index.html", scope)
-            served_path = "index.html"
-        response.headers["Permissions-Policy"] = "local-network=(self), loopback-network=(self)"
-        if served_path in self._NO_CACHE_PATHS:
-            response.headers["Cache-Control"] = "no-cache"
-        return response
-
-
 served_app = FastAPI(title="mivnav (server)", lifespan=_lifespan)
 # Also at the root, ahead of the SPA mount — otherwise the SPA's
 # index.html fallback would answer `/healthz` with a 200 that isn't JSON.
@@ -242,4 +216,4 @@ if _DIST.is_dir():
     # Only when a production build is present. A backend-only dev run (or a
     # source checkout with no `bun run build`) simply doesn't serve the SPA
     # here — vite does. Mounting a missing directory would fail at startup.
-    served_app.mount("/", _SPAFiles(directory=str(_DIST), html=True), name="spa")
+    served_app.mount("/", SPAFiles(directory=str(_DIST), html=True), name="spa")

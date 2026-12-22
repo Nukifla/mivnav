@@ -21,6 +21,7 @@
 // The bridge glyph is POI's composed `bridge` (`features/poi/icons.ts`).
 
 import type { ExpressionSpecification, Map as MLMap } from "maplibre-gl";
+import { lazyImage } from "../../core/map/lazyImages";
 import { noticesColors, type NoticesColors, type Palette } from "../../core/style/colors";
 import type { Prim } from "../poi/icons";
 import type { NoticeColourKey } from "./time";
@@ -398,13 +399,10 @@ export function ensureNoticeImages(map: MLMap, palette: Palette): void {
 }
 
 /**
- * Register the icons THESE features use, for one palette — before the data
- * that names them reaches the source (the overlay calls this right before
- * `setData`, and on a palette switch). classes × colours × marks × palettes
- * is far too many to draw up front, and `styleimagemissing` belongs to the
- * chart's ATON loader (`core/style/atonIcons.ts`), which claims every id.
- * Idempotent (`hasImage`): a minute's re-derive draws nothing new unless a
- * firing area turned red.
+ * Name the icons THESE features use, for one palette — before the data that
+ * uses them reaches the source (the overlay calls this right before `setData`,
+ * and on a palette switch). Drawn when a tile first needs one
+ * (`core/map/lazyImages.ts`): most notices are off screen. Idempotent.
  */
 export function ensureNoticeIcons(
   map: MLMap,
@@ -418,8 +416,7 @@ export function ensureNoticeIcons(
     if (!p || (p.role !== "point" && p.role !== "anchor")) continue;
     const { cls, fc, mark } = noticeIconParts(p);
     const id = noticeIcon(cls, fc, mark, palette);
-    if (map.hasImage(id)) continue;
-    map.addImage(id, iconImage(cls, mark === "none" ? null : NOTICE_SUB_MARKS[mark], c, c[fc]), { pixelRatio: RATIO });
+    lazyImage(map, id, () => iconImage(cls, mark === "none" ? null : NOTICE_SUB_MARKS[mark], c, c[fc]), RATIO);
   }
 }
 

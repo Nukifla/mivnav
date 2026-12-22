@@ -182,7 +182,7 @@ function installUnion(
       attribution: POI_ATTRIBUTION,
     });
   }
-  // Register every palette's icons up front (signalkShips idiom), so a
+  // Make every palette's icons available (drawn on first use), so a
   // palette switch swaps `icon-image` rather than rebuilding images.
   ensurePoiImages(map);
   if (!map.getLayer(POI_MARKER_LAYER_ID)) {

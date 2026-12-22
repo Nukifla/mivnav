@@ -860,9 +860,9 @@ describe("showOsmOnLand washes every opaque land-area fill, not just LNDARE", ()
     (buildStyle([landSet], { ...DEFAULT_SETTINGS, showOsmOnLand: on }).layers.find((l) => l.id === id)!.paint as
       Record<string, unknown>)["fill-opacity"];
 
-  // SCAMIN-gated classes fold the base opacity into a zoom fade as its
-  // `["*", base, …]` factor, so look for the wash factor anywhere inside.
-  const washed = (v: unknown, alpha: number) => v === alpha || JSON.stringify(v).includes(`["*",${alpha},`);
+  // SCAMIN-gated classes have the base opacity inside a zoom fade, as what each
+  // stop shows (`["case", shown, base, 0]`), so look for it there.
+  const washed = (v: unknown, alpha: number) => v === alpha || JSON.stringify(v).includes(`],${alpha},0]`);
 
   test("LNDARE takes the land wash", () => {
     expect(washed(opacity(true, "chart-dk-lndare"), LAND_WASH_OPACITY)).toBe(true);

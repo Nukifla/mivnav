@@ -22,6 +22,7 @@
 import { createSignal, untrack, type Accessor } from "solid-js";
 import type { components } from "../api.generated";
 import type { ChartSet } from "./catalog";
+import { remember, remembered } from "./bootMemory";
 import { clearChartTileCache } from "./chartProtocol";
 
 export type DeviceStatus = components["schemas"]["DeviceStatus"];
@@ -218,6 +219,10 @@ export function createOchartsDevice(deps: OchartsDeviceDeps = {}): OchartsDevice
   const setTimer = deps.setInterval ?? ((fn: () => void, ms: number) => setInterval(fn, ms));
   const clearTimer = deps.clearInterval ?? ((h: unknown) => clearInterval(h as ReturnType<typeof setInterval>));
   const [status, setStatus] = createSignal<DeviceStatus | undefined>(undefined);
+  // Before the first answer, draw what this screen drew last time: one that
+  // isn't registered otherwise boots on `/tiles/all`, is refused, and builds
+  // the whole chart again on `/tiles/free`.
+  const lastUnion: OchartsUnion = remembered("union") === "free" ? "free" : "all";
   const [serverReachable, setServerReachable] = createSignal(true);
   let linkDownSince: Accessor<number | null> = () => null;
   let pollFailedSince: number | null = null;
@@ -241,6 +246,7 @@ export function createOchartsDevice(deps: OchartsDeviceDeps = {}): OchartsDevice
     const lost = prev !== undefined && unionFor(prev) === "all" && unionFor(next) === "free";
     if (lost || next.removed) clearTiles();
     setStatus(next);
+    remember("union", unionFor(next));
     if (shouldPrompt(next, shownThisLaunch, promptHidden())) {
       shownThisLaunch = true;
       setPromptOpen(true);
@@ -284,7 +290,7 @@ export function createOchartsDevice(deps: OchartsDeviceDeps = {}): OchartsDevice
   let started = false;
   return {
     status,
-    union: () => unionFor(status(), serverReachable()),
+    union: () => (status() === undefined && serverReachable() ? lastUnion : unionFor(status(), serverReachable())),
     serverReachable,
     promptOpen,
     openPrompt: () => {
