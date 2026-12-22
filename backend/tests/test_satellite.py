@@ -489,3 +489,24 @@ def test_tile_range_covers_bbox():
     assert 0 <= x_min and x_max < n and 0 <= y_min and y_max < n
     # z0 is one tile.
     assert tile_range((-180, -85, 180, 85), 0) == (0, 0, 0, 0)
+
+
+def test_a_bake_keeps_only_a_few_tiles_queued() -> None:
+    """``pool.map`` took every coordinate up front: millions of futures."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from mivnav.features.satellite.ingest import _map_window
+
+    taken = 0
+
+    def coords():
+        nonlocal taken
+        for i in range(1000):
+            taken += 1
+            yield i
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = _map_window(pool, lambda i: i * 2, coords(), 8)
+        assert next(results) == 0
+        assert taken == 8
+        assert list(results) == [i * 2 for i in range(1, 1000)]
