@@ -2,8 +2,9 @@
 // speaks to SignalK directly — the boat's server holds the one upstream
 // connection and every device subscribes to that, so this is a client of
 // *our* backend. The wire is a whole normalized snapshot, sent only when
-// something changed; delta/staleness rules are settled server-side, leaving
-// nothing here but a socket and a few signals. See docs/architecture/signalk-client.md.
+// something changed; delta/staleness rules are settled server-side. The socket
+// and all the parsing and comparing run in a worker (live/); this file turns
+// what it says has changed into signals. See docs/architecture/signalk-client.md.
 
 import { batch, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
 import { markBuddy, vesselsFromSignalK, type AisVessel } from "./info/vessel";
@@ -11,6 +12,9 @@ import type { CrossingAspect, CrossingSide, Risk } from "./cpa";
 import { DEFAULT_COLLISION_SETTINGS, type CollisionSettings } from "./collisionSettings";
 import { DEFAULT_GNSS_SETTINGS, type GnssSettings } from "./gnssSettings";
 import { DEFAULT_SHALLOW_SETTINGS, type Shallow, type ShallowNotice, type ShallowSettings } from "./shallow";
+import { createFields, type Fields } from "./live/fields";
+import { createLiveHost, type WorkerLike } from "./live/host";
+import { applyPatch, EMPTY, same, type AnchorWatch, type LiveState, type Row } from "./live/state";
 
 export interface Vessel {
   lng: number;
@@ -415,38 +419,8 @@ export interface SignalKState {
   setBuddies: (buddies: ReadonlyMap<string, BuddyMark>) => void;
 }
 
-interface Snapshot {
-  status: SignalKStatus;
-  self: Vessel | null;
-  targets: Vessel[];
-  autopilot?: Autopilot | null;
-  course?: Course | null;
-  paths?: Record<string, PathValue>;
-  anchor?: Anchor;
-  collision?: Collision;
-  collisionNotices?: Record<string, CollisionNotice>;
-  collisionSettings?: CollisionSettings;
-  fixLost?: boolean;
-  fixAge?: number;
-  gnssSettings?: GnssSettings;
-  shallow?: Shallow;
-  shallowNotice?: ShallowNotice;
-  shallowSettings?: ShallowSettings;
-  mob?: MobMark;
-  mobNotice?: MobNotice;
-}
-
-// Shorter than the old SignalK backoff: this reconnects to our own backend
-// on the same host, so a failure is a restart or wifi dropout, both
-// resolving in seconds.
-const RETRY_MIN_MS = 1_000;
-const RETRY_MAX_MS = 15_000;
-/** How often an open socket is probed ("ping" → the backend's "pong"). The
- * boat publishes only on change, so an idle boat says nothing for minutes —
- * and a half-open socket (wifi gone) fires no `close` for as long. */
-export const PING_INTERVAL_MS = 2_000;
-/** An unanswered ping older than this is a dead link: dropped and re-dialled. */
-export const PING_DEAD_MS = 10_000;
+export { PING_DEAD_MS, PING_INTERVAL_MS } from "./live/engine";
+export type { AnchorWatch } from "./live/state";
 
 /**
  * The proxy's stream URL for a page served from `origin`.
@@ -461,255 +435,202 @@ export function streamUrl(origin: string): string {
   return url.toString();
 }
 
+// Finer readers than `SignalKState` offers, kept beside it so its shape stays
+// as it is. Found by the state's own `self` accessor, which survives a caller
+// passing on `{...signalk}`.
+interface Fine {
+  self: Fields;
+  paths: Fields;
+  hasSelf: Accessor<boolean>;
+  anchorWatch: Accessor<AnchorWatch | null>;
+}
+const fine = new WeakMap<Accessor<unknown>, Fine>();
+
+/**
+ * One field of the own vessel. `signalk.self()?.sogMs` runs its reader again
+ * whenever ANYTHING about the boat changes, up to 5 times a second; this only
+ * when `sogMs` does. Prefer it in anything that draws. With a hand-made state
+ * (tests) it simply reads `self()`.
+ */
+export function selfField<K extends keyof Vessel>(signalk: Pick<SignalKState, "self">, key: K): Vessel[K] | undefined {
+  const f = fine.get(signalk.self);
+  return f ? (f.self.read(key) as Vessel[K] | undefined) : signalk.self()?.[key];
+}
+
+/** Is there an own vessel at all, without following its every move. */
+export function hasSelf(signalk: Pick<SignalKState, "self">): boolean {
+  return fine.get(signalk.self)?.hasSelf() ?? signalk.self() !== null;
+}
+
+/** One user-chosen path, likewise: runs again only when that path changes. */
+export function pathField(signalk: Pick<SignalKState, "self" | "paths">, path: string): PathValue | undefined {
+  const f = fine.get(signalk.self);
+  return f ? (f.paths.read(path) as PathValue | undefined) : signalk.paths()[path];
+}
+
+/** What the server remembers about this stay at anchor (furthest out, most
+ * wind, least water). Null while the anchor is up, or from an older server. */
+export function anchorWatch(signalk: Pick<SignalKState, "self">): AnchorWatch | null {
+  return fine.get(signalk.self)?.anchorWatch() ?? null;
+}
+
 export interface SignalKOptions {
   /** Defaults to the backend's stream on this page's origin. */
   url?: string;
-  /** Socket factory — the seam a test drives. */
+  /** Socket factory — the seam a test drives. Given, everything runs on this
+   * thread: a function can't be handed to a worker. */
   open?: (url: string) => WebSocket;
+  /** Worker factory, a seam too; null = never use one. */
+  worker?: (() => WorkerLike) | null;
   /** Clock and probe timer — seams a test drives. */
   now?: () => number;
   setInterval?: (fn: () => void, ms: number) => unknown;
   clearInterval?: (handle: unknown) => void;
 }
 
-export function createSignalK(options: SignalKOptions = {}): SignalKState {
-  const url = options.url ?? streamUrl(location.origin);
-  const open = options.open ?? ((u: string) => new WebSocket(u));
+const liveWorker = (): WorkerLike =>
+  new Worker(new URL("./live/live.worker.ts", import.meta.url), { type: "module", name: "mivnav-live" });
 
-  const [self, setSelf] = createSignal<Vessel | null>(null);
-  const [targets, setTargets] = createSignal<Vessel[]>([]);
-  // Null, not `{}`: nothing heard is not a disengaged pilot. See `Autopilot`.
-  const [autopilot, setAutopilot] = createSignal<Autopilot | null>(null);
-  // Null until any course path has arrived — see `Course`.
-  const [course, setCourse] = createSignal<Course | null>(null);
-  // `{}`, not null: an empty map IS the answer ("no extra paths reporting"),
-  // unlike the autopilot where null distinguishes "no pilot on the bus".
-  const [paths, setPaths] = createSignal<Record<string, PathValue>>({});
-  // Compared by value: the whole snapshot re-sends at up to 5 Hz whenever
-  // ANY vessel moves, and the anchor overlay should rebuild only when the
-  // anchor itself changed.
-  const [anchor, setAnchor] = createSignal<Anchor | null>(null, {
-    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
-  });
-  const [collision, setCollision] = createSignal<Collision | null>(null);
-  // By value, like `anchor`: re-sent at 5 Hz, changes only on raise/ack/clear.
-  const [collisionNotices, setCollisionNotices] = createSignal<Record<string, CollisionNotice>>(
-    {},
-    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
-  );
-  // By value: re-sent with every snapshot, changes only on a settings edit.
-  const [collisionSettings, setCollisionSettings] = createSignal<CollisionSettings>(
-    DEFAULT_COLLISION_SETTINGS,
-    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
-  );
-  // By value, like the collision trio: re-sent at 5 Hz.
-  const byValue = { equals: (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b) };
-  const [shallow, setShallow] = createSignal<Shallow | null>(null, byValue);
-  const [shallowNotice, setShallowNotice] = createSignal<ShallowNotice | null>(null, byValue);
-  const [shallowSettings, setShallowSettings] = createSignal<ShallowSettings>(
-    DEFAULT_SHALLOW_SETTINGS,
-    byValue,
-  );
-  // By value: re-sent with every snapshot, changes only on raise/ack/clear.
-  const [mob, setMob] = createSignal<MobMark | null>(null, {
-    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
-  });
-  const [mobNotice, setMobNotice] = createSignal<MobNotice | null>(null, {
-    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
-  });
-  // Not "off": off is a fact about the boat, and until the backend has
-  // said so we do not have one.
-  const [status, setStatus] = createSignal<SignalKStatus>("connecting");
-  const [fixLost, setFixLost] = createSignal(false);
-  const [fixAge, setFixAge] = createSignal<number | null>(null);
-  const [gnssSettings, setGnssSettings] = createSignal<GnssSettings>(DEFAULT_GNSS_SETTINGS, {
-    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
-  });
+export function createSignalK(options: SignalKOptions = {}): SignalKState {
   const clock = options.now ?? (() => Date.now());
+
+  // The picture as this thread has it. Unchanged parts and vessels stay the
+  // SAME objects from one message to the next, so plain identity is the only
+  // comparison any signal below needs.
+  let live = EMPTY;
+  const p = live.parts;
+  const [self, setSelf] = createSignal(p.self);
+  const [targets, setTargets] = createSignal<Vessel[]>([]);
+  const [autopilot, setAutopilot] = createSignal(p.autopilot);
+  const [course, setCourse] = createSignal(p.course);
+  const [paths, setPaths] = createSignal(p.paths);
+  const [anchor, setAnchor] = createSignal(p.anchor);
+  const [watch, setWatch] = createSignal(p.anchorWatch);
+  const [collision, setCollision] = createSignal(p.collision);
+  const [collisionNotices, setCollisionNotices] = createSignal(p.collisionNotices);
+  const [shallow, setShallow] = createSignal(p.shallow);
+  const [shallowNotice, setShallowNotice] = createSignal(p.shallowNotice);
+  const [mob, setMob] = createSignal(p.mob);
+  const [mobNotice, setMobNotice] = createSignal(p.mobNotice);
+  const [status, setStatus] = createSignal(p.status);
+  const [fixLost, setFixLost] = createSignal(p.fixLost);
+  const [fixAge, setFixAge] = createSignal(p.fixAge);
+  // By value: filled in with the defaults here, and the first ones heard are
+  // often just those.
+  const [collisionSettings, setCollisionSettings] = createSignal(DEFAULT_COLLISION_SETTINGS, { equals: same });
+  const [gnssSettings, setGnssSettings] = createSignal(DEFAULT_GNSS_SETTINGS, { equals: same });
+  const [shallowSettings, setShallowSettings] = createSignal(DEFAULT_SHALLOW_SETTINGS, { equals: same });
+  const selfFields = createFields();
+  const pathFields = createFields();
+  const [selfThere, setSelfThere] = createSignal(false);
+
   // Down from the start: until the first socket opens, this screen has not
   // heard the server.
-  const [linkDownSince, setLinkDownSince] = createSignal<number | null>(clock());
-  const markDown = (at: number) => setLinkDownSince((prev) => prev ?? at);
+  let engineDown: number | null = clock();
+  let workerSilent: number | null = null;
+  const [linkDownSince, setLinkDownSince] = createSignal<number | null>(engineDown);
+  // Down is down, whichever noticed: the server's silence (the engine) or the
+  // engine's own (the watchdog in host.ts).
+  const showLink = () => setLinkDownSince(engineDown ?? workerSilent);
 
-  let ws: WebSocket | null = null;
-  let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  let retries = 0;
-  let generation = 0; // invalidates handlers of torn-down sockets
+  // The single derivation of the vessel set (see `SignalKState.vessels`), so
+  // every reader gets the SAME records. One per target, made only when that
+  // target changed. `receivedAtMs` is local browser time on both ends, never
+  // the fix's own `positionAtIso` — same reasoning as `createFixAge`.
+  const records = new WeakMap<Row, AisVessel>();
+  const recordOf = (row: Row): AisVessel => {
+    let r = records.get(row);
+    if (!r) records.set(row, (r = { ...vesselsFromSignalK(null, [row.v])[0], receivedAtMs: row.at }));
+    return r;
+  };
+  let ownRecord: AisVessel[] = [];
+  const [unmarked, setUnmarked] = createSignal<AisVessel[]>([]);
+  const [buddies, setBuddies] = createSignal<ReadonlyMap<string, BuddyMark>>(new Map());
+  const marked = new WeakMap<AisVessel, { mark: BuddyMark; record: AisVessel }>();
+  const vessels = createMemo(() => {
+    const known = buddies();
+    if (known.size === 0) return unmarked();
+    return unmarked().map((v) => {
+      const mark = !v.self && v.mmsi !== undefined ? known.get(v.mmsi) : undefined;
+      if (!mark) return v;
+      const had = marked.get(v);
+      if (had?.mark === mark) return had.record;
+      const record = markBuddy(v, mark);
+      marked.set(v, { mark, record });
+      return record;
+    });
+  });
 
-  const apply = (raw: string) => {
-    let snapshot: Snapshot;
-    try {
-      snapshot = JSON.parse(raw) as Snapshot;
-    } catch {
-      return;
-    }
+  const show = (next: LiveState) => {
+    const prev = live;
+    live = next;
+    const n = next.parts;
     // One batch: status, own ship and targets always move together, and a
     // half-applied snapshot would be a frame of a boat that never existed.
     batch(() => {
-      setStatus(snapshot.status ?? "connecting");
-      setSelf(snapshot.self ?? null);
-      setTargets(snapshot.targets ?? []);
-      // Straight through, never coerced: the backend already omits every
-      // field it hasn't heard; `?? null` only defaults the whole key missing.
-      setAutopilot(snapshot.autopilot ?? null);
-      setCourse(snapshot.course ?? null);
-      setPaths(snapshot.paths ?? {});
-      setAnchor(snapshot.anchor ?? null);
-      setCollision(snapshot.collision ?? null);
-      setCollisionNotices(snapshot.collisionNotices ?? {});
-      setMob(snapshot.mob ?? null);
-      setMobNotice(snapshot.mobNotice ?? null);
-      // Kept, not defaulted, when a snapshot lacks it: the settings did not
-      // change just because one frame left them out.
-      if (snapshot.collisionSettings) {
-        setCollisionSettings({ ...DEFAULT_COLLISION_SETTINGS, ...snapshot.collisionSettings });
+      setStatus(n.status);
+      setSelf(n.self);
+      setAutopilot(n.autopilot);
+      setCourse(n.course);
+      setPaths(n.paths);
+      setAnchor(n.anchor);
+      setWatch(n.anchorWatch);
+      setCollision(n.collision);
+      setCollisionNotices(n.collisionNotices);
+      setMob(n.mob);
+      setMobNotice(n.mobNotice);
+      setFixLost(n.fixLost);
+      setFixAge(n.fixAge);
+      setShallow(n.shallow);
+      setShallowNotice(n.shallowNotice);
+      if (n.collisionSettings) setCollisionSettings({ ...DEFAULT_COLLISION_SETTINGS, ...n.collisionSettings });
+      if (n.gnssSettings) setGnssSettings({ ...DEFAULT_GNSS_SETTINGS, ...n.gnssSettings });
+      if (n.shallowSettings) setShallowSettings({ ...DEFAULT_SHALLOW_SETTINGS, ...n.shallowSettings });
+      if (n.self !== prev.parts.self) {
+        selfFields.update(n.self);
+        setSelfThere(n.self !== null);
+        ownRecord = vesselsFromSignalK(n.self, []).map((v) => ({ ...v, receivedAtMs: next.selfAt }));
       }
-      setFixLost(snapshot.fixLost === true);
-      setFixAge(snapshot.fixAge ?? null);
-      // Kept like `collisionSettings`: a screen cut off from the server
-      // still alarms by the last settings it heard.
-      if (snapshot.gnssSettings) setGnssSettings({ ...DEFAULT_GNSS_SETTINGS, ...snapshot.gnssSettings });
-      setShallow(snapshot.shallow ?? null);
-      setShallowNotice(snapshot.shallowNotice ?? null);
-      if (snapshot.shallowSettings) {
-        setShallowSettings({ ...DEFAULT_SHALLOW_SETTINGS, ...snapshot.shallowSettings });
+      if (n.paths !== prev.parts.paths) pathFields.update(n.paths);
+      if (next.rows !== prev.rows) setTargets(next.rows.map((r) => r.v));
+      if (next.rows !== prev.rows || n.self !== prev.parts.self) {
+        setUnmarked([...ownRecord, ...next.rows.map(recordOf)]);
       }
+      showLink();
     });
   };
 
-  const teardown = () => {
-    generation++;
-    clearTimeout(retryTimer);
-    retryTimer = undefined;
-    if (ws) {
-      const old = ws;
-      ws = null;
-      try {
-        old.close();
-      } catch {
-        /* already dead */
-      }
-    }
-  };
-
-  const scheduleRetry = (gen: number) => {
-    if (gen !== generation) return;
-    const delay = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** retries);
-    retries++;
-    retryTimer = setTimeout(() => {
-      if (gen === generation) connect();
-    }, delay);
-  };
-
-  const connect = () => {
-    const gen = generation;
-    let socket: WebSocket;
-    try {
-      socket = open(url);
-    } catch {
-      scheduleRetry(gen);
-      return;
-    }
-    ws = socket;
-    awaitingSince = null;
-    socket.onopen = () => {
-      if (gen !== generation) return;
-      retries = 0;
-      setLinkDownSince(null);
-    };
-    socket.onmessage = (e) => {
-      if (gen !== generation) return;
-      // Anything at all is the server answering — a snapshot or a pong.
-      awaitingSince = null;
-      setLinkDownSince(null);
-      if (typeof e.data === "string" && e.data !== "pong") apply(e.data);
-    };
-    socket.onclose = () => {
-      if (gen !== generation) return;
-      ws = null;
-      markDown(clock());
-      // The backend is gone, so the boat's SignalK status is unknown — not
-      // "off", which would claim there is no SignalK box.
-      setStatus("connecting");
-      scheduleRetry(gen);
-    };
-    // onclose follows onerror; all retry logic lives there
-    socket.onerror = () => {};
-  };
-
-  // When each vessel was last RECEIVED, keyed by stable id, persisted across
-  // snapshots (a closure, not memo state): the whole snapshot re-sends
-  // whenever ANY vessel changes, so blindly stamping `Date.now()` would reset
-  // every target's age each time one of them moved. Local browser time on
-  // both ends, never the fix's own `positionAtIso` — same reasoning as `createFixAge`.
-  const receiveTimes = new Map<string, { sig: string; at: number }>();
-  const stampReceiveTimes = (list: AisVessel[]): AisVessel[] => {
-    const nowMs = Date.now();
-    const seen = new Set<string>();
-    const out = list.map((v) => {
-      seen.add(v.id);
-      const sig = JSON.stringify(v);
-      const prev = receiveTimes.get(v.id);
-      const at = prev && prev.sig === sig ? prev.at : nowMs;
-      if (!prev || prev.sig !== sig) receiveTimes.set(v.id, { sig, at });
-      return { ...v, receivedAtMs: at };
-    });
-    for (const id of receiveTimes.keys()) if (!seen.has(id)) receiveTimes.delete(id);
-    return out;
-  };
-
-  // The single derivation of the vessel set (see `SignalKState.vessels`): a
-  // memo so every reader gets the SAME array reference until the next
-  // change, rather than each rebuilding the target list several times a second.
-  const [buddies, setBuddies] = createSignal<ReadonlyMap<string, BuddyMark>>(new Map());
-  const vessels = createMemo(() => {
-    const known = buddies();
-    return stampReceiveTimes(vesselsFromSignalK(self(), targets())).map((v) => {
-      const mark = !v.self && v.mmsi !== undefined ? known.get(v.mmsi) : undefined;
-      return mark ? markBuddy(v, mark) : v;
-    });
+  const host = createLiveHost({
+    url: options.url ?? streamUrl(location.origin),
+    open: options.open ?? ((u) => new WebSocket(u)),
+    now: clock,
+    setInterval: options.setInterval ?? ((fn, ms) => setInterval(fn, ms)),
+    clearInterval: options.clearInterval ?? ((h) => clearInterval(h as ReturnType<typeof setInterval>)),
+    spawn:
+      options.worker !== undefined
+        ? options.worker
+        : options.open === undefined && typeof Worker !== "undefined"
+          ? liveWorker
+          : null,
+    current: () => ({ state: live, down: linkDownSince() }),
+    apply: (m) => {
+      engineDown = m.down;
+      show(m.patch ? applyPatch(live, m.patch) : live);
+    },
+    silentSince: (at) => {
+      workerSilent = at;
+      showLink();
+    },
+    lost: (at) => {
+      engineDown ??= at;
+      workerSilent = null;
+      // As for a closed socket: the boat's status is unknown now.
+      show({ ...live, parts: { ...live.parts, status: "connecting" } });
+    },
   });
+  onCleanup(() => host.dispose());
 
-  // -- liveness: the server-unreachable alarm's input ----------------------
-  // A ping is outstanding from `awaitingSince` until anything arrives. Down
-  // counts from the FIRST unanswered ping, so a dead server alarms on the
-  // same delay as a closed socket.
-  let awaitingSince: number | null = null;
-  let lastProbe = clock();
-  const probe = () => {
-    const now = clock();
-    // A frozen/background tab's timers stall; its first tick back must not
-    // read the stall as a dead server. Start the probe over instead.
-    const resumed = now - lastProbe > 3 * PING_INTERVAL_MS;
-    lastProbe = now;
-    const socket = ws;
-    if (!socket || socket.readyState !== 1 /* OPEN */) return;
-    if (resumed) awaitingSince = null;
-    if (awaitingSince === null) {
-      awaitingSince = now;
-      try {
-        socket.send("ping");
-      } catch {
-        /* onclose follows */
-      }
-      return;
-    }
-    if (now - awaitingSince >= PING_INTERVAL_MS) markDown(awaitingSince);
-    if (now - awaitingSince >= PING_DEAD_MS) {
-      // Half-open: no close is coming. Drop it and dial again.
-      teardown();
-      connect();
-    }
-  };
-  const setTimer = options.setInterval ?? ((fn: () => void, ms: number) => setInterval(fn, ms));
-  const clearTimer = options.clearInterval ?? ((h: unknown) => clearInterval(h as ReturnType<typeof setInterval>));
-  const probeTimer = setTimer(probe, PING_INTERVAL_MS);
-
-  connect();
-  onCleanup(() => {
-    clearTimer(probeTimer);
-    teardown();
-  });
+  fine.set(self, { self: selfFields, paths: pathFields, hasSelf: selfThere, anchorWatch: watch });
 
   return {
     self,

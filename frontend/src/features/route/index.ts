@@ -30,6 +30,7 @@ import { isHelmish, type Instrument } from "../../core/chrome/registry";
 import { defineFeature, type AppFeature } from "../../core/chrome/feature";
 import { createRouteOverlay } from "./overlay";
 import { routeCommands } from "./commands";
+import { routeGraphics, type RouteValueId } from "./graphics";
 import { routePlanner } from "../../core/routePlanner";
 import { downloadGpx } from "./download";
 import { clampName, importGpx, importSummary, type XmlParse } from "./gpx";
@@ -892,8 +893,9 @@ export function createRoutes(deps: {
   // The band.top instruments (the followed strip): present only while
   // following. Home band is `top` only — a next-waypoint bearing has no
   // meaning on the rail when nothing is being followed.
+  const graphics = routeGraphics({ metrics, leg });
   const topInstrument = (
-    id: string,
+    id: RouteValueId,
     short: string,
     label: string,
     read: Instrument["read"],
@@ -907,6 +909,7 @@ export function createRoutes(deps: {
     maxUrgency: "none",
     when: following,
     read,
+    graphics: graphics[id],
     ...extra,
   });
 

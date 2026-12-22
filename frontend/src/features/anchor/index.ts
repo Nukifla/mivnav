@@ -27,6 +27,7 @@ import {
   isAnchored,
   metres,
 } from "./model";
+import { anchorGraphics } from "./graphics";
 import { createAnchorOverlay, type AnchorScene } from "./overlay";
 import type { AnchorControlProps } from "./ui";
 
@@ -163,6 +164,7 @@ export function createAnchor(deps: AnchorDeps): AnchorFeature {
     id: "anchor.watch",
     short: "ANC",
     label: "Anchor watch",
+    graphics: anchorGraphics({ signalk, boat, maxSeenM }),
     band: "rail",
     maxUrgency: "alarm",
     // Present while anchored (dropping too), and while the plugin alarms at

@@ -13,6 +13,7 @@ import { isHelmish, type Reading, type Urgency } from "./registry";
 // the same `AppFeature` shape every other feature does, so App can list it
 // without hand-wrapping (C-CURSOR/CORE).
 import { defineFeature, type AppFeature } from "./feature";
+import { coreGraphics } from "./coreGraphics";
 
 const MS_TO_KN = 1.943844;
 
@@ -110,12 +111,14 @@ export function createCoreFeature(deps: CoreDeps): AppFeature {
   };
 
   const NO_DATA: Reading = { value: "—", state: "null" };
+  const graphics = coreGraphics(signalk);
 
   return defineFeature({
     id: "core",
     instruments: [
       {
         id: "nav.sog",
+        graphics: graphics.sog,
         short: "SOG",
         label: "Speed over ground",
         band: "rail",
@@ -137,6 +140,7 @@ export function createCoreFeature(deps: CoreDeps): AppFeature {
       },
       {
         id: "nav.cog",
+        graphics: graphics.cog,
         short: "COG",
         label: "Course over ground",
         band: "rail",
@@ -160,6 +164,7 @@ export function createCoreFeature(deps: CoreDeps): AppFeature {
         // BOARD-ONLY (`needsRoom: "board"` below): the rail has no room for a
         // position that isn't scenery. See docs/architecture/core-instruments-omissions.md §2.
         id: "nav.pos",
+        graphics: graphics.pos,
         short: "POS",
         label: "Position",
         band: "rail",
@@ -180,6 +185,7 @@ export function createCoreFeature(deps: CoreDeps): AppFeature {
         // docs/architecture/cpa-risk-ranking.md for the urgency clamp and why
         // `staleAge` covers the OWN-SHIP half too (safety-critical, not obvious).
         id: "ais.cpa",
+        graphics: graphics.cpa,
         short: "CPA",
         label: "Closest point of approach",
         band: "rail",

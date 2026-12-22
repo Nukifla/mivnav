@@ -27,6 +27,7 @@ import {
   shallowUrgency,
   staleOf,
 } from "./model";
+import { instrumentGraphics } from "./graphics";
 import { windRoseCell } from "./rose";
 import { SHALLOW_SECTION, SHALLOW_SETTINGS } from "./settings";
 
@@ -45,9 +46,11 @@ export function createInstruments(deps: InstrumentsDeps): AppFeature {
   const mute = deps.silenceShallow ?? silenceShallow;
   const self = () => signalk.self();
   const notice = () => signalk.shallowNotice();
+  const graphics = instrumentGraphics(signalk);
 
   const depth: Instrument = {
     id: "env.depth",
+    graphics: graphics.depth,
     short: "DPT",
     label: "Depth",
     band: "rail",
@@ -90,6 +93,7 @@ export function createInstruments(deps: InstrumentsDeps): AppFeature {
 
   const apparent: Instrument = {
     id: "wind.app",
+    graphics: graphics.apparent,
     short: "AW",
     label: "Apparent wind",
     band: "rail",
@@ -109,6 +113,7 @@ export function createInstruments(deps: InstrumentsDeps): AppFeature {
 
   const trueWind: Instrument = {
     id: "wind.true",
+    graphics: graphics.true,
     short: "TW",
     label: "True wind",
     band: "rail",
@@ -139,7 +144,15 @@ export function createInstruments(deps: InstrumentsDeps): AppFeature {
     maxUrgency: "none",
     spec: [],
     deletable: false,
-    build: (id) => ({ id, short: "WIND", label: "Wind", maxUrgency: "none", read: () => ({ value: "" }) }),
+    build: (id) => ({
+      id,
+      short: "WIND",
+      label: "Wind",
+      maxUrgency: "none",
+      staleAge: () => staleOf(self(), ["awsMs", "awaDeg"]),
+      read: () => ({ value: "" }),
+      graphics: graphics.rose,
+    }),
     render: windRoseCell(signalk),
   });
 
