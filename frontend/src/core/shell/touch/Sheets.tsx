@@ -15,6 +15,7 @@ import {
 } from "../../chrome/config";
 import { readablePath } from "../../chrome/skWidget";
 import { UnitPicker } from "../../chrome/UnitPicker";
+import { findsAll } from "../find";
 import type { Widget } from "../../chrome/widget";
 import { createLayouts, layoutNameError, type Layout } from "../../profiles";
 import { fetchSignalKPaths } from "../../signalk";
@@ -131,11 +132,11 @@ const AddSheet: Component<{ t: Touch; place: Sheet & { kind: "add" | "shelf" }; 
     const q = query().trim().toLowerCase();
     if (!q) return true;
     const i = untrack(() => t.ctx.reg.byId(id));
-    return [t.nameOf(id), i?.label, i?.short, i?.graphics?.code].some((s) => s?.toLowerCase().includes(q));
+    return findsAll(q, [t.nameOf(id), i?.label, i?.short, i?.graphics?.code]);
   };
   const found = createMemo(() => {
     const q = query().trim().toLowerCase();
-    return q ? (paths() ?? []).filter((x) => x.path.toLowerCase().includes(q)).slice(0, PATHS_SHOWN) : [];
+    return q ? (paths() ?? []).filter((x) => findsAll(q, [x.path])).slice(0, PATHS_SHOWN) : [];
   });
   /** A path the boat has not told us about can still be asked for. */
   const typed = (): string | undefined => {
