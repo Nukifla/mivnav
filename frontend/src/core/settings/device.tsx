@@ -181,7 +181,7 @@ export const DEVICE_SECTIONS: readonly SettingsSection<SettingsCtx>[] = [
   defineSettingsSection<SettingsCtx>({ id: DEPTH, title: "Depth", icon: Waves, group: "device", category: APPEARANCE, order: 10 }),
   defineSettingsSection<SettingsCtx>({ id: DISPLAY, title: "Display", icon: Eye, group: "device", category: APPEARANCE, order: 20 }),
   defineSettingsSection<SettingsCtx>({ id: TEXT, title: "Text & Lights", icon: Type, group: "device", category: APPEARANCE, order: 30 }),
-  defineSettingsSection<SettingsCtx>({ id: "chrome", title: "Display density", icon: Gauge, group: "device", category: APPEARANCE, order: 40, render: renderChrome }),
+  defineSettingsSection<SettingsCtx>({ id: "chrome", title: "Dashboard", icon: Gauge, group: "device", category: APPEARANCE, order: 40, render: renderChrome }),
   defineSettingsSection<SettingsCtx>({ id: "ais", title: "Vessels", icon: Ship, group: "device", category: "ais", order: 50, render: renderAis }),
   defineSettingsSection<SettingsCtx>({ id: "sets", title: "Chart sets", icon: Map, group: "device", category: CHART_DATA, order: 60, render: renderChartSets }),
   defineSettingsSection<SettingsCtx>({ id: "profiles", title: "Profiles", icon: Bookmark, group: "device", category: "profiles", order: 80, render: renderProfiles }),
