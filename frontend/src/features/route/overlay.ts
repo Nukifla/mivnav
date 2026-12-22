@@ -177,7 +177,7 @@ const arrowCtx = (w: number, h: number): CanvasRenderingContext2D => {
   const el = document.createElement("canvas");
   el.width = w * RATIO;
   el.height = h * RATIO;
-  const ctx = el.getContext("2d")!;
+  const ctx = el.getContext("2d", { willReadFrequently: true })!;
   ctx.scale(RATIO, RATIO);
   return ctx;
 };

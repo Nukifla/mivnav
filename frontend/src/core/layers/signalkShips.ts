@@ -4,6 +4,7 @@
 // outside the generated style and are rebuilt via ensure() every style load.
 
 import { lazyImage } from "../map/lazyImages";
+import { userGestureActive } from "../map/userGesture";
 import type { ExpressionSpecification, GeoJSONSource, Map as MLMap } from "maplibre-gl";
 import type { Feature, FeatureCollection, Position } from "geojson";
 import { invalidateScenePush, scheduleScenePush, type ScenePayload } from "./scenePush";
@@ -689,9 +690,12 @@ function apFeature(self: Vessel, palette: Palette, apIcon: string, targetDeg: nu
 // it drives a continuous repaint; only the active palette's five images are
 // redrawn per frame.
 
-/** Rotor angular speed, degrees/ms (~1.5 rev/s) — fast enough to read as
- * "running" without strobing at the display refresh rate. */
-const ROTOR_DEG_PER_MS = 0.55;
+/** Each step redraws five icons and the whole chart, for as long as any SAR
+ * aircraft is in AIS range: 12 a second read as running, 60 cost the gestures. */
+const ROTOR_STEP_MS = 80;
+/** Rotor angular speed, degrees/ms: ~24° a step, well short of the 90° at
+ * which the blades look the same again and seem to stand still or run back. */
+const ROTOR_DEG_PER_MS = 0.3;
 
 /** All five risk states a hull icon is built for. */
 const HULL_RISKS: readonly (Risk | "off")[] = ["green", "yellow", "red", "unknown", "off"];
@@ -739,7 +743,12 @@ function startRotor(map: MLMap, palette: Palette): void {
   rotor = state;
   const step = (ts: number): void => {
     if (rotor !== state) return; // stopped (or replaced) since the last frame
-    const dt = state.last === 0 ? 16 : Math.min(ts - state.last, 100);
+    // Nobody watches a rotor while dragging or zooming the chart.
+    if (ts - state.last < ROTOR_STEP_MS || userGestureActive(map) || map.isZooming()) {
+      state.raf = requestAnimationFrame(step);
+      return;
+    }
+    const dt = Math.min(ts - state.last, 100);
     state.last = ts;
     state.deg = (state.deg + dt * ROTOR_DEG_PER_MS) % 360;
     try {
