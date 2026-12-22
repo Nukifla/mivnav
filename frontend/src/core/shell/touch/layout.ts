@@ -146,10 +146,17 @@ export const landsOpen = (p: number, v: number, from: number): boolean => p + v 
 /** The same for a card pulled off the shelf. */
 export const pullLandsOpen = (t: number, v: number, wasOut: boolean): boolean => t + v * 0.15 > (wasOut ? 0.7 : 0.36);
 
+/** Less of a page than this is a brush, however fast. */
+const PAGE_MIN = 0.12;
+/** Pages per second. A harder throw would only make the turn a blink. */
+const PAGE_THROW = 4;
+export const pageThrow = (v: number): number => clamp(v, -PAGE_THROW, PAGE_THROW);
+
 /** The page a swipe ends on: a neighbour of where it began at most. */
 export function landsOnPage(x: number, v: number, from: number, min: number, max: number): number {
   const o = Math.round(from);
-  return clamp(Math.round(x + v * 0.18), Math.max(min, o - 1), Math.min(max, o + 1));
+  if (Math.abs(x - from) < PAGE_MIN) return clamp(o, min, max);
+  return clamp(Math.round(x + v * 0.13), Math.max(min, o - 1), Math.min(max, o + 1));
 }
 
 /** The place on the shelf nearest to a value held with its middle at (x, y). */
