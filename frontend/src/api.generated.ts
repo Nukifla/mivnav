@@ -2884,6 +2884,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/values/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get History */
+        get: operations["get_history_values_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3104,6 +3121,25 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HistorySeries
+         * @description One value per step, oldest first; ``null`` = nothing was reported in
+         *     that step. Every list is ``minutes * 60 / step_s`` long.
+         */
+        HistorySeries: {
+            /** Anchor */
+            anchor: (number | null)[];
+            /** Aws */
+            aws: (number | null)[];
+            /** Depth */
+            depth: (number | null)[];
+            /** Hdg */
+            hdg: (number | null)[];
+            /** Sog */
+            sog: (number | null)[];
+            /** Tws */
+            tws: (number | null)[];
         };
         /** InstallAcceptBody */
         InstallAcceptBody: {
@@ -3544,6 +3580,14 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** ValuesHistory */
+        ValuesHistory: {
+            series: components["schemas"]["HistorySeries"];
+            /** Step S */
+            step_s: number;
+            /** To */
+            to: string;
         };
     };
     responses: never;
@@ -8024,6 +8068,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_history_values_history_get: {
+        parameters: {
+            query?: {
+                minutes?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValuesHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -44,7 +44,7 @@ from mivnav.features.route.runtime import build_route_resources
 from mivnav.features.route.store import RouteStore
 from mivnav.search import SearchIndex
 from mivnav.shallow.watch import ShallowWatch
-from mivnav.signalk import SignalKService
+from mivnav.signalk import Recorder, SignalKService
 from mivnav.system import UpdateChecker
 
 if TYPE_CHECKING:
@@ -63,6 +63,7 @@ def build_signalk_service(
     gnss: Callable[[], GnssConfig] | None = None,
     shallow: Callable[[], ShallowConfig] | None = None,
     mob: Callable[[], dict | None] | None = None,
+    recorder: Recorder | None = None,
 ) -> SignalKService:
     """The boat's SignalK connection, or none. ``enabled: false`` becomes a
     live service with no socket, not an absent one, so every caller has an
@@ -75,7 +76,12 @@ def build_signalk_service(
     whose debounce state lives with this service.
 
     ``mob`` reads the active man-overboard mark (``mivnav.features.mob``)
-    the same way, so every screen sees a MOB raised on any other."""
+    the same way, so every screen sees a MOB raised on any other.
+
+    ``recorder`` holds the last hour; it is the caller's, so it survives this
+    service being rebuilt."""
+    if recorder is not None:
+        recorder.bind(cfg.ws_url if cfg.enabled else None)
     extend = None
     if collision is not None or gnss is not None or shallow is not None or mob is not None:
         read = collision
@@ -113,6 +119,7 @@ def build_signalk_service(
         extra_paths=cfg.extra_paths,
         extend=extend,
         fix_lost_after=(lambda: gnss().delay_s) if gnss is not None else None,
+        recorder=recorder,
     )
 
 
@@ -226,6 +233,9 @@ class Runtime:
             build=lambda db_path: SearchIndex(db_path),
             close=lambda idx: idx.close(),
         )
+        # Held directly, like `routes`: the last hour must outlive the SignalK
+        # service, which is rebuilt whenever a dashboard value is added.
+        self.recorder = Recorder()
         self.signalks: Derived[SignalKConfig, SignalKService] = Derived(
             "SignalK connection",
             select=lambda c: c.signalk,
@@ -235,6 +245,7 @@ class Runtime:
                 lambda: self.config.get().gnss,
                 lambda: self.config.get().shallow,
                 self._mob_wire,
+                self.recorder,
             ),
             close=lambda s: s.close(),  # drops the socket, tells subscribers
         )
@@ -415,6 +426,7 @@ class Runtime:
         self.stores.dispose()
         self.search_indexes.dispose()
         self.signalks.dispose()  # drops the upstream socket
+        self.recorder.close()
         self.update_checkers.dispose()
 
 

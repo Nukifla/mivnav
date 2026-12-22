@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import deque
 from collections.abc import Callable
 from typing import Annotated, Any
 
@@ -33,6 +34,7 @@ from mivnav.signalk import (
     SignalKUnavailable,
     SignalKUnreachable,
     Snapshot,
+    WireSnapshot,
     fetch_self_paths,
     ws_to_http_base,
 )
@@ -43,10 +45,40 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/signalk")
 
-#: Queue sentinel: the browser went away.
+#: Inbox sentinel: the browser went away.
 _CLIENT_GONE = object()
 #: A screen's "ping" was read: answer it with "pong" (see `watch_client`).
 _PONG = object()
+
+
+class _Inbox:
+    """What is waiting to go to one client. Each snapshot is the whole
+    picture, so a newer one REPLACES one still waiting: a slow tablet skips
+    pictures instead of falling further and further behind the boat.
+    Everything here runs on the event loop."""
+
+    def __init__(self) -> None:
+        self._waiting: deque[Any] = deque()
+        self._ready = asyncio.Event()
+        self._newest = -1
+
+    def put(self, message: Any) -> None:
+        if isinstance(message, WireSnapshot):
+            # Two threads deliver (the first picture, then the changes), so
+            # an older one can arrive last.
+            if message.order < self._newest:
+                return
+            self._newest = message.order
+            if self._waiting and isinstance(self._waiting[-1], WireSnapshot):
+                self._waiting.pop()
+        self._waiting.append(message)
+        self._ready.set()
+
+    async def get(self) -> Any:
+        while not self._waiting:
+            self._ready.clear()
+            await self._ready.wait()
+        return self._waiting.popleft()
 
 
 @router.get("/state")
@@ -284,7 +316,8 @@ async def stream(websocket: WebSocket, runtime: Runtime = Depends(get_runtime)) 
     loop = asyncio.get_running_loop()
     # Carries snapshots plus three sentinels: `None` (service superseded),
     # _CLIENT_GONE and _PONG. The service pushes from its own thread.
-    queue: asyncio.Queue[Snapshot | None | object] = asyncio.Queue()
+    inbox = _Inbox()
+    sent: str | None = None
 
     async def watch_client() -> None:
         """Notice the browser leaving — an idle boat publishes nothing,
@@ -295,11 +328,11 @@ async def stream(websocket: WebSocket, runtime: Runtime = Depends(get_runtime)) 
                 # so a browser can call the server unreachable within seconds
                 # even while the boat is idle and no snapshot is due.
                 if await websocket.receive_text() == "ping":
-                    queue.put_nowait(_PONG)
+                    inbox.put(_PONG)
         except Exception:  # noqa: BLE001 — disconnect, in every shape
             pass
         finally:
-            queue.put_nowait(_CLIENT_GONE)
+            inbox.put(_CLIENT_GONE)
 
     watcher = asyncio.create_task(watch_client())
     unsubscribe: Callable[[], None] | None = None
@@ -312,9 +345,9 @@ async def stream(websocket: WebSocket, runtime: Runtime = Depends(get_runtime)) 
                 # subscribe() delivers the current snapshot synchronously,
                 # so this client is correct before its first await.
                 unsubscribe = service.subscribe(
-                    lambda message: loop.call_soon_threadsafe(queue.put_nowait, message)
+                    lambda message: loop.call_soon_threadsafe(inbox.put, message)
                 )
-            message = await queue.get()
+            message = await inbox.get()
             if message is _CLIENT_GONE:
                 return
             if message is _PONG:
@@ -328,7 +361,11 @@ async def stream(websocket: WebSocket, runtime: Runtime = Depends(get_runtime)) 
                     unsubscribe()
                 unsubscribe = None
                 continue
-            await websocket.send_json(message)
+            # Encoded once for all clients. The picture handed over at
+            # subscribe can come round again as the next change; once is enough.
+            if message.text != sent:
+                sent = message.text
+                await websocket.send_text(sent)
     except WebSocketDisconnect:
         pass
     except Exception:  # noqa: BLE001

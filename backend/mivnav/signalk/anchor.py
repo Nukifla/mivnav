@@ -161,6 +161,26 @@ class AnchorState:
         self._track: deque[tuple[float, float, float]] = deque(maxlen=TRACK_MAX)
         #: The anchor the track belongs to; a drop, move or raise starts afresh.
         self._track_for: tuple[float, float] | None = None
+        #: Has the plugin said where the anchor is (or that it is up) on this
+        #: connection? What was heard before an outage may be out of date.
+        self.confirmed = False
+        #: How many distances the plugin has reported: a count, so a repeat
+        #: of the same distance still reads as a new report.
+        self.radius_reports = 0
+
+    @property
+    def at(self) -> tuple[float, float] | None:
+        """``(lat, lng)`` of the anchor, ``None`` while up or unknown."""
+        a = self._anchor
+        return (a.lat, a.lng) if a.lat is not None and a.lng is not None else None
+
+    @property
+    def radius_m(self) -> float | None:
+        """The distance from the anchor as the plugin last measured it."""
+        return self._anchor.current_radius_m
+
+    def link_lost(self) -> None:
+        self.confirmed = False
 
     def apply(self, path: str, value: Any) -> None:
         self._apply(path, value, 0)
@@ -173,8 +193,7 @@ class AnchorState:
     def record(self, lng: float, lat: float, now: float) -> None:
         """Offer one own-ship fix to the swing track. Kept only while the
         anchor is down, at most one per :data:`TRACK_EVERY_S`."""
-        a = self._anchor
-        at = (a.lat, a.lng) if a.lat is not None and a.lng is not None else None
+        at = self.at
         if at != self._track_for:
             self._track.clear()
             self._track_for = at
@@ -198,6 +217,10 @@ class AnchorState:
         if handler is not None:
             handler(self._anchor, value)
             self._anchor.seen = True
+            if path == "navigation.anchor.position":
+                self.confirmed = True
+            elif path == "navigation.anchor.currentRadius":
+                self.radius_reports += 1
             return
         # `navigation.anchor` delivered whole, as an object. Not the
         # notification: its value IS an object and is matched above.

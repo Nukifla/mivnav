@@ -27,6 +27,7 @@ from mivnav.api.signalk import router as signalk_router
 from mivnav.api.spa import SPAFiles
 from mivnav.api.storage import router as storage_router
 from mivnav.api.system import router as system_router
+from mivnav.api.values import router as values_router
 from mivnav.collision.publisher import CollisionPublisher
 from mivnav.gnss.publisher import GnssPublisher
 from mivnav.features.mob.publisher import MobPublisher
@@ -157,6 +158,8 @@ app.include_router(search_router)
 app.include_router(system_router)
 # Live boat data, mounted last: nothing on the chart path depends on it.
 app.include_router(signalk_router)
+# The last hour of the dashboard's values; see mivnav.api.values.
+app.include_router(values_router)
 # Autopilot and sailing routes (route.routes) mount via the FEATURES loop
 # above like every other feature — not listed separately here.
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
 import logging
 import threading
@@ -18,6 +19,7 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 from .model import VesselTracker
+from .recorder import Recorder
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +29,30 @@ Status = Literal["off", "connecting", "connected"]
 #: age?}}}`` — the last is the raw user-chosen dashboard paths, present only
 #: when one has reported. See :meth:`mivnav.signalk.model.VesselTracker.snapshot`.
 Snapshot = dict[str, Any]
+
+
+class WireSnapshot(dict[str, Any]):
+    """A snapshot that is turned into JSON at most once, however many screens
+    it goes to. Read-only once built — the text would not follow a change."""
+
+    _ORDER = itertools.count()
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        #: Later snapshots have higher numbers, across services too.
+        self.order = next(self._ORDER)
+        self._text: str | None = None
+
+    @property
+    def text(self) -> str:
+        """Byte for byte what Starlette's ``send_json`` would send. Not
+        locked: all clients are served by one event loop, and a race would
+        only cost a second identical encoding."""
+        if self._text is None:
+            self._text = json.dumps(self, separators=(",", ":"), ensure_ascii=False)
+        return self._text
+
+
 #: Extra snapshot keys computed FROM the snapshot — the collision assessment
 #: (:func:`mivnav.collision.assess.assess`). Runs under the service lock on
 #: every snapshot, so it must be pure and cheap.
@@ -47,6 +73,10 @@ RETRY_MAX = 30.0
 #: How long close() waits for the reader thread. Generous: it only has a
 #: socket to drop.
 CLOSE_TIMEOUT = 5.0
+#: With the anchor down but no position ever heard, how long to wait before
+#: calling the fix lost. Long, because after a power cut the GPS starts from
+#: cold together with everything else.
+ANCHORED_FIRST_FIX_S = 60.0
 
 #: Curated, not `{"path": "*"}` (costs Pi CPU parsing/discarding unused
 #: paths) — see docs/architecture/signalk-service-backend.md for the
@@ -157,6 +187,7 @@ class SignalKService:
         extra_paths: list[str] | None = None,
         extend: Extend | None = None,
         fix_lost_after: Callable[[], float | None] | None = None,
+        recorder: Recorder | None = None,
         stale_ttl: float = STALE_TTL,
         broadcast_interval: float = BROADCAST_INTERVAL,
         retry_min: float = RETRY_MIN,
@@ -174,6 +205,8 @@ class SignalKService:
         # Live like `extend`: seconds of own-position silence that make the
         # snapshot's `fixLost` (the GNSS-lost alarm, `mivnav.gnss`). None = off.
         self._fix_lost_after = fix_lost_after
+        # The last hour and the anchor's extremes; outlives this service.
+        self._recorder = recorder
         self._stale_ttl = stale_ttl
         self._interval = broadcast_interval
         self._retry_min = retry_min
@@ -287,10 +320,11 @@ class SignalKService:
 
     def _snapshot_locked(self) -> Snapshot:
         now = time.time()
-        snapshot: Snapshot = {
-            "status": self._status,
-            **self._tracker.snapshot(now, self._stale_ttl),
-        }
+        snapshot = WireSnapshot(
+            {"status": self._status, **self._tracker.snapshot(now, self._stale_ttl)}
+        )
+        if self._recorder is not None:
+            snapshot["anchorWatch"] = self._recorder.anchor_watch(self._tracker.anchor)
         if self._fix_lost(now):
             snapshot["fixLost"] = True
         if self._extend is not None:
@@ -305,18 +339,24 @@ class SignalKService:
         while SignalK was connected? Recomputed on every publish tick (5 Hz),
         so it flips within a tick of the delay — the snapshot itself is the
         debounce. A boat that never reported a position (no GNSS on the bus)
-        never alarms: there is no fix to lose."""
+        never alarms: there is no fix to lose. Except at anchor: dropping it
+        took a fix, so silence since we started (a restart, or a power cut
+        that took the GPS too) is a loss like any other."""
         if self._fix_lost_after is None or self._status != "connected":
             return False
         seen = self._tracker.own_position_seen_at()
-        if seen is None:
+        if seen is None and self._tracker.anchor.at is None:
             return False
         try:
             after = self._fix_lost_after()
         except Exception:  # noqa: BLE001 — a config read must never cost the picture
             log.exception("reading the GNSS-lost delay failed")
             return False
-        return after is not None and now - max(seen, self._connected_at) >= after
+        if after is None:
+            return False
+        if seen is None:
+            return now - self._connected_at >= max(after, ANCHORED_FIRST_FIX_S)
+        return now - max(seen, self._connected_at) >= after
 
     def _unsubscribe(self, listener: Listener) -> None:
         with self._lock:
@@ -398,12 +438,17 @@ class SignalKService:
         with self._lock:
             if self._closed:
                 return
-            self._tracker.expire(time.time(), self._stale_ttl)
+            now = time.time()
+            self._tracker.expire(now, self._stale_ttl)
+            if self._recorder is not None:
+                self._recorder.sample(self._tracker.own, self._tracker.anchor, now)
             snapshot = self._snapshot_locked()
-            if snapshot == self._published:
-                return
-            self._published = snapshot
-            listeners = list(self._listeners)
+            changed = snapshot != self._published
+            if changed:
+                self._published = snapshot
+            listeners = list(self._listeners) if changed else []
+        if self._recorder is not None:
+            self._recorder.save_if_due()
         for listener in listeners:
             _deliver(listener, snapshot)
 
@@ -412,6 +457,8 @@ class SignalKService:
             if not self._closed:
                 if status == "connected" and self._status != "connected":
                     self._connected_at = time.time()
+                elif status != "connected":
+                    self._tracker.link_lost()
                 self._status = status
 
 

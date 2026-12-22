@@ -136,6 +136,7 @@ forbidden_modules =
     mivnav.api.providers
     mivnav.api.search
     mivnav.api.signalk
+    mivnav.api.values
     mivnav.data
 ignore_imports =
     # TYPE_CHECKING-only: NavWatcher/publish type-hint the api Runtime they are
