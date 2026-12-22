@@ -8,9 +8,11 @@ from __future__ import annotations
 import logging
 import math
 import time
-from collections.abc import Callable, Iterator, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import TypeVar
 
 import httpx
 
@@ -46,6 +48,31 @@ class SatelliteIngestError(Exception):
 # A z0-14 bake attempts tens of thousands of tiles; logging every one would
 # blow past LOG_CAP and be noise, so `_tiles` only logs every Nth attempt.
 PROGRESS_LOG_EVERY = 500
+
+
+#: Tiles in flight at once. ``pool.map`` queues a zoom's every tile up front:
+#: millions for "All charts", which filled the Pi's memory.
+FETCH_WINDOW = SAT_FETCH_WORKERS * 4
+
+_T = TypeVar("_T")
+_R = TypeVar("_R")
+
+
+def _map_window(
+    pool: ThreadPoolExecutor, fn: Callable[[_T], _R], items: Iterable[_T], window: int
+) -> Iterator[_R]:
+    """``pool.map``, in order, but never more than ``window`` items queued."""
+    pending: deque[Future[_R]] = deque()
+    try:
+        for item in items:
+            pending.append(pool.submit(fn, item))
+            if len(pending) >= window:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+    finally:
+        for future in pending:
+            future.cancel()
 
 
 def zoom_runs(bboxes: Sequence[BBox], z: int) -> list[tuple[int, int, int]]:
@@ -247,7 +274,7 @@ class SatelliteIngestRunner(IngestRunner[JobStatus]):
                     x, y = xy
                     return x, y, fetch_tile(self._http, target.source, z, x, y)
 
-                for x, y, data in pool.map(_fetch, coords):
+                for x, y, data in _map_window(pool, _fetch, coords, FETCH_WINDOW):
                     attempted += 1
                     if data is not None:
                         written += 1
