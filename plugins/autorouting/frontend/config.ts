@@ -13,6 +13,10 @@ export const PLUGIN_ID = "autorouting";
  * `POST /routing/plan` — the plugin backend's config.py `RoutingConfig`,
  * which documents each field. Every soft weight is OFF at `0`. */
 export interface AutoroutingConfig {
+  /** Which router plans: `"mivnav"` the standard one, `"mesh"` the search
+   * on a precomputed triangle mesh. The standard one also answers whatever
+   * the mesh router cannot. */
+  engine: "mivnav" | "mesh";
   /** Metres. Fallback draft when a plan request omits `draft_m` and
    * SignalK reports none. */
   default_draft_m: number;
@@ -76,10 +80,12 @@ export interface AutoroutingConfig {
   mivnav_directional_rules: boolean;
 }
 
+export const ENGINES = ["mivnav", "mesh"] as const;
 export const CATZOC_MODES = ["full", "half", "depth_only", "off"] as const;
 
 /** The backend model's own defaults (config.py), for a field never written. */
 export const AUTOROUTING_DEFAULTS: AutoroutingConfig = {
+  engine: "mivnav",
   default_draft_m: 2.0,
   under_keel_margin_m: 1.0,
   lateral_margin_m: 0,
@@ -108,6 +114,7 @@ export const AUTOROUTING_DEFAULTS: AutoroutingConfig = {
 };
 
 const ENUMS: Partial<Record<keyof AutoroutingConfig, readonly string[]>> = {
+  engine: ENGINES,
   artifact_catzoc_allowance_mode: CATZOC_MODES,
   iala_region: ["A", "B"],
 };

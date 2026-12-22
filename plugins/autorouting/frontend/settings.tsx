@@ -15,14 +15,15 @@
 import Cpu from "lucide-solid/icons/cpu";
 import Route from "lucide-solid/icons/route";
 import SlidersHorizontal from "lucide-solid/icons/sliders-horizontal";
-import { For, Show, type Component } from "solid-js";
+import { createEffect, For, on, Show, type Component } from "solid-js";
 import {
   artifactStatusLabel,
+  buildReport,
   createMivnavBuild,
   type MivnavArtifactEntry,
 } from "./mivnavBuild";
 import { coerceFiniteNumber } from "../../../frontend/src/core/persist";
-import { autoroutingConfig, autoroutingPatch, type AutoroutingConfig } from "./config";
+import { autoroutingConfig, autoroutingPatch, ENGINES, type AutoroutingConfig } from "./config";
 import { Button } from "../../../frontend/src/core/ui/Button";
 import type { SettingsCtx } from "../../../frontend/src/core/settings/ctx";
 import { formatBytes, progressPercent } from "../../../frontend/src/core/settings/DatasetList";
@@ -100,6 +101,10 @@ const RoutingFeedback: Component<CustomControlProps<SettingsCtx>> = (props) => {
   );
 };
 
+/** The mesh router is chosen: greys out what only the standard one reads. */
+const usesMesh = (ctx: SettingsCtx): boolean =>
+  autoroutingConfig(ctx.cfg.config()).engine === "mesh";
+
 const ARTIFACT_TONE = {
   ok: "text-ok",
   notice: "text-notice",
@@ -118,8 +123,11 @@ const ARTIFACT_TONE = {
  * `createMivnavBuild`. The server also builds on its own after a chart
  * download or update (backend autobuild.py, `artifact_auto_build`).
  */
-const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = () => {
+const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = (props) => {
   const ctl = createMivnavBuild();
+  const mesh = () => usesMesh(props.ctx);
+  // The list is about the chosen router's files.
+  createEffect(on(mesh, () => void ctl.refresh(), { defer: true }));
   const job = ctl.job;
   const percent = () => {
     const j = job();
@@ -132,7 +140,7 @@ const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = () => {
   return (
     <div class="space-y-1.5 border-b border-line-2 pb-2">
         <div class="flex items-baseline justify-between gap-2">
-          <span class="text-xs font-medium text-fg-2">Routing graphs</span>
+          <span class="text-xs font-medium text-fg-2">{mesh() ? "Routing meshes" : "Routing graphs"}</span>
           <button
             type="button"
             class="shrink-0 text-xs text-fg-3 underline decoration-dotted hover:text-fg-2"
@@ -142,10 +150,21 @@ const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = () => {
           </button>
         </div>
         <p class="text-xs text-fg-3">
-          One precomputed graph per chart set. The router needs it to find a way around land
-          that blocks the direct route. A build takes minutes of the server's CPU and runs in the
-          background. Status is for the current CATZOC
-          allowance; one built under another mode shows as not built.
+          <Show
+            when={mesh()}
+            fallback={
+              <>
+                One precomputed graph per chart set. The router needs it to find a way around land
+                that blocks the direct route. A build takes minutes of the server's CPU and runs in
+                the background. Status is for the current CATZOC allowance; one built under another
+                mode shows as not built.
+              </>
+            }
+          >
+            One precomputed mesh per chart set. A build takes about a minute per chart set and runs
+            in the background. When the mesh router cannot plan a trip (no mesh yet, or a CATZOC
+            allowance other than off), the standard router does, and the route says why.
+          </Show>
         </p>
 
         <Show
@@ -222,15 +241,8 @@ const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = () => {
                 </Show>
               </div>
             </Show>
-            <Show when={job()!.state === "done" && job()!.tile_count > 0}>
-              <p class="text-[11px] text-fg-3">
-                {formatBytes(job()!.bytes)} · {job()!.tile_count} tiles · {job()!.bands} bands ·{" "}
-                {job()!.portals} portals · {job()!.total_cells.toLocaleString()} cells
-                <Show when={(job()!.build_seconds ?? 0) > 0}>
-                  {" · "}
-                  {Math.round(job()!.decode_seconds ?? 0)}s decode + {Math.round(job()!.build_seconds ?? 0)}s build
-                </Show>
-              </p>
+            <Show when={job()!.state === "done" && buildReport(job()!)}>
+              <p class="text-[11px] text-fg-3">{buildReport(job()!)}</p>
             </Show>
             <Show when={job()!.log.length > 0}>
               <pre class="max-h-24 overflow-y-auto rounded bg-chrome p-1 text-[10px] leading-snug whitespace-pre-wrap break-all text-fg-3">
@@ -258,6 +270,25 @@ const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = () => {
  * graph options. Defaults track the backend's `RoutingConfig`.
  */
 export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
+  routingSetting({
+    id: "routing.engine",
+    group: ROUTING_SECTION_ID,
+    control: {
+      kind: "enum",
+      options: ENGINES,
+      as: "select",
+      labels: { mivnav: "Standard", mesh: "Mesh (new)" },
+    },
+    label: "Router",
+    help: "Mesh plans on a precomputed triangle mesh of the charts and checks every leg against the current charts. When it cannot plan a trip, the standard router does, and the route says why. It ignores the settings greyed out below, and needs the CATZOC allowance off.",
+    order: 0.5,
+    default: "mivnav",
+    coerce: (raw) => (raw === "mesh" ? "mesh" : "mivnav"),
+    read: (config) => config.engine,
+    toPatch: (value) => ({ engine: value as AutoroutingConfig["engine"] }),
+    done: "Saved.",
+    writeSideEffect: "Affects every route plan request from here on.",
+  }),
   defineSetting<SettingsCtx>({
     id: "routing.mivnav_build",
     scope: "server",
@@ -384,6 +415,7 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     control: { kind: "number", min: 0, max: 0.9, step: 0.05, as: "field" },
     label: "Preferred-route strength",
     help: "Prefer marked fairways, recommended tracks, leading lines and deep-water routes when one actually connects start and end.",
+    disabledWhen: usesMesh,
     order: 54,
     default: 0,
     coerce: (raw) => coerceFiniteNumber(raw, 0),
@@ -440,6 +472,7 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     control: { kind: "number", min: 0, max: 5, step: 0.1, as: "field" },
     label: "Cable/pipeline avoidance strength",
     help: "Avoid running along submarine cables and pipelines. Crossing one briefly costs little.",
+    disabledWhen: usesMesh,
     order: 58.2,
     default: 0,
     coerce: (raw) => coerceFiniteNumber(raw, 0),
@@ -482,6 +515,7 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     control: { kind: "number", min: 0, max: 5, step: 0.1, as: "field" },
     label: "Turn-cost strength",
     help: "Prefer fewer, gentler turns: a sharp turn costs more than a gentle bend. A necessary sharp turn is still taken.",
+    disabledWhen: usesMesh,
     order: 58.6,
     default: 0,
     coerce: (raw) => coerceFiniteNumber(raw, 0),
@@ -519,7 +553,7 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
       },
     },
     label: "CATZOC allowance",
-    help: "How much hazards grow with poor survey confidence (CATZOC). Full widens each hazard (5 m for the best surveys, up to 1000 m for unassessed ones) and takes a depth allowance off charted depths. Half does both at half strength; Depth allowance only skips the widening. Off applies neither.",
+    help: "How much hazards grow with poor survey confidence (CATZOC). Full widens each hazard (5 m for the best surveys, up to 1000 m for unassessed ones) and takes a depth allowance off charted depths. Half does both at half strength; Depth allowance only skips the widening. Off applies neither. The mesh router needs it off.",
     order: 66,
     default: "off",
     coerce: (raw) =>
@@ -607,6 +641,7 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     control: { kind: "number", min: 0, max: 100, step: 0.1, as: "field" },
     label: "vessel beam (m)",
     help: "The boat's beam. Above 0, a passage on the routing graph narrower than this is re-routed against the chart's exact hazard outlines. 0 = off.",
+    disabledWhen: usesMesh,
     order: 68,
     default: 0,
     coerce: (raw) => coerceFiniteNumber(raw, 0),
@@ -621,6 +656,7 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     control: { kind: "toggle" },
     label: "directional rules (TSS / buoyage)",
     help: "On the routing graph, forbid going against TSS lanes and one-way routes, and penalise the wrong side of lateral marks.",
+    disabledWhen: usesMesh,
     order: 69,
     default: false,
     coerce: (raw) => raw === true,

@@ -17,7 +17,12 @@
     GET  /routing/mivnav/artifacts   which chart sets have a usable
                                      graph, and why the others do not
 
-**How a route is found** (``_plan_via_mivnav``):
+**Two routers**, picked by ``RoutingConfig.engine``. The mesh router
+(``_plan_via_mesh``, :mod:`.mesh_plan`) searches a precomputed triangle
+mesh and checks the result against the current charts; whatever it cannot
+answer goes to the standard one, with a warning saying why.
+
+**How the standard router finds a route** (``_plan_via_mivnav``):
 
 1. The draft-aware fine search (``chartcore.mivnav_route``, which runs
    ``chartcore::routing::artifact`` underneath) over every chart cell
@@ -90,7 +95,10 @@ from mivnav_plugin_autorouting.hazards import (
     point_in_any_hazard,
 )
 from mivnav_plugin_autorouting.memguard import SERVER_RESERVE
+from mivnav_plugin_autorouting.mesh_plan import MeshUnavailable, plan_on_mesh
 from mivnav_plugin_autorouting.mivnav_artifact import (
+    ENGINE_MESH,
+    ENGINE_MIVNAV,
     TOPOLOGY_SOURCE_ARTIFACT,
     UnusableChartSetId,
 )
@@ -250,6 +258,10 @@ class PlanResponse(BaseModel):
     #: the background); `None` otherwise. The route itself is searched
     #: over the current charts either way; a warning says the same.
     previous_edition_topology: str | None = None
+    #: The router that made this route: ``"mivnav"`` (standard) or
+    #: ``"mesh"``. The standard one also answers what the mesh router cannot
+    #: (a warning then says why).
+    engine: str = ENGINE_MIVNAV
 
 
 class VerifyRequest(BaseModel):
@@ -1524,6 +1536,82 @@ def _plan_via_mivnav(
     )
 
 
+#: Metres an endpoint may move before the response mentions it.
+_MESH_SNAP_NOTICE_M = 10.0
+
+
+def _plan_via_mesh(
+    ocharts: OchartsService,
+    a: Point,
+    b: Point,
+    draft_m: float,
+    cfg: RoutingConfig,
+    data_root: Path,
+    timings: Timings,
+) -> PlanResponse:
+    """The mesh router's answer, or :class:`MeshUnavailable`. Chart sets are
+    tried by how many detailed cells they have along the trip."""
+    sets = sorted(_corridor_chart_sets(ocharts, a, b), key=lambda s: (-s[4], s[3], s[0]))
+    route = plan_on_mesh(
+        ocharts,
+        a,
+        b,
+        draft_m + cfg.under_keel_margin_m,
+        cfg,
+        data_root,
+        [(set_id, sequence) for set_id, sequence, *_ in sets],
+        timings,
+    )
+    points = [Point(lat, lon) for lon, lat in route.waypoints]
+    warnings = [
+        _artifact_snap_reason(label, asked, used, snap_m)
+        for label, asked, used, snap_m in (
+            ("start point", a, points[0], route.start_snap_m),
+            ("destination", b, points[-1], route.end_snap_m),
+        )
+        if snap_m > _MESH_SNAP_NOTICE_M
+    ]
+    if any(route.depth_band):
+        warnings.append(_DEPTH_BAND_WARNING)
+    warnings.append(_MIVNAV_WARNING)
+    distance_m = sum(haversine_m(p, q) for p, q in zip(points, points[1:]))
+    return PlanResponse(
+        waypoints=[LatLon(lat=p.lat, lon=p.lon) for p in points],
+        distance_nm=distance_m / _METRES_PER_NM,
+        warnings=warnings,
+        approximate_legs=[False] * (len(points) - 1),
+        check_manually_legs=route.check_manually,
+        engine=ENGINE_MESH,
+    )
+
+
+def _plan(
+    ocharts: OchartsService,
+    a: Point,
+    b: Point,
+    draft_m: float,
+    cfg: RoutingConfig,
+    data_root: Path,
+    timings: Timings,
+    collect_debug: bool,
+) -> PlanResponse:
+    """Plan with the chosen router; the standard one takes over whatever the
+    mesh router cannot answer."""
+    refused = None
+    if cfg.engine == ENGINE_MESH:
+        try:
+            return _plan_via_mesh(ocharts, a, b, draft_m, cfg, data_root, timings)
+        except MeshUnavailable as e:
+            refused = str(e)
+            log.info("routing: the mesh router gave up, using the standard one: %s", refused)
+    response = _plan_via_mivnav(ocharts, a, b, draft_m, cfg, data_root, timings, collect_debug)
+    if refused is not None:
+        response.warnings.insert(
+            0, f"planned with the standard router, because the mesh router could not: {refused}"
+        )
+    return response
+
+
 class _PlanGate:
     """At most `slots` `/plan` computations at a time; later requests
     queue (up to `max_waiting` of them, for up to `wait_s` each) and
@@ -1623,7 +1711,7 @@ def plan_route(
         t_plan = time.monotonic()
         rss_before = rss_bytes()
         try:
-            response = _plan_via_mivnav(
+            response = _plan(
                 ocharts, a, b, draft_m, cfg, runtime.config.get().data_root, timings, body.debug
             )
         finally:
@@ -1748,7 +1836,9 @@ def build_mivnav_artifact(
     runner: MivnavBuildRunner = Depends(get_mivnav_build_runner),
 ) -> dict:
     """Start a background build of one chart set's precomputed ``.mivnav``
-    routing artifact, and return the job status immediately.
+    routing artifact, and return the job status immediately. With the mesh
+    router chosen (``RoutingConfig.engine``) it builds the set's routing
+    mesh instead, about a minute of CPU; the rest is about the graph.
 
     The build runs every rung of the band ladder over the WHOLE chart set
     (§6 forbids it knowing any vessel's draft, so it precomputes all bands
@@ -1811,8 +1901,8 @@ def list_mivnav_artifacts(
     ocharts: OchartsService = Depends(get_ocharts),
     runtime: Runtime = Depends(get_runtime),
 ) -> dict:
-    """One entry per installed chart set: whether its ``.mivnav`` artifact
-    exists, whether it may be USED right now, and if not, precisely why.
+    """One entry per installed chart set: whether the chosen router's file
+    (``engine``: the ``.mivnav`` artifact, or the routing mesh) exists, whether it may be USED right now, and if not, precisely why.
 
     This is the surface that makes the route path's fallback checkable
     rather than merely honest — `_plan_via_mivnav` names its reason on
@@ -1838,7 +1928,7 @@ def list_mivnav_artifacts(
     for set_id, cs in sorted(ocharts.sets().items()):
         try:
             status = mivnav_artifact_status(
-                config.data_root, set_id, cs.sequence, mode, ocharts=ocharts
+                config.data_root, set_id, cs.sequence, mode, ocharts=ocharts, engine=cfg.engine
             )
         except UnusableChartSetId as e:
             # The o-charts store skips such directories outright, so this
@@ -1847,6 +1937,7 @@ def list_mivnav_artifacts(
             status = {
                 "chart_set_id": set_id,
                 "catzoc_allowance_mode": mode,
+                "engine": cfg.engine,
                 "present": False,
                 "usable": False,
                 "kind": "unreadable",
@@ -1854,7 +1945,11 @@ def list_mivnav_artifacts(
             }
         status["cells"] = len(cs.cells)
         status["previous_edition"] = None
-        if status["kind"] == "missing" and cfg.artifact_previous_edition_fallback:
+        if (
+            cfg.engine == ENGINE_MIVNAV
+            and status["kind"] == "missing"
+            and cfg.artifact_previous_edition_fallback
+        ):
             previous = previous_edition_artifact(
                 mivnav_artifact_dir(config.data_root), set_id, mode, KEYRING.cached()
             )
@@ -1865,6 +1960,7 @@ def list_mivnav_artifacts(
                 }
         out.append(status)
     return {
+        "engine": cfg.engine,
         "catzoc_allowance_mode": mode,
         "artifacts": out,
         "auto_build": routing_rt.autobuild.status(),

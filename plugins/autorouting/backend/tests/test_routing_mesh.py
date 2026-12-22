@@ -1,0 +1,345 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""The mesh router (`RoutingConfig.engine = "mesh"`): built, sealed, listed
+and cleaned up like a `.mivnav`, its routes checked against the current
+charts, and everything it cannot answer planned by the standard router with
+the reason said — through the real HTTP layer and the real DE6OSTIM cell."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import time
+from pathlib import Path
+
+import chartcore
+import pytest
+from fastapi.testclient import TestClient
+from mivnav_plugin_autorouting import artifact_build, mesh_plan
+from mivnav_plugin_autorouting.artifact_editions import stale_artifacts
+from mivnav_plugin_autorouting.artifact_seal import KEYRING, SEALER
+from mivnav_plugin_autorouting.autobuild import MESH_CACHE_IDLE_S, AutoBuilder
+from mivnav_plugin_autorouting.config import RoutingConfig
+from mivnav_plugin_autorouting.memguard import MemorySnapshot
+from mivnav_plugin_autorouting.runtime import RoutingRuntime
+
+from mivnav.api.app import app
+from mivnav.api.charts import get_ocharts
+from mivnav.api.deps import get_signalk
+from mivnav.features.ocharts.service import OchartsService
+from mivnav.signalk import SignalKService
+from tests.conftest import REPO
+
+_FNC_FIXTURE = REPO / "backend" / "data" / "fnc" / "DE6OSTIM.S57"
+_SET_ID = "oeuSENC-DE6OSTIM"
+_NORTH = {"lat": 53.9930, "lon": 11.3711}
+_BASIN = {"lat": 53.992133, "lon": 11.37513}
+
+
+@pytest.fixture
+def ocharts(tmp_path: Path) -> OchartsService:
+    set_dir = tmp_path / "ocharts" / _SET_ID
+    set_dir.mkdir(parents=True)
+    shutil.copy(_FNC_FIXTURE, set_dir / "DE6OSTIM.senc")
+    (set_dir / "keys.xml").write_text(
+        "<keyList><Chart><FileName>DE6OSTIM</FileName>"
+        "<RInstallKey>fabricated</RInstallKey></Chart>"
+        "<ChartInfo>DE6OSTIM Set</ChartInfo><Edition>2026/01-1</Edition></keyList>"
+    )
+    return OchartsService(
+        sets_dir=tmp_path / "ocharts",
+        daemon_dir=tmp_path / "daemon",
+        work_dir=tmp_path / "work",
+        warm_overview=False,
+    )
+
+
+@pytest.fixture
+def settings(isolated_runtime):
+    """Patch this plugin's settings; put back afterwards."""
+    before = isolated_runtime.config.get().plugins.get("autorouting", {})
+
+    def patch(**fields) -> None:
+        isolated_runtime.config.patch({"plugins": {"autorouting": fields}})
+
+    yield patch
+    patch(**{**RoutingConfig().model_dump(), **before})
+
+
+@pytest.fixture
+def client(ocharts: OchartsService, isolated_runtime, settings, tmp_path: Path):
+    signalk = SignalKService(None)
+    app.dependency_overrides[get_ocharts] = lambda: ocharts
+    app.dependency_overrides[get_signalk] = lambda: signalk
+    previous = str(isolated_runtime.config.get().data_root)
+    isolated_runtime.config.patch({"data_root": str(tmp_path / "artifact-data")})
+    settings(engine="mesh", artifact_catzoc_allowance_mode="off", lateral_margin_m=0.0,
+             under_keel_margin_m=0.0)
+    chartcore.mivnav_artifact_cache_clear()
+    yield TestClient(app)
+    chartcore.mivnav_artifact_cache_clear()
+    isolated_runtime.config.patch({"data_root": previous})
+    app.dependency_overrides.pop(get_ocharts, None)
+    app.dependency_overrides.pop(get_signalk, None)
+    signalk.close()
+
+
+def _wait(client: TestClient) -> dict:
+    deadline = time.monotonic() + 60.0
+    while time.monotonic() < deadline:
+        body = client.get("/routing/mivnav/build").json()
+        if body["state"] in ("done", "error"):
+            return body
+        time.sleep(0.02)
+    raise AssertionError("build never finished")
+
+
+def _build(client: TestClient) -> dict:
+    resp = client.post("/routing/mivnav/build", json={})
+    assert resp.status_code == 200, resp.text
+    status = _wait(client)
+    assert status["state"] == "done", status
+    return status
+
+
+def _plan(client: TestClient, **extra) -> dict:
+    body = {"from": _NORTH, "to": _BASIN, "draft_m": 0.5, **extra}
+    resp = client.post("/routing/plan", json=body)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _listing(client: TestClient) -> dict:
+    return client.get("/routing/mivnav/artifacts").json()["artifacts"][0]
+
+
+def _fell_back(plan: dict, why: str) -> None:
+    assert plan["engine"] == "mivnav"
+    first = plan["warnings"][0]
+    assert first.startswith("planned with the standard router") and why in first, first
+
+
+def _no_key(_ocharts):
+    raise RuntimeError("oexserverd binary missing")
+
+
+# -- choosing it ---------------------------------------------------------------
+
+
+def test_the_standard_router_is_the_default(client: TestClient, settings) -> None:
+    assert RoutingConfig().engine == "mivnav"
+    _build(client)
+    settings(engine="mivnav")
+    plan = _plan(client)
+    assert plan["engine"] == "mivnav"
+    assert not any("mesh" in w for w in plan["warnings"])
+
+
+def test_a_mesh_route_reaches_the_basin_legally(client: TestClient) -> None:
+    status = _build(client)
+    assert status["engine"] == "mesh" and status["triangles"] > 100, status
+    assert status["cell_count"] == 1
+    plan = _plan(client, debug=True)
+    assert plan["engine"] == "mesh", plan["warnings"]
+    legs = len(plan["waypoints"]) - 1
+    assert legs > 1  # the moles are in the way
+    assert len(plan["check_manually_legs"]) == len(plan["approximate_legs"]) == legs
+    assert plan["distance_nm"] > 0
+    assert "mesh_check" in {t["step"] for t in plan["timings"]}
+    # The other checker, which shares no code with the mesh.
+    verdict = client.post(
+        "/routing/verify", json={"waypoints": plan["waypoints"], "draft_m": 0.5}
+    ).json()
+    assert verdict["safe"], verdict["reasons"]
+
+
+# -- at rest -------------------------------------------------------------------
+
+
+def test_the_mesh_is_sealed_on_disk_and_listed(client: TestClient) -> None:
+    assert _listing(client)["kind"] == "missing"
+    status = _build(client)
+    path = Path(status["path"])
+    assert status["sealed"] is True
+    assert path.name == f"{_SET_ID}.mesh.mivnav"
+    raw = path.read_bytes()
+    assert raw[:8] == b"MIVNAVS1"
+    assert b"MIVNAV01" not in raw
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    entry = _listing(client)
+    assert entry["usable"] is True and entry["sealed"] is True and entry["engine"] == "mesh"
+
+
+def test_a_licensed_mesh_is_never_built_or_read_without_the_key(
+    client: TestClient, ocharts: OchartsService, monkeypatch
+) -> None:
+    status = _build(client)
+    monkeypatch.setattr(ocharts, "licensed", lambda cs: True)
+    chartcore.mesh_cache_clear()
+    KEYRING.reset()
+    KEYRING.source = _no_key
+    resp = client.post("/routing/mivnav/build", json={})
+    assert resp.status_code == 409 and "machine's key" in resp.text, resp.text
+    _fell_back(_plan(client), "machine's key")
+    entry = _listing(client)
+    assert entry["kind"] == "locked" and entry["usable"] is False, entry
+    assert Path(status["path"]).exists()
+
+
+def test_a_free_plaintext_mesh_is_sealed_once_the_key_is_known(client: TestClient) -> None:
+    KEYRING.reset()
+    KEYRING.source = _no_key
+    path = Path(_build(client)["path"])
+    assert path.read_bytes()[:8] == b"MIVNAV01"
+    assert _plan(client)["engine"] == "mesh"
+
+    KEYRING.reset()
+    KEYRING.source = lambda _o: bytes(range(32))
+    _listing(client)
+    SEALER.wait(60)
+    assert path.read_bytes()[:8] == b"MIVNAVS1"
+    assert _plan(client)["engine"] == "mesh"
+
+
+def test_a_mesh_from_another_machine_is_deleted(client: TestClient) -> None:
+    path = Path(_build(client)["path"])
+    KEYRING.reset()
+    KEYRING.source = lambda _o: b"\x01" * 32
+    assert _listing(client)["kind"] == "foreign"
+    SEALER.wait(60)
+    assert not path.exists()
+
+
+def test_a_mesh_goes_when_its_chart_set_does(tmp_path: Path) -> None:
+    names = [
+        "oeuSENC-DK-2026-1-46-base.mesh.mivnav",
+        "oeuSENC-DK-2026-1-47-base.mesh.mivnav",
+        "oeuSENC-DK-2026-1-46-base.catzoc-off.mivnav",
+    ]
+    for name in names:
+        (tmp_path / name).write_bytes(b"x")
+    installed = {"oeuSENC-DK-2026-1-47-base": 1}
+    stale = [p.name for p, _why in stale_artifacts(tmp_path, installed, None, "off")]
+    # The older graph stays, as the standard router's fallback.
+    assert stale == [names[0]]
+
+
+# -- when it cannot answer -----------------------------------------------------
+
+
+def test_without_a_mesh_the_standard_router_plans_and_says_so(client: TestClient) -> None:
+    plan = _plan(client)
+    _fell_back(plan, "not built yet")
+    assert len(plan["waypoints"]) > 2
+
+
+def test_changed_charts_make_the_mesh_stale(
+    client: TestClient, ocharts: OchartsService, tmp_path: Path
+) -> None:
+    _build(client)
+    set_dir = tmp_path / "ocharts" / _SET_ID
+    bumped = max(p.stat().st_mtime_ns for p in [set_dir, *set_dir.iterdir()]) + 5_000_000_000
+    os.utime(set_dir / "keys.xml", ns=(bumped, bumped))
+    ocharts.invalidate()
+    assert _listing(client)["kind"] == "sequence"
+    _fell_back(_plan(client), "cannot be used")
+
+
+def test_a_catzoc_allowance_goes_to_the_standard_router(client: TestClient, settings) -> None:
+    _build(client)
+    settings(artifact_catzoc_allowance_mode="depth_only")
+    _fell_back(_plan(client), "CATZOC")
+
+
+def test_a_boat_too_deep_for_the_basin_gets_no_mesh_route(client: TestClient) -> None:
+    _build(client)
+    _fell_back(_plan(client, draft_m=15.0), "deep enough")
+
+
+class _Check:
+    """Refuses the first `bad` proposals at a fixed spot."""
+
+    def __init__(self, bad: int) -> None:
+        self.bad = bad
+        self.calls = 0
+
+    def __call__(self, _cells, **_boat):
+        return self
+
+    def check(self, waypoints):
+        self.calls += 1
+        n = len(waypoints) - 1
+        hit = self.calls <= self.bad
+        return [hit] + [False] * (n - 1), [False] * n, [False] * n, [waypoints[1]] if hit else []
+
+
+def test_a_route_the_charts_refuse_is_searched_again(client: TestClient, monkeypatch) -> None:
+    _build(client)
+    first = _plan(client)["waypoints"]
+    check = _Check(bad=1)
+    monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", check)
+    plan = _plan(client)
+    assert plan["engine"] == "mesh" and check.calls == 2
+    assert plan["waypoints"] != first
+
+
+def test_a_route_that_stays_illegal_is_never_returned(client: TestClient, monkeypatch) -> None:
+    _build(client)
+    monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", _Check(bad=10**6))
+    _fell_back(_plan(client), "could not be moved clear")
+
+
+# -- building ------------------------------------------------------------------
+
+
+def test_a_mesh_build_that_does_not_fit_is_refused(
+    client: TestClient, isolated_runtime
+) -> None:
+    runner = isolated_runtime.feature("routing").artifact_build_runner()
+    previous = runner.memory
+    runner.memory = lambda: MemorySnapshot(1 << 30, 1 << 30, "x.service")
+    try:
+        resp = client.post("/routing/mivnav/build", json={})
+    finally:
+        runner.memory = previous
+    assert resp.status_code == 409 and "does not fit" in resp.json()["detail"], resp.text
+
+
+def test_the_mesh_estimate_counts_the_decoded_cells_once() -> None:
+    est = artifact_build.MeshEstimate(137 << 20)
+    roomy = MemorySnapshot(8 << 30, None, None)
+    before = est.plan(roomy, 0)
+    after = est.plan(roomy, 0, decoded_resident=True)
+    assert before.refusal is None and before.peak_bytes == est.peak_bytes
+    assert after.peak_bytes == est.peak_bytes - est.decode_bytes
+
+
+def test_choosing_the_mesh_router_builds_its_file_soon(
+    client: TestClient, ocharts: OchartsService, isolated_runtime, settings
+) -> None:
+    settings(engine="mivnav", artifact_auto_build=True, artifact_auto_build_idle_min=60)
+    _build(client)
+    routing: RoutingRuntime = isolated_runtime.feature("routing")
+    now = [1000.0]
+    auto = AutoBuilder(routing.artifact_build_runner, isolated_runtime.config.get, lambda: now[0])
+    auto._halt.set()
+    auto.saw_service(ocharts)
+    now[0] += 61
+    assert auto.tick() == "waiting: routes were asked for recently"
+    settings(engine="mesh")
+    assert auto.tick() == f"building {_SET_ID}"
+    assert _wait(client)["engine"] == "mesh"
+    assert auto.tick() == "idle: every installed chart set has a current artifact"
+
+
+def test_an_idle_boat_lets_go_of_the_opened_mesh(client: TestClient, isolated_runtime) -> None:
+    _build(client)
+    assert _plan(client)["engine"] == "mesh"
+    now = [0.0]
+    routing: RoutingRuntime = isolated_runtime.feature("routing")
+    auto = AutoBuilder(routing.artifact_build_runner, isolated_runtime.config.get, lambda: now[0])
+    auto._halt.set()
+    now[0] = MESH_CACHE_IDLE_S - 1
+    auto.tick()
+    now[0] = MESH_CACHE_IDLE_S + 1
+    auto.tick()
+    assert chartcore.mesh_cache_clear() is False  # nothing left to let go of

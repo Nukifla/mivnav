@@ -10,6 +10,8 @@
 //! [`HazardIndex`]/`verify_route` for checking a drawn route (see
 //! [`crate::routing`]).
 
+mod mesh;
+
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -3344,14 +3346,26 @@ fn mivnav_artifact_status<'py>(
     chart_set_sequence: u64,
     key: Option<Vec<u8>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    use crate::mivnav::{
-        ArtifactReader, ArtifactVersions, ChartSetIdentity, FormatError, Staleness,
-    };
+    let identity = crate::mivnav::ChartSetIdentity::new(chart_set_id, chart_set_sequence);
+    let versions = &crate::mivnav::ArtifactVersions::CURRENT;
+    artifact_status_dict(py, path, identity, key, versions)
+}
+
+/// [`mivnav_artifact_status`] for any file in the `.mivnav` container,
+/// against the versions its reader expects.
+fn artifact_status_dict<'py>(
+    py: Python<'py>,
+    path: PathBuf,
+    identity: crate::mivnav::ChartSetIdentity,
+    key: Option<Vec<u8>>,
+    versions: &crate::mivnav::ArtifactVersions,
+) -> PyResult<Bound<'py, PyDict>> {
+    use crate::mivnav::{ArtifactReader, FormatError, Staleness};
 
     let key = artifact_key_arg(key)?;
     let d = PyDict::new(py);
     d.set_item("path", path.to_string_lossy())?;
-    d.set_item("current_sequence", chart_set_sequence)?;
+    d.set_item("current_sequence", identity.sequence)?;
     d.set_item("bytes", std::fs::metadata(&path).map(|m| m.len()).ok())?;
     d.set_item("built_sequence", py.None())?;
     d.set_item("sealed", artifact_file_sealed(&path))?;
@@ -3386,8 +3400,7 @@ fn mivnav_artifact_status<'py>(
     d.set_item("present", true)?;
     d.set_item("built_sequence", reader.header().chart_set.sequence)?;
 
-    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
-    match reader.staleness(identity, &ArtifactVersions::CURRENT) {
+    match reader.staleness(identity, versions) {
         None => {
             d.set_item("usable", true)?;
             d.set_item("kind", py.None())?;
@@ -3440,11 +3453,13 @@ fn mivnav_seal_artifact(py: Python<'_>, path: PathBuf, key: Vec<u8>) -> PyResult
     }
 }
 
-/// Drop the process-global opened-`.mivnav` cache — after the file it
-/// holds was deleted or sealed, so the old inode is let go of.
+/// Drop the process-global opened-`.mivnav` cache, and the mesh router's —
+/// after the file it holds was deleted or sealed, so the old inode is let
+/// go of.
 #[pyfunction]
 fn mivnav_artifact_cache_clear() {
-    crate::mivnav::artifact_cache::clear()
+    crate::mivnav::artifact_cache::clear();
+    crate::routing::mesh::store::clear_cache();
 }
 
 /// `(hits, misses)` for the process-global opened-`.mivnav` cache
@@ -4444,6 +4459,7 @@ pub fn chartcore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ring_clip_probe, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_route, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_coarse_route, m)?)?;
+    mesh::register(m)?;
     m.add_function(wrap_pyfunction!(mivnav_build_artifact, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_build_estimate, m)?)?;
     m.add_function(wrap_pyfunction!(mivnav_artifact_status, m)?)?;

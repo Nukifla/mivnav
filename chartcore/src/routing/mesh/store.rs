@@ -1,0 +1,229 @@
+// chartcore — chart decode and tiling core for mivnav
+// SPDX-License-Identifier: GPL-2.0-only
+
+//! The mesh on disk and in memory.
+//!
+//! A mesh file IS a `.mivnav` container ([`crate::mivnav::format`]) with
+//! three sections of its own and its own versions, so everything that
+//! container guarantees holds here too: sealed with the same machine key
+//! ([`crate::mivnav::sealed`]), no plaintext byte on disk, published by an
+//! atomic rename, refused when built from other charts or by another
+//! version. A mesh holds licensed depths just as a `.mivnav` does; it is
+//! decrypted into memory only.
+//!
+//! The opened mesh and the last boats' [`Layer`]s stay cached until
+//! [`clear_cache`].
+
+use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use super::layer::{Layer, LayerParams};
+use super::{Mark, Mesh, Tri, NONE};
+use crate::mivnav::format::{
+    write_artifact_atomically_sealed, ArtifactReader, ArtifactVersions, ChartSetIdentity,
+    FormatError, SectionKind,
+};
+use crate::mivnav::ArtifactKey;
+
+/// What this build writes and accepts. `schema_version` starts far from the
+/// `.mivnav`'s own, so neither file is ever taken for the other. Bump
+/// `schema_version` for a layout change, `derivation_version` when the same
+/// charts give another mesh ([`super::extract`], [`super::build`]).
+pub const MESH_VERSIONS: ArtifactVersions = ArtifactVersions {
+    schema_version: 10_001,
+    derivation_version: 1,
+    authority_version: 1,
+    band_ladder_version: 0,
+    resolution_policy_version: 0,
+};
+
+const VERT_BYTES: usize = 8;
+const TRI_BYTES: usize = 32;
+const MARK_BYTES: usize = 12;
+
+/// Layers kept: strict and relaxed for one boat.
+const MAX_LAYERS: usize = 2;
+
+/// Publish `mesh` at `path`, sealed when `key` is given.
+pub fn write_mesh(
+    path: &Path,
+    chart_set: ChartSetIdentity,
+    key: Option<&ArtifactKey>,
+    mesh: &Mesh,
+) -> io::Result<()> {
+    write_artifact_atomically_sealed(path, chart_set, MESH_VERSIONS, key, |w| {
+        w.write_section_with(SectionKind::MeshVertices, |w| {
+            chunked(w, &mesh.verts, |v, out| {
+                out.extend_from_slice(&v[0].to_le_bytes());
+                out.extend_from_slice(&v[1].to_le_bytes());
+            })
+        })?;
+        w.write_section_with(SectionKind::MeshTriangles, |w| {
+            chunked(w, &mesh.tris, |t, out| {
+                for x in t.v.iter().chain(&t.n) {
+                    out.extend_from_slice(&x.to_le_bytes());
+                }
+                for x in [t.lo, t.hi, t.air] {
+                    out.extend_from_slice(&x.to_le_bytes());
+                }
+                out.extend_from_slice(&t.flags.to_le_bytes());
+            })
+        })?;
+        w.write_section_with(SectionKind::MeshMarks, |w| {
+            chunked(w, &mesh.marks, |(p, m), out| {
+                for x in [p[0], p[1], *m as i32] {
+                    out.extend_from_slice(&x.to_le_bytes());
+                }
+            })
+        })
+    })
+}
+
+fn chunked<T>(w: &mut dyn Write, items: &[T], encode: impl Fn(&T, &mut Vec<u8>)) -> io::Result<()> {
+    let mut buf = Vec::with_capacity(1 << 16);
+    for chunk in items.chunks(1024) {
+        buf.clear();
+        chunk.iter().for_each(|x| encode(x, &mut buf));
+        w.write_all(&buf)?;
+    }
+    Ok(())
+}
+
+/// Read a mesh out of an opened container. Every index is checked, so a
+/// file that authenticates but is damaged fails here, not in a search.
+pub fn read_mesh(r: &ArtifactReader<'_>) -> Result<Mesh, FormatError> {
+    let bad = |what: &str| {
+        FormatError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("mesh file: {what}"),
+        ))
+    };
+    let section = |kind: SectionKind, size: usize| {
+        let bytes = r
+            .find_section(kind)?
+            .ok_or_else(|| bad("missing section"))?;
+        if bytes.len() % size != 0 {
+            return Err(bad("section of an odd size"));
+        }
+        Ok(bytes)
+    };
+    let int = |c: &[u8], i: usize| i32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]);
+    let short = |c: &[u8], i: usize| i16::from_le_bytes([c[i], c[i + 1]]);
+
+    let verts: Vec<[i32; 2]> = section(SectionKind::MeshVertices, VERT_BYTES)?
+        .chunks_exact(VERT_BYTES)
+        .map(|c| [int(c, 0), int(c, 4)])
+        .collect();
+    let tris: Vec<Tri> = section(SectionKind::MeshTriangles, TRI_BYTES)?
+        .chunks_exact(TRI_BYTES)
+        .map(|c| Tri {
+            v: [0, 4, 8].map(|i| int(c, i) as u32),
+            n: [12, 16, 20].map(|i| int(c, i) as u32),
+            lo: short(c, 24),
+            hi: short(c, 26),
+            air: short(c, 28),
+            flags: short(c, 30) as u16,
+        })
+        .collect();
+    let sound = tris.iter().all(|t| {
+        t.v.iter().all(|v| (*v as usize) < verts.len())
+            && t.n.iter().all(|n| *n == NONE || (*n as usize) < tris.len())
+    });
+    if !sound || tris.is_empty() {
+        return Err(bad("triangles point outside it"));
+    }
+    let marks = section(SectionKind::MeshMarks, MARK_BYTES)?
+        .chunks_exact(MARK_BYTES)
+        .map(|c| Some(([int(c, 0), int(c, 4)], Mark::from_code(int(c, 8))?)))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| bad("unknown mark"))?;
+    Ok(Mesh { verts, tris, marks })
+}
+
+/// An opened mesh with the layers built from it so far.
+pub struct OpenMesh {
+    pub mesh: Arc<Mesh>,
+    layers: Mutex<Vec<(LayerParams, Arc<Layer>)>>,
+}
+
+impl OpenMesh {
+    pub fn new(mesh: Mesh) -> OpenMesh {
+        OpenMesh {
+            mesh: Arc::new(mesh),
+            layers: Mutex::new(vec![]),
+        }
+    }
+
+    /// The layer for one boat and its preferences, built on first use.
+    pub fn layer(&self, params: &LayerParams) -> Arc<Layer> {
+        let mut layers = lock(&self.layers);
+        if let Some(i) = layers.iter().position(|(p, _)| p == params) {
+            let hit = layers.remove(i);
+            layers.push(hit);
+        } else {
+            // Make room first: two old layers and a new one is a peak nobody needs.
+            if layers.len() >= MAX_LAYERS {
+                layers.remove(0);
+            }
+            let layer = Arc::new(Layer::new(self.mesh.clone(), *params));
+            layers.push((*params, layer));
+        }
+        layers[layers.len() - 1].1.clone()
+    }
+}
+
+/// Which file, which charts, which key: a rebuild at the same path has
+/// another inode and so another cache entry.
+#[derive(PartialEq)]
+struct CacheKey {
+    path: PathBuf,
+    inode: (u64, u64),
+    chart_set: ChartSetIdentity,
+    key: Option<ArtifactKey>,
+}
+
+static CACHE: Mutex<Option<(CacheKey, Arc<OpenMesh>)>> = Mutex::new(None);
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Open the mesh at `path` for these charts, from the cache when it is the
+/// one last opened. `Err` says why it cannot be used.
+pub fn open(
+    path: &Path,
+    chart_set: ChartSetIdentity,
+    key: Option<&ArtifactKey>,
+) -> Result<Arc<OpenMesh>, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("no routing mesh: {e}"))?;
+    let cache_key = CacheKey {
+        path: path.to_path_buf(),
+        inode: (meta.dev(), meta.ino()),
+        chart_set,
+        key: key.copied(),
+    };
+    let mut cache = lock(&CACHE);
+    if let Some((k, m)) = cache.as_ref() {
+        if *k == cache_key {
+            return Ok(m.clone());
+        }
+    }
+    *cache = None;
+    let reader = ArtifactReader::open(path, key).map_err(|e| e.to_string())?;
+    if let Some(stale) = reader.staleness(chart_set, &MESH_VERSIONS) {
+        return Err(stale.to_string());
+    }
+    let mesh = Arc::new(OpenMesh::new(
+        read_mesh(&reader).map_err(|e| e.to_string())?,
+    ));
+    *cache = Some((cache_key, mesh.clone()));
+    Ok(mesh)
+}
+
+/// Let go of the opened mesh (its file was replaced, or nobody routes).
+/// `true` when there was one.
+pub fn clear_cache() -> bool {
+    lock(&CACHE).take().is_some()
+}

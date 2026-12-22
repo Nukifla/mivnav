@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The child process that decodes a chart set and builds its ``.mivnav``.
+"""The child process that decodes a chart set and builds its ``.mivnav``
+graph, or its routing mesh.
 
 Run by :mod:`.artifact_build` as ``python -I <this file>``, never imported
 by the server: it imports only the standard library and ``chartcore``, so
@@ -19,7 +20,8 @@ artifact key are secrets, so never argv)::
 
     {"set_id", "sequence", "mode", "out_path", "key_hex": str|null,
      "cells": [{"path", "key", "name"}], "daemon_exe": str|null,
-     "work_dir": str|null, "s52_path": str|null}
+     "work_dir": str|null, "s52_path": str|null,
+     "engine": "mivnav"|"mesh"}
 
 Events go back as JSON lines on the original stdout (``ev`` names the
 kind): ``log``, ``progress``, ``decoded``, ``estimate``, ``report``,
@@ -136,6 +138,15 @@ def main() -> int:
 
     os.makedirs(os.path.dirname(job["out_path"]), exist_ok=True)
     t1 = time.monotonic()
+    if job.get("engine") == "mesh":
+        mesh_input = chartcore.MeshInput(cells)
+        # The mesh needs their memory, not them.
+        cells.clear()
+        made = chartcore.mesh_build(
+            job["out_path"], job["set_id"], job["sequence"], mesh_input, progress=progress, key=key
+        )
+        _emit("report", seconds=time.monotonic() - t1, **made)
+        return 0
     report = chartcore.mivnav_build_artifact(
         job["out_path"],
         job["set_id"],

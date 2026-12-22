@@ -9,13 +9,18 @@ own installed charts, avoiding what the chart says is unsafe.
   fairways, cables, caution areas and CATZOC. A draft-aware fine search
   along the direct line; when land is in the way, a coarse corridor from
   the chart set's precomputed `.mivnav` graph, fine-searched leg by leg.
+- **Two routers**, picked in Settings → Routes → Auto-routing → Router
+  (`engine`). "Standard" is the search above. "Mesh" plans on a precomputed
+  triangle mesh of the charts, then checks every leg against the current
+  charts; what it cannot plan, the standard router does, saying why.
 - **Route check** (`POST /routing/verify`): flags legs of an existing
   route that cross charted hazards.
 - **Precomputed `.mivnav` graphs** (`/routing/mivnav/build`, `/artifacts`):
   a per-chart-set navigation database, built in the background after a chart
   download or update, or by hand at the top of Settings → Routes → Auto-routing,
   stored under `data_root/routing/mivnav/` (Settings → Storage lists it as
-  "Routing graphs").
+  "Routing graphs"). With the mesh router chosen the same build makes
+  `<chart set>.mesh.mivnav` instead, encrypted at rest the same way.
 
 The search itself is mivnav's (`chartcore/src/routing`,
 `chartcore/src/mivnav`, exposed through chartcore's Python module), as are
@@ -34,7 +39,7 @@ Settings → Plugins (its `/routing/*` routes then answer 404).
 ## Settings
 
 Server settings live in mivnav's `config.json` under `plugins.autorouting`
-(all optional): `default_draft_m`, `under_keel_margin_m`, `lateral_margin_m`,
+(all optional): `engine`, `default_draft_m`, `under_keel_margin_m`, `lateral_margin_m`,
 `air_draft_m`, the soft preferences (`shallow_avoidance_*`,
 `tss_avoidance_weight`, `fairway_preference_weight`, `cable_avoidance_weight`,
 `caution_area_avoidance_weight`, `low_confidence_survey_avoidance_weight`,

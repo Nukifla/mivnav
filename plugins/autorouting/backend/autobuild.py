@@ -12,6 +12,10 @@ the installs are finished and the sets have held still for a tick. One build at 
 child process and memory checks as a manual one
 (:mod:`.artifact_build`); ``artifact_auto_build: false`` turns it off.
 
+It builds what the chosen router reads (``RoutingConfig.engine``): the
+`.mivnav` graph, or the routing mesh. Choosing the other router counts as a
+chart change, so its files are built within minutes.
+
 Until it is built the previous edition's artifact serves
 (:mod:`.artifact_editions`); the clean-up here deletes what nothing can
 use any more.
@@ -40,13 +44,21 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+import chartcore
+
+from mivnav.memory import trim_heap
 from mivnav.plugins import is_enabled
 
 from .artifact_build import MivnavBuildError, MivnavBuildRunner
 from .artifact_editions import collect_stale, previous_edition_artifact
 from .artifact_seal import ARTIFACT_LOCK, KEYRING
 from .config import autorouting_config
-from .mivnav_artifact import UnusableChartSetId, artifact_dir, artifact_status
+from .mivnav_artifact import (
+    ENGINE_MESH,
+    UnusableChartSetId,
+    artifact_dir,
+    artifact_status,
+)
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +68,18 @@ PLUGIN_ID = "autorouting"
 RETRY_AFTER_FAILURE_S = 6 * 3600.0
 #: Idle time that is enough after a chart download or update.
 AFTER_CHARTS_IDLE_S = 60.0
+#: No route for this long: let go of the opened routing mesh (a few hundred
+#: MB; the next route takes about a second longer).
+MESH_CACHE_IDLE_S = 600.0
+
+
+def _kind_text(kind: str) -> str:
+    return "mesh" if kind == ENGINE_MESH else f"CATZOC {kind}"
+
+
+def _build_kind(engine: str, mode: str) -> str:
+    """What a build made: the CATZOC mode of a graph, or ``"mesh"``."""
+    return ENGINE_MESH if engine == ENGINE_MESH else mode
 
 
 class AutoBuilder:
@@ -75,6 +99,8 @@ class AutoBuilder:
         self._installing = installing
         #: Set id -> sequence at the last tick (``None``: no tick yet).
         self._installed: dict[str, int] | None = None
+        #: The router chosen at the last tick (``None``: no tick yet).
+        self._engine: str | None = None
         #: The charts changed and what that left unbuilt is not built yet.
         self._charts_changed = False
         self._clock = clock
@@ -84,7 +110,7 @@ class AutoBuilder:
         self._active_routes = 0
         self._thread: threading.Thread | None = None
         self._halt = threading.Event()
-        #: (set id, sequence, mode) -> monotonic time it may be tried again
+        #: (set id, sequence, :func:`_build_kind`) -> monotonic time it may be tried again
         #: (``inf``: not while this process runs).
         self._retry_at: dict[tuple[str, int, str], float] = {}
         self._seen_finished: float | None = None
@@ -145,10 +171,10 @@ class AutoBuilder:
         now = self._clock()
         with self._lock:
             held = {
-                f"{sid} (sequence {seq}, CATZOC {mode})": (
+                f"{sid} (sequence {seq}, {_kind_text(kind)})": (
                     None if at == float("inf") else round(at - now)
                 )
-                for (sid, seq, mode), at in self._retry_at.items()
+                for (sid, seq, kind), at in self._retry_at.items()
                 if at > now
             }
             idle_s = round(now - self._last_route)
@@ -183,6 +209,7 @@ class AutoBuilder:
         cfg = autorouting_config(config)
         runner = self._runner()
         self._note_finished(runner)
+        self._drop_idle_mesh()
         if not cfg.artifact_auto_build:
             return self._decide("off (artifact_auto_build is false)")
         if not is_enabled(PLUGIN_ID):
@@ -204,6 +231,9 @@ class AutoBuilder:
         if before is not None and before != installed:
             self._charts_changed = True
             return self._decide("waiting: the installed charts just changed")
+        chosen, self._engine = self._engine, cfg.engine
+        if chosen is not None and chosen != cfg.engine:
+            self._charts_changed = True
         if runner.busy():
             return self._decide("waiting: a build is running")
         idle_needed = cfg.artifact_auto_build_idle_min * 60.0
@@ -214,6 +244,7 @@ class AutoBuilder:
 
         data_root: Path = config.data_root
         mode = cfg.artifact_catzoc_allowance_mode
+        engine, build_kind = cfg.engine, _build_kind(cfg.engine, mode)
         directory = artifact_dir(data_root)
         collect_stale(directory, installed, KEYRING.cached(), ARTIFACT_LOCK, mode)
 
@@ -224,12 +255,14 @@ class AutoBuilder:
             if not cs.cells:
                 continue
             try:
-                status = artifact_status(data_root, set_id, cs.sequence, mode, ocharts=ocharts)
+                status = artifact_status(
+                    data_root, set_id, cs.sequence, mode, ocharts=ocharts, engine=engine
+                )
             except UnusableChartSetId:
                 continue
             if status["usable"] or status["kind"] == "locked":
                 continue
-            if self._retry_at.get((set_id, cs.sequence, mode), 0.0) > now:
+            if self._retry_at.get((set_id, cs.sequence, build_kind), 0.0) > now:
                 held += 1
                 continue
             # A set that had an artifact before (an older edition, or this
@@ -252,7 +285,7 @@ class AutoBuilder:
                 runner.build(ocharts, set_id, auto=True)
             except MivnavBuildError as e:
                 with self._lock:
-                    self._retry_at[(set_id, cs.sequence, mode)] = now + RETRY_AFTER_FAILURE_S
+                    self._retry_at[(set_id, cs.sequence, build_kind)] = now + RETRY_AFTER_FAILURE_S
                 refusals[set_id] = str(e)
                 kind = getattr(e, "kind", "other")
                 kinds[kind] = kinds.get(kind, 0) + 1
@@ -269,6 +302,12 @@ class AutoBuilder:
             f"not building: {len(refusals)} set(s) refused ({why}); see last_refusals"
         )
 
+    def _drop_idle_mesh(self) -> None:
+        with self._lock:
+            idle = not self._active_routes and self._clock() - self._last_route > MESH_CACHE_IDLE_S
+        if idle and chartcore.mesh_cache_clear():
+            trim_heap("idle routing mesh")
+
     def _note_finished(self, runner: MivnavBuildRunner) -> None:
         """Hold back a set whose auto build failed or was cancelled."""
         status = runner.status()
@@ -280,7 +319,7 @@ class AutoBuilder:
         key = (
             status["chart_set_id"],
             status["chart_set_sequence"],
-            status["catzoc_allowance_mode"],
+            _build_kind(status["engine"], status["catzoc_allowance_mode"]),
         )
         cancelled = status["error"] == "cancelled"
         with self._lock:

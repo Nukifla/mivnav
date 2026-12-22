@@ -181,6 +181,8 @@ dependencies = [
  "pyo3",
  "rayon",
  "roxmltree",
+ "rstar",
+ "spade",
  "ureq",
  "usvg",
 ]

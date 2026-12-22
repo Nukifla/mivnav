@@ -11,11 +11,15 @@
 // server also starts its own after a chart download or update
 // (backend autobuild.py), which the idle poll below picks up.
 //
+// With the mesh router chosen (`AutoroutingConfig.engine`) the same endpoints
+// build and list each set's routing mesh instead; `engine` says which.
+//
 // Shape mirrors `signalkAccess.ts`: the fetch
 // functions here, an injectable-seam controller (`createMivnavBuild`)
 // below, so the poll loop is deterministic in a test.
 
 import { createSignal, onCleanup } from "solid-js";
+import { formatBytes } from "../../../frontend/src/core/settings/DatasetList";
 import { fetchJsonDefault, type FetchJson } from "../../../frontend/src/core/settings/apiFetch";
 
 const BUILD_URL = "/api/routing/mivnav/build";
@@ -45,6 +49,11 @@ export interface MivnavJobStatus {
   total: number;
   log: string[];
   chart_set_id: string;
+  /** Which router the file is for. */
+  engine?: "mivnav" | "mesh";
+  /** A mesh build's own report. */
+  triangles?: number;
+  marks?: number;
   bytes: number;
   tile_count: number;
   vector_required_tiles: number;
@@ -67,6 +76,7 @@ export interface MivnavJobStatus {
  * machine-readable. */
 export interface MivnavArtifactEntry {
   chart_set_id: string;
+  engine?: "mivnav" | "mesh";
   catzoc_allowance_mode: string;
   present: boolean;
   usable: boolean;
@@ -79,6 +89,7 @@ export interface MivnavArtifactEntry {
 }
 
 export interface MivnavArtifactsResponse {
+  engine?: "mivnav" | "mesh";
   catzoc_allowance_mode: string;
   artifacts: MivnavArtifactEntry[];
 }
@@ -107,6 +118,27 @@ export function artifactStatusLabel(entry: MivnavArtifactEntry): {
   }
   if (entry.kind === "unreadable") return { text: "unreadable", tone: "notice" };
   return { text: entry.reason ?? "not usable", tone: "notice" };
+}
+
+/** What a finished build made, for the line under it; `""` when its report
+ * is empty. Pure; unit-tested. */
+export function buildReport(job: MivnavJobStatus): string {
+  const made =
+    job.engine === "mesh"
+      ? (job.triangles ?? 0) > 0 && [
+          `${job.triangles!.toLocaleString("en")} triangles`,
+          `${(job.marks ?? 0).toLocaleString("en")} marks`,
+        ]
+      : job.tile_count > 0 && [
+          `${job.tile_count} tiles`,
+          `${job.bands} bands`,
+          `${job.portals} portals`,
+          `${job.total_cells.toLocaleString("en")} cells`,
+        ];
+  if (!made) return "";
+  const build = job.build_seconds ?? 0;
+  const took = `${Math.round(job.decode_seconds ?? 0)}s decode + ${Math.round(build)}s build`;
+  return [formatBytes(job.bytes), ...made, ...(build > 0 ? [took] : [])].join(" · ");
 }
 
 // --- the raw fetch functions -------------------------------------------

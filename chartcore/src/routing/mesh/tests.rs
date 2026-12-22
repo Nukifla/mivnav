@@ -1,0 +1,372 @@
+// chartcore — chart decode and tiling core for mivnav
+// SPDX-License-Identifier: GPL-2.0-only
+
+use std::path::PathBuf;
+
+use super::store::{self, OpenMesh};
+use super::*;
+use crate::coords::lat_lon_to_world;
+use crate::mivnav::{ArtifactReader, ArtifactVersions, ChartSetIdentity};
+use crate::model::{AttrValue, Cell, Feature};
+use crate::routing::artifact::constraints::fixtures;
+use crate::routing::{ConstraintParams, IalaRegion};
+
+const LAT: f64 = 56.0;
+const LON: f64 = 10.0;
+/// Metres → degrees at [`LAT`].
+const DLAT: f64 = 1.0 / 111_320.0;
+
+fn dlon() -> f64 {
+    DLAT / LAT.to_radians().cos()
+}
+
+/// `(east, north)` metres from the test sea's centre.
+fn at(east: f64, north: f64) -> P {
+    let w = lat_lon_to_world(LAT + north * DLAT, LON + east * dlon());
+    [w.x as f64, w.y as f64]
+}
+
+fn area(class: &str, east: f64, north: f64, half: f64, attrs: &[(&str, AttrValue)]) -> Feature {
+    let (lat, lon) = (LAT + north * DLAT, LON + east * dlon());
+    fixtures::attributed_area(class, lat, lon, half, attrs)
+}
+
+fn depth(east: f64, half: f64, d1: f64, d2: f64) -> Feature {
+    let attrs = [
+        ("drval1", AttrValue::Float(d1)),
+        ("drval2", AttrValue::Float(d2)),
+    ];
+    area("DEPARE", east, 0.0, half, &attrs)
+}
+
+fn buoy(east: f64, north: f64, catlam: i64) -> Feature {
+    let (lat, lon) = (LAT + north * DLAT, LON + east * dlon());
+    fixtures::point("BOYLAT", lat, lon, &[("CATLAM", AttrValue::Int(catlam))])
+}
+
+/// Three 2 km squares side by side: deep, `middle`, deep.
+fn strait(middle: Vec<Feature>) -> Cell {
+    let mut f = vec![
+        area("M_COVR", 0.0, 0.0, 3000.0, &[("CATCOV", AttrValue::Int(1))]),
+        depth(-2000.0, 1000.0, 10.0, 20.0),
+        depth(2000.0, 1000.0, 10.0, 20.0),
+        // Land north and south, so there is no way round.
+        area("LNDARE", 0.0, 2000.0, 1000.0, &[]),
+        area("LNDARE", 0.0, -2000.0, 1000.0, &[]),
+    ];
+    f.extend(middle);
+    fixtures::cell_of(f, 10_000)
+}
+
+/// Open water 10 m deep, 6 km across, with something in it.
+fn sea(extra: Vec<Feature>) -> Cell {
+    let mut f = vec![
+        area("M_COVR", 0.0, 0.0, 3000.0, &[("CATCOV", AttrValue::Int(1))]),
+        depth(0.0, 3000.0, 10.0, 20.0),
+    ];
+    f.extend(extra);
+    fixtures::cell_of(f, 10_000)
+}
+
+fn meshed(cell: &Cell) -> OpenMesh {
+    OpenMesh::new(build_mesh(extract(&[cell]), None).expect("meshes").0)
+}
+
+fn params() -> LayerParams {
+    LayerParams {
+        required_dm: 28,
+        air_dm: None,
+        avoid_dm: 40,
+        prefer_dm: 60,
+        lateral_margin_m: 0.0,
+        allow_restricted: false,
+        relaxed: false,
+        iala_region: IalaRegion::A,
+        weights: Weights {
+            tss: 4.0,
+            caution: 2.0,
+            survey: 1.0,
+            avoid_depth: 3.0,
+            prefer_depth: 0.8,
+            shoal: 2.0,
+            shoal_radius_m: 300.0,
+            buoy: 2.0,
+            buoy_radius_m: 40.0,
+        },
+    }
+}
+
+fn boat(required_depth_m: f64) -> ConstraintParams {
+    fixtures::params(required_depth_m)
+}
+
+fn west_to_east(mesh: &OpenMesh, p: &LayerParams) -> Result<MeshRoute, NoRoute> {
+    find_route(mesh, p, at(-2500.0, 0.0), at(2500.0, 0.0), 100.0, &[])
+}
+
+fn length(r: &MeshRoute) -> f64 {
+    r.points.windows(2).map(|l| dist(l[0], l[1])).sum()
+}
+
+fn blocked(cell: &Cell, params: &ConstraintParams, r: &MeshRoute) -> bool {
+    let legs = RouteCheck::new(&[cell], params).legs(&r.points);
+    legs.iter().any(|l| l.blocked)
+}
+
+#[test]
+fn open_water_is_one_straight_leg() {
+    let r = west_to_east(&meshed(&sea(vec![])), &params()).expect("route");
+    assert_eq!(r.points.len(), 2);
+    assert!(!r.relaxed);
+    assert!((length(&r) - 5000.0).abs() < 30.0, "{}", length(&r));
+}
+
+#[test]
+fn an_island_is_rounded_with_room() {
+    let cell = sea(vec![area("LNDARE", 0.0, 0.0, 500.0, &[])]);
+    let r = west_to_east(&meshed(&cell), &params()).expect("route");
+    assert!(r.points.len() > 2);
+    assert!(length(&r) < 5600.0, "{}", length(&r));
+    assert!(!blocked(&cell, &boat(2.8), &r));
+    // Not shaving the beach.
+    let mut close = boat(2.8);
+    close.lateral_margin_m = 50.0;
+    assert!(!blocked(&cell, &close, &r));
+}
+
+#[test]
+fn draft_decides_what_is_open() {
+    let cell = strait(vec![depth(0.0, 1000.0, 2.0, 2.5)]);
+    let mesh = meshed(&cell);
+    assert_eq!(
+        west_to_east(&mesh, &params()).unwrap_err(),
+        NoRoute::NotConnected
+    );
+    let shallow = LayerParams {
+        required_dm: 15,
+        ..params()
+    };
+    let r = west_to_east(&mesh, &shallow).expect("a 1.5 m boat gets through");
+    assert!(!r.relaxed);
+    assert!(!blocked(&cell, &boat(1.5), &r));
+    assert!(blocked(&cell, &boat(2.8), &r));
+}
+
+#[test]
+fn a_depth_range_is_a_last_resort_and_says_so() {
+    let cell = strait(vec![depth(0.0, 1000.0, 2.0, 5.0)]);
+    let r = west_to_east(&meshed(&cell), &params()).expect("maybe deep enough");
+    assert!(r.relaxed);
+    let legs = RouteCheck::new(&[&cell], &boat(2.8)).legs(&r.points);
+    assert!(legs.iter().any(|l| l.depth_band));
+    assert!(!legs.iter().any(|l| l.blocked));
+}
+
+#[test]
+fn a_bridge_counts_only_with_an_air_draft() {
+    let deep = depth(0.0, 1000.0, 10.0, 20.0);
+    let bridge = |attrs: &[(&str, AttrValue)]| {
+        meshed(&strait(vec![
+            deep.clone(),
+            area("BRIDGE", 0.0, 0.0, 1000.0, attrs),
+        ]))
+    };
+    let mast = |dm| LayerParams {
+        air_dm: Some(dm),
+        ..params()
+    };
+    let low = bridge(&[("VERCLR", AttrValue::Float(10.0))]);
+    assert!(west_to_east(&low, &mast(140)).is_err());
+    assert!(west_to_east(&low, &mast(90)).is_ok());
+    assert!(west_to_east(&low, &params()).is_ok());
+    // No clearance charted: closed to any mast, open when none is set.
+    let unknown = bridge(&[]);
+    assert!(west_to_east(&unknown, &mast(10)).is_err());
+    assert!(west_to_east(&unknown, &params()).is_ok());
+    let opens = bridge(&[("CATBRG", AttrValue::StrList(vec!["5".into()]))]);
+    assert!(west_to_east(&opens, &mast(140)).is_ok());
+}
+
+#[test]
+fn a_restricted_area_follows_the_setting() {
+    let restrn = [("RESTRN", AttrValue::StrList(vec!["8".into()]))];
+    let mesh = meshed(&strait(vec![
+        depth(0.0, 1000.0, 10.0, 20.0),
+        area("RESARE", 0.0, 0.0, 1000.0, &restrn),
+    ]));
+    assert!(west_to_east(&mesh, &params()).is_err());
+    let allowed = LayerParams {
+        allow_restricted: true,
+        ..params()
+    };
+    assert!(west_to_east(&mesh, &allowed).is_ok());
+}
+
+/// Where the route crosses the line `east = 0`, metres north.
+fn north_at_centre(r: &MeshRoute) -> f64 {
+    let c = at(0.0, 0.0);
+    let leg = r
+        .points
+        .windows(2)
+        .find(|l| (l[0][0] <= c[0]) != (l[1][0] <= c[0]))
+        .expect("crosses the middle");
+    let t = (c[0] - leg[0][0]) / (leg[1][0] - leg[0][0]);
+    (c[1] - lerp(leg[0], leg[1], t)[1]) * metres_per_unit(c[1])
+}
+
+#[test]
+fn a_red_green_pair_is_passed_between() {
+    let straight = west_to_east(&meshed(&sea(vec![])), &params()).expect("route");
+    assert!(north_at_centre(&straight).abs() < 5.0);
+    // The pair stands 60..160 m north of the straight line.
+    let mesh = meshed(&sea(vec![buoy(0.0, 160.0, 1), buoy(0.0, 60.0, 2)]));
+    let n = north_at_centre(&west_to_east(&mesh, &params()).expect("route"));
+    assert!(n > 60.0 && n < 160.0, "passed {n:.0} m north");
+    let off = LayerParams {
+        weights: Weights {
+            buoy: 0.0,
+            ..params().weights
+        },
+        ..params()
+    };
+    let n = north_at_centre(&west_to_east(&mesh, &off).expect("route"));
+    assert!(n.abs() < 5.0, "marks off, yet {n:.0} m north");
+}
+
+#[test]
+fn points_to_avoid_send_the_route_elsewhere() {
+    let cell = sea(vec![area("LNDARE", 0.0, 0.0, 500.0, &[])]);
+    let mesh = meshed(&cell);
+    let (a, b) = (at(-2500.0, 0.0), at(2500.0, 0.0));
+    let first = find_route(&mesh, &params(), a, b, 100.0, &[]).expect("route");
+    // As if a new chart blocked the water it chose.
+    let turn = first.points[1];
+    let second = find_route(&mesh, &params(), a, b, 100.0, &[turn]).expect("another way");
+    assert_ne!(first.points, second.points);
+    assert!(!blocked(&cell, &boat(2.8), &second));
+}
+
+#[test]
+fn the_check_says_where_a_leg_is_blocked() {
+    let cell = sea(vec![area("LNDARE", 0.0, 0.0, 500.0, &[])]);
+    let check = RouteCheck::new(&[&cell], &boat(2.8));
+    let through = [at(-2500.0, 0.0), at(2500.0, 0.0)];
+    assert!(check.legs(&through)[0].blocked);
+    let points = check.blocked_points(&through);
+    assert!(!points.is_empty());
+    assert!(points.iter().all(|p| dist(*p, at(0.0, 0.0)) < 505.0));
+    let clear = [at(-2500.0, 900.0), at(2500.0, 900.0)];
+    assert_eq!(check.legs(&clear), [LegCheck::default()]);
+    assert!(check.blocked_points(&clear).is_empty());
+}
+
+#[test]
+fn crossing_outlines_meet_at_a_vertex() {
+    let pts = vec![[0, 0], [100, 100], [0, 100], [100, 0]];
+    let (pts, edges) = node::node(pts, vec![[0, 1], [2, 3]]);
+    assert_eq!(pts.len(), 5);
+    assert_eq!(pts[4], [50, 50]);
+    assert_eq!(edges, [[0, 4], [1, 4], [2, 4], [3, 4]]);
+}
+
+// ── the file ──────────────────────────────────────────────────────────
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let p = std::env::temp_dir().join(format!("chartcore-mesh-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&p).expect("temp dir");
+        TempDir(p)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_mesh_is_sealed_on_disk_and_opens_only_for_its_charts_and_key() {
+    let dir = TempDir::new("sealed");
+    let path = dir.0.join("a.mesh.mivnav");
+    let mesh = build_mesh(extract(&[&sea(vec![buoy(0.0, 0.0, 1)])]), None)
+        .expect("meshes")
+        .0;
+    let charts = ChartSetIdentity::new("set", 7);
+    let key = [9u8; 32];
+    store::write_mesh(&path, charts, Some(&key), &mesh).expect("writes");
+
+    let raw = std::fs::read(&path).expect("reads");
+    assert_eq!(&raw[..8], b"MIVNAVS1");
+    // The first vertices, as they would stand in a plaintext file.
+    let plain: Vec<u8> = mesh.verts[..4]
+        .iter()
+        .flatten()
+        .flat_map(|x| x.to_le_bytes())
+        .collect();
+    assert!(!raw.windows(plain.len()).any(|w| w == plain));
+    assert_eq!(std::fs::read_dir(&dir.0).expect("lists").count(), 1);
+
+    let open = store::open(&path, charts, Some(&key)).expect("opens");
+    assert_eq!(*open.mesh, mesh);
+    drop(open);
+    assert!(store::open(&path, charts, Some(&[1; 32])).is_err());
+    assert!(store::open(&path, charts, None).is_err());
+    assert!(store::open(&path, ChartSetIdentity::new("set", 8), Some(&key)).is_err());
+    assert!(store::open(&path, ChartSetIdentity::new("other", 7), Some(&key)).is_err());
+
+    // Never taken for a `.mivnav`, nor the other way round.
+    let reader = ArtifactReader::open(&path, Some(&key)).expect("opens");
+    assert!(reader
+        .staleness(charts, &ArtifactVersions::CURRENT)
+        .is_some());
+}
+
+#[test]
+fn a_plaintext_mesh_is_refused_once_there_is_a_key() {
+    let dir = TempDir::new("plain");
+    let path = dir.0.join("a.mesh.mivnav");
+    let mesh = build_mesh(extract(&[&sea(vec![])]), None)
+        .expect("meshes")
+        .0;
+    let charts = ChartSetIdentity::new("free", 1);
+    store::write_mesh(&path, charts, None, &mesh).expect("writes");
+    assert!(store::open(&path, charts, None).is_ok());
+    assert!(store::open(&path, charts, Some(&[9; 32])).is_err());
+}
+
+#[test]
+fn nothing_charted_is_an_error_not_an_empty_mesh() {
+    assert!(build_mesh(extract(&[]), None).is_err());
+}
+
+// ── a real cell ───────────────────────────────────────────────────────
+
+#[test]
+fn a_real_harbour_route_is_legal() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../backend/data/fnc/DE6OSTIM.S57");
+    let mut cell = crate::osenc::read_cell(std::fs::File::open(path).expect("fixture reads"))
+        .expect("fixture decodes");
+    crate::derive::apply(&mut cell);
+    let mesh = meshed(&cell);
+    let point = |lat, lon| {
+        let w = lat_lon_to_world(lat, lon);
+        [w.x as f64, w.y as f64]
+    };
+    let p = LayerParams {
+        required_dm: 5,
+        ..params()
+    };
+    let r = find_route(
+        &mesh,
+        &p,
+        point(53.9930, 11.3711),
+        point(53.992133, 11.37513),
+        150.0,
+        &[],
+    )
+    .expect("into the harbour basin");
+    assert!(!blocked(&cell, &boat(0.5), &r));
+}

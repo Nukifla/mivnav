@@ -77,6 +77,11 @@ chacha20poly1305 = "0.11"
 # The per-file random nonce seed of a sealed `.mivnav` (already in the tree
 # via chacha20poly1305's own `aead/getrandom`).
 getrandom = "0.4"
+# The mesh router (routing/mesh): constrained Delaunay triangulation, and the
+# R-tree behind its point and box lookups (already in the tree via `geo`).
+# Both pure Rust.
+spade = "2.15"
+rstar = "0.12"
 
 [[bin]]
 name = "chartcore"
