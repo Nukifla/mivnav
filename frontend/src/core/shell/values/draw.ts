@@ -29,7 +29,8 @@ function writer(el: Element, name: string): (v: string) => void {
 /** Show or hide without touching layout. */
 function shower(el: Element): (on: boolean) => void {
   const w = writer(el, "visibility");
-  return (on) => w(on ? "visible" : "hidden");
+  // Not "visible": that would show through a hidden page.
+  return (on) => w(on ? "inherit" : "hidden");
 }
 const ok = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));

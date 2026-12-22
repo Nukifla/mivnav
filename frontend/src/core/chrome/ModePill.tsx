@@ -108,7 +108,7 @@ const ModePill: Component<ModePillProps> = (props) => {
             // pill, keeping the mode's actions and its way out reachable
             // (Sheet.tsx measureKeepClearInset).
             data-keep-clear
-            class="absolute left-1/2 z-20 flex max-w-[96%] items-center gap-1 rounded-full border border-accent bg-chrome"
+            class="pointer-events-auto absolute left-1/2 z-20 flex max-w-[96%] items-center gap-1 rounded-full border border-accent bg-chrome"
             style={{
               bottom: `${d().pillBottom}px`,
               padding: `${d().pillPad}px`,

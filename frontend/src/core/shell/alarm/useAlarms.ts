@@ -206,6 +206,8 @@ export function useAlarms(o: UseAlarmsOptions): Alarms {
     on(open, (now, before) => {
       const had = new Set((before ?? []).map((i) => i.key));
       const fresh = now.filter((i) => !had.has(i.key));
+      // Nothing left to answer: an old alarm must not still be there to read.
+      if (now.length === 0) setSpoken("");
       if (fresh.length === 0) return;
       setSpoken(
         fresh

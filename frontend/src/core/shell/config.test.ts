@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { bootChrome } from "../chrome/boot";
-import { applyArrangement, arrangementFromChrome, DEFAULT_CHROME, type ChromeConfig } from "../chrome/config";
+import { applyArrangement, arrangementFromChrome, DEFAULT_CHROME, removeWidget, type ChromeConfig } from "../chrome/config";
 import { createRegistry, defineFeature, type Instrument } from "../chrome/registry";
 import * as S from "./config";
 
@@ -27,6 +27,18 @@ describe("seeding from the rail", () => {
     expect(c.shell!.shelf).toEqual(names.slice(0, 7));
     expect(tab(c, "one")).toEqual(["a", "b", "i"]); // h is already on page two
     expect(c.shell!.shelf).not.toContain("wide");
+  });
+  test("values with a drawing start with room for it", () => {
+    const wind = createRegistry([
+      defineFeature({
+        id: "w",
+        instruments: [inst("wind.app"), inst("a")],
+        dashboard: [{ id: "env", label: "Wind", instruments: ["wind.app", "a"] }],
+      }),
+    ]);
+    const c = bootChrome({ ...DEFAULT_CHROME }, wind);
+    expect(S.sizeOf(c, "env", "wind.app")).toBe("L");
+    expect(S.sizeOf(c, "env", "a")).toBe("S");
   });
   test("a tile turned off stays off", () => {
     expect(fresh({ enabled: { a: false } }).shell!.shelf).toEqual(["b", "c", "d", "e", "f", "g", "h"]);
@@ -102,4 +114,11 @@ describe("saved layouts", () => {
     const c = applyArrangement(fresh(), { bands: { rail: { order: ["c", "a"] }, top: { order: [] } } }, reg);
     expect(c.shell!.shelf.slice(0, 2)).toEqual(["c", "a"]);
   });
+});
+
+test("a deleted value is gone from the rows and the sizes", () => {
+  let c = fresh({ dashboard: { tabs: [{ id: "one", label: "One", order: ["sk:1", "a"] }], widgets: { "sk:1": { kind: "sk", spec: { path: "x" } } } } });
+  c = S.setSize(S.setSize(c, "one", "sk:1", "L"), "one", "a", "M");
+  c = { ...c, shell: { ...c.shell!, shelf: ["sk:1", "a"], strip: ["b", "sk:1"] } };
+  expect(removeWidget(c, "sk:1").shell).toMatchObject({ shelf: ["a"], strip: ["b"], sizes: { one: { a: "M" } } });
 });

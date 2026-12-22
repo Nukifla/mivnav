@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, type Component } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { createCatalog } from "./core/catalog";
 import { createScreenWakeLock } from "./core/wakeLock";
@@ -100,6 +100,9 @@ import { GNSS_SETTINGS } from "./core/settings/gnss";
 import { createLinkAlarmsFeature } from "./core/linkAlarms";
 import { createSettingsRegistry } from "./core/settings/registry";
 import MapView from "./MapView";
+import { pcCommands } from "./core/shell/pc";
+import { createShellState, shellOn } from "./core/shell/state";
+import { NewDashboard, shellMenu, ToolBar, VisibleChart } from "./shell";
 import { isCompact } from "./core/media";
 import { coerceBoolean, coerceStringArray, deviceSetting, hasStored } from "./core/persist";
 import { adoptDefaultProfile, settingsFromProfile, takeBootDefaultProfile } from "./core/profiles";
@@ -752,10 +755,47 @@ const App: Component = () => {
   // Owning tab = first config tab whose `order` includes the id. Found →
   // open the board AND request that tab; not found → just open the board.
   const openInstrumentTab = (instrumentId: string): void => {
+    if (newUi()) return shell.ctx.show(instrumentId);
     setOpenBoardRequest((n) => n + 1);
     const owning = owningTab(chrome(), instrumentId);
     if (owning) setTabRequest((prev) => ({ tab: owning.id, n: (prev?.n ?? 0) + 1 }));
   };
+  // The new dashboard (core/shell), or the old rail and board: a switch in
+  // Settings → Dashboard until the old one goes.
+  const newUi = createMemo(() => shellOn(chrome));
+  const menuItems = shellMenu({
+    openPalette: () => setPaletteOpen(true),
+    openSearch: () => setSearchOpen(true),
+    openRoutes,
+    openNotices: noticesToMariners.list.show,
+    openBuddies: buddies.list.show,
+    openMarks: marks.list.show,
+    openSettings,
+    palette: () => settings().palette,
+    setPalette: (palette) => setSettings((s) => ({ ...s, palette })),
+    cpaMode: cpaMode.mode,
+    setCpaMode: cpaMode.setMode,
+    keys: () => !chrome().pointerCoarse,
+  });
+  const shell = createShellState({
+    reg: dashboardReg,
+    widgetReg,
+    chrome,
+    setChrome,
+    menu: () => menuItems,
+    gps: gpsStatus,
+    link: signalk.status,
+    // Only a phone lacks the room for a tool and the shelf at once.
+    yielded: () => {
+      const mode = reg.modes.get(modes.active() ?? "");
+      return isCompact() && !!(mode?.ownsBottomBar || mode?.solo);
+    },
+    openTool: (id) => {
+      if (!id.startsWith("anchor.")) return false;
+      modes.enter(ANCHOR_MODE_ID);
+      return true;
+    },
+  });
   // Arrow-key pan / +/- zoom: fed by the keydown listener below, bound to the
   // map by MapView.
   const chartKeys = createChartKeyNav();
@@ -772,7 +812,7 @@ const App: Component = () => {
       openRoutes,
       centreBoat: () => setCentreRequest((n) => n + 1),
       hasFix: routes.model.hasFix,
-      openDashboard: () => setOpenBoardRequest((n) => n + 1),
+      openDashboard: () => (newUi() ? shell.ctx.setOpen(true) : setOpenBoardRequest((n) => n + 1)),
       // Same path a tile tap takes: opens the board on the Pilot tab.
       openAutopilot: () => openInstrumentTab("ap.status"),
       openInstrument: openInstrumentTab,
@@ -785,7 +825,11 @@ const App: Component = () => {
       setDebugLayers,
       setCpaMode: cpaMode.setMode,
     };
-    return createCommandRegistry([...buildCommands(deps), ...featureCommands(features, deps)]);
+    return createCommandRegistry([
+      ...buildCommands(deps),
+      ...featureCommands(features, deps),
+      ...(newUi() && !chrome().pointerCoarse && !isCompact() ? pcCommands(shell.ctx, () => true) : []),
+    ]);
   });
 
   // ONE listener, dispatched through the command registry (dispatchKey): every
@@ -971,6 +1015,7 @@ const App: Component = () => {
           onLayers={() => setLayersOpen(true)}
           layersOpen={layersOpen}
           onSearch={() => setSearchOpen(true)}
+          onMenu={() => (newUi() && !shell.ctx.yielded() ? shell.openMenu : null)}
           onCenterChange={setMapCenter}
           tapRadius={() => tapRadius(chrome().pointerCoarse)}
           density={() => chrome().density}
@@ -1005,108 +1050,128 @@ const App: Component = () => {
           newRouteFrom={routeDraw.model.newRouteFrom}
         />
         <DeviceRegistration device={ochartsDevice} ready={splashGone} />
-        <CatalogAlert
-          loading={catalog.loading()}
-          error={catalog.error()}
-          setCount={allSets().length}
-          onRetry={catalog.refresh}
-        />
-        {/* band.top: the one exception to "chrome never covers the chart" —
-            transparent, alive only while following a leg, earns it with a
-            halo and no slab. */}
-        <TopBand
-          reg={dashboardReg}
-          chrome={chrome}
-          editing={boardEditing}
-          drag={boardDrag}
-          onChrome={setChrome}
-          widgetReg={widgetReg}
-          // A tap on the followed strip opens the route's card: Next /
-          // Previous / Start at / Stop, without opening any editor.
-          onOpen={() => {
-            const r = routes.model.followLeg()?.route;
-            if (r) setInfoHitRequest([routeHit(r)]);
-          }}
-        />
-        <ModePill
-          modes={modes}
-          density={() => chrome().density}
-          pointerCoarse={() => chrome().pointerCoarse}
-        />
-        <RouteDrawCard
-          model={routeDraw.model}
-          density={() => chrome().density}
-          pointerCoarse={() => chrome().pointerCoarse}
-          palette={() => settings().palette}
-          onLegs={legTable.model.openDraft}
-          onFollow={async () => {
-            // Save first (a no-op when clean): the boat follows the SAVED copy.
-            const saved = await routeDraw.model.save();
-            if (saved) void followSaved(saved);
-          }}
-          isFollowed={() => routes.model.activeRouteId() === routeDraw.model.draft()?.id}
-          isSaved={draftSaved}
-        />
-        {/* Plugins' own chrome (a mode's bottom sheet). */}
-        <For each={pluginInstances.filter((i) => i.Chrome)}>{(i) => <Dynamic component={i.Chrome} />}</For>
-        <AnchorSheet
-          control={anchor.control}
-          active={() => modes.active() === ANCHOR_MODE_ID}
-          onClose={() => modes.leave()}
-        />
-        {/* See docs/architecture/alarm-strip-placement.md — reserved chrome
-            (invariant #1), must render last so it wins any overlap. */}
-        <NoticeStrip notices={notices} />
+        <VisibleChart>
+          <CatalogAlert
+            loading={catalog.loading()}
+            error={catalog.error()}
+            setCount={allSets().length}
+            onRetry={catalog.refresh}
+          />
+          <Show when={!newUi()}>
+            <TopBand
+              reg={dashboardReg}
+              chrome={chrome}
+              editing={boardEditing}
+              drag={boardDrag}
+              onChrome={setChrome}
+              widgetReg={widgetReg}
+              // A tap on the followed strip opens the route's card: Next /
+              // Previous / Start at / Stop, without opening any editor.
+              onOpen={() => {
+                const r = routes.model.followLeg()?.route;
+                if (r) setInfoHitRequest([routeHit(r)]);
+              }}
+            />
+          </Show>
+          <ModePill
+            modes={modes}
+            density={() => chrome().density}
+            pointerCoarse={() => chrome().pointerCoarse}
+          />
+          <RouteDrawCard
+            model={routeDraw.model}
+            density={() => chrome().density}
+            pointerCoarse={() => chrome().pointerCoarse}
+            palette={() => settings().palette}
+            onLegs={legTable.model.openDraft}
+            onFollow={async () => {
+              // Save first (a no-op when clean): the boat follows the SAVED copy.
+              const saved = await routeDraw.model.save();
+              if (saved) void followSaved(saved);
+            }}
+            isFollowed={() => routes.model.activeRouteId() === routeDraw.model.draft()?.id}
+            isSaved={draftSaved}
+          />
+          {/* Plugins' own chrome (a mode's bottom sheet). */}
+          <For each={pluginInstances.filter((i) => i.Chrome)}>{(i) => <Dynamic component={i.Chrome} />}</For>
+          <AnchorSheet
+            control={anchor.control}
+            active={() => modes.active() === ANCHOR_MODE_ID}
+            onClose={() => modes.leave()}
+          />
+          <div class="pointer-events-none absolute inset-x-0" style={{ top: `${newUi() ? shell.ctx.topUsed() : 0}px` }}>
+            <NoticeStrip notices={notices} />
+          </div>
+        </VisibleChart>
         {/* MOB: reserved like the alarm strip — every mode, every layout. */}
         <MobControl model={mob.model} />
-        <AlarmStrip reg={reg} />
+        {/* Alarms come last so nothing covers them (docs/architecture/alarm-strip-placement.md). */}
+        <Show when={newUi()} fallback={<AlarmStrip reg={reg} />}>
+          <Show when={isCompact()}>
+            <ToolBar>
+              <For each={pluginInstances.filter((i) => i.RailChrome)}>{(i) => <Dynamic component={i.RailChrome} />}</For>
+            </ToolBar>
+          </Show>
+          <NewDashboard
+            state={shell}
+            signalk={signalk}
+            routes={routes.model}
+            anchor={anchor.control}
+            pointer={cursor.model.at}
+            commands={() => commands().commands}
+          />
+        </Show>
       </div>
       {/* Plugins' rail-side chrome (the route editor's sheet): a COLUMN
           SIBLING of the Rail (#RT-BARLAYOUT), not inside the map pane — a
           phone bottom bar must occupy the SAME 72px slot the Rail widget bar
           does (mutually exclusive, `Mode.ownsBottomBar`), so the map pane
           height never jumps. */}
-      <For each={pluginInstances.filter((i) => i.RailChrome)}>{(i) => <Dynamic component={i.RailChrome} />}</For>
-      <Rail
-        // withWidgets overrides byId only, leaving reg.instruments (what
-        // alerts() scans) alone — no user widget can reach the alarm band.
-        reg={dashboardReg}
-        chrome={chrome}
-        signalkStatus={signalk.status}
-        gpsStatus={gpsStatus}
-        openBoard={openBoardRequest}
-        // The ANC tile opens the anchor sheet — it has no dashboard tab.
-        onInstrument={(id) => (id.startsWith("anchor.") ? modes.enter(ANCHOR_MODE_ID) : openInstrumentTab(id))}
-        drag={boardDrag}
-        editing={boardEditing}
-        onChrome={setChrome}
-        widgetReg={widgetReg}
-        dashboard={
-          <Dashboard
-            reg={dashboardReg}
-            chrome={chrome}
-            onChrome={setChrome}
-            widgetReg={widgetReg}
-            openTab={tabRequest}
-            onDnd={setBoardDrag}
-            onEditing={setBoardEditing}
-          />
-        }
-        onSettings={openSettings}
-        onCommandPalette={() => setPaletteOpen(true)}
-        onRoutes={openRoutes}
-        onNotices={noticesToMariners.list.show}
-        onBuddies={buddies.list.show}
-        onMarks={marks.list.show}
-        activeMode={modes.active}
-        onMode={modes.toggle}
-        onLayers={() => setLayersOpen(true)}
-        layersOpen={layersOpen}
-        cpaMode={cpaMode.mode}
-        onCpaMode={cpaMode.setMode}
-        palette={() => settings().palette}
-        onPalette={(palette) => setSettings((s) => ({ ...s, palette }))}
-      />
+      <Show when={!newUi() || !isCompact()}>
+        <For each={pluginInstances.filter((i) => i.RailChrome)}>{(i) => <Dynamic component={i.RailChrome} />}</For>
+      </Show>
+      <Show when={!newUi()}>
+        <Rail
+          // withWidgets overrides byId only, leaving reg.instruments (what
+          // alerts() scans) alone — no user widget can reach the alarm band.
+          reg={dashboardReg}
+          chrome={chrome}
+          signalkStatus={signalk.status}
+          gpsStatus={gpsStatus}
+          openBoard={openBoardRequest}
+          // The ANC tile opens the anchor sheet — it has no dashboard tab.
+          onInstrument={(id) => (id.startsWith("anchor.") ? modes.enter(ANCHOR_MODE_ID) : openInstrumentTab(id))}
+          drag={boardDrag}
+          editing={boardEditing}
+          onChrome={setChrome}
+          widgetReg={widgetReg}
+          dashboard={
+            <Dashboard
+              reg={dashboardReg}
+              chrome={chrome}
+              onChrome={setChrome}
+              widgetReg={widgetReg}
+              openTab={tabRequest}
+              onDnd={setBoardDrag}
+              onEditing={setBoardEditing}
+            />
+          }
+          onSettings={openSettings}
+          onCommandPalette={() => setPaletteOpen(true)}
+          onRoutes={openRoutes}
+          onNotices={noticesToMariners.list.show}
+          onBuddies={buddies.list.show}
+          onMarks={marks.list.show}
+          activeMode={modes.active}
+          onMode={modes.toggle}
+          onLayers={() => setLayersOpen(true)}
+          layersOpen={layersOpen}
+          cpaMode={cpaMode.mode}
+          onCpaMode={cpaMode.setMode}
+          palette={() => settings().palette}
+          onPalette={(palette) => setSettings((s) => ({ ...s, palette }))}
+        />
+      </Show>
 
       <LayersPanel
         open={layersOpen()}

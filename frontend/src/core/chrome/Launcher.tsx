@@ -20,7 +20,7 @@ import type { Density } from "./registry";
  * reloads, for stale tiles/icons/SW assets surviving a deploy. Actual
  * clearing logic lives in `tileCache.ts`'s `clearAllClientState`, unit-tested.
  */
-async function hardResetClient(): Promise<void> {
+export async function hardResetClient(): Promise<void> {
   try {
     await clearAllClientState({
       // `typeof` first: the boat's plain-HTTP LAN has neither Cache
@@ -39,7 +39,7 @@ async function hardResetClient(): Promise<void> {
 // the rail having to stop clipping its scroll. Controlled (not
 // `Popover.CloseButton`): that hard-codes `aria-label="Dismiss"`, which would
 // replace every item's own accessible name.
-const CPA_MODES: readonly { id: CpaMode; label: string; title: string }[] = [
+export const CPA_MODES: readonly { id: CpaMode; label: string; title: string }[] = [
   { id: "off", label: "Off", title: "No CPA lines, no alarm — for the whole boat" },
   { id: "show", label: "Show", title: "Draw CPA lines, but no alarm — for the whole boat" },
   { id: "tell", label: "Tell", title: "Draw CPA lines and alarm — for the whole boat" },
@@ -54,7 +54,7 @@ const CPA_MODES: readonly { id: CpaMode; label: string; title: string }[] = [
 // family: the day theme, Night A (dim blue) for dusk and Night B (red,
 // dark-adapted) for night. paper2/graphite2/night stay in the Settings
 // dropdown under their own ids.
-const PALETTE_MODES: readonly { id: Palette; label: string; title: string }[] = [
+export const PALETTE_MODES: readonly { id: Palette; label: string; title: string }[] = [
   { id: "modern-paper-2", label: "Day", title: "Modern Paper II — full-brightness colours" },
   { id: "modern-paper-2-night-dim", label: "Dusk", title: "Modern Paper II Night A — dimmed blue for twilight" },
   { id: "modern-paper-2-night-red", label: "Night", title: "Modern Paper II Night B — red, preserves dark adaptation" },
