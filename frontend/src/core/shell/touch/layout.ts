@@ -1,7 +1,7 @@
 // Where everything of the touch dashboard goes, and what a let-go finger
 // means. Pure: px in, px out, no DOM.
 
-import type { Size } from "../config";
+import { SHELF_MAX, type Size } from "../config";
 
 export interface Insets {
   top: number;
@@ -51,15 +51,17 @@ const GAP = 10;
 /** A phone held sideways has no height to give, so it gets the side shelf. */
 export const isPhoneShape = (w: number, h: number): boolean => w <= 767 && !(w > h && h < 500);
 
+/** A phone's shelf is a single row: this many still read at a glance. */
+export const PHONE_SHELF_MAX = 5;
+export const shelfMax = (w: number, h: number): number => (isPhoneShape(w, h) ? PHONE_SHELF_MAX : SHELF_MAX);
+
 export function touchLayout(size: { w: number; h: number }, shelfCount: number, safe: Insets = NO_INSETS): TouchLayout {
   const { w: W, h: H } = size;
-  const n = Math.max(0, Math.floor(shelfCount));
+  const n = Math.min(shelfMax(W, H), Math.max(0, Math.floor(shelfCount)));
   if (isPhoneShape(W, H)) {
-    const two = n > 5;
-    const per = two ? Math.ceil(n / 2) : Math.max(1, n);
-    const shelf = (two ? 172 : 100) + safe.bottom;
+    const shelf = 100 + safe.bottom;
     const top = Math.min(74 + safe.top, Math.max(0, H - shelf - 1));
-    const slot = { w: (W - safe.left - safe.right) / per, h: 70 };
+    const slot = { w: (W - safe.left - safe.right) / Math.max(1, n), h: 70 };
     const cols = 2;
     const padX = 16;
     return {
@@ -69,7 +71,7 @@ export function touchLayout(size: { w: number; h: number }, shelfCount: number, 
       panel: { x: 0, y: top, w: W, h: H - top },
       span: H - top - shelf,
       slot,
-      slots: Array.from({ length: n }, (_, i) => ({ x: safe.left + (i % per) * slot.w, y: 26 + Math.floor(i / per) * 72 })),
+      slots: Array.from({ length: n }, (_, i) => ({ x: safe.left + i * slot.w, y: 26 })),
       cols,
       cw: (W - padX * 2 - GAP * (cols - 1)) / cols,
       ch: 114,

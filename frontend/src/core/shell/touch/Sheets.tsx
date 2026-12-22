@@ -19,7 +19,7 @@ import { findsAll } from "../find";
 import type { Widget } from "../../chrome/widget";
 import { createLayouts, layoutNameError, type Layout } from "../../profiles";
 import { fetchSignalKPaths } from "../../signalk";
-import { addCard, addToRow, removeCard, removeFromRow, rowFull, setSize, SHELF_MAX } from "../config";
+import { addCard, addToRow, removeCard, removeFromRow, setSize } from "../config";
 import { createMotion } from "../motion";
 import { ValueCard } from "../values";
 import type { Sheet, Touch } from "./touch";
@@ -127,7 +127,7 @@ const AddSheet: Component<{ t: Touch; place: Sheet & { kind: "add" | "shelf" }; 
   }, [], { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
   const here = (id: string) =>
     place.kind === "shelf" ? t.shelf().includes(id) : !!t.ctx.chrome().dashboard.tabs.find((x) => x.id === place.tab)?.order.includes(id);
-  const full = () => place.kind === "shelf" && rowFull(t.ctx.chrome(), "shelf");
+  const full = () => place.kind === "shelf" && t.shelfFull();
   const matches = (id: string): boolean => {
     const q = query().trim().toLowerCase();
     if (!q) return true;
@@ -148,7 +148,7 @@ const AddSheet: Component<{ t: Touch; place: Sheet & { kind: "add" | "shelf" }; 
     if (widget) setDraft({ widget, spec: { path, label: readablePath(path) }, units, hide: "path" });
   };
   const add = (id: string): void => {
-    t.ctx.setChrome((c) => put(c, place, id));
+    (place.kind === "shelf" ? t.changeShelf : t.ctx.setChrome)((c) => put(c, place, id));
     p.onDone();
   };
 
@@ -178,7 +178,7 @@ const AddSheet: Component<{ t: Touch; place: Sheet & { kind: "add" | "shelf" }; 
       fallback={
         <>
           <Show when={full()}>
-            <p class="ts-note">The shelf is full, {SHELF_MAX} values. Take one off first.</p>
+            <p class="ts-note">The shelf is full, {t.shelfMax()} values. Take one off first.</p>
           </Show>
           <div class="ts-find">
             <input type="text" aria-label="Search, or type a SignalK path" placeholder="Search, or type a SignalK path" autocomplete="off" autocapitalize="off" spellcheck={false} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
@@ -232,7 +232,7 @@ const AddSheet: Component<{ t: Touch; place: Sheet & { kind: "add" | "shelf" }; 
             onSubmit={(s) => {
               // The path was picked, not typed in this form, but belongs to it.
               const spec = d.hide ? { ...s, [d.hide]: d.spec[d.hide] } : s;
-              t.ctx.setChrome((c) => addOwn(c, place, d.widget, spec));
+              (place.kind === "shelf" ? t.changeShelf : t.ctx.setChrome)((c) => addOwn(c, place, d.widget, spec));
               d.widget.onCommit?.(spec);
               p.onDone();
             }}

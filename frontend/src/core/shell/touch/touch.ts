@@ -7,7 +7,8 @@ import type { Instrument } from "../../chrome/registry";
 import type { ShellCtx } from "../ctx";
 import { bindDrag, type DragInfo } from "../motion";
 import { createAhead, type Ahead } from "./ahead";
-import { landsOpen, NO_INSETS, rubber, touchLayout, type Insets, type TouchLayout } from "./layout";
+import { trimShelf } from "../config";
+import { landsOpen, NO_INSETS, rubber, shelfMax, touchLayout, type Insets, type TouchLayout } from "./layout";
 
 export type Sheet =
   | { kind: "add"; tab: string }
@@ -72,8 +73,12 @@ export interface Touch {
   L: Accessor<TouchLayout>;
   chrome: Accessor<ChromeConfig>;
   setInsets(i: Insets): void;
-  /** Ids this device can show, in order. */
+  /** Ids on the shelf of this screen, in order. */
   shelf: Accessor<string[]>;
+  shelfMax: Accessor<number>;
+  shelfFull(): boolean;
+  /** Every change to the shelf goes through here. */
+  changeShelf(f: (c: ChromeConfig) => ChromeConfig): void;
   tabs: Accessor<string[]>;
   known(id: string): boolean;
   /** The instrument, made anew only when its own settings change. */
@@ -113,7 +118,13 @@ export function createTouch(ctx: ShellCtx): Touch {
     const i = untrack(() => ctx.reg.byId(id));
     return !!i && !(i.desktopOnly && c.pointerCoarse);
   };
-  const shelf = createMemo(() => (ctx.chrome().shell?.shelf ?? []).filter(known), [], { equals: same });
+  const max = createMemo(() => shelfMax(ctx.size().w, ctx.size().h));
+  const chosen = createMemo(() => (ctx.chrome().shell?.shelf ?? []).filter(known), [], { equals: same });
+  const shelf = createMemo(() => chosen().slice(0, max()), [], { equals: same });
+  const changeShelf = (f: (c: ChromeConfig) => ChromeConfig): void => {
+    const hidden = untrack(chosen).slice(untrack(max));
+    ctx.setChrome((c) => f(trimShelf(c, hidden)));
+  };
   const tabs = createMemo(() => ctx.chrome().dashboard.tabs.map((t) => t.id), [], { equals: same });
   const L = createMemo(() => touchLayout(ctx.size(), shelf().length, insets()));
   const [picked, setPage] = createSignal("");
@@ -162,6 +173,9 @@ export function createTouch(ctx: ShellCtx): Touch {
     chrome,
     setInsets,
     shelf,
+    shelfMax: max,
+    shelfFull: () => shelf().length >= max(),
+    changeShelf,
     tabs,
     known,
     inst(id) {

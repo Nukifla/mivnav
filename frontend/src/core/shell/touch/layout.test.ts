@@ -9,7 +9,7 @@ describe("touchLayout", () => {
       for (let n = 0; n <= 7; n++)
         for (const safe of [undefined, { top: 47, right: 0, bottom: 34, left: 0 }]) {
           const l = touchLayout({ w, h }, n, safe);
-          expect(l.slots.length).toBe(n);
+          expect(l.slots.length).toBe(Math.min(n, l.phone ? 5 : 7));
           expect(l.slot.w).toBeGreaterThanOrEqual(44);
           if (n) expect(l.slot.h).toBeGreaterThanOrEqual(44);
           const roomW = l.phone ? w : l.shelf;
@@ -44,9 +44,13 @@ describe("touchLayout", () => {
       expect(sizePx(l, "M").w).toBeLessThanOrEqual(l.panel.w - 2 * l.padX + 0.01);
     }
   });
-  test("a second row on a phone from six values", () => {
-    expect(touchLayout({ w: 390, h: 844 }, 5).shelf).toBe(100);
-    expect(touchLayout({ w: 390, h: 844 }, 6).shelf).toBe(172);
+  test("one row on a phone, however many are chosen", () => {
+    const five = touchLayout({ w: 390, h: 844 }, 5);
+    const seven = touchLayout({ w: 390, h: 844 }, 7);
+    expect(seven).toEqual(five);
+    expect(new Set(seven.slots.map((s) => s.y)).size).toBe(1);
+    expect(seven.shelf).toBe(100);
+    expect(touchLayout({ w: 1180, h: 820 }, 7).slots.length).toBe(7);
   });
   test("a phone on its side has its shelf at the side", () => {
     expect(isPhoneShape(390, 844)).toBe(true);
