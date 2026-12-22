@@ -142,8 +142,6 @@ export function Strip(p: { ui: Ui; pointer?: Accessor<GeoPoint | null> }): JSX.E
   const mainMenu = (e: MouseEvent): void => {
     const el = e.currentTarget as HTMLElement;
     const own: MenuEntry[] = [
-      { label: ctx.isOpen() ? "Close the dashboard" : "Dashboard", hint: "D", run: () => ctx.setOpen(!ctx.isOpen()) },
-      { label: state.editing() ? "Stop editing" : "Edit the dashboard", hint: "E", run: () => state.setEditing(!state.editing()) },
       { label: "Add a value to the row…", run: openAdd },
       { label: "Shortcuts", hint: "?", run: () => state.setHelp(true) },
     ];
