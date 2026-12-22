@@ -288,6 +288,37 @@ def test_a_route_that_stays_illegal_is_never_returned(client: TestClient, monkey
     _fell_back(_plan(client), "could not be moved clear")
 
 
+def test_preparing_opens_the_mesh_for_the_plan_that_follows(
+    client: TestClient, settings, monkeypatch
+) -> None:
+    def prepare(**body) -> bool:
+        resp = client.post("/routing/prepare", json=body)
+        assert resp.status_code == 200, resp.text
+        return resp.json()["ready"]
+
+    assert prepare() is False  # no mesh yet
+    _build(client)
+    chartcore.mesh_cache_clear()
+    assert prepare(at=_NORTH) is True and prepare() is True
+    assert prepare(at={"lat": 10.0, "lon": 10.0}) is False  # no chart there
+    # The same boat and settings as the plan's own, or it was for nothing.
+    asked = []
+    real = chartcore.mesh_route
+
+    def spy(*args, **kw):
+        asked.append({k: v for k, v in kw.items() if k not in ("max_ways", "avoid")})
+        return real(*args, **kw)
+
+    monkeypatch.setattr(mesh_plan.chartcore, "mesh_route", spy)
+    prepare()
+    body = {"from": _NORTH, "to": _BASIN}
+    client.post("/routing/plan", json=body)
+    assert asked[0] == asked[1]
+    assert chartcore.mesh_cache_clear() is True
+    settings(engine="mivnav")
+    assert prepare() is False
+
+
 def _with_a_second_way(monkeypatch) -> list:
     """The search also finds a way through a spot north of the start.
     Returns the places it was told to avoid, per search."""

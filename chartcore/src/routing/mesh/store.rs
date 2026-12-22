@@ -156,6 +156,22 @@ impl OpenMesh {
         }
     }
 
+    /// Do now what the first route for this boat would wait for.
+    pub fn prepare(&self, params: &LayerParams) {
+        // Trips from or to a harbour often need the relaxed one.
+        for relaxed in [false, true] {
+            self.layer(&LayerParams { relaxed, ..*params }).net();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn ready(&self, params: &LayerParams) -> bool {
+        let layers = lock(&self.layers);
+        layers
+            .iter()
+            .any(|(p, l)| p == params && l.net_if_made().is_some())
+    }
+
     /// The layer for one boat and its preferences, built on first use.
     pub fn layer(&self, params: &LayerParams) -> Arc<Layer> {
         let mut layers = lock(&self.layers);

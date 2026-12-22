@@ -39,7 +39,13 @@ import {
   type RoutesModel,
 } from "../../../frontend/src/features/route";
 import { haptic } from "../../../frontend/src/features/route/haptics";
-import { planIsUnreachable, planRoute, type PlanFetch, type PlannedWay } from "./routing";
+import {
+  planIsUnreachable,
+  planRoute,
+  prepareRouting,
+  type PlanFetch,
+  type PlannedWay,
+} from "./routing";
 
 /** The `route-edit` mode's id. */
 export const ROUTE_EDIT_MODE_ID = "route-edit";
@@ -1289,7 +1295,10 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     solo: true,
     // Its phone bottom bar (RouteSheet's `RouteBar`) takes the Rail's slot.
     ownsBottomBar: true,
-    enter: seedDraft,
+    enter: () => {
+      seedDraft();
+      prepareRouting(signalk.self(), fetchImpl);
+    },
     // No `requestLeave`: nothing to veto — every edit auto-saved already.
     leave: () => {
       // Flush the last edit before dropping the draft, in case of a close

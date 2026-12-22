@@ -618,6 +618,23 @@ function twoWaysPlanFetch(): PlanFetch {
   };
 }
 
+describe("getting the router ready", () => {
+  test("opening the editor says where, once; a server that cannot answer changes nothing", () => {
+    createRoot((dispose) => {
+      const asked: unknown[] = [];
+      const h = harness(undefined, async (url, init) => {
+        asked.push([url, JSON.parse(String(init?.body))]);
+        throw new Error("network down");
+      });
+      h.mode.enter?.();
+      expect(asked).toEqual([["/api/routing/prepare", { at: { lat: 0, lon: 0 } }]]);
+      expect(h.model.editing()).toBe(true);
+      expect(h.notices).toEqual([]);
+      dispose();
+    });
+  });
+});
+
 describe("choosing between ways", () => {
   const at = (r: Route | null | undefined) => r?.waypoints.map((w) => [w.lon, w.lat]);
   const ids = Array.from({ length: 40 }, (_, i) => `id${i}`);
