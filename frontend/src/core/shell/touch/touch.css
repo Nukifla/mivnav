@@ -830,21 +830,21 @@
 .ts-menu {
   position: absolute;
   z-index: 20;
-  width: 276px;
-  padding: 8px;
+  width: 232px;
+  padding: 6px;
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
-  border-radius: 22px;
+  border-radius: 18px;
   background: var(--t-sf);
   box-shadow: var(--t-sh);
   transform-origin: 100% 100%;
   pointer-events: auto;
-  font-size: 16px;
+  font-size: 14.5px;
 }
 .ts-menu > div + div {
-  margin-top: 6px;
-  padding-top: 6px;
+  margin-top: 4px;
+  padding-top: 4px;
   border-top: 1px solid var(--color-line-2);
 }
 .ts-menu > div > button,
@@ -853,9 +853,9 @@
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 52px;
-  padding: 0 14px;
-  border-radius: 15px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
   text-align: left;
 }
 .ts-menu > div > button:active {
@@ -866,9 +866,11 @@
 }
 .ts-menu svg {
   flex: none;
+  width: 18px;
+  height: 18px;
 }
 .ts-menu small {
-  font-size: 14px;
+  font-size: 13px;
   color: var(--t-in2);
 }
 .ts-menu > div > button.ts-armed {
@@ -901,7 +903,7 @@
   transform: translateX(16px);
 }
 .ts-choice > div:first-child {
-  min-height: 44px;
+  min-height: 34px;
 }
 .ts-seg {
   display: flex;
@@ -912,9 +914,9 @@
 }
 .ts-seg > button {
   flex: 1;
-  min-height: 44px;
+  min-height: 40px;
   border-radius: 11px;
-  font-size: 15px;
+  font-size: 13.5px;
   color: var(--t-in2);
 }
 .ts-seg > button[aria-checked="true"] {
