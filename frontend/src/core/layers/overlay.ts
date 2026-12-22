@@ -13,11 +13,12 @@
 // `ensure`/`update` (+ optional `paint`), picks a `z`, and is added to the
 // array in `wireMap` — with ZERO other `wireMap` edits.
 
-import { createEffect } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { Accessor } from "solid-js";
 import type { Map as MLMap } from "maplibre-gl";
 import type { ChartSettings } from "../style/settings";
 import type { SignalKState } from "../signalk";
+import { motionBusy, whenCalm } from "../shell/motion/busy";
 import type { Density } from "../chrome/registry";
 import { ownAndTargets } from "../info/vessel";
 import {
@@ -170,6 +171,36 @@ export const ownShipOverlay: Overlay = {
 
 // ── The generic wiring ───────────────────────────────────────────────────────
 
+/** Overlays that wait (at most 500 ms) while the shell is moving. Only
+ * background data: never own ship, an alarm (anchor, man overboard), the
+ * followed route, or something the crew is drawing. The other boats have
+ * their own hold, in scenePush. */
+const GIVES_WAY: ReadonlySet<string> = new Set(["track", "buddies", "notices", "poi"]);
+
+/** Called first in an effect: `false` means "not now", and the effect re-runs
+ * by itself when it may go ahead. While it waits it follows nothing else, so
+ * however much changes meanwhile, it runs once, on the newest data. */
+function createCalmGate(): () => boolean {
+  const [open, setOpen] = createSignal(0);
+  let passes = false; // the wait is over: run, even if something still moves
+  let cancel: (() => void) | undefined;
+  onCleanup(() => cancel?.());
+  return () => {
+    open();
+    if (passes || !motionBusy()) {
+      passes = false;
+      return true;
+    }
+    cancel?.();
+    cancel = whenCalm(() => {
+      cancel = undefined;
+      passes = true;
+      setOpen((n) => n + 1);
+    });
+    return false;
+  };
+}
+
 /**
  * The concatenated re-hoist order, bottom → top: the layer ids of every overlay
  * with a non-negative `z`, sorted by `z`. This IS the safety-critical stack
@@ -218,8 +249,9 @@ export function wireOverlays(
   loaded: Accessor<boolean>,
 ): void {
   for (const o of overlays) {
+    const mayRun = GIVES_WAY.has(o.id) ? createCalmGate() : () => true;
     createEffect(() => {
-      if (loaded()) o.update(map, ctx);
+      if (loaded() && mayRun()) o.update(map, ctx);
     });
     if (o.paint) {
       createEffect(() => {

@@ -4,10 +4,11 @@
 // enter/exit stage machine: ./useEnterExit.ts (shared with CommandPalette).
 
 import { Dialog } from "@kobalte/core/dialog";
-import { Show, createSignal, onCleanup, type Component, type JSX } from "solid-js";
+import { Show, createSignal, onCleanup, untrack, type Component, type JSX } from "solid-js";
 import { isCompact, prefersReducedMotion } from "../media";
 import { createSheetDrag, SheetDragContext, snapOffsets } from "../gesture";
 import { createEnterExit } from "./useEnterExit";
+import { chartCover, NO_COVER, sameCover, type Cover } from "../shell/geometry";
 
 /** The edge a sheet hangs off. `bottom` is the phone presentation. */
 export type SheetSide = "bottom" | "left" | "right";
@@ -65,6 +66,18 @@ export function modalSheetMount(el: Element | null | undefined): HTMLElement | u
 export interface ObscuredEdges {
   bottom: number;
   top?: number;
+  left?: number;
+  right?: number;
+}
+
+/** What `o` hides beyond the shell's own cover (core/shell/geometry.ts). The
+ * map already keeps clear of that cover (it is its camera padding), so only
+ * the rest may be added to a fit or a warp. */
+export function beyondCover(o: ObscuredEdges, c: Cover): ObscuredEdges {
+  if (sameCover(c, NO_COVER)) return o;
+  const out: ObscuredEdges = { bottom: Math.max(0, o.bottom - c.bottom) };
+  if (o.top !== undefined) out.top = Math.max(0, o.top - c.top);
+  return out;
 }
 
 /**
@@ -91,18 +104,20 @@ export function obscuredFromRects(args: {
  * How much of the chart the info surface actually covers, measured off the
  * live DOM — the one coverage figure the three chart cursors share (info
  * marker, weather/measure crosshairs). See docs/architecture/sheet-component.md.
+ * Counted from the edge of what the shell leaves visible ({@link beyondCover}).
  */
 export function measureObscured(container: HTMLElement): ObscuredEdges {
   if (typeof document === "undefined") return { bottom: 0 };
   const c = container.getBoundingClientRect();
   const navBand = document.querySelector<HTMLElement>("[data-nav-band]");
   const sheet = document.querySelector<HTMLElement>("[data-sheet-panel]");
-  return obscuredFromRects({
+  const hidden = obscuredFromRects({
     compact: isCompact(),
     container: { top: c.top, bottom: c.bottom, clientHeight: container.clientHeight },
     navBand: navBand?.getBoundingClientRect(),
     sheet: sheet?.getBoundingClientRect(),
   });
+  return beyondCover(hidden, untrack(chartCover));
 }
 
 /** Px from the viewport's bottom to just above the highest shown

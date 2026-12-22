@@ -7,7 +7,9 @@
 // constants that size it, and feeds the result through the same
 // `obscuredFromRects` arithmetic the measured path uses.
 
+import { untrack } from "solid-js";
 import { isCompact } from "../media";
+import { chartCover, type Cover as ShellCover } from "../shell/geometry";
 import { obscuredFromRects, SHEET_MAX_FRACTION, type ObscuredEdges } from "../chrome/Sheet";
 
 /** The phone info sheet's PEEK detent (./InfoPanel.tsx `detents`) — the
@@ -25,12 +27,8 @@ export const INFO_CARD_WIDTH_PX = 258;
  * canvas, so a landscape phone shrinks the padding instead. */
 export const MIN_FIT_PX = 64;
 
-/** Coverage per edge, container px. `ObscuredEdges` plus `left`: the desktop
- * card is a left-edge surface, which the bottom/top-only marker rules never
- * needed. */
-export interface Cover extends ObscuredEdges {
-  left?: number;
-}
+/** Coverage per edge, container px. */
+export type Cover = ObscuredEdges;
 
 /** MapLibre's `PaddingOptions`, spelled out so this file stays map-free. */
 export interface FitPadding {
@@ -85,14 +83,47 @@ export function fitPadding(
     Math.max(0, cover.bottom) + margin,
     size.clientHeight,
   );
-  const [left, right] = squeeze(Math.max(0, cover.left ?? 0) + margin, margin, size.clientWidth);
+  const [left, right] = squeeze(
+    Math.max(0, cover.left ?? 0) + margin,
+    Math.max(0, cover.right ?? 0) + margin,
+    size.clientWidth,
+  );
   return { top, bottom, left, right };
+}
+
+/** `fitPadding` with the shell's cover counted in. The map adds its own
+ * padding (= that cover) to any fit, so it is taken off again here; an edge
+ * may come out negative on a short canvas, and the sum is still right. */
+export function fitPaddingBeside(
+  size: { clientWidth: number; clientHeight: number },
+  surface: Cover,
+  shell: ShellCover,
+  margin: number,
+): FitPadding {
+  const p = fitPadding(
+    size,
+    {
+      top: Math.max(surface.top ?? 0, shell.top),
+      bottom: Math.max(surface.bottom, shell.bottom),
+      // The desktop card stands beside a left-hand panel, not under it.
+      left: (surface.left ?? 0) + shell.left,
+      right: Math.max(surface.right ?? 0, shell.right),
+    },
+    margin,
+  );
+  return {
+    top: p.top - shell.top,
+    bottom: p.bottom - shell.bottom,
+    left: p.left - shell.left,
+    right: p.right - shell.right,
+  };
 }
 
 /** `fitPadding` for the info surface about to open over `container`, measured
  * off the live DOM (the nav band) like `measureObscured`. */
 export function measureInfoFitPadding(container: HTMLElement, margin: number): FitPadding {
-  if (typeof document === "undefined") return fitPadding(container, { bottom: 0 }, margin);
+  const shell = untrack(chartCover);
+  if (typeof document === "undefined") return fitPaddingBeside(container, { bottom: 0 }, shell, margin);
   const c = container.getBoundingClientRect();
   const navBand = document.querySelector<HTMLElement>("[data-nav-band]");
   const cover = predictInfoCover({
@@ -101,5 +132,5 @@ export function measureInfoFitPadding(container: HTMLElement, margin: number): F
     viewportHeight: window.innerHeight,
     navBand: navBand?.getBoundingClientRect(),
   });
-  return fitPadding(container, cover, margin);
+  return fitPaddingBeside(container, cover, shell, margin);
 }

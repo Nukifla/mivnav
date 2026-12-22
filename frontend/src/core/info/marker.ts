@@ -15,6 +15,7 @@ import {
 // Type-only: keeps this file free of the DOM/Kobalte/panel rendering.
 import type { ObscuredEdges } from "../chrome/Sheet";
 import { userGestureActive } from "../map/userGesture";
+import { chartCover, NO_COVER, visibleMiddle, type Cover } from "../shell/geometry";
 import { locateHit } from "./registry";
 import type { InfoState } from "./state";
 import type { InfoPoint, InfoProvider } from "./types";
@@ -24,6 +25,9 @@ export interface InfoMarkerMap {
   project(p: InfoPoint): { x: number; y: number };
   /** Container pixels. The marker is placed inside it (../info/attach.tsx). */
   getContainer(): { clientWidth: number; clientHeight: number };
+  /** The camera padding: an ease's `offset` counts from the middle of what it
+   * leaves. MapView keeps it at the shell's cover. */
+  getPadding?(): Partial<Cover>;
   easeTo(opts: { center: InfoPoint; offset: [number, number]; duration: number }): void;
   on(type: "move", listener: () => void): void;
   off(type: "move", listener: () => void): void;
@@ -57,11 +61,13 @@ export interface Rect {
 export function visibleRect(size: Size, obscured: ObscuredEdges): Rect {
   const top = Math.max(0, obscured.top ?? 0);
   const bottom = Math.max(top, size.clientHeight - obscured.bottom);
-  const midX = size.clientWidth / 2;
+  const left = Math.max(0, obscured.left ?? 0);
+  const right = Math.max(left, size.clientWidth - (obscured.right ?? 0));
+  const midX = (left + right) / 2;
   const midY = (top + bottom) / 2;
   return {
-    minX: Math.min(EDGE_MARGIN_PX, midX),
-    maxX: Math.max(size.clientWidth - EDGE_MARGIN_PX, midX),
+    minX: Math.min(left + EDGE_MARGIN_PX, midX),
+    maxX: Math.max(right - EDGE_MARGIN_PX, midX),
     minY: Math.min(top + EDGE_MARGIN_PX, midY),
     maxY: Math.max(bottom - EDGE_MARGIN_PX, midY),
   };
@@ -95,17 +101,28 @@ export function visibleCentre(size: Size, obscured: ObscuredEdges): { x: number;
 
 /** Target for MapLibre's `easeTo` offset. Centres `visibleRect` so a warp
  * always lands somewhere `isPointShown` agrees is shown (see
- * docs/architecture/info-marker-warp.md); a no-op on a clear viewport. */
-export function warpOffset(size: Size, obscured: ObscuredEdges): [number, number] {
+ * docs/architecture/info-marker-warp.md); a no-op on a clear viewport.
+ * `padding` is the map's own, which moves the point the offset counts from. */
+export function warpOffset(
+  size: Size,
+  obscured: ObscuredEdges,
+  padding: Partial<Cover> = NO_COVER,
+): [number, number] {
   const c = visibleCentre(size, obscured);
-  return [c.x - size.clientWidth / 2, c.y - size.clientHeight / 2];
+  const from = visibleMiddle(
+    { width: size.clientWidth, height: size.clientHeight },
+    { ...NO_COVER, ...padding },
+  );
+  return [c.x - from.x, c.y - from.y];
 }
 
 /** Warp the camera to REVEAL `p` above the obscuring chrome, only if hidden.
  * The one "scroll-if-hidden" rule the three chart cursors share (info
- * marker, weather cursor, measure far end) — see info-marker-warp.md. */
+ * marker, weather cursor, measure far end) — see info-marker-warp.md.
+ * `obscured` is what the info surface hides on top of the shell's cover, as
+ * `measureObscured` reports it; the shell's cover is added here. */
 export function warpToReveal(
-  map: Pick<InfoMarkerMap, "project" | "getContainer" | "easeTo">,
+  map: Pick<InfoMarkerMap, "project" | "getContainer" | "getPadding" | "easeTo">,
   p: InfoPoint,
   obscured: ObscuredEdges,
 ): void {
@@ -113,8 +130,15 @@ export function warpToReveal(
   // gesture (core/map/userGesture.ts), and they are already moving the view.
   if (userGestureActive(map)) return;
   const size = map.getContainer();
-  if (isPointShown(map.project(p), size, obscured)) return;
-  map.easeTo({ center: p, offset: warpOffset(size, obscured), duration: WARP_MS });
+  const shell = untrack(chartCover);
+  const hidden: ObscuredEdges = {
+    top: shell.top + Math.max(0, obscured.top ?? 0),
+    bottom: shell.bottom + obscured.bottom,
+    left: shell.left + (obscured.left ?? 0),
+    right: shell.right + (obscured.right ?? 0),
+  };
+  if (isPointShown(map.project(p), size, hidden)) return;
+  map.easeTo({ center: p, offset: warpOffset(size, hidden, map.getPadding?.()), duration: WARP_MS });
 }
 
 export interface InfoMarkerOptions {

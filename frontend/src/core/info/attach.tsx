@@ -3,6 +3,7 @@
 // and how it hosts its own DOM subtree.
 
 import { createEffect, onCleanup, type Accessor } from "solid-js";
+import { rideCover } from "../shell/geometry";
 import { render } from "solid-js/web";
 import type maplibregl from "maplibre-gl";
 import { riskThresholds } from "../collisionSettings";
@@ -214,16 +215,30 @@ export function attachInfoPanel(map: maplibregl.Map, opts: InfoAttachOptions): I
     () => (
       <>
         <InfoMarker map={map} model={marker} palette={() => opts.settings().palette} />
-        <InfoPanel
-          state={state}
-          providers={providers}
-          goHere={opts.goHere}
-          canGoHere={opts.canGoHere}
-          isFollowing={opts.isFollowing}
-          measureFrom={opts.measureFrom}
-          addMark={opts.addMark}
-          newRouteFrom={opts.newRouteFrom}
-        />
+        {/* The desktop card is pinned to the chart's corner, so its layer moves
+            with the shell's cover. On a phone the sheet is `fixed` to the
+            screen: there this box must have no style of its own. */}
+        <div
+          ref={(el) => {
+            createEffect(() => {
+              if (!isCompact()) onCleanup(rideCover(el, "bottom-left"));
+            });
+          }}
+          classList={{
+            "pointer-events-none absolute inset-0 z-10 [&>*]:pointer-events-auto": !isCompact(),
+          }}
+        >
+          <InfoPanel
+            state={state}
+            providers={providers}
+            goHere={opts.goHere}
+            canGoHere={opts.canGoHere}
+            isFollowing={opts.isFollowing}
+            measureFrom={opts.measureFrom}
+            addMark={opts.addMark}
+            newRouteFrom={opts.newRouteFrom}
+          />
+        </div>
       </>
     ),
     host,

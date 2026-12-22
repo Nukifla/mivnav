@@ -11,15 +11,17 @@
  * assertions below would then pass by never happening.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { createRoot, createSignal, type Accessor, type Setter } from "solid-js";
 import type { ObscuredEdges } from "../chrome/Sheet";
+import { chartCover, setCover } from "../shell/geometry";
 import {
   createInfoMarker,
   EDGE_MARGIN_PX,
   isPointShown,
   visibleCentre,
   warpOffset,
+  warpToReveal,
   type InfoMarkerMap,
 } from "./marker";
 import { createInfoState, type InfoState } from "./state";
@@ -559,5 +561,47 @@ describe("createInfoMarker — 'shown' means shown once the sheet is open", () =
       state.show([chartHit("buoy", { lng: 40, lat: 30 })]); // (400, 300)
       expect(map.warps).toEqual([]);
     });
+  });
+});
+
+describe("warpToReveal beside the shell", () => {
+  afterEach(() => {
+    setCover("shelf", null);
+    setCover("panel", null);
+  });
+
+  const warp = (at: { x: number; y: number }, padding: object | undefined, obscured: ObscuredEdges) => {
+    const eases: { offset: [number, number] }[] = [];
+    warpToReveal(
+      {
+        project: () => at,
+        getContainer: () => PHONE,
+        ...(padding ? { getPadding: () => padding } : {}),
+        easeTo: (o) => eases.push(o),
+      },
+      { lng: 1, lat: 1 },
+      obscured,
+    );
+    return eases;
+  };
+
+  test("a point under the shelf is brought to the middle of the visible part", () => {
+    setCover("shelf", { bottom: 200 });
+    const hidden = { x: 195, y: PHONE.clientHeight - 100 };
+    // The map's padding already is the cover: its centre is that middle.
+    expect(warp(hidden, chartCover(), { bottom: 0 })[0]!.offset).toEqual([0, 0]);
+    expect(warp({ x: 195, y: 300 }, chartCover(), { bottom: 0 })).toEqual([]);
+  });
+
+  test("the info sheet above the shelf adds only what sticks out", () => {
+    setCover("shelf", { bottom: 200 });
+    const [e] = warp({ x: 195, y: 600 }, chartCover(), { bottom: 150, top: 0 });
+    expect(e!.offset).toEqual([0, -75]);
+  });
+
+  test("a side panel moves the middle sideways, also before the map has the padding", () => {
+    setCover("panel", { left: 100 });
+    const [e] = warp({ x: 50, y: 400 }, undefined, { bottom: 0 });
+    expect(e!.offset).toEqual([50, 0]);
   });
 });

@@ -10,7 +10,7 @@
 
 import type { Feature, FeatureCollection, Position } from "geojson";
 import { withNickname } from "../format";
-import { computeCpa, knotsFromMs, type Risk } from "../cpa";
+import { computeCpa, knotsFromMs, type CpaResult, type Risk } from "../cpa";
 import { riskThresholds, type CollisionSettings } from "../collisionSettings";
 import { parseMmsi } from "../mmsi";
 import type { Vessel } from "../signalk";
@@ -866,6 +866,28 @@ export function buildAisScene(
   // position is the last one heard, not the current one — drawn grey.
   ownStale = false,
 ): AisScene {
+  return {
+    own: buildOwnScene(self, settings, ownStale),
+    ...buildTargetScene(self, targets, settings, nowMs),
+  };
+}
+
+/** Own ship's half of the scene: cheap, and never waits. */
+export function buildOwnScene(
+  self: Vessel | null,
+  settings: AisSettings,
+  ownStale = false,
+): FeatureCollection {
+  return collection(self && hasFix(self) ? ownFeatures(self, settings, ownStale) : []);
+}
+
+/** The other boats' half: the big one, which may wait for a shell movement. */
+export function buildTargetScene(
+  self: Vessel | null,
+  targets: TargetVessel[],
+  settings: AisSettings,
+  nowMs = 0,
+): Pick<AisScene, "targets" | "cpa"> {
   // Unplaceable own ship makes every target unassessable; `null` reaches
   // `targetFeatures`'s `unknown` path without asking the engine a question
   // about a boat with no location.
@@ -877,11 +899,36 @@ export function buildAisScene(
     for (const f of target) targetFeats.push(f);
     for (const f of cpa) cpaFeats.push(f);
   }
-  return {
-    own: collection(own ? ownFeatures(own, settings, ownStale) : []),
-    targets: collection(targetFeats),
-    cpa: collection(cpaFeats),
-  };
+  return { targets: collection(targetFeats), cpa: collection(cpaFeats) };
+}
+
+/** Which targets are a danger right now (red risk, or a distress beacon). When
+ * this changes the chart shows it at once, whatever is moving. */
+export function dangerKey(
+  self: Vessel | null,
+  targets: TargetVessel[],
+  settings: AisSettings,
+): string {
+  const own = self && hasFix(self) ? self : null;
+  const ids: string[] = [];
+  for (const [i, t] of targets.entries()) {
+    if (!hasFix(t)) continue;
+    const station = stationSymbol(t);
+    if (station ? station === "sart" : assess(t, own, settings)?.risk === "red") {
+      ids.push(t.mmsi ?? `#${i}`);
+    }
+  }
+  return ids.sort().join(" ");
+}
+
+/** CPA against own ship; `undefined` when there is nothing to assess. A SAR
+ * aircraft never is: matching the backend, which never alarms on one. */
+function assess(v: TargetVessel, self: Vessel | null, settings: AisSettings): CpaResult | undefined {
+  if (!self || bodyShape(v) === "sar-heli") return undefined;
+  return computeCpa(cpaVessel(self), cpaVessel(v), {
+    thresholds: riskThresholds(settings.collision),
+    atRestKn: settings.collision.at_rest_kn,
+  });
 }
 
 /** Own ship's symbol, heading stick and predictor. Never risk-coloured — the
@@ -985,14 +1032,9 @@ function targetFeatures(
   const pos: Position = [v.lng, v.lat];
   const body = bodyShape(v);
   // A SAR aircraft is drawn as a moving hull but never assessed: fixed grey,
-  // no CPA line — matching the backend, which never alarms on one.
+  // no CPA line.
   const assessed = body !== "sar-heli";
-  const cpa = self && assessed
-    ? computeCpa(cpaVessel(self), cpaVessel(v), {
-        thresholds: riskThresholds(settings.collision),
-        atRestKn: settings.collision.at_rest_kn,
-      })
-    : undefined;
+  const cpa = assess(v, self, settings);
   // No own position is unassessable, not safe — must look grey, not green.
   const risk: Risk = cpa?.risk ?? "unknown";
   const buddy = v.buddy === true && assessed;

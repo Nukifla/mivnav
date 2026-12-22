@@ -37,6 +37,7 @@ import type { InfoState } from "./core/info/state";
 import { warpToReveal } from "./core/info/marker";
 import { measureObscured } from "./core/chrome/Sheet";
 import { installLazyImages } from "./core/map/lazyImages";
+import { installQuietWrites } from "./core/map/quietWrites";
 import { MapMarker } from "./core/map/MapMarker";
 import { drawnSourceIds, styleLayers } from "./core/map/styleRead";
 import { scopedQuery } from "./core/info/queryGuard";
@@ -97,7 +98,24 @@ import {
 } from "./core/style/colors";
 import type { ChartSettings } from "./core/style/settings";
 import { CrosshairMarker } from "./core/map/CrosshairMarker";
-import { createFollowMoveGate, followMayRecentre, type FollowMoveEvent } from "./core/followGate";
+import {
+  coverStep,
+  createFollowMoveGate,
+  followMayRecentre,
+  holdInside,
+  type FollowMoveEvent,
+} from "./core/followGate";
+import {
+  chartCover,
+  NO_COVER,
+  rideCover,
+  sameCover,
+  setPane,
+  visibleMiddle,
+  visibleSize,
+  type Cover,
+} from "./core/shell/geometry";
+import { motionBusy, whenCalm } from "./core/shell/motion/busy";
 import { trackUserGestures, userGestureActive } from "./core/map/userGesture";
 import type { ChartKeyNav } from "./core/map/keyNav";
 import { pluginBandOverlayIds, type PluginMapAttachment } from "./plugins";
@@ -145,10 +163,15 @@ class NauticalScaleControl implements maplibregl.IControl {
     this.container.remove();
   }
 
+  /** Zoom and latitude the bar was drawn for; nothing else changes it. */
+  private drawn = "";
+
   private readonly update = () => {
-    const el = this.map.getContainer();
-    const y = el.clientHeight / 2;
-    const x = el.clientWidth / 2;
+    const at = this.map.getCenter();
+    const key = `${this.map.getZoom().toFixed(4)}/${at.lat.toFixed(3)}`;
+    if (key === this.drawn) return; // a pan frame: no layout work
+    this.drawn = key;
+    const { x, y } = this.map.project(at);
     const meters = this.map
       .unproject([x - SCALE_MAX_WIDTH / 2, y])
       .distanceTo(this.map.unproject([x + SCALE_MAX_WIDTH / 2, y]));
@@ -316,24 +339,42 @@ const CENTRE_ZOOM = 14;
  * lock with no room to move reads as clinging, not following. */
 const FOLLOW_EDGE_MARGIN = 24; // px
 
+/** The boat's held spot is kept this far inside a small visible part: more than
+ * the margin above, so rounding never reads it as out of frame. */
+const FOLLOW_HOLD_MARGIN = FOLLOW_EDGE_MARGIN + 12;
+
+/** Nearer its spot than this, the boat needs no camera move. Without it a boat
+ * at rest keeps the map drawing every frame for moves nobody can see. */
+const FOLLOW_MIN_MOVE_PX = 0.5;
+
+/** The one glide after the shell has covered or uncovered chart. */
+const COVER_GLIDE_MS = 450;
+const COVER_GLIDE_EASING = (t: number) => 1 - (1 - t) ** 3;
+
+/** How often the view centre is reported during a move, ms. */
+const CENTRE_REPORT_MS = 250;
+
 /** Upper bound on the map's render resolution; see the `pixelRatio` option. */
 const MAX_PIXEL_RATIO = 2;
 const cappedPixelRatio = () => Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
 
 /** Follow-boat pan geometry, pure so it's unit-testable without a live map:
  * given the boat's projected screen point and container size, whether it's
- * still in frame and its pixel offset from centre (`[0,0]` = centred). */
+ * still in frame and its pixel offset from centre (`[0,0]` = centred). Both
+ * for the part of the container `hidden` leaves visible. */
 export function followFrame(
   point: { x: number; y: number },
   size: { width: number; height: number },
   margin = 0,
+  hidden: Cover = NO_COVER,
 ): { inFrame: boolean; offset: [number, number] } {
   const inFrame =
-    point.x >= margin &&
-    point.x <= size.width - margin &&
-    point.y >= margin &&
-    point.y <= size.height - margin;
-  return { inFrame, offset: [point.x - size.width / 2, point.y - size.height / 2] };
+    point.x >= hidden.left + margin &&
+    point.x <= size.width - hidden.right - margin &&
+    point.y >= hidden.top + margin &&
+    point.y <= size.height - hidden.bottom - margin;
+  const mid = visibleMiddle(size, hidden);
+  return { inFrame, offset: [point.x - mid.x, point.y - mid.y] };
 }
 
 /** The chart style for the current props. Reactive (reads every input), so
@@ -874,7 +915,8 @@ const MapView: Component<MapViewProps> = (props) => {
   // `buttonVisible()` hides it on iOS (no Fullscreen API) and an installed
   // Android PWA (manifest already forces fullscreen).
   const fullscreen = createFullscreen();
-  // Boat's target pixel offset from container centre while following,
+  // Boat's target pixel offset from the centre of the VISIBLE chart (what the
+  // shell leaves, core/shell/geometry.ts) while following,
   // `[dx, dy]`; `[0,0]` = centred. Down is +y (MapLibre screen coordinates).
   const [followOffset, setFollowOffset] = createSignal<[number, number]>([0, 0]);
   // Set in onMount — the follow handlers need the real map; `wireMap`'s
@@ -883,6 +925,10 @@ const MapView: Component<MapViewProps> = (props) => {
   // The follow gate's `cancel`, also set in onMount (`centreBoat` is defined
   // before the gate exists).
   let cancelCrewMove = () => {};
+  // Set in onMount: give the map the shell's current cover as its padding
+  // without moving the picture, and keep follow off a camera move of our own.
+  let matchCover = () => {};
+  let holdFollowFor = (_ms: number) => {};
   // The same map as a SIGNAL, so JSX pinned markers can render the moment the
   // map exists. Kept apart from `mapRef` because reading that from JSX isn't reactive.
   const [readyMap, setReadyMap] = createSignal<maplibregl.Map>();
@@ -892,7 +938,8 @@ const MapView: Component<MapViewProps> = (props) => {
   // Follow geometry against the LIVE map: where the boat projects on screen
   // and whether it's inside the margin-inset frame. ONE definition shared by
   // the pause gate, pan-end re-snap and desktop activate, so "on-screen"
-  // means the same thing everywhere.
+  // means the same thing everywhere. The map's padding is the cover it was
+  // last given, which is what its centre and every `offset` count from.
   const projectBoat = (): { inFrame: boolean; offset: [number, number] } | null => {
     const boat = props.signalk.self();
     const m = mapRef;
@@ -902,6 +949,7 @@ const MapView: Component<MapViewProps> = (props) => {
       m.project([boat.lng, boat.lat]),
       { width: el.clientWidth, height: el.clientHeight },
       FOLLOW_EDGE_MARGIN,
+      m.getPadding() as Cover,
     );
   };
 
@@ -914,6 +962,7 @@ const MapView: Component<MapViewProps> = (props) => {
     const m = mapRef;
     if (!boat || !m) return;
     cancelCrewMove();
+    matchCover();
     setFollowOffset([0, 0]);
     m.easeTo(
       {
@@ -927,6 +976,8 @@ const MapView: Component<MapViewProps> = (props) => {
       },
       { mivnavAuto: true },
     );
+    // A fix landing mid-ease would replace it and leave the zoom half way.
+    holdFollowFor(FOLLOW_EASE_MS);
   };
 
   // Follow button gesture split (phone AND desktop): TAP activates+centres, HOLD past the threshold
@@ -997,6 +1048,16 @@ const MapView: Component<MapViewProps> = (props) => {
       validateStyle: !import.meta.env.PROD,
     });
     skipStyleValidation(map);
+    installQuietWrites(map);
+    // The shell may be up already: open with the boat's last place in the
+    // middle of what it leaves visible.
+    const syncPane = () => setPane({ width: container.clientWidth, height: container.clientHeight });
+    syncPane();
+    map.on("resize", syncPane);
+    const cover0 = untrack(chartCover);
+    if (!sameCover(cover0, NO_COVER)) {
+      map.jumpTo({ center: map.getCenter(), padding: cover0 }, { mivnavAuto: true });
+    }
     loadStyleNow(map, initialStyle);
     onCleanup(warmShaders(map));
     onCleanup(warmGlyphs(map, initialStyle.glyphs));
@@ -1020,6 +1081,12 @@ const MapView: Component<MapViewProps> = (props) => {
       union: () => props.ochartsUnion?.() ?? "all",
     });
     map.addControl(scaleBadge, "bottom-left");
+    // MapLibre's corners hold the zoom buttons and the scale; they stay put in
+    // the DOM and move with the shell by transform.
+    for (const corner of ["bottom-left", "bottom-right"] as const) {
+      const el = container.querySelector<HTMLElement>(`.maplibregl-ctrl-${corner}`);
+      if (el) onCleanup(rideCover(el, corner));
+    }
     createEffect(
       on(
         () => [props.disabledSets(), props.ochartsUnion?.(), props.sets()],
@@ -1052,7 +1119,9 @@ const MapView: Component<MapViewProps> = (props) => {
     // chart is never glided back to an older spot; only the follow button
     // (`centreBoat`) centres. ("it should not move the map to center the
     // boat if i did not press the button".)
+    let crewMovedSinceCover = false;
     const crewMove = createFollowMoveGate(() => {
+      crewMovedSinceCover = true;
       if (!followActive()) return;
       const frame = projectBoat();
       if (!frame) return;
@@ -1060,10 +1129,24 @@ const MapView: Component<MapViewProps> = (props) => {
       // else: off-screen — leave paused (do NOT disengage).
     });
     cancelCrewMove = crewMove.cancel;
-    const recentre = () => {
+    const visible = () =>
+      visibleSize(
+        { width: container.clientWidth, height: container.clientHeight },
+        map.getPadding() as Cover,
+      );
+    const recentre = (duration = FOLLOW_EASE_MS, easing = FOLLOW_EASING) => {
       const boat = props.signalk.self();
-      const offset = followOffset();
       if (!boat) return;
+      // With part of the chart covered the held spot may be under the shell.
+      const offset = sameCover(map.getPadding() as Cover, NO_COVER)
+        ? followOffset()
+        : holdInside(followOffset(), visible(), FOLLOW_HOLD_MARGIN);
+      const now = projectBoat();
+      if (
+        now &&
+        Math.hypot(now.offset[0] - offset[0], now.offset[1] - offset[1]) < FOLLOW_MIN_MOVE_PX
+      )
+        return;
       const center: [number, number] = [boat.lng, boat.lat];
       // Tagged AUTO so it's never read as the crew panning; centre only, so
       // the crew's zoom is untouched (initialView/goto/info-marker's rule).
@@ -1071,16 +1154,31 @@ const MapView: Component<MapViewProps> = (props) => {
         {
           center,
           offset,
-          duration: prefersReducedMotion() ? 0 : FOLLOW_EASE_MS,
-          easing: FOLLOW_EASING,
+          duration: prefersReducedMotion() ? 0 : duration,
+          easing,
         },
         { mivnavAuto: true },
       );
     };
-    createEffect(() => {
-      if (!followActive()) return;
-      followOffset(); // a crew move's re-based offset wakes the follow
-      const frame = projectBoat(); // reads self() → re-runs on every fix
+    // A camera move of our own that a fix must not cut short, set right after
+    // it starts. Over at its `moveend`, or when the crew takes the chart; the
+    // timer is for a move that had nowhere to go.
+    let ownMove: ReturnType<typeof setTimeout> | undefined;
+    const endOwnMove = () => {
+      clearTimeout(ownMove);
+      ownMove = undefined;
+    };
+    holdFollowFor = (ms) => {
+      endOwnMove();
+      if (prefersReducedMotion()) return;
+      ownMove = setTimeout(() => {
+        ownMove = undefined;
+        follow();
+      }, ms + 200);
+    };
+    const follow = () => {
+      if (!followActive() || ownMove !== undefined) return;
+      const frame = projectBoat();
       // Stands down for a crew move in flight (pan / zoom / go-to), for
       // fingers on the glass or a held mouse button (an easeTo would CANCEL
       // that gesture — core/map/userGesture.ts), and PAUSES with the boat
@@ -1094,10 +1192,121 @@ const MapView: Component<MapViewProps> = (props) => {
       )
         return;
       recentre();
+    };
+    // By value: a snapshot that brings no new position is no reason to look.
+    const boatAt = createMemo<[number, number] | null>(
+      () => {
+        const b = props.signalk.self();
+        return b ? [b.lng, b.lat] : null;
+      },
+      null,
+      { equals: (a, b) => a === b || (!!a && !!b && a[0] === b[0] && a[1] === b[1]) },
+    );
+    // Gliding the chart draws every frame, so it lets a shell movement finish
+    // first. One wait at a time: fixes keep coming, and must not push it on.
+    let followWait: (() => void) | undefined;
+    createEffect(() => {
+      if (!followActive()) return;
+      followOffset(); // a crew move's re-based offset wakes the follow
+      boatAt(); // re-runs on every fix that moves the boat
+      if (followWait) return;
+      let ran = false;
+      const cancel = whenCalm(() => {
+        ran = true;
+        followWait = undefined;
+        untrack(follow);
+      });
+      if (!ran) followWait = cancel;
     });
+
+    // The shell's cover becomes the map's own padding, so everything that says
+    // "centre" (go-to, fits, the zoom buttons, keys) means the visible part.
+    // See docs/architecture/chart-cover.md.
+    const setPadding = (centre?: maplibregl.LngLat) => {
+      const padding = untrack(chartCover);
+      const mid = visibleMiddle(
+        { width: container.clientWidth, height: container.clientHeight },
+        padding,
+      );
+      // By default the new middle's own position: the picture stays still.
+      map.jumpTo({ center: centre ?? map.unproject([mid.x, mid.y]), padding }, { mivnavAuto: true });
+    };
+    const coverIsSet = () => sameCover(untrack(chartCover), map.getPadding() as Cover);
+    matchCover = () => {
+      if (!coverIsSet()) setPadding();
+    };
+    let opening = true; // nobody has seen the chart yet (boot, below)
+    let coverFrame = 0;
+    let coverRetry: ReturnType<typeof setTimeout> | undefined;
+    let coverWait: (() => void) | undefined;
+    const applyCover = () => {
+      coverWait = undefined;
+      if (coverIsSet()) return;
+      if (opening) return setPadding(map.getCenter());
+      if (motionBusy()) {
+        coverWait = whenCalm(applyCover);
+        return;
+      }
+      // A jump would cancel the crew's own gesture or go-to: wait for its end.
+      if (crewMove.moving() || userGestureActive(map)) {
+        coverRetry = setTimeout(applyCover, 100);
+        return;
+      }
+      const before = projectBoat();
+      endOwnMove();
+      setPadding();
+      if (!followActive() || !before) return;
+      const now = projectBoat()!;
+      const step = coverStep({
+        shownBefore: before.inFrame,
+        crewMoved: crewMovedSinceCover,
+        shownNow: now.inFrame,
+      });
+      if (step === "adopt") setFollowOffset(now.offset);
+      else if (step === "glide") {
+        recentre(COVER_GLIDE_MS, COVER_GLIDE_EASING);
+        holdFollowFor(COVER_GLIDE_MS);
+      }
+    };
+    const stopCoverWork = () => {
+      cancelAnimationFrame(coverFrame);
+      clearTimeout(coverRetry);
+      coverWait?.();
+      coverWait = undefined;
+    };
+    createEffect(
+      on(
+        chartCover,
+        () => {
+          crewMovedSinceCover = false;
+          stopCoverWork();
+          // Next frame: parts of the shell that change together give one glide.
+          coverFrame = requestAnimationFrame(() => untrack(applyCover));
+        },
+        { defer: true },
+      ),
+    );
+    onCleanup(() => {
+      stopCoverWork();
+      endOwnMove();
+      followWait?.();
+    });
+
     const onDragStart = () => crewMove.dragstart();
-    const onMoveStart = (e?: FollowMoveEvent) => crewMove.movestart(e);
-    const onMoveEnd = (e?: FollowMoveEvent) => crewMove.moveend(e);
+    const onMoveStart = (e?: FollowMoveEvent) => {
+      if (!e?.mivnavAuto) {
+        opening = false;
+        endOwnMove();
+      }
+      crewMove.movestart(e);
+    };
+    const onMoveEnd = (e?: FollowMoveEvent) => {
+      crewMove.moveend(e);
+      if (e?.mivnavAuto && ownMove !== undefined) {
+        endOwnMove();
+        untrack(follow); // what the boat did meanwhile
+      }
+    };
     map.on("dragstart", onDragStart);
     map.on("movestart", onMoveStart);
     map.on("moveend", onMoveEnd);
@@ -1123,16 +1332,27 @@ const MapView: Component<MapViewProps> = (props) => {
           },
         }),
       );
-    // Search overlay's proximity sort (App.tsx): view centre reported on every
-    // move, not just `moveend`, so a search fired mid-pan gets a fresh point.
-    const onCenterMove = () => props.onCenterChange?.(map.getCenter());
-    onCenterMove();
+    // Search overlay's proximity sort (App.tsx): view centre reported during a
+    // move, not just at its end, so a search fired mid-pan gets a fresh point.
+    // A few times a second is fresh enough; every frame re-ran its readers.
+    let centreAt = -Infinity;
+    const reportCentre = () => {
+      centreAt = performance.now();
+      props.onCenterChange?.(map.getCenter());
+    };
+    const onCenterMove = () => {
+      if (performance.now() - centreAt >= CENTRE_REPORT_MS) reportCentre();
+    };
+    reportCentre();
     map.on("move", onCenterMove);
+    map.on("moveend", reportCentre);
     onCleanup(() => {
       map.off("dragstart", onDragStart);
       map.off("movestart", onMoveStart);
       map.off("moveend", onMoveEnd);
       map.off("move", onCenterMove);
+      map.off("moveend", reportCentre);
+      map.off("resize", syncPane);
       mapRef = undefined;
       setReadyMap(undefined);
     });
@@ -1216,6 +1436,7 @@ const MapView: Component<MapViewProps> = (props) => {
       }
     }, 1000);
     const stop = () => {
+      opening = false;
       clearInterval(watchdog);
       map.off("render", check);
       map.off("styledata", readSources);
@@ -1306,6 +1527,8 @@ const MapView: Component<MapViewProps> = (props) => {
       const target = props.goto?.();
       if (!target) return;
       const center: [number, number] = [target.lng, target.lat];
+      // Into the middle of what the shell leaves visible now.
+      untrack(() => matchCover());
       // Keep the crew's working zoom (same rule as initialView.ts/info/marker.ts).
       map.easeTo({ center, duration: prefersReducedMotion() ? 0 : 500 });
       clearGotoTimer();
@@ -1334,6 +1557,15 @@ const MapView: Component<MapViewProps> = (props) => {
 
     onCleanup(() => map.remove());
   });
+
+  // Height for a button stack standing `foot` px off the visible bottom: with
+  // chart covered it wraps into a second column rather than run out of the top.
+  // Changes only at rest; nothing covered leaves it as it always was.
+  const stackRoom = (foot: number): string | undefined => {
+    const c = chartCover();
+    if (sameCover(c, NO_COVER)) return undefined;
+    return `calc(100% - ${c.top + c.bottom + foot + 8}px)`;
+  };
 
   // The single follow-boat button, shared by the phone and desktop stacks.
   const followButton = () => (
@@ -1432,7 +1664,11 @@ const MapView: Component<MapViewProps> = (props) => {
           // PHONE: bottom-aligned vertical stack, `flex-col-reverse` puts the
           // FAB at the bottom with tools ascending above it. Container is
           // pointer-transparent; only the buttons take taps.
-          <div class="pointer-events-none absolute bottom-4 right-2.5 z-10 flex flex-col-reverse items-center gap-2">
+          <div
+            ref={(el) => onMount(() => onCleanup(rideCover(el, "bottom-right")))}
+            class="pointer-events-none absolute bottom-4 right-2.5 z-10 flex flex-col-reverse flex-wrap-reverse content-start items-center gap-2"
+            style={{ "max-height": stackRoom(16) }}
+          >
           {followButton()}
           {/* Chart-mode tools + Layers, registry-driven so a feature's mode
               gets a button for free — same wiring the rail used. */}
@@ -1478,7 +1714,11 @@ const MapView: Component<MapViewProps> = (props) => {
       >
         {/* DESKTOP: same transparent ghost stack as phone. Anchored
             `bottom-[84px]` to clear the maplibre zoom control in this corner. */}
-        <div class="pointer-events-none absolute bottom-[84px] right-2.5 z-10 flex flex-col-reverse items-center gap-2">
+        <div
+          ref={(el) => onMount(() => onCleanup(rideCover(el, "bottom-right")))}
+          class="pointer-events-none absolute bottom-[84px] right-2.5 z-10 flex flex-col-reverse flex-wrap-reverse content-start items-center gap-2"
+          style={{ "max-height": stackRoom(84) }}
+        >
           {followButton()}
           <For each={modeList()}>
             {(mode) => (
