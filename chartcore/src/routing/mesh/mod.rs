@@ -12,33 +12,48 @@
 //!
 //! 1. opens the triangles this draft and mast height can use and indexes
 //!    the shoreline between them and the rest ([`layer`]);
-//! 2. finds the cheapest chain of triangle-edge points (A*), and pulls it
-//!    tight like a rubber band, by cost rather than by length ([`search`]);
-//! 3. is checked, leg by leg, against the standard router's own hard
+//! 2. groups them into patches of connected water, small near things and
+//!    large where there is nothing, linked into a network of the ways past
+//!    and between everything charted ([`net`], [`trip`]). However coarse a
+//!    patch is, it touches its neighbours exactly where the water does, so
+//!    no passage is lost;
+//! 3. picks the way there on that network, and other ways that differ in
+//!    kind ([`ways`]); lays the exact line along each and pulls it tight
+//!    like a rubber band, by cost rather than by length ([`band`]); and
+//!    compares exactly where the network cannot tell ([`rivals`],
+//!    [`closer`], on the triangles themselves with [`search`]);
+//! 4. is checked, leg by leg, against the standard router's own hard
 //!    constraints built from the current charts ([`check`]). A leg that
 //!    fails has its triangles banned and the search runs again; the caller
 //!    never returns a route that still fails.
 //!
-//! Step 3 is what makes the mesh safe to be approximate: it guides, the
+//! Step 4 is what makes the mesh safe to be approximate: it guides, the
 //! charts decide.
 //!
 //! Coordinates are the crate's world units (`coords`), y south, as `f64`
 //! in the search and exact `i32` in the mesh.
 
+mod band;
 pub mod build;
 pub mod check;
+mod closer;
 pub mod extract;
 mod index;
 pub mod layer;
+mod net;
 mod node;
+mod rivals;
 pub mod search;
 pub mod store;
+mod trip;
+pub mod ways;
 
 pub use build::{build_mesh, MeshStats};
 pub use check::{LegCheck, RouteCheck};
 pub use extract::{extract, MeshInput};
 pub use layer::{Layer, LayerParams, Weights};
-pub use search::{find_route, MeshRoute, NoRoute};
+pub use search::{MeshRoute, NoRoute};
+pub use ways::find_ways;
 
 /// A point in world units.
 pub type P = [f64; 2];
@@ -123,6 +138,63 @@ impl Mesh {
 
     pub(crate) fn corners(&self, t: u32) -> [P; 3] {
         self.tris[t as usize].v.map(|v| self.p(v))
+    }
+
+    /// Renumber triangles and vertices along a space-filling curve: what lies
+    /// close by on the water then lies close by in memory, and every walk and
+    /// search waits less for it.
+    pub fn sort_by_place(&mut self) {
+        use rayon::prelude::*;
+        // Interleave the bits of x and y.
+        let spread = |v: u32| {
+            let mut x = u64::from(v);
+            for (s, m) in [
+                (16, 0x0000_FFFF_0000_FFFF),
+                (8, 0x00FF_00FF_00FF_00FF),
+                (4, 0x0F0F_0F0F_0F0F_0F0F),
+                (2, 0x3333_3333_3333_3333),
+                (1, 0x5555_5555_5555_5555),
+            ] {
+                x = (x | x << s) & m;
+            }
+            x
+        };
+        let place = |p: [i32; 2]| {
+            let [x, y] = p.map(|v| (v as u32) ^ (1 << 31));
+            spread(x) | spread(y) << 1
+        };
+        let order = |keys: Vec<u64>| {
+            let mut old: Vec<u32> = (0..keys.len() as u32).collect();
+            old.par_sort_unstable_by_key(|i| (keys[*i as usize], *i));
+            let mut new = vec![0u32; old.len()];
+            old.iter().zip(0..).for_each(|(o, n)| new[*o as usize] = n);
+            (old, new)
+        };
+        let (old_v, new_v) = order(self.verts.par_iter().map(|v| place(*v)).collect());
+        let (old_t, new_t) = order(
+            self.tris
+                .par_iter()
+                .map(|t| {
+                    let v = t.v.map(|v| self.verts[v as usize]);
+                    place(
+                        [0, 1].map(|k| (v.iter().map(|p| i64::from(p[k])).sum::<i64>() / 3) as i32),
+                    )
+                })
+                .collect(),
+        );
+        self.verts = old_v.par_iter().map(|o| self.verts[*o as usize]).collect();
+        self.tris = old_t
+            .par_iter()
+            .map(|o| {
+                let t = self.tris[*o as usize];
+                Tri {
+                    v: t.v.map(|v| new_v[v as usize]),
+                    n: t.n
+                        .map(|n| if n == NONE { NONE } else { new_t[n as usize] }),
+                    ..t
+                }
+            })
+            .collect();
     }
 
     pub(crate) fn contains(&self, t: u32, q: P) -> bool {

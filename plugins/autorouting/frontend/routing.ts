@@ -10,6 +10,13 @@
 
 import type { GeoPoint } from "../../../frontend/src/core/chrome/geo";
 
+export interface PlannedWay {
+  waypoints: GeoPoint[];
+  distanceNm: number;
+  /** As `PlanResult.approximateLegs`. */
+  approximateLegs: boolean[];
+}
+
 export interface PlanResult {
   /** The real path: `[from, to]` when nothing was in the way, or a bent
    * multi-point route around charted danger — never empty. */
@@ -40,6 +47,9 @@ export interface PlanResult {
    * "check this stretch manually" flag, not a warning of danger. `[]`
    * (never `undefined`) when the backend sent none. */
   checkManuallyLegs: boolean[];
+  /** Other ways there, different in kind and close to this one (round an
+   * island the other side), the better ones first. `[]` without any. */
+  alternatives: PlannedWay[];
   /** Present only when `planRoute` was called with `debug: true` — one
    * entry per search worth showing (the direct search, or each stitched
    * leg the fine search rejected), each the box it looked in and, for a
@@ -181,6 +191,11 @@ export async function planRoute(
     warnings: string[];
     approximate_legs: boolean[];
     check_manually_legs: boolean[];
+    alternatives?: {
+      waypoints: { lat: number; lon: number }[];
+      distance_nm: number;
+      approximate_legs: boolean[];
+    }[];
     debug_legs:
       | {
           bbox?: [number, number, number, number];
@@ -217,6 +232,11 @@ export async function planRoute(
     // (`groupApproximateRuns`-shaped indexing, `.some()`) expects a real
     // array, never `undefined`.
     checkManuallyLegs: body.check_manually_legs ?? [],
+    alternatives: (body.alternatives ?? []).map((way) => ({
+      waypoints: way.waypoints.map((w) => ({ lng: w.lon, lat: w.lat })),
+      distanceNm: way.distance_nm,
+      approximateLegs: way.approximate_legs,
+    })),
     debugLegs: body.debug_legs?.map((leg) => ({
       bbox: leg.bbox,
       hazardRings: leg.hazard_rings ? ringsToPts(leg.hazard_rings) : undefined,

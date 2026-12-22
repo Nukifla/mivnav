@@ -1,6 +1,7 @@
 import Anchor from "lucide-solid/icons/anchor";
 import ArrowLeftRight from "lucide-solid/icons/arrow-left-right";
 import ChevronRight from "lucide-solid/icons/chevron-right";
+import GitFork from "lucide-solid/icons/git-fork";
 import GripVertical from "lucide-solid/icons/grip-vertical";
 import List from "lucide-solid/icons/list";
 import LoaderCircle from "lucide-solid/icons/loader-circle";
@@ -87,6 +88,52 @@ const SectionLabel: Component<{ children: JSX.Element; trailing?: JSX.Element }>
     {props.trailing}
   </div>
 );
+
+// ── The ways to choose from ───────────────────────────────────────────────
+//
+// One row of buttons per leg the router found more than one way for; the map
+// draws the ones not taken faintly. Titled by its stops only when the route
+// has several legs to tell apart.
+const Ways: Component<{ route: RouteEditorModel }> = (props) => {
+  const name = (id: string) => props.route.draftStops().find((s) => s.id === id)?.name ?? "";
+  return (
+    <For each={props.route.wayChoices()}>
+      {(choice) => (
+        <div class="mt-3" role="group" aria-label="Ways to choose from">
+          <p class="mb-1 truncate text-[11px] text-fg-3">
+            {props.route.draftStops().length > 2
+              ? `Ways ${name(choice.fromId)} → ${name(choice.toId)}`
+              : "Ways to choose from"}
+          </p>
+          <div class="flex gap-1.5">
+            <For each={choice.ways}>
+              {(way, i) => (
+                <button
+                  type="button"
+                  aria-pressed={i() === choice.chosen}
+                  onClick={() => void props.route.chooseWay(choice.fromId, i())}
+                  class="min-w-0 flex-1 rounded-lg border px-2 py-1.5 pointer-coarse:py-2.5"
+                  classList={{
+                    "border-accent bg-chrome-2 text-fg": i() === choice.chosen,
+                    "border-line-2 text-fg-2 hover:bg-chrome-2": i() !== choice.chosen,
+                  }}
+                >
+                  <span class="block font-mono text-[13px] font-semibold tabular-nums">
+                    {wayLength(way.distanceNm)} nm
+                  </span>
+                  <span class="block truncate text-[10px] text-fg-3">
+                    {i() === 0 ? "Recommended" : `${way.waypoints.length - 2} turns`}
+                  </span>
+                </button>
+              )}
+            </For>
+          </div>
+        </div>
+      )}
+    </For>
+  );
+};
+const wayLength = (nm: number): string => nm.toFixed(nm < 100 ? 1 : 0);
 
 // ── The From/Stop/To row ──────────────────────────────────────────────────
 //
@@ -552,6 +599,7 @@ const SheetSections: Component<{
         <Show when={m.editorHint()}>
           <p class="mt-1 text-[11px] leading-snug text-fg-3">{m.editorHint()}</p>
         </Show>
+        <Ways route={m} />
       </Show>
 
       <section class="mt-4">
@@ -801,6 +849,8 @@ const MetricTile: Component<{
   );
 };
 
+const BAR_WAY_BTN =
+  "flex size-9 shrink-0 items-center justify-center rounded-full border border-line-2 text-fg-2 active:bg-chrome-2 pointer-coarse:size-11";
 const BAR_START_BTN =
   "flex size-9 shrink-0 items-center justify-center rounded-full border border-accent bg-accent text-accent-fg active:brightness-110 disabled:opacity-40 pointer-coarse:size-11";
 
@@ -945,6 +995,25 @@ const RouteBar: Component<{
             class="flex shrink-0 items-center gap-1.5 border-l border-line px-2"
             classList={{ "flex-col justify-center": stops().length === 0 }}
           >
+            {/* The next way there, so they can be compared on the chart. With
+                choices on several legs the full sheet tells them apart. */}
+            <Show when={m.wayChoices()[0]}>
+              {(choice) => (
+                <button
+                  type="button"
+                  aria-label="Other way"
+                  title="Other way"
+                  class={BAR_WAY_BTN}
+                  onClick={() => {
+                    const c = choice();
+                    if (m.wayChoices().length > 1) props.onOpenFull();
+                    else void m.chooseWay(c.fromId, (c.chosen + 1) % c.ways.length);
+                  }}
+                >
+                  <GitFork size={16} aria-hidden="true" />
+                </button>
+              )}
+            </Show>
             <button
               type="button"
               aria-label="Start route"

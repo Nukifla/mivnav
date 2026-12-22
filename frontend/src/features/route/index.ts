@@ -458,6 +458,9 @@ export interface RouteOverlay {
   /** The same, for the To end — never falls back to anything (there is no
    * sensible default destination), so `null` until something is staged. */
   previewTo: Accessor<{ point: GeoPoint; label: string } | null>;
+  /** Other ways the planner offers, each a line to draw faintly under the
+   * route. Empty when there is no choice to make. */
+  otherWays?: Accessor<readonly (readonly GeoPoint[])[]>;
 }
 
 /** What a route EDITOR lends the overlay while it is open — the autorouting
@@ -473,6 +476,7 @@ export interface RouteEditSession {
   pending?: Accessor<Route | null>;
   previewFrom: RouteOverlay["previewFrom"];
   previewTo: RouteOverlay["previewTo"];
+  otherWays?: RouteOverlay["otherWays"];
   flashLeg: RouteOverlay["flashLeg"];
   moveWaypoint: RouteOverlay["moveWaypoint"];
   beginWaypointDrag: RouteOverlay["beginWaypointDrag"];
@@ -1030,6 +1034,7 @@ export function createRoutes(deps: {
     abortDrag: (id, at) => session()?.abortDrag(id, at),
     previewFrom: () => session()?.previewFrom() ?? null,
     previewTo: () => session()?.previewTo() ?? null,
+    otherWays: () => session()?.otherWays?.() ?? [],
     following,
     hasFix,
     goStraight,

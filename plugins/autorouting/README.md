@@ -12,7 +12,10 @@ own installed charts, avoiding what the chart says is unsafe.
 - **Two routers**, picked in Settings → Routes → Auto-routing → Router
   (`engine`). "Standard" is the search above. "Mesh" plans on a precomputed
   triangle mesh of the charts, then checks every leg against the current
-  charts; what it cannot plan, the standard router does, saying why.
+  charts; what it cannot plan, the standard router does, saying why. Where
+  two ways that differ in kind are close (round Skagen or through the
+  Limfjord) it gives both: pick one in the route sheet, the others are drawn
+  faintly.
 - **Route check** (`POST /routing/verify`): flags legs of an existing
   route that cross charted hazards.
 - **Precomputed `.mivnav` graphs** (`/routing/mivnav/build`, `/artifacts`):

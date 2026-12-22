@@ -138,7 +138,9 @@ pub fn build_mesh(
     report(4, "writing the mesh");
     stats.vertices = verts.len();
     stats.triangles = tris.len();
-    Ok((Mesh { verts, tris, marks }, stats))
+    let mut mesh = Mesh { verts, tris, marks };
+    mesh.sort_by_place();
+    Ok((mesh, stats))
 }
 
 /// A sounding no shallower than the depth area it lies in blocks nothing the

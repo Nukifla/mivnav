@@ -288,6 +288,62 @@ def test_a_route_that_stays_illegal_is_never_returned(client: TestClient, monkey
     _fell_back(_plan(client), "could not be moved clear")
 
 
+def _with_a_second_way(monkeypatch) -> list:
+    """The search also finds a way through a spot north of the start.
+    Returns the places it was told to avoid, per search."""
+    real, asked = chartcore.mesh_route, []
+
+    def search(*args, avoid, **kw):
+        asked.append(list(avoid))
+        found = real(*args, avoid=avoid, **kw)
+        way = found["ways"][0]
+        (lon, lat), *rest = way["waypoints"]
+        other = {**way, "waypoints": [(lon, lat), (lon, lat + 0.0005), *rest]}
+        return {"ways": [way, other]}
+
+    monkeypatch.setattr(mesh_plan.chartcore, "mesh_route", search)
+    return asked
+
+
+class _RefuseLong(_Check):
+    """Refuses every route with more than `legs` legs."""
+
+    def __init__(self, legs: int) -> None:
+        super().__init__(bad=0)
+        self.legs = legs
+
+    def check(self, waypoints):
+        self.bad = 10**6 if len(waypoints) - 1 > self.legs else 0
+        return super().check(waypoints)
+
+
+def test_another_way_that_is_close_comes_along(client: TestClient, monkeypatch) -> None:
+    _build(client)
+    assert _plan(client)["alternatives"] == []
+    asked = _with_a_second_way(monkeypatch)
+    plan = _plan(client)
+    (other,) = plan["alternatives"]
+    legs = len(other["waypoints"]) - 1
+    assert legs == len(plan["waypoints"])  # one bend more than the best
+    assert len(other["approximate_legs"]) == len(other["check_manually_legs"]) == legs
+    assert other["distance_nm"] > plan["distance_nm"]
+    assert asked == [[]]
+
+
+def test_another_way_the_charts_refuse_is_not_offered(client: TestClient, monkeypatch) -> None:
+    _build(client)
+    best = _plan(client)
+    asked = _with_a_second_way(monkeypatch)
+    legs = len(best["waypoints"]) - 1
+    monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", _RefuseLong(legs))
+    plan = _plan(client)
+    assert plan["engine"] == "mesh" and plan["alternatives"] == []
+    assert plan["waypoints"] == best["waypoints"]  # the legal best is kept
+    # Searched for a legal one, but not for ever.
+    assert 1 < len(asked) <= 1 + mesh_plan.MAX_EXTRA_ATTEMPTS
+    assert asked[0] == [] and asked[-1]
+
+
 # -- building ------------------------------------------------------------------
 
 

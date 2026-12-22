@@ -38,6 +38,9 @@ const ACTIVE_LEG_LAYER = "route-active-leg";
 // where `ROUTE_LINE_LAYER` would have, so the mode's own line-layer hit
 // test already covers it.
 const ROUTE_WARN_LAYER = "route-warn-line";
+// Other ways the planner offers (`RouteOverlay.otherWays`): the route's own
+// colour, faint and thin, so they read as "or this way". Not hit-tested.
+const ROUTE_OTHER_LAYER = "route-other-ways";
 
 // Boat → active waypoint, dashed/accent-coloured so it reads as steering
 // intent, not part of the route. Not hit-tested, so the mode never names it.
@@ -65,6 +68,7 @@ const ROUTE_BENDS_LAYER = "route-bends";
  * own bends under the stop handles, the active ring over both.
  */
 export const ROUTE_LAYER_IDS = [
+  ROUTE_OTHER_LAYER,
   ROUTE_LINE_LAYER,
   // Right after the real line — a stub reads as "part of this same
   // route", not a separate thing, so it belongs at the same tier.
@@ -208,6 +212,7 @@ const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
 
 const KIND = {
   line: "line",
+  other: "other",
   warn: "warn",
   activeLeg: "active-leg",
   steer: "steer",
@@ -243,6 +248,15 @@ export function ensureRouteLayers(map: MLMap, paint: RoutePaint): void {
   const layer = (spec: Parameters<MLMap["addLayer"]>[0]) => {
     if (!map.getLayer(spec.id)) addLayer(map, spec);
   };
+
+  layer({
+    id: ROUTE_OTHER_LAYER,
+    type: "line",
+    source: SOURCE,
+    filter: isKind(KIND.other),
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-opacity": 0.5 },
+  });
 
   // Solid: a route is a plan for a thing that will be there, unlike the
   // dashed measure line, which is only a question.
@@ -352,6 +366,8 @@ export function applyRoutePaint(map: MLMap, { palette, density }: RoutePaint): v
   const setLayout = (id: string, prop: string, value: unknown) => {
     if (map.getLayer(id)) map.setLayoutProperty(id, prop, value);
   };
+  set(ROUTE_OTHER_LAYER, "line-color", c.route);
+  set(ROUTE_OTHER_LAYER, "line-width", s.line * 0.7);
   set(ROUTE_LINE_LAYER, "line-color", c.route);
   set(ROUTE_LINE_LAYER, "line-width", s.line);
   // The approximate stub(s): bare, not per-palette (see `ROUTE_WARNING`'s
@@ -440,6 +456,17 @@ export function updateRouteData(map: MLMap, model: RouteOverlay | undefined): vo
       type: "Feature",
       properties: { kind: KIND.wp, id: "preview-to" },
       geometry: { type: "Point", coordinates: [previewTo.point.lng, previewTo.point.lat] },
+    });
+  }
+
+  for (const way of model.otherWays?.() ?? []) {
+    features.push({
+      type: "Feature",
+      properties: { kind: KIND.other },
+      geometry: {
+        type: "LineString",
+        coordinates: unwrappedLine(way.map((p) => ({ lat: p.lat, lon: p.lng }))),
+      },
     });
   }
 

@@ -34,7 +34,9 @@ use crate::coverage::cell_coverage;
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 use crate::routing::artifact::constraints::*;
 use crate::routing::buoyage::{buoy_marks, CardinalQuadrant, LateralSide, MarkKind};
-use crate::routing::hazards::{is_openable_bridge, radius_world_units, restricts_passage};
+use crate::routing::hazards::{
+    asks_for_caution, is_openable_bridge, radius_world_units, restricts_passage,
+};
 use crate::routing::preference::CATZOC_LOW_CONFIDENCE_MIN;
 
 /// Soundings and dangers deeper than this block no sailing boat.
@@ -321,7 +323,7 @@ fn tagged_features(cell: &Cell) -> Vec<Tagged<geo::Polygon<f64>>> {
                 let flag = if area { FLAG_CAUTION } else { FLAG_RESTRICTED };
                 add(f, ANY, ANY, ANY, flag)
             }
-            _ if area && CAUTION_AVOID_CLASSES.contains(&class) => {
+            _ if area && CAUTION_AVOID_CLASSES.contains(&class) && asks_for_caution(f) => {
                 add(f, ANY, ANY, ANY, FLAG_CAUTION)
             }
             _ if area && TSS_AVOID_CLASSES.contains(&class) => add(f, ANY, ANY, ANY, FLAG_TSS),

@@ -601,6 +601,104 @@ describe("setStop / insertStop / choose-on-map (the From/Stop/To autorouting eng
 // resolves. Needs a fetch the test can hold open, unlike the harness default
 // (`echoStraightLinePlanFetch`, which settles on the same tick) — mirrors the
 // "gated" pattern `#RT-ADDRACE` already uses for save races.
+/** The router's answer with a second way: by (5, 5), or round by (9, 0) and (9, 9). */
+function twoWaysPlanFetch(): PlanFetch {
+  return async (url, init) => {
+    if (!url.endsWith("/routing/plan")) return new Response("null", { status: 404 });
+    const { from, to } = JSON.parse(String(init?.body));
+    const way = (bends: [number, number][], nm: number) => ({
+      waypoints: [from, ...bends.map(([lon, lat]) => ({ lat, lon })), to],
+      distance_nm: nm,
+      warnings: [STANDING_CAVEAT],
+      approximate_legs: Array(bends.length + 1).fill(false),
+      check_manually_legs: Array(bends.length + 1).fill(false),
+    });
+    const other = way([[9, 0], [9, 9]], 326.2);
+    return new Response(JSON.stringify({ ...way([[5, 5]], 265.4), alternatives: [other] }));
+  };
+}
+
+describe("choosing between ways", () => {
+  const at = (r: Route | null | undefined) => r?.waypoints.map((w) => [w.lon, w.lat]);
+  const ids = Array.from({ length: 40 }, (_, i) => `id${i}`);
+
+  test("a second way is offered, drawn faintly, and swaps in on choosing it", async () => {
+    await createRoot(async (dispose) => {
+      const h = harness(ids, twoWaysPlanFetch());
+      h.mode.enter?.();
+      await h.model.setStop({ kind: "to" }, P(10, 10), "Esbjerg");
+      const [choice] = h.model.wayChoices();
+      expect(choice!.ways.map((w) => w.distanceNm)).toEqual([265.4, 326.2]);
+      expect(choice!.chosen).toBe(0);
+      expect(h.host.model.otherWays!()).toEqual([[P(0, 0), P(9, 0), P(9, 9), P(10, 10)]]);
+
+      const [from, to] = h.model.draftStops();
+      await h.model.chooseWay(choice!.fromId, 1);
+      expect(at(h.model.draft())).toEqual([[0, 0], [9, 0], [9, 9], [10, 10]]);
+      expect(h.model.draftStops().map((s) => s.id)).toEqual([from!.id, to!.id]);
+      expect(h.model.wayChoices()[0]!.chosen).toBe(1);
+      expect(h.host.model.otherWays!()).toEqual([[P(0, 0), P(5, 5), P(10, 10)]]);
+
+      await h.model.chooseWay(choice!.fromId, 0);
+      expect(at(h.model.draft())).toEqual([[0, 0], [5, 5], [10, 10]]);
+      dispose();
+    });
+  });
+
+  test("each leg has its own choice, and a flipped route keeps them", async () => {
+    await createRoot(async (dispose) => {
+      const h = harness(ids, twoWaysPlanFetch());
+      h.mode.enter?.();
+      await h.model.setStop({ kind: "to" }, P(10, 10), "Esbjerg");
+      await h.model.insertStop(h.model.draftStops()[1]!.id, P(6, 6), "Hals");
+      expect(h.model.wayChoices()).toHaveLength(2);
+      await h.model.chooseWay(h.model.draftStops()[1]!.id, 1);
+      expect(at(h.model.draft())).toEqual([[0, 0], [5, 5], [6, 6], [9, 0], [9, 9], [10, 10]]);
+
+      h.model.reverseDraft();
+      expect(h.model.wayChoices().map((c) => c.chosen)).toEqual([1, 0]);
+      await h.model.chooseWay(h.model.draftStops()[0]!.id, 0);
+      expect(at(h.model.draft())).toEqual([[10, 10], [5, 5], [6, 6], [5, 5], [0, 0]]);
+      dispose();
+    });
+  });
+
+  test("moving a stop drops the choice until the new plan is in", async () => {
+    await createRoot(async (dispose) => {
+      const h = harness(ids, twoWaysPlanFetch());
+      h.mode.enter?.();
+      await h.model.setStop({ kind: "to" }, P(10, 10), "Esbjerg");
+      const done = h.model.setStop({ kind: "to" }, P(8, 8), "Ribe");
+      expect(h.model.wayChoices()).toEqual([]);
+      await done;
+      expect(h.model.wayChoices()).toHaveLength(1);
+      dispose();
+    });
+  });
+
+  test("Go here follows the best way, and Compare opens the choice; choosing keeps it followed", async () => {
+    await createRoot(async (dispose) => {
+      const h = harness(ids, twoWaysPlanFetch());
+      h.model.bindEnter(() => h.mode.enter?.());
+      await h.model.goTo(P(10, 10), "Esbjerg");
+      expect(at(h.client.saved.at(-1))).toEqual([[0, 0], [5, 5], [10, 10]]);
+      const notice = h.notices.find((n) => n.id === "go-here-ways")!;
+      expect(notice.detail).toBe("Following 265 nm. Also: 326 nm.");
+      expect(h.model.wayChoices()).toEqual([]); // nothing open to choose in
+
+      notice.action!.run();
+      const [choice] = h.model.wayChoices();
+      await h.model.chooseWay(choice!.fromId, 1);
+      const saved = h.client.saved.at(-1)!;
+      expect(at(saved)).toEqual([[0, 0], [9, 0], [9, 9], [10, 10]]);
+      const leg = h.client.active()!;
+      expect(leg.route_id).toBe(GO_HERE_ROUTE_ID);
+      expect(saved.waypoints.some((w) => w.id === leg.waypoint_id)).toBe(true);
+      dispose();
+    });
+  });
+});
+
 describe("optimistic placement + the `planning` indicator", () => {
   /** Parks every `/api/routing/plan` call until `release()` is called — lets
    * a test inspect the draft mid-flight, between the instant provisional

@@ -87,7 +87,8 @@ class RoutingConfig(Frozen):
     low_confidence_survey_avoidance_weight: float = Field(default=1.0, ge=0, le=5.0)
     #: Penalty per heading change, scaled by how sharp it is: at 1.0 a 45°
     #: turn costs one extra grid step, a reversal four. Discourages
-    #: zigzags, never forbids a needed turn.
+    #: zigzags, never forbids a needed turn. The mesh router charges any bend
+    #: 100 m of pleasant water per unit.
     turn_cost_weight: float = Field(default=2.0, ge=0, le=5.0)
 
     #: Charted-depth tiers above the hard floor (draft + under-keel

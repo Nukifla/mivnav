@@ -224,6 +224,17 @@ class PlanRequest(BaseModel):
     debug: bool = False
 
 
+class PlanAlternative(BaseModel):
+    """Another way there, different in kind and close to the best. Its
+    fields mean what :class:`PlanResponse`'s do."""
+
+    waypoints: list[LatLon]
+    distance_nm: float
+    warnings: list[str]
+    approximate_legs: list[bool]
+    check_manually_legs: list[bool]
+
+
 class PlanResponse(BaseModel):
     #: Always at least ``[from, to]`` — never empty, so a caller can draw a
     #: line without a length check first.
@@ -239,6 +250,9 @@ class PlanResponse(BaseModel):
     #: openable bridge this boat can't clear closed, a "may be deep
     #: enough" depth area, or endpoint grace through uncharted water.
     check_manually_legs: list[bool] = Field(default_factory=list)
+    #: Other ways to choose from, the better ones first; the route itself is
+    #: the recommended one. Only the mesh router gives any.
+    alternatives: list[PlanAlternative] = Field(default_factory=list)
     #: Present only when ``PlanRequest.debug`` was set — one entry per
     #: step (``{"step": ..., "ms": ..., "detail": ...}``), in the order
     #: they ran. See ``hazards.Timings``.
@@ -1552,7 +1566,7 @@ def _plan_via_mesh(
     """The mesh router's answer, or :class:`MeshUnavailable`. Chart sets are
     tried by how many detailed cells they have along the trip."""
     sets = sorted(_corridor_chart_sets(ocharts, a, b), key=lambda s: (-s[4], s[3], s[0]))
-    route = plan_on_mesh(
+    best, *others = plan_on_mesh(
         ocharts,
         a,
         b,
@@ -1562,6 +1576,15 @@ def _plan_via_mesh(
         [(set_id, sequence) for set_id, sequence, *_ in sets],
         timings,
     )
+    return PlanResponse(
+        **_mesh_answer(a, b, best),
+        alternatives=[PlanAlternative(**_mesh_answer(a, b, r)) for r in others],
+        engine=ENGINE_MESH,
+    )
+
+
+def _mesh_answer(a: Point, b: Point, route: MeshRoute) -> dict:
+    """What a mesh route says on the wire."""
     points = [Point(lat, lon) for lon, lat in route.waypoints]
     warnings = [
         _artifact_snap_reason(label, asked, used, snap_m)
@@ -1575,14 +1598,13 @@ def _plan_via_mesh(
         warnings.append(_DEPTH_BAND_WARNING)
     warnings.append(_MIVNAV_WARNING)
     distance_m = sum(haversine_m(p, q) for p, q in zip(points, points[1:]))
-    return PlanResponse(
-        waypoints=[LatLon(lat=p.lat, lon=p.lon) for p in points],
-        distance_nm=distance_m / _METRES_PER_NM,
-        warnings=warnings,
-        approximate_legs=[False] * (len(points) - 1),
-        check_manually_legs=route.check_manually,
-        engine=ENGINE_MESH,
-    )
+    return {
+        "waypoints": [LatLon(lat=p.lat, lon=p.lon) for p in points],
+        "distance_nm": distance_m / _METRES_PER_NM,
+        "warnings": warnings,
+        "approximate_legs": [False] * (len(points) - 1),
+        "check_manually_legs": route.check_manually,
+    }
 
 
 def _plan(

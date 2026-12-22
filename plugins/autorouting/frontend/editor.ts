@@ -39,7 +39,7 @@ import {
   type RoutesModel,
 } from "../../../frontend/src/features/route";
 import { haptic } from "../../../frontend/src/features/route/haptics";
-import { planIsUnreachable, planRoute, type PlanFetch } from "./routing";
+import { planIsUnreachable, planRoute, type PlanFetch, type PlannedWay } from "./routing";
 
 /** The `route-edit` mode's id. */
 export const ROUTE_EDIT_MODE_ID = "route-edit";
@@ -121,6 +121,17 @@ export type StopSlot = { kind: "from" } | { kind: "to" } | { kind: "stop"; id: s
  * current To). See `pickingOnMap`/`beginPickOnMap`/`openSearchForSlot`. */
 export type MapPickTarget = StopSlot | { kind: "insert"; beforeId: string };
 
+/** The ways there are to sail from one stop to the next, when the router
+ * found more than one worth choosing from. */
+export interface WayChoice {
+  fromId: string;
+  toId: string;
+  /** Best first. */
+  ways: readonly PlannedWay[];
+  /** The one the draft takes. */
+  chosen: number;
+}
+
 /** The editor's whole surface: the draft and its From/Stop/To list, GO, and
  * the planner verbs (`goTo`/`editRoute`/`newRoute`). It is also the route
  * overlay's edit session (`RouteEditSession`): the host draws `draft()` and
@@ -194,6 +205,11 @@ export interface RouteEditorModel extends RouteEditSession {
    * before this even flips true, so a pin/row appears immediately and this
    * flag only covers the gap until the real routed geometry replaces it. */
   planning: Accessor<boolean>;
+  /** The choices the draft's own legs leave open, in route order. The ways not
+   * taken are drawn faintly (`otherWays`). */
+  wayChoices: Accessor<WayChoice[]>;
+  /** Sail from the stop `fromId` by its choice's way `index`. */
+  chooseWay(fromId: string, index: number): Promise<void>;
   /** Set (or replace) one slot's point — From, To (the current last stop), or an
    * existing stop by id — and re-plan the leg(s) touching it. On a brand-new
    * draft, setting `{kind:"from"}` only STAGES the point (`fromLabel`/
@@ -440,7 +456,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
   const planLegOrFallback = async (
     from: GeoPoint,
     to: GeoPoint,
-  ): Promise<{ points: GeoPoint[]; approx: readonly boolean[] }> => {
+  ): Promise<{ points: GeoPoint[]; approx: readonly boolean[]; ways: readonly PlannedWay[] }> => {
     try {
       const p = await planRoute(from, to, undefined, fetchImpl);
       if (planIsUnreachable(p)) {
@@ -450,7 +466,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
           detail: p.warnings[0],
         });
       }
-      return { points: p.waypoints, approx: p.approximateLegs };
+      return { points: p.waypoints, approx: p.approximateLegs, ways: [p, ...p.alternatives] };
     } catch (e) {
       console.error("route: plan-to failed, falling back to a straight line", e);
       deps.notify?.({
@@ -458,7 +474,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
         title: "Couldn’t reach the router",
         detail: "Drew a straight line instead — verify manually before following.",
       });
-      return { points: [from, to], approx: [] };
+      return { points: [from, to], approx: [], ways: [] };
     }
   };
 
@@ -467,8 +483,12 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
    * point `stop: true` (keeping its id/label) and every router-inserted bend
    * `stop: false` (a fresh id, generic name) — the same per-waypoint
    * `approximate` convention `routeFromPlan` uses (waypoint `i`'s flag is the
-   * INCOMING leg's). A single seed needs no planning at all. */
-  const rebuildFromStops = async (stops: readonly StopSeed[]): Promise<Waypoint[]> => {
+   * INCOMING leg's). A single seed needs no planning at all. Legs with more
+   * than one way are added to `choices`. */
+  const rebuildFromStops = async (
+    stops: readonly StopSeed[],
+    choices: WayChoice[],
+  ): Promise<Waypoint[]> => {
     if (stops.length === 0) return [];
     if (stops.length === 1) {
       const s = stops[0]!;
@@ -478,7 +498,8 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     for (let i = 0; i < stops.length - 1; i++) {
       const a = stops[i]!;
       const b = stops[i + 1]!;
-      const { points, approx } = await planLegOrFallback(a.point, b.point);
+      const { points, approx, ways } = await planLegOrFallback(a.point, b.point);
+      if (ways.length > 1) choices.push({ fromId: a.id, toId: b.id, ways, chosen: 0 });
       // `points[0]` is `a` — already pushed as the previous pair's own
       // endpoint for every pair but the first, so only the FIRST pair
       // contributes it.
@@ -497,6 +518,69 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
   /** The stops a person actually chose, in route order — `RoutesModel`'s own
    * doc has the full contract. */
   const draftStops = createMemo<Waypoint[]>(() => draft()?.waypoints.filter((w) => w.stop) ?? []);
+
+  // Every choice from the last planning, and the last "Go here"'s. Only those
+  // the draft really has are shown: its two stops with nothing but the chosen
+  // way's bends between them. So one goes by itself when a stop moves or
+  // another route is opened, and is back when "Go here"'s route is.
+  const [knownChoices, setKnownChoices] = createSignal<readonly WayChoice[]>([]);
+  const wayChoices = createMemo<WayChoice[]>(() => {
+    const wps = draft()?.waypoints ?? [];
+    const at = (id: string) => wps.findIndex((w) => w.id === id);
+    // A saved route has been to the boat's server and back.
+    const same = (w: Waypoint, p: GeoPoint) =>
+      Math.abs(w.lat - p.lat) < 1e-6 && Math.abs(w.lon - p.lng) < 1e-6;
+    return knownChoices()
+      .filter((c) => {
+        const [a, b] = [at(c.fromId), at(c.toId)];
+        const bends = c.ways[c.chosen]!.waypoints.slice(1, -1);
+        return (
+          a >= 0 &&
+          b - a - 1 === bends.length &&
+          bends.every((p, i) => same(wps[a + 1 + i]!, p))
+        );
+      })
+      .sort((a, b) => at(a.fromId) - at(b.fromId));
+  });
+  const otherWays = createMemo(() =>
+    wayChoices().flatMap((c) => c.ways.filter((_, i) => i !== c.chosen).map((w) => w.waypoints)),
+  );
+  const chooseWay = async (fromId: string, index: number): Promise<void> => {
+    const choice = wayChoices().find((c) => c.fromId === fromId);
+    const way = choice?.ways[index];
+    if (!choice || !way || index === choice.chosen) return;
+    const wasFollowed = followingDraft();
+    const last = way.waypoints.length - 1;
+    const bends = way.waypoints.slice(1, last).map((p, i) => ({
+      id: mintId(),
+      name: "Waypoint",
+      lat: p.lat,
+      lon: p.lng,
+      approximate: way.approximateLegs[i] ?? false,
+      stop: false,
+    }));
+    patch((r) => {
+      const a = r.waypoints.findIndex((w) => w.id === fromId);
+      const b = r.waypoints.findIndex((w) => w.id === choice.toId);
+      const end = { ...r.waypoints[b]!, approximate: way.approximateLegs[last - 1] ?? false };
+      return {
+        ...r,
+        waypoints: [...r.waypoints.slice(0, a + 1), ...bends, end, ...r.waypoints.slice(b + 1)],
+      };
+    });
+    setKnownChoices((cs) => cs.map((c) => (c === choice ? { ...c, chosen: index } : c)));
+    haptic();
+    if (!wasFollowed) return scheduleSave();
+    // The point being steered to may be gone with the old way.
+    const target = startTargetId(draft()!);
+    const id = await persist();
+    if (!id) return;
+    try {
+      await client.setActive({ route_id: id, waypoint_id: target });
+    } catch (e) {
+      console.error("route: could not follow the chosen way", e);
+    }
+  };
 
   /** The synchronous, NETWORK-FREE shape of `rebuildFromStops`: straight
    * lines between consecutive seeds, `approximate: true` on every incoming
@@ -538,7 +622,9 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     try {
       const namePromise =
         named && !named.alreadyNamed ? nearestPlace(named.point, fetchImpl) : Promise.resolve(null);
-      const [resolved, waypoints] = await Promise.all([namePromise, rebuildFromStops(seeds)]);
+      const choices: WayChoice[] = [];
+      const [resolved, waypoints] = await Promise.all([namePromise, rebuildFromStops(seeds, choices)]);
+      setKnownChoices(choices);
       if (!resolved || !named) return waypoints;
       // The real re-plan already carries the coordinate label baked in (it
       // snapshotted `seeds` before the name lookup could have finished) —
@@ -738,6 +824,18 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     const r = draft();
     if (!r || r.waypoints.length < 2) return;
     setDraft(reverseWaypoints(r));
+    setKnownChoices((cs) =>
+      cs.map((c) => ({
+        ...c,
+        fromId: c.toId,
+        toId: c.fromId,
+        ways: c.ways.map((w) => ({
+          ...w,
+          waypoints: [...w.waypoints].reverse(),
+          approximateLegs: [...w.approximateLegs].reverse(),
+        })),
+      })),
+    );
     scheduleSave();
   };
 
@@ -893,6 +991,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     // straight line plus a reason), not a thrown error. See
     // `routeFromPlan`/`directRoute`'s own docs.
     let built: { route: Route; activeWaypointId: string };
+    let ways: readonly PlannedWay[] = [];
     try {
       const plan = await planRoute(from, to, undefined, fetchImpl);
       built = routeFromPlan(
@@ -902,6 +1001,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
         plan.approximateLegs,
       );
       setApproximateLegs(plan.approximateLegs);
+      ways = [plan, ...plan.alternatives];
       if (planIsUnreachable(plan)) {
         // The router couldn't verify at least one leg — it still drew a
         // line, bending around real danger as far as it honestly could
@@ -928,7 +1028,29 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
       });
     }
 
-    return deps.routes.followGoHere({ ...built, activeWaypointId: startTargetId(built.route) });
+    const followed = await deps.routes.followGoHere({
+      ...built,
+      activeWaypointId: startTargetId(built.route),
+    });
+    if (followed && ways.length > 1) {
+      const wps = built.route.waypoints;
+      const choice = { fromId: wps[0]!.id, toId: wps[wps.length - 1]!.id, ways, chosen: 0 };
+      setKnownChoices((cs) => [...cs, choice]);
+      const [best, ...others] = ways.map((w) => `${Math.round(w.distanceNm)} nm`);
+      deps.notify?.({
+        id: "go-here-ways",
+        title: others.length > 1 ? "There are other ways" : "There is another way",
+        detail: `Following ${best}. Also: ${others.join(", ")}.`,
+        action: {
+          label: "Compare",
+          run: () => {
+            const route = client.routes().find((r) => r.id === GO_HERE_ROUTE_ID);
+            if (route) editRoute(route);
+          },
+        },
+      });
+    }
+    return followed;
   };
   /** The staged From's display label — "Boat" (the default) unless a search
    * pick or "Choose on map" has staged a different start point. Only
@@ -1232,6 +1354,9 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     bindOpenManager: (fn) => (openManagerFn = fn),
     draftStops,
     planning,
+    wayChoices,
+    otherWays,
+    chooseWay,
     setStop,
     insertStop,
     removeStop,
