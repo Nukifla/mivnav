@@ -1,270 +1,276 @@
 # mivnav
 
-A chart plotter for a sailing boat that runs in a web browser. A Raspberry Pi
-on board serves nautical charts, AIS and instruments. Any phone,
-tablet or laptop on the boat's network opens it in a browser. Nothing needs
-installing on those devices.
+**A chart plotter for your boat that runs in the browser.**
 
-![mivnav at the helm: vector ENC charts with sector lights, AIS targets and the instrument rail](docs/screenshots/day.webp)
+mivnav runs on a Raspberry Pi on board and serves nautical charts, AIS and
+live boat data. Any phone, tablet or laptop on the boat's network can open it,
+with nothing to install on those devices. It keeps working without internet.
+
+![mivnav following a route: vector charts with sector lights, AIS targets, the route bar and live values](docs/screenshots/day.webp)
+
+[Features](#features) · [Screenshots](#screenshots) · [Requirements](#requirements) · [Install](#install) ·
+[First steps](#first-steps) · [Update](#update) ·
+[Troubleshooting](#troubleshooting) · [Development](#development) ·
+[Discord](https://discord.gg/bEWPjWNenE)
 
 > [!WARNING]
 > **Not for navigation. Use at your own risk.**
-> mivnav is a hobby project and is not a certified navigation system. Charts
-> may be incomplete, out of date, or drawn wrong. Positions, AIS, collision
-> warnings, anchor alarms, routes and weather may be late, inaccurate or
-> missing entirely. Keep a proper lookout, carry official paper charts or a
-> type-approved ECDIS/plotter, and never rely on this software alone for the
-> safety of your boat or crew. The software comes with **no warranty**; see
-> [Licence](#licence).
+> mivnav is a hobby project, not a certified navigation system. Charts,
+> positions, AIS, alarms and routes may be wrong, late or missing. Keep a
+> proper lookout, carry official paper charts or a type-approved plotter, and
+> never rely on this software alone for the safety of your boat or crew.
 
-## What it does
+## Features
 
-- **Vector nautical charts** (S-57/ENC), drawn with S-52 symbology: buoys,
-  beacons, sector lights with their light characteristics, soundings, safety
-  contour and depth areas. Day, dusk and night palettes, plus a theme editor.
-- **Chart sources:**
-  - [o-charts](https://o-charts.org) (paid, encrypted). You can sign in to
-    the o-charts shop, buy and install sets from the UI, and updates install
-    themselves.
-  - Free official charts from [freenauticalchart.net](https://freenauticalchart.net)
-    (Germany, Netherlands). These install with one click and need no account.
-  - An OpenStreetMap basemap, satellite imagery and OpenSeaMap seamarks.
-    Download the regions you sail in and they work offline.
-- **Live boat data from [Signal K](https://signalk.org)** (what OpenPlotter
-  ships): own ship, track, SOG/COG, AIS targets with CPA/TCPA collision
-  alarms, and an autopilot remote.
-- **Routes and marks**: plan routes and follow them, and drop your own marks.
-  Both are stored in Signal K, so other apps see them too.
-- **Autorouting (beta)**: plan a passage between two points on your own
-  charts, keeping clear of shallows, land and other charted hazards for your
-  draft. Always check the route yourself.
-- **Man overboard**: two taps mark the spot, raise the Signal K alarm and
-  offer to navigate back to it.
-- **Buddies**: follow friends' boats by MMSI. They stay on the chart after
+**Charts**
+
+- Vector charts (S-57/ENC) with S-52 symbols: buoys, beacons, sector lights,
+  soundings, depth areas and a safety contour for your draught.
+- Day, dusk and night palettes, plus a theme editor.
+- OpenStreetMap basemap and satellite imagery. Download the regions you sail
+  in to use them offline.
+- OpenSeaMap seamarks as an overlay.
+
+**Navigation**
+
+- Own ship, track, speed and course from [Signal K](https://signalk.org).
+- Routes: draw them on the chart, follow them, and import or export GPX.
+  Routes and marks are stored in Signal K, so other apps see them too.
+- Autorouting (beta): plans a passage on your own charts, keeping clear of
+  land, shallows and other charted hazards for your draught. Always check the
+  route yourself.
+- Autopilot remote, search and a measuring tool.
+
+**Safety**
+
+- AIS targets with CPA/TCPA collision alarms.
+- Anchor, shallow-water and lost-GPS alarms.
+- Man overboard: two taps mark the spot, raise the Signal K alarm and offer to
+  navigate back.
+
+**Around you**
+
+- Harbours, marinas, anchorages and fuel from OpenStreetMap and
+  [mivport](https://mivport.nukifla.com), an open database of places for
+  sailors. Add places, reviews and photos on board; they are sent when you are
+  back online.
+- Buddies: follow friends' boats by MMSI, and keep them on the chart after
   they go out of AIS range.
-- **Places from [mivport](https://mivport.nukifla.com)**: harbours, marinas,
-  anchorages, fuel and more from an open database of places for sailors
-  ([GitHub](https://github.com/Nukifla/mivport)). Add places, reviews and
-  photos from on board and they are sent when you are back online.
-- **Anchor alarm**, **Notices to Mariners**, **points of interest** (marinas,
-  anchorages and fuel), search, and a measuring tool.
-- **Works on phones.** The UI suits touch screens, every screen on board can
-  keep its own settings, and named profiles let you switch between them.
-- **Works offline.** The Pi keeps everything it has downloaded. You only need
-  internet to download or update charts and map regions.
+- Notices to Mariners from the Danish Maritime Authority (Denmark and
+  Greenland).
 
-| Dusk palette | On a phone | Chart library |
+Each screen on board keeps its own settings, and named profiles let you switch
+between them.
+
+### Where the charts come from
+
+| Source | Covers | Cost |
 |---|---|---|
-| ![Dusk palette](docs/screenshots/dusk.webp) | ![Phone layout](docs/screenshots/mobile.webp) | ![Charts settings: installed o-charts and free sets, automatic updates](docs/screenshots/datasets.webp) |
+| [o-charts](https://o-charts.org) | Whatever sets you buy in their shop | Paid, needs an account |
+| [freenauticalchart.net](https://freenauticalchart.net) | Germany and the Netherlands | Free |
+| Official S-57 catalogues | US waters (NOAA, US Army Corps of Engineers) and European inland waterways | Free |
 
-## What you need
+You install all of them from the settings.
 
-- A **Raspberry Pi 4 or 5** running a **64-bit** Debian 12 "Bookworm" OS. We
-  use [OpenPlotter](https://openmarine.net/openplotter) on a Pi 5 (8 GB).
-  Raspberry Pi OS Bookworm 64-bit works too.
-- **Signal K** on the Pi for live data (GPS, AIS, autopilot). OpenPlotter
-  includes it. mivnav expects it at `localhost:3000`, and you can change that
-  in the settings. Charts work without Signal K, but nothing live does.
-- These **Signal K plugins** for the features that use them (install them
-  from the Signal K App Store):
-  - [signalk-anchoralarm-plugin](https://www.npmjs.com/package/signalk-anchoralarm-plugin)
-    for the anchor alarm.
-  - An **autopilot provider plugin** for Signal K's v2 Autopilot API (we use
-    the pypilot one) for the autopilot remote.
-  - [@signalk/course-provider](https://www.npmjs.com/package/@signalk/course-provider)
-    so a followed route moves on to the next waypoint when you reach one.
-  - A **history plugin**, [signalk-parquet](https://www.npmjs.com/package/signalk-parquet)
-    or [signalk-to-influxdb2](https://www.npmjs.com/package/signalk-to-influxdb2),
-    for the past track. This needs signalk-server 2.25 or newer.
-  - Optionally [signalk-aiscast](https://www.npmjs.com/package/signalk-aiscast),
-    to see AIS targets from the internet as well as your own receiver.
-- **Internet on the Pi during installation.** After that it only needs
-  internet to download charts.
-- A user account with `sudo` (on OpenPlotter that is the `pi` user).
+## Screenshots
+
+**On a phone:** the chart with the route bar, and the dashboard pulled up.
+
+<p align="center">
+  <img src="docs/screenshots/mobile.webp" width="36%" alt="Phone: route bar on top, chart, and live values at the bottom">
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/screenshots/dashboard.webp" width="36%" alt="Phone dashboard: depth and wind">
+</p>
+
+**At night**, in the dusk palette:
+
+![Dusk palette](docs/screenshots/dusk.webp)
+
+**The chart library**, where you install and update charts:
+
+![Chart library in the settings](docs/screenshots/datasets.webp)
+
+## Requirements
+
+- A **Raspberry Pi 4 or 5** with a **64-bit** Debian 12 "Bookworm" system:
+  [OpenPlotter](https://openmarine.net/openplotter) or Raspberry Pi OS. We use
+  OpenPlotter on a Pi 5 (8 GB).
+- A user account with `sudo` (`pi` on OpenPlotter).
+- **Internet on the Pi** to install mivnav and to download charts.
+- **Signal K** for GPS, AIS and everything else live. OpenPlotter includes it.
+  Without it you still get charts, but no live data.
+
+Some features also need a Signal K plugin, from the Signal K App Store:
+
+| For | Install |
+|---|---|
+| Anchor alarm | [signalk-anchoralarm-plugin](https://www.npmjs.com/package/signalk-anchoralarm-plugin) |
+| Autopilot remote | A provider for Signal K's v2 Autopilot API (we use the pypilot one) |
+| Moving on to the next waypoint | [@signalk/course-provider](https://www.npmjs.com/package/@signalk/course-provider) |
+| Past track | [signalk-parquet](https://www.npmjs.com/package/signalk-parquet) or [signalk-to-influxdb2](https://www.npmjs.com/package/signalk-to-influxdb2), with signalk-server 2.25 or newer |
+| AIS targets from the internet (optional) | [signalk-aiscast](https://www.npmjs.com/package/signalk-aiscast) |
 
 ## Install
 
-Log in to the Pi (directly or over `ssh`) as your normal user, for example
-`pi`, not as root. Then run this. It doesn't matter which folder you are in:
-the installer always puts mivnav in `/opt/mivnav` and doesn't leave anything
-behind in the current folder.
+Log in to the Pi as your normal user, not root, and run:
 
 ```sh
 curl -fsSL https://github.com/nukifla/mivnav/releases/latest/download/install.sh | bash
 ```
 
-The installer:
+It takes a few minutes. When it finishes, open **`http://<your-pi>:8230/`** on
+any device on the boat network, for example `http://openplotter.local:8230/`.
 
-1. downloads the latest release for your Pi and checks its checksum. Releases
-   come prebuilt, so nothing is compiled on the Pi and it takes a few minutes.
-2. installs the few tools it needs: [uv](https://docs.astral.sh/uv/),
-   `pmtiles` and polkit
-3. puts mivnav in `/opt/mivnav`
-4. downloads the S-52 symbol tables and the o-charts decoder
-5. writes a default config to `~/.config/mivnav/config.json` (only if one
-   doesn't already exist)
-6. installs and starts a `mivnav` systemd service, which also starts at boot
+mivnav now runs as a system service and starts at boot. Running the installer
+again is safe and also repairs a broken install.
 
-To install a particular version, add it at the end:
-`… | bash -s -- --version v0.2.0`. Running the installer again is safe; it
-also repairs a broken install.
+> [!IMPORTANT]
+> mivnav has **no login** and serves plain HTTP. Keep it on the boat network
+> and do not expose it to the internet.
 
-When it finishes, open **`http://<your-pi>:8230/`** in a browser on any
-device on the boat network. For example:
-`http://openplotter.local:8230/`.
+To install a particular version, end the command with
+`| bash -s -- --version v0.2.0`. To build from source instead, see
+[Development](#development).
 
-### Update
+## First steps
 
-In the app: ☰ → **Settings** → **Server settings** → **Software** shows the
-installed version and whether a newer one is out. **Update** installs it and
-restarts mivnav; the page reloads by itself when it is back.
+Do the downloads before you leave the harbour. Everything here is under
+☰ → **Settings**.
 
-Or on the Pi:
+1. **Connect Signal K**: **Server settings** → **SignalK**. mivnav looks for it
+   at `localhost:3000`. Accept the access request in the Signal K admin UI so
+   mivnav can save routes and control the autopilot.
+2. **Get charts**: **Server settings** → **Charts**.
+   - **Check for free charts** finds the German and Dutch charts.
+   - **Browse catalogues** lists the official US and European inland charts.
+   - **Sign in** installs the o-charts sets you have bought. Registering the
+     Pi uses one of the licence's device slots.
+3. **Download a basemap**: under **Server settings** → **Datasets**, draw the
+   area you sail in as a region, then choose what to download for it.
+4. **Set up each screen**: palette, text size and safety contour are under
+   **This device**. The alarms are shared by the whole boat, under **Server
+   settings** → **Alarms**.
+
+### The first launch is slower
+
+After you install charts, mivnav draws them all in advance so that panning and
+zooming are fast from then on. You can use it in the meantime, but areas that
+aren't ready load more slowly.
+
+- **Time:** a few charts take minutes. Denmark, Germany, the Netherlands and
+  southern and western Norway together took 33 minutes on a Pi 5. Expect a
+  Pi 4 to be slower.
+- **It pauses while anyone is viewing charts**, so leave it alone to finish
+  sooner. It carries on after a restart.
+- **Progress** is under **Server settings** → **Advanced** →
+  **Pre-rendering**.
+- **Disk space:** the charts above took about 1 GB. The limit is 4 GB unless
+  you raise it.
+- **Power and cooling:** it keeps three of the Pi's four cores busy.
+
+The drawn charts are stored encrypted with a key tied to that Pi, so they
+can't be opened on another machine. Chart updates redraw only what changed; a
+mivnav update sometimes redraws everything.
+
+## Update
+
+Go to ☰ → **Settings** → **Server settings** → **Software** and press
+**Update to …**. The page reloads when mivnav is back. Your settings and
+charts are kept.
+
+If the new version doesn't start, mivnav returns to the old one by itself.
+**Roll back** in the same place does it by hand.
+
+From the command line:
 
 ```sh
 /opt/mivnav/current/deploy/update.sh --check     # is there a newer release?
 /opt/mivnav/current/deploy/update.sh latest      # update to it
-/opt/mivnav/current/deploy/update.sh v0.2.0      # or to a particular version
+/opt/mivnav/current/deploy/update.sh rollback    # go back to the previous one
 ```
 
-Both need internet on the Pi. If the new version doesn't start, mivnav goes
-back to the old one by itself. To go back by hand, use **Roll back** in the
-same settings section, or:
+Now and then an update asks you to run the install command once more, because
+the system service itself has changed.
+
+## Troubleshooting
 
 ```sh
-/opt/mivnav/current/deploy/update.sh rollback
+systemctl status mivnav      # is it running?
+journalctl -u mivnav -f      # live log
 ```
 
-Updating keeps your config, charts and downloaded data. Now and then a
-release changes the system service itself; the update then stops and asks
-you to run the install command above once more.
+If an install fails, its output is in `~/mivnav-install.log`. To write a report
+about your Pi and the install to `~/mivnav-diagnostics.txt`, without changing
+anything, run:
 
-### Install from source (for developers)
+```sh
+curl -fsSL https://github.com/nukifla/mivnav/releases/latest/download/install.sh | bash -s -- --diagnose
+```
 
-To run the latest code instead of a release, build it on the Pi from a git
-clone. This installs Rust, a C compiler and [bun](https://bun.sh) as well,
-and **the first build takes a while, roughly 10–20 minutes**:
+Send that file along when you ask for help. Neither file contains passwords.
+
+### Where things are stored
+
+| What | Where |
+|---|---|
+| App | `/opt/mivnav` |
+| Settings | `~/.config/mivnav/config.json` |
+| o-charts login | `~/.config/mivnav/credentials.json` |
+| Charts and downloads | `/var/lib/mivnav/` |
+| Pre-drawn charts (encrypted) | `~/.cache/mivnav/tiles` |
+
+`config.json` never contains passwords, so it is safe to back up or paste into
+a bug report.
+
+## Help and feedback
+
+Questions, ideas, bug reports or just a chat about sailing: join us on
+[Discord](https://discord.gg/bEWPjWNenE) or
+[open an issue](https://github.com/nukifla/mivnav/issues).
+
+## Development
+
+| Directory | What | Stack |
+|---|---|---|
+| `chartcore/` | Chart decoding, S-52 rules, vector tiling, route search | Rust, pyo3 |
+| `backend/` | API, downloads, Signal K bridge, tile server | Python, uv, FastAPI |
+| `frontend/` | Web UI | SolidJS, Tailwind, MapLibre GL, bun |
+| `plugins/autorouting/` | [Autorouting](plugins/autorouting/README.md) (beta) | Python, SolidJS |
+| `deploy/` | [Installer, updater and releases](deploy/README.md) | Bash, systemd |
+
+You need [just](https://just.systems), Rust, [uv](https://docs.astral.sh/uv/)
+and [bun](https://bun.sh).
+
+```sh
+just dev        # backend on :8000 and web UI on :5173, with reload
+just check      # every test, typecheck and lint gate
+just --list     # all recipes
+```
+
+**Deploy from your computer to a Pi:** run `just setup-pi-deps pi@<host>` once,
+then `just deploy pi@<host>`.
+
+**Build on the Pi itself:** this also installs Rust, a C compiler and bun, and
+the first build takes roughly 10–20 minutes.
 
 ```sh
 git clone https://github.com/nukifla/mivnav.git ~/mivnav
 ~/mivnav/deploy/install-from-source.sh
 ```
 
-Update it with `git -C ~/mivnav pull && ~/mivnav/deploy/install-from-source.sh`.
-The update button is not available on a source install. Running the release
-installer later switches the Pi back to releases (the checkout stays on disk).
-
-### Check that it's running
-
-```sh
-systemctl status mivnav
-journalctl -u mivnav -f      # live log
-```
-
-## First steps
-
-1. **Get some charts.** Open ☰ → **Settings** → **Server settings** →
-   **Charts**:
-   - **Check for free charts** installs the free German and Dutch charts.
-   - **Sign in** with your o-charts account to install the charts you bought;
-     **Buy charts at o-charts.org** opens the shop. Registering the Pi uses one of the
-     licence's device slots.
-2. **Download a basemap** under **Datasets** / **Regions**. Draw the area you
-   sail in, and the OpenStreetMap land and satellite imagery for that area
-   will be available offline.
-3. **Connect Signal K** under **SignalK**. The first time you connect, accept
-   the access request in the Signal K admin UI. This lets mivnav write routes
-   and control the autopilot.
-4. **Set up each screen** under ☰ → **Settings** → **This device**:
-   palette, chart text and symbol size, the safety contour for your draught, and the AIS alarm
-   distances.
-
-### The first launch
-
-Once charts are installed, mivnav draws them all in advance and stores the
-result **encrypted** on the Pi, so zooming and panning are fast from then on.
-The encryption key is tied to that Pi, so the stored charts can't be opened if
-the files are copied to another machine.
-
-- **It will probably take about half an hour**, depending on how many charts
-  you have and which Pi. All of Denmark, Germany and the Netherlands plus
-  southern and western Norway took 33 minutes on a Pi 5 (8 GB). A few charts
-  take only minutes. We have not timed a Pi 4; expect it to be slower.
-- **It pauses while anyone is viewing charts** and carries on about 10 seconds
-  after the last chart has loaded. To get it done quickly, install your
-  charts, open the map once, then leave it alone for a while.
-- **You can use mivnav in the meantime.** Areas that are not ready yet load
-  more slowly, most noticeably when zoomed far out.
-- **Follow it** under ☰ → **Settings** → **Server settings** → **Advanced**:
-  the **Pre-rendering** line shows how far it is.
-- **You can restart the Pi.** It continues where it left off.
-- **Keep the Pi cool and well powered.** It works three of its four cores
-  while this runs.
-- **Disk space:** the charts above took about 1 GB. It never uses more than
-  4 GB unless you raise the limit.
-
-Later chart updates redraw only the areas that changed, so they are usually
-much quicker. A mivnav update sometimes has to redraw everything once.
-
-Do the downloads (charts, basemap, satellite imagery) while the Pi has
-internet, before you leave the harbour.
-
-## Where things live on the Pi
-
-| What | Where |
-|---|---|
-| App code | `/opt/mivnav` (`~/mivnav` for a source install) |
-| Settings (editable from the UI) | `~/.config/mivnav/config.json` |
-| o-charts login (kept separate, mode 0600) | `~/.config/mivnav/credentials.json` |
-| Charts and downloaded data | `/var/lib/mivnav/` |
-| o-charts decoder cache | `/var/cache/mivnav/` |
-
-`config.json` never contains passwords, so you can safely back it up or paste
-it into a bug report.
-
-mivnav serves plain HTTP on port 8230 and has **no login**. Keep it on the
-boat network. Do not expose it to the internet.
-
-## Development
-
-The code is in three parts:
-
-| Directory    | What                                                | Stack |
-|--------------|-----------------------------------------------------|-------|
-| `chartcore/` | Chart decoding, S-52 rules and vector tiling        | Rust (pyo3 extension) |
-| `backend/`   | API, data downloads, Signal K bridge, tile server   | Python, uv, FastAPI |
-| `frontend/`  | The web UI                                          | SolidJS, Tailwind, MapLibre GL, bun |
-
-You need [just](https://just.systems), Rust, uv and bun. Then:
-
-```sh
-just dev        # backend on :8000 and vite on :5173, with reload
-just check      # every test, typecheck and lint gate
-just --list     # all recipes
-```
-
-To push a dev build to a Pi without building the UI there, run
-`just setup-pi-deps pi@<host>` once, then `just deploy pi@<host>`. It runs the
-same on-Pi steps as `deploy/install-from-source.sh`. See
-[deploy/README.md](deploy/README.md) for details, and for how to cut a
-release.
-
-## Support and feedback
-
-Questions, ideas, bug reports or just a chat about sailing: everything is
-welcome on [Discord](https://discord.gg/bEWPjWNenE). You can also
-[open an issue on GitHub](https://github.com/nukifla/mivnav/issues), or reach
-out any other way you like.
+To update a source install, run `git pull` and the script again; the in-app
+update only works for releases.
 
 ## Licence
 
-GPL-2.0-only, the whole repository; see [LICENSE](LICENSE). A large part of the chart rendering is
-ported from [ochartsng](https://github.com/wellenvogel/ochartsng) and
-[OpenCPN](https://opencpn.org), which are GPLv2 as well. Thanks to both
-projects. Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright)
+GPL-2.0-only, the whole repository; see [LICENSE](LICENSE). There is **no
+warranty**, not even the implied warranty of merchantability or fitness for a
+particular purpose.
+
+Much of the chart rendering is ported from
+[ochartsng](https://github.com/wellenvogel/ochartsng) and
+[OpenCPN](https://opencpn.org), both GPLv2. Thanks to both projects.
+
+Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright)
 contributors (ODbL). o-charts are commercial charts and need your own licence
 from [o-charts.org](https://o-charts.org).
-
-This program is distributed in the hope that it will be useful, but WITHOUT
-ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
-FOR A PARTICULAR PURPOSE.
