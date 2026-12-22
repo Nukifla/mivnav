@@ -6,6 +6,7 @@ the reason said — through the real HTTP layer and the real DE6OSTIM cell."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import time
@@ -14,7 +15,7 @@ from pathlib import Path
 import chartcore
 import pytest
 from fastapi.testclient import TestClient
-from mivnav_plugin_autorouting import artifact_build, autobuild, mesh_plan
+from mivnav_plugin_autorouting import artifact_build, autobuild, mesh_plan, routes
 from mivnav_plugin_autorouting.artifact_editions import stale_artifacts
 from mivnav_plugin_autorouting.artifact_seal import KEYRING, SEALER
 from mivnav_plugin_autorouting.autobuild import MESH_CACHE_IDLE_S, AutoBuilder
@@ -306,7 +307,7 @@ def test_preparing_opens_the_mesh_for_the_plan_that_follows(
     real = chartcore.mesh_route
 
     def spy(*args, **kw):
-        asked.append({k: v for k, v in kw.items() if k not in ("max_ways", "avoid")})
+        asked.append({k: v for k, v in kw.items() if k not in ("max_ways", "avoid", "sketch")})
         return real(*args, **kw)
 
     monkeypatch.setattr(mesh_plan.chartcore, "mesh_route", spy)
@@ -359,6 +360,56 @@ def test_another_way_that_is_close_comes_along(client: TestClient, monkeypatch) 
     assert len(other["approximate_legs"]) == len(other["check_manually_legs"]) == legs
     assert other["distance_nm"] > plan["distance_nm"]
     assert asked == [[]]
+
+
+def _pieces(client: TestClient) -> list[dict]:
+    """A plan asked for in pieces."""
+    resp = client.post(
+        "/routing/plan",
+        json={"from": _NORTH, "to": _BASIN, "draft_m": 0.5},
+        headers={"Accept": "text/event-stream"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    assert "content-encoding" not in resp.headers  # or the pieces are held back
+    return [json.loads(e.removeprefix("data: ")) for e in resp.text.split("\n\n") if e]
+
+
+def test_a_plan_can_be_watched(client: TestClient, monkeypatch) -> None:
+    _build(client)
+    _with_a_second_way(monkeypatch)
+    whole = _plan(client)
+    pieces = _pieces(client)
+    kinds = [p["kind"] for p in pieces]
+    sketches = kinds.count("sketch")
+    assert sketches >= 2
+    assert kinds == ["sketch"] * sketches + ["checked", "checked", "done"]
+    assert all(len(p["waypoints"]) >= 2 for p in pieces[:sketches])
+    one, both, done = pieces[sketches:]
+    assert done["plan"] == whole
+    assert one["ways"] == both["ways"][:1] and both["ways"][1:] == whole["alternatives"]
+    assert one["ways"][0]["waypoints"] == whole["waypoints"]
+
+
+def test_a_refused_way_is_never_shown_as_checked(client: TestClient, monkeypatch) -> None:
+    _build(client)
+    monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", _Check(bad=1))
+    kinds = [p["kind"] for p in _pieces(client)]
+    assert kinds.count("checked") == 1 and kinds.index("checked") == len(kinds) - 2
+    # None is legal: the last sketch is taken back before the other router plans.
+    monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", _Check(bad=10**6))
+    pieces = _pieces(client)
+    assert "checked" not in [p["kind"] for p in pieces]
+    assert pieces[-2] == {"kind": "sketch", "waypoints": []}
+    assert pieces[-1]["plan"]["engine"] == "mivnav"
+
+
+def test_a_watched_plan_says_when_it_fails(client: TestClient, monkeypatch) -> None:
+    def fails(*_a, **_k):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(routes, "_plan", fails)
+    assert _pieces(client) == [{"kind": "error", "status": 500, "detail": "planning failed"}]
 
 
 def test_another_way_the_charts_refuse_is_not_offered(client: TestClient, monkeypatch) -> None:

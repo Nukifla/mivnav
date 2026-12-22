@@ -55,19 +55,22 @@ it.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
+import queue
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
 import chartcore
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from mivnav_plugin_autorouting.artifact_build import MivnavBuildError, MivnavBuildRunner
 from mivnav_plugin_autorouting.artifact_editions import previous_edition_artifact
 from mivnav_plugin_autorouting.artifact_seal import KEYRING, artifact_access
@@ -98,7 +101,9 @@ from mivnav_plugin_autorouting.hazards import (
 )
 from mivnav_plugin_autorouting.memguard import SERVER_RESERVE
 from mivnav_plugin_autorouting.mesh_plan import (
+    MeshRoute,
     MeshUnavailable,
+    Progress,
     has_mesh,
     plan_on_mesh,
     prepare_mesh,
@@ -1584,6 +1589,7 @@ def _plan_via_mesh(
     cfg: RoutingConfig,
     data_root: Path,
     timings: Timings,
+    progress: Progress | None = None,
 ) -> PlanResponse:
     """The mesh router's answer, or :class:`MeshUnavailable`. Chart sets are
     tried by how many detailed cells they have along the trip."""
@@ -1597,6 +1603,7 @@ def _plan_via_mesh(
         data_root,
         [(set_id, sequence) for set_id, sequence, *_ in sets],
         timings,
+        progress,
     )
     return PlanResponse(
         **_mesh_answer(a, b, best),
@@ -1638,13 +1645,14 @@ def _plan(
     data_root: Path,
     timings: Timings,
     collect_debug: bool,
+    progress: Progress | None = None,
 ) -> PlanResponse:
     """Plan with the chosen router; the standard one takes over whatever the
     mesh router cannot answer."""
     refused = None
     if cfg.engine == ENGINE_MESH:
         try:
-            return _plan_via_mesh(ocharts, a, b, draft_m, cfg, data_root, timings)
+            return _plan_via_mesh(ocharts, a, b, draft_m, cfg, data_root, timings, progress)
         except MeshUnavailable as e:
             refused = str(e)
             log.info("routing: the mesh router gave up, using the standard one: %s", refused)
@@ -1767,17 +1775,85 @@ def prepare(
     return PrepareResponse(ready=True)
 
 
-@router.post("/plan")
+#: What `/plan` streams as. The server's compression leaves this type alone;
+#: it would hold small pieces back.
+_EVENT_STREAM = "text/event-stream"
+
+
+class _Pieces(Progress):
+    """A plan's progress as server-sent events."""
+
+    def __init__(self, a: Point, b: Point) -> None:
+        self._ends = (a, b)
+        self._queue: queue.SimpleQueue[dict | None] = queue.SimpleQueue()
+
+    def sketch(self, waypoints: list[tuple[float, float]]) -> None:
+        points = [{"lat": lat, "lon": lon} for lon, lat in waypoints]
+        self._queue.put({"kind": "sketch", "waypoints": points})
+
+    def checked(self, routes: list[MeshRoute]) -> None:
+        ways = [PlanAlternative(**_mesh_answer(*self._ends, r)) for r in routes]
+        self._queue.put({"kind": "checked", "ways": [w.model_dump(mode="json") for w in ways]})
+
+    def stream(self, plan: Callable[[], PlanResponse]) -> StreamingResponse:
+        """`plan`'s progress, then its answer or why there is none. It runs
+        to its end even when nobody listens any more, like any request."""
+
+        def run() -> None:
+            try:
+                last = {"kind": "done", "plan": plan().model_dump(mode="json")}
+            except HTTPException as e:
+                last = {"kind": "error", "status": e.status_code, "detail": str(e.detail)}
+            except Exception:  # noqa: BLE001 — too late for a 500: the stream has begun
+                log.exception("routing: planning failed")
+                last = {"kind": "error", "status": 500, "detail": "planning failed"}
+            self._queue.put(last)
+            self._queue.put(None)
+
+        def events() -> Iterator[str]:
+            for piece in iter(self._queue.get, None):
+                yield f"data: {json.dumps(piece)}\n\n"
+
+        threading.Thread(target=run, name="route-plan", daemon=True).start()
+        return StreamingResponse(
+            events(), media_type=_EVENT_STREAM, headers={"Cache-Control": "no-store"}
+        )
+
+
+@router.post("/plan", response_model=PlanResponse)
 def plan_route(
     body: PlanRequest,
+    request: Request,
     ocharts: OchartsService = Depends(get_ocharts),
     signalk: SignalKService = Depends(get_signalk),
     runtime: Runtime = Depends(get_runtime),
-) -> PlanResponse:
+) -> PlanResponse | StreamingResponse:
     """A hazard-avoiding route from ``body.from_`` to ``body.to`` — see the
-    module docstring. Always returns something to draw."""
+    module docstring. Always returns something to draw.
+
+    Asked for as ``text/event-stream`` (``Accept``) it tells how it gets on,
+    one JSON object per event: ``{"kind": "sketch", "waypoints"}`` (the way so
+    far, NOT checked; empty: forget the last one), ``{"kind": "checked",
+    "ways"}`` (every way that passed so far, best first), and last ``{"kind":
+    "done", "plan"}`` or ``{"kind": "error", "status", "detail"}``."""
     a = Point(body.from_.lat, body.from_.lon)
     b = Point(body.to.lat, body.to.lon)
+    if _EVENT_STREAM in request.headers.get("accept", ""):
+        pieces = _Pieces(a, b)
+        return pieces.stream(lambda: _answer(body, a, b, ocharts, signalk, runtime, pieces))
+    return _answer(body, a, b, ocharts, signalk, runtime)
+
+
+def _answer(
+    body: PlanRequest,
+    a: Point,
+    b: Point,
+    ocharts: OchartsService,
+    signalk: SignalKService,
+    runtime: Runtime,
+    progress: Progress | None = None,
+) -> PlanResponse:
+    """One `/plan`, when its turn comes."""
     cfg = autorouting_config(runtime.config.get())
 
     draft_m = _boat_draft(body.draft_m, signalk, cfg)
@@ -1791,7 +1867,15 @@ def plan_route(
         rss_before = rss_bytes()
         try:
             response = _plan(
-                ocharts, a, b, draft_m, cfg, runtime.config.get().data_root, timings, body.debug
+                ocharts,
+                a,
+                b,
+                draft_m,
+                cfg,
+                runtime.config.get().data_root,
+                timings,
+                body.debug,
+                progress,
             )
         finally:
             # A plan's heap (decoded corridors, constraint unions, a

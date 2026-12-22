@@ -134,7 +134,19 @@ function decodeFieldCodes(b64: string): Uint8Array {
   return out;
 }
 
+/** How far a plan has got. */
+export interface PlanProgress {
+  /** The best way so far, `[]` for none (the last one led nowhere). */
+  waypoints: GeoPoint[];
+  /** Every leg has passed the check against the charts. Until then the line
+   * may cross anything. */
+  checked: boolean;
+  /** Other ways that passed. */
+  others: GeoPoint[][];
+}
+
 const BASE = "/api/routing";
+const EVENT_STREAM = "text/event-stream";
 
 export class PlanError extends Error {
   constructor(
@@ -178,10 +190,14 @@ export async function planRoute(
   draftM?: number,
   fetchImpl: PlanFetch = fetch,
   debug = false,
+  onProgress?: (progress: PlanProgress) => void,
 ): Promise<PlanResult> {
   const res = await fetchImpl(`${BASE}/plan`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(onProgress ? { Accept: EVENT_STREAM } : {}),
+    },
     body: JSON.stringify({
       from: { lat: from.lat, lon: from.lng },
       to: { lat: to.lat, lon: to.lng },
@@ -193,44 +209,89 @@ export async function planRoute(
     const detail = await res.text().catch(() => "");
     throw new PlanError(res.status, detail || `${res.status} ${res.statusText}`);
   }
-  const body = (await res.json()) as {
-    waypoints: { lat: number; lon: number }[];
+  const streamed = res.headers.get("Content-Type")?.startsWith(EVENT_STREAM);
+  return planFromWire(
+    streamed ? await watchPlan(res, onProgress) : ((await res.json()) as WirePlan),
+  );
+}
+
+type WirePoint = { lat: number; lon: number };
+
+interface WirePlan {
+  waypoints: WirePoint[];
+  distance_nm: number;
+  warnings: string[];
+  approximate_legs: boolean[];
+  check_manually_legs: boolean[];
+  alternatives?: {
+    waypoints: WirePoint[];
     distance_nm: number;
-    warnings: string[];
     approximate_legs: boolean[];
-    check_manually_legs: boolean[];
-    alternatives?: {
-      waypoints: { lat: number; lon: number }[];
-      distance_nm: number;
-      approximate_legs: boolean[];
-    }[];
-    debug_legs:
-      | {
-          bbox?: [number, number, number, number];
-          hazard_rings?: [number, number][][];
-          reason?: string;
-          from?: [number, number];
-          to?: [number, number];
-          start_snap_m?: number | null;
-          goal_snap_m?: number | null;
-          constraint_rings?: Record<string, [number, number][][]>;
-          field?: {
-            cols: number;
-            rows: number;
-            cell_size_m: number;
-            corners: [number, number][];
-            codes_b64: string;
-            start_cell?: [number, number] | null;
-            goal_cell?: [number, number] | null;
-          } | null;
-        }[]
-      | null;
-    debug_coarse_waypoints: [number, number][] | null;
-  };
+  }[];
+  debug_legs:
+    | {
+        bbox?: [number, number, number, number];
+        hazard_rings?: [number, number][][];
+        reason?: string;
+        from?: [number, number];
+        to?: [number, number];
+        start_snap_m?: number | null;
+        goal_snap_m?: number | null;
+        constraint_rings?: Record<string, [number, number][][]>;
+        field?: {
+          cols: number;
+          rows: number;
+          cell_size_m: number;
+          corners: [number, number][];
+          codes_b64: string;
+          start_cell?: [number, number] | null;
+          goal_cell?: [number, number] | null;
+        } | null;
+      }[]
+    | null;
+  debug_coarse_waypoints: [number, number][] | null;
+}
+
+type WirePiece =
+  | { kind: "sketch"; waypoints: WirePoint[] }
+  | { kind: "checked"; ways: { waypoints: WirePoint[] }[] }
+  | { kind: "done"; plan: WirePlan }
+  | { kind: "error"; status: number; detail: string };
+
+const toPoints = (points: readonly WirePoint[]): GeoPoint[] =>
+  points.map((w) => ({ lng: w.lon, lat: w.lat }));
+
+/** Read a streamed plan (the backend's `plan_route`) to its end. */
+async function watchPlan(
+  res: Response,
+  onProgress?: (progress: PlanProgress) => void,
+): Promise<WirePlan> {
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let rest = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) throw new PlanError(0, "the connection to the router was lost");
+    const events = (rest + decoder.decode(value, { stream: true })).split("\n\n");
+    rest = events.pop()!;
+    for (const event of events) {
+      const piece = JSON.parse(event.replace(/^data: /, "")) as WirePiece;
+      if (piece.kind === "done") return piece.plan;
+      if (piece.kind === "error") throw new PlanError(piece.status, piece.detail);
+      const [best = [], ...others] =
+        piece.kind === "sketch"
+          ? [toPoints(piece.waypoints)]
+          : piece.ways.map((w) => toPoints(w.waypoints));
+      onProgress?.({ waypoints: best, checked: piece.kind === "checked", others });
+    }
+  }
+}
+
+function planFromWire(body: WirePlan): PlanResult {
   const ringsToPts = (rings: [number, number][][]): GeoPoint[][] =>
     rings.map((ring) => ring.map(([lng, lat]) => ({ lng, lat })));
   return {
-    waypoints: body.waypoints.map((w) => ({ lng: w.lon, lat: w.lat })),
+    waypoints: toPoints(body.waypoints),
     distanceNm: body.distance_nm,
     warnings: body.warnings,
     approximateLegs: body.approximate_legs,
@@ -241,7 +302,7 @@ export async function planRoute(
     // array, never `undefined`.
     checkManuallyLegs: body.check_manually_legs ?? [],
     alternatives: (body.alternatives ?? []).map((way) => ({
-      waypoints: way.waypoints.map((w) => ({ lng: w.lon, lat: w.lat })),
+      waypoints: toPoints(way.waypoints),
       distanceNm: way.distance_nm,
       approximateLegs: way.approximate_legs,
     })),

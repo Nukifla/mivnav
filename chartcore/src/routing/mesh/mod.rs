@@ -53,7 +53,7 @@ pub use check::{LegCheck, RouteCheck};
 pub use extract::{extract, MeshInput};
 pub use layer::{Layer, LayerParams, Weights};
 pub use search::{MeshRoute, NoRoute};
-pub use ways::find_ways;
+pub use ways::{find_ways, Sketch};
 
 /// A point in world units.
 pub type P = [f64; 2];

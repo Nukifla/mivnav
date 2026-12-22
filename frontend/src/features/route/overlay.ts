@@ -579,7 +579,9 @@ export function updateRouteData(map: MLMap, model: RouteOverlay | undefined): vo
     // dot (`kind: bend`). `id` in properties (not the feature id) so
     // MapLibre's numeric-id rule is a non-issue and hit-testing reads it back
     // plainly.
+    const sketching = model.sketching?.() ?? false;
     for (const w of pts) {
+      if (sketching && !w.stop) continue;
       features.push({
         type: "Feature",
         properties: { kind: w.stop ? KIND.wp : KIND.bend, id: w.id },

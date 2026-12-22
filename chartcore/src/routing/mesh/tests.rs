@@ -110,7 +110,7 @@ fn find_route(
     snap_m: f64,
     avoid: &[P],
 ) -> Result<MeshRoute, NoRoute> {
-    Ok(find_ways(mesh, p, from, to, snap_m, avoid, 1)?.swap_remove(0))
+    Ok(find_ways(mesh, p, from, to, snap_m, avoid, 1, &|_| ())?.swap_remove(0))
 }
 
 fn west_to_east(mesh: &OpenMesh, p: &LayerParams) -> Result<MeshRoute, NoRoute> {
@@ -430,7 +430,7 @@ fn a_real_harbour_route_is_legal() {
 
 fn ways(mesh: &OpenMesh, avoid: &[P], max: usize) -> Result<Vec<MeshRoute>, NoRoute> {
     let (from, to) = (at(-2500.0, 0.0), at(2500.0, 0.0));
-    find_ways(mesh, &params(), from, to, 300.0, avoid, max)
+    find_ways(mesh, &params(), from, to, 300.0, avoid, max, &|_| ())
 }
 
 #[test]
@@ -554,4 +554,24 @@ fn ways_keep_off_what_is_refused() {
         let mid = points.len() / 2;
         avoid.push(lerp(points[mid - 1], points[mid], 0.5));
     }
+}
+
+#[test]
+fn a_way_is_shown_while_it_takes_shape() {
+    let mesh = meshed(&sea(vec![area("LNDARE", 0.0, 0.0, 500.0, &[])]));
+    let (from, to) = (at(-2500.0, 0.0), at(2500.0, 0.0));
+    let seen = std::sync::Mutex::new(vec![]);
+    let ways = find_ways(&mesh, &params(), from, to, 100.0, &[], 1, &|way| {
+        seen.lock().unwrap().push(way)
+    });
+    let seen = seen.into_inner().unwrap();
+    assert!(seen.len() >= 2, "{}", seen.len());
+    for way in &seen {
+        assert!(dist(way[0], from) < 1.0 && dist(way[way.len() - 1], to) < 1.0);
+    }
+    // Rough first, all but finished last.
+    let long = |w: &[P]| w.windows(2).map(|l| dist(l[0], l[1])).sum::<f64>();
+    let done = length(&ways.expect("a way")[0]);
+    assert!(long(&seen[0]) >= long(&seen[seen.len() - 1]));
+    assert!((long(&seen[seen.len() - 1]) - done).abs() < 50.0);
 }

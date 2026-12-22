@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { describe, expect, test } from "bun:test";
-import { planIsUnreachable, planRoute, type PlanFetch } from "./routing";
+import { planIsUnreachable, planRoute, type PlanFetch, type PlanProgress } from "./routing";
 
 const jsonFetch =
   (body: unknown): PlanFetch =>
@@ -133,5 +133,74 @@ describe("planRoute — debug_legs parsing", () => {
     expect(Array.from(leg.field!.codes)).toEqual([0, 1, 2, 3]);
     expect(leg.field!.startCell).toEqual([0, 0]);
     expect(leg.field!.goalCell).toBeNull();
+  });
+});
+
+describe("planRoute — watched", () => {
+  const A = { lng: 10, lat: 55 };
+  const B = { lng: 11, lat: 56 };
+  const M = { lng: 10.5, lat: 55.2 };
+  const wire = (...ps: (typeof A)[]) => ps.map((p) => ({ lat: p.lat, lon: p.lng }));
+  const plan = {
+    waypoints: wire(A, M, B),
+    distance_nm: 3,
+    warnings: [],
+    approximate_legs: [false, false],
+    check_manually_legs: [false, false],
+  };
+  /** The events, cut into chunks of `size` bytes: the network does as it likes. */
+  const streaming =
+    (pieces: unknown[], size: number, asked: RequestInit[] = []): PlanFetch =>
+    async (_url, init) => {
+      asked.push(init!);
+      const bytes = new TextEncoder().encode(
+        pieces.map((p) => `data: ${JSON.stringify(p)}\n\n`).join(""),
+      );
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          for (let i = 0; i < bytes.length; i += size) c.enqueue(bytes.slice(i, i + size));
+          c.close();
+        },
+      });
+      return new Response(body, { headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+    };
+
+  test("tells how it gets on, however the pieces are cut, and gives the plan", async () => {
+    const pieces = [
+      { kind: "sketch", waypoints: wire(A, B) },
+      { kind: "checked", ways: [{ waypoints: wire(A, M, B) }] },
+      { kind: "checked", ways: [{ waypoints: wire(A, M, B) }, { waypoints: wire(A, B) }] },
+      { kind: "done", plan },
+    ];
+    for (const size of [1, 7, 100_000]) {
+      const seen: PlanProgress[] = [];
+      const asked: RequestInit[] = [];
+      const r = await planRoute(A, B, undefined, streaming(pieces, size, asked), false, (p) =>
+        seen.push(p),
+      );
+      expect(new Headers(asked[0]!.headers).get("Accept")).toBe("text/event-stream");
+      expect(seen).toEqual([
+        { waypoints: [A, B], checked: false, others: [] },
+        { waypoints: [A, M, B], checked: true, others: [] },
+        { waypoints: [A, M, B], checked: true, others: [[A, B]] },
+      ]);
+      expect(r.waypoints).toEqual([A, M, B]);
+    }
+  });
+
+  test("throws what went wrong, and when the stream just ends", async () => {
+    const busy = [{ kind: "error", status: 503, detail: "busy" }];
+    await expect(planRoute(A, B, undefined, streaming(busy, 9), false, () => {})).rejects.toThrow(
+      "busy",
+    );
+    const cut = [{ kind: "sketch", waypoints: wire(A, B) }];
+    await expect(planRoute(A, B, undefined, streaming(cut, 9), false, () => {})).rejects.toThrow(
+      "lost",
+    );
+  });
+
+  test("a server that answers whole is fine too", async () => {
+    const r = await planRoute(A, B, undefined, jsonFetch(plan), false, () => {});
+    expect(r.waypoints).toHaveLength(3);
   });
 });

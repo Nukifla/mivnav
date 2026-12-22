@@ -1148,6 +1148,97 @@ function harness(mintIds = ["a", "b", "c", "d", "e"], planFetch: PlanFetch = ech
 }
 
 
+/** A planner that answers in pieces, each when the test says so. */
+function piecemeal() {
+  let out: ReadableStreamDefaultController<Uint8Array>;
+  const wire = (ps: readonly GeoPoint[]) => ps.map((p) => ({ lat: p.lat, lon: p.lng }));
+  const say = async (piece: object) => {
+    out.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(piece)}\n\n`));
+    await wait(5);
+  };
+  return {
+    fetch: (async (url) =>
+      url.endsWith("/plan")
+        ? new Response(new ReadableStream<Uint8Array>({ start: (c) => void (out = c) }), {
+            headers: { "Content-Type": "text/event-stream" },
+          })
+        : new Response("{}")) as PlanFetch,
+    sketch: (...ps: GeoPoint[]) => say({ kind: "sketch", waypoints: wire(ps) }),
+    checked: (...ways: GeoPoint[][]) =>
+      say({ kind: "checked", ways: ways.map((w) => ({ waypoints: wire(w) })) }),
+    done: (...ps: GeoPoint[]) =>
+      say({
+        kind: "done",
+        plan: {
+          waypoints: wire(ps),
+          distance_nm: 1,
+          warnings: [],
+          approximate_legs: ps.slice(1).map(() => false),
+          check_manually_legs: [],
+        },
+      }),
+  };
+}
+
+describe("a plan is shown while it is made", () => {
+  const line = (r: Route | null) => r?.waypoints.map((w) => [w.lon, w.lat, w.approximate ?? false]);
+
+  test("in the editor: unchecked, then checked, and only drawn", async () => {
+    await createRoot(async (dispose) => {
+      const planner = piecemeal();
+      const h = harness(undefined, planner.fetch);
+      h.mode.enter!();
+      const set = h.model.setStop({ kind: "to" }, P(10, 10), "End");
+      await wait(5);
+      expect(h.host.model.sketching!()).toBe(false);
+
+      await planner.sketch(P(0, 0), P(4, 0), P(10, 10));
+      expect(h.host.model.sketching!()).toBe(true);
+      expect(line(h.host.model.route())).toEqual([[0, 0, false], [4, 0, true], [10, 10, true]]);
+      // The draft knows nothing of it: it cannot be saved, or followed.
+      expect(h.model.draft()!.waypoints).toHaveLength(2);
+      h.model.renameDraft("Mine");
+      await h.model.saveAndFollow();
+      await wait(SETTLE_MS);
+      expect(h.client.saved).toEqual([]);
+      expect(h.client.activeCalls).toEqual([]);
+
+      const other = [P(0, 0), P(0, 9), P(10, 10)];
+      await planner.checked([P(0, 0), P(5, 0), P(10, 10)], other);
+      expect(line(h.host.model.route())).toEqual([[0, 0, false], [5, 0, false], [10, 10, false]]);
+      expect(h.host.model.otherWays!()).toEqual([other]);
+
+      await planner.sketch(); // that led nowhere
+      expect(line(h.host.model.route())).toEqual([[0, 0, false], [10, 10, true]]);
+
+      await planner.done(P(0, 0), P(6, 0), P(10, 10));
+      await set;
+      expect(h.host.model.sketching!()).toBe(false);
+      expect(h.model.draft()!.waypoints.map((w) => w.lon)).toEqual([0, 6, 10]);
+      await wait(SETTLE_MS);
+      expect(h.client.saved.at(-1)!.waypoints).toHaveLength(3);
+      dispose();
+    });
+  });
+
+  test('"Go here" shows it too, and follows the finished route', async () => {
+    await createRoot(async (dispose) => {
+      const planner = piecemeal();
+      const h = harness(undefined, planner.fetch);
+      const go = h.model.goTo(P(10, 10));
+      await wait(5);
+      await planner.sketch(P(0, 0), P(4, 0), P(10, 10));
+      expect(line(h.host.model.route())).toEqual([[0, 0, false], [4, 0, true], [10, 10, true]]);
+      expect(h.client.saved).toEqual([]);
+      await planner.done(P(0, 0), P(6, 0), P(10, 10));
+      expect(await go).toBe(true);
+      expect(h.host.model.sketching!()).toBe(false);
+      expect(h.client.saved.at(-1)!.waypoints.map((w) => w.lon)).toEqual([0, 6, 10]);
+      dispose();
+    });
+  });
+});
+
 // A plain tap inside the editor is INERT unless a "choose on map" pick is
 // armed — the redesign's whole point (#RT-TAP-ADD/#RT-GEST are gone: no more
 // freeform tap-to-add, no more tap-to-select, no more deliberate-gesture

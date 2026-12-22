@@ -16,6 +16,8 @@ own installed charts, avoiding what the chart says is unsafe.
   two ways that differ in kind are close (round Skagen or through the
   Limfjord) it gives both: pick one in the route sheet, the others are drawn
   faintly.
+  The route is drawn while it is planned: dashed until every leg is checked,
+  then the other ways as they are found (`/plan` as `text/event-stream`).
 - **Route check** (`POST /routing/verify`): flags legs of an existing
   route that cross charted hazards.
 - **Precomputed `.mivnav` graphs** (`/routing/mivnav/build`, `/artifacts`):
