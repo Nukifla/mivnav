@@ -1413,6 +1413,8 @@ def test_disabled_signalk_streams_off(app_client: Any) -> None:
         "gnssSettings": GnssConfig().model_dump(mode="json"),
         # ... and the shallow-water alarm's.
         "shallowSettings": ShallowConfig().model_dump(mode="json"),
+        # No anchor down, so nothing seen since a drop.
+        "anchorWatch": None,
     }
     with client.websocket_connect("/signalk/stream") as ws:
         assert receive_json(ws) == off

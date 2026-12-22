@@ -14,12 +14,14 @@ from .access import (
 )
 from .model import STALE_AFTER, Vessel, VesselTracker, stale_age
 from .paths import fetch_self_paths, flatten_self_tree
+from .recorder import Recorder
 from .service import (
     BROADCAST_INTERVAL,
     STALE_TTL,
     SignalKService,
     Snapshot,
     Status,
+    WireSnapshot,
 )
 
 __all__ = [
@@ -28,6 +30,7 @@ __all__ = [
     "STALE_TTL",
     "AccessRequestClient",
     "AccessRequestError",
+    "Recorder",
     "SignalKService",
     "SignalKUnavailable",
     "SignalKUnreachable",
@@ -35,6 +38,7 @@ __all__ = [
     "Status",
     "Vessel",
     "VesselTracker",
+    "WireSnapshot",
     "fetch_self_paths",
     "flatten_self_tree",
     "stale_age",

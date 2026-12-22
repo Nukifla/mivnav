@@ -127,6 +127,9 @@ class Vessel:
     #: Only the guarded ``environment.*`` fields are stamped. Keyed by the
     #: *wire* name so :meth:`wire`'s ``stale`` map needs no translation.
     seen_at: dict[str, float] = field(default_factory=dict)
+    #: The same for speed and heading, kept apart because ``seen_at`` IS the
+    #: wire's ``stale`` map. Read by the last-hour history only.
+    motion_at: dict[str, float] = field(default_factory=dict, repr=False)
 
     # -- identity (root keys, communication.*, registrations.*) ------------
     name: str | None = None
@@ -534,6 +537,19 @@ class VesselTracker:
         own = self._vessels.get(self._self_id) if self._self_id else None
         return own.position_seen_at if own is not None else None
 
+    @property
+    def own(self) -> Vessel | None:
+        return self._vessels.get(self._self_id) if self._self_id else None
+
+    @property
+    def anchor(self) -> AnchorState:
+        return self._anchor
+
+    def link_lost(self) -> None:
+        """The upstream connection dropped. The picture stays; what it says
+        about the anchor needs hearing again."""
+        self._anchor.link_lost()
+
     def snapshot(self, now: float, ttl: float) -> dict[str, Any]:
         """``{"self": …|None, "targets": [...], "autopilot": …|None,
         "course": …|None, "arrival"?: {…}, "anchor"?: {…}, "fixAge"?: s,
@@ -686,16 +702,20 @@ class ArrivalState:
 _Setter = Callable[[Vessel, Any, float], None]
 
 
-def _number(attr: str, scale: float = 1.0, *, stamp: str | None = None) -> _Setter:
+def _number(
+    attr: str, scale: float = 1.0, *, stamp: str | None = None, motion: str | None = None
+) -> _Setter:
     """``stamp`` is the wire-field name to record an arrival time under —
     set it for the guarded sensors, leave it off for everything else. See
-    :attr:`Vessel.seen_at`."""
+    :attr:`Vessel.seen_at`; ``motion`` likewise for :attr:`Vessel.motion_at`."""
 
     def apply(vessel: Vessel, value: Any, now: float) -> None:
         if _is_number(value):
             setattr(vessel, attr, float(value) * scale)
             if stamp is not None:
                 vessel.seen_at[stamp] = now
+            if motion is not None:
+                vessel.motion_at[motion] = now
 
     return apply
 
@@ -746,9 +766,9 @@ def _set_position(vessel: Vessel, value: Any, now: float) -> None:
 _HANDLERS: dict[str, _Setter] = {
     # -- position and motion ----------------------------------------------
     "navigation.position": _set_position,
-    "navigation.headingTrue": _number("heading_deg", _DEG),
+    "navigation.headingTrue": _number("heading_deg", _DEG, motion="headingDeg"),
     "navigation.courseOverGroundTrue": _number("cog_deg", _DEG),
-    "navigation.speedOverGround": _number("sog_ms"),
+    "navigation.speedOverGround": _number("sog_ms", motion="sogMs"),
     "navigation.speedThroughWater": _number("stw_ms"),
     "navigation.rateOfTurn": _number("rot_deg_per_min", _DEG_PER_MIN),
     "navigation.datetime": _text("position_at_iso"),
