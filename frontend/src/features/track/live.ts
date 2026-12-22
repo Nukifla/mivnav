@@ -67,9 +67,26 @@ export function trimLive(tail: readonly LivePoint[], fromMs: number | null): rea
   return k === 0 ? tail : k < 0 ? [] : tail.slice(k);
 }
 
+/** The tail as a line of its own: starting at the end of the newest line when
+ * the hop from there is one the boat could have made in the time between (the
+ * rule the backend breaks lines by), else at its own first fix. */
+export function liveLine(
+  recent: readonly (readonly TrackCoordinate[])[],
+  tail: readonly LivePoint[],
+  coveredUntilMs: number | null,
+): TrackCoordinate[] {
+  const live = tail.map((p) => p.c);
+  const last = recent[recent.length - 1];
+  const end = last?.[last.length - 1];
+  if (!end || live.length === 0 || coveredUntilMs === null) return live;
+  const d = distanceM(end, live[0]!);
+  const dt = Math.max((tail[0]!.t - coveredUntilMs) / 1000, 1);
+  return d <= JOIN_M || d <= MAX_SPEED_MS * dt ? [end, ...live] : live;
+}
+
 /** `recent` with the tail drawn on: continuing the newest line when the hop
  * from its last fix is one the boat could have made in the time between, as
- * a line of its own otherwise (the same rule the backend breaks lines by). */
+ * a line of its own otherwise ({@link liveLine}). */
 export function withLiveTail(
   recent: readonly (readonly TrackCoordinate[])[],
   tail: readonly LivePoint[],
@@ -77,17 +94,8 @@ export function withLiveTail(
 ): TrackCoordinate[][] {
   const lines = recent.map((line) => [...line]);
   if (tail.length === 0) return lines;
-  const live = tail.map((p) => p.c);
-  const last = lines[lines.length - 1];
-  const end = last?.[last.length - 1];
-  if (end && coveredUntilMs !== null) {
-    const d = distanceM(end, live[0]!);
-    const dt = Math.max((tail[0]!.t - coveredUntilMs) / 1000, 1);
-    if (d <= JOIN_M || d <= MAX_SPEED_MS * dt) {
-      last!.push(...live);
-      return lines;
-    }
-  }
-  lines.push(live);
+  const live = liveLine(recent, tail, coveredUntilMs);
+  if (live.length > tail.length) lines[lines.length - 1]!.push(...live.slice(1));
+  else lines.push(live);
   return lines;
 }

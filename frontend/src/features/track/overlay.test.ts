@@ -127,3 +127,21 @@ describe("the overlay descriptor", () => {
     expect(overlay.layerIds[0]).toBe("track-casing");
   });
 });
+
+test("a moving boat sends only the short live end, never the record again", () => {
+  const sent: Record<string, GeoJSON.FeatureCollection[]> = { track: [], "track-live": [] };
+  const make = (id: string) => ({ setData: (d: GeoJSON.FeatureCollection) => sent[id]!.push(d) });
+  const sources: Record<string, object> = { track: make("track"), "track-live": make("track-live") };
+  const map = { getSource: (id: string) => sources[id] } as unknown as MLMap;
+  const lines = [LINE];
+  const recent = [LATER];
+  for (let i = 1; i <= 5; i++) updateTrackData(map, lines, recent, [LATER[1]!, [12.51 + i / 1000, 55.31]]);
+  expect(sent.track!.length).toBe(1);
+  expect(sent["track-live"]!.length).toBe(5);
+  updateTrackData(map, lines, [LINE], []); // a new answer from the server
+  expect(sent.track!.length).toBe(2);
+  expect(sent["track-live"]!.at(-1)!.features).toEqual([]);
+  sources.track = make("track"); // made anew by a style change: empty
+  updateTrackData(map, lines, recent, []);
+  expect(sent.track!.length).toBe(3);
+});
