@@ -14,6 +14,9 @@ const SOURCE = "buddies";
 export const BUDDY_LAYER_ID = "buddies-hull";
 const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
 
+/** What each source already shows. */
+const sent = new WeakMap<object, string>();
+
 export function createBuddiesOverlay(
   scene: (palette: Palette) => FeatureCollection,
   onMap: (map: MLMap) => void,
@@ -53,7 +56,14 @@ export function createBuddiesOverlay(
     },
     update(map, ctx) {
       const data = scene(ctx.settings().palette);
-      (map.getSource(SOURCE) as GeoJSONSource | undefined)?.setData(data);
+      const source = map.getSource(SOURCE) as GeoJSONSource | undefined;
+      if (!source) return;
+      // This runs for every boat position; the buddies seldom change, and each
+      // push redraws the chart. By source: one made anew is empty.
+      const text = JSON.stringify(data);
+      if (sent.get(source) === text) return;
+      sent.set(source, text);
+      source.setData(data);
     },
   };
 }
