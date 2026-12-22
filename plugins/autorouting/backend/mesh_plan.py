@@ -110,12 +110,7 @@ def plan_on_mesh(
         raise MeshUnavailable("it does not support a survey-quality (CATZOC) allowance")
     if not chart_sets:
         raise MeshUnavailable("no installed chart set covers this trip")
-    boat = {
-        "required_depth_m": required_depth_m,
-        "required_air_draft_m": cfg.air_draft_m,
-        "lateral_margin_m": cfg.lateral_margin_m,
-        "allow_restricted_entry": cfg.artifact_allow_restricted_entry,
-    }
+    boat = _boat(cfg, required_depth_m)
     checker = _RouteChecker(ocharts, boat, timings)
     reasons: list[str] = []
     for set_id, sequence in chart_sets:
@@ -128,9 +123,38 @@ def plan_on_mesh(
     raise MeshUnavailable("; ".join(reasons))
 
 
-def _on_one_set(
-    ocharts, a, b, cfg, data_root, set_id, sequence, boat, checker, timings
-) -> list[MeshRoute]:
+def prepare_mesh(
+    ocharts, required_depth_m: float, cfg: RoutingConfig, data_root: Path, set_id: str, sequence: int
+) -> None:
+    """Open a chart set's mesh and work out this boat's water on it, which
+    the first route would otherwise wait for. :class:`MeshUnavailable` when
+    it cannot."""
+    search = _searcher(ocharts, _boat(cfg, required_depth_m), cfg, data_root, set_id, sequence)
+    try:
+        search((0.0, 0.0), (0.0, 0.0), [], 0)
+    except ValueError as e:
+        raise MeshUnavailable(f"its routing mesh cannot be used ({e})") from e
+
+
+def has_mesh(data_root: Path, set_id: str) -> bool:
+    try:
+        return mesh_path(data_root, set_id).exists()
+    except UnusableChartSetId:
+        return False
+
+
+def _boat(cfg: RoutingConfig, required_depth_m: float) -> dict:
+    return {
+        "required_depth_m": required_depth_m,
+        "required_air_draft_m": cfg.air_draft_m,
+        "lateral_margin_m": cfg.lateral_margin_m,
+        "allow_restricted_entry": cfg.artifact_allow_restricted_entry,
+    }
+
+
+def _searcher(ocharts, boat: dict, cfg: RoutingConfig, data_root: Path, set_id: str, sequence: int):
+    """``search(start, end, avoid, max_ways)`` on a chart set's mesh, points
+    as ``(lon, lat)``: ``chartcore.mesh_route`` for this boat and settings."""
     try:
         path = mesh_path(data_root, set_id)
     except UnusableChartSetId as e:
@@ -141,18 +165,16 @@ def _on_one_set(
     if not path.exists():
         raise MeshUnavailable("its routing mesh is not built yet")
 
-    snap_m = max(cfg.artifact_endpoint_grace_radius_m, 1.0)
-
-    def search(avoid):
+    def search(start, end, avoid, max_ways) -> dict:
         return chartcore.mesh_route(
             path,
             set_id,
             sequence,
-            (a.lon, a.lat),
-            (b.lon, b.lat),
+            start,
+            end,
             key=key,
             avoid=avoid,
-            snap_m=snap_m,
+            snap_m=_snap_m(cfg),
             **boat,
             iala_region=cfg.iala_region,
             avoid_depth_m=cfg.avoid_depth_below_m,
@@ -167,8 +189,20 @@ def _on_one_set(
             caution_area_avoidance_weight=cfg.caution_area_avoidance_weight,
             low_confidence_survey_avoidance_weight=cfg.low_confidence_survey_avoidance_weight,
             turn_m=max(cfg.turn_cost_weight * TURN_M_PER_WEIGHT, MIN_TURN_M),
-            max_ways=MAX_WAYS,
+            max_ways=max_ways,
         )
+
+    return search
+
+
+def _snap_m(cfg: RoutingConfig) -> float:
+    return max(cfg.artifact_endpoint_grace_radius_m, 1.0)
+
+
+def _on_one_set(
+    ocharts, a, b, cfg, data_root, set_id, sequence, boat, checker, timings
+) -> list[MeshRoute]:
+    search = _searcher(ocharts, boat, cfg, data_root, set_id, sequence)
 
     def checked(way: dict, checker: _RouteChecker) -> tuple[MeshRoute, int, list]:
         """The route, how many of its legs fail, and where."""
@@ -189,7 +223,7 @@ def _on_one_set(
     for attempt in range(MAX_ATTEMPTS):
         t0 = time.monotonic()
         try:
-            found = search(avoid)
+            found = search((a.lon, a.lat), (b.lon, b.lat), avoid, MAX_WAYS)
         except ValueError as e:  # stale, foreign, damaged, …
             raise MeshUnavailable(f"its routing mesh cannot be used ({e})") from e
         no_route = found.get("no_route")
@@ -202,7 +236,7 @@ def _on_one_set(
             if no_route == "not_connected":
                 raise MeshUnavailable(
                     "no water deep enough for this boat connects the start and the "
-                    f"destination, or one of them is over {snap_m:.0f} m from such water"
+                    f"destination, or one of them is over {_snap_m(cfg):.0f} m from such water"
                 )
             raise MeshUnavailable("no way through for this boat")
         best, failing, points = checked(ways[0], checker)

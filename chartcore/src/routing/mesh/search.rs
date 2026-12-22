@@ -60,6 +60,10 @@ impl Hasher for IdHasher {
     }
 }
 
+/// Water that only may be deep enough must bring the ends this much nearer to
+/// where they were asked for to be worth it, metres.
+const NEARER_M: f64 = 20.0;
+
 /// Solve on the strict layer, or on the relaxed one when strict finds nothing
 /// or would move an end where relaxed need not. `solve` gives the lines it
 /// finds, best first. Never `Ok` and empty.
@@ -89,12 +93,12 @@ pub(super) fn strict_first(
     let shut = banned(&strict);
     let search = Search::new(&strict, &shut);
     if let Some(e) = search.ends(from, to, snap_m) {
-        let better = moved(&e) > 0.0 && {
+        let better = moved(&e) > NEARER_M && {
             let loose = layer(true);
             let shut = banned(&loose);
             Search::new(&loose, &shut)
                 .ends(from, to, snap_m)
-                .is_some_and(|l| moved(&l) + 20.0 < moved(&e))
+                .is_some_and(|l| moved(&l) + NEARER_M < moved(&e))
         };
         if !better {
             let lines = solve(&search, &e);

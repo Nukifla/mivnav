@@ -126,6 +126,9 @@ fn mesh_status<'py>(
 /// `start_snap_m`, `end_snap_m` — or, without a route, `no_route`: `"not_connected"` or `"blocked"`. `ValueError` with
 /// the reason when the file cannot be used.
 ///
+/// `max_ways=0` only gets the mesh ready for this boat, so the next route is
+/// found at once; the points are not looked at.
+///
 /// The answer is NOT checked against the charts: that is [`MeshCheck`]'s,
 /// whose blocked points go back in as `avoid`.
 #[pyfunction]
@@ -195,6 +198,10 @@ fn mesh_route<'py>(
     let avoid: Vec<P> = avoid.into_iter().map(world).collect();
     let found = py.detach(|| {
         let open = store::open(&path, identity, key.as_ref()).map_err(PyValueError::new_err)?;
+        if max_ways == 0 {
+            open.prepare(&params);
+            return Ok(Ok(vec![]));
+        }
         PyResult::Ok(mesh::find_ways(
             &open,
             &params,

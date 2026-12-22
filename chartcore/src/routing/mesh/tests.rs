@@ -457,6 +457,16 @@ fn an_island_can_be_passed_on_either_side() {
 }
 
 #[test]
+fn a_prepared_mesh_needs_no_new_layer() {
+    let mesh = meshed(&sea(vec![]));
+    let ready = |m: &OpenMesh| m.ready(&params());
+    assert!(!ready(&mesh));
+    mesh.prepare(&params());
+    assert!(ready(&mesh));
+    west_to_east(&mesh, &params()).expect("a way");
+}
+
+#[test]
 fn pleasant_water_does_not_buy_a_far_longer_way() {
     // Straight on: 3.5 m deep. Round the land north of it: 10 m, but twice
     // as far. By the line's own prices the way round is the cheaper.

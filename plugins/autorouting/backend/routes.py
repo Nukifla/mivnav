@@ -6,6 +6,8 @@
 
     POST /routing/plan               a hazard-avoiding path from one point
                                      to another
+    POST /routing/prepare            a route is about to be asked for: open
+                                     the mesh and get it ready
     POST /routing/verify             flag legs of a given route that cross
                                      charted danger
     POST /routing/mivnav/build       build one chart set's precomputed
@@ -95,7 +97,12 @@ from mivnav_plugin_autorouting.hazards import (
     point_in_any_hazard,
 )
 from mivnav_plugin_autorouting.memguard import SERVER_RESERVE
-from mivnav_plugin_autorouting.mesh_plan import MeshUnavailable, plan_on_mesh
+from mivnav_plugin_autorouting.mesh_plan import (
+    MeshUnavailable,
+    has_mesh,
+    plan_on_mesh,
+    prepare_mesh,
+)
 from mivnav_plugin_autorouting.mivnav_artifact import (
     ENGINE_MESH,
     ENGINE_MIVNAV,
@@ -222,6 +229,16 @@ class PlanRequest(BaseModel):
     #: default so a normal caller's payload stays exactly as small as it
     #: was before this existed.
     debug: bool = False
+
+
+class PrepareRequest(BaseModel):
+    #: Where the route will probably be: the boat. Picks the chart set.
+    at: LatLon | None = None
+
+
+class PrepareResponse(BaseModel):
+    #: False: nothing to get ready, or it could not be done.
+    ready: bool
 
 
 class PlanAlternative(BaseModel):
@@ -1554,6 +1571,11 @@ def _plan_via_mivnav(
 _MESH_SNAP_NOTICE_M = 10.0
 
 
+def _by_detail(sets: list[tuple]) -> list[tuple]:
+    """Corridor chart sets, the one with most detailed cells first."""
+    return sorted(sets, key=lambda s: (-s[4], s[3], s[0]))
+
+
 def _plan_via_mesh(
     ocharts: OchartsService,
     a: Point,
@@ -1565,7 +1587,7 @@ def _plan_via_mesh(
 ) -> PlanResponse:
     """The mesh router's answer, or :class:`MeshUnavailable`. Chart sets are
     tried by how many detailed cells they have along the trip."""
-    sets = sorted(_corridor_chart_sets(ocharts, a, b), key=lambda s: (-s[4], s[3], s[0]))
+    sets = _by_detail(_corridor_chart_sets(ocharts, a, b))
     best, *others = plan_on_mesh(
         ocharts,
         a,
@@ -1706,6 +1728,45 @@ def _flag_previous_edition(response: PlanResponse, timings: Timings) -> None:
             return
 
 
+def _boat_draft(asked: float | None, signalk: SignalKService, cfg: RoutingConfig) -> float:
+    draft_m = asked if asked is not None else _draft_from_signalk(signalk)
+    return cfg.default_draft_m if draft_m is None else draft_m
+
+
+@router.post("/prepare")
+def prepare(
+    body: PrepareRequest,
+    ocharts: OchartsService = Depends(get_ocharts),
+    signalk: SignalKService = Depends(get_signalk),
+    runtime: Runtime = Depends(get_runtime),
+) -> PrepareResponse:
+    """The route editor opened. The first mesh route after a start, a change
+    of settings or a quiet spell waits for the mesh to be opened and the
+    boat's water to be worked out on it (seconds on a Pi); do that now."""
+    cfg = autorouting_config(runtime.config.get())
+    if cfg.engine != ENGINE_MESH or cfg.artifact_catzoc_allowance_mode != "off":
+        return PrepareResponse(ready=False)
+    data_root = runtime.config.get().data_root
+    if body.at is not None:
+        at = Point(body.at.lat, body.at.lon)
+        sets = [(s[0], s[1]) for s in _by_detail(_corridor_chart_sets(ocharts, at, at))]
+    else:
+        sets = [(cs.id, cs.sequence) for cs in ocharts.sets().values()]
+    sets = [s for s in sets if has_mesh(data_root, s[0])]
+    # Only one mesh is kept open. Without a position, do not guess which.
+    if not sets or (body.at is None and len(sets) > 1):
+        return PrepareResponse(ready=False)
+    depth_m = _boat_draft(None, signalk, cfg) + cfg.under_keel_margin_m
+    autobuild = cast(RoutingRuntime, runtime.feature("routing")).autobuild
+    with autobuild.route_activity(ocharts), _PLAN_GATE.slot():
+        try:
+            prepare_mesh(ocharts, depth_m, cfg, data_root, *sets[0])
+        except MeshUnavailable as e:
+            log.info("routing: mesh not made ready: %s", e)
+            return PrepareResponse(ready=False)
+    return PrepareResponse(ready=True)
+
+
 @router.post("/plan")
 def plan_route(
     body: PlanRequest,
@@ -1719,11 +1780,7 @@ def plan_route(
     b = Point(body.to.lat, body.to.lon)
     cfg = autorouting_config(runtime.config.get())
 
-    draft_m = body.draft_m
-    if draft_m is None:
-        draft_m = _draft_from_signalk(signalk)
-    if draft_m is None:
-        draft_m = cfg.default_draft_m
+    draft_m = _boat_draft(body.draft_m, signalk, cfg)
 
     timings = Timings()
     t_total = time.monotonic()
@@ -1780,11 +1837,7 @@ def verify_route(
     """
     cfg = autorouting_config(runtime.config.get())
 
-    draft_m = body.draft_m
-    if draft_m is None:
-        draft_m = _draft_from_signalk(signalk)
-    if draft_m is None:
-        draft_m = cfg.default_draft_m
+    draft_m = _boat_draft(body.draft_m, signalk, cfg)
     safety_depth_m = draft_m + cfg.under_keel_margin_m
 
     waypoints = [(p.lon, p.lat) for p in body.waypoints]

@@ -160,6 +160,14 @@ export function planIsUnreachable(plan: Pick<PlanResult, "approximateLegs">): bo
   return plan.approximateLegs.some(Boolean);
 }
 
+/** A route is about to be asked for near `at`: lets the server get ready, so
+ * the first plan is quick. Nothing depends on it. */
+export function prepareRouting(at: GeoPoint | null, fetchImpl: PlanFetch = fetch): void {
+  const body = JSON.stringify(at ? { at: { lat: at.lat, lon: at.lng } } : {});
+  const headers = { "Content-Type": "application/json" };
+  fetchImpl(`${BASE}/prepare`, { method: "POST", headers, body }).catch(() => {});
+}
+
 /** `fetchImpl` is the seam a test drives — same shape as
  * `core/autopilot.ts`'s injected fetch, chosen over `mock.module` for the
  * same reason: a module mock leaks across every test file in one bun run
