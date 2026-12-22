@@ -1,0 +1,787 @@
+@import "./tokens.css";
+
+/* The bar. Sizes that depend on its width come from layout.ts; nothing here
+   changes size while it moves. */
+.nb svg {
+  display: block;
+  overflow: visible;
+}
+.nb-wrap {
+  position: absolute;
+  top: 0;
+  height: 0;
+  --round: 18px;
+}
+.nb[data-pc] .nb-wrap {
+  --round: 12px;
+}
+.nb-L,
+.nb-R {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: var(--plate);
+  overflow: hidden;
+  overflow: clip;
+}
+.nb-L {
+  border-bottom-left-radius: var(--round);
+}
+.nb-R {
+  background: var(--v-sf);
+  border-bottom-right-radius: var(--round);
+}
+.nb-body {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: var(--plate);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* ---- shadow: two halves that slide under a cut in the middle ---- */
+.nb-shade {
+  position: absolute;
+  top: 0;
+  width: calc(50% + 40px);
+  height: calc(var(--plate) + 40px);
+  overflow: hidden;
+  overflow: clip;
+}
+.nb-shade > i {
+  position: absolute;
+  top: 0;
+  width: calc(100% + 60px);
+  height: var(--plate);
+  border-radius: 0 0 var(--round) var(--round);
+  box-shadow: var(--v-shade);
+}
+.nb-shade[data-side="l"] {
+  left: -40px;
+}
+.nb-shade[data-side="l"] > i {
+  left: 40px;
+}
+.nb-shade[data-side="r"] {
+  right: -40px;
+}
+.nb-shade[data-side="r"] > i {
+  right: 40px;
+}
+
+/* ---- the row at the top ---- */
+.nb-near {
+  position: absolute;
+  inset: 0 0 auto;
+  background: var(--v-acc);
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+.nb-body.near .nb-near {
+  opacity: 1;
+}
+.nb-box,
+.nb-dist,
+.nb-time,
+.nb-body .nb-box > div > div {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+.nb-box,
+.nb-box > div {
+  overflow: hidden;
+  overflow: clip;
+  border-radius: 11px;
+}
+.nb-box > div {
+  position: absolute;
+  inset: 0;
+  background: var(--v-acc);
+  color: var(--v-on);
+}
+.nb-box b {
+  position: absolute;
+  top: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.pc .nb-box b {
+  font-size: 14px;
+}
+.nb-dist {
+  line-height: 1;
+  white-space: nowrap;
+}
+.nb-dist > div {
+  transform-origin: 0 62%;
+}
+.nb-dist span {
+  font-weight: 600;
+  letter-spacing: -0.045em;
+}
+.nb-dist small {
+  margin-left: 0.14em;
+  font-size: 0.48em;
+  font-weight: 500;
+  color: var(--v-in2);
+}
+.nb-name {
+  position: absolute;
+  line-height: 19px;
+  white-space: nowrap;
+}
+.nb-name > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nb-name > b {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.nb-name > span {
+  font-weight: 500;
+  color: var(--v-in2);
+}
+.nb-name em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--v-ink);
+}
+.nb-name > span.warn {
+  color: var(--v-ntl);
+  font-weight: 600;
+}
+.pc .nb-name {
+  line-height: 17px;
+}
+.pc .nb-name > b {
+  font-size: 14.5px;
+}
+.pc .nb-name > span {
+  font-size: 13px;
+}
+.nb-rule {
+  position: absolute;
+  background: var(--v-soft);
+}
+.nb-time,
+.nb-end {
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.nb-end {
+  position: absolute;
+}
+:is(.nb-time, .nb-end) > b {
+  display: block;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+:is(.nb-time, .nb-end) > span {
+  display: block;
+  font-size: 13.5px;
+  line-height: 17px;
+  color: var(--v-in2);
+}
+.nb-time > span.warn {
+  color: var(--v-ntl);
+  font-weight: 600;
+}
+.nb-time > i {
+  position: absolute;
+  right: 100%;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  white-space: pre;
+}
+.pc :is(.nb-time, .nb-end) > span {
+  font-size: 13px;
+  line-height: 16px;
+}
+.two :is(.nb-time, .nb-end) > :is(b, span) {
+  display: inline;
+}
+.two :is(.nb-time, .nb-end) > span {
+  margin-left: 6px;
+  font-size: 14px;
+}
+.nb-chev {
+  position: absolute;
+  right: 5px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--v-in2) !important;
+}
+.nb-chev:hover {
+  background: var(--v-cd);
+  color: var(--v-ink) !important;
+}
+.nb-chev path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.nb-chev svg {
+  transition: transform 0.2s;
+}
+.nb-chev[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.nb-grip {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  width: 40px;
+  height: 4px;
+  margin-left: -20px;
+  border-radius: 2px;
+  background: var(--v-in3);
+  pointer-events: none;
+}
+.nb[data-pc] .nb-grip {
+  display: none;
+}
+.nb-hit {
+  position: absolute;
+  left: 50%;
+  top: -18px;
+  width: 160px;
+  height: 44px;
+  margin-left: -80px;
+  border-radius: 14px;
+  pointer-events: auto;
+  z-index: 1;
+}
+/* On a PC it is there for the keyboard: the bar itself takes the clicks. */
+.nb[data-pc] .nb-hit {
+  top: -36px;
+  height: 34px;
+  pointer-events: none;
+  visibility: hidden;
+}
+.nb[data-pc] .nb-hit.tab {
+  visibility: visible;
+}
+
+/* close to a turn: the row is full of colour */
+.near .nb-box > div,
+.near :is(.nb-dist, .nb-dist small, .nb-name, .nb-name span, .nb-name em, .nb-time, .nb-time span, .nb-end, .nb-end span) {
+  color: var(--v-on);
+}
+.near .nb-chev {
+  color: var(--v-on) !important;
+}
+.near .nb-rule {
+  background: color-mix(in oklab, var(--v-on) 40%, var(--v-acc));
+}
+
+/* old numbers */
+.old .nb-box > div {
+  background: var(--v-cd2);
+  color: var(--v-in2);
+}
+.old :is(.nb-dist span, .nb-time b, .nb-end b, .nb-cells b) {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+}
+.old :is(.nb-dist, .nb-time b, .nb-end b, .nb-cells b) {
+  opacity: 0.6;
+}
+/* At anchor the limit and the furthest point are still true without a GPS. */
+.old.anchor :is(.nb-time b, .nb-end b, .nb-cells b) {
+  text-decoration: none;
+  opacity: 1;
+}
+.old :is(.nb-dev, .nb-legs, .nb-plot) {
+  opacity: 0.45;
+}
+
+/* ---- the tab when it has something to say ---- */
+.nb-tabnote {
+  position: absolute;
+  inset: 0 0 auto;
+  display: none;
+  background: var(--v-nt);
+  color: var(--v-nti);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.nb-tabnote[data-on] {
+  display: block;
+}
+.nb-tabnote svg {
+  position: absolute;
+  margin: 10px 0 0 9px;
+  width: 22px;
+  height: 21px;
+}
+.nb-tabnote > b {
+  display: inline-block;
+  margin: 13px 0 0 38px;
+  font-size: 18px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+}
+.nb-tabnote > b.struck {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+}
+.nb-tabnote > small {
+  margin-left: 2px;
+  font-size: 10px;
+}
+.nb-tabnote > span {
+  margin-left: 10px;
+  font-weight: 600;
+}
+
+/* ---- everything ---- */
+.nb-full {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--v-sf);
+}
+.nb-mid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  display: grid;
+  grid-template-columns: 44% minmax(0, 1fr);
+  align-items: start;
+}
+.nb-facts {
+  position: sticky;
+  top: 0;
+  padding: 12px 4px 0 16px;
+}
+.nb-cells {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 8px;
+  font-size: 19px;
+  white-space: nowrap;
+}
+.nb-cells[data-n="5"] {
+  grid-template-columns: repeat(3, auto);
+  justify-content: space-between;
+}
+.nb-cells b {
+  display: block;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+.nb-cells b.warn {
+  color: var(--v-ntl);
+}
+.nb-cells span {
+  font-size: 13.5px;
+  color: var(--v-in2);
+}
+.pc .nb-cells {
+  gap: 8px;
+  font-size: 16px;
+}
+.pc .nb-cells span {
+  font-size: 13px;
+}
+.two .nb-mid {
+  display: block;
+}
+.two .nb-facts {
+  position: static;
+  padding: 8px 14px 0;
+}
+.two .nb-cells {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 17px;
+}
+.two .nb-cells span {
+  font-size: 13px;
+}
+.nb-dev {
+  position: relative;
+  height: 22px;
+  margin: 8px 8px 0 2px;
+}
+.nb-dev::before {
+  content: "";
+  position: absolute;
+  inset: 9.5px 0 auto;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--v-bed);
+}
+.nb-dev > div {
+  position: absolute;
+  inset: 0 5px;
+}
+.nb-dev i {
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  width: 7px;
+  height: 16px;
+  margin-left: -3.5px;
+  border-radius: 3.5px;
+  background: var(--v-ink);
+}
+.nb-dev.warn i {
+  background: var(--v-ntl);
+}
+.nb-legs {
+  padding: 4px 12px 0 8px;
+  --cols: 20px minmax(0, 1fr) 42px 66px 46px;
+}
+.nb-legs.days {
+  --cols: 20px minmax(0, 1fr) 42px 66px 74px;
+}
+.nb-leg {
+  position: relative;
+}
+.nb-leg > button:first-child {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 44px;
+  padding: 0 4px;
+  font-size: 15px;
+  text-align: right;
+  white-space: nowrap;
+}
+.nb-leg b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  font-weight: 600;
+}
+.nb-leg span {
+  color: var(--v-in2);
+}
+.nb-leg span:last-child {
+  color: var(--v-ink);
+  font-weight: 600;
+}
+.nb-leg i {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 2.5px var(--v-acc);
+  justify-self: center;
+}
+.nb-leg.on i {
+  background: var(--v-acc);
+}
+.nb-leg.on > button {
+  cursor: default;
+}
+.nb-leg > .go {
+  position: absolute;
+  right: 0;
+  top: 2px;
+  bottom: 2px;
+  padding: 0 18px;
+  border-radius: 12px;
+  background: var(--v-ink);
+  color: var(--v-sf);
+  font-weight: 600;
+}
+.pc .nb-leg > button:first-child {
+  height: 27px;
+  font-size: 13.5px;
+  border-radius: 6px;
+}
+.pc .nb-leg:not(.on) > button:first-child:hover {
+  background: var(--v-cd);
+}
+.pc .nb-leg > .go {
+  top: 1px;
+  bottom: 1px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.pc .nb-legs {
+  padding-top: 8px;
+}
+
+.nb-buttons {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 22px;
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr 1fr;
+  gap: 7px;
+}
+.nb-buttons.anchor {
+  grid-template-columns: 1fr 1fr 1.75fr 1.55fr;
+}
+.nb-buttons > button {
+  position: relative;
+  overflow: hidden;
+  min-height: 56px;
+  padding: 0 6px;
+  border-radius: 15px;
+  background: var(--v-cd);
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.nb-buttons > button:active {
+  background: var(--v-cd2);
+}
+.nb-buttons > button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.nb-buttons > button.main {
+  background: var(--v-acc);
+  color: var(--v-on);
+}
+.nb-buttons > button.sure {
+  background: var(--color-alarm);
+  color: var(--color-chrome);
+}
+/* Only there while a finger holds: a moved box inside the round cut makes
+   Chrome paint the whole bar again on every frame of a pull. */
+.nb-buttons > .holding::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--v-in3);
+  opacity: 0.45;
+  transform-origin: 0 0;
+  animation: nb-hold 0.9s linear both;
+}
+@keyframes nb-hold {
+  from {
+    transform: scaleX(0);
+  }
+}
+.nb-buttons > .hold > span {
+  position: relative;
+}
+.two .nb-buttons.anchor {
+  grid-template-columns: 0.8fr 0.8fr 1.7fr 1.65fr;
+}
+.two .nb-buttons.anchor > button {
+  padding: 0 3px;
+  font-size: 14.5px;
+}
+.pc .nb-buttons {
+  bottom: 10px;
+  grid-template-columns: auto auto auto 1fr auto;
+}
+.pc .nb-buttons > button {
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.pc .nb-buttons > button:not(:disabled):hover {
+  box-shadow: inset 0 0 0 1px var(--v-in3);
+}
+.pc .nb-buttons > .end {
+  grid-column: 5;
+}
+.nb-note {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 7px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 13px;
+  background: var(--v-nt);
+  color: var(--v-nti);
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: default;
+}
+.nb-note[data-tone="alarm"] {
+  background: var(--color-alarm);
+  color: var(--color-chrome);
+}
+.nb-note > span {
+  flex: 1;
+}
+.nb-note > button {
+  flex: none;
+  min-width: 48px;
+  min-height: 44px;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+.pc .nb-note > button {
+  min-height: 28px;
+}
+
+/* ---- the last hour ---- */
+.nb-plot {
+  position: relative;
+  margin: 12px 0 0 auto;
+  width: max-content;
+  padding-right: 16px;
+}
+.two .nb-plot {
+  margin: 14px 16px 0;
+  padding: 0;
+}
+.nb-plot path {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.nb-plot .area {
+  fill: var(--v-bed);
+}
+.nb-plot .line {
+  stroke: var(--v-ink);
+  stroke-width: 2;
+}
+.nb-plot .limit {
+  stroke: var(--v-acc);
+  stroke-width: 2;
+  stroke-dasharray: 5 5;
+  stroke-linecap: butt;
+}
+.nb-plot.over :is(.line, .limit) {
+  stroke: var(--color-alarm);
+}
+.nb-plot :is(b, span) {
+  position: absolute;
+  left: 0;
+  font-size: 13px;
+  color: var(--v-in2);
+}
+.nb-plot b {
+  font-weight: 600;
+  line-height: 15px;
+}
+.nb-plot > span {
+  bottom: -2px;
+  line-height: 18px;
+}
+
+/* ---- the line ---- */
+.nb-top {
+  position: absolute;
+  inset: 0 0 auto;
+}
+.nb-line {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 5px;
+  background: var(--v-bed);
+}
+.nb-line > i {
+  position: absolute;
+  inset: 0;
+  background: var(--v-acc);
+  transform-origin: 0 0;
+  transition: transform 0.3s ease-out;
+}
+.nb-line > s {
+  position: absolute;
+  top: 0;
+  width: 3px;
+  height: 10px;
+  margin-left: -3px;
+  background: var(--v-in2);
+  border-radius: 0 0 1.5px 1.5px;
+}
+.nb-line > s.past {
+  background: var(--v-acc);
+}
+.nb-line > s.most {
+  background: var(--v-ink);
+}
+.nb-line > svg {
+  position: absolute;
+  left: 0;
+  top: -1px;
+  transition: transform 0.3s ease-out;
+}
+.nb-line path {
+  fill: var(--v-ink);
+  stroke: var(--v-sf);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.nb-line.old > :is(i, svg) {
+  opacity: 0.4;
+}
+.nb-line.over > i {
+  background: var(--color-alarm);
+}
+.nb-line[data-pc] > s {
+  pointer-events: auto;
+}
+.nb-line[data-pc] > s::before {
+  content: "";
+  position: absolute;
+  left: -13px;
+  top: -2px;
+  width: 29px;
+  height: 24px;
+}
+.nb-line > s.lit {
+  width: 5px;
+  height: 14px;
+  margin-left: -4px;
+  background: var(--v-ink);
+}
+.nb-line > s:focus-visible {
+  outline: 2px solid var(--v-ink);
+  outline-offset: 2px;
+}
+.nb-tip {
+  position: absolute;
+  top: 19px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--v-ink);
+  color: var(--v-sf);
+  font-size: 13px;
+  white-space: nowrap;
+  z-index: 2;
+}
+.nb-tip b {
+  margin-right: 5px;
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nb * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
