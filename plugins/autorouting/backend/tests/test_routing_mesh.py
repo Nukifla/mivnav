@@ -14,7 +14,7 @@ from pathlib import Path
 import chartcore
 import pytest
 from fastapi.testclient import TestClient
-from mivnav_plugin_autorouting import artifact_build, mesh_plan
+from mivnav_plugin_autorouting import artifact_build, autobuild, mesh_plan
 from mivnav_plugin_autorouting.artifact_editions import stale_artifacts
 from mivnav_plugin_autorouting.artifact_seal import KEYRING, SEALER
 from mivnav_plugin_autorouting.autobuild import MESH_CACHE_IDLE_S, AutoBuilder
@@ -416,6 +416,34 @@ def test_choosing_the_mesh_router_builds_its_file_soon(
     assert auto.tick() == f"building {_SET_ID}"
     assert _wait(client)["engine"] == "mesh"
     assert auto.tick() == "idle: every installed chart set has a current artifact"
+
+
+def test_an_outdated_mesh_is_built_again_soon_after_a_start(
+    client: TestClient, ocharts: OchartsService, isolated_runtime, settings, monkeypatch
+) -> None:
+    settings(artifact_auto_build=True, artifact_auto_build_idle_min=60)
+    _build(client)
+    routing: RoutingRuntime = isolated_runtime.feature("routing")
+
+    def after_a_start() -> str:
+        now = [1000.0]
+        auto = AutoBuilder(
+            routing.artifact_build_runner, isolated_runtime.config.get, lambda: now[0]
+        )
+        auto._halt.set()
+        auto.saw_service(ocharts)
+        now[0] += 61
+        return auto.tick()
+
+    assert after_a_start() == "waiting: routes were asked for recently"
+    real = autobuild.artifact_status
+    monkeypatch.setattr(
+        autobuild,
+        "artifact_status",
+        lambda *a, **k: {**real(*a, **k), "usable": False, "kind": "derivation"},
+    )
+    assert after_a_start() == f"building {_SET_ID}"
+    assert _wait(client)["state"] == "done"
 
 
 def test_an_idle_boat_lets_go_of_the_opened_mesh(client: TestClient, isolated_runtime) -> None:

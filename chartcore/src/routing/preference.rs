@@ -158,7 +158,7 @@ const CABLE_AVOID_CLASSES: [&str; 2] = ["CBLSUB", "PIPSOL"];
 /// [`build_caution_union`]'s own docs for the composition rule between the
 /// two, and [`CABLE_AVOID_CLASSES`]'s own docs for why this family is a
 /// separate weight from cable/pipeline rather than one shared dial.
-const CAUTION_AVOID_CLASSES: [&str; 2] = ["ACHARE", "CTNARE"];
+const CAUTION_AVOID_CLASSES: [&str; 3] = ["ACHARE", "CTNARE", "OSPARE"];
 
 /// The S-57 `CATZOC` (Category of Zone of Confidence) coded values that
 /// count as "low confidence" for this router — see
@@ -304,7 +304,7 @@ pub fn build_cable_union(cell: &Cell) -> Option<HazardIndex> {
 }
 
 /// The union of every "navigate with caution" soft-avoid feature in
-/// `cell` — [`CAUTION_AVOID_CLASSES`] (`ACHARE`/`CTNARE`, always) plus any
+/// `cell` — [`CAUTION_AVOID_CLASSES`] (those [`asks_for_caution`] says matter) plus any
 /// `RESARE`/`MIPARE` NOT already claimed by `hazards::build_hazard_index`'s
 /// own hard entry-prohibited block.
 ///
@@ -623,6 +623,19 @@ mod tests {
                 "{class} must join the caution union"
             );
         }
+    }
+
+    #[test]
+    fn a_wind_farm_is_avoided_but_no_other_production_area() {
+        let costs = |kind: Option<i64>| {
+            let mut f = area_feature("OSPARE", LAT, LON, 200.0);
+            if let Some(k) = kind {
+                f.attributes.insert("CATPRA".into(), AttrValue::Int(k));
+            }
+            build_caution_union(&cell(vec![f])).is_some()
+        };
+        assert!(costs(Some(9)));
+        assert!(!costs(Some(1)) && !costs(None));
     }
 
     #[test]

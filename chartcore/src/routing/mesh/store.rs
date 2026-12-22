@@ -33,7 +33,7 @@ use crate::mivnav::ArtifactKey;
 /// charts give another mesh ([`super::extract`], [`super::build`]).
 pub const MESH_VERSIONS: ArtifactVersions = ArtifactVersions {
     schema_version: 10_001,
-    derivation_version: 3,
+    derivation_version: 4,
     authority_version: 1,
     band_ladder_version: 0,
     resolution_policy_version: 0,
