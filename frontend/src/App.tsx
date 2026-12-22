@@ -988,6 +988,7 @@ const App: Component = () => {
       <MivportPanel editing={mivport} />
       <div class="relative min-h-0 min-w-0 flex-1">
         <MapView
+          topUsed={() => (newUi() ? shell.ctx.topUsed() : 0)}
           sets={drawnSets}
           ochartsUnion={ochartsDevice.union}
           disabledSets={disabledSets}
