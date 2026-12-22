@@ -132,7 +132,7 @@ function glyph(color: string, halo: string): ImageData {
   const el = document.createElement("canvas");
   el.width = ICON_PX * RATIO;
   el.height = ICON_PX * RATIO;
-  const ctx = el.getContext("2d")!;
+  const ctx = el.getContext("2d", { willReadFrequently: true })!;
   ctx.scale(RATIO, RATIO);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";

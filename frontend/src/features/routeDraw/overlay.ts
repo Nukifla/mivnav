@@ -100,7 +100,7 @@ function ensureArrowImage(map: MLMap, color: string): string {
   const el = document.createElement("canvas");
   el.width = w * ARROW_RATIO;
   el.height = h * ARROW_RATIO;
-  const ctx = el.getContext("2d");
+  const ctx = el.getContext("2d", { willReadFrequently: true });
   if (!ctx) return id;
   ctx.scale(ARROW_RATIO, ARROW_RATIO);
   ctx.beginPath();
