@@ -15,6 +15,7 @@ import {
   type SatelliteSourceInfo,
 } from "./sources";
 import { addLayer } from "../../core/layers/addLayer";
+import { styleLayers } from "../../core/map/styleRead";
 
 /** The overlay's private swap-detection record — the currently-installed
  * source's `key`. Passed to {@link applySatelliteSource} so the reconcile
@@ -27,11 +28,11 @@ export interface SatelliteState {
  * re-hoist) lands correctly on its own. Topmost chart layer's id + 1
  * (`undefined` ⇒ top, incl. a bare style). */
 function insertBeforeId(map: MLMap): string | undefined {
-  const layers = map.getStyle?.()?.layers ?? [];
+  const layers = styleLayers(map);
   let topChart = -1;
   for (let i = 0; i < layers.length; i++) {
     const l = layers[i];
-    const src = (l as { source?: unknown }).source;
+    const src = l.source;
     if ((typeof src === "string" && src.startsWith("chart-")) || l.id === "openseamap") topChart = i;
   }
   // The layer immediately above the chart/seamarks band (undefined ⇒ top).

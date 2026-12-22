@@ -3,6 +3,7 @@
 // SAFETY: a `pinned` MapLayer (own-ship) is never reordered — see docs/architecture/mapview-layer-reorder.md.
 
 import type { Map as MLMap } from "maplibre-gl";
+import { styleLayers } from "../map/styleRead";
 import { ENC_GROUP_META, type EncGroupId } from "../style/encGroups";
 import type { MapLayer } from "../chrome/feature";
 
@@ -48,15 +49,11 @@ export function moveInOrder<T>(items: readonly T[], from: number, to: number): T
 }
 
 /** The live layer ids of one ENC group, in stack order — every chart layer the
- * style stamped with this group (`ENC_GROUP_META`). `getStyle().layers` is in
+ * style stamped with this group (`ENC_GROUP_META`). `styleLayers` is in
  * render order, so the result is already bottom → top within the group. */
 export function encGroupLayerIds(map: MLMap, group: EncGroupId): string[] {
-  const style = map.getStyle?.();
-  if (!style?.layers) return [];
-  return style.layers
-    .filter(
-      (l) => (l as { metadata?: Record<string, unknown> }).metadata?.[ENC_GROUP_META] === group,
-    )
+  return styleLayers(map)
+    .filter((l) => l.metadata?.[ENC_GROUP_META] === group)
     .map((l) => l.id);
 }
 

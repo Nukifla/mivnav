@@ -28,6 +28,7 @@ import {
   sectorAngles,
   sectorQueries,
 } from "../../core/style/sectorGate";
+import { styleLayers } from "../../core/map/styleRead";
 import { scaminBias as currentScaminBias } from "../../core/serverConfig";
 import type { ScaminBias } from "../../core/style/expr";
 import { Z, type Overlay } from "../../core/layers/overlay";
@@ -479,8 +480,7 @@ export class SectorLightLayer implements CustomLayerInterface {
   private refresh(): void {
     const map = this.map;
     const gl = this.gl;
-    const style = map?.getStyle();
-    if (!map || !gl || !style) return;
+    if (!map || !gl) return;
     // Skip while hidden, not just in render: a bare render early-return would
     // still leave every moveend/sourcedata re-querying for nothing.
     if (!this.visible) return;
@@ -490,7 +490,7 @@ export class SectorLightLayer implements CustomLayerInterface {
     const palette = this.palette();
     const COL = arcColors(palette, paletteColors(palette));
     const sectors = new Map<string, Sector>();
-    const queries = sectorQueries(style);
+    const queries = sectorQueries(styleLayers(map));
     this.chartSourceIds = new Set(queries.map((q) => q.source));
     for (const query of queries) {
       let features;

@@ -1,3 +1,4 @@
+import type { LayerInfo } from "../map/styleRead";
 import { describe, expect, test } from "bun:test";
 import { createPropertyExpression, featureFilter } from "@maplibre/maplibre-gl-style-spec";
 import type { ChartSet } from "../catalog";
@@ -51,7 +52,7 @@ const noLights: ChartSet = {
 };
 
 const queries = (sets: ChartSet[], settings = DEFAULT_SETTINGS) =>
-  sectorQueries(buildStyle(sets, settings));
+  sectorQueries(buildStyle(sets, settings).layers as LayerInfo[]);
 
 describe("sector-arc source queries", () => {
   test("one per chart set that carries lights, bound to LIGHTS", () => {
@@ -225,8 +226,10 @@ describe("fadeOpacityExpr — the JSON ring/paint form", () => {
   test("it is a valid zoom-and-feature paint expression", () => {
     const r = createPropertyExpression(fadeOpacityExpr(1), propSpec as never);
     expect(r.result).toBe("success");
-    // a top-level zoom interpolate, as MapLibre requires
-    const expr = fadeOpacityExpr(1);
+    // a top-level zoom interpolate, as MapLibre requires (it looks through `let`)
+    const outer = fadeOpacityExpr(1) as unknown[];
+    expect(outer[0]).toBe("let");
+    const expr = outer.at(-1) as unknown[];
     expect(expr[0]).toBe("interpolate");
     expect(expr[2]).toEqual(["zoom"]);
   });
@@ -238,6 +241,12 @@ describe("fadeOpacityExpr — the JSON ring/paint form", () => {
           expect(evalExpr(B, z, scamin)).toBeCloseTo(fadeOpacity(z, scamin, B), 10);
         }
       }
+    }
+  });
+
+  test("matches fadeOpacity between the stops too", () => {
+    for (const scamin of [120_000, 300_000, 45_000]) {
+      for (let z = 4; z <= 19; z += 0.125) expect(evalExpr(1, z, scamin)).toBeCloseTo(fadeOpacity(z, scamin, 1), 10);
     }
   });
 
@@ -441,7 +450,7 @@ describe("the gate the style hands the arcs", () => {
     const style = buildStyle([withLights], DEFAULT_SETTINGS);
     const extra = style.layers.find((l) => l.id === "chart-dk-lights-extra")!;
     const extraGate = (extra as { filter: unknown[] }).filter[1];
-    const markerFilter = sectorQueries(style)[0].filter as unknown[];
+    const markerFilter = sectorQueries(style.layers as LayerInfo[])[0].filter as unknown[];
     expect(markerFilter[1]).toEqual(extraGate);
   });
 });

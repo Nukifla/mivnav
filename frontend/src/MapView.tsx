@@ -24,7 +24,7 @@ import { createFullscreen } from "./core/fullscreen";
 import { modeIcon } from "./core/chrome/modeIcons";
 import { createHoldToFire } from "./core/autopilot";
 import type { ChartSet } from "./core/catalog";
-import { drawingStatus, tileFault, tilesStalled, type TileTally } from "./core/splash";
+import { drawingStatus, isEssentialSource, tileFault, tilesStalled, type TileTally } from "./core/splash";
 import { chartEpoch, registerChartProtocol } from "./core/chartProtocol";
 import { saveData, scaminBias } from "./core/serverConfig";
 import type { GotoTarget } from "./core/chrome/commands";
@@ -36,11 +36,14 @@ import { attachInfoPanel } from "./core/info/attach";
 import type { InfoState } from "./core/info/state";
 import { warpToReveal } from "./core/info/marker";
 import { measureObscured } from "./core/chrome/Sheet";
+import { installLazyImages } from "./core/map/lazyImages";
 import { MapMarker } from "./core/map/MapMarker";
+import { drawnSourceIds, styleLayers } from "./core/map/styleRead";
 import { scopedQuery } from "./core/info/queryGuard";
 import type { InfoAction, InfoHit, InfoPoint, InfoProvider } from "./core/info/types";
 import type { AisVessel } from "./core/info/vessel";
-import { createInitialView, DEFAULT_ZOOM } from "./core/initialView";
+import { skipStyleValidation } from "./core/layers/addLayer";
+import { createInitialView, DEFAULT_ZOOM, lastBoatView } from "./core/initialView";
 import { isCompact, prefersReducedMotion } from "./core/media";
 import { ScaleBadgeControl } from "./core/map/scaleBadge";
 import { FpsCounter } from "./core/map/FpsCounter"; // TEMPORARY dev perf tool — remove me
@@ -65,6 +68,10 @@ import { applyMapLayerOrder, encGroupLayerIds } from "./core/layers/mapLayerOrde
 import type { EncGroupId } from "./core/style/encGroups";
 import type { SignalKState } from "./core/signalk";
 import { buildStyle } from "./core/style/chartStyle";
+import { remember, remembered } from "./core/bootMemory";
+import { warmGlyphs } from "./core/map/glyphWarm";
+import { loadStyleNow } from "./core/map/loadStyleNow";
+import { warmShaders } from "./core/map/shaderWarm";
 import { installAtonIconLoader } from "./core/style/atonIcons";
 import { ensureNodataPattern, NODATA_PATTERN_ID } from "./core/style/nodataPattern";
 import { TEXT_FONT } from "./core/style/expr";
@@ -365,6 +372,8 @@ export function wireMap(
    * `mapStyle(props)`: the first post-`load` apply then skips an identical
    * re-apply, which is not free (maplibre serialises + validates + diffs). */
   constructedStyle?: string,
+  /** The map was constructed at the boat's last known position. */
+  atLastBoat = false,
 ): PluginMapAttachment[] {
   const [loaded, setLoaded] = createSignal(false);
   // Filled once the base wiring below is in place (see the end of this
@@ -384,7 +393,14 @@ export function wireMap(
   // Point symbols are fetched/registered on demand; the style declares no
   // `sprite:` at all, making this loader authoritative rather than a fallback
   // (core/style/atonIcons.ts). Installed before any style loads.
-  const atonIcons = installAtonIconLoader(map, { iconColors: iconRoleColors(props.settings().palette) });
+  installLazyImages(map); // before the ATON loader, which claims every id
+  const atonIcons = installAtonIconLoader(map, {
+    iconColors: iconRoleColors(props.settings().palette),
+    remembered: remembered<Record<string, string>>("icons"),
+    remember: (documents) => remember("icons", documents),
+  });
+  const confirmIcons = setTimeout(() => void atonIcons.confirm(), 15000); // well clear of the boot
+  onCleanup(() => clearTimeout(confirmIcons));
   // Icon ids are palette-neutral, so a theme switch changes no `icon-image` and
   // `setStyle(diff)` keeps stale-coloured images unless this re-pushes them.
   createEffect(() => {
@@ -475,7 +491,7 @@ export function wireMap(
     untrack(() => {
       if (!map.getLayer?.(SECTOR_LIGHTS_LAYER_ID)) return;
       const before = sectorOverlayBeforeId(
-        (map.getStyle?.()?.layers ?? []).map((l) => l.id),
+        styleLayers(map).map((l) => l.id),
         encGroupLayerIds(map, "aids"),
         [SECTOR_LIGHTS_LAYER_ID],
       );
@@ -495,10 +511,20 @@ export function wireMap(
     if (loaded()) ensureOverlays();
   });
 
-  map.on("load", () => {
+  // After the style's first frame, not on `load`: that waits for every tile in
+  // view, and own ship and AIS have no reason to. Not before that frame either:
+  // it is what asks for the chart tiles, which load while this runs. (`load` as
+  // well, for a map whose style was already in when this ran.)
+  const start = () => {
+    map.off("render", start);
+    if (loaded()) return;
     setLoaded(true);
     ensureOverlays();
+  };
+  map.on("style.load", () => {
+    if (!loaded()) map.on("render", start);
   });
+  map.on("load", start);
 
   // Re-apply when the persisted order changes (the panel's drag).
   createEffect(() => {
@@ -515,7 +541,7 @@ export function wireMap(
   const visibleSets = createMemo(() =>
     props.sets().filter((s) => !props.disabledSets().includes(s.id)),
   );
-  createInitialView(map, { loaded, sets: visibleSets, self: props.signalk.self });
+  createInitialView(map, { loaded, sets: visibleSets, self: props.signalk.self, atLastBoat });
 
   // Imperative overlays (a plugin's wash) are NOT part of this style. Skip
   // when content-equal to the last-applied style: a byte-identical re-emit
@@ -918,16 +944,10 @@ const MapView: Component<MapViewProps> = (props) => {
 
   onMount(() => {
     registerChartProtocol();
-    // MapLibre defaults to ONE worker outside Safari, so a desktop viewport
-    // (~20 z7 tiles per source, up to 3.3 MB unpacked each) decodes in series
-    // and starves the main thread. Measured on the real sets at 1924x1354,
-    // z7: 32 s with 1 worker, 13.5 s with 3, 14.8 s with 6 — 3 is the knee.
-    // Must run before the first Map: the pool sizes itself on first use.
-    maplibregl.setWorkerCount(3);
-
     const initialStyle = untrack(() => mapStyle(props));
     // Stringified BEFORE maplibre gets the object (it may normalise it).
     const initialStyleJson = JSON.stringify(initialStyle);
+    const start = lastBoatView();
     const map = new maplibregl.Map({
       container,
       // The FULL style, charts included (the catalog is prefetched before
@@ -937,11 +957,12 @@ const MapView: Component<MapViewProps> = (props) => {
       // re-serialises the whole style per layer to validate it (O(n²)).
       // Loaded here it's one pass, and that first diff finds nothing to add.
       style: initialStyle,
-      // Only ever seen with no fix AND no charts: the boat or the catalog
-      // takes the camera as soon as either can (createInitialView). Øresund
-      // because the boat lives there.
-      center: [12.6, 55.9],
-      zoom: DEFAULT_ZOOM,
+      // Where the boat last was, so the first tiles loaded are the ones wanted.
+      // Øresund is only ever seen on a new screen with no fix AND no charts:
+      // the boat or the catalog takes the camera as soon as either can
+      // (createInitialView).
+      center: start?.center ?? [12.6, 55.9],
+      zoom: start?.zoom ?? DEFAULT_ZOOM,
       // North-up, always (`wireMap` disables every rotation gesture). Pitch
       // is off for the same reason — a tilted chart misreads bearings.
       bearing: 0,
@@ -971,7 +992,14 @@ const MapView: Component<MapViewProps> = (props) => {
       // slower on a phone. 2 looks the same on a phone screen at under half
       // the fill.
       pixelRatio: cappedPixelRatio(),
+      // Our own generated style: checked in dev, not re-checked on the boat
+      // (it costs as much as building it).
+      validateStyle: !import.meta.env.PROD,
     });
+    skipStyleValidation(map);
+    loadStyleNow(map, initialStyle);
+    onCleanup(warmShaders(map));
+    onCleanup(warmGlyphs(map, initialStyle.glyphs));
     // A fixed pixelRatio no longer follows devicePixelRatio by itself, and
     // that changes at runtime (browser zoom, moving to another monitor) —
     // both fire `resize` on the window.
@@ -1111,13 +1139,13 @@ const MapView: Component<MapViewProps> = (props) => {
 
     if (import.meta.env.DEV) (window as { __mivnav?: object }).__mivnav = { map };
 
-    const attachments = wireMap(map, props, initialStyleJson);
+    const attachments = wireMap(map, props, initialStyleJson, start !== undefined);
     setPluginViews(attachments.flatMap((a) => (a.view ? [a.view] : [])));
 
     // Boot readiness (see `onReady`). Registered after `wireMap` so its own
     // `load` handler has already applied the catalog's style when this runs.
     const [mapLoaded, setMapLoaded] = createSignal(false);
-    map.once("load", () => setMapLoaded(true));
+    map.once("style.load", () => setMapLoaded(true));
     let readyArmed = false;
     // Tiles that failed during boot (a chart whose decode 503s, a basemap
     // the server can't serve): counted so the splash can say so rather
@@ -1143,16 +1171,16 @@ const MapView: Component<MapViewProps> = (props) => {
     map.on("error", onBootError);
     map.on("sourcedata", onBootTile);
     const reportBoot = (text: string, detail = "") => props.onBootStatus?.(text, detail);
-    // The tiled-source ids, read only on `styledata`: `getStyle()` deep-clones
-    // the whole style, and calling it per render cost ~1.9 s of main thread
-    // over a boot.
+    // The tiled-source ids. `styledata` fires for every icon registered, so
+    // this must stay off `getStyle()` (core/map/styleRead.ts).
     let tiled: string[] = [];
     const readSources = () => {
-      const sources = map.getStyle()?.sources ?? {};
-      tiled = Object.keys(sources).filter((id) => TILED_SOURCE_TYPES.has(sources[id].type));
+      tiled = drawnSourceIds(map, TILED_SOURCE_TYPES);
     };
     map.on("styledata", readSources);
-    const pendingSources = () => tiled.filter((id) => !(map.getSource(id) && map.isSourceLoaded(id)));
+    // Charts and basemap only: the rest comes from the internet, or is an extra
+    // the chart is usable without, and can fill in once the app is open.
+    const pendingSources = () => tiled.filter(isEssentialSource).filter((id) => !(map.getSource(id) && map.isSourceLoaded(id)));
     const check = () => {
       const pending = pendingSources();
       if (pending.length > 0) {

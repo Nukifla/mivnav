@@ -4,7 +4,8 @@
 // and symbols never disagree about which lights exist.
 // See docs/architecture/sector-lights-gate.md.
 
-import type { ExpressionSpecification, FilterSpecification, StyleSpecification } from "maplibre-gl";
+import type { ExpressionSpecification, FilterSpecification } from "maplibre-gl";
+import type { LayerInfo } from "../map/styleRead";
 import type { ScaminBias } from "./expr";
 import { effectiveScamin, RENDER_SCALE_DENOM_Z0, toScaminBias } from "./expr";
 
@@ -115,24 +116,31 @@ export function scaminFadeOpacity(
           ["*", spread, ["-", ["log2", scamin], Math.log2(anchor)]],
         ];
   const bias = Math.log2(detail) - Math.log2(RENDER_SCALE_DENOM_Z0);
-  // -Zc, the integer zoom the tile/filter drop the feature at.
-  const negZc: ExpressionSpecification = ["floor", ["+", bias, log2Scamin]];
-  const fadeAt = (z: number): ExpressionSpecification => [
-    "max",
-    0,
-    ["min", 1, ["*", 1 / FADE_BAND_ZOOMS, ["+", z, negZc]]],
-  ];
-  const faded = (z: number): ExpressionSpecification =>
-    base === undefined ? fadeAt(z) : ["*", base, fadeAt(z)];
-  const stopOutput = (z: number): ExpressionSpecification =>
-    exempt === undefined ? faded(z) : ["case", exempt, base ?? 1, faded(z)];
+  // Zc, the integer zoom the tile/filter drop the feature at.
+  const zc: ExpressionSpecification = ["-", 0, ["floor", ["+", bias, log2Scamin]]];
+  // Each part is bound once and named at every stop. Written out 31 times
+  // over ~120 layers they were most of the style's 1 MB, and maplibre's
+  // parsing of them most of the time it took to load.
+  const vars: (string | ExpressionSpecification)[] = ["zc", zc];
+  const named = (name: string, e: ExpressionSpecification): ExpressionSpecification => {
+    vars.push(name, e);
+    return ["var", name];
+  };
+  const full = Array.isArray(base) ? named("base", base) : (base ?? 1);
+  const exemptRef = exempt && named("exempt", exempt);
+  // The band is one stop wide and Zc falls on a stop, so AT a stop the fade is
+  // all or nothing; the ramp is the interpolation between two of them.
+  const stopOutput = (z: number): ExpressionSpecification => {
+    const shown: ExpressionSpecification = ["<", ["var", "zc"], z];
+    return ["case", exemptRef === undefined ? shown : ["any", exemptRef, shown], full, 0];
+  };
   const stops: (number | ExpressionSpecification)[] = [];
   const steps = Math.round((FADE_Z_MAX - FADE_Z_MIN) / FADE_Z_STEP);
   for (let i = 0; i <= steps; i++) {
     const z = FADE_Z_MIN + i * FADE_Z_STEP;
     stops.push(z, stopOutput(z));
   }
-  return ["interpolate", ["linear"], ["zoom"], ...stops] as ExpressionSpecification;
+  return ["let", ...vars, ["interpolate", ["linear"], ["zoom"], ...stops]] as unknown as ExpressionSpecification;
 }
 
 // SECTR1/SECTR2 are bearings *from seaward*; S-52 draws the arc *toward* the
@@ -242,18 +250,18 @@ export interface SectorQuery {
  * tiles carry lights (`add` drops the marker layer for a set without a
  * LIGHTS source-layer, so a set with no lights is never walked).
  */
-export function sectorQueries(style: StyleSpecification): SectorQuery[] {
+export function sectorQueries(layers: readonly LayerInfo[]): SectorQuery[] {
   const out: SectorQuery[] = [];
-  for (const layer of style.layers) {
+  for (const layer of layers) {
     if (!layer.id.endsWith(SECTOR_GATE_SUFFIX)) continue;
-    if (!("source" in layer) || !layer.source) continue;
-    const filter = "filter" in layer ? layer.filter : undefined;
+    if (!layer.source) continue;
+    const filter = layer.filter;
     // A marker layer without a filter is a generator bug; drawing every
     // sectored light in the tiles is the failure this exists to prevent.
     if (!filter) continue;
     out.push({
       source: layer.source,
-      sourceLayer: ("source-layer" in layer && layer["source-layer"]) || SECTOR_GATE_SOURCE_LAYER,
+      sourceLayer: layer["source-layer"] || SECTOR_GATE_SOURCE_LAYER,
       filter,
     });
   }

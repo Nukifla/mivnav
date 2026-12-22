@@ -3,6 +3,7 @@
 // See docs/architecture/signalk-canvas-layers.md for why these layers live
 // outside the generated style and are rebuilt via ensure() every style load.
 
+import { lazyImage } from "../map/lazyImages";
 import type { ExpressionSpecification, GeoJSONSource, Map as MLMap } from "maplibre-gl";
 import type { Feature, FeatureCollection, Position } from "geojson";
 import { invalidateScenePush, scheduleScenePush, type ScenePayload } from "./scenePush";
@@ -375,10 +376,10 @@ const isKind = (kind: string): ExpressionSpecification => ["==", ["get", "kind"]
  * application. Takes no settings — see docs/architecture/signalk-canvas-layers.md. */
 export function ensureSignalkLayers(map: MLMap): void {
   const image = (id: string, data: () => ImageData) => {
-    if (!map.hasImage(id)) map.addImage(id, data(), { pixelRatio: RATIO });
+    lazyImage(map, id, data, RATIO);
   };
 
-  // All three palettes' symbols are registered up front (this function cannot
+  // Every palette's symbols are registered up front, drawn on first use (this function cannot
   // know which is current — see the doc above); the scene names the icon it
   // wants per feature, so a palette switch stays a `setData`, never a rebuild.
   const risks: Risk[] = ["green", "yellow", "red", "unknown"];

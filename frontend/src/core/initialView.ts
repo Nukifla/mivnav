@@ -6,7 +6,8 @@ import { createEffect, onCleanup, untrack, type Accessor } from "solid-js";
 import type maplibregl from "maplibre-gl";
 import type { ChartSet } from "./catalog";
 import { hasFix } from "./layers/aisSymbols";
-import { coerceFiniteNumber, deviceSetting } from "./persist";
+import { remember, remembered } from "./bootMemory";
+import { coerceFiniteNumber, deviceSetting, storedJson } from "./persist";
 import type { Vessel } from "./signalk";
 
 /** Zoom for a device's first-ever fix: ~21 m/px at 56°N, roughly the next 1-2
@@ -25,6 +26,21 @@ interface Camera {
   lng: number;
   lat: number;
   zoom: number;
+}
+
+const LAST_BOAT = "lastBoat";
+/** Far enough from the remembered spot to be worth writing again, degrees. */
+const LAST_BOAT_STEP = 0.005;
+
+/** Where the boat was when this screen last had a fix. Only a head start: the
+ * map opens there so the first tiles it loads are the right ones, and a fix
+ * still centres it. Own ship is never drawn from it. */
+export function lastBoatView(): { center: [number, number]; zoom: number } | undefined {
+  const at = remembered<[number, number]>(LAST_BOAT);
+  if (!Array.isArray(at) || !at.every((n) => Number.isFinite(n))) return undefined;
+  const [lng, lat] = at;
+  if (Math.abs(lng) > 180 || Math.abs(lat) > 85) return undefined;
+  return { center: [lng, lat], zoom: coerceFiniteNumber(storedJson("zoom"), DEFAULT_ZOOM) };
 }
 
 /** Union of the sets' [w, s, e, n] bounds, if any. */
@@ -48,6 +64,9 @@ export interface InitialViewOptions {
   sets: Accessor<ChartSet[]>;
   /** Own vessel, or null until the boat has a fix. */
   self: Accessor<Vessel | null>;
+  /** The map was built at {@link lastBoatView}: with no fix, stay there rather
+   * than zoom out to the catalog. */
+  atLastBoat?: boolean;
 }
 
 /**
@@ -87,7 +106,17 @@ export function createInitialView(map: maplibregl.Map, opts: InitialViewOptions)
   onCleanup(() => map.off("moveend", onMoveEnd));
 
   type Source = "none" | "catalog" | "boat";
-  let source: Source = "none";
+  let source: Source = opts.atLastBoat ? "catalog" : "none";
+
+  let written: [number, number] | undefined;
+  createEffect(() => {
+    const boat = opts.self();
+    if (!boat || !hasFix(boat)) return;
+    const { lng, lat } = boat;
+    if (written && Math.hypot(written[0] - lng, written[1] - lat) < LAST_BOAT_STEP) return;
+    written = [lng, lat];
+    remember(LAST_BOAT, written);
+  });
 
   // One effect, not two: Solid re-subscribes deps every run, so two effects
   // sharing `loaded` could race and let the catalog win over the boat.

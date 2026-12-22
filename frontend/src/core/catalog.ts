@@ -3,6 +3,7 @@
 // charts installed". See docs/architecture/chart-catalog-client.md.
 
 import { batch, createSignal, onCleanup, type Accessor } from "solid-js";
+import { remember, remembered, sameJson } from "./bootMemory";
 import { BAD_ANSWER } from "./splash";
 
 /** TileJSON-style vector layer descriptor, from the PMTiles metadata. */
@@ -63,6 +64,7 @@ export async function fetchCatalog(timeoutMs = ATTEMPT_TIMEOUT_MS): Promise<Char
     const res = await fetch("/api/catalog", { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`catalog: HTTP ${res.status}`);
     const body = (await res.json()) as { sets: ChartSet[] };
+    remember("catalog", body.sets);
     return body.sets;
   } catch (e) {
     if (e instanceof DOMException && e.name === "TimeoutError") {
@@ -125,6 +127,9 @@ export const RETRY_MAX_MS = 30_000;
 export interface CatalogController {
   /** The last catalog that arrived. Empty until one does. */
   sets: Accessor<ChartSet[]>;
+  /** The server has answered this session: `sets` is its word, not the one
+   * remembered from last time (core/bootMemory.ts). */
+  confirmed: Accessor<boolean>;
   /** Non-empty when the last attempt failed — the whole difference between
    * "the charts failed to load" and "there are no charts here" (both are
    * `sets() === []`). Retries continue while set: "not arrived yet". */
@@ -162,7 +167,11 @@ export function createCatalog(options: CatalogOptions = {}): CatalogController {
   prefetchError = "";
   prefetchInFlight = undefined;
 
-  const [sets, setSets] = createSignal<ChartSet[]>(initial ?? []);
+  const recalled = options.fetch || initial ? undefined : remembered<ChartSet[]>("catalog");
+  const [sets, setSets] = createSignal<ChartSet[]>(initial ?? (Array.isArray(recalled) ? recalled : []), {
+    equals: sameJson,
+  });
+  const [confirmed, setConfirmed] = createSignal(initial !== undefined);
   const [error, setError] = createSignal(initialError);
   const [loading, setLoading] = createSignal(initial === undefined);
   const [nextRetryAt, setNextRetryAt] = createSignal<number | undefined>(undefined);
@@ -184,6 +193,7 @@ export function createCatalog(options: CatalogOptions = {}): CatalogController {
         if (gen !== generation) return;
         batch(() => {
           setSets(next);
+          setConfirmed(true);
           setError("");
           setLoading(false);
         });
@@ -210,5 +220,5 @@ export function createCatalog(options: CatalogOptions = {}): CatalogController {
   // A closed tab must stop asking the boat's server for a catalog.
   onCleanup(() => generation++);
 
-  return { sets, error, loading, nextRetryAt, refresh: () => void run() };
+  return { sets, confirmed, error, loading, nextRetryAt, refresh: () => void run() };
 }

@@ -113,7 +113,9 @@ describe("(d) group opacity multiplies, composing with existing paint", () => {
   test("a soundings opacity folds into the SCAMIN-fade text-opacity expression's stops", () => {
     const s = withGroups(patch(DEFAULT_ENC_GROUPS, "soundings", { opacity: 0.4 }));
     const paint = (layerOf(s, "chart-dk-soundg") as { paint: Record<string, unknown> }).paint;
-    const op = paint["text-opacity"] as unknown[];
+    const outer = paint["text-opacity"] as unknown[];
+    expect(outer[0]).toBe("let"); // which MapLibre looks through
+    const op = outer.at(-1) as unknown[];
     // The soundg text-opacity is the scamin-fade interpolate, and MUST STAY a
     // top-level zoom `interpolate` — MapLibre rejects a "zoom" expression
     // nested inside another expression (e.g. `["*", 0.4, interpolate(...)]`,
@@ -127,8 +129,8 @@ describe("(d) group opacity multiplies, composing with existing paint", () => {
     expect(op[2]).toEqual(["zoom"]);
     for (let i = 4; i < op.length; i += 2) {
       const stopOutput = op[i] as unknown[];
-      expect(stopOutput[0]).toBe("*");
-      expect(stopOutput[1]).toBe(0.4);
+      expect(stopOutput[0]).toBe("case");
+      expect(stopOutput.slice(2)).toEqual([0.4, 0]);
     }
   });
 });

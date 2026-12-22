@@ -8,6 +8,7 @@
 // https://lucide.dev) as 24x24 `iconNode`s rebuilt via `glyphPath` — ISC
 // inlining into this GPL-2.0-only repo is fine; provenance to diff against upstream.
 
+import { lazyImage } from "../../core/map/lazyImages";
 import type { ExpressionSpecification, Map as MLMap } from "maplibre-gl";
 import { overlayColors, poiColors, PALETTES, type Palette, type PoiColors } from "../../core/style/colors";
 import { poiSource, poiSources } from "./sources";
@@ -235,7 +236,8 @@ function canvas(w: number, h: number): CanvasRenderingContext2D {
   const el = document.createElement("canvas");
   el.width = w * RATIO;
   el.height = h * RATIO;
-  const ctx = el.getContext("2d")!;
+  // CPU-side: every icon is read straight back.
+  const ctx = el.getContext("2d", { willReadFrequently: true })!;
   ctx.scale(RATIO, RATIO);
   return ctx;
 }
@@ -332,14 +334,13 @@ export function poiImageIds(palette: Palette): string[] {
   ];
 }
 
-/** Register every kind's and source type's icon for EVERY palette, up front
- * (signalkShips idiom) since `icon-image` names the palette per render. A
- * no-op where map/canvas is unavailable; `hasImage` makes it idempotent
- * across reloads. */
+/** Make every kind's and source type's icon available in EVERY palette, since
+ * `icon-image` names the palette per render; each is drawn on first use
+ * (core/map/lazyImages.ts). A no-op where map/canvas is unavailable. */
 export function ensurePoiImages(map: MLMap): void {
   if (typeof document === "undefined" || typeof map.addImage !== "function") return;
   const add = (id: string, data: () => ImageData) => {
-    if (!map.hasImage(id)) map.addImage(id, data(), { pixelRatio: RATIO });
+    lazyImage(map, id, data, RATIO);
   };
   for (const palette of PALETTES) {
     const c = poiColors(palette);

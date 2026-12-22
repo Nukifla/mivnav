@@ -49,6 +49,15 @@ export async function setPluginEnabled(id: string, enabled: boolean): Promise<In
   return list;
 }
 
+/** The list last seen on this screen, or undefined if it never saw one. */
+export function lastDisabledPlugins(): Set<string> | undefined {
+  try {
+    return localStorage.getItem(DISABLED_KEY) === null ? undefined : cachedDisabled();
+  } catch {
+    return undefined;
+  }
+}
+
 /** The plugins switched off: the server's answer, or the last one seen. */
 export async function disabledPlugins(timeoutMs?: number): Promise<Set<string>> {
   try {
