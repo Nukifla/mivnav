@@ -105,10 +105,11 @@ export const NavBar: Component<NavBarProps> = (p) => {
 
   let wrap!: HTMLDivElement;
   let mid!: HTMLDivElement;
-  const el = {} as Record<"line" | "L" | "R" | "body" | "shadeL" | "shadeR" | "hit" | "box" | "cut" | "icon" | "angle" | "distance" | "time" | "pre" | "timeLabel" | "more" | "note" | "grip", HTMLElement | SVGElement>;
+  const el = {} as Record<"cap" | "line" | "L" | "R" | "body" | "shadeL" | "shadeR" | "hit" | "box" | "cut" | "icon" | "angle" | "distance" | "time" | "pre" | "timeLabel" | "more" | "note" | "grip", HTMLElement | SVGElement>;
 
   onMount(() => {
     const at = (key: keyof typeof el, f: (g: Geo, v: number) => TrackStyle) => bar.track(el[key], (v) => f(geo(), v));
+    at("cap", pose.line);
     at("line", pose.line);
     at("shadeL", pose.shadeL);
     at("shadeR", pose.shadeR);
@@ -237,6 +238,14 @@ export const NavBar: Component<NavBarProps> = (p) => {
   p.ref?.(api);
 
   return (
+    <>
+    {/* Behind the camera or the clock: part of the bar, not a gap of chart. */}
+    <div
+      ref={(e) => (el.cap = e)}
+      class="nb nb-cap"
+      classList={{ near: near() }}
+      style={{ left: `${p.rect.left}px`, top: "0px", width: `${p.rect.width}px`, height: `${p.rect.top}px`, visibility: gone() ? "hidden" : undefined }}
+    />
     <div
       class="nb"
       style={{ left: `${p.rect.left}px`, top: `${p.rect.top}px`, width: `${p.rect.width}px`, height: `${p.rect.height}px`, visibility: gone() ? "hidden" : undefined }}
@@ -364,6 +373,7 @@ export const NavBar: Component<NavBarProps> = (p) => {
         <Show when={src()}>{(s) => <NavLine src={s()} w={p.rect.width} pc={!p.coarse} lit={pointed()} />}</Show>
       </div>
     </div>
+    </>
   );
 };
 

@@ -6,6 +6,13 @@
   display: block;
   overflow: visible;
 }
+.nb-cap {
+  background: var(--v-sf);
+  transition: background-color 0.25s;
+}
+.nb-cap.near {
+  background: var(--v-acc);
+}
 .nb-wrap {
   position: absolute;
   top: 0;
