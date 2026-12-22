@@ -107,9 +107,11 @@ use super::catzoc::{allowance, CatzocAllowance, CatzocMode};
 /// [`NON_BLOCKING_CATSLC`]) and minus `LOKBSN` (explicitly navigable).
 /// Every one of these is a hard block regardless of depth or draft: a
 /// real charted structure is impassable, the same footing `LNDARE` has.
-pub(crate) const STRUCTURE_BLOCK_CLASSES: [&str; 10] = [
+/// `LNDMRK` is mostly on land, where it changes nothing; at sea it is how
+/// wind turbines are charted.
+pub(crate) const STRUCTURE_BLOCK_CLASSES: [&str; 12] = [
     "PONTON", "FLODOC", "HULKES", "DAMCON", "DYKCON", "CAUSWY", "CAUSWAY", "PILPNT", "MORFAC",
-    "GATCON",
+    "GATCON", "OFSPLF", "LNDMRK",
 ];
 
 /// `CATSLC` values that describe a shore structure a small vessel can be
@@ -149,7 +151,7 @@ pub(crate) const ENTRY_RESTRICTABLE_CLASSES: [&str; 2] = ["RESARE", "MIPARE"];
 pub(crate) const TSS_AVOID_CLASSES: [&str; 5] = ["TSSLPT", "TSEZNE", "TSSRON", "TSSCRS", "PRCARE"];
 pub(crate) const PREFERRED_ROUTE_CLASSES: [&str; 4] = ["FAIRWY", "RECTRC", "NAVLNE", "DWRTPT"];
 const CABLE_AVOID_CLASSES: [&str; 2] = ["CBLSUB", "PIPSOL"];
-pub(crate) const CAUTION_AVOID_CLASSES: [&str; 2] = ["ACHARE", "CTNARE"];
+pub(crate) const CAUTION_AVOID_CLASSES: [&str; 3] = ["ACHARE", "CTNARE", "OSPARE"];
 
 /// S-57 `RESTRN` codes this algorithm reads. `7` = entry prohibited
 /// (always hard, no override); `8` = entry restricted (hard by default,

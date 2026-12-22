@@ -14,7 +14,7 @@ use rstar::primitives::GeomWithData;
 use rstar::RTree;
 
 use super::{
-    crosses, lerp, metres_per_unit, Mark, Mesh, FLAG_ATBA, FLAG_CAUTION, FLAG_CHARTED,
+    crosses, lerp, metres_per_unit, Mark, Mesh, DEPTH_ANY, FLAG_ATBA, FLAG_CAUTION, FLAG_CHARTED,
     FLAG_RESTRICTED, FLAG_SURVEY, FLAG_TSS, NONE, P,
 };
 use crate::routing::buoyage::{IalaRegion, LateralSide};
@@ -30,6 +30,11 @@ const EDGE_M: f64 = 15.0;
 const MARGIN_COST: f64 = 50.0;
 /// Extra cost per metre through a "may be deep enough" depth area.
 const DEPTH_BAND_COST: f64 = 20.0;
+/// A poor survey costs nothing over water charted this much deeper than the
+/// boat needs: twice what CATZOC C may be wrong by at 10 m.
+const SURVEY_SPARE_DM: i16 = 50;
+/// `Tri::lo` where the chart gives no depth.
+const UNKNOWN_DM: i16 = (DEPTH_ANY * 10.0) as i16;
 /// How far a cardinal mark's wrong side reaches, metres.
 const CARDINAL_M: f64 = 500.0;
 /// How far marks are paired with one another, metres.
@@ -399,7 +404,10 @@ impl Layer {
         if tr.flags & FLAG_ATBA != 0 && w.caution > 0.0 {
             m += 5.0 + w.caution;
         }
-        if tr.flags & FLAG_SURVEY != 0 {
+        // Over water charted this deep the bottom is far below the keel even
+        // if a poor survey is wrong. (No depth at all is not deep.)
+        let sure = self.params.required_dm + SURVEY_SPARE_DM..UNKNOWN_DM;
+        if tr.flags & FLAG_SURVEY != 0 && !sure.contains(&tr.lo) {
             m += w.survey;
         }
         if self.open[t as usize] == 2 {

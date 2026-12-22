@@ -148,6 +148,40 @@ fn an_island_is_rounded_with_room() {
 }
 
 #[test]
+fn a_wind_turbine_is_given_room() {
+    let (lat, lon) = (LAT, LON);
+    let cell = sea(vec![fixtures::point("LNDMRK", lat, lon, &[])]);
+    let r = west_to_east(&meshed(&cell), &params()).expect("route");
+    let (turbine, mut near) = (at(0.0, 0.0), f64::MAX);
+    for l in r.points.windows(2) {
+        for i in 0..=1000 {
+            near = near.min(dist(lerp(l[0], l[1], f64::from(i) / 1000.0), turbine));
+        }
+    }
+    assert!((150.0..400.0).contains(&near), "{near} m");
+    // And the check refuses a leg straight through it.
+    let through = MeshRoute {
+        points: vec![at(-2500.0, 0.0), at(2500.0, 0.0)],
+        ..r
+    };
+    assert!(blocked(&cell, &boat(2.8), &through));
+}
+
+#[test]
+fn a_poor_survey_matters_only_where_it_is_not_deep() {
+    // Straight on through poorly surveyed water, or round it.
+    let survey = || area("M_QUAL", 0.0, 0.0, 700.0, &[("CATZOC", AttrValue::Int(5))]);
+    let over = |d1: f64| {
+        let cover = area("M_COVR", 0.0, 0.0, 3000.0, &[("CATCOV", AttrValue::Int(1))]);
+        let all = vec![cover, depth(0.0, 3000.0, d1, d1 + 5.0), survey()];
+        let mesh = meshed(&fixtures::cell_of(all, 10_000));
+        length(&west_to_east(&mesh, &params()).expect("a way"))
+    };
+    assert!(over(10.0) < 5010.0, "{}", over(10.0));
+    assert!(over(6.5) > 5050.0, "{}", over(6.5));
+}
+
+#[test]
 fn draft_decides_what_is_open() {
     let cell = strait(vec![depth(0.0, 1000.0, 2.0, 2.5)]);
     let mesh = meshed(&cell);

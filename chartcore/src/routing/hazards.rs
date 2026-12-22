@@ -226,6 +226,9 @@ const HAZARD_CLASSES: [&str; 3] = ["WRECKS", "OBSTRN", "UWTROC"];
 /// `HAZARD_CLASSES` above), and for the real routed-through-a-breakwater
 /// bug this exists to close.
 const STRUCTURAL_HAZARD_CLASSES: [&str; 1] = ["SLCONS"];
+/// Structures standing in the water at any depth: wind turbines are charted
+/// as `LNDMRK`.
+const SEA_STRUCTURE_CLASSES: [&str; 2] = ["OFSPLF", "LNDMRK"];
 /// See the module docs on why this list stays short. `pub(crate)`, not
 /// private: `routing::preference::build_caution_union` reuses this SAME
 /// list (not a re-typed copy) to scan for the soft-avoid half of these two
@@ -315,6 +318,9 @@ pub fn build_hazard_index(
     }
 
     for f in &cell.features {
+        if SEA_STRUCTURE_CLASSES.contains(&f.acronym.as_str()) {
+            push_hazard_geometry(f, margin_m, &mut polys);
+        }
         if !HAZARD_CLASSES.contains(&f.acronym.as_str()) {
             continue;
         }
@@ -1042,9 +1048,17 @@ fn concerns_bottom_only(f: &Feature) -> bool {
         && words().all(|w| BOTTOM_WORK.contains(&w) || BOTTOM_TALK.contains(&w))
 }
 
-/// Is an `ACHARE`/`CTNARE` a reason to go round?
+/// `CATPRA`: a wind farm.
+const CATPRA_WIND_FARM: i64 = 9;
+
+/// Is an `ACHARE`, `CTNARE` or `OSPARE` a reason to go round? An offshore
+/// production area is when it is a wind farm.
 pub(crate) fn asks_for_caution(f: &Feature) -> bool {
-    f.acronym != "CTNARE" || !concerns_bottom_only(f)
+    match f.acronym.as_str() {
+        "CTNARE" => !concerns_bottom_only(f),
+        "OSPARE" => f.attr("CATPRA").and_then(AttrValue::as_int) == Some(CATPRA_WIND_FARM),
+        _ => true,
+    }
 }
 
 pub(crate) fn entry_prohibited(f: &Feature) -> bool {

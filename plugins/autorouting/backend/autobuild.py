@@ -14,7 +14,9 @@ child process and memory checks as a manual one
 
 It builds what the chosen router reads (``RoutingConfig.engine``): the
 `.mivnav` graph, or the routing mesh. Choosing the other router counts as a
-chart change, so its files are built within minutes.
+chart change, so its files are built within minutes. So does a start of the
+server that finds a mesh this version cannot read: routes have no choices
+until it is built again.
 
 Until it is built the previous edition's artifact serves
 (:mod:`.artifact_editions`); the clean-up here deletes what nothing can
@@ -234,6 +236,8 @@ class AutoBuilder:
         chosen, self._engine = self._engine, cfg.engine
         if chosen is not None and chosen != cfg.engine:
             self._charts_changed = True
+        elif chosen is None and self._outdated_mesh(ocharts, cfg, config.data_root, sets):
+            self._charts_changed = True
         if runner.busy():
             return self._decide("waiting: a build is running")
         idle_needed = cfg.artifact_auto_build_idle_min * 60.0
@@ -301,6 +305,27 @@ class AutoBuilder:
         return self._decide(
             f"not building: {len(refusals)} set(s) refused ({why}); see last_refusals"
         )
+
+    @staticmethod
+    def _outdated_mesh(ocharts, cfg, data_root: Path, sets: dict) -> bool:
+        """Does the mesh router have a mesh that needs building again?"""
+        if cfg.engine != ENGINE_MESH:
+            return False
+        for set_id, cs in sets.items():
+            try:
+                status = artifact_status(
+                    data_root,
+                    set_id,
+                    cs.sequence,
+                    cfg.artifact_catzoc_allowance_mode,
+                    ocharts=ocharts,
+                    engine=ENGINE_MESH,
+                )
+            except UnusableChartSetId:
+                continue
+            if not status["usable"] and status["kind"] not in ("missing", "locked"):
+                return True
+        return False
 
     def _drop_idle_mesh(self) -> None:
         with self._lock:
