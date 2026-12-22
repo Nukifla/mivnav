@@ -38,6 +38,8 @@ const oldest = (...ages: (number | null | undefined)[]): number | null => {
  *   whatever built it says.
  */
 export function readFace(inst: Instrument, env: ValueEnv, userAdded = false): Face {
+  // Nothing to tell right now (no route, no alarm): it keeps its place, empty.
+  if (inst.when && !inst.when()) return { value: MISSING, unit: "", lines: false, missing: true, age: null, urgency: "" };
   const g = inst.graphics;
   let value = MISSING;
   let unit = "";

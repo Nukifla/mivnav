@@ -18,6 +18,7 @@ import LocateFixed from "lucide-solid/icons/locate-fixed";
 import Layers from "lucide-solid/icons/layers";
 import SearchIcon from "lucide-solid/icons/search";
 import Maximize from "lucide-solid/icons/maximize";
+import MenuIcon from "lucide-solid/icons/menu";
 import Minimize from "lucide-solid/icons/minimize";
 import type { LucideIcon } from "lucide-solid";
 import { createFullscreen } from "./core/fullscreen";
@@ -36,6 +37,7 @@ import { attachInfoPanel } from "./core/info/attach";
 import type { InfoState } from "./core/info/state";
 import { warpToReveal } from "./core/info/marker";
 import { measureObscured } from "./core/chrome/Sheet";
+import { quietFrames } from "./core/map/quietFrames";
 import { installLazyImages } from "./core/map/lazyImages";
 import { installQuietWrites } from "./core/map/quietWrites";
 import { MapMarker } from "./core/map/MapMarker";
@@ -308,6 +310,8 @@ interface MapViewProps {
   /** Open the search overlay — same path Ctrl/Cmd-F and the command palette
    * use. Absent → no Search button. */
   onSearch?: () => void;
+  /** Phone, new dashboard: opens its menu. Null or absent → no button. */
+  onMenu?: Accessor<(() => void) | null>;
   /** Chart's current view centre, reported on every move — App forwards it to
    * the search overlay so a query sorts nearest-first server-side
    * (backend/mivnav/api/search.py). */
@@ -1047,6 +1051,7 @@ const MapView: Component<MapViewProps> = (props) => {
       // (it costs as much as building it).
       validateStyle: !import.meta.env.PROD,
     });
+    quietFrames(map);
     skipStyleValidation(map);
     installQuietWrites(map);
     // The shell may be up already: open with the boat's last place in the
@@ -1669,6 +1674,9 @@ const MapView: Component<MapViewProps> = (props) => {
             class="pointer-events-none absolute bottom-4 right-2.5 z-10 flex flex-col-reverse flex-wrap-reverse content-start items-center gap-2"
             style={{ "max-height": stackRoom(16) }}
           >
+          <Show when={props.onMenu?.()}>
+            {(open) => <MapToolButton icon={MenuIcon} label="Menu" active={false} onClick={() => open()()} />}
+          </Show>
           {followButton()}
           {/* Chart-mode tools + Layers, registry-driven so a feature's mode
               gets a button for free — same wiring the rail used. */}
@@ -1716,8 +1724,8 @@ const MapView: Component<MapViewProps> = (props) => {
             `bottom-[84px]` to clear the maplibre zoom control in this corner. */}
         <div
           ref={(el) => onMount(() => onCleanup(rideCover(el, "bottom-right")))}
-          class="pointer-events-none absolute bottom-[84px] right-2.5 z-10 flex flex-col-reverse flex-wrap-reverse content-start items-center gap-2"
-          style={{ "max-height": stackRoom(84) }}
+          class="pointer-events-none absolute bottom-[84px] right-2.5 pointer-coarse:bottom-[108px] z-10 flex flex-col-reverse flex-wrap-reverse content-start items-center gap-2"
+          style={{ "max-height": stackRoom(108) }}
         >
           {followButton()}
           <For each={modeList()}>

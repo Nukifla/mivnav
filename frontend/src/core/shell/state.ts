@@ -1,0 +1,68 @@
+// The new dashboard's shared state, made once in App.tsx: the app's commands
+// need it as much as Shell.tsx does.
+
+import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
+import { owningTab } from "../chrome/config";
+import type { ShellCtx } from "./ctx";
+import { createMotion, SPRING } from "./motion";
+
+export interface ShellDeps
+  extends Pick<ShellCtx, "reg" | "widgetReg" | "chrome" | "setChrome" | "menu" | "gps" | "link" | "yielded"> {
+  /** Opens what has a tool of its own instead of a page (the anchor). True
+   * when it did. */
+  openTool?: (instrumentId: string) => boolean;
+}
+
+export interface ShellState {
+  ctx: ShellCtx;
+  setSize: Setter<{ w: number; h: number }>;
+  setTopUsed: Setter<number>;
+  openMenu: () => void;
+}
+
+export function createShellState(d: ShellDeps): ShellState {
+  const [size, setSize] = createSignal(
+    { w: 0, h: 0 },
+    { equals: (a, b) => a.w === b.w && a.h === b.h },
+  );
+  const [topUsed, setTopUsed] = createSignal(0);
+  const [menuAsked, setMenuAsked] = createSignal(0);
+  const [isOpen, setIsOpen] = createSignal(false);
+  const [request, setRequest] = createSignal<{ tab: string; n: number }>();
+  const open = createMotion(0, SPRING.sheet);
+  const setOpen = (yes: boolean, velocity?: number): void => {
+    setIsOpen(yes);
+    void open.to(yes ? 1 : 0, velocity === undefined ? undefined : { velocity });
+  };
+  return {
+    setSize,
+    setTopUsed,
+    openMenu: () => void setMenuAsked((n) => n + 1),
+    ctx: {
+      reg: d.reg,
+      widgetReg: d.widgetReg,
+      chrome: d.chrome,
+      setChrome: d.setChrome,
+      menu: d.menu,
+      gps: d.gps,
+      link: d.link,
+      yielded: d.yielded,
+      open,
+      isOpen,
+      setOpen,
+      show(id) {
+        if (d.openTool?.(id)) return;
+        const tab = owningTab(untrack(d.chrome), id);
+        if (tab) setRequest((r) => ({ tab: tab.id, n: (r?.n ?? 0) + 1 }));
+        setOpen(true);
+      },
+      request,
+      menuAsked,
+      topUsed,
+      size,
+    },
+  };
+}
+
+/** Is the new dashboard in use on this device? */
+export const shellOn = (chrome: Accessor<{ shell?: { on: boolean } }>): boolean => chrome().shell?.on ?? false;

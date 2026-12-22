@@ -8,7 +8,7 @@ import { Show, createSignal, onCleanup, untrack, type Component, type JSX } from
 import { isCompact, prefersReducedMotion } from "../media";
 import { createSheetDrag, SheetDragContext, snapOffsets } from "../gesture";
 import { createEnterExit } from "./useEnterExit";
-import { chartCover, NO_COVER, sameCover, type Cover } from "../shell/geometry";
+import { chartCover, cover, NO_COVER, sameCover, type Cover } from "../shell/geometry";
 
 /** The edge a sheet hangs off. `bottom` is the phone presentation. */
 export type SheetSide = "bottom" | "left" | "right";
@@ -275,7 +275,7 @@ const EdgeDrawer: Component<{
     >
       <Dialog.Portal>
         <Dialog.Content
-          class={`fixed z-20 flex flex-col bg-chrome text-sm text-fg ${layout().contentClass}`}
+          class={`fixed z-40 flex flex-col bg-chrome text-sm text-fg ${layout().contentClass}`}
           style={drawerStyle()}
           onTransitionEnd={ee.handleTransitionEnd}
           // A non-modal drawer has to survive the gesture it exists for: panning
@@ -562,7 +562,7 @@ const FloatingCard: Component<{ open: boolean; class?: string; children: JSX.Ele
   return (
     <Show when={ee.rendered()}>
       <div
-        class={`absolute z-10 rounded-lg bg-chrome p-3 text-sm text-fg ${props.class ?? ""}`}
+        class={`pointer-events-auto absolute z-10 rounded-lg bg-chrome p-3 text-sm text-fg ${props.class ?? ""}`}
         style={{
           "box-shadow": "0 4px 18px var(--color-shadow)",
           opacity: ee.stage() === "open" ? 1 : 0,
@@ -589,8 +589,10 @@ const BottomBar: Component<{ open: boolean; content: JSX.Element }> = (props) =>
   return (
     <Show when={ee.rendered()}>
       <div
-        class="pointer-events-none fixed bottom-3 left-3 right-3 z-40"
+        class="pointer-events-none fixed left-3 z-40"
         style={{
+          bottom: `${12 + cover().bottom}px`,
+          right: `${12 + cover().right}px`,
           transform: `translateY(${ee.stage() === "open" ? "0" : "100%"})`,
           opacity: ee.stage() === "open" ? 1 : 0,
           transition: reduce()

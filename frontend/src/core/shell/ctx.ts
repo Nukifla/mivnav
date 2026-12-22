@@ -50,6 +50,11 @@ export interface ShellCtx {
   show: (instrumentId: string) => void;
   /** Bumped by `show`: the page to turn to. */
   request: Accessor<{ tab: string; n: number } | undefined>;
+  /** Bumped when the menu is asked for from outside the shell: on a phone its
+   * button stands among the chart's own, so none covers another. */
+  menuAsked: Accessor<number>;
+  /** Px the bar and the alarms take at the top, at rest. */
+  topUsed: Accessor<number>;
   /** The pane the chart and the shell share, in px. Changes on resize only. */
   size: Accessor<{ w: number; h: number }>;
   /** A chart tool that needs the bottom edge to itself is open. */

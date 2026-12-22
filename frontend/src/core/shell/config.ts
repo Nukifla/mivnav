@@ -50,6 +50,27 @@ export function normalizeShell(raw: unknown): ShellConfig | undefined {
   return { on: r.on !== false, shelf: ids(r.shelf, SHELF_MAX), strip: ids(r.strip, STRIP_MAX), sizes };
 }
 
+/** What a page starts with: the values worth a drawing get room for one. */
+const START: Readonly<Record<string, Size>> = {
+  "nav.sog": "M",
+  "nav.pos": "M",
+  "env.depth": "M",
+  "wind.app": "L",
+  "wind.true": "M",
+  "route.wpt": "M",
+  "route.xte": "M",
+  "ap.control": "L",
+  "ap.rudder": "M",
+};
+
+/** Those sizes, for every page that holds one of them. */
+function startSizes(cfg: ChromeConfig): ShellConfig["sizes"] {
+  const sizes: ShellConfig["sizes"] = {};
+  for (const t of cfg.dashboard.tabs)
+    for (const id of t.order) if (START[id]) (sizes[t.id] ??= {})[id] = START[id];
+  return sizes;
+}
+
 /**
  * Seed the shell from the rail the device already has: its first seven shown
  * tiles become the shelf. A tile past those that is on no page would vanish,
@@ -60,7 +81,10 @@ export function adoptShell(cfg: ChromeConfig, reg: Registry): ChromeConfig {
   const shown = cfg.bands.rail.order.filter((id) => {
     const inst = reg.byId(id);
     // A minted widget is not in the bare registry; the config itself knows it.
-    return cfg.enabled[id] !== false && (inst ? inst.needsRoom !== "board" : id in cfg.dashboard.widgets);
+    if (cfg.enabled[id] === false) return false;
+    if (!inst) return id in cfg.dashboard.widgets;
+    // What comes and goes (a route, an alarm) has the bar and the alarm card now.
+    return inst.needsRoom !== "board" && !/^(route|anchor|link|gnss|mob)\./.test(id) && !(inst.desktopOnly && cfg.pointerCoarse);
   });
   let next = cfg;
   const first = cfg.dashboard.tabs[0];
@@ -69,12 +93,25 @@ export function adoptShell(cfg: ChromeConfig, reg: Registry): ChromeConfig {
       if (!cfg.dashboard.tabs.some((t) => t.order.includes(id))) next = addWidgetToTab(next, first.id, id);
   return {
     ...next,
-    shell: { on: true, shelf: shown.slice(0, SHELF_MAX), strip: shown.slice(0, STRIP_MAX), sizes: {} },
+    shell: { on: true, shelf: shown.slice(0, SHELF_MAX), strip: shown.slice(0, STRIP_MAX), sizes: startSizes(next) },
   };
 }
 
 const patch = (cfg: ChromeConfig, p: Partial<ShellConfig>): ChromeConfig =>
   cfg.shell ? { ...cfg, shell: { ...cfg.shell, ...p } } : cfg;
+
+/** A deleted value leaves the rows and its sizes too: ids are used again. */
+export const forgetValue = (s: ShellConfig, id: string): ShellConfig => ({
+  ...s,
+  shelf: s.shelf.filter((x) => x !== id),
+  strip: s.strip.filter((x) => x !== id),
+  sizes: Object.fromEntries(
+    Object.entries(s.sizes).flatMap(([tab, m]) => {
+      const kept = Object.entries(m).filter(([x]) => x !== id);
+      return kept.length ? [[tab, Object.fromEntries(kept)]] : [];
+    }),
+  ),
+});
 
 export const setShellOn = (cfg: ChromeConfig, on: boolean): ChromeConfig => patch(cfg, { on });
 

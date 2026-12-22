@@ -1,6 +1,7 @@
 @import "../nav/tokens.css";
 
 .ac {
+  z-index: 42; /* over the shell and the info sheet (SHEET_Z.info) */
   --a-bg: var(--color-alarm);
   --a-ink: var(--color-chrome);
   --a-pale: color-mix(in oklab, var(--color-alarm) 18%, var(--color-chrome));

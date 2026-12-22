@@ -9,7 +9,7 @@
 import { BAND_IDS, isBandId, type BandId } from "./bands";
 import { clampDensity, DEFAULT_DENSITY, homeOf, type Density, type Registry } from "./registry";
 // A cycle, but a harmless one: neither file calls the other while loading.
-import { adoptShell, normalizeShell, type ShellConfig } from "../shell/config";
+import { adoptShell, forgetValue, normalizeShell, type ShellConfig } from "../shell/config";
 
 /** A widget instance's parameters — opaque to the config writers; the widget
  * descriptor's `spec` schema (`chrome/widget.ts`) gives it meaning. */
@@ -351,7 +351,8 @@ export function removeWidget(cfg: ChromeConfig, id: string): ChromeConfig {
   const bands = Object.fromEntries(
     BAND_IDS.map((b) => [b, { order: cfg.bands[b].order.filter((x) => x !== id) }]),
   ) as Record<BandId, BandConfig>;
-  return { ...cfg, bands, dashboard: { tabs, widgets } };
+  const shell = cfg.shell && forgetValue(cfg.shell, id);
+  return { ...cfg, bands, dashboard: { tabs, widgets }, ...(shell ? { shell } : {}) };
 }
 
 /** Add a user SignalK-path widget to a tab — a thin `addWidget` shim at the

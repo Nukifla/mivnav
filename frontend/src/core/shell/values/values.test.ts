@@ -33,6 +33,12 @@ describe("readFace", () => {
     expect(readFace(inst(depth), env())).toEqual({ value: "8.4", unit: "m", lines: false, missing: false, age: null, urgency: "" });
   });
 
+  test("a value that is not there right now is a dash, whatever it would say", () => {
+    const lost = inst(undefined, "alarm", { when: () => false, read: () => ({ value: "LOST" }) });
+    expect(readFace(lost, env())).toMatchObject({ value: "—", missing: true, urgency: "" });
+    expect(readFace({ ...lost, when: () => true }, env()).value).toBe("LOST");
+  });
+
   test("a dead link makes every value old, and the oldest reason counts", () => {
     expect(readFace(inst(depth), env({ linkAge: () => 14 })).age).toBe(14);
     expect(readFace(inst(depth, "none", { staleAge: () => 60 }), env({ linkAge: () => 14 })).age).toBe(60);
