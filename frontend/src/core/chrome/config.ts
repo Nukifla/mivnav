@@ -8,6 +8,8 @@
 
 import { BAND_IDS, isBandId, type BandId } from "./bands";
 import { clampDensity, DEFAULT_DENSITY, homeOf, type Density, type Registry } from "./registry";
+// A cycle, but a harmless one: neither file calls the other while loading.
+import { adoptShell, normalizeShell, type ShellConfig } from "../shell/config";
 
 /** A widget instance's parameters — opaque to the config writers; the widget
  * descriptor's `spec` schema (`chrome/widget.ts`) gives it meaning. */
@@ -120,6 +122,9 @@ export interface ChromeConfig {
   /** The board's per-device layout — one tab per registry page, each with its
    * own widget order (see `DashboardTab`), seeded by `adoptDefaults`. */
   dashboard: DashboardConfig;
+  /** The new dashboard's shelf, strip and card sizes. Absent until seeded
+   * from the rail at boot (`adoptShell`). */
+  shell?: ShellConfig;
 }
 
 /** Empty band orders, on purpose: `adoptDefaults` fills them from the registry
@@ -594,8 +599,12 @@ export function normalize(cfg: ChromeConfig): ChromeConfig {
         : [],
       widgets: migrateWidgets(cfg.dashboard),
     },
+    ...withShell(normalizeShell(cfg.shell)),
   };
 }
+
+/** Absent, not `undefined`, so a config without it compares equal. */
+const withShell = (shell: ShellConfig | undefined): { shell?: ShellConfig } => (shell ? { shell } : {});
 
 /**
  * The widget store's repair + MIGRATION, run on every boot (via `normalize`).
@@ -642,12 +651,17 @@ export interface LayoutArrangement {
   enabled: Record<string, boolean>;
   bands: Record<BandId, BandConfig>;
   dashboard: DashboardConfig;
+  /** Absent in a layout saved before the new dashboard. */
+  shell?: Omit<ShellConfig, "on">;
 }
 
 /** Capture the current arrangement, to send to `saveLayout`. A snapshot, not
  * a live view. */
 export function arrangementFromChrome(cfg: ChromeConfig): LayoutArrangement {
-  return { enabled: cfg.enabled, bands: cfg.bands, dashboard: cfg.dashboard };
+  const { enabled, bands, dashboard } = cfg;
+  if (!cfg.shell) return { enabled, bands, dashboard };
+  const { shelf, strip, sizes } = cfg.shell;
+  return { enabled, bands, dashboard, shell: { shelf, strip, sizes } };
 }
 
 /**
@@ -669,8 +683,13 @@ export function applyArrangement(cfg: ChromeConfig, blob: unknown, reg: Registry
       enabled: raw.enabled,
       bands: raw.bands,
       dashboard: raw.dashboard,
+      shell: raw.shell,
     } as ChromeConfig),
     reg,
   );
-  return { ...cfg, enabled: candidate.enabled, bands: candidate.bands, dashboard: candidate.dashboard };
+  const { enabled, bands, dashboard } = candidate;
+  // Which dashboard is in use belongs to the device, never to the layout. A
+  // layout from before the shell gets its shelf from its own rail.
+  const shell = cfg.shell && { ...adoptShell(candidate, reg).shell!, on: cfg.shell.on };
+  return { ...cfg, enabled, bands, dashboard, ...withShell(shell) };
 }

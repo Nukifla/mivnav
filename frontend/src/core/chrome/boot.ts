@@ -4,6 +4,7 @@
 
 import { adoptDefaults, DEFAULT_CHROME, normalize, type ChromeConfig } from "./config";
 import type { Registry } from "./registry";
+import { adoptShell } from "../shell/config";
 
 /**
  * `adoptDefaults` is not optional: `storedSignal` merges only ONE level
@@ -11,7 +12,7 @@ import type { Registry } from "./registry";
  * wholesale — without this a widget added later silently never appears.
  */
 export const bootChrome = (cfg: ChromeConfig, reg: Registry): ChromeConfig =>
-  adoptDefaults(normalize(cfg), reg);
+  adoptShell(adoptDefaults(normalize(cfg), reg), reg);
 
 /**
  * FIRST-RUN default only; pointer is never consulted again (invariant #10,
