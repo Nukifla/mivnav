@@ -113,6 +113,10 @@ const holes = new WeakMap<object, Set<object>>();
 /** Is some tile on screen missing, with nothing to show in its place? */
 export const hasHoles = (map: MLMap): boolean => (holes.get(map)?.size ?? 0) > 0;
 
+const spreads = new WeakMap<object, SpreadUpload>();
+/** The map's tiles that are being got ready, if it loads ahead. */
+export const spreadOf = (map: MLMap): SpreadUpload | undefined => spreads.get(map);
+
 /** Install on a map; returns the undo. Safe on anything map-shaped. */
 export function loadTilesAhead(map: MLMap, opts: TilesAheadOptions): () => void {
   const inner = map as unknown as Internals;
@@ -168,6 +172,7 @@ export function loadTilesAhead(map: MLMap, opts: TilesAheadOptions): () => void 
       }, LOOK_AGAIN_MS);
     },
   );
+  spreads.set(map, spread);
   spread.urgent = (tile) => {
     const key = (tile as Tile).tileID.key;
     for (const keys of onScreen.values()) if (keys.has(key)) return true;
