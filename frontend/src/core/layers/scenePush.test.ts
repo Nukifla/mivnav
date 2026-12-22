@@ -23,6 +23,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { FeatureCollection } from "geojson";
+import { beginMotion } from "../shell/motion/busy";
 import {
   AIS_TARGET_THROTTLE_MS,
   invalidateScenePush,
@@ -406,5 +407,80 @@ describe("scheduleScenePush throttles the big target source", () => {
     frame.run();
     expect(tgt.calls).toBe(2); // leading edge, drawn at once
     expect(timer.armedMs()).toBeNull(); // no trailing timer armed
+  });
+});
+
+describe("other boats give way to a shell movement", () => {
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+
+  function setup() {
+    const map = fakeMap();
+    const frame = manualFrame();
+    const clock = manualClock();
+    const own = new FakeSource();
+    const tgt = new FakeSource();
+    const cpa = new FakeSource();
+    let builds = 0;
+    const push = (n: number, danger = "") => {
+      clock.advance(AIS_TARGET_THROTTLE_MS + 1);
+      scheduleScenePush(
+        map,
+        () => ({
+          own,
+          tgt,
+          cpa,
+          ownData: fc([point(n, 1)]),
+          // Read twice per push (compared, then sent); the real one is built once.
+          get tgtData() {
+            builds += 0.5;
+            return fc([point(n, 2)]);
+          },
+          cpaData: fc([point(n, 3)]),
+          danger: () => danger,
+        }),
+        frame.schedule,
+        clock.now,
+        () => {},
+      );
+      frame.run();
+    };
+    return { map, own, tgt, cpa, push, builds: () => builds };
+  }
+
+  test("own ship goes through, the rest waits unbuilt and lands once when calm", async () => {
+    const s = setup();
+    s.push(0);
+    const end = beginMotion();
+    for (let i = 1; i <= 3; i++) s.push(i);
+    expect([s.own.calls, s.tgt.calls, s.cpa.calls, s.builds()]).toEqual([4, 1, 1, 1]);
+    end();
+    await tick();
+    expect([s.own.calls, s.tgt.calls, s.cpa.calls, s.builds()]).toEqual([4, 2, 2, 2]);
+  });
+
+  test("a boat becoming a danger does not wait", () => {
+    const s = setup();
+    s.push(0);
+    const end = beginMotion();
+    s.push(1, "219000001");
+    expect(s.tgt.calls).toBe(2);
+    s.push(2, "219000001"); // still the same danger: back to waiting
+    expect(s.tgt.calls).toBe(2);
+    s.push(3, "");
+    expect(s.tgt.calls).toBe(3);
+    end();
+  });
+
+  test("a style reload while waiting refills the new sources", async () => {
+    const s = setup();
+    s.push(0);
+    const end = beginMotion();
+    s.push(1);
+    invalidateScenePush(s.map);
+    s.push(1);
+    expect(s.tgt.calls).toBe(2);
+    end();
+    await tick();
+    expect(s.tgt.calls).toBe(2);
   });
 });

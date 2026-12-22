@@ -7,6 +7,7 @@
 
 import type { Map as MLMap } from "maplibre-gl";
 import type { FeatureCollection } from "geojson";
+import { whenCalm } from "../shell/motion/busy";
 
 /** Minimum interval between two pushes of the big ~73-target source, in ms.
  * ~2.5 Hz: AIS targets move slowly, and it's > the 300ms MapLibre symbol
@@ -59,8 +60,11 @@ export interface ScenePayload {
    * reparse entirely. Optional so unit doubles can omit it. */
   cpa?: DataSource | undefined;
   ownData: FeatureCollection;
+  /** This and `cpaData` may be getters: they are read only when pushed. */
   tgtData: FeatureCollection;
   cpaData?: FeatureCollection;
+  /** Which targets are a danger now. A change is never held back. */
+  danger?: () => string;
   after?: () => void;
 }
 
@@ -75,6 +79,13 @@ interface PushState {
   lastOwn?: string;
   lastTgt?: string;
   lastCpa?: string;
+  /** The other boats and CPA figures still to be pushed from the last frame. */
+  rest?: ScenePayload;
+  /** A push of `rest` is waiting for the shell to stop moving. */
+  waiting: boolean;
+  lastDanger?: string;
+  /** The danger set changed and is not on the chart yet: do not wait. */
+  urgent: boolean;
   /** Clock time of the last target `setData`; the throttle measures from here. */
   tgtFlushAt: number;
   /** A trailing target flush is already scheduled — don't stack another. */
@@ -95,14 +106,16 @@ export function invalidateScenePush(map: MLMap): void {
     s.lastOwn = undefined;
     s.lastTgt = undefined;
     s.lastCpa = undefined;
+    // Its sources are gone; pushing it would mark the data as drawn.
+    s.rest = undefined;
+    s.lastDanger = undefined;
     s.tgtFlushAt = Number.NEGATIVE_INFINITY; // refill on the next push, undeferred
   }
 }
 
-/** Run the latest producer and push each source that changed. Own and CPA push
- * every call (tiny, must stay live); the big target source is rate limited to
- * one push per `AIS_TARGET_THROTTLE_MS`, with a single trailing timer armed to
- * flush the LATEST snapshot at the window boundary if one lands inside it. */
+/** Run the latest producer. Own ship is pushed every call. The other boats and
+ * the CPA figures give way to a shell movement (at most `whenCalm`'s 500 ms),
+ * unless the set of dangerous boats changed: that shows at once. */
 function flush(s: PushState): void {
   const p = s.produce;
   if (!p) return;
@@ -114,6 +127,31 @@ function flush(s: PushState): void {
     payload.own.setData(payload.ownData);
     s.lastOwn = ownJson;
   }
+
+  s.rest = payload;
+  const danger = payload.danger?.();
+  if (danger !== s.lastDanger) s.urgent = true;
+  s.lastDanger = danger;
+  if (s.urgent) {
+    pushRest(s);
+    return;
+  }
+  if (s.waiting) return; // the wait picks up this newer payload
+  s.waiting = true;
+  whenCalm(() => {
+    s.waiting = false;
+    pushRest(s);
+  });
+}
+
+/** Push the CPA figures and, rate limited to one push per
+ * `AIS_TARGET_THROTTLE_MS`, the big target source, with a single trailing timer
+ * armed to flush the LATEST snapshot at the window boundary if one lands
+ * inside it. */
+function pushRest(s: PushState): void {
+  const payload = s.rest;
+  s.rest = undefined;
+  if (!payload?.tgt) return;
 
   // Deduped on its own key: on an own-ship-only move this is the ONLY source
   // that changes, so the big `tgt` source below skips.
@@ -133,6 +171,7 @@ function flush(s: PushState): void {
       payload.tgt.setData(payload.tgtData);
       s.lastTgt = tgtJson;
       s.tgtFlushAt = now;
+      s.urgent = false;
     } else if (!s.tgtTrailing) {
       // Inside the window: arm ONE trailing flush at the boundary, re-running
       // the latest producer for whatever the freshest snapshot is by then.
@@ -143,6 +182,8 @@ function flush(s: PushState): void {
         flush(s);
       }, wait);
     }
+  } else {
+    s.urgent = false;
   }
 
   payload.after?.();
@@ -170,6 +211,8 @@ export function scheduleScenePush(
       produce: null,
       tgtFlushAt: Number.NEGATIVE_INFINITY,
       tgtTrailing: false,
+      waiting: false,
+      urgent: false,
       clock,
       timer,
     };

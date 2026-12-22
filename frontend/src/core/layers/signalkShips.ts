@@ -18,7 +18,9 @@ import {
   apTargetIcon,
   bodyPoints,
   bodyShape,
-  buildAisScene,
+  buildOwnScene,
+  buildTargetScene,
+  dangerKey,
   type AisSettings,
   DAY_SHAPES,
   dayShapePrims,
@@ -777,7 +779,11 @@ function buildScenePayload(
   // would shift every ghost by millimetres on every GPS-rate own-ship fix,
   // defeating scenePush's dedup and re-pushing all ~73 target features per tick.
   const nowMs = Math.floor(Date.now() / 1000) * 1000;
-  const scene = buildAisScene(self, targets, settings, nowMs, ownStale);
+  const ownData = buildOwnScene(self, settings, ownStale);
+  // Built when first asked for: scenePush may hold the other boats back during
+  // a shell movement, and then a newer payload replaces this one unbuilt.
+  let others: ReturnType<typeof buildTargetScene> | undefined;
+  const rest = () => (others ??= buildTargetScene(self, targets, settings, nowMs));
 
   // Appended here, not in buildAisScene, because it needs the DOM (--color-ap)
   // and the map (its lazily-built icon). ⚠️ Caller gates `ap` to non-null only
@@ -790,7 +796,7 @@ function buildScenePayload(
     Number.isFinite(ap.targetDeg)
   ) {
     const icon = ensureApImage(map, settings.palette);
-    scene.own.features.push(apFeature(self, settings.palette, icon, ap.targetDeg));
+    ownData.features.push(apFeature(self, settings.palette, icon, ap.targetDeg));
   }
 
   // Same `bodyShape` decision the scene made for the icon, so the rotor
@@ -800,9 +806,14 @@ function buildScenePayload(
     own,
     tgt,
     cpa,
-    ownData: scene.own,
-    tgtData: scene.targets,
-    cpaData: scene.cpa,
+    ownData,
+    get tgtData() {
+      return rest().targets;
+    },
+    get cpaData() {
+      return rest().cpa;
+    },
+    danger: () => dangerKey(self, targets, settings),
     after: () => {
       if (anySar) startRotor(map, settings.palette);
       else stopRotor();

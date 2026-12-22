@@ -9,6 +9,7 @@ import { SHEET_MAX_FRACTION } from "../chrome/Sheet";
 import { DESKTOP_CLASS } from "./InfoPanel";
 import {
   fitPadding,
+  fitPaddingBeside,
   INFO_CARD_LEFT_PX,
   INFO_CARD_WIDTH_PX,
   INFO_SHEET_PEEK,
@@ -124,5 +125,27 @@ describe("fitPadding", () => {
       left: 20,
       right: 20,
     });
+  });
+});
+
+describe("fitPaddingBeside", () => {
+  const shell = { top: 50, right: 0, bottom: 130, left: 0 };
+
+  test("the map's own padding plus this frames clear of both, not of their sum", () => {
+    const p = fitPaddingBeside(PHONE, { bottom: 350, top: 0 }, shell, 20);
+    expect(p).toEqual({ top: 20, bottom: 350 + 20 - 130, left: 20, right: 20 });
+  });
+
+  test("no shell: the same as fitPadding", () => {
+    const none = { top: 0, right: 0, bottom: 0, left: 0 };
+    expect(fitPaddingBeside(PHONE, { bottom: 350, top: 72 }, none, 20)).toEqual(
+      fitPadding(PHONE, { bottom: 350, top: 72 }, 20),
+    );
+  });
+
+  test("a short canvas still leaves the smallest box once the shell is added back", () => {
+    const size = { clientWidth: 800, clientHeight: 300 };
+    const p = fitPaddingBeside(size, { bottom: 200 }, { ...shell, bottom: 100 }, 40);
+    expect(size.clientHeight - (p.top + 50) - (p.bottom + 100)).toBeCloseTo(MIN_FIT_PX);
   });
 });

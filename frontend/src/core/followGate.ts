@@ -82,3 +82,32 @@ export function createFollowMoveGate(onCrewMoveEnd: () => void) {
 export function followMayRecentre(s: { crewMoving: boolean; userGesture: boolean; inFrame: boolean | undefined }): boolean {
   return !s.crewMoving && !s.userGesture && s.inFrame === true;
 }
+
+/** What a new shell cover does to the followed boat, once everything is at
+ * rest. `glide`: the shell moved over (or off) a boat that was in its place, so
+ * put it back in its place in what is visible now. `adopt`: the boat was out of
+ * sight, or the crew has moved the chart since; it keeps the spot it has.
+ * `none`: it is out of sight and stays so (follow is paused). */
+export function coverStep(s: {
+  shownBefore: boolean;
+  crewMoved: boolean;
+  shownNow: boolean;
+}): "glide" | "adopt" | "none" {
+  if (s.shownBefore && !s.crewMoved) return "glide";
+  return s.shownNow ? "adopt" : "none";
+}
+
+/** The held spot (px from the middle of the visible part), pulled in to where
+ * a smaller visible part still shows it. The spot itself is kept, so the boat
+ * goes back to it when the part grows again. */
+export function holdInside(
+  offset: readonly [number, number],
+  visible: { width: number; height: number },
+  margin: number,
+): [number, number] {
+  const pull = (d: number, span: number) => {
+    const room = Math.max(0, span / 2 - margin);
+    return Math.min(room, Math.max(-room, d));
+  };
+  return [pull(offset[0], visible.width), pull(offset[1], visible.height)];
+}

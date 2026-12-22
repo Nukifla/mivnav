@@ -10,6 +10,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+  beyondCover,
   hasPeek,
   lowestSnap,
   obscuredFromRects,
@@ -252,5 +253,19 @@ describe("popover stacking vs the modal sheet (#BOARD-PHONE)", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("beyondCover", () => {
+  const shell = { top: 56, right: 0, bottom: 130, left: 0 };
+
+  test("only what sticks out past the shell counts", () => {
+    expect(beyondCover({ bottom: 400, top: 90 }, shell)).toEqual({ bottom: 270, top: 34 });
+    expect(beyondCover({ bottom: 0, top: 0 }, shell)).toEqual({ bottom: 0, top: 0 });
+  });
+
+  test("no shell: the measurement as it is", () => {
+    const o = { bottom: 400, top: 90 };
+    expect(beyondCover(o, { top: 0, right: 0, bottom: 0, left: 0 })).toBe(o);
   });
 });

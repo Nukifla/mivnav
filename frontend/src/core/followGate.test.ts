@@ -5,7 +5,7 @@
 // neither. The gate must not care which.
 
 import { describe, expect, test } from "bun:test";
-import { createFollowMoveGate, followMayRecentre } from "./followGate";
+import { coverStep, createFollowMoveGate, followMayRecentre, holdInside } from "./followGate";
 
 function gate() {
   let ends = 0;
@@ -116,5 +116,35 @@ describe("followMayRecentre", () => {
     expect(followMayRecentre({ ...ok, crewMoving: true })).toBe(false);
     expect(followMayRecentre({ ...ok, inFrame: false })).toBe(false);
     expect(followMayRecentre({ ...ok, inFrame: undefined })).toBe(false);
+  });
+});
+
+describe("coverStep: the shell covered or uncovered part of the chart", () => {
+  test("a boat that was in its place is put back in its place, hidden now or not", () => {
+    expect(coverStep({ shownBefore: true, crewMoved: false, shownNow: false })).toBe("glide");
+    expect(coverStep({ shownBefore: true, crewMoved: false, shownNow: true })).toBe("glide");
+  });
+
+  test("the crew moved the chart since: their view stands", () => {
+    expect(coverStep({ shownBefore: true, crewMoved: true, shownNow: true })).toBe("adopt");
+    expect(coverStep({ shownBefore: true, crewMoved: true, shownNow: false })).toBe("none");
+  });
+
+  test("a paused boat that the shell uncovers keeps the spot it has", () => {
+    expect(coverStep({ shownBefore: false, crewMoved: false, shownNow: true })).toBe("adopt");
+    expect(coverStep({ shownBefore: false, crewMoved: false, shownNow: false })).toBe("none");
+  });
+});
+
+describe("holdInside", () => {
+  test("a spot that fits is left alone; one that does not is pulled in", () => {
+    const visible = { width: 390, height: 300 };
+    expect(holdInside([20, -30], visible, 36)).toEqual([20, -30]);
+    expect(holdInside([20, 250], visible, 36)).toEqual([20, 114]);
+    expect(holdInside([-400, -250], visible, 36)).toEqual([-159, -114]);
+  });
+
+  test("no room at all is the middle", () => {
+    expect(holdInside([20, 250], { width: 50, height: 40 }, 36)).toEqual([0, 0]);
   });
 });
