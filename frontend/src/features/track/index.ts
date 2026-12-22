@@ -12,7 +12,7 @@ import { createEffect, createMemo, createSignal, on, type Accessor } from "solid
 import type { Vessel } from "../../core/signalk";
 import type { ChartSettings } from "../../core/style/settings";
 import { createTrackClient, fetchTrack, type TrackClientOptions } from "./client";
-import { appendLive, coveredUntil, trimLive, withLiveTail, type LivePoint } from "./live";
+import { appendLive, coveredUntil, liveLine, trimLive, withLiveTail, type LivePoint } from "./live";
 import { createTrackOverlay } from "./overlay";
 import { trackSection, trackSettings } from "./settings";
 import { makeRouteFromTrack } from "./toRoute";
@@ -72,13 +72,13 @@ export function createTrack(deps: TrackDeps): TrackFeature {
     const p = { t: Date.now(), c: [self.lng, self.lat] as [number, number] };
     setTail((prev) => appendLive(prev, p));
   });
-  const recent = createMemo(() => withLiveTail(client.track().recent, tail(), covered()));
+  const live = createMemo(() => liveLine(client.track().recent, tail(), covered()));
 
   const routes = deps.routes;
   const makeRoute = routes
     ? () =>
         makeRouteFromTrack({
-          shown: () => ({ lines: client.track().lines, recent: recent(), last: client.track().last }),
+          shown: () => ({ lines: client.track().lines, recent: withLiveTail(client.track().recent, tail(), covered()), last: client.track().last }),
           fetch: deps.fetch ?? fetchTrack,
           client: routes.client,
           mintId: routes.mintId ?? mintUuid,
@@ -110,7 +110,8 @@ export function createTrack(deps: TrackDeps): TrackFeature {
         : undefined,
       overlay: createTrackOverlay({
         lines: () => client.track().lines,
-        recent,
+        recent: () => client.track().recent,
+        live,
       }),
       settings: { settings: trackSettings, sections: [trackSection] },
       // Plain toggle, no opacity: a track is a thin line, not a wash — a
