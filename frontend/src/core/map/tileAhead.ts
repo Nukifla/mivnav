@@ -3,14 +3,16 @@
 // the same place sits in its own cache. This adds, for the chart and basemap:
 //
 //   1. stand-ins: cached coarser or finer tiles fill a gap until the real one is in;
-//   2. loading ahead of a moving chart and around a still one (tilePlan.ts).
+//   2. loading ahead of a moving chart and around a still one (tilePlan.ts);
+//   3. getting what came in ready bit by bit (spreadUpload.ts).
 //
 // It hooks TileManager._updateRetainedTiles, which is not public API. If a
 // MapLibre upgrade moves it, `loadTilesAhead` does nothing and the map is
-// plain MapLibre again; tileAhead.test.ts fails to say so.
+// plain MapLibre again; smoothMap.test.ts fails to say so.
 // See docs/architecture/smooth-map.md.
 
 import type { Map as MLMap } from "maplibre-gl";
+import { SpreadUpload, type UploadTile } from "./spreadUpload";
 import { isStill, planTiles, type Motion, type TileRef, type View } from "./tilePlan";
 
 /** The parts of MapLibre 5.24's OverscaledTileID / Tile / TileManager used here. */
@@ -24,28 +26,21 @@ interface TileID {
   constructor: unknown;
 }
 type TileIDClass = new (overscaledZ: number, wrap: number, z: number, x: number, y: number) => TileID;
-interface Bucket {
-  uploadPending(): boolean;
-  upload(context: unknown): void;
-  /** Symbol buckets only. */
-  text?: unknown;
-}
-interface Tile {
+interface Tile extends UploadTile {
   tileID: TileID;
-  state: string;
-  hasData(): boolean;
-  buckets: Record<string, Bucket>;
 }
 interface TileManager {
   _source: { type: string; minzoom: number; maxzoom: number; hasTile?(id: TileID): boolean };
-  _inViewTiles: { getTileById(key: string): Tile | undefined };
+  _inViewTiles: { getTileById(key: string): Tile | undefined; getAllTiles?(): Tile[] };
   _outOfViewCache: { has(id: TileID): boolean; get(id: TileID): Tile | null };
   _addTile(id: TileID): Tile;
+  _tileLoaded?(tile: Tile, ...rest: unknown[]): void;
+  prepare?(context: unknown): void;
   _updateRetainedTiles(ideal: TileID[], zoom: number): Record<string, TileID>;
 }
 interface Internals {
   style?: { tileManagers?: Record<string, TileManager> };
-  painter?: { context: unknown };
+  painter?: { context: { gl: { RGBA: number } } };
   _update?(): void;
 }
 
@@ -62,6 +57,9 @@ const SLOW_FRAME_MS = 24;
 const LINGER_MS = 400;
 /** Zoom levels per second above which levels in between are not loaded. */
 const PASSING_ZOOM_S = 1.5;
+/** Tiles got ready off screen are put away, and the next ones asked for, this
+ * often at rest. */
+const LOOK_AGAIN_MS = 200;
 /** Leave a tile that failed alone for this long. */
 const RETRY_MS = 30_000;
 
@@ -111,11 +109,17 @@ function standIn(tm: TileManager, id: TileID): TileID[] | undefined {
   return coarser && show([coarser]);
 }
 
+const holes = new WeakMap<object, Set<object>>();
+/** Is some tile on screen missing, with nothing to show in its place? */
+export const hasHoles = (map: MLMap): boolean => (holes.get(map)?.size ?? 0) > 0;
+
 /** Install on a map; returns the undo. Safe on anything map-shaped. */
 export function loadTilesAhead(map: MLMap, opts: TilesAheadOptions): () => void {
   const inner = map as unknown as Internals;
   const managers = new Map<TileManager, () => void>();
   let ideal: TileIDClass | undefined;
+  const holed = new Set<object>();
+  holes.set(map, holed);
 
   // ---- the camera, and how fast it is going ----
   let at: { view: View; t: number } | undefined;
@@ -150,31 +154,29 @@ export function loadTilesAhead(map: MLMap, opts: TilesAheadOptions): () => void 
     return view;
   };
 
-  // ---- GPU upload of what was loaded ahead, while nothing else happens ----
-  const toUpload: Tile[] = [];
-  let uploading = false;
-  const idle = (cb: () => void) =>
-    typeof requestIdleCallback === "function" ? requestIdleCallback(cb, { timeout: 1000 }) : setTimeout(cb, 50);
-  const uploadOne = () => {
-    uploading = false;
-    const tile = toUpload.shift();
-    if (tile?.hasData() && inner.painter) {
-      for (const b of Object.values(tile.buckets)) {
-        // Not symbols: they are sized when labels are placed, after which an
-        // upload of the unplaced ones can't be updated any more (it throws).
-        if (b.text === undefined && b.uploadPending()) b.upload(inner.painter.context);
-      }
-    }
-    if (toUpload.length) startUpload();
-  };
-  const startUpload = () => {
-    if (uploading) return;
-    uploading = true;
-    idle(uploadOne);
+  /** Keys of the tiles the view itself asks for, per source. */
+  const onScreen = new Map<TileManager, Set<string>>();
+  let lookAgain: ReturnType<typeof setTimeout> | undefined;
+  const spread = new SpreadUpload(
+    () => inner.painter?.context,
+    (visible) => {
+      if (visible) return inner._update?.();
+      // Nothing to see yet: one redraw for a handful of these, not one each.
+      lookAgain ??= setTimeout(() => {
+        lookAgain = undefined;
+        inner._update?.();
+      }, LOOK_AGAIN_MS);
+    },
+  );
+  spread.urgent = (tile) => {
+    const key = (tile as Tile).tileID.key;
+    for (const keys of onScreen.values()) if (keys.has(key)) return true;
+    return false;
   };
 
   const install = (id: string, tm: TileManager) => {
     const original = tm._updateRetainedTiles;
+    const { _tileLoaded: loaded, prepare } = tm;
     const s: State = { wanted: [], loading: new Map(), failed: new Map() };
 
     const toId = (t: TileRef, z: number): TileID | undefined => {
@@ -186,21 +188,50 @@ export function loadTilesAhead(map: MLMap, opts: TilesAheadOptions): () => void 
       return new ideal(over, wrap, t.z, t.x - wrap * n, t.y);
     };
 
+    if (loaded && prepare && tm._inViewTiles.getAllTiles) {
+      tm._tileLoaded = function (tile, ...rest) {
+        // At rest a tile on screen goes up whole: nothing moves that could stutter.
+        if (map.isMoving() || s.loading.has(tile.tileID.key)) spread.hold(tile);
+        loaded.call(tm, tile, ...rest);
+      };
+      tm.prepare = function (context) {
+        for (const tile of tm._inViewTiles.getAllTiles!()) {
+          if (inner.painter && tile.hasData()) spread.atlas(tile, inner.painter.context);
+        }
+        prepare.call(tm, context);
+      };
+    }
+
     tm._updateRetainedTiles = function (idealIDs, zoom) {
       if (idealIDs.length) ideal = idealIDs[0].constructor as TileIDClass;
       const view = lookAtCamera();
+      // Here and not when drawing: labels of a tile that joins must be placed
+      // first, which MapLibre does between the two.
+      if (map.isMoving()) spread.frame(at?.t ?? 0);
       // Zooming fast, a level is on screen for a few frames: don't start on its
       // tiles where something else can stand in. Slowing down loads them.
       const passing = Math.abs(motion.vz) > PASSING_ZOOM_S;
       const instead: TileID[] = [];
+      let hole = false;
       const load = idealIDs.filter((t) => {
         const other = standIn(tm, t);
+        const own = tm._inViewTiles.getTileById(t.key);
+        // Nothing else to show there: a long frame is better than a hole.
+        if (!other && own && spread.isHeld(own)) spread.release(own);
+        if (!other && !own?.hasData()) hole = true;
         if (!passing || !other || tm._inViewTiles.getTileById(t.key)) return true;
         instead.push(...other);
         return false;
       });
+      if (hole) holed.add(tm);
+      else holed.delete(tm);
       const retain = original.call(tm, load, zoom);
       for (const t of instead) retain[t.key] = t;
+      onScreen.set(tm, new Set(idealIDs.map((t) => t.key)));
+      // Being got ready: it would be thrown away if it left the view now.
+      for (const tile of tm._inViewTiles.getAllTiles?.() ?? []) {
+        if (spread.isHeld(tile)) retain[tile.tileID.key] = tile.tileID;
+      }
 
       const still = isStill(view, motion);
       s.wanted = [];
@@ -224,28 +255,34 @@ export function loadTilesAhead(map: MLMap, opts: TilesAheadOptions): () => void 
         if (wantedKeys.has(key)) l.wantedAt = now;
         const tile = tm._inViewTiles.getTileById(key);
         if (tile?.state === "errored") s.failed.set(key, now);
-        if (tile?.hasData()) {
-          toUpload.push(tile);
-          startUpload();
-        }
+        const held = tile !== undefined && spread.isHeld(tile);
+        if (held) continue;
         if (retain[key] || !tile || tile.hasData() || tile.state === "errored" || now - l.wantedAt > LINGER_MS) s.loading.delete(key);
         else retain[key] = l.id;
       }
       const most = !still && frameMs > SLOW_FRAME_MS ? MAX_LOADING_SLOW : MAX_LOADING;
+      let underway = 0; // held ones are in already
+      for (const key of s.loading.keys()) {
+        const tile = tm._inViewTiles.getTileById(key);
+        if (!tile || !spread.isHeld(tile)) underway++;
+      }
       for (const t of s.wanted) {
-        if (s.loading.size >= most) break;
+        if (underway >= most) break;
         if (s.loading.has(t.key) || tm._outOfViewCache.has(t)) continue;
         if (tm._inViewTiles.getTileById(t.key)?.hasData()) continue;
         const failedAt = s.failed.get(t.key);
         if (failedAt !== undefined && now - failedAt < RETRY_MS) continue;
         tm._addTile(t);
         s.loading.set(t.key, { id: t, wantedAt: now });
+        underway++;
         retain[t.key] = t;
       }
       return retain;
     };
     managers.set(tm, () => {
       tm._updateRetainedTiles = original;
+      if (loaded) tm._tileLoaded = loaded;
+      if (prepare) tm.prepare = prepare;
     });
   };
 
@@ -259,7 +296,12 @@ export function loadTilesAhead(map: MLMap, opts: TilesAheadOptions): () => void 
       install(id, tm);
     }
     const live = new Set(Object.values(all));
-    for (const tm of managers.keys()) if (!live.has(tm)) managers.delete(tm);
+    for (const tm of managers.keys()) {
+      if (live.has(tm)) continue;
+      managers.delete(tm);
+      onScreen.delete(tm);
+      holed.delete(tm);
+    }
   };
   scan();
   map.on("styledata", scan);
@@ -278,9 +320,11 @@ export function loadTilesAhead(map: MLMap, opts: TilesAheadOptions): () => void 
 
   return () => {
     clearTimeout(rest);
+    clearTimeout(lookAgain);
     map.off("styledata", scan);
     map.off("moveend", onMoveEnd);
     for (const undo of managers.values()) undo();
     managers.clear();
+    spread.releaseAll();
   };
 }

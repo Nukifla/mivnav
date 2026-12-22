@@ -13,7 +13,7 @@
 // out in `refresh`, not the query, since the marker layer still needs every
 // light for the info panel's tap target (aidsHazards.ts).
 
-import type { CustomLayerInterface, CustomRenderMethodInput, Map as MLMap } from "maplibre-gl";
+import type { CustomLayerInterface, CustomRenderMethodInput, GeoJSONFeature, Map as MLMap } from "maplibre-gl";
 import { paletteColors, s52ColourToRgb, type Palette, type S52Table } from "../../core/style/colors";
 import { currentPalette } from "../../core/style/palette";
 import { THEME_BY_ID } from "../../core/style/themes";
@@ -27,6 +27,7 @@ import {
   radiusForRange,
   sectorAngles,
   sectorQueries,
+  type SectorQuery,
 } from "../../core/style/sectorGate";
 import { styleLayers } from "../../core/map/styleRead";
 import { scaminBias as currentScaminBias } from "../../core/serverConfig";
@@ -62,6 +63,10 @@ function tessStep(radius: number): number {
   return Math.max(SEG_DEG, (180 * PX_PER_SEG) / (Math.PI * Math.max(radius, 1)));
 }
 const REFRESH_THROTTLE_MS = 50;
+/** The same while the chart moves: each refresh is part of a frame then. */
+const MOVING_THROTTLE_MS = 150;
+/** Tessellating per refresh while the chart moves. */
+const MOVING_MS = 3;
 
 type RGBA = [number, number, number, number];
 
@@ -154,6 +159,18 @@ interface Sector {
    * degenerate full circle `0..360` of the VALNMR ring, which draws no legs
    * (`dir(0) === dir(360)` would draw a spurious north leg). */
   hasSector: boolean;
+}
+
+type KeyedSector = Sector & { key: string };
+
+/** The parts of MapLibre 5.24's Tile and TileManager read here. */
+interface ChartTile {
+  latestFeatureIndex?: unknown;
+  querySourceFeatures(out: GeoJSONFeature[], params: object): void;
+}
+interface ChartTiles {
+  getRenderableIds?(): string[];
+  getTileByID?(id: string): ChartTile | undefined;
 }
 
 /** One light's slice of the shared vertex buffer. */
@@ -373,6 +390,11 @@ export class SectorLightLayer implements CustomLayerInterface {
    * didn't move (see `render`). Invalidated whenever `ranges` is rebuilt. */
   private frameCache: { x: number; y: number; alpha: number; onScreen: boolean }[] = [];
   private cacheKey: string | null = null;
+  /** The canvas in CSS px, until the next `resize`. */
+  private size: { w: number; h: number } | undefined;
+  private readonly onResize = () => {
+    this.size = undefined;
+  };
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   /** Chart sources `refresh` last queried. Filters `onSourceData` so a
    * signalk-own/-cpa/-targets tick doesn't trigger a re-query — those fire
@@ -469,12 +491,15 @@ export class SectorLightLayer implements CustomLayerInterface {
     this.buffer = gl.createBuffer();
     map.on("sourcedata", this.onSourceData);
     map.on("moveend", this.onMoveEnd);
+    map.on("resize", this.onResize);
+    this.size = undefined;
     this.scheduleRefresh();
   }
 
   onRemove(map: MLMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     map.off("sourcedata", this.onSourceData);
     map.off("moveend", this.onMoveEnd);
+    map.off("resize", this.onResize);
     clearTimeout(this.refreshTimer);
     this.refreshTimer = undefined;
     if (this.program) gl.deleteProgram(this.program);
@@ -495,7 +520,7 @@ export class SectorLightLayer implements CustomLayerInterface {
     this.refreshTimer = setTimeout(() => {
       this.refreshTimer = undefined;
       this.refresh();
-    }, REFRESH_THROTTLE_MS);
+    }, this.map?.isMoving?.() ? MOVING_THROTTLE_MS : REFRESH_THROTTLE_MS);
   }
 
   /** Re-read every light from the loaded chart tiles and rebuild the
@@ -517,28 +542,33 @@ export class SectorLightLayer implements CustomLayerInterface {
     const queries = sectorQueries(styleLayers(map));
     this.chartSourceIds = new Set(queries.map((q) => q.source));
     this.builtFrom = this.tilesInView();
-    for (const query of queries) {
-      let features;
-      try {
-        features = map.querySourceFeatures(query.source, {
-          sourceLayer: query.sourceLayer,
-          filter: query.filter,
-        });
-      } catch {
-        continue; // source mid-teardown
+    let mayRead = map.isMoving?.() ? 1 : Infinity;
+    for (const source of this.chartSourceIds) {
+      const own = queries.filter((q) => q.source === source);
+      const tiles = this.tilesOf(source);
+      if (!tiles) {
+        for (const s of this.readLights(own, COL, (q, params) => map.querySourceFeatures(q.source, params))) sectors.set(s.key, s);
+        continue;
       }
-      for (const f of features) {
-        if (f.geometry.type !== "Point") continue;
-        const props = f.properties ?? {};
-        // A light with a baked `sym` draws its own icon-image SVG instead
-        // (aidsHazards.ts `-lights-sym`) — must not also draw here.
-        // `lightHasOwnSymbol` is shared with chartProvider.ts's `icon()`.
-        if (lightHasOwnSymbol(props)) continue;
-        const [lng, lat] = f.geometry.coordinates;
-        const sector = toSector(lng, lat, props, COL);
-        // dedupe tile-border duplicates and overlapping chart sets
-        const key = `${lng.toFixed(6)},${lat.toFixed(6)},${sector.a1},${sector.a2}`;
-        sectors.set(key, sector);
+      const readAs = `${palette}${JSON.stringify(own)}`;
+      for (const tile of tiles) {
+        let known = this.lightsIn.get(tile);
+        if (known?.readAs !== readAs || known.index !== tile.latestFeatureIndex) {
+          // Reading a tile takes a while: one at a time under a moving chart.
+          if (mayRead-- <= 0) {
+            this.scheduleRefresh();
+            if (!known) continue;
+          } else {
+            const lights = this.readLights(own, COL, (_q, params) => {
+              const out: GeoJSONFeature[] = [];
+              tile.querySourceFeatures(out, { ...params, globalState: map.getGlobalState?.() });
+              return out;
+            });
+            known = { readAs, index: tile.latestFeatureIndex, lights };
+            this.lightsIn.set(tile, known);
+          }
+        }
+        for (const s of known.lights) sectors.set(s.key, s);
       }
     }
 
@@ -549,8 +579,14 @@ export class SectorLightLayer implements CustomLayerInterface {
     const parts: Float32Array[] = [];
     this.ranges = [];
     let count = 0;
+    // New shapes take time too: the rest follow in the next refresh.
+    const until = map.isMoving?.() ? performance.now() + MOVING_MS : Infinity;
     for (const s of sectors.values()) {
-      const part = this.shape(s, COL);
+      const part = this.shape(s, COL, until);
+      if (!part) {
+        this.scheduleRefresh();
+        continue;
+      }
       parts.push(part);
       const n = part.length / VERTEX_SIZE;
       this.ranges.push({ lng: s.lng, lat: s.lat, first: count, count: n, scamin: s.scamin });
@@ -569,14 +605,56 @@ export class SectorLightLayer implements CustomLayerInterface {
     map.triggerRepaint();
   }
 
+  /** What each chart tile holds, so that a new tile means reading one tile. */
+  private readonly lightsIn = new WeakMap<ChartTile, { readAs: string; index: unknown; lights: KeyedSector[] }>();
+
+  /** The chart tiles on screen; undefined if this MapLibre won't say. */
+  private tilesOf(source: string): ChartTile[] | undefined {
+    const tm = (this.map?.style as unknown as { tileManagers?: Record<string, ChartTiles | undefined> } | undefined)?.tileManagers?.[source];
+    if (!tm?.getRenderableIds || !tm.getTileByID) return undefined;
+    const tiles = tm.getRenderableIds().map((id) => tm.getTileByID!(id));
+    return tiles.every((t) => typeof t?.querySourceFeatures === "function") ? (tiles as ChartTile[]) : undefined;
+  }
+
+  private readLights(
+    queries: SectorQuery[],
+    COL: ArcColors,
+    read: (q: SectorQuery, params: { sourceLayer: string; filter: SectorQuery["filter"] }) => GeoJSONFeature[],
+  ): KeyedSector[] {
+    const out: KeyedSector[] = [];
+    for (const query of queries) {
+      let features;
+      try {
+        features = read(query, { sourceLayer: query.sourceLayer, filter: query.filter });
+      } catch {
+        continue; // source mid-teardown
+      }
+      for (const f of features) {
+        if (f.geometry.type !== "Point") continue;
+        const props = f.properties ?? {};
+        // A light with a baked `sym` draws its own icon-image SVG instead
+        // (aidsHazards.ts `-lights-sym`) — must not also draw here.
+        // `lightHasOwnSymbol` is shared with chartProvider.ts's `icon()`.
+        if (lightHasOwnSymbol(props)) continue;
+        const [lng, lat] = f.geometry.coordinates;
+        const sector = toSector(lng, lat, props, COL);
+        // dedupe tile-border duplicates and overlapping chart sets
+        const key = `${lng.toFixed(6)},${lat.toFixed(6)},${sector.a1},${sector.a2}`;
+        out.push({ ...sector, key });
+      }
+    }
+    return out;
+  }
+
   /** Tessellated lights by shape: offsets from the light, so they don't depend
    * on where it is, and a refresh mid-pan redraws mostly the same ones. */
   private readonly shapes = new Map<string, Float32Array>();
   private shapesFor: Palette | undefined;
-  private shape(s: Sector, COL: ArcColors): Float32Array {
+  private shape(s: Sector, COL: ArcColors, until: number): Float32Array | undefined {
     const key = `${s.a1},${s.a2},${s.radius},${s.hasSector},${s.arcHalf},${s.arc},${s.outline},${COL.outlineHalf}`;
     let out = this.shapes.get(key);
     if (out) return out;
+    if (performance.now() > until) return undefined;
     const vertices: number[] = [];
     // Fill then arc, for both shapes (tlpktvqv). Legs stay sector-only:
     // dir(0) === dir(360), a full circle would draw a spurious due-north leg.
@@ -604,10 +682,16 @@ export class SectorLightLayer implements CustomLayerInterface {
     // than popping at an integer zoom.
     const zoom = map.getZoom();
     const B = this.chartDetail();
-    const canvas = map.getCanvas();
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
-    if (w === 0 || h === 0) return;
+    // Kept, not read per frame: reading it makes the browser lay out the page.
+    if (!this.size) {
+      const canvas = map.getCanvas();
+      this.size = { w: canvas.clientWidth, h: canvas.clientHeight };
+    }
+    const { w, h } = this.size;
+    if (w === 0 || h === 0) {
+      this.size = undefined;
+      return;
+    }
 
     gl.useProgram(this.program);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);

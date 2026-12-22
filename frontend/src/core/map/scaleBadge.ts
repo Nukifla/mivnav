@@ -71,6 +71,7 @@ export class ScaleBadgeControl implements maplibregl.IControl {
   private container!: HTMLElement;
   private cells: CellAt[] = [];
   private inflight?: AbortController;
+  private shown?: string;
   private readonly fetchCells;
 
   constructor(private readonly opts: ScaleBadgeOptions) {
@@ -86,6 +87,7 @@ export class ScaleBadgeControl implements maplibregl.IControl {
     this.container = document.createElement("div");
     this.container.className = "maplibregl-ctrl mivnav-scale-badge";
     this.container.hidden = true;
+    this.shown = undefined;
     map.on("move", this.render);
     map.on("moveend", this.load);
     void this.load();
@@ -128,10 +130,14 @@ export class ScaleBadgeControl implements maplibregl.IControl {
     const off = this.opts.disabledSets();
     const cells = this.cells.filter((c) => !off.includes(c.set));
     const badge = scaleBadge(cells, map.getZoom(), map.getCenter().lat);
+    const finest = cells.length ? Math.min(...cells.map((c) => c.scale)) : 0;
+    // Runs every frame of a pan: touch the page only when it says something else.
+    const now = `${badge?.kind}|${badge?.text}|${finest}`;
+    if (now === this.shown) return;
+    this.shown = now;
     this.container.hidden = badge === null;
     this.container.textContent = badge?.text ?? "";
     this.container.dataset.kind = badge?.kind ?? "";
-    const finest = cells.length ? Math.min(...cells.map((c) => c.scale)) : 0;
     this.container.title = finest ? `Best chart here: 1:${finest.toLocaleString("en-US")}` : "";
   };
 }

@@ -76,8 +76,10 @@ import { warmGlyphs } from "./core/map/glyphWarm";
 import { loadStyleNow } from "./core/map/loadStyleNow";
 import { warmShaders } from "./core/map/shaderWarm";
 import { calmPlacement } from "./core/map/calmPlacement";
+import { paceMessages } from "./core/map/paceMessages";
+import { skipEmptyLayers } from "./core/map/skipEmptyLayers";
 import { sparseGeojson } from "./core/map/sparseGeojson";
-import { loadTilesAhead } from "./core/map/tileAhead";
+import { hasHoles, loadTilesAhead } from "./core/map/tileAhead";
 import { installAtonIconLoader } from "./core/style/atonIcons";
 import { ensureNodataPattern, NODATA_PATTERN_ID } from "./core/style/nodataPattern";
 import { TEXT_FONT } from "./core/style/expr";
@@ -149,6 +151,7 @@ function roundScale(num: number): number {
 class NauticalScaleControl implements maplibregl.IControl {
   private map!: maplibregl.Map;
   private container!: HTMLElement;
+  private shown = { width: "", text: "" };
 
   getDefaultPosition(): maplibregl.ControlPosition {
     return "bottom-left";
@@ -158,6 +161,7 @@ class NauticalScaleControl implements maplibregl.IControl {
     this.map = map;
     this.container = document.createElement("div");
     this.container.className = "maplibregl-ctrl maplibregl-ctrl-scale";
+    this.shown = { width: "", text: "" };
     map.on("move", this.update);
     this.update();
     return this.container;
@@ -184,8 +188,13 @@ class NauticalScaleControl implements maplibregl.IControl {
     const [span, unit] = nm >= 1 ? [nm, "nm"] : [meters, "m"];
     const value = roundScale(span);
     // The bar shows a rounded distance, so it shrinks to keep px ∝ distance.
-    this.container.style.width = `${SCALE_MAX_WIDTH * (value / span)}px`;
-    this.container.textContent = `${value} ${unit}`;
+    const width = `${(SCALE_MAX_WIDTH * (value / span)).toFixed(1)}px`;
+    const text = `${value} ${unit}`;
+    // Written only when it says something else: this runs every frame of a
+    // pan, and each write makes the browser lay out and paint the page again.
+    if (width !== this.shown.width) this.container.style.width = width;
+    if (text !== this.shown.text) this.container.textContent = text;
+    this.shown = { width, text };
   };
 }
 
@@ -365,7 +374,7 @@ const CENTRE_REPORT_MS = 250;
 
 /** Upper bound on the map's render resolution; see the `pixelRatio` option. */
 const MAX_PIXEL_RATIO = 2;
-const cappedPixelRatio = () => Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+const cappedPixelRatio = () => Math.min(globalThis.devicePixelRatio || 1, MAX_PIXEL_RATIO);
 
 /** Follow-boat pan geometry, pure so it's unit-testable without a live map:
  * given the boat's projected screen point and container size, whether it's
@@ -445,6 +454,9 @@ export function wireMap(
   // (core/style/atonIcons.ts). Installed before any style loads.
   installLazyImages(map); // before the ATON loader, which claims every id
   const atonIcons = installAtonIconLoader(map, {
+        // As sharp as the map is drawn, not sharper: each tile carries its own
+        // copy of its symbols, and at a phone\'s 3 they were over twice the size.
+        devicePixelRatio: cappedPixelRatio(),
     iconColors: iconRoleColors(props.settings().palette),
     remembered: remembered<Record<string, string>>("icons"),
     remember: (documents) => remember("icons", documents),
@@ -1062,6 +1074,8 @@ const MapView: Component<MapViewProps> = (props) => {
     skipStyleValidation(map);
     sparseGeojson(map); // before anything adds an overlay source
     calmPlacement(map);
+    paceMessages(map, () => hasHoles(map));
+    skipEmptyLayers(map);
     onCleanup(
       loadTilesAhead(map, {
         source: isEssentialSource,
