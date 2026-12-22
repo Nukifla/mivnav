@@ -72,6 +72,9 @@ import { remember, remembered } from "./core/bootMemory";
 import { warmGlyphs } from "./core/map/glyphWarm";
 import { loadStyleNow } from "./core/map/loadStyleNow";
 import { warmShaders } from "./core/map/shaderWarm";
+import { calmPlacement } from "./core/map/calmPlacement";
+import { sparseGeojson } from "./core/map/sparseGeojson";
+import { loadTilesAhead } from "./core/map/tileAhead";
 import { installAtonIconLoader } from "./core/style/atonIcons";
 import { ensureNodataPattern, NODATA_PATTERN_ID } from "./core/style/nodataPattern";
 import { TEXT_FONT } from "./core/style/expr";
@@ -983,9 +986,11 @@ const MapView: Component<MapViewProps> = (props) => {
       // to raise the count directly — maxTileCacheSize only ever *lowers*
       // the view-derived size (min of the two) — so the multiplier is what
       // grows it, and maxTileCacheSize is the ceiling that keeps a large
-      // helm/desktop viewport from holding thousands.
+      // helm/desktop viewport from holding thousands. 180, not more: loading
+      // ahead (core/map/tileAhead.ts) fills it within minutes, and a tablet
+      // has to hold it.
       maxTileCacheZoomLevels: 30,
-      maxTileCacheSize: 250,
+      maxTileCacheSize: 180,
       // Phones report a device pixel ratio of ~3, so MapLibre drew 9 device
       // pixels per CSS pixel through every chart layer on every frame, on a
       // much weaker GPU than a laptop's — the likely reason panning was
@@ -997,6 +1002,15 @@ const MapView: Component<MapViewProps> = (props) => {
       validateStyle: !import.meta.env.PROD,
     });
     skipStyleValidation(map);
+    sparseGeojson(map); // before anything adds an overlay source
+    calmPlacement(map);
+    onCleanup(
+      loadTilesAhead(map, {
+        source: isEssentialSource,
+        // The basemap may come off the internet: no guessing on a metered link.
+        mayLoad: (id) => id !== "osm-world" || !saveData(),
+      }),
+    );
     loadStyleNow(map, initialStyle);
     onCleanup(warmShaders(map));
     onCleanup(warmGlyphs(map, initialStyle.glyphs));
@@ -1064,6 +1078,10 @@ const MapView: Component<MapViewProps> = (props) => {
       const boat = props.signalk.self();
       const offset = followOffset();
       if (!boat) return;
+      // At anchor every fix is a hair off the last: gliding there redraws the
+      // whole chart for nothing anyone can see.
+      const now = projectBoat();
+      if (now && Math.hypot(now.offset[0] - offset[0], now.offset[1] - offset[1]) < 0.5) return;
       const center: [number, number] = [boat.lng, boat.lat];
       // Tagged AUTO so it's never read as the crew panning; centre only, so
       // the crew's zoom is untouched (initialView/goto/info-marker's rule).
@@ -1137,7 +1155,7 @@ const MapView: Component<MapViewProps> = (props) => {
       setReadyMap(undefined);
     });
 
-    if (import.meta.env.DEV) (window as { __mivnav?: object }).__mivnav = { map };
+    if (import.meta.env.DEV || import.meta.env.VITE_PERF) (window as { __mivnav?: object }).__mivnav = { map };
 
     const attachments = wireMap(map, props, initialStyleJson, start !== undefined);
     setPluginViews(attachments.flatMap((a) => (a.view ? [a.view] : [])));
