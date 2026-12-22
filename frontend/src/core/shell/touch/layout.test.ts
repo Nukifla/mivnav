@@ -83,6 +83,7 @@ describe("letting go", () => {
   test("pages: one at a time, never past the ends", () => {
     expect(landsOnPage(0.2, 0, 0, 0, 3)).toBe(0);
     expect(landsOnPage(0.2, 3, 0, 0, 3)).toBe(1);
+    expect(landsOnPage(0.08, 9, 0, 0, 3)).toBe(0);
     expect(landsOnPage(0.9, 20, 0, 0, 3)).toBe(1);
     expect(landsOnPage(-0.2, -9, 0, 0, 3)).toBe(0);
     expect(landsOnPage(3.2, 9, 3, 0, 3)).toBe(3);

@@ -6,7 +6,7 @@ import Plus from "lucide-solid/icons/plus";
 import X from "lucide-solid/icons/x";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Component } from "solid-js";
 import { bindDrag, createMotion, SPRING } from "../motion";
-import { landsOnPage } from "./layout";
+import { landsOnPage, pageThrow } from "./layout";
 import { Page } from "./Page";
 import { ramp, same, type Touch } from "./touch";
 
@@ -19,7 +19,7 @@ interface Hop {
 
 export const Pages: Component<{ t: Touch }> = (p) => {
   const { t } = p;
-  const X_ = createMotion(0, SPRING.card);
+  const X_ = createMotion(0, SPRING.page);
   onCleanup(() => X_.dispose());
   let late!: HTMLDivElement;
   let strip!: HTMLDivElement;
@@ -210,7 +210,7 @@ export const Pages: Component<{ t: Touch }> = (p) => {
         onEnd(d) {
           dragging = false;
           const v = -d.vx / dw();
-          turn(landsOnPage(X_.value(), v, from, min, max), v);
+          turn(landsOnPage(X_.value(), v, from, min, max), pageThrow(v));
         },
       }),
     );

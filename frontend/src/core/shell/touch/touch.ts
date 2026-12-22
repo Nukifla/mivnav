@@ -102,7 +102,7 @@ export interface Touch {
   onBegin(cb: () => void): void;
   open(yes: boolean, velocity?: number): void;
   /** Dragging `el` moves the dashboard. */
-  bindOpen(el: HTMLElement, opts?: { filter?: (e: PointerEvent) => boolean; scrollEl?: () => HTMLElement | undefined; noCatch?: boolean }): () => void;
+  bindOpen(el: HTMLElement, opts?: { filter?: (e: PointerEvent) => boolean; canStart?: () => boolean; scrollEl?: () => HTMLElement | undefined; noCatch?: boolean }): () => void;
   ahead: Ahead;
   pages: Map<string, PageApi>;
   tabBar: { current?: TabsApi };
@@ -211,6 +211,7 @@ export function createTouch(ctx: ShellCtx): Touch {
       return bindDrag(el, {
         axis: untrack(L).phone ? "y" : "x",
         filter: opts?.filter,
+        canStart: opts?.canStart,
         scrollEl: opts?.scrollEl,
         moving: opts?.noCatch ? undefined : () => ctx.open.moving(),
         onStart() {

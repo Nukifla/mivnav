@@ -96,18 +96,15 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
           };
         }),
       );
-      // Which way a card comes out follows the shelf's side.
+      // A swipe opens the dashboard, as anywhere on the shelf; a tap brings out
+      // the value's own card. Bound here and not on the panel, so this element
+      // keeps the pointer and hears it go up.
       createEffect(() => {
-        const phone = t.L().phone;
-        let from = 0;
+        void t.L().phone;
         onCleanup(
-          bindDrag(outer, {
-            axis: phone ? "y" : "x",
+          t.bindOpen(outer, {
             filter: () => t.edit() === "" && !t.ctx.isOpen() && !t.ctx.open.moving(),
             canStart: () => t.edit() === "",
-            onStart: () => (from = pulls.drag.start(pulls.ensure(id))),
-            onMove: (d) => pulls.drag.move(pulls.ensure(id), from, d.dx, d.dy),
-            onEnd: (d) => pulls.drag.end(pulls.ensure(id), d.vx, d.vy),
           }),
         );
         onCleanup(bindReorder(outer, id));

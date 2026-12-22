@@ -190,7 +190,7 @@ export function createPulls(t: Touch) {
       }
       setRev((n) => n + 1);
     },
-    /** Finger on a value or on its card. */
+    /** Finger on the card. */
     drag: {
       start(o: Pull): number {
         const at = o.t.grab();

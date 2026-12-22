@@ -13,6 +13,8 @@ export const SPRING = {
   sheet: { stiffness: 340, damping: 37 },
   card: { stiffness: 360, damping: 38 },
   snap: { stiffness: 420, damping: 40 },
+  /** A whole screen of travel: slow enough to see where it went. */
+  page: { stiffness: 190, damping: 27.5 },
   soft: { stiffness: 160, damping: 26 },
 } as const satisfies Record<string, SpringSpec>;
 
