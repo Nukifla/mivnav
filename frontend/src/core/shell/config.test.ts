@@ -122,3 +122,9 @@ test("a deleted value is gone from the rows and the sizes", () => {
   c = { ...c, shell: { ...c.shell!, shelf: ["sk:1", "a"], strip: ["b", "sk:1"] } };
   expect(removeWidget(c, "sk:1").shell).toMatchObject({ shelf: ["a"], strip: ["b"], sizes: { one: { a: "M" } } });
 });
+
+test("a value hidden on this screen does not slide in when another is taken off", () => {
+  const c = { ...DEFAULT_CHROME, shell: { on: true, shelf: ["a", "b", "c"], strip: [], sizes: {} } };
+  expect(S.removeFromRow(S.trimShelf(c, ["c"]), "shelf", "a").shell?.shelf).toEqual(["b"]);
+  expect(S.trimShelf(c, [])).toBe(c);
+});

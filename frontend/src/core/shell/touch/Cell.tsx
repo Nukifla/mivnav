@@ -8,7 +8,7 @@ import Pencil from "lucide-solid/icons/pencil";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type Component } from "solid-js";
 import { prefersReducedMotion } from "../../media";
 import { sizeFor } from "../board/pack";
-import { rowFull, setSize, SHELF_MAX, sizeOf, type Size } from "../config";
+import { setSize, sizeOf, type Size } from "../config";
 import { bindDrag, createMotion, SPRING, whenCalm, type Motion } from "../motion";
 import { ValueCard } from "../values";
 import { sizePx } from "./layout";
@@ -330,8 +330,8 @@ export const Cell: Component<{ c: PageCtx; id: string }> = (p) => {
                 class="ts-bdg ts-sf"
                 aria-label={`${name()} on the shelf`}
                 aria-pressed={onShelf()}
-                disabled={!onShelf() && rowFull(t.ctx.chrome(), "shelf")}
-                title={!onShelf() && rowFull(t.ctx.chrome(), "shelf") ? `The shelf is full, ${SHELF_MAX} values` : undefined}
+                disabled={!onShelf() && t.shelfFull()}
+                title={!onShelf() && t.shelfFull() ? `The shelf is full, ${t.shelfMax()} values` : undefined}
                 onClick={() => toggleOnShelf(t, id)}
               >
                 <span><Show when={t.L().phone} fallback={<PanelRight size={17} />}><PanelBottom size={17} /></Show></span>

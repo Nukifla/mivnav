@@ -150,6 +150,13 @@ export function addToRow(cfg: ChromeConfig, row: RowKey, id: string, at?: number
   return patch(enable(cfg, id), { [row]: next });
 }
 
+/** Drop what the shelf holds beyond what this screen shows, before a change to
+ * it: or taking one value off would let a hidden one slide in. */
+export function trimShelf(cfg: ChromeConfig, hidden: readonly string[]): ChromeConfig {
+  const cur = cfg.shell?.shelf;
+  return cur?.some((id) => hidden.includes(id)) ? patch(cfg, { shelf: cur.filter((id) => !hidden.includes(id)) }) : cfg;
+}
+
 export function removeFromRow(cfg: ChromeConfig, row: RowKey, id: string): ChromeConfig {
   const cur = cfg.shell?.[row];
   return cur?.includes(id) ? patch(cfg, { [row]: cur.filter((x) => x !== id) }) : cfg;

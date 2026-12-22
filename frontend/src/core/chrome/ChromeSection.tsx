@@ -39,6 +39,12 @@ const ChromeSection: Component<ChromeSectionProps> = (props) => (
       checked={props.chrome().shell?.on ?? false}
       onChange={(on) => props.onChrome((c) => setShellOn(c, on))}
     />
+    <Toggle
+      label="Touch screen"
+      hint="On for a tablet: values down the side, bigger buttons. Off for mouse and keyboard. A narrow screen always gets the phone version."
+      checked={props.chrome().pointerCoarse}
+      onChange={(on) => props.onChrome((c) => ({ ...c, pointerCoarse: on }))}
+    />
     <Slider
       label="Size"
       value={props.chrome().density}

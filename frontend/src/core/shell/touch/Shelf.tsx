@@ -1,4 +1,4 @@
-// The shelf: up to seven values that are always on screen, and the way in to
+// The shelf: up to seven values (five on a phone) that are always on screen, and the way in to
 // everything else. It lies on the panel, so it moves with it for free; its
 // values travel to their own cards as the dashboard opens.
 
@@ -10,7 +10,7 @@ import Plus from "lucide-solid/icons/plus";
 import Wifi from "lucide-solid/icons/wifi";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Component } from "solid-js";
 import { prefersReducedMotion } from "../../media";
-import { addToRow, moveInRow, removeFromRow, rowFull } from "../config";
+import { addToRow, moveInRow, removeFromRow } from "../config";
 import { bindDrag, longPress } from "../motion";
 import { useValueEnv, ValueCard } from "../values";
 import { ageText } from "../values/face";
@@ -148,7 +148,7 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
                   if (!step) return;
                   e.preventDefault();
                   const next = placed(ids(), id, ids().indexOf(id) + step);
-                  t.ctx.setChrome((c) => moveInRow(c, "shelf", id, before(next, id)));
+                  t.changeShelf((c) => moveInRow(c, "shelf", id, before(next, id)));
                   queueMicrotask(() => key.focus());
                 }}
               >
@@ -157,7 +157,7 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
                 </Show>
               </button>
               <Show when={t.edit() === "shelf"}>
-                <button type="button" class="ts-bdg ts-rm" aria-label={`Take ${t.nameOf(id)} off the shelf`} onClick={() => t.ctx.setChrome((c) => removeFromRow(c, "shelf", id))}>
+                <button type="button" class="ts-bdg ts-rm" aria-label={`Take ${t.nameOf(id)} off the shelf`} onClick={() => t.changeShelf((c) => removeFromRow(c, "shelf", id))}>
                   <span><Minus size={15} /></span>
                 </button>
               </Show>
@@ -176,7 +176,7 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
       const final = keep ? order : untrack(t.shelf);
       const goal = goals(final).get(id) ?? from;
       void placer.drop(id, goal, vx, vy);
-      if (keep) t.ctx.setChrome((c) => moveInRow(c, "shelf", id, before(final, id)));
+      if (keep) t.changeShelf((c) => moveInRow(c, "shelf", id, before(final, id)));
       setHeld(null);
       placer.place(goals(untrack(ids)), true);
     };
@@ -226,7 +226,7 @@ export function addToShelf(t: Touch): void {
 }
 
 export function toggleOnShelf(t: Touch, id: string): void {
-  t.ctx.setChrome((c) => {
+  t.changeShelf((c) => {
     if (!c.shell?.shelf.includes(id)) return addToRow(c, "shelf", id);
     // The last one stays: an empty shelf is hardly ever meant.
     return t.shelf().length > 1 ? removeFromRow(c, "shelf", id) : c;
@@ -298,7 +298,7 @@ export const ShelfButtons: Component<{ t: Touch; menuOpen: boolean; onMenu: () =
       </button>
     }
   >
-    <button type="button" class="ts-ib" aria-label="Add a value to the shelf" disabled={rowFull(p.t.ctx.chrome(), "shelf")} onClick={() => addToShelf(p.t)}>
+    <button type="button" class="ts-ib" aria-label="Add a value to the shelf" disabled={p.t.shelfFull()} onClick={() => addToShelf(p.t)}>
       <Plus size={22} />
     </button>
     <button type="button" class="ts-ib ts-on" aria-label="Done" onClick={() => p.t.setEdit("")}>
