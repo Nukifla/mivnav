@@ -17,8 +17,16 @@ export interface MenuItem {
   run: () => void;
   /** Present: a switch, not an action. */
   on?: () => boolean;
-  /** Present: a short state shown on the right ("Night"). */
+  /** Present: a short state or key hint shown on the right ("Ctrl K"). */
   detail?: () => string;
+  /** Present: a small row of choices under the label instead of an action.
+   * Picking one keeps the menu open, so you see it take. */
+  choices?: readonly { id: string; label: string; title?: string }[];
+  chosen?: () => string;
+  choose?: (id: string) => void;
+  /** Present: cannot be undone. The first press shows this question in place
+   * of the label, a second one runs it; closing the menu forgets it. */
+  confirm?: string;
   group: "chart" | "lists" | "screen" | "app";
 }
 

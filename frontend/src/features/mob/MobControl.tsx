@@ -7,8 +7,9 @@
 // a MOB is as deliberate as starting one.
 
 import LifeBuoy from "lucide-solid/icons/life-buoy";
-import { createSignal, onCleanup, Show, type Component } from "solid-js";
+import { createSignal, onCleanup, onMount, Show, type Component } from "solid-js";
 import { formatRange, padDeg } from "../../core/format";
+import { rideCover } from "../../core/shell/geometry";
 import { ARM_MS, elapsedS, formatElapsed, markPoint } from "./model";
 import type { MobModel } from "./index";
 
@@ -54,6 +55,7 @@ const MobControl: Component<{ model: MobModel }> = (props) => {
     // `data-keep-clear`: a sheet that rests off the floor rests above this too
     // (Sheet.tsx measureKeepClearInset).
     <div
+      ref={(el) => onMount(() => onCleanup(rideCover(el, "bottom-left")))}
       data-keep-clear
       class="pointer-events-none absolute bottom-16 left-2.5 z-30 flex flex-col items-start gap-1.5 pl-[env(safe-area-inset-left)]"
     >

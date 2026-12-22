@@ -15,6 +15,7 @@ import { HitIcon } from "./HitIcon";
 // only a fit-BEFORE-open caller predicts with it (./surface.ts).
 import { INFO_SHEET_PEEK } from "./surface";
 import type { InfoState } from "./state";
+import { cover } from "../shell/geometry";
 import type { InfoHit, InfoPoint, InfoProvider } from "./types";
 
 interface InfoPanelProps {
@@ -166,7 +167,10 @@ const InfoPanel: Component<InfoPanelProps> = (props) => {
         fallback={
           // Desktop stack sizing (viewport cap, list vs detail share) — see
           // docs/architecture/info-panel.md.
-          <div class="flex max-h-[calc(100dvh-104px)] flex-col overflow-hidden">
+          <div
+            class="flex flex-col overflow-hidden"
+            style={{ "max-height": `calc(100dvh - ${104 + cover().top + cover().bottom}px)` }}
+          >
             <div
               class={`overflow-y-auto py-2.5 ${DESKTOP_PAD}`}
               classList={{ "max-h-[67dvh]": multi() }}

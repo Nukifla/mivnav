@@ -1,7 +1,8 @@
 import Gauge from "lucide-solid/icons/gauge";
 import { type Accessor, type Component } from "solid-js";
 import { AccordionSection } from "../ui/Accordion";
-import { Slider } from "../ui/Controls";
+import { Slider, Toggle } from "../ui/Controls";
+import { setShellOn } from "../shell/config";
 import { setDensity, type ChromeConfig } from "./config";
 import { DEFAULT_DENSITY, DESK, HELM } from "./registry";
 
@@ -31,9 +32,15 @@ const formatDensity = (value: number): string =>
  * wide and coarse, and no media query can see a glove.
  */
 const ChromeSection: Component<ChromeSectionProps> = (props) => (
-  <AccordionSection value="chrome" title="Display density" icon={Gauge}>
+  <AccordionSection value="chrome" title="Dashboard" icon={Gauge}>
+    <Toggle
+      label="New dashboard"
+      hint="Off brings the old one back on this screen. Both keep your pages."
+      checked={props.chrome().shell?.on ?? false}
+      onChange={(on) => props.onChrome((c) => setShellOn(c, on))}
+    />
     <Slider
-      label="Density"
+      label="Size"
       value={props.chrome().density}
       min={DESK}
       max={HELM}
