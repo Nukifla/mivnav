@@ -189,13 +189,15 @@
 .vp.fine .vp-seg {
   height: 32px;
   padding: 0;
-  gap: 6px;
+  gap: 4px;
   border-radius: 7px;
 }
 .vp.fine .vp-seg:not(.list) {
   background: none;
 }
 .vp.fine .vp-seg .vp-b {
+  padding: 0 3px;
+  font-size: 12px;
   background: var(--v-cd2);
   color: var(--v-ink);
   font-weight: 600;
