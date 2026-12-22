@@ -11,6 +11,7 @@ import { UnitPicker } from "../../chrome/UnitPicker";
 import type { SpecField, Widget } from "../../chrome/widget";
 import { enumerateSignalKPaths, type SkPath } from "../../signalk";
 import { addCard, addToRow, rowFull, STRIP_MAX } from "../config";
+import { findsAll } from "../find";
 import type { ShellCtx } from "../ctx";
 import { mintValue, type Place } from "./edit";
 import { nameOf } from "./ui";
@@ -58,13 +59,13 @@ export function AddMenu(p: { ctx: ShellCtx; place: Place; onAdded: (id: string) 
     const q = words();
     if (!q) return known();
     return known().filter((i) =>
-      [nameOf(i), i.label, i.short, i.graphics?.code ?? ""].some((s) => s.toLowerCase().includes(q)),
+      findsAll(q, [nameOf(i), i.label, i.short, i.graphics?.code]),
     );
   });
   const sk = createMemo(() => ctx.widgetReg.byKind("sk"));
   const found = createMemo((): SkPath[] => {
     const q = words();
-    return q ? (paths() ?? []).filter((x) => x.path.toLowerCase().includes(q)).slice(0, PATHS_SHOWN) : [];
+    return q ? (paths() ?? []).filter((x) => findsAll(q, [x.path])).slice(0, PATHS_SHOWN) : [];
   });
   /** A path the boat has not reported can still be asked for. */
   const typed = (): string | undefined => {
