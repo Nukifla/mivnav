@@ -387,12 +387,17 @@ export class SectorLightLayer implements CustomLayerInterface {
   // stopped, so it popped in at whatever alpha the zoom had reached instead of
   // fading up from 0 the way the JSON buoy layers do. Zooming OUT never showed
   // this: a leaving light is already in `ranges` and `render` fades it per frame.
+  // Only for a map whose tiles can't be asked for ({@link tilesInView}): there
+  // the set of tiles on screen says it better. A tile loaded AHEAD of the view
+  // fires `sourcedata` when it is of no use yet, and nothing at all when it
+  // scrolls in.
   private readonly onSourceData = (e: {
     isSourceLoaded?: boolean;
     sourceId?: string;
     tile?: unknown;
   }) => {
     if (
+      this.tilesInView() === undefined &&
       (e.isSourceLoaded || e.tile !== undefined) &&
       e.sourceId !== undefined &&
       this.chartSourceIds.has(e.sourceId)
@@ -400,7 +405,26 @@ export class SectorLightLayer implements CustomLayerInterface {
       this.scheduleRefresh();
     }
   };
-  private readonly onMoveEnd = () => this.scheduleRefresh();
+  private readonly onMoveEnd = () => {
+    if (this.tilesInView() === undefined) this.scheduleRefresh();
+  };
+  /** The tiles the current buffer was built from. */
+  private builtFrom: string | undefined;
+
+  /** The chart tiles on screen, as one string to compare; undefined if this
+   * MapLibre (or a test double) won't say. */
+  private tilesInView(): string | undefined {
+    const style = this.map?.style as unknown as
+      | { tileManagers?: Record<string, { getRenderableIds?(): string[] } | undefined> }
+      | undefined;
+    if (!style?.tileManagers) return undefined;
+    let out = "";
+    for (const id of this.chartSourceIds) {
+      const ids = style.tileManagers[id]?.getRenderableIds?.();
+      if (ids) out += `${id}:${ids.join()};`;
+    }
+    return out;
+  }
 
   setVisible(visible: boolean): void {
     if (this.visible === visible) return;
@@ -492,6 +516,7 @@ export class SectorLightLayer implements CustomLayerInterface {
     const sectors = new Map<string, Sector>();
     const queries = sectorQueries(styleLayers(map));
     this.chartSourceIds = new Set(queries.map((q) => q.source));
+    this.builtFrom = this.tilesInView();
     for (const query of queries) {
       let features;
       try {
@@ -517,38 +542,64 @@ export class SectorLightLayer implements CustomLayerInterface {
       }
     }
 
-    const vertices: number[] = [];
-    this.ranges = [];
-    for (const s of sectors.values()) {
-      const first = vertices.length / VERTEX_SIZE;
-      // Fill then arc, for both shapes (tlpktvqv). Legs stay sector-only:
-      // dir(0) === dir(360), a full circle would draw a spurious due-north leg.
-      pushWedge(vertices, s, tint(s.arc, WEDGE_ALPHA));
-      pushArc(vertices, s, COL.outlineHalf, s.outline);
-      pushArc(vertices, s, s.arcHalf, s.arc);
-      if (s.hasSector) {
-        const legColor = tint(s.arc, LEG_ALPHA);
-        pushLeg(vertices, s.a1, s.legRadius, legColor);
-        pushLeg(vertices, s.a2, s.legRadius, legColor);
-      }
-      this.ranges.push({
-        lng: s.lng,
-        lat: s.lat,
-        first,
-        count: vertices.length / VERTEX_SIZE - first,
-        scamin: s.scamin,
-      });
+    if (palette !== this.shapesFor) {
+      this.shapes.clear();
+      this.shapesFor = palette;
     }
-    this.vertexCount = vertices.length / VERTEX_SIZE;
+    const parts: Float32Array[] = [];
+    this.ranges = [];
+    let count = 0;
+    for (const s of sectors.values()) {
+      const part = this.shape(s, COL);
+      parts.push(part);
+      const n = part.length / VERTEX_SIZE;
+      this.ranges.push({ lng: s.lng, lat: s.lat, first: count, count: n, scamin: s.scamin });
+      count += n;
+    }
+    this.vertexCount = count;
+    const vertices = new Float32Array(count * VERTEX_SIZE);
+    let at = 0;
+    for (const part of parts) {
+      vertices.set(part, at);
+      at += part.length;
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
     this.cacheKey = null; // ranges changed — render's frame cache is stale
     map.triggerRepaint();
   }
 
+  /** Tessellated lights by shape: offsets from the light, so they don't depend
+   * on where it is, and a refresh mid-pan redraws mostly the same ones. */
+  private readonly shapes = new Map<string, Float32Array>();
+  private shapesFor: Palette | undefined;
+  private shape(s: Sector, COL: ArcColors): Float32Array {
+    const key = `${s.a1},${s.a2},${s.radius},${s.hasSector},${s.arcHalf},${s.arc},${s.outline},${COL.outlineHalf}`;
+    let out = this.shapes.get(key);
+    if (out) return out;
+    const vertices: number[] = [];
+    // Fill then arc, for both shapes (tlpktvqv). Legs stay sector-only:
+    // dir(0) === dir(360), a full circle would draw a spurious due-north leg.
+    pushWedge(vertices, s, tint(s.arc, WEDGE_ALPHA));
+    pushArc(vertices, s, COL.outlineHalf, s.outline);
+    pushArc(vertices, s, s.arcHalf, s.arc);
+    if (s.hasSector) {
+      const legColor = tint(s.arc, LEG_ALPHA);
+      pushLeg(vertices, s.a1, s.legRadius, legColor);
+      pushLeg(vertices, s.a2, s.legRadius, legColor);
+    }
+    out = new Float32Array(vertices);
+    if (this.shapes.size > 2000) this.shapes.clear();
+    this.shapes.set(key, out);
+    return out;
+  }
+
   render(gl: WebGLRenderingContext | WebGL2RenderingContext, _args: CustomRenderMethodInput): void {
     const map = this.map;
-    if (!map || !this.visible || !this.program || this.vertexCount === 0) return;
+    if (!map || !this.visible || !this.program) return;
+    const tiles = this.tilesInView();
+    if (tiles !== undefined && tiles !== this.builtFrom) this.scheduleRefresh();
+    if (this.vertexCount === 0) return;
     // Fractional zoom, re-read per frame: fades across the threshold rather
     // than popping at an integer zoom.
     const zoom = map.getZoom();
