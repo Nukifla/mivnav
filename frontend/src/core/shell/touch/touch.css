@@ -82,9 +82,10 @@
 }
 .ts-grip {
   position: absolute;
-  left: -32px;
+  /* Ends where the chart's own buttons begin (MapView, pointer-coarse). */
+  left: -22px;
   top: calc(50% - 70px);
-  width: 46px;
+  width: 36px;
   height: 140px;
   pointer-events: auto;
 }
@@ -101,7 +102,7 @@
 }
 .ts-grip > i {
   position: absolute;
-  left: 23px;
+  left: 13px;
   top: 50px;
   width: 4px;
   height: 40px;

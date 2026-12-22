@@ -312,6 +312,8 @@ interface MapViewProps {
   onSearch?: () => void;
   /** Phone, new dashboard: opens its menu. Null or absent → no button. */
   onMenu?: Accessor<(() => void) | null>;
+  /** Px the route bar and alarms take at the top: the buttons stay below. */
+  topUsed?: Accessor<number>;
   /** Chart's current view centre, reported on every move — App forwards it to
    * the search overlay so a query sorts nearest-first server-side
    * (backend/mivnav/api/search.py). */
@@ -1568,8 +1570,9 @@ const MapView: Component<MapViewProps> = (props) => {
   // Changes only at rest; nothing covered leaves it as it always was.
   const stackRoom = (foot: number): string | undefined => {
     const c = chartCover();
-    if (sameCover(c, NO_COVER)) return undefined;
-    return `calc(100% - ${c.top + c.bottom + foot + 8}px)`;
+    const top = Math.max(c.top, props.topUsed?.() ?? 0);
+    if (sameCover(c, NO_COVER) && top === 0) return undefined;
+    return `calc(100% - ${top + c.bottom + foot + 8}px)`;
   };
 
   // The single follow-boat button, shared by the phone and desktop stacks.
@@ -1675,7 +1678,12 @@ const MapView: Component<MapViewProps> = (props) => {
             style={{ "max-height": stackRoom(16) }}
           >
           <Show when={props.onMenu?.()}>
-            {(open) => <MapToolButton icon={MenuIcon} label="Menu" active={false} onClick={() => open()()} />}
+            {(open) => (
+              // A tool's pill lies here; keep the place so the rest stay put.
+              <div classList={{ invisible: !!props.modes?.current()?.pill }}>
+                <MapToolButton icon={MenuIcon} label="Menu" active={false} onClick={() => open()()} />
+              </div>
+            )}
           </Show>
           {followButton()}
           {/* Chart-mode tools + Layers, registry-driven so a feature's mode
@@ -1724,7 +1732,7 @@ const MapView: Component<MapViewProps> = (props) => {
             `bottom-[84px]` to clear the maplibre zoom control in this corner. */}
         <div
           ref={(el) => onMount(() => onCleanup(rideCover(el, "bottom-right")))}
-          class="pointer-events-none absolute bottom-[84px] right-2.5 pointer-coarse:bottom-[108px] z-10 flex flex-col-reverse flex-wrap-reverse content-start items-center gap-2"
+          class="pointer-events-none absolute bottom-[84px] right-2.5 pointer-coarse:right-6 pointer-coarse:bottom-[108px] z-10 flex flex-col-reverse flex-wrap-reverse content-start items-center gap-2"
           style={{ "max-height": stackRoom(108) }}
         >
           {followButton()}
