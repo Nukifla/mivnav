@@ -1,0 +1,284 @@
+// chartcore — chart decode and tiling core for mivnav
+// SPDX-License-Identifier: GPL-2.0-only
+
+//! Python bindings of the mesh router ([`crate::routing::mesh`]).
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+
+use super::{artifact_key_arg, artifact_status_dict, parse_iala_region, Cell, PyProgress};
+use crate::coords::{lat_lon_to_world, worldx_to_lon, worldy_to_lat};
+use crate::mivnav::{BuildProgress, ChartSetIdentity};
+use crate::routing::mesh::{self, store, LayerParams, NoRoute, RouteCheck, Weights, P};
+use crate::routing::{CatzocMode, ConstraintParams};
+
+pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<MeshInput>()?;
+    m.add_class::<MeshCheck>()?;
+    m.add_function(wrap_pyfunction!(mesh_build, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_status, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_route, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_cache_clear, m)?)
+}
+
+fn world((lon, lat): (f64, f64)) -> P {
+    let w = lat_lon_to_world(lat, lon);
+    [w.x as f64, w.y as f64]
+}
+
+fn lonlat(p: P) -> (f64, f64) {
+    (
+        worldx_to_lon(p[0].round() as i32),
+        worldy_to_lat(p[1].round() as i32),
+    )
+}
+
+/// What a mesh build needs from a chart set. Independent of the cells it
+/// was read from: drop those before [`mesh_build`], which wants the memory.
+#[pyclass(module = "chartcore", frozen)]
+struct MeshInput {
+    inner: Mutex<Option<mesh::MeshInput>>,
+    #[pyo3(get)]
+    polygons: usize,
+}
+
+#[pymethods]
+impl MeshInput {
+    #[new]
+    fn new(py: Python<'_>, cells: Vec<PyRef<'_, Cell>>) -> MeshInput {
+        let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
+        let input = py.detach(|| mesh::extract(&models));
+        MeshInput {
+            polygons: input.polygons(),
+            inner: Mutex::new(Some(input)),
+        }
+    }
+}
+
+/// Build the routing mesh of a whole chart set and publish it at `path`:
+/// sealed under `key`, or in plaintext without one, exactly as
+/// `mivnav_build_artifact` does. Uses `input` up. Releases the GIL;
+/// `progress` as there. Returns what it made; `ValueError` when there is
+/// nothing to build from, `OSError` when the file cannot be written.
+#[pyfunction]
+#[pyo3(signature = (path, chart_set_id, chart_set_sequence, input, progress=None, key=None))]
+fn mesh_build<'py>(
+    py: Python<'py>,
+    path: PathBuf,
+    chart_set_id: &str,
+    chart_set_sequence: u64,
+    input: &MeshInput,
+    progress: Option<Py<PyAny>>,
+    key: Option<Vec<u8>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let key = artifact_key_arg(key)?;
+    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
+    let input = input
+        .inner
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take()
+        .ok_or_else(|| PyValueError::new_err("this MeshInput was already built"))?;
+    let sink = progress.map(|cb| PyProgress { cb });
+    let stats = py.detach(|| {
+        let progress = sink.as_ref().map(|p| p as &dyn BuildProgress);
+        let (built, stats) = mesh::build_mesh(input, progress).map_err(PyValueError::new_err)?;
+        store::write_mesh(&path, identity, key.as_ref(), &built)?;
+        PyResult::Ok(stats)
+    })?;
+    let d = PyDict::new(py);
+    d.set_item("bytes", std::fs::metadata(&path)?.len())?;
+    d.set_item("polygons", stats.polygons)?;
+    d.set_item("vertices", stats.vertices)?;
+    d.set_item("triangles", stats.triangles)?;
+    d.set_item("marks", stats.marks)?;
+    d.set_item("dropped_edges", stats.dropped_edges)?;
+    d.set_item("seams_healed", stats.seams_healed)?;
+    Ok(d)
+}
+
+/// `mivnav_artifact_status` for a mesh file: the same dict.
+#[pyfunction]
+#[pyo3(signature = (path, chart_set_id, chart_set_sequence, key=None))]
+fn mesh_status<'py>(
+    py: Python<'py>,
+    path: PathBuf,
+    chart_set_id: &str,
+    chart_set_sequence: u64,
+    key: Option<Vec<u8>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
+    artifact_status_dict(py, path, identity, key, &store::MESH_VERSIONS)
+}
+
+/// Search the mesh at `path` for a route. Points are `(lon, lat)`.
+///
+/// Returns a dict: `waypoints`, `relaxed` (it had to consider water that
+/// only may be deep enough), `start_snap_m`, `end_snap_m` — or, without a
+/// route, `no_route`: `"not_connected"` or `"blocked"`. `ValueError` with
+/// the reason when the file cannot be used.
+///
+/// The answer is NOT checked against the charts: that is [`MeshCheck`]'s,
+/// whose blocked points go back in as `avoid`.
+#[pyfunction]
+#[pyo3(signature = (
+    path, chart_set_id, chart_set_sequence, start, end, *, key=None, avoid=Vec::new(), snap_m,
+    required_depth_m, required_air_draft_m, lateral_margin_m, allow_restricted_entry,
+    iala_region, avoid_depth_m, avoid_depth_weight, prefer_depth_m, prefer_depth_weight,
+    shallow_avoidance_radius_m, shallow_avoidance_weight, buoyage_avoidance_radius_m,
+    buoyage_avoidance_weight, tss_avoidance_weight, caution_area_avoidance_weight,
+    low_confidence_survey_avoidance_weight,
+))]
+#[allow(clippy::too_many_arguments)]
+fn mesh_route<'py>(
+    py: Python<'py>,
+    path: PathBuf,
+    chart_set_id: &str,
+    chart_set_sequence: u64,
+    start: (f64, f64),
+    end: (f64, f64),
+    key: Option<Vec<u8>>,
+    avoid: Vec<(f64, f64)>,
+    snap_m: f64,
+    required_depth_m: f64,
+    required_air_draft_m: f64,
+    lateral_margin_m: f64,
+    allow_restricted_entry: bool,
+    iala_region: &str,
+    avoid_depth_m: f64,
+    avoid_depth_weight: f64,
+    prefer_depth_m: f64,
+    prefer_depth_weight: f64,
+    shallow_avoidance_radius_m: f64,
+    shallow_avoidance_weight: f64,
+    buoyage_avoidance_radius_m: f64,
+    buoyage_avoidance_weight: f64,
+    tss_avoidance_weight: f64,
+    caution_area_avoidance_weight: f64,
+    low_confidence_survey_avoidance_weight: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let key = artifact_key_arg(key)?;
+    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
+    let dm = |m: f64| (m * 10.0).round().clamp(-990.0, 9980.0) as i16;
+    let params = LayerParams {
+        required_dm: dm(required_depth_m),
+        air_dm: (required_air_draft_m > 0.0).then(|| dm(required_air_draft_m)),
+        avoid_dm: dm(avoid_depth_m),
+        prefer_dm: dm(prefer_depth_m),
+        lateral_margin_m,
+        allow_restricted: allow_restricted_entry,
+        relaxed: false,
+        iala_region: parse_iala_region(iala_region),
+        weights: Weights {
+            tss: tss_avoidance_weight,
+            caution: caution_area_avoidance_weight,
+            survey: low_confidence_survey_avoidance_weight,
+            avoid_depth: avoid_depth_weight,
+            prefer_depth: prefer_depth_weight,
+            shoal: shallow_avoidance_weight,
+            shoal_radius_m: shallow_avoidance_radius_m,
+            buoy: buoyage_avoidance_weight,
+            buoy_radius_m: buoyage_avoidance_radius_m,
+        },
+    };
+    let avoid: Vec<P> = avoid.into_iter().map(world).collect();
+    let found = py.detach(|| {
+        let open = store::open(&path, identity, key.as_ref()).map_err(PyValueError::new_err)?;
+        PyResult::Ok(mesh::find_route(
+            &open,
+            &params,
+            world(start),
+            world(end),
+            snap_m,
+            &avoid,
+        ))
+    })?;
+    let d = PyDict::new(py);
+    match found {
+        Ok(r) => {
+            let waypoints: Vec<_> = r.points.into_iter().map(lonlat).collect();
+            d.set_item("waypoints", waypoints)?;
+            d.set_item("relaxed", r.relaxed)?;
+            d.set_item("start_snap_m", r.start_moved_m)?;
+            d.set_item("end_snap_m", r.end_moved_m)?;
+        }
+        Err(why) => d.set_item(
+            "no_route",
+            match why {
+                NoRoute::NotConnected => "not_connected",
+                NoRoute::Blocked => "blocked",
+            },
+        )?,
+    }
+    Ok(d)
+}
+
+/// The current charts' constraints for one boat, over the cells given —
+/// the same ones the standard router obeys — to check a mesh route with.
+#[pyclass(module = "chartcore", frozen)]
+struct MeshCheck {
+    inner: RouteCheck,
+}
+
+#[pymethods]
+impl MeshCheck {
+    #[new]
+    #[pyo3(signature = (
+        cells, *, required_depth_m, required_air_draft_m, lateral_margin_m, allow_restricted_entry,
+    ))]
+    fn new(
+        py: Python<'_>,
+        cells: Vec<PyRef<'_, Cell>>,
+        required_depth_m: f64,
+        required_air_draft_m: f64,
+        lateral_margin_m: f64,
+        allow_restricted_entry: bool,
+    ) -> MeshCheck {
+        let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
+        let params = ConstraintParams {
+            required_depth_m,
+            avoid_depth_m: 0.0,
+            soft_prefer_depth_m: 0.0,
+            required_air_draft_m,
+            lateral_margin_m,
+            catzoc_mode: CatzocMode::Off,
+            allow_restricted_entry,
+            build_charted_depth: false,
+            split_depth_band: true,
+        };
+        MeshCheck {
+            inner: py.detach(|| RouteCheck::new(&models, &params)),
+        }
+    }
+
+    /// Check a `(lon, lat)` route. Returns `(blocked, depth_band,
+    /// check_manually, points)`: three flags per leg, and where on the
+    /// route the blocked legs are blocked.
+    #[allow(clippy::type_complexity)]
+    fn check(
+        &self,
+        py: Python<'_>,
+        waypoints: Vec<(f64, f64)>,
+    ) -> (Vec<bool>, Vec<bool>, Vec<bool>, Vec<(f64, f64)>) {
+        let route: Vec<P> = waypoints.into_iter().map(world).collect();
+        let (legs, points) =
+            py.detach(|| (self.inner.legs(&route), self.inner.blocked_points(&route)));
+        (
+            legs.iter().map(|l| l.blocked).collect(),
+            legs.iter().map(|l| l.depth_band).collect(),
+            legs.iter().map(|l| l.check_manually).collect(),
+            points.into_iter().map(lonlat).collect(),
+        )
+    }
+}
+
+/// Let go of the opened mesh and its memory (~a few hundred MB for a
+/// national set). `True` when there was one; the next route opens it again.
+#[pyfunction]
+fn mesh_cache_clear() -> bool {
+    store::clear_cache()
+}

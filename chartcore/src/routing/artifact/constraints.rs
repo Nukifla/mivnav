@@ -149,14 +149,14 @@ pub(crate) const ENTRY_RESTRICTABLE_CLASSES: [&str; 2] = ["RESARE", "MIPARE"];
 pub(crate) const TSS_AVOID_CLASSES: [&str; 5] = ["TSSLPT", "TSEZNE", "TSSRON", "TSSCRS", "PRCARE"];
 pub(crate) const PREFERRED_ROUTE_CLASSES: [&str; 4] = ["FAIRWY", "RECTRC", "NAVLNE", "DWRTPT"];
 const CABLE_AVOID_CLASSES: [&str; 2] = ["CBLSUB", "PIPSOL"];
-const CAUTION_AVOID_CLASSES: [&str; 2] = ["ACHARE", "CTNARE"];
+pub(crate) const CAUTION_AVOID_CLASSES: [&str; 2] = ["ACHARE", "CTNARE"];
 
 /// S-57 `RESTRN` codes this algorithm reads. `7` = entry prohibited
 /// (always hard, no override); `8` = entry restricted (hard by default,
 /// overridable); `14` = area to be avoided (heavy soft cost, never hard).
-const RESTRN_ENTRY_PROHIBITED: i64 = 7;
-const RESTRN_ENTRY_RESTRICTED: i64 = 8;
-const RESTRN_AREA_TO_BE_AVOIDED: i64 = 14;
+pub(crate) const RESTRN_ENTRY_PROHIBITED: i64 = 7;
+pub(crate) const RESTRN_ENTRY_RESTRICTED: i64 = 8;
+pub(crate) const RESTRN_AREA_TO_BE_AVOIDED: i64 = 14;
 
 /// `CATOBS` values that mean foul ground: `6` = foul area, `7` = foul
 /// ground. v3 §3.3: "CATOBS foul area → blocked regardless of depth."
@@ -373,10 +373,10 @@ pub fn build(cells: &[&Cell], params: &ConstraintParams) -> ArtifactConstraints 
 /// on any extent, so it is exactly what a per-cell cache should hold.
 #[derive(Debug, Clone, Default)]
 pub struct CellConstraints {
-    hard: Vec<geo::Polygon<f64>>,
+    pub(crate) hard: Vec<geo::Polygon<f64>>,
     depth_avoid: Vec<geo::Polygon<f64>>,
     depth_soft: Vec<geo::Polygon<f64>>,
-    depth_band: Vec<geo::Polygon<f64>>,
+    pub(crate) depth_band: Vec<geo::Polygon<f64>>,
     charted_depth: Vec<geo::Polygon<f64>>,
     unsurveyed: Vec<geo::Polygon<f64>>,
     coverage: Vec<geo::Polygon<f64>>,
@@ -386,7 +386,7 @@ pub struct CellConstraints {
     preferred: Vec<geo::Polygon<f64>>,
     survey: Vec<geo::Polygon<f64>>,
     atba: Vec<geo::Polygon<f64>>,
-    check_manually: Vec<geo::Polygon<f64>>,
+    pub(crate) check_manually: Vec<geo::Polygon<f64>>,
     marks: Vec<BuoyMark>,
     coarsest_horizontal_m: f64,
     finest_scale: u32,
@@ -676,7 +676,10 @@ fn clip_ring_to_rect(
 /// none is kept as-is without entering the overlay engine at all — the
 /// cheap "a ring whose own bbox misses the accumulator cannot touch any
 /// ground it might still hold" gate `clip_to_authority` relies on.
-fn clip_polys(polys: &mut Vec<geo::Polygon<f64>>, finer_regions: &[&geo::MultiPolygon<f64>]) {
+pub(crate) fn clip_polys(
+    polys: &mut Vec<geo::Polygon<f64>>,
+    finer_regions: &[&geo::MultiPolygon<f64>],
+) {
     if polys.is_empty() || finer_regions.is_empty() {
         return;
     }
@@ -852,7 +855,7 @@ fn is_clip_sliver(p: &geo::Polygon<f64>) -> bool {
 /// the same "unprovable ⇒ keep" direction
 /// `mivnav::authority::has_residual_in_region` documents for the
 /// identical case.
-fn coverage_region(cov: &Coverage) -> Option<geo::MultiPolygon<f64>> {
+pub(crate) fn coverage_region(cov: &Coverage) -> Option<geo::MultiPolygon<f64>> {
     let mut adds: Vec<geo::Polygon<f64>> = Vec::new();
     let mut subs: Vec<&Vec<WorldXy>> = Vec::new();
     for ring in &cov.rings {
@@ -1800,7 +1803,7 @@ impl ArtifactConstraints {
 /// chart" cannot mean two different things in two subsystems. A cell that
 /// declares no positive coverage at all falls back to its own declared
 /// extent rectangle, which is exactly what `read_header`'s own callers do.
-fn push_cell_coverage(cell: &Cell, out: &mut Vec<geo::Polygon<f64>>) {
+pub(crate) fn push_cell_coverage(cell: &Cell, out: &mut Vec<geo::Polygon<f64>>) {
     if let Some(cov) = crate::coverage::cell_coverage(cell) {
         for ring in &cov.rings {
             out.push(geo::Polygon::new(geo_ring(ring), vec![]));
@@ -1871,7 +1874,7 @@ fn catzoc_at(zones: &[QualityZone], p: WorldXy) -> Option<Option<i64>> {
     None
 }
 
-fn feature_centre(f: &Feature) -> WorldXy {
+pub(crate) fn feature_centre(f: &Feature) -> WorldXy {
     WorldXy::new(
         ((f.extent.xmin as i64 + f.extent.xmax as i64) / 2) as i32,
         ((f.extent.ymin as i64 + f.extent.ymax as i64) / 2) as i32,
@@ -1900,7 +1903,7 @@ pub(crate) fn slcons_blocks(f: &Feature) -> bool {
 /// depth? `CATOBS` is catalogued single-valued, but a producer that
 /// encodes it as a one-element list must not silently read as absent, so
 /// both accessors are tried (the exact shape of the `CATBRG` bug).
-fn is_foul_obstruction(f: &Feature) -> bool {
+pub(crate) fn is_foul_obstruction(f: &Feature) -> bool {
     let Some(v) = f.attr("CATOBS") else {
         return false;
     };
@@ -1983,7 +1986,7 @@ fn push_soundings_between(
 /// `MultiPoint` arm. Same `MIN_HAZARD_RADIUS_WORLD` floor for
 /// point/line geometry, same reason: a bare point must become a real
 /// polygon or it silently vanishes from the union.
-fn push_geometry(f: &Feature, buffer_m: f64, out: &mut Vec<geo::Polygon<f64>>) {
+pub(crate) fn push_geometry(f: &Feature, buffer_m: f64, out: &mut Vec<geo::Polygon<f64>>) {
     let centre = feature_centre(f);
     let r = radius_world_units(centre, buffer_m);
     match &f.geometry {
@@ -2033,7 +2036,7 @@ fn geo_polygon(poly: &Polygon) -> geo::Polygon<f64> {
 /// Test-only feature builders, shared with [`super`]'s own integration
 /// tests so both sides construct S-57 shapes the same way.
 #[cfg(test)]
-pub(super) mod fixtures {
+pub(crate) mod fixtures {
     use super::*;
     use crate::coords::lat_lon_to_world;
     use crate::model::{CellMeta, PointZ};

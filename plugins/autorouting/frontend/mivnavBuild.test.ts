@@ -17,6 +17,7 @@ import { describe, expect, test } from "bun:test";
 import { createRoot } from "solid-js";
 import {
   artifactStatusLabel,
+  buildReport,
   createMivnavBuild,
   jobIsRunning,
   type MivnavArtifactEntry,
@@ -55,6 +56,19 @@ function job(over: Partial<MivnavJobStatus> = {}): MivnavJobStatus {
     ...over,
   };
 }
+
+describe("buildReport", () => {
+  test("names what each router's build made, and nothing for an empty one", () => {
+    const took = { bytes: 2_000_000, decode_seconds: 7.2, build_seconds: 19.9 };
+    const graph = buildReport(job({ ...took, tile_count: 12, bands: 3, portals: 40, total_cells: 9000 }));
+    expect(graph).toContain("12 tiles · 3 bands · 40 portals · 9,000 cells · 7s decode + 20s build");
+    const mesh = buildReport(job({ ...took, engine: "mesh", triangles: 4_240_000, marks: 800 }));
+    expect(mesh).toContain("4,240,000 triangles · 800 marks · 7s decode + 20s build");
+    expect(mesh).not.toContain("tiles");
+    expect(buildReport(job())).toBe("");
+    expect(buildReport(job({ engine: "mesh" }))).toBe("");
+  });
+});
 
 describe("artifactStatusLabel", () => {
   test("a usable artifact is 'current'/ok", () => {

@@ -14,12 +14,16 @@
 //! reuses. [`preference`] builds the soft cost zones (TSS, caution areas,
 //! cables, low-confidence survey, the preferred-route family) and
 //! [`buoyage`] the wrong-side-of-a-mark zones.
+//!
+//! [`mesh`] is the second, selectable router: a precomputed triangle mesh
+//! of the chart set, searched directly.
 
 pub mod artifact;
 pub mod buoyage;
 pub mod corridor;
 pub(crate) mod distance_field;
 pub mod hazards;
+pub mod mesh;
 pub mod preference;
 // `pub(crate)` so `mivnav::refine`'s §12.4 visibility-graph solver can
 // reuse the exact segment-vs-hazard-ring primitive rather than owning a

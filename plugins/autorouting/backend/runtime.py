@@ -59,6 +59,7 @@ class RoutingRuntime:
                     catzoc_allowance_mode=(
                         lambda: autorouting_config(self._config.get()).artifact_catzoc_allowance_mode
                     ),
+                    engine=lambda: autorouting_config(self._config.get()).engine,
                 )
             return self._build
 

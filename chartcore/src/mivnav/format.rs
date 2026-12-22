@@ -642,6 +642,12 @@ pub enum SectionKind {
     /// optimisation, not a correctness dependency, and its absence is not
     /// staleness.
     HazardRings,
+    /// The mesh router's vertices, triangles and buoys
+    /// ([`crate::routing::mesh::store`]) — in a mesh file only, which is
+    /// this container with its own [`ArtifactVersions`].
+    MeshVertices,
+    MeshTriangles,
+    MeshMarks,
     /// A tag this build does not know. Skippable by `offset`/`len`.
     Unknown(u32),
 }
@@ -662,6 +668,9 @@ impl SectionKind {
             SectionKind::Landmarks => 10,
             SectionKind::SourceRefs => 11,
             SectionKind::HazardRings => 12,
+            SectionKind::MeshVertices => 13,
+            SectionKind::MeshTriangles => 14,
+            SectionKind::MeshMarks => 15,
             SectionKind::Unknown(tag) => tag,
         }
     }
@@ -682,6 +691,9 @@ impl SectionKind {
             10 => SectionKind::Landmarks,
             11 => SectionKind::SourceRefs,
             12 => SectionKind::HazardRings,
+            13 => SectionKind::MeshVertices,
+            14 => SectionKind::MeshTriangles,
+            15 => SectionKind::MeshMarks,
             other => SectionKind::Unknown(other),
         }
     }

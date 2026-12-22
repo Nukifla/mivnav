@@ -36,6 +36,10 @@ mode's files, so nothing can use it — the newest previous edition in the
 configured mode stays, as the fallback, until the current edition has
 its own.
 
+A routing mesh (``<set_id>.mesh.mivnav``) has no such fallback — it IS
+what the mesh router searches, and it takes about a minute to rebuild —
+so it goes as soon as its set is not installed.
+
 Families and editions are read from the set id alone: the run of
 numeric tokens starting with a four-digit year is the edition, the rest
 is the family (``oeuSENC-DK-#-base``, ``fnc-de-#``). The host's
@@ -54,7 +58,7 @@ from pathlib import Path
 
 import chartcore
 
-from .mivnav_artifact import ARTIFACT_SUFFIX
+from .mivnav_artifact import ARTIFACT_SUFFIX, MESH_SUFFIX
 
 log = logging.getLogger(__name__)
 
@@ -79,8 +83,9 @@ def parse_set_id(set_id: str) -> tuple[str, tuple[int, ...]] | None:
 
 
 def parse_artifact_name(name: str) -> tuple[str, str] | None:
-    """``(set_id, catzoc_mode)`` for an artifact file name, else ``None``."""
-    if name.startswith(".") or not name.endswith(ARTIFACT_SUFFIX):
+    """``(set_id, catzoc_mode)`` for a `.mivnav` graph's file name, else
+    ``None`` (a routing mesh included)."""
+    if name.startswith(".") or not name.endswith(ARTIFACT_SUFFIX) or name.endswith(MESH_SUFFIX):
         return None
     stem = name[: -len(ARTIFACT_SUFFIX)]
     set_id, sep, mode = stem.rpartition(_MODE_SEP)
@@ -181,6 +186,11 @@ def stale_artifacts(
     orphans: dict[tuple[str, str], list[tuple[tuple[int, ...], str, Path]]] = {}
     out: list[tuple[Path, str]] = []
     for name in names:
+        if name.endswith(MESH_SUFFIX) and not name.startswith("."):
+            set_id = name[: -len(MESH_SUFFIX)]
+            if set_id not in installed:
+                out.append((directory / name, f"chart set {set_id} is not installed"))
+            continue
         art = parse_artifact_name(name)
         if art is None:
             continue

@@ -45,6 +45,13 @@ class RoutingConfig(Frozen):
     knobs. All of them reach chartcore through
     `routes._artifact_leg_kwargs`."""
 
+    #: Which router answers `/routing/plan`. ``"mivnav"``: the standard one
+    #: (grid search guided by the `.mivnav` graph). ``"mesh"``: the search on
+    #: a precomputed triangle mesh of the charts (:mod:`.mesh_plan`), which
+    #: hands over to the standard one whenever it cannot answer. Not named
+    #: ``algorithm``: that retired key is dropped on load (``_DROPS``).
+    engine: Literal["mivnav", "mesh"] = "mivnav"
+
     #: Metres. Used only when a `/routing/plan` request omits `draft_m`
     #: AND SignalK reports no draft (`routes._draft_from_signalk`). A
     #: conservative placeholder, not a real boat's draft.

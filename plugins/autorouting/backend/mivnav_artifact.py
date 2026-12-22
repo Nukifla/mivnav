@@ -68,6 +68,17 @@ ARTIFACT_SUBDIR = "mivnav"
 
 ARTIFACT_SUFFIX = ".mivnav"
 
+#: The mesh router's file, beside the `.mivnav` ones and in the same
+#: container: sealed, versioned and named after its chart set the same way
+#: (``chartcore/src/routing/mesh/store.rs``). It ends in
+#: :data:`ARTIFACT_SUFFIX` on purpose — the sealer goes by that. No CATZOC
+#: mode in the name: the mesh holds the charted depths as they are.
+MESH_SUFFIX = ".mesh" + ARTIFACT_SUFFIX
+
+#: ``RoutingConfig.engine`` values.
+ENGINE_MIVNAV = "mivnav"
+ENGINE_MESH = "mesh"
+
 #: The two values ``chartcore.MivnavRoute.topology_source`` can take,
 #: mirrored here so nothing on this side compares against a bare literal.
 #: Defined in Rust (``chartcore/src/python.rs``'s
@@ -102,6 +113,27 @@ def artifact_dir(data_root: Path) -> Path:
     return provider_root(data_root, ARTIFACT_PROVIDER) / ARTIFACT_SUBDIR
 
 
+def _check_id(chart_set_id: str) -> None:
+    if not _ID_OK.match(chart_set_id):
+        raise UnusableChartSetId(
+            f"chart set id {chart_set_id!r} is not a plain [A-Za-z0-9._-] token"
+        )
+
+
+def mesh_path(data_root: Path, chart_set_id: str) -> Path:
+    """Where this chart set's routing mesh lives. Raises as
+    :func:`artifact_path` does."""
+    _check_id(chart_set_id)
+    return artifact_dir(data_root) / f"{chart_set_id}{MESH_SUFFIX}"
+
+
+def engine_path(data_root: Path, chart_set_id: str, engine: str, mode: str) -> Path:
+    """The file ``engine`` reads for this chart set."""
+    if engine == ENGINE_MESH:
+        return mesh_path(data_root, chart_set_id)
+    return artifact_path(data_root, chart_set_id, mode)
+
+
 def artifact_path(data_root: Path, chart_set_id: str, catzoc_allowance_mode: str) -> Path:
     """Where THIS chart set's artifact for THIS CATZOC allowance mode
     lives. See the module docstring for why the mode is part of the name.
@@ -109,10 +141,7 @@ def artifact_path(data_root: Path, chart_set_id: str, catzoc_allowance_mode: str
     Raises :class:`UnusableChartSetId` for an id that is not a plain
     ``[A-Za-z0-9._-]+`` token — the guard, not a formality: the id
     reaches here straight off a request body."""
-    if not _ID_OK.match(chart_set_id):
-        raise UnusableChartSetId(
-            f"chart set id {chart_set_id!r} is not a plain [A-Za-z0-9._-] token"
-        )
+    _check_id(chart_set_id)
     mode = catzoc_allowance_mode if _ID_OK.match(catzoc_allowance_mode) else "unknown"
     return artifact_dir(data_root) / f"{chart_set_id}.catzoc-{mode}{ARTIFACT_SUFFIX}"
 
@@ -123,6 +152,7 @@ def artifact_status(
     sequence: int,
     catzoc_allowance_mode: str,
     ocharts=None,
+    engine: str = ENGINE_MIVNAV,
 ) -> dict:
     """Whether the artifact for ``chart_set_id`` may be used right now,
     and if not, precisely why — ``chartcore.mivnav_artifact_status``
@@ -144,21 +174,29 @@ def artifact_status(
     applies (:mod:`.artifact_seal`): opened with the machine key (and
     plaintext ones queued for sealing), or ``kind: "locked"`` for an
     encrypted set while the key is unavailable. Without it, plaintext only.
-    ``sealed`` says which the file on disk is."""
-    path = artifact_path(data_root, chart_set_id, catzoc_allowance_mode)
+    ``sealed`` says which the file on disk is.
+
+    ``engine`` picks the file: the `.mivnav` graph or the routing mesh,
+    under the same policy."""
+    path = engine_path(data_root, chart_set_id, engine, catzoc_allowance_mode)
+    read_status = (
+        chartcore.mesh_status if engine == ENGINE_MESH else chartcore.mivnav_artifact_status
+    )
     key = None
     if ocharts is not None:
         from .artifact_seal import artifact_access
 
         key, locked = artifact_access(ocharts, chart_set_id, artifact_dir(data_root))
         if locked is not None:
-            status = chartcore.mivnav_artifact_status(path, chart_set_id, sequence)
+            status = read_status(path, chart_set_id, sequence)
             if status["kind"] != "missing":
                 status.update(present=path.exists(), usable=False, kind="locked", reason=locked)
             status["chart_set_id"] = chart_set_id
             status["catzoc_allowance_mode"] = catzoc_allowance_mode
+            status["engine"] = engine
             return status
-    status = chartcore.mivnav_artifact_status(path, chart_set_id, sequence, key=key)
+    status = read_status(path, chart_set_id, sequence, key=key)
     status["chart_set_id"] = chart_set_id
+    status["engine"] = engine
     status["catzoc_allowance_mode"] = catzoc_allowance_mode
     return status

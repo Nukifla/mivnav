@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The background job that builds one chart set's ``.mivnav`` routing
-artifact, in a child process.
+artifact, or its routing mesh, in a child process.
+
+Which of the two follows ``RoutingConfig.engine``: only what the chosen
+router reads is built. A mesh goes through everything below — child,
+daemon loan, memory and disk checks, watchdog, sealing, clean-up — with
+its own estimate (:class:`MeshEstimate`) and its own report numbers.
 
 **Triggers.** ``POST /routing/mivnav/build``, and the idle-time
 auto-build (:mod:`.autobuild`, ``RoutingConfig.artifact_auto_build``)
@@ -94,7 +99,7 @@ from mivnav.ingest.runner import ST_BAKE, ST_FETCH, BaseJobStatus, IngestRunner
 from . import memguard
 from .artifact_editions import collect_stale_locked, parse_artifact_name, parse_set_id
 from .artifact_seal import ARTIFACT_LOCK, artifact_access
-from .mivnav_artifact import artifact_dir, artifact_path
+from .mivnav_artifact import ENGINE_MESH, ENGINE_MIVNAV, artifact_dir, engine_path
 
 log = logging.getLogger(__name__)
 
@@ -122,6 +127,12 @@ GEOMETRY_BYTES_PER_THREAD = 32 << 20
 #: pre-flight never asks for more; below the floor chartcore clamps up.
 BUDGET_MAX_BYTES = 512 << 20
 BUDGET_MIN_BYTES = 64 << 20
+#: A mesh build's peak memory and its file, per byte of cell file, over the
+#: process itself. Measured: 381 Danish cells, 138 MB of files, peak 827 MB,
+#: a 146 MB mesh; 323 German ones, 166 MB, peak 935 MB, 135 MB.
+MESH_PEAK_BYTES_PER_FILE_BYTE = 8
+MESH_PEAK_BYTES_MIN = 256 << 20
+MESH_DISK_BYTES_PER_FILE_BYTE = 2
 #: Free disk a build leaves on the artifact's filesystem, beyond its
 #: scratch spill and the new artifact.
 DISK_MARGIN_BYTES = 256 << 20
@@ -169,6 +180,14 @@ class BuildEstimate:
     def fixed_bytes(self) -> int:
         return self.decode_bytes + self.geometry_bytes
 
+    def describe(self) -> str:
+        return f"~{self.grid_cells / 1e6:,.0f} M grid cells, from {self.basis}"
+
+    def plan(
+        self, snap: memguard.MemorySnapshot, reserve: int, *, decoded_resident: bool = False
+    ) -> MemoryPlan:
+        return plan_memory(self, snap, reserve, decoded_resident=decoded_resident)
+
     def projection(self, budget: int | None, *, decoded_resident: bool = False) -> dict:
         """``chartcore.mivnav_build_estimate`` at ``budget``. With
         ``decoded_resident`` the decoded cells are already held (after the
@@ -184,10 +203,57 @@ class BuildEstimate:
 
 
 @dataclass(frozen=True)
+class MeshEstimate:
+    """What a mesh build will need, from the size of the set's cell files.
+    It has no working-set budget to trade: it fits or it does not."""
+
+    file_bytes: int
+    #: Mesh builds have no grid; kept for the shared status fields.
+    grid_cells: int = 0
+
+    @property
+    def decode_bytes(self) -> int:
+        return max(DECODE_BYTES_MIN, self.file_bytes * DECODE_BYTES_PER_FILE_BYTE)
+
+    @property
+    def peak_bytes(self) -> int:
+        return max(MESH_PEAK_BYTES_MIN, self.file_bytes * MESH_PEAK_BYTES_PER_FILE_BYTE)
+
+    @property
+    def disk_bytes(self) -> int:
+        return self.file_bytes * MESH_DISK_BYTES_PER_FILE_BYTE
+
+    @property
+    def basis(self) -> str:
+        return f"{_mb(self.file_bytes)} of chart files"
+
+    def describe(self) -> str:
+        return f"routing mesh, from {self.basis}"
+
+    def plan(
+        self, snap: memguard.MemorySnapshot, reserve: int, *, decoded_resident: bool = False
+    ) -> MemoryPlan:
+        """The decoded cells are dropped before the peak, so once they are
+        resident only the difference is still to come."""
+        need = self.peak_bytes - (self.decode_bytes if decoded_resident else 0)
+        room = None if snap.available is None else snap.available - reserve
+        if room is None or need <= room:
+            return MemoryPlan(0, need, reserve)
+        return MemoryPlan(
+            None,
+            need,
+            reserve,
+            f"its estimated peak of {_mb(need)} does not fit: {snap.describe()}, minus "
+            f"{_mb(reserve)} kept for the server, leaves {_mb(max(room, 0))}",
+        )
+
+
+@dataclass(frozen=True)
 class MemoryPlan:
     """The working-set budget a build gets, or why it gets none."""
 
-    #: Bytes for ``memory_budget_bytes``; ``None``: refused.
+    #: Bytes for ``memory_budget_bytes`` (0: a mesh build, which takes
+    #: none); ``None``: refused.
     budget: int | None
     #: Projected peak at ``budget`` (at the floor budget when refused).
     peak_bytes: int
@@ -211,6 +277,16 @@ def build_threads() -> int:
         return max(1, os.cpu_count() or 1)
 
 
+def _file_bytes(cs) -> int:
+    total = 0
+    for cell in cs.cells:
+        try:
+            total += cell.path.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
 def estimate_build(cs, data_root: Path, mode: str, threads: int | None = None) -> BuildEstimate:
     """What a build of ``cs`` needs, from what is known without decoding.
 
@@ -219,13 +295,7 @@ def estimate_build(cs, data_root: Path, mode: str, threads: int | None = None) -
     changes the grid by orders of magnitude, so another mode's file says
     nothing), else from the cells' compilation scales. The decoded cells
     are projected from their file sizes."""
-    file_bytes = 0
-    for cell in cs.cells:
-        try:
-            file_bytes += cell.path.stat().st_size
-        except OSError:
-            pass
-    decode = max(DECODE_BYTES_MIN, file_bytes * DECODE_BYTES_PER_FILE_BYTE)
+    decode = max(DECODE_BYTES_MIN, _file_bytes(cs) * DECODE_BYTES_PER_FILE_BYTE)
     geometry = (threads or build_threads()) * GEOMETRY_BYTES_PER_THREAD
 
     family = parse_set_id(cs.id)
@@ -298,7 +368,7 @@ def plan_memory(
     return MemoryPlan(budget, int(peak["peak_bytes"]), reserve)
 
 
-def disk_refusal(directory: Path, estimate: BuildEstimate) -> tuple[int | None, str | None]:
+def disk_refusal(directory: Path, estimate: BuildEstimate | MeshEstimate) -> tuple[int | None, str | None]:
     """``(free bytes, why not)`` for the scratch spill and the new
     artifact on ``directory``'s filesystem."""
     free = memguard.disk_free(directory)
@@ -315,7 +385,7 @@ def disk_refusal(directory: Path, estimate: BuildEstimate) -> tuple[int | None, 
 class _Preflight:
     """What :meth:`MivnavBuildRunner.build` checked before starting."""
 
-    estimate: BuildEstimate
+    estimate: BuildEstimate | MeshEstimate
     snap: memguard.MemorySnapshot
     plan: MemoryPlan
     disk_free: int | None
@@ -431,6 +501,8 @@ class JobStatus(BaseJobStatus):
     status polled before (or during) the first build is well-formed
     rather than absent."""
 
+    #: Which router the file is for: ``"mivnav"`` (the graph) or ``"mesh"``.
+    engine: str = ENGINE_MIVNAV
     #: Which chart set this build is for, and at what ``sequence`` — the
     #: identity written into the artifact's own header, so a reader can
     #: tell what a later ``staleness()`` complaint is comparing against.
@@ -472,6 +544,10 @@ class JobStatus(BaseJobStatus):
     bands: int = 0
     portals: int = 0
     shortcuts: int = 0
+    #: A mesh build's own record; 0 for a graph.
+    triangles: int = 0
+    marks: int = 0
+    dropped_edges: int = 0
     #: Wall clock, seconds, of the ``chartcore.mivnav_build_artifact``
     #: call alone (not the decode stage before it) — the number that says
     #: whether this is viable on the boat's Pi at all.
@@ -525,10 +601,12 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
         catzoc_allowance_mode: Callable[[], str],
         memory: Callable[[], memguard.MemorySnapshot] = memguard.snapshot,
         reserve: Callable[[], int] = memguard.SERVER_RESERVE.bytes,
+        engine: Callable[[], str] = lambda: ENGINE_MIVNAV,
     ) -> None:
         super().__init__()
         self._data_root = data_root
         self._catzoc_allowance_mode = catzoc_allowance_mode
+        self._engine = engine
         self.memory = memory
         #: What a build leaves for the server (:class:`.memguard.ServerReserve`).
         self.reserve = reserve
@@ -572,18 +650,25 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
         mode = self._catzoc_allowance_mode()
         # Raises UnusableChartSetId for an id that must never be joined
         # onto a path.
-        path = artifact_path(data_root, chart_set_id, mode)
+        engine = self._engine()
+        path = engine_path(data_root, chart_set_id, engine, mode)
         key, refused = artifact_access(ocharts, chart_set_id, artifact_dir(data_root))
         if refused is not None:
             raise MivnavBuildError(f"refusing to build an unsealed artifact: {refused}")
 
-        estimate = estimate_build(cs, data_root, mode)
+        estimate: BuildEstimate | MeshEstimate
+        if engine == ENGINE_MESH:
+            estimate = MeshEstimate(_file_bytes(cs))
+        else:
+            estimate = estimate_build(cs, data_root, mode)
+        # An opened mesh is a few hundred MB the build may need; the next
+        # route opens it again.
+        chartcore.mesh_cache_clear()
         snap = self.memory()
-        plan = plan_memory(estimate, snap, self.reserve())
+        plan = estimate.plan(snap, self.reserve())
         if plan.refusal is not None:
             raise MivnavBuildError(
-                f"not building {chart_set_id}: {plan.refusal} "
-                f"(~{estimate.grid_cells / 1e6:,.0f} M grid cells, from {estimate.basis})",
+                f"not building {chart_set_id}: {plan.refusal} ({estimate.describe()})",
                 kind="memory",
             )
         free, refusal = disk_refusal(path.parent, estimate)
@@ -592,8 +677,9 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
         pre = _Preflight(estimate, snap, plan, free)
 
         self._start(
-            f"{chart_set_id} ({len(cs.cells)} cells, CATZOC {mode})",
-            lambda: self._build(ocharts, cs, path, mode, key, pre, auto),
+            f"{chart_set_id} ({len(cs.cells)} cells, "
+            + ("mesh)" if engine == ENGINE_MESH else f"CATZOC {mode})"),
+            lambda: self._build(ocharts, cs, path, mode, key, pre, auto, engine),
         )
 
     def _interrupt(self) -> None:
@@ -603,7 +689,7 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
         if child is not None:
             _kill(child)
 
-    def _build(self, ocharts, cs, path, mode, key, pre, auto) -> None:
+    def _build(self, ocharts, cs, path, mode, key, pre, auto, engine) -> None:
         # A short wait: the sealer's clean-up holds the lock for moments
         # (sealing an old file holds it for minutes, and then this refuses).
         if not _PROCESS_BUILD_LOCK.acquire(timeout=30.0):
@@ -612,7 +698,7 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
                 "artifacts) is already running in this process — wait for it"
             )
         try:
-            self._build_locked(ocharts, cs, path, mode, key, pre, auto)
+            self._build_locked(ocharts, cs, path, mode, key, pre, auto, engine)
         finally:
             _PROCESS_BUILD_LOCK.release()
 
@@ -637,10 +723,12 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
         key: bytes | None,
         pre: _Preflight,
         auto: bool,
+        engine: str,
     ) -> None:
         estimate, snap, plan = pre.estimate, pre.snap, pre.plan
         self._update(
             state=ST_FETCH,
+            engine=engine,
             chart_set_id=cs.id,
             chart_set_sequence=cs.sequence,
             catzoc_allowance_mode=catzoc_allowance_mode,
@@ -657,14 +745,16 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
             disk_free_bytes=pre.disk_free or 0,
         )
         self._log(
-            f"estimated peak {_mb(plan.peak_bytes)} with a {_mb(plan.budget or 0)} working "
-            f"budget (~{estimate.grid_cells / 1e6:,.0f} M grid cells, from {estimate.basis}); "
+            f"estimated peak {_mb(plan.peak_bytes)}"
+            + (f" with a {_mb(plan.budget)} working budget" if plan.budget else "")
+            + f" ({estimate.describe()}); "
             f"{snap.describe()}; {_mb(plan.reserve)} kept for the server"
         )
         needs_daemon = any(
             chartcore.chart_kind(str(c.path)) in ("oesu", "oesenc") for c in cs.cells
         )
         job: dict = {
+            "engine": engine,
             "set_id": cs.id,
             "sequence": cs.sequence,
             "mode": catzoc_allowance_mode,
@@ -815,11 +905,10 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
         is now, and handed to the child with ``go``."""
         estimate = pre.estimate
         snap = self.memory()
-        plan = plan_memory(estimate, snap, self.reserve(), decoded_resident=True)
+        plan = estimate.plan(snap, self.reserve(), decoded_resident=True)
         if plan.refusal is not None:
             raise MivnavBuildError(
-                f"not building {cs.id} after decoding: {plan.refusal} "
-                f"(~{estimate.grid_cells / 1e6:,.0f} M grid cells, from {estimate.basis})",
+                f"not building {cs.id} after decoding: {plan.refusal} ({estimate.describe()})",
                 kind="memory",
             )
         decoded = int(decoded_bytes) if decoded_bytes is not None else estimate.decode_bytes
@@ -831,7 +920,9 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
         )
         self._progress(0, 0, task="starting build")
         self._log(
-            f"building with a {_mb(plan.budget)} working budget: {_mb(plan.peak_bytes)} more "
+            "building"
+            + (f" with a {_mb(plan.budget)} working budget" if plan.budget else "")
+            + f": {_mb(plan.peak_bytes)} more "
             f"expected over {_mb(decoded)} of decoded cells; {snap.describe()}"
         )
         try:
@@ -842,6 +933,9 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
 
     def _publish_report(self, cs, report: dict) -> None:
         status = self.status()
+        if status["engine"] == ENGINE_MESH:
+            self._publish_mesh_report(cs, report, status)
+            return
         self._update(
             bytes=report["bytes"],
             tile_count=report["tile_count"],
@@ -891,6 +985,25 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
             _mb(status["child_peak_rss_bytes"]),
             _mb(status["estimated_peak_bytes"]),
         )
+
+
+    def _publish_mesh_report(self, cs, report: dict, status: dict) -> None:
+        self._update(
+            bytes=report["bytes"],
+            triangles=report["triangles"],
+            marks=report["marks"],
+            dropped_edges=report["dropped_edges"],
+            build_seconds=report["seconds"],
+        )
+        text = (
+            f"{report['polygons']} chart outlines -> {report['triangles']} triangles, "
+            f"{report['marks']} marks, {report['dropped_edges']} edges dropped, "
+            f"{report['bytes']} bytes, decode {status['decode_seconds']:.1f}s + build "
+            f"{report['seconds']:.1f}s, peak {_mb(status['child_peak_rss_bytes'])} "
+            f"(estimated {_mb(status['estimated_peak_bytes'])})"
+        )
+        self._log(text)
+        log.info("mesh build %s: %d cells, %s", cs.id, status["cell_count"], text)
 
 
 def _events(child: subprocess.Popen) -> Iterator[dict]:

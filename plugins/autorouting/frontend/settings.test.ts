@@ -35,8 +35,9 @@ describe("the auto-router's settings in the host's surface", () => {
     }
   });
 
-  test("building the routing graphs comes first, then its automatic switch", () => {
-    expect(reg.settingsFor("routing").slice(0, 2).map((s) => s.id)).toEqual([
+  test("the router comes first, then building its files, then its automatic switch", () => {
+    expect(reg.settingsFor("routing").slice(0, 3).map((s) => s.id)).toEqual([
+      "routing.engine",
       "routing.mivnav_build",
       "routing.artifact_auto_build",
     ]);
@@ -74,9 +75,30 @@ describe("the plugin's config slice", () => {
     expect(patches).toEqual([{ plugins: { autorouting: { default_draft_m: 2.4 } } }]);
   });
 
-  test("no engine picker is left, and nothing greys out by engine", () => {
+  test("the router picker reads and writes `engine`, standard by default", async () => {
+    const engine = reg.byId("routing.engine")!;
+    expect(engine.read!(ctxWith(undefined))).toBe("mivnav");
+    expect(engine.read!(ctxWith({ autorouting: { engine: "mesh" } }))).toBe("mesh");
+    expect(engine.read!(ctxWith({ autorouting: { engine: "raster" } }))).toBe("mivnav");
+    patches.length = 0;
+    await engine.write!(ctxWith({}), "mesh");
+    expect(patches).toEqual([{ plugins: { autorouting: { engine: "mesh" } } }]);
     expect(reg.byId("routing.algorithm")).toBeUndefined();
-    expect(reg.byId("routing.mivnav_beam_m")!.disabledWhen).toBeUndefined();
+  });
+
+  test("the mesh router greys out only what it does not read", () => {
+    const grey = (engine: string) =>
+      ROUTING_SETTINGS.filter((s) => s.disabledWhen?.(ctxWith({ autorouting: { engine } }))).map(
+        (s) => s.id,
+      );
+    expect(grey("mivnav")).toEqual([]);
+    expect(grey("mesh").sort()).toEqual([
+      "routing.cable_avoidance_weight",
+      "routing.fairway_preference_weight",
+      "routing.mivnav_beam_m",
+      "routing.mivnav_directional_rules",
+      "routing.turn_cost_weight",
+    ]);
   });
 
   test("coercion: a junk or partial slice comes back whole and typed", () => {
