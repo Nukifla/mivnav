@@ -1783,17 +1783,15 @@ _EVENT_STREAM = "text/event-stream"
 class _Pieces(Progress):
     """A plan's progress as server-sent events."""
 
-    def __init__(self, a: Point, b: Point) -> None:
-        self._ends = (a, b)
+    def __init__(self) -> None:
         self._queue: queue.SimpleQueue[dict | None] = queue.SimpleQueue()
 
-    def sketch(self, waypoints: list[tuple[float, float]]) -> None:
-        points = [{"lat": lat, "lon": lon} for lon, lat in waypoints]
-        self._queue.put({"kind": "sketch", "waypoints": points})
+    def ways(self, ways: list[tuple[list[tuple[float, float]], bool]]) -> None:
+        def wire(points, checked) -> dict:
+            waypoints = [{"lat": lat, "lon": lon} for lon, lat in points]
+            return {"waypoints": waypoints, "checked": checked}
 
-    def checked(self, routes: list[MeshRoute]) -> None:
-        ways = [PlanAlternative(**_mesh_answer(*self._ends, r)) for r in routes]
-        self._queue.put({"kind": "checked", "ways": [w.model_dump(mode="json") for w in ways]})
+        self._queue.put({"kind": "ways", "ways": [wire(*w) for w in ways]})
 
     def stream(self, plan: Callable[[], PlanResponse]) -> StreamingResponse:
         """`plan`'s progress, then its answer or why there is none. It runs
@@ -1832,14 +1830,14 @@ def plan_route(
     module docstring. Always returns something to draw.
 
     Asked for as ``text/event-stream`` (``Accept``) it tells how it gets on,
-    one JSON object per event: ``{"kind": "sketch", "waypoints"}`` (the way so
-    far, NOT checked; empty: forget the last one), ``{"kind": "checked",
-    "ways"}`` (every way that passed so far, best first), and last ``{"kind":
+    one JSON object per event: ``{"kind": "ways", "ways": [{"waypoints",
+    "checked"}]}`` (the ways so far, the likely best first; one not checked
+    may cross anything; none: forget the last ones), and last ``{"kind":
     "done", "plan"}`` or ``{"kind": "error", "status", "detail"}``."""
     a = Point(body.from_.lat, body.from_.lon)
     b = Point(body.to.lat, body.to.lon)
     if _EVENT_STREAM in request.headers.get("accept", ""):
-        pieces = _Pieces(a, b)
+        pieces = _Pieces()
         return pieces.stream(lambda: _answer(body, a, b, ocharts, signalk, runtime, pieces))
     return _answer(body, a, b, ocharts, signalk, runtime)
 

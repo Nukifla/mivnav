@@ -46,6 +46,7 @@ import {
   type PlanFetch,
   type PlannedWay,
   type PlanProgress,
+  type WaySoFar,
 } from "./routing";
 
 /** The `route-edit` mode's id. */
@@ -117,14 +118,17 @@ interface Sketch {
   points: readonly GeoPoint[];
   /** Per leg of `points`: not known to be clear. */
   approximate: readonly boolean[];
-  others: readonly GeoPoint[][];
+  others: readonly WaySoFar[];
 }
 
-const sketchOf = (ends: Pick<Sketch, "fromId" | "toId">, p: PlanProgress): Sketch => ({
+const sketchOf = (
+  ends: Pick<Sketch, "fromId" | "toId">,
+  { ways: [best, ...others] }: PlanProgress,
+): Sketch => ({
   ...ends,
-  points: p.waypoints,
-  approximate: p.waypoints.slice(1).map(() => !p.checked),
-  others: p.others,
+  points: best?.waypoints ?? [],
+  approximate: best?.waypoints.slice(1).map(() => !best.checked) ?? [],
+  others,
 });
 
 /** `route`, whose stops still have plain lines between them, with the bends
@@ -551,7 +555,8 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
       const { points, approx, ways } = await planLegOrFallback(a.point, b.point, (p) =>
         show(sketchOf(ends, p)),
       );
-      show({ ...ends, points, approximate: approx, others: ways.slice(1).map((w) => w.waypoints) });
+      const others = ways.slice(1).map((w) => ({ waypoints: w.waypoints, checked: true }));
+      show({ ...ends, points, approximate: approx, others });
       if (ways.length > 1) choices.push({ fromId: a.id, toId: b.id, ways, chosen: 0 });
       // `points[0]` is `a` — already pushed as the previous pair's own
       // endpoint for every pair but the first, so only the FIRST pair
@@ -583,6 +588,10 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     const s = goHereSketch();
     return s ? [s] : [];
   });
+  const sketchedWays = (checked: boolean): GeoPoint[][] =>
+    shownSketches().flatMap((s) =>
+      s.others.filter((w) => w.checked === checked).map((w) => w.waypoints),
+    );
   const sketch = createMemo<Route | null>(() => {
     const route = draft() ?? goHerePending();
     return route && shownSketches().length > 0 ? withSketches(route, shownSketches()) : null;
@@ -615,8 +624,9 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     ...wayChoices().flatMap((c) =>
       c.ways.filter((_, i) => i !== c.chosen).map((w) => w.waypoints),
     ),
-    ...shownSketches().flatMap((s) => s.others),
+    ...sketchedWays(true),
   ]);
+  const uncheckedWays = createMemo(() => sketchedWays(false));
   const chooseWay = async (fromId: string, index: number): Promise<void> => {
     const choice = wayChoices().find((c) => c.fromId === fromId);
     const way = choice?.ways[index];
@@ -1453,6 +1463,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     planning,
     wayChoices,
     otherWays,
+    uncheckedWays,
     chooseWay,
     setStop,
     insertStop,

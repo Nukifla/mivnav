@@ -167,9 +167,15 @@ describe("planRoute — watched", () => {
 
   test("tells how it gets on, however the pieces are cut, and gives the plan", async () => {
     const pieces = [
-      { kind: "sketch", waypoints: wire(A, B) },
-      { kind: "checked", ways: [{ waypoints: wire(A, M, B) }] },
-      { kind: "checked", ways: [{ waypoints: wire(A, M, B) }, { waypoints: wire(A, B) }] },
+      { kind: "ways", ways: [{ waypoints: wire(A, B), checked: false }] },
+      {
+        kind: "ways",
+        ways: [
+          { waypoints: wire(A, M, B), checked: true },
+          { waypoints: wire(A, B), checked: false },
+        ],
+      },
+      { kind: "ways", ways: [] },
       { kind: "done", plan },
     ];
     for (const size of [1, 7, 100_000]) {
@@ -180,9 +186,14 @@ describe("planRoute — watched", () => {
       );
       expect(new Headers(asked[0]!.headers).get("Accept")).toBe("text/event-stream");
       expect(seen).toEqual([
-        { waypoints: [A, B], checked: false, others: [] },
-        { waypoints: [A, M, B], checked: true, others: [] },
-        { waypoints: [A, M, B], checked: true, others: [[A, B]] },
+        { ways: [{ waypoints: [A, B], checked: false }] },
+        {
+          ways: [
+            { waypoints: [A, M, B], checked: true },
+            { waypoints: [A, B], checked: false },
+          ],
+        },
+        { ways: [] },
       ]);
       expect(r.waypoints).toEqual([A, M, B]);
     }
@@ -193,7 +204,7 @@ describe("planRoute — watched", () => {
     await expect(planRoute(A, B, undefined, streaming(busy, 9), false, () => {})).rejects.toThrow(
       "busy",
     );
-    const cut = [{ kind: "sketch", waypoints: wire(A, B) }];
+    const cut = [{ kind: "ways", ways: [] }];
     await expect(planRoute(A, B, undefined, streaming(cut, 9), false, () => {})).rejects.toThrow(
       "lost",
     );

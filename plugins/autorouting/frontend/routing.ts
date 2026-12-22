@@ -136,13 +136,15 @@ function decodeFieldCodes(b64: string): Uint8Array {
 
 /** How far a plan has got. */
 export interface PlanProgress {
-  /** The best way so far, `[]` for none (the last one led nowhere). */
+  /** The ways so far, the likely best first. `[]`: the last ones led nowhere. */
+  ways: WaySoFar[];
+}
+
+export interface WaySoFar {
   waypoints: GeoPoint[];
   /** Every leg has passed the check against the charts. Until then the line
    * may cross anything. */
   checked: boolean;
-  /** Other ways that passed. */
-  others: GeoPoint[][];
 }
 
 const BASE = "/api/routing";
@@ -253,8 +255,7 @@ interface WirePlan {
 }
 
 type WirePiece =
-  | { kind: "sketch"; waypoints: WirePoint[] }
-  | { kind: "checked"; ways: { waypoints: WirePoint[] }[] }
+  | { kind: "ways"; ways: { waypoints: WirePoint[]; checked: boolean }[] }
   | { kind: "done"; plan: WirePlan }
   | { kind: "error"; status: number; detail: string };
 
@@ -278,11 +279,9 @@ async function watchPlan(
       const piece = JSON.parse(event.replace(/^data: /, "")) as WirePiece;
       if (piece.kind === "done") return piece.plan;
       if (piece.kind === "error") throw new PlanError(piece.status, piece.detail);
-      const [best = [], ...others] =
-        piece.kind === "sketch"
-          ? [toPoints(piece.waypoints)]
-          : piece.ways.map((w) => toPoints(w.waypoints));
-      onProgress?.({ waypoints: best, checked: piece.kind === "checked", others });
+      onProgress?.({
+        ways: piece.ways.map((w) => ({ waypoints: toPoints(w.waypoints), checked: w.checked })),
+      });
     }
   }
 }

@@ -67,12 +67,11 @@ class MeshRoute:
 class Progress:
     """Told how a plan gets on, on the planning thread. This one ignores it."""
 
-    def sketch(self, waypoints: list[tuple[float, float]]) -> None:
-        """The best way as far as it is known: NOT checked against the
-        charts. Empty: the last one led nowhere."""
-
-    def checked(self, routes: list[MeshRoute]) -> None:
-        """Every way that passed the check so far, the best first."""
+    def ways(self, ways: list[tuple[list[tuple[float, float]], bool]]) -> None:
+        """The ways as far as they are known, the likely best first: the
+        points of each, and whether every leg of it passed the check against
+        the charts. Until then it may cross anything. Empty: the last ones
+        led nowhere."""
 
 
 class _RouteChecker:
@@ -132,7 +131,7 @@ def plan_on_mesh(
                 ocharts, a, b, cfg, data_root, set_id, sequence, boat, checker, timings, progress
             )
         except MeshUnavailable as e:
-            progress.sketch([])
+            progress.ways([])
             reasons.append(f"{set_id}: {e}")
     raise MeshUnavailable("; ".join(reasons))
 
@@ -239,7 +238,7 @@ def _on_one_set(
         t0 = time.monotonic()
         try:
             # Once a way has passed, nothing less is shown any more.
-            sketch = None if legal else progress.sketch
+            sketch = None if legal else lambda ways: progress.ways([(w, False) for w in ways])
             found = search((a.lon, a.lat), (b.lon, b.lat), avoid, MAX_WAYS, sketch)
         except ValueError as e:  # stale, foreign, damaged, …
             raise MeshUnavailable(f"its routing mesh cannot be used ({e})") from e
@@ -263,9 +262,10 @@ def _on_one_set(
             avoid.extend(points)
             continue
         routes, refused = [best], []
+        shown = [(w["waypoints"], i == 0) for i, w in enumerate(ways)]
         if not legal:
-            progress.checked(routes)
-        for way in ways[1:]:
+            progress.ways(shown)
+        for i, way in enumerate(ways[1:], 1):
             # Another way is over other cells: a checker of its own, so the
             # two sets of constraints are never in memory together for long.
             route, fails, points = checked(way, _RouteChecker(ocharts, boat, timings))
@@ -273,8 +273,10 @@ def _on_one_set(
                 refused.extend(points)
             else:
                 routes.append(route)
+                # One refused stays as it is: it is searched for again.
+                shown[i] = (route.waypoints, True)
                 if len(routes) > len(legal):
-                    progress.checked(routes)
+                    progress.ways(shown)
         if len(routes) > len(legal):
             legal = routes
         if not refused or extra == MAX_EXTRA_ATTEMPTS:

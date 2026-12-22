@@ -380,28 +380,42 @@ def test_a_plan_can_be_watched(client: TestClient, monkeypatch) -> None:
     _with_a_second_way(monkeypatch)
     whole = _plan(client)
     pieces = _pieces(client)
-    kinds = [p["kind"] for p in pieces]
-    sketches = kinds.count("sketch")
-    assert sketches >= 2
-    assert kinds == ["sketch"] * sketches + ["checked", "checked", "done"]
-    assert all(len(p["waypoints"]) >= 2 for p in pieces[:sketches])
-    one, both, done = pieces[sketches:]
-    assert done["plan"] == whole
-    assert one["ways"] == both["ways"][:1] and both["ways"][1:] == whole["alternatives"]
-    assert one["ways"][0]["waypoints"] == whole["waypoints"]
+    *ways, done = [p.get("ways", p) for p in pieces]
+    assert done == {"kind": "done", "plan": whole}
+    flags = [[w["checked"] for w in shown] for shown in ways]
+    assert flags[:2] == [[False], [False]]  # as it takes shape
+    assert flags[-2:] == [[True, False], [True, True]]  # both known, checked in turn
+    assert not any(any(f) for f in flags[:-2])
+    given = [w["waypoints"] for w in (whole, *whole["alternatives"])]
+    assert [w["waypoints"] for w in ways[-1]] == given
+    assert [w["waypoints"] for w in ways[-2]] == given
 
 
 def test_a_refused_way_is_never_shown_as_checked(client: TestClient, monkeypatch) -> None:
+    def passed(piece: dict) -> list[bool]:
+        return [w["checked"] for w in piece.get("ways", [])]
+
     _build(client)
     monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", _Check(bad=1))
-    kinds = [p["kind"] for p in _pieces(client)]
-    assert kinds.count("checked") == 1 and kinds.index("checked") == len(kinds) - 2
-    # None is legal: the last sketch is taken back before the other router plans.
+    pieces = _pieces(client)
+    assert [any(passed(p)) for p in pieces[-2:]] == [True, False]
+    assert not any(any(passed(p)) for p in pieces[:-2])
+    # None is legal: they are taken back before the other router plans.
     monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", _Check(bad=10**6))
     pieces = _pieces(client)
-    assert "checked" not in [p["kind"] for p in pieces]
-    assert pieces[-2] == {"kind": "sketch", "waypoints": []}
+    assert not any(any(passed(p)) for p in pieces)
+    assert pieces[-2] == {"kind": "ways", "ways": []}
     assert pieces[-1]["plan"]["engine"] == "mivnav"
+
+
+def test_a_refused_other_way_stays_unchecked(client: TestClient, monkeypatch) -> None:
+    _build(client)
+    legs = len(_plan(client)["waypoints"]) - 1
+    _with_a_second_way(monkeypatch)
+    monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", _RefuseLong(legs))
+    *ways, done = _pieces(client)
+    assert [w["checked"] for w in ways[-1]["ways"]] == [True, False]
+    assert done["plan"]["alternatives"] == []
 
 
 def test_a_watched_plan_says_when_it_fails(client: TestClient, monkeypatch) -> None:
