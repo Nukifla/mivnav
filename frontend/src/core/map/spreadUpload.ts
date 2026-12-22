@@ -124,9 +124,33 @@ export class SpreadUpload {
     for (const tile of [...this.held]) this.release(tile);
   }
 
+  /** While the chart is drawn as pictures (slidingPicture.ts) tiles may only
+   * join between two of them: prepare() and join() replace frame(). */
+  byPicture = false;
+
+  /** Upload parts for `ms`; nothing joins the chart. */
+  prepare(ms: number): void {
+    const context = this.context();
+    if (!context) return;
+    this.frameAt = this.now();
+    const until = this.frameAt + ms;
+    for (const tile of this.inOrder()) {
+      if (tile.state === "unloaded") continue;
+      for (let part = this.nextPart(tile); part; part = this.nextPart(tile)) {
+        part(context);
+        if (this.now() >= until) return;
+      }
+    }
+  }
+
+  /** Every tile that is all there joins. */
+  join(): void {
+    for (const tile of [...this.held]) if (tile.state === "unloaded" || !this.nextPart(tile)) this.release(tile);
+  }
+
   /** Once per frame, however many sources call it. */
   frame(at: number): void {
-    if (at === this.steppedAt) return;
+    if (at === this.steppedAt || this.byPicture) return;
     this.steppedAt = at;
     const now = this.now();
     // After a rest the time since the last frame is not a frame's length.

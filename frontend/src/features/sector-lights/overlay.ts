@@ -353,6 +353,8 @@ function pushLeg(out: number[], deg: number, legRadius: number, c: RGBA): void {
 }
 
 export class SectorLightLayer implements CustomLayerInterface {
+  /** Looks the same however often it is drawn (core/map/slidingPicture.ts). */
+  readonly drawsStill = true;
   id = SECTOR_LIGHTS_LAYER_ID;
   type = "custom" as const;
   renderingMode = "2d" as const;
@@ -687,7 +689,11 @@ export class SectorLightLayer implements CustomLayerInterface {
       const canvas = map.getCanvas();
       this.size = { w: canvas.clientWidth, h: canvas.clientHeight };
     }
-    const { w, h } = this.size;
+    // Drawn into a picture larger than the canvas (core/map/slidingPicture.ts),
+    // the camera's size is the one that counts.
+    const camera = (map as unknown as { transform?: { width: number; height: number } }).transform;
+    const w = camera?.width || this.size.w;
+    const h = camera?.height || this.size.h;
     if (w === 0 || h === 0) {
       this.size = undefined;
       return;

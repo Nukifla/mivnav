@@ -79,7 +79,8 @@ import { calmPlacement } from "./core/map/calmPlacement";
 import { paceMessages } from "./core/map/paceMessages";
 import { skipEmptyLayers } from "./core/map/skipEmptyLayers";
 import { sparseGeojson } from "./core/map/sparseGeojson";
-import { hasHoles, loadTilesAhead } from "./core/map/tileAhead";
+import { slidingPicture } from "./core/map/slidingPicture";
+import { hasHoles, loadTilesAhead, spreadOf } from "./core/map/tileAhead";
 import { installAtonIconLoader } from "./core/style/atonIcons";
 import { ensureNodataPattern, NODATA_PATTERN_ID } from "./core/style/nodataPattern";
 import { TEXT_FONT } from "./core/style/expr";
@@ -1093,6 +1094,16 @@ const MapView: Component<MapViewProps> = (props) => {
     if (!sameCover(cover0, NO_COVER)) {
       map.jumpTo({ center: map.getCenter(), padding: cover0 }, { mivnavAuto: true });
     }
+    onCleanup(
+      slidingPicture(map, {
+        sliding: (on) => {
+          const spread = spreadOf(map);
+          if (spread) spread.byPicture = on;
+        },
+        beforePicture: () => spreadOf(map)?.join(),
+        spare: (ms) => spreadOf(map)?.prepare(ms),
+      }),
+    );
     loadStyleNow(map, initialStyle);
     onCleanup(warmShaders(map));
     onCleanup(warmGlyphs(map, initialStyle.glyphs));
