@@ -7,7 +7,7 @@
 //! it is built once (~1 s on the Pi for Denmark) and kept.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
 use rstar::primitives::GeomWithData;
@@ -20,7 +20,7 @@ use super::{
 use crate::routing::buoyage::{IalaRegion, LateralSide};
 
 /// Lookup grid cell, world units (~350 m at 56°N).
-const CELL: f64 = 8192.0;
+pub(super) const CELL: f64 = 8192.0;
 /// Extra cost per metre right at a shoal's edge, fading over this distance,
 /// whatever the configured preference: a route never hugs an edge for free.
 const EDGE_COST: f64 = 10.0;
@@ -49,6 +49,8 @@ pub struct Weights {
     pub shoal_radius_m: f64,
     pub buoy: f64,
     pub buoy_radius_m: f64,
+    /// Metres of pleasant water one course change is worth.
+    pub turn_m: f64,
 }
 
 /// Everything a [`Layer`] depends on besides the mesh.
@@ -70,11 +72,11 @@ pub struct LayerParams {
 }
 
 /// A half-disc round a mark that costs to be in.
-struct Zone {
-    at: P,
+pub(super) struct Zone {
+    pub(super) at: P,
     /// Unit vector away from the channel; zero when unknown.
     wrong: P,
-    radius: f64,
+    pub(super) radius: f64,
     /// Within this (units) either side costs: keep off the buoy itself.
     clear: f64,
     /// One of a red/green pair to pass between.
@@ -82,7 +84,7 @@ struct Zone {
 }
 
 /// A line from a mark across its wrong side: crossing it costs once.
-struct Fence {
+pub(super) struct Fence {
     a: P,
     b: P,
     cost: f64,
@@ -105,30 +107,34 @@ struct Channel {
 
 pub struct Layer {
     pub(super) mesh: Arc<Mesh>,
-    params: LayerParams,
+    pub(super) params: LayerParams,
     /// Per triangle: 0 closed, 1 open, 2 open only because relaxed.
     pub(super) open: Vec<u8>,
     /// Connected water: triangles with the same number reach each other.
     pub(super) component: Vec<u32>,
-    origin: P,
-    nx: usize,
-    ny: usize,
+    pub(super) origin: P,
+    pub(super) nx: usize,
+    pub(super) ny: usize,
     /// Edges between open and closed water, listed per grid cell
     /// (`shore[start[c]..start[c + 1]]`).
-    start: Vec<u32>,
-    shore: Vec<[i32; 4]>,
-    zones: Vec<Zone>,
-    fences: Vec<Fence>,
+    pub(super) start: Vec<u32>,
+    pub(super) shore: Vec<[i32; 4]>,
+    pub(super) zones: Vec<Zone>,
+    pub(super) fences: Vec<Fence>,
     /// Per grid cell, which of `near_marks` it uses (0: none). Empty when
     /// marks cost nothing.
     marks_at: Vec<u32>,
     near_marks: Vec<NearMarks>,
+    /// Per grid cell: no shoal or mark near enough to cost anything.
+    quiet: Vec<bool>,
+    /// The network of ways through this water, made when first asked for.
+    net: OnceLock<super::net::Net>,
 }
 
 #[derive(Default)]
-struct NearMarks {
-    zones: Vec<u32>,
-    fences: Vec<u32>,
+pub(super) struct NearMarks {
+    pub(super) zones: Vec<u32>,
+    pub(super) fences: Vec<u32>,
 }
 
 /// Finds the triangle at a point, within the grid cells it was built for.
@@ -189,11 +195,23 @@ impl Layer {
             fences: vec![],
             marks_at: vec![],
             near_marks: vec![NearMarks::default()],
+            quiet: vec![],
+            net: OnceLock::new(),
         };
         if params.weights.buoy > 0.0 && params.weights.buoy_radius_m > 0.0 {
             layer.place_marks();
         }
+        layer.quiet = layer.quiet_cells();
         layer
+    }
+
+    /// The network, if some search has asked for it already.
+    pub(super) fn net_if_made(&self) -> Option<&super::net::Net> {
+        self.net.get()
+    }
+
+    pub(super) fn net(&self) -> &super::net::Net {
+        self.net.get_or_init(|| super::net::Net::new(self))
     }
 
     fn cell(&self, p: P) -> (i64, i64) {
@@ -216,8 +234,20 @@ impl Layer {
         let m = metres_per_unit(p[1]);
         let u = max / m;
         let mut best = u * u;
-        for i in self.cells(offset(p, [-1.0, -1.0], u), offset(p, [1.0, 1.0], u)) {
-            for s in &self.shore[self.start[i] as usize..self.start[i + 1] as usize] {
+        let (a, b) = (
+            self.cell(offset(p, [-1.0, -1.0], u)),
+            self.cell(offset(p, [1.0, 1.0], u)),
+        );
+        let (nx, ny) = (self.nx as i64, self.ny as i64);
+        let (x0, x1) = (a.0.max(0), b.0.min(nx - 1));
+        for y in a.1.max(0)..=b.1.min(ny - 1) {
+            if x0 > x1 {
+                break;
+            }
+            // Cells of a row lie side by side in `shore`.
+            let from = self.start[(y * nx + x0) as usize] as usize;
+            let to = self.start[(y * nx + x1) as usize + 1] as usize;
+            for s in &self.shore[from..to] {
                 let (cx, cy) = (s[0] as f64, s[1] as f64);
                 let (dx, dy) = ((s[2] - s[0]) as f64, (s[3] - s[1]) as f64);
                 let t = ((p[0] - cx) * dx + (p[1] - cy) * dy) / (dx * dx + dy * dy).max(1e-9);
@@ -260,7 +290,11 @@ impl Layer {
     pub(super) fn point_cost(&self, p: P) -> (f64, f64) {
         let w = &self.params.weights;
         let margin = self.params.lateral_margin_m;
-        let d = self.clearance(p, w.shoal_radius_m.max(margin).max(20.0));
+        let far = w.shoal_radius_m.max(margin).max(20.0);
+        if self.quiet_at(p) {
+            return (0.0, far);
+        }
+        let d = self.clearance(p, far);
         let mut c = EDGE_COST * (1.0 - d / EDGE_M).max(0.0);
         if w.shoal_radius_m > 0.0 {
             c += w.shoal * (1.0 - d / w.shoal_radius_m).max(0.0);
@@ -279,6 +313,38 @@ impl Layer {
             }
         }
         (c, d)
+    }
+
+    /// Nothing near enough to cost anything, anywhere in this grid cell.
+    fn quiet_at(&self, p: P) -> bool {
+        let (x, y) = self.cell(p);
+        let inside = x >= 0 && y >= 0 && x < self.nx as i64 && y < self.ny as i64;
+        inside && self.quiet[y as usize * self.nx + x as usize]
+    }
+
+    fn quiet_cells(&self) -> Vec<bool> {
+        let w = &self.params.weights;
+        let far = w.shoal_radius_m.max(self.params.lateral_margin_m).max(20.0);
+        (0..self.ny)
+            .into_par_iter()
+            .flat_map_iter(|y| {
+                // World units per metre vary with latitude: take the most.
+                let top = self.origin[1] + y as f64 * CELL;
+                let m = metres_per_unit(top).min(metres_per_unit(top + CELL));
+                let k = (far / m / CELL).ceil() as usize;
+                (0..self.nx).map(move |x| {
+                    let (x0, x1) = (x.saturating_sub(k), (x + k).min(self.nx - 1));
+                    let rows = y.saturating_sub(k)..=(y + k).min(self.ny - 1);
+                    let mut near = rows
+                        .map(|y| self.start[y * self.nx + x0] == self.start[y * self.nx + x1 + 1]);
+                    near.all(|empty| empty)
+                        && (self.marks_at.is_empty()
+                            || self.near_marks[self.marks_at[y * self.nx + x] as usize]
+                                .zones
+                                .is_empty())
+                })
+            })
+            .collect()
     }
 
     pub(super) fn has_marks(&self, p: P) -> bool {
@@ -379,10 +445,6 @@ impl Layer {
             m.entry(k).or_default().push(t);
         }
         Locator(m)
-    }
-
-    pub(super) fn locator_for(&self, points: &[P]) -> Locator {
-        self.locator(&points.iter().map(|p| self.cell(*p)).collect())
     }
 
     fn add_marks(&mut self, lo: P, hi: P, add: impl Fn(&mut NearMarks)) {

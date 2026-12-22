@@ -94,9 +94,9 @@ use crate::coverage::{cell_coverage, signed_area2_world, Coverage};
 use crate::model::{AttrValue, Cell, Feature, Geometry, Polygon};
 use crate::routing::buoyage::{buoy_marks, BuoyMark};
 use crate::routing::hazards::{
-    entry_prohibited, finish_union_framed, geo_ring, is_openable_bridge, merge_frames, push_areas,
-    push_preferred_route_geometry, push_soft_avoid_geometry, radius_world_units, restricts_passage,
-    rings_contain, union_input_frame, UnionFrame,
+    asks_for_caution, entry_prohibited, finish_union_framed, geo_ring, is_openable_bridge,
+    merge_frames, push_areas, push_preferred_route_geometry, push_soft_avoid_geometry,
+    radius_world_units, restricts_passage, rings_contain, union_input_frame, UnionFrame,
 };
 use crate::routing::preference::CATZOC_LOW_CONFIDENCE_MIN;
 
@@ -1606,7 +1606,9 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
 
                 // ── Soft tiers ────────────────────────────────────────
                 _ if CAUTION_AVOID_CLASSES.contains(&acronym) => {
-                    push_soft_avoid_geometry(f, &mut caution)
+                    if asks_for_caution(f) {
+                        push_soft_avoid_geometry(f, &mut caution)
+                    }
                 }
                 _ if CABLE_AVOID_CLASSES.contains(&acronym) => {
                     push_soft_avoid_geometry(f, &mut cable)

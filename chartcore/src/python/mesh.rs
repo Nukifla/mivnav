@@ -115,11 +115,15 @@ fn mesh_status<'py>(
     artifact_status_dict(py, path, identity, key, &store::MESH_VERSIONS)
 }
 
-/// Search the mesh at `path` for a route. Points are `(lon, lat)`.
+/// Search the mesh at `path` for up to `max_ways` ways there, different in
+/// kind (either side of an island, not of a buoy), best first. Points are
+/// `(lon, lat)`.
 ///
-/// Returns a dict: `waypoints`, `relaxed` (it had to consider water that
-/// only may be deep enough), `start_snap_m`, `end_snap_m` — or, without a
-/// route, `no_route`: `"not_connected"` or `"blocked"`. `ValueError` with
+/// Returns a dict: `ways`, each a dict of `waypoints`, `worth_m` (its
+/// length and half of what makes the water unpleasant: what the ways are
+/// ranked by),
+/// `relaxed` (it had to consider water that only may be deep enough),
+/// `start_snap_m`, `end_snap_m` — or, without a route, `no_route`: `"not_connected"` or `"blocked"`. `ValueError` with
 /// the reason when the file cannot be used.
 ///
 /// The answer is NOT checked against the charts: that is [`MeshCheck`]'s,
@@ -131,7 +135,7 @@ fn mesh_status<'py>(
     iala_region, avoid_depth_m, avoid_depth_weight, prefer_depth_m, prefer_depth_weight,
     shallow_avoidance_radius_m, shallow_avoidance_weight, buoyage_avoidance_radius_m,
     buoyage_avoidance_weight, tss_avoidance_weight, caution_area_avoidance_weight,
-    low_confidence_survey_avoidance_weight,
+    low_confidence_survey_avoidance_weight, turn_m, max_ways=1,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn mesh_route<'py>(
@@ -160,6 +164,8 @@ fn mesh_route<'py>(
     tss_avoidance_weight: f64,
     caution_area_avoidance_weight: f64,
     low_confidence_survey_avoidance_weight: f64,
+    turn_m: f64,
+    max_ways: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
     let key = artifact_key_arg(key)?;
     let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
@@ -183,28 +189,39 @@ fn mesh_route<'py>(
             shoal_radius_m: shallow_avoidance_radius_m,
             buoy: buoyage_avoidance_weight,
             buoy_radius_m: buoyage_avoidance_radius_m,
+            turn_m,
         },
     };
     let avoid: Vec<P> = avoid.into_iter().map(world).collect();
     let found = py.detach(|| {
         let open = store::open(&path, identity, key.as_ref()).map_err(PyValueError::new_err)?;
-        PyResult::Ok(mesh::find_route(
+        PyResult::Ok(mesh::find_ways(
             &open,
             &params,
             world(start),
             world(end),
             snap_m,
             &avoid,
+            max_ways,
         ))
     })?;
     let d = PyDict::new(py);
     match found {
-        Ok(r) => {
-            let waypoints: Vec<_> = r.points.into_iter().map(lonlat).collect();
-            d.set_item("waypoints", waypoints)?;
-            d.set_item("relaxed", r.relaxed)?;
-            d.set_item("start_snap_m", r.start_moved_m)?;
-            d.set_item("end_snap_m", r.end_moved_m)?;
+        Ok(found) => {
+            let ways = found
+                .into_iter()
+                .map(|r| {
+                    let way = PyDict::new(py);
+                    let waypoints: Vec<_> = r.points.into_iter().map(lonlat).collect();
+                    way.set_item("waypoints", waypoints)?;
+                    way.set_item("worth_m", r.worth_m)?;
+                    way.set_item("relaxed", r.relaxed)?;
+                    way.set_item("start_snap_m", r.start_moved_m)?;
+                    way.set_item("end_snap_m", r.end_moved_m)?;
+                    PyResult::Ok(way)
+                })
+                .collect::<PyResult<Vec<_>>>()?;
+            d.set_item("ways", ways)?;
         }
         Err(why) => d.set_item(
             "no_route",

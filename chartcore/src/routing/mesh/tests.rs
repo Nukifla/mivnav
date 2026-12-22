@@ -1,6 +1,7 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use super::store::{self, OpenMesh};
@@ -92,12 +93,24 @@ fn params() -> LayerParams {
             shoal_radius_m: 300.0,
             buoy: 2.0,
             buoy_radius_m: 40.0,
+            turn_m: 15.0,
         },
     }
 }
 
 fn boat(required_depth_m: f64) -> ConstraintParams {
     fixtures::params(required_depth_m)
+}
+
+fn find_route(
+    mesh: &OpenMesh,
+    p: &LayerParams,
+    from: P,
+    to: P,
+    snap_m: f64,
+    avoid: &[P],
+) -> Result<MeshRoute, NoRoute> {
+    Ok(find_ways(mesh, p, from, to, snap_m, avoid, 1)?.swap_remove(0))
 }
 
 fn west_to_east(mesh: &OpenMesh, p: &LayerParams) -> Result<MeshRoute, NoRoute> {
@@ -379,4 +392,122 @@ fn a_real_harbour_route_is_legal() {
     )
     .expect("into the harbour basin");
     assert!(!blocked(&cell, &boat(0.5), &r));
+}
+
+fn ways(mesh: &OpenMesh, avoid: &[P], max: usize) -> Result<Vec<MeshRoute>, NoRoute> {
+    let (from, to) = (at(-2500.0, 0.0), at(2500.0, 0.0));
+    find_ways(mesh, &params(), from, to, 300.0, avoid, max)
+}
+
+#[test]
+fn ways_agree_with_a_search_of_all_the_water() {
+    let shoal = |east, north, half| {
+        let attrs = [
+            ("drval1", AttrValue::Float(0.0)),
+            ("drval2", AttrValue::Float(1.0)),
+        ];
+        area("DEPARE", east, north, half, &attrs)
+    };
+    for cell in [
+        sea(vec![]),
+        sea(vec![area("LNDARE", 0.0, 100.0, 400.0, &[])]),
+        sea(vec![buoy(0.0, 60.0, 2), buoy(0.0, -60.0, 1)]),
+        sea(vec![
+            shoal(-800.0, 300.0, 500.0),
+            shoal(700.0, -400.0, 600.0),
+        ]),
+    ] {
+        let mesh = meshed(&cell);
+        let found = &ways(&mesh, &[], 1).expect("a way")[0];
+        assert!(!found.relaxed);
+        let (layer, none) = (mesh.layer(&params()), HashSet::new());
+        let search = search::Search::new(&layer, &none);
+        let (from, to) = (found.points[0], found.points[found.points.len() - 1]);
+        let ends = search.ends(from, to, 100.0).expect("both in the water");
+        let chain = search.chain(ends.0, ends.1).expect("a chain");
+        let last = (ends.1.at, ends.1.tri);
+        let rough = trip::leaving(&chain).chain([last]).collect();
+        let line = band::pull_tight(&search, rough);
+        let long: f64 = line.windows(2).map(|l| dist(l[0].at, l[1].at)).sum();
+        let full = (long + band::cost(&search, &line)) / 2.0;
+        assert!(
+            found.worth_m < full * 1.005,
+            "worth {}, a search of all the water {full}",
+            found.worth_m
+        );
+        assert!(!blocked(&cell, &boat(2.8), found));
+    }
+}
+
+#[test]
+fn an_island_can_be_passed_on_either_side() {
+    let mesh = meshed(&sea(vec![area("LNDARE", 0.0, 100.0, 1000.0, &[])]));
+    let found = ways(&mesh, &[], 3).expect("ways");
+    assert_eq!(found.len(), 2, "round the north and round the south");
+    let north = found.iter().map(north_at_centre);
+    let mut north: Vec<f64> = north.collect();
+    north.sort_by(f64::total_cmp);
+    assert!(north[0] < -900.0 && north[1] > 1100.0, "{north:?}");
+    assert!(
+        length(&found[0]) < length(&found[1]),
+        "the best comes first"
+    );
+    let sea = meshed(&sea(vec![]));
+    assert_eq!(ways(&sea, &[], 3).expect("a way").len(), 1);
+}
+
+#[test]
+fn pleasant_water_does_not_buy_a_far_longer_way() {
+    // Straight on: 3.5 m deep. Round the land north of it: 10 m, but twice
+    // as far. By the line's own prices the way round is the cheaper.
+    let shallow = [
+        ("drval1", AttrValue::Float(3.5)),
+        ("drval2", AttrValue::Float(4.0)),
+    ];
+    let mut f = vec![area("LNDARE", 0.0, 0.0, 2000.0, &[])];
+    f.push(area("DEPARE", 0.0, -2500.0, 500.0, &shallow));
+    f.push(area("DEPARE", -1000.0, -2500.0, 500.0, &shallow));
+    f.push(area("DEPARE", 1000.0, -2500.0, 500.0, &shallow));
+    let mesh = meshed(&sea(f));
+    let (from, to) = (at(-2300.0, -2500.0), at(2300.0, -2500.0));
+    let p = LayerParams {
+        weights: Weights {
+            avoid_depth: 5.0,
+            ..params().weights
+        },
+        ..params()
+    };
+    let best = find_route(&mesh, &p, from, to, 100.0, &[]).expect("a way");
+    assert!(length(&best) < 5000.0, "{} m", length(&best));
+}
+
+#[test]
+fn a_passage_far_narrower_than_a_patch_is_not_lost() {
+    // Two lands 40 m apart, in cells of 350 m, and no other way.
+    let land = |north| area("LNDARE", 0.0, north, 1500.0, &[]);
+    let mesh = meshed(&sea(vec![land(1520.0), land(-1520.0)]));
+    let found = ways(&mesh, &[], 3).expect("through the gap");
+    assert_eq!(found.len(), 1);
+    assert!(north_at_centre(&found[0]).abs() < 20.0);
+}
+
+#[test]
+fn ways_keep_off_what_is_refused() {
+    let mesh = meshed(&sea(vec![area("LNDARE", 0.0, 100.0, 1000.0, &[])]));
+    let mut avoid = vec![];
+    for _ in 0..4 {
+        let points = ways(&mesh, &avoid, 1).expect("a way").swap_remove(0).points;
+        let layer = mesh.layer(&params());
+        let near = |q: &P| layer.net().tris_near(*q, 0.0).into_iter();
+        for q in &avoid {
+            let t = near(q)
+                .find(|t| mesh.mesh.contains(*t, *q))
+                .expect("in the mesh");
+            let v = mesh.mesh.corners(t);
+            let through = |l: &[P]| (0..3).any(|i| crosses(l[0], l[1], v[i], v[(i + 1) % 3]));
+            assert!(!points.windows(2).any(through), "through a refused spot");
+        }
+        let mid = points.len() / 2;
+        avoid.push(lerp(points[mid - 1], points[mid], 0.5));
+    }
 }

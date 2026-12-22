@@ -9,6 +9,9 @@ standard router obeys, built from the CURRENT cells of every installed set
 under the route. A leg that fails is fed back as a place to avoid and the
 search runs again. A route that still fails is never returned.
 
+Where two ways that differ in kind (round Skagen, or through the Limfjord)
+are close, it gives both, best first, each checked the same way.
+
 It answers or says why not (:class:`MeshUnavailable`); the caller then plans
 with the standard router and passes the reason on as a warning. Reasons are:
 no usable mesh, both ends not on one chart set's mesh, no way through, a
@@ -32,6 +35,15 @@ from .mivnav_artifact import UnusableChartSetId, artifact_dir, mesh_path
 
 #: Searches per chart set: the first, and after each failed check.
 MAX_ATTEMPTS = 9
+#: Of those, how many may go to making another way legal once the best is.
+MAX_EXTRA_ATTEMPTS = 2
+#: Ways given at most.
+MAX_WAYS = 3
+#: What a course change must save, in metres of pleasant water, per unit of
+#: ``turn_cost_weight``: at the default 2.0 about 40 % fewer bends than with
+#: next to nothing, for 0.5 % more of everything else (Danish set).
+TURN_M_PER_WEIGHT = 100.0
+MIN_TURN_M = 15.0
 
 
 class MeshUnavailable(Exception):
@@ -89,10 +101,11 @@ def plan_on_mesh(
     data_root: Path,
     chart_sets: list[tuple[str, int]],
     timings: Timings,
-) -> MeshRoute:
-    """A legal route from ``a`` to ``b`` on the first of ``chart_sets``
+) -> list[MeshRoute]:
+    """Legal routes from ``a`` to ``b`` on the first of ``chart_sets``
     (``(id, sequence)``, best first) that has one, else
-    :class:`MeshUnavailable`."""
+    :class:`MeshUnavailable`. The best comes first, then other ways worth
+    choosing from, if any."""
     if cfg.artifact_catzoc_allowance_mode != "off":
         raise MeshUnavailable("it does not support a survey-quality (CATZOC) allowance")
     if not chart_sets:
@@ -117,7 +130,7 @@ def plan_on_mesh(
 
 def _on_one_set(
     ocharts, a, b, cfg, data_root, set_id, sequence, boat, checker, timings
-) -> MeshRoute:
+) -> list[MeshRoute]:
     try:
         path = mesh_path(data_root, set_id)
     except UnusableChartSetId as e:
@@ -129,43 +142,62 @@ def _on_one_set(
         raise MeshUnavailable("its routing mesh is not built yet")
 
     snap_m = max(cfg.artifact_endpoint_grace_radius_m, 1.0)
+
+    def search(avoid):
+        return chartcore.mesh_route(
+            path,
+            set_id,
+            sequence,
+            (a.lon, a.lat),
+            (b.lon, b.lat),
+            key=key,
+            avoid=avoid,
+            snap_m=snap_m,
+            **boat,
+            iala_region=cfg.iala_region,
+            avoid_depth_m=cfg.avoid_depth_below_m,
+            avoid_depth_weight=cfg.avoid_depth_weight,
+            prefer_depth_m=cfg.soft_prefer_depth_below_m,
+            prefer_depth_weight=cfg.soft_prefer_depth_weight,
+            shallow_avoidance_radius_m=cfg.shallow_avoidance_radius_m,
+            shallow_avoidance_weight=cfg.shallow_avoidance_weight,
+            buoyage_avoidance_radius_m=cfg.buoyage_avoidance_radius_m,
+            buoyage_avoidance_weight=cfg.buoyage_avoidance_weight,
+            tss_avoidance_weight=cfg.tss_avoidance_weight,
+            caution_area_avoidance_weight=cfg.caution_area_avoidance_weight,
+            low_confidence_survey_avoidance_weight=cfg.low_confidence_survey_avoidance_weight,
+            turn_m=max(cfg.turn_cost_weight * TURN_M_PER_WEIGHT, MIN_TURN_M),
+            max_ways=MAX_WAYS,
+        )
+
+    def checked(way: dict, checker: _RouteChecker) -> tuple[MeshRoute, int, list]:
+        """The route, how many of its legs fail, and where."""
+        blocked, band, manual, points = checker.check(way["waypoints"])
+        route = MeshRoute(
+            chart_set_id=set_id,
+            waypoints=way["waypoints"],
+            check_manually=[m or d for m, d in zip(manual, band)],
+            depth_band=band,
+            start_snap_m=way["start_snap_m"],
+            end_snap_m=way["end_snap_m"],
+        )
+        return route, sum(blocked), points
+
     avoid: list[tuple[float, float]] = []
-    failing = 0
+    failing = extra = 0
+    legal: list[MeshRoute] = []
     for attempt in range(MAX_ATTEMPTS):
         t0 = time.monotonic()
         try:
-            found = chartcore.mesh_route(
-                path,
-                set_id,
-                sequence,
-                (a.lon, a.lat),
-                (b.lon, b.lat),
-                key=key,
-                avoid=avoid,
-                snap_m=snap_m,
-                **boat,
-                iala_region=cfg.iala_region,
-                avoid_depth_m=cfg.avoid_depth_below_m,
-                avoid_depth_weight=cfg.avoid_depth_weight,
-                prefer_depth_m=cfg.soft_prefer_depth_below_m,
-                prefer_depth_weight=cfg.soft_prefer_depth_weight,
-                shallow_avoidance_radius_m=cfg.shallow_avoidance_radius_m,
-                shallow_avoidance_weight=cfg.shallow_avoidance_weight,
-                buoyage_avoidance_radius_m=cfg.buoyage_avoidance_radius_m,
-                buoyage_avoidance_weight=cfg.buoyage_avoidance_weight,
-                tss_avoidance_weight=cfg.tss_avoidance_weight,
-                caution_area_avoidance_weight=cfg.caution_area_avoidance_weight,
-                low_confidence_survey_avoidance_weight=(
-                    cfg.low_confidence_survey_avoidance_weight
-                ),
-            )
+            found = search(avoid)
         except ValueError as e:  # stale, foreign, damaged, …
             raise MeshUnavailable(f"its routing mesh cannot be used ({e})") from e
         no_route = found.get("no_route")
-        detail = no_route or f"{len(found['waypoints']) - 1} legs"
+        ways = found.get("ways", [])
+        detail = no_route or ", ".join(f"{len(w['waypoints']) - 1} legs" for w in ways)
         timings.record("mesh_search", t0, f"{set_id}, try {attempt + 1}: {detail}")
         if no_route is not None:
-            if failing:
+            if legal or failing:
                 break
             if no_route == "not_connected":
                 raise MeshUnavailable(
@@ -173,19 +205,29 @@ def _on_one_set(
                     f"destination, or one of them is over {snap_m:.0f} m from such water"
                 )
             raise MeshUnavailable("no way through for this boat")
-        waypoints = found["waypoints"]
-        blocked, band, manual, points = checker.check(waypoints)
-        failing = sum(blocked)
-        if not failing:
-            return MeshRoute(
-                chart_set_id=set_id,
-                waypoints=waypoints,
-                check_manually=[m or d for m, d in zip(manual, band)],
-                depth_band=band,
-                start_snap_m=found["start_snap_m"],
-                end_snap_m=found["end_snap_m"],
-            )
-        avoid.extend(points)
+        best, failing, points = checked(ways[0], checker)
+        if failing:
+            if legal:
+                break
+            avoid.extend(points)
+            continue
+        routes, refused = [best], []
+        for way in ways[1:]:
+            # Another way is over other cells: a checker of its own, so the
+            # two sets of constraints are never in memory together for long.
+            route, fails, points = checked(way, _RouteChecker(ocharts, boat, timings))
+            if fails:
+                refused.extend(points)
+            else:
+                routes.append(route)
+        if len(routes) > len(legal):
+            legal = routes
+        if not refused or extra == MAX_EXTRA_ATTEMPTS:
+            break
+        extra += 1
+        avoid.extend(refused)
+    if legal:
+        return legal
     raise MeshUnavailable(
         f"{failing} leg(s) of its route cross charted danger and could not be moved clear"
     )

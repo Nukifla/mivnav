@@ -73,7 +73,7 @@
 
 use crate::model::Cell;
 use crate::routing::hazards::{
-    entry_prohibited, finish_union, push_areas, push_preferred_route_geometry,
+    asks_for_caution, entry_prohibited, finish_union, push_areas, push_preferred_route_geometry,
     push_soft_avoid_geometry, restricts_passage, HazardIndex, ENTRY_RESTRICTABLE_CLASSES,
 };
 
@@ -335,7 +335,9 @@ pub fn build_caution_union(cell: &Cell) -> Option<HazardIndex> {
     for f in &cell.features {
         let acronym = f.acronym.as_str();
         if CAUTION_AVOID_CLASSES.contains(&acronym) {
-            push_soft_avoid_geometry(f, &mut polys);
+            if asks_for_caution(f) {
+                push_soft_avoid_geometry(f, &mut polys);
+            }
         } else if ENTRY_RESTRICTABLE_CLASSES.contains(&acronym)
             && acronym != "MIPARE" // firing areas: routed straight through
             && !entry_prohibited(f)
@@ -621,6 +623,38 @@ mod tests {
                 "{class} must join the caution union"
             );
         }
+    }
+
+    #[test]
+    fn a_caution_area_about_the_bottom_only_is_not_avoided() {
+        let costs = |text: Option<&str>| {
+            let mut f = area_feature("CTNARE", LAT, LON, 200.0);
+            if let Some(t) = text {
+                f.attributes
+                    .insert("INFORM".into(), AttrValue::Str(t.into()));
+            }
+            build_caution_union(&cell(vec![f])).is_some()
+        };
+        for text in [
+            "Anchoring, fishing and seabed operations not advisable.",
+            "Anchoring and fishing not advisable",
+            "Anchoring to be avoided",
+            "Warning against anchoring, fishing with bottom-trawling fishing equipment, and \
+             seabed activities due to the suspected presence of seabed mines or other \
+             explosive ordnance.",
+        ] {
+            assert!(!costs(Some(text)), "{text}");
+        }
+        for text in [
+            "Danger area",
+            "Navigation to be avoided",
+            "Explosives",
+            "Until 1 May, dredging in the area. Anchoring prohibited.",
+            "Until further notice, a marine farm has been reported in the area",
+        ] {
+            assert!(costs(Some(text)), "{text}");
+        }
+        assert!(costs(None), "no text says nothing");
     }
 
     #[test]

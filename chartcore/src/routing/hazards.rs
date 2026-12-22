@@ -964,6 +964,89 @@ pub(crate) fn restricts_passage(f: &Feature) -> bool {
     }
 }
 
+/// Words a caution area's text is made of when it only concerns the bottom:
+/// what not to do there …
+const BOTTOM_WORK: [&str; 7] = [
+    "anchoring",
+    "anchor",
+    "fishing",
+    "trawling",
+    "seabed",
+    "sea-bed",
+    "bottom-trawling",
+];
+/// … and what else may be said about that.
+const BOTTOM_TALK: [&str; 45] = [
+    "a",
+    "activities",
+    "activity",
+    "advisable",
+    "advised",
+    "advisible",
+    "against",
+    "and",
+    "any",
+    "are",
+    "area",
+    "avoided",
+    "be",
+    "bottom",
+    "due",
+    "equipment",
+    "explosive",
+    "explosives",
+    "forbidden",
+    "gas",
+    "gear",
+    "in",
+    "is",
+    "mines",
+    "not",
+    "of",
+    "operations",
+    "or",
+    "ordnance",
+    "other",
+    "possible",
+    "presence",
+    "prohibited",
+    "recommended",
+    "should",
+    "suspected",
+    "the",
+    "this",
+    "to",
+    "war",
+    "warning",
+    "with",
+    "within",
+    "on",
+    "all",
+];
+
+/// Is a caution area (`CTNARE`) only about the bottom ("Anchoring, fishing
+/// and seabed operations not advisable")? Then it is nothing to a boat
+/// sailing over it (user decision 2026-12-22). The class has no attribute
+/// for this, only free text (`INFORM`), so every word must be a known one:
+/// text that says anything more, or none at all, keeps the area.
+fn concerns_bottom_only(f: &Feature) -> bool {
+    let Some(text) = f.attr("INFORM").and_then(AttrValue::as_str) else {
+        return false;
+    };
+    let text = text.to_lowercase();
+    let words = || {
+        text.split(|c: char| !(c.is_alphanumeric() || c == '-'))
+            .filter(|w| !w.is_empty())
+    };
+    words().any(|w| BOTTOM_WORK.contains(&w))
+        && words().all(|w| BOTTOM_WORK.contains(&w) || BOTTOM_TALK.contains(&w))
+}
+
+/// Is an `ACHARE`/`CTNARE` a reason to go round?
+pub(crate) fn asks_for_caution(f: &Feature) -> bool {
+    f.acronym != "CTNARE" || !concerns_bottom_only(f)
+}
+
 pub(crate) fn entry_prohibited(f: &Feature) -> bool {
     f.attr("RESTRN")
         .and_then(AttrValue::as_int_list)

@@ -408,6 +408,25 @@ describe("Go to (straight line) and the overlay's data", () => {
     const wpFeatures = pushed.filter((f) => f.properties.kind === "wp");
     expect(wpFeatures.map((f) => f.properties.id).sort()).toEqual(["preview-from", "preview-to"]);
   });
+
+  test("updateRouteData draws each other way as a line of its own kind", () => {
+    const fakeModel = {
+      route: () => null,
+      activeWaypoint: () => null,
+      otherWays: () => [[{ lng: 179, lat: 1 }, { lng: -179, lat: 2 }]],
+    } as unknown as Parameters<typeof updateRouteData>[1];
+    let pushed: { properties: { kind: string }; geometry: { coordinates: unknown } }[] = [];
+    const fakeMap = {
+      getSource: () => ({
+        setData: (fc: { features: typeof pushed }) => {
+          pushed = fc.features;
+        },
+      }),
+    };
+    updateRouteData(fakeMap as unknown as Parameters<typeof updateRouteData>[0], fakeModel);
+    expect(pushed.map((f) => f.properties.kind)).toEqual(["other"]);
+    expect(pushed[0]!.geometry.coordinates).toEqual([[179, 1], [181, 2]]); // the short way round
+  });
 });
 
 // `course` defaults to `null` — no SignalK course reported — so every

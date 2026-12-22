@@ -515,7 +515,6 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     control: { kind: "number", min: 0, max: 5, step: 0.1, as: "field" },
     label: "Turn-cost strength",
     help: "Prefer fewer, gentler turns: a sharp turn costs more than a gentle bend. A necessary sharp turn is still taken.",
-    disabledWhen: usesMesh,
     order: 58.6,
     default: 0,
     coerce: (raw) => coerceFiniteNumber(raw, 0),

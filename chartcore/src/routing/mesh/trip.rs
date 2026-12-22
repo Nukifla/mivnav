@@ -1,0 +1,304 @@
+// chartcore — chart decode and tiling core for mivnav
+// SPDX-License-Identifier: GPL-2.0-only
+
+//! The network of ways ([`super::net`]) as one trip sees it: without what is
+//! banned, and with the trip's two ends hooked on.
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
+use rayon::prelude::*;
+
+use super::net::{end, Link, Net};
+use super::search::{End, Search};
+use super::{crosses, NONE, P};
+
+/// The network minus the triangles banned for this trip.
+pub(super) struct Trip<'a> {
+    pub(super) net: &'a Net,
+    pub(super) search: &'a Search<'a>,
+    /// Patches holding a banned triangle: not used as such, but
+    hurt: HashSet<u32>,
+    /// their neighbours are linked past what is banned in them.
+    past: HashMap<u32, Vec<Link>>,
+    shut: Vec<[P; 3]>,
+}
+
+impl<'a> Trip<'a> {
+    pub(super) fn new(search: &'a Search<'a>) -> Trip<'a> {
+        let layer = search.layer;
+        let net = layer.net();
+        let mut trip = Trip {
+            net,
+            search,
+            hurt: HashSet::new(),
+            past: HashMap::new(),
+            shut: search
+                .banned
+                .iter()
+                .map(|t| layer.mesh.corners(*t))
+                .collect(),
+        };
+        if trip.shut.is_empty() {
+            return trip;
+        }
+        let of = |t: &u32| net.patch_of[*t as usize];
+        trip.hurt = search
+            .banned
+            .iter()
+            .map(of)
+            .filter(|p| *p != NONE)
+            .collect();
+        // Round every group of hurt patches that touch: link what lies on its
+        // rim right through it, pair by pair.
+        let mut pairs: Vec<(u32, u32, HashSet<u32>)> = vec![];
+        let mut left = trip.hurt.clone();
+        while let Some(&first) = left.iter().min() {
+            left.remove(&first);
+            let (mut group, mut rim) = (vec![first], HashSet::new());
+            let mut i = 0;
+            while i < group.len() {
+                for q in net.touching(layer, group[i]) {
+                    if left.remove(&q) {
+                        group.push(q);
+                    } else if !trip.hurt.contains(&q) {
+                        rim.insert(q);
+                    }
+                }
+                i += 1;
+            }
+            let group: HashSet<u32> = group.into_iter().collect();
+            for &p in &rim {
+                let higher = rim.iter().filter(|q| **q > p);
+                pairs.extend(higher.map(|&q| (p, q, group.clone())));
+            }
+        }
+        // Patches next to each other whose leg happens to cut a hurt one.
+        for &p in &trip.around(trip.hurt.iter().copied()) {
+            let cut = |l: &&Link| {
+                l.to > p
+                    && !trip.hurt.contains(&p)
+                    && !trip.hurt.contains(&l.to)
+                    && trip.is_shut(p, l.to)
+            };
+            pairs.extend(
+                net.links_of(p)
+                    .iter()
+                    .filter(cut)
+                    .map(|l| (p, l.to, HashSet::new())),
+            );
+        }
+        let mut links: Vec<(u32, u32, f32)> = pairs
+            .into_par_iter()
+            .filter_map(|(p, q, mut only)| {
+                only.extend([p, q]);
+                let kept = search.within(&net.patch_of, &only);
+                let (cost, _) = kept.chain_cost(trip.anchor(p), trip.anchor(q))?;
+                Some((p, q, cost as f32))
+            })
+            .collect();
+        // Sets come in any order; routes must not.
+        links.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
+        for (p, q, cost) in links {
+            trip.past.entry(p).or_default().push(Link { to: q, cost });
+            trip.past.entry(q).or_default().push(Link { to: p, cost });
+        }
+        trip
+    }
+
+    pub(super) fn anchor(&self, p: u32) -> End {
+        let (at, tri) = self.net.anchors[p as usize];
+        end(at, tri)
+    }
+
+    /// Is a link of no use: into a hurt patch, or by a leg through something
+    /// banned?
+    fn is_shut(&self, p: u32, q: u32) -> bool {
+        if self.shut.is_empty() {
+            return false;
+        }
+        if self.hurt.contains(&q) {
+            return true;
+        }
+        let (a, b) = (
+            self.net.anchors[p as usize].0,
+            self.net.anchors[q as usize].0,
+        );
+        self.shut
+            .iter()
+            .any(|v| (0..3).any(|i| crosses(a, b, v[i], v[(i + 1) % 3])))
+    }
+
+    /// Some patches and all they are linked to.
+    pub(super) fn around(&self, patches: impl IntoIterator<Item = u32>) -> HashSet<u32> {
+        let mut out = HashSet::new();
+        for p in patches {
+            out.insert(p);
+            out.extend(self.net.links_of(p).iter().map(|l| l.to));
+        }
+        out
+    }
+
+    /// The anchors one can start from at `e`, and what getting there costs.
+    pub(super) fn hooks(&self, e: &End) -> Vec<(u32, f64)> {
+        let home = self.net.patch_of[e.tri as usize];
+        let near = self.around([home]);
+        let mut to_try: Vec<u32> = near.iter().copied().collect();
+        to_try.sort_unstable();
+        let kept = self.search.within(&self.net.patch_of, &near);
+        let mut out = vec![];
+        for p in to_try.into_iter().filter(|p| !self.hurt.contains(p)) {
+            let to = self.anchor(p);
+            let leg = self.search.walk(e.at, e.tri, to.at, f64::MAX).map(|w| w.0);
+            // One hook at least, however crooked: home, or all round a home
+            // with something banned in it.
+            let crooked = p == home || self.hurt.contains(&home);
+            let cost = match leg {
+                None if crooked => kept.chain_cost(*e, to).map(|c| c.0),
+                leg => leg,
+            };
+            out.extend(cost.map(|c| (p, c)));
+        }
+        out
+    }
+
+    /// The line along a way: from anchor to anchor, each point with the
+    /// triangle the leg leaving it starts in.
+    pub(super) fn line(&self, ends: &(End, End), path: &[u32]) -> Option<Vec<(P, u32)>> {
+        let mut out = vec![];
+        let mut here = ends.0;
+        for next in path.iter().map(|p| self.anchor(*p)).chain([ends.1]) {
+            if self
+                .search
+                .walk(here.at, here.tri, next.at, f64::MAX)
+                .is_some()
+            {
+                out.push((here.at, here.tri));
+            } else {
+                let of = |e: End| self.net.patch_of[e.tri as usize];
+                let mut only = self.around([of(here), of(next)]);
+                only.extend(&self.hurt);
+                let kept = self.search.within(&self.net.patch_of, &only);
+                out.extend(leaving(&kept.chain(here, next)?));
+            }
+            here = next;
+        }
+        out.push((here.at, here.tri));
+        Some(out)
+    }
+}
+
+/// The points of a chain but its last, each with the triangle the leg leaving
+/// it starts in: a chain names the one each point was reached through.
+pub(super) fn leaving(chain: &[(P, u32)]) -> impl Iterator<Item = (P, u32)> + use<'_> {
+    chain.windows(2).map(|c| (c[0].0, c[1].1))
+}
+
+/// Cheapest cost from one end to every anchor, and through which.
+pub(super) struct Tree {
+    pub(super) cost: Vec<f32>,
+    pub(super) via: Vec<u32>,
+}
+
+impl Tree {
+    pub(super) fn grow(trip: &Trip, hooks: &[(u32, f64)]) -> Tree {
+        let (net, n) = (trip.net, trip.net.len());
+        let mut t = Tree {
+            cost: vec![f32::INFINITY; n],
+            via: vec![NONE; n],
+        };
+        let mut heap = BinaryHeap::new();
+        // Whole decimetres order the heap: integers sort faster than floats.
+        let key = |c: f32| (c * 10.0) as u32;
+        for &(p, c) in hooks {
+            t.cost[p as usize] = c as f32;
+            heap.push(Reverse((key(c as f32), p)));
+        }
+        while let Some(Reverse((k, p))) = heap.pop() {
+            let c = t.cost[p as usize];
+            if k > key(c) {
+                continue;
+            }
+            let mut relax = |l: &Link, through: bool| {
+                let there = c + l.cost;
+                if there < t.cost[l.to as usize] && (through || !trip.is_shut(p, l.to)) {
+                    t.cost[l.to as usize] = there;
+                    t.via[l.to as usize] = p;
+                    heap.push(Reverse((key(there), l.to)));
+                }
+            };
+            for l in net.links_of(p) {
+                relax(l, false);
+            }
+            for l in trip.past.get(&p).into_iter().flatten() {
+                relax(l, true);
+            }
+        }
+        t
+    }
+
+    /// For every patch, the last of `trunk` on the way to it.
+    pub(super) fn leaves(&self, trunk: &HashSet<u32>) -> Vec<u32> {
+        const UNKNOWN: u32 = NONE - 1;
+        let mut at = vec![UNKNOWN; self.via.len()];
+        trunk.iter().for_each(|t| at[*t as usize] = *t);
+        let mut chain = vec![];
+        for mut p in 0..at.len() as u32 {
+            while p != NONE && at[p as usize] == UNKNOWN {
+                chain.push(p);
+                p = self.via[p as usize];
+            }
+            let last = if p == NONE { NONE } else { at[p as usize] };
+            chain.drain(..).for_each(|c| at[c as usize] = last);
+        }
+        at
+    }
+
+    /// Stretches where the cheapest ways out (this tree) and the cheapest
+    /// ways back run along the same links: the first patch of each, and what
+    /// the stretch costs. It belongs to a way nobody would leave for a short
+    /// cut, so every way worth knowing has one.
+    pub(super) fn plateaus<'a>(&'a self, back: &'a Tree) -> impl Iterator<Item = (u32, f32)> + 'a {
+        let shared = |p: u32| {
+            let next = back.via[p as usize];
+            next != NONE && self.via[next as usize] == p
+        };
+        let first = move |p: &u32| {
+            let before = self.via[*p as usize];
+            shared(*p) && (before == NONE || !shared(before))
+        };
+        (0..self.via.len() as u32).filter(first).map(move |p| {
+            let mut last = p;
+            while shared(last) {
+                last = back.via[last as usize];
+            }
+            (p, self.cost[last as usize] - self.cost[p as usize])
+        })
+    }
+
+    /// To `p` from the last of `trunk` on the way, or from the root.
+    pub(super) fn path_from(&self, mut p: u32, trunk: &HashSet<u32>) -> Vec<u32> {
+        let mut out = vec![p];
+        while self.via[p as usize] != NONE && !trunk.contains(&p) {
+            p = self.via[p as usize];
+            out.push(p);
+        }
+        out.reverse();
+        out
+    }
+
+    /// From the tree's root to `p`.
+    pub(super) fn path(&self, p: u32) -> Vec<u32> {
+        self.path_from(p, &HashSet::new())
+    }
+
+    /// The cheapest way from the root to one of `hooks`.
+    pub(super) fn best(&self, hooks: &[(u32, f64)]) -> Option<Vec<u32>> {
+        hooks
+            .iter()
+            .map(|(p, c)| (*p, f64::from(self.cost[*p as usize]) + c))
+            .filter(|x| x.1.is_finite())
+            .min_by(|x, y| x.1.total_cmp(&y.1))
+            .map(|x| self.path(x.0))
+    }
+}

@@ -97,7 +97,6 @@ describe("the plugin's config slice", () => {
       "routing.fairway_preference_weight",
       "routing.mivnav_beam_m",
       "routing.mivnav_directional_rules",
-      "routing.turn_cost_weight",
     ]);
   });
 
