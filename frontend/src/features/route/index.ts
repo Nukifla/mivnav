@@ -461,6 +461,9 @@ export interface RouteOverlay {
   /** Other ways the planner offers, each a line to draw faintly under the
    * route. Empty when there is no choice to make. */
   otherWays?: Accessor<readonly (readonly GeoPoint[])[]>;
+  /** `route` is a plan still being made (`RouteEditSession.sketch`): its
+   * bends are passing thoughts and get no dots. */
+  sketching?: Accessor<boolean>;
 }
 
 /** What a route EDITOR lends the overlay while it is open — the autorouting
@@ -474,6 +477,10 @@ export interface RouteEditSession {
    * its provisional dashed line until the real one is saved and followed.
    * Not an edit: `editing` stays false. Optional for older sessions. */
   pending?: Accessor<Route | null>;
+  /** The draft (or `pending`) as far as it is planned, while it is: drawn in
+   * its place, never saved or followed. Its unchecked legs are `approximate`.
+   * Null when there is nothing better to show than the route itself. */
+  sketch?: Accessor<Route | null>;
   previewFrom: RouteOverlay["previewFrom"];
   previewTo: RouteOverlay["previewTo"];
   otherWays?: RouteOverlay["otherWays"];
@@ -865,7 +872,7 @@ export function createRoutes(deps: {
   });
 
   const shownRoute = createMemo<Route | null>(() => {
-    const d = draft() ?? session()?.pending?.() ?? null;
+    const d = session()?.sketch?.() ?? draft() ?? session()?.pending?.() ?? null;
     if (d) return d;
     const hidden = deps.hiddenRouteId?.();
     const a = activeRoute();
@@ -1035,6 +1042,7 @@ export function createRoutes(deps: {
     previewFrom: () => session()?.previewFrom() ?? null,
     previewTo: () => session()?.previewTo() ?? null,
     otherWays: () => session()?.otherWays?.() ?? [],
+    sketching: () => !!session()?.sketch?.(),
     following,
     hasFix,
     goStraight,

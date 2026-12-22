@@ -3,7 +3,9 @@
 
 //! Python bindings of the mesh router ([`crate::routing::mesh`]).
 
+use std::panic::resume_unwind;
 use std::path::PathBuf;
+use std::sync::mpsc::channel;
 use std::sync::Mutex;
 
 use pyo3::exceptions::PyValueError;
@@ -129,6 +131,9 @@ fn mesh_status<'py>(
 /// `max_ways=0` only gets the mesh ready for this boat, so the next route is
 /// found at once; the points are not looked at.
 ///
+/// `sketch(points)` is called with the best way as it takes shape, several
+/// times: a rough one first, each better than the one before.
+///
 /// The answer is NOT checked against the charts: that is [`MeshCheck`]'s,
 /// whose blocked points go back in as `avoid`.
 #[pyfunction]
@@ -138,7 +143,7 @@ fn mesh_status<'py>(
     iala_region, avoid_depth_m, avoid_depth_weight, prefer_depth_m, prefer_depth_weight,
     shallow_avoidance_radius_m, shallow_avoidance_weight, buoyage_avoidance_radius_m,
     buoyage_avoidance_weight, tss_avoidance_weight, caution_area_avoidance_weight,
-    low_confidence_survey_avoidance_weight, turn_m, max_ways=1,
+    low_confidence_survey_avoidance_weight, turn_m, max_ways=1, sketch=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn mesh_route<'py>(
@@ -169,6 +174,7 @@ fn mesh_route<'py>(
     low_confidence_survey_avoidance_weight: f64,
     turn_m: f64,
     max_ways: usize,
+    sketch: Option<Py<PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let key = artifact_key_arg(key)?;
     let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
@@ -200,17 +206,30 @@ fn mesh_route<'py>(
         let open = store::open(&path, identity, key.as_ref()).map_err(PyValueError::new_err)?;
         if max_ways == 0 {
             open.prepare(&params);
-            return Ok(Ok(vec![]));
+            return PyResult::Ok(Ok(vec![]));
         }
-        PyResult::Ok(mesh::find_ways(
-            &open,
-            &params,
-            world(start),
-            world(end),
-            snap_m,
-            &avoid,
-            max_ways,
-        ))
+        let (from, to) = (world(start), world(end));
+        let find = |show: mesh::Sketch| {
+            mesh::find_ways(&open, &params, from, to, snap_m, &avoid, max_ways, show)
+        };
+        let Some(sketch) = sketch else {
+            return Ok(find(&|_| ()));
+        };
+        // Python is called from here, never from a search thread: one that
+        // waits for the interpreter could hold up whoever has it.
+        let (send, sketches) = channel::<Vec<P>>();
+        std::thread::scope(|s| {
+            let search = s.spawn(move || {
+                find(&|way| {
+                    let _ = send.send(way);
+                })
+            });
+            for way in sketches {
+                let points: Vec<_> = way.into_iter().map(lonlat).collect();
+                Python::attach(|py| sketch.call1(py, (points,)).map(drop))?;
+            }
+            Ok(search.join().unwrap_or_else(|p| resume_unwind(p)))
+        })
     })?;
     let d = PyDict::new(py);
     match found {

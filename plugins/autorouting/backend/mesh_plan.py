@@ -64,6 +64,17 @@ class MeshRoute:
     end_snap_m: float
 
 
+class Progress:
+    """Told how a plan gets on, on the planning thread. This one ignores it."""
+
+    def sketch(self, waypoints: list[tuple[float, float]]) -> None:
+        """The best way as far as it is known: NOT checked against the
+        charts. Empty: the last one led nowhere."""
+
+    def checked(self, routes: list[MeshRoute]) -> None:
+        """Every way that passed the check so far, the best first."""
+
+
 class _RouteChecker:
     """The hard constraints of the cells under a route, rebuilt only when a
     new proposal leaves the cells already read."""
@@ -101,6 +112,7 @@ def plan_on_mesh(
     data_root: Path,
     chart_sets: list[tuple[str, int]],
     timings: Timings,
+    progress: Progress | None = None,
 ) -> list[MeshRoute]:
     """Legal routes from ``a`` to ``b`` on the first of ``chart_sets``
     (``(id, sequence)``, best first) that has one, else
@@ -110,15 +122,17 @@ def plan_on_mesh(
         raise MeshUnavailable("it does not support a survey-quality (CATZOC) allowance")
     if not chart_sets:
         raise MeshUnavailable("no installed chart set covers this trip")
+    progress = progress or Progress()
     boat = _boat(cfg, required_depth_m)
     checker = _RouteChecker(ocharts, boat, timings)
     reasons: list[str] = []
     for set_id, sequence in chart_sets:
         try:
             return _on_one_set(
-                ocharts, a, b, cfg, data_root, set_id, sequence, boat, checker, timings
+                ocharts, a, b, cfg, data_root, set_id, sequence, boat, checker, timings, progress
             )
         except MeshUnavailable as e:
+            progress.sketch([])
             reasons.append(f"{set_id}: {e}")
     raise MeshUnavailable("; ".join(reasons))
 
@@ -153,7 +167,7 @@ def _boat(cfg: RoutingConfig, required_depth_m: float) -> dict:
 
 
 def _searcher(ocharts, boat: dict, cfg: RoutingConfig, data_root: Path, set_id: str, sequence: int):
-    """``search(start, end, avoid, max_ways)`` on a chart set's mesh, points
+    """``search(start, end, avoid, max_ways, sketch)`` on a chart set's mesh, points
     as ``(lon, lat)``: ``chartcore.mesh_route`` for this boat and settings."""
     try:
         path = mesh_path(data_root, set_id)
@@ -165,7 +179,7 @@ def _searcher(ocharts, boat: dict, cfg: RoutingConfig, data_root: Path, set_id: 
     if not path.exists():
         raise MeshUnavailable("its routing mesh is not built yet")
 
-    def search(start, end, avoid, max_ways) -> dict:
+    def search(start, end, avoid, max_ways, sketch=None) -> dict:
         return chartcore.mesh_route(
             path,
             set_id,
@@ -190,6 +204,7 @@ def _searcher(ocharts, boat: dict, cfg: RoutingConfig, data_root: Path, set_id: 
             low_confidence_survey_avoidance_weight=cfg.low_confidence_survey_avoidance_weight,
             turn_m=max(cfg.turn_cost_weight * TURN_M_PER_WEIGHT, MIN_TURN_M),
             max_ways=max_ways,
+            sketch=sketch,
         )
 
     return search
@@ -200,7 +215,7 @@ def _snap_m(cfg: RoutingConfig) -> float:
 
 
 def _on_one_set(
-    ocharts, a, b, cfg, data_root, set_id, sequence, boat, checker, timings
+    ocharts, a, b, cfg, data_root, set_id, sequence, boat, checker, timings, progress
 ) -> list[MeshRoute]:
     search = _searcher(ocharts, boat, cfg, data_root, set_id, sequence)
 
@@ -223,7 +238,9 @@ def _on_one_set(
     for attempt in range(MAX_ATTEMPTS):
         t0 = time.monotonic()
         try:
-            found = search((a.lon, a.lat), (b.lon, b.lat), avoid, MAX_WAYS)
+            # Once a way has passed, nothing less is shown any more.
+            sketch = None if legal else progress.sketch
+            found = search((a.lon, a.lat), (b.lon, b.lat), avoid, MAX_WAYS, sketch)
         except ValueError as e:  # stale, foreign, damaged, …
             raise MeshUnavailable(f"its routing mesh cannot be used ({e})") from e
         no_route = found.get("no_route")
@@ -246,6 +263,8 @@ def _on_one_set(
             avoid.extend(points)
             continue
         routes, refused = [best], []
+        if not legal:
+            progress.checked(routes)
         for way in ways[1:]:
             # Another way is over other cells: a checker of its own, so the
             # two sets of constraints are never in memory together for long.
@@ -254,6 +273,8 @@ def _on_one_set(
                 refused.extend(points)
             else:
                 routes.append(route)
+                if len(routes) > len(legal):
+                    progress.checked(routes)
         if len(routes) > len(legal):
             legal = routes
         if not refused or extra == MAX_EXTRA_ATTEMPTS:

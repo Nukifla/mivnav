@@ -46,11 +46,16 @@ const LAID_OUT: usize = 4;
 /// How far off the network's idea of a way may be.
 const ROUGH: f64 = 1.1;
 
+/// Shown a way that is not finished.
+pub type Sketch<'a> = &'a (dyn Fn(Vec<P>) + Sync);
+
 /// Up to `max` ways from `from` to `to` that differ in kind, not in detail:
 /// the best first, `Ok` never empty. `params.relaxed` is ignored: strict
 /// first, relaxed when strict finds nothing (or would move an end where
 /// relaxed need not). Ends move at most `snap_m`. `avoid`: points an earlier
-/// answer was refused at; the triangles they lie in are closed.
+/// answer was refused at; the triangles they lie in are closed. `sketch` is
+/// shown the best way as it takes shape: roughly, pulled tight, chosen.
+#[allow(clippy::too_many_arguments)]
 pub fn find_ways(
     mesh: &OpenMesh,
     params: &LayerParams,
@@ -59,6 +64,7 @@ pub fn find_ways(
     snap_m: f64,
     avoid: &[P],
     max: usize,
+    sketch: Sketch,
 ) -> Result<Vec<MeshRoute>, NoRoute> {
     let banned = |layer: &Layer| {
         let at = |p: &P| {
@@ -68,7 +74,7 @@ pub fn find_ways(
         avoid.iter().filter_map(at).collect()
     };
     strict_first(mesh, params, from, to, snap_m, banned, |search, ends| {
-        solve(search, ends, max)
+        solve(search, ends, max, sketch)
     })
 }
 
@@ -118,13 +124,17 @@ impl Laid {
         })
     }
 
+    fn points(&self) -> Vec<P> {
+        self.line.iter().map(|b| b.at).collect()
+    }
+
     fn spots(&self, search: &Search) -> Vec<(P, u32)> {
         let line: Vec<(P, u32)> = self.line.iter().map(|b| (b.at, b.tri)).collect();
         spots(search, &line)
     }
 }
 
-fn solve(search: &Search, ends: &(End, End), max: usize) -> Vec<(Vec<P>, f64)> {
+fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<(Vec<P>, f64)> {
     let trip = Trip::new(search);
     let mut found: Vec<Laid> = direct(&trip, ends).into_iter().collect();
     let hooks = (trip.hooks(&ends.0), trip.hooks(&ends.1));
@@ -133,11 +143,20 @@ fn solve(search: &Search, ends: &(End, End), max: usize) -> Vec<(Vec<P>, f64)> {
         || Tree::grow(&trip, &hooks.1),
     );
     if let Some(path) = out.best(&hooks.1) {
+        let anchors = path.iter().map(|p| trip.net.anchors[*p as usize].0);
+        sketch(
+            [ends.0.at]
+                .into_iter()
+                .chain(anchors)
+                .chain([ends.1.at])
+                .collect(),
+        );
         let lay = |p: &Vec<u32>| Laid::new(search, trip.line(ends, p)?);
         // The way itself, and what became of it: when a rival round the
         // other side of something big won, both are ways worth giving.
         let best = || {
             let first = lay(&path)?;
+            sketch(first.points());
             let better = beat_rivals(&trip, &out, &back, &path, &first.line);
             Some([Some(first), better.and_then(|l| Laid::of(search, l))])
         };
@@ -163,12 +182,15 @@ fn solve(search: &Search, ends: &(End, End), max: usize) -> Vec<(Vec<P>, f64)> {
     let mut out: Vec<Laid> = out.into_iter().map(|o| o.0).collect();
     out.sort_by(|a, b| a.worth.total_cmp(&b.worth));
     keep_useful(&mut out, |l| (l.long, l.worth), 1.0, max);
+    if let Some(best) = out.first() {
+        sketch(best.points());
+    }
     let mut out: Vec<Laid> = out
         .into_par_iter()
         .filter_map(|l| Laid::of(search, look_closer(&trip, l.line)))
         .collect();
     out.sort_by(|a, b| a.worth.total_cmp(&b.worth));
-    let way = |l: &Laid| (l.line.iter().map(|b| b.at).collect(), l.worth);
+    let way = |l: &Laid| (l.points(), l.worth);
     out.iter().map(way).collect()
 }
 

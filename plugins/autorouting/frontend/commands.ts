@@ -47,7 +47,7 @@ export function editorCommands(deps: CommandDeps, model: RouteEditorModel): Comm
       group: "Chart modes",
       hint: "Start following the route being edited",
       keywords: ["go", "follow", "activate", "start", "route"],
-      enabled: () => editing(deps),
+      enabled: () => editing(deps) && !model.planning(),
       run: (ctx) => {
         void model.saveAndFollow();
         ctx.close();

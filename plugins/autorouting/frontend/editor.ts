@@ -45,6 +45,7 @@ import {
   prepareRouting,
   type PlanFetch,
   type PlannedWay,
+  type PlanProgress,
 } from "./routing";
 
 /** The `route-edit` mode's id. */
@@ -108,6 +109,44 @@ export function routeFromPlan(
 const GO_HERE_PENDING_ID = "go-here-pending";
 
 /** A fresh, empty route with a client-minted id (idempotent PUT — see routes.py). */
+/** How far the plan of one leg between two stops has got. */
+interface Sketch {
+  fromId: string;
+  toId: string;
+  /** From one stop to the other. */
+  points: readonly GeoPoint[];
+  /** Per leg of `points`: not known to be clear. */
+  approximate: readonly boolean[];
+  others: readonly GeoPoint[][];
+}
+
+const sketchOf = (ends: Pick<Sketch, "fromId" | "toId">, p: PlanProgress): Sketch => ({
+  ...ends,
+  points: p.waypoints,
+  approximate: p.waypoints.slice(1).map(() => !p.checked),
+  others: p.others,
+});
+
+/** `route`, whose stops still have plain lines between them, with the bends
+ * `sketches` know of. */
+function withSketches(route: Route, sketches: readonly Sketch[]): Route {
+  const waypoints = route.waypoints.flatMap((w, i) => {
+    const before = route.waypoints[i - 1];
+    const s = sketches.find((o) => o.toId === w.id && o.fromId === before?.id);
+    if (!s || s.points.length < 2) return [w];
+    const bends = s.points.slice(1, -1).map((p, k) => ({
+      id: `${s.fromId}-sketch-${k}`,
+      name: "Waypoint",
+      lat: p.lat,
+      lon: p.lng,
+      approximate: s.approximate[k] ?? false,
+      stop: false,
+    }));
+    return [...bends, { ...w, approximate: s.approximate[s.points.length - 2] ?? false }];
+  });
+  return { ...route, waypoints };
+}
+
 const newRoute = (mintId: () => string): Route => ({
   id: mintId(),
   name: "",
@@ -405,7 +444,9 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = undefined;
-      void persist();
+      // Not the provisional lines of a plan being made: the real ones come.
+      if (planning()) scheduleSave();
+      else void persist();
     }, SAVE_DEBOUNCE_MS);
   };
   onCleanup(() => clearTimeout(saveTimer));
@@ -462,9 +503,10 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
   const planLegOrFallback = async (
     from: GeoPoint,
     to: GeoPoint,
+    onProgress: (p: PlanProgress) => void,
   ): Promise<{ points: GeoPoint[]; approx: readonly boolean[]; ways: readonly PlannedWay[] }> => {
     try {
-      const p = await planRoute(from, to, undefined, fetchImpl);
+      const p = await planRoute(from, to, undefined, fetchImpl, false, onProgress);
       if (planIsUnreachable(p)) {
         deps.notify?.({
           id: "route-plan-hazard",
@@ -490,10 +532,11 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
    * `stop: false` (a fresh id, generic name) — the same per-waypoint
    * `approximate` convention `routeFromPlan` uses (waypoint `i`'s flag is the
    * INCOMING leg's). A single seed needs no planning at all. Legs with more
-   * than one way are added to `choices`. */
+   * than one way are added to `choices`. `show` is told how each leg gets on. */
   const rebuildFromStops = async (
     stops: readonly StopSeed[],
     choices: WayChoice[],
+    show: (sketch: Sketch) => void,
   ): Promise<Waypoint[]> => {
     if (stops.length === 0) return [];
     if (stops.length === 1) {
@@ -504,7 +547,11 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     for (let i = 0; i < stops.length - 1; i++) {
       const a = stops[i]!;
       const b = stops[i + 1]!;
-      const { points, approx, ways } = await planLegOrFallback(a.point, b.point);
+      const ends = { fromId: a.id, toId: b.id };
+      const { points, approx, ways } = await planLegOrFallback(a.point, b.point, (p) =>
+        show(sketchOf(ends, p)),
+      );
+      show({ ...ends, points, approximate: approx, others: ways.slice(1).map((w) => w.waypoints) });
       if (ways.length > 1) choices.push({ fromId: a.id, toId: b.id, ways, chosen: 0 });
       // `points[0]` is `a` — already pushed as the previous pair's own
       // endpoint for every pair but the first, so only the FIRST pair
@@ -524,6 +571,22 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
   /** The stops a person actually chose, in route order — `RoutesModel`'s own
    * doc has the full contract. */
   const draftStops = createMemo<Waypoint[]>(() => draft()?.waypoints.filter((w) => w.stop) ?? []);
+
+  // How far the legs being planned have got: for the draft, and for "Go here".
+  // Only ever drawn. The draft itself keeps its plain provisional lines until
+  // the plan is done, so a line nobody checked cannot be saved or followed.
+  const [sketches, setSketches] = createSignal<readonly Sketch[]>([]);
+  const [goHereSketch, setGoHereSketch] = createSignal<Sketch | null>(null);
+  let rebuildSeq = 0;
+  const shownSketches = createMemo<readonly Sketch[]>(() => {
+    if (draft()) return sketches();
+    const s = goHereSketch();
+    return s ? [s] : [];
+  });
+  const sketch = createMemo<Route | null>(() => {
+    const route = draft() ?? goHerePending();
+    return route && shownSketches().length > 0 ? withSketches(route, shownSketches()) : null;
+  });
 
   // Every choice from the last planning, and the last "Go here"'s. Only those
   // the draft really has are shown: its two stops with nothing but the chosen
@@ -548,9 +611,12 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
       })
       .sort((a, b) => at(a.fromId) - at(b.fromId));
   });
-  const otherWays = createMemo(() =>
-    wayChoices().flatMap((c) => c.ways.filter((_, i) => i !== c.chosen).map((w) => w.waypoints)),
-  );
+  const otherWays = createMemo(() => [
+    ...wayChoices().flatMap((c) =>
+      c.ways.filter((_, i) => i !== c.chosen).map((w) => w.waypoints),
+    ),
+    ...shownSketches().flatMap((s) => s.others),
+  ]);
   const chooseWay = async (fromId: string, index: number): Promise<void> => {
     const choice = wayChoices().find((c) => c.fromId === fromId);
     const way = choice?.ways[index];
@@ -625,11 +691,19 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     named?: { id: string; point: GeoPoint; alreadyNamed: boolean },
   ): Promise<Waypoint[]> => {
     setPlanningCount((n) => n + 1);
+    // Only the newest planning is shown.
+    const seq = ++rebuildSeq;
+    setSketches([]);
+    const show = (s: Sketch) => {
+      if (seq === rebuildSeq) {
+        setSketches((all) => [...all.filter((o) => o.fromId !== s.fromId), s]);
+      }
+    };
     try {
       const namePromise =
         named && !named.alreadyNamed ? nearestPlace(named.point, fetchImpl) : Promise.resolve(null);
       const choices: WayChoice[] = [];
-      const [resolved, waypoints] = await Promise.all([namePromise, rebuildFromStops(seeds, choices)]);
+      const [resolved, waypoints] = await Promise.all([namePromise, rebuildFromStops(seeds, choices, show)]);
       setKnownChoices(choices);
       if (!resolved || !named) return waypoints;
       // The real re-plan already carries the coordinate label baked in (it
@@ -637,6 +711,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
       // upgrade just that one waypoint now that a real name is in.
       return waypoints.map((w) => (w.id === named.id ? { ...w, name: resolved.title } : w));
     } finally {
+      if (seq === rebuildSeq) setSketches([]);
       setPlanningCount((n) => n - 1);
     }
   };
@@ -927,6 +1002,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
    * #RT-GONAV, passes it); omitted, the smart `goTarget` (nearest-or-first) is
    * used, which is the peek GO. */
   const go = async (targetId?: string) => {
+    if (planning()) return; // nothing checked to follow yet
     const wpId = targetId ?? goTarget();
     const id = await persist();
     if (!id || !wpId) return;
@@ -974,22 +1050,33 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     // editor shows for a stop edit (`provisionalRebuild`) — until the real
     // route is saved and followed, or the attempt ends. A newer tap owns it.
     const seq = ++goToSeq;
+    const ends = { fromId: `${GO_HERE_PENDING_ID}-from`, toId: `${GO_HERE_PENDING_ID}-to` };
+    setGoHereSketch(null);
     setGoHerePending({
       ...newRoute(() => GO_HERE_PENDING_ID),
       name: label?.trim() || "Go here",
       waypoints: provisionalRebuild([
-        { id: `${GO_HERE_PENDING_ID}-from`, label: "Boat", point: from },
-        { id: `${GO_HERE_PENDING_ID}-to`, label: label?.trim() || "Go here", point: to },
+        { id: ends.fromId, label: "Boat", point: from },
+        { id: ends.toId, label: label?.trim() || "Go here", point: to },
       ]),
     });
     try {
-      return await planAndFollow(from, to, label);
+      return await planAndFollow(from, to, label, (p) => {
+        if (seq === goToSeq) setGoHereSketch(sketchOf(ends, p));
+      });
     } finally {
-      if (seq === goToSeq) setGoHerePending(null);
+      if (seq === goToSeq) {
+        setGoHerePending(null);
+        setGoHereSketch(null);
+      }
     }
   };
-  const planAndFollow = async (from: GeoPoint, to: GeoPoint, label?: string): Promise<boolean> => {
-
+  const planAndFollow = async (
+    from: GeoPoint,
+    to: GeoPoint,
+    label: string | undefined,
+    onProgress: (p: PlanProgress) => void,
+  ): Promise<boolean> => {
     // Ask the real hazard-avoiding search first; fall back to the plain
     // straight line only if the REQUEST ITSELF fails (network/server
     // error) — the router finding no safe path is a different, already-
@@ -999,7 +1086,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
     let built: { route: Route; activeWaypointId: string };
     let ways: readonly PlannedWay[] = [];
     try {
-      const plan = await planRoute(from, to, undefined, fetchImpl);
+      const plan = await planRoute(from, to, undefined, fetchImpl, false, onProgress);
       built = routeFromPlan(
         plan.waypoints,
         { route: GO_HERE_ROUTE_ID, waypointIds: plan.waypoints.map(() => mintId()) },
@@ -1333,6 +1420,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
   const model: RouteEditorModel = {
     draft,
     pending: goHerePending,
+    sketch,
     editing: () => !!draft(),
     previewFrom,
     previewTo,

@@ -241,7 +241,7 @@ const SheetSummary: Component<{ route: RouteEditorModel; depart: Accessor<number
         <button
           type="button"
           class={`${TOPBAR_BTN} border-accent bg-accent text-accent-fg`}
-          disabled={stops().length === 0}
+          disabled={stops().length === 0 || m.planning()}
           onClick={() => void m.saveAndFollow()}
         >
           Go
@@ -733,7 +733,7 @@ const SheetSections: Component<{
           <button
             type="button"
             class={BTN_PRIMARY}
-            disabled={stops().length === 0}
+            disabled={stops().length === 0 || m.planning()}
             onClick={() => void m.startRoute()}
           >
             <Navigation size={15} aria-hidden="true" />
@@ -1019,7 +1019,7 @@ const RouteBar: Component<{
               aria-label="Start route"
               title="Start route"
               class={BAR_START_BTN}
-              disabled={stops().length === 0}
+              disabled={stops().length === 0 || m.planning()}
               onClick={() => void m.startRoute()}
             >
               <Navigation size={16} aria-hidden="true" />

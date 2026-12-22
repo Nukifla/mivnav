@@ -427,6 +427,31 @@ describe("Go to (straight line) and the overlay's data", () => {
     expect(pushed.map((f) => f.properties.kind)).toEqual(["other"]);
     expect(pushed[0]!.geometry.coordinates).toEqual([[179, 1], [181, 2]]); // the short way round
   });
+
+  test("updateRouteData draws a plan in the making without dots at its bends", () => {
+    const at = (id: string, lon: number, stop: boolean) => ({ id, name: id, lat: 0, lon, stop });
+    const kinds = (sketching: boolean) => {
+      let pushed: { properties: { kind: string } }[] = [];
+      updateRouteData(
+        {
+          getSource: () => ({
+            setData: (fc: { features: typeof pushed }) => {
+              pushed = fc.features;
+            },
+          }),
+        } as unknown as Parameters<typeof updateRouteData>[0],
+        {
+          route: () => ({ id: "R", waypoints: [at("a", 0, true), at("b", 1, false), at("c", 2, true)] }),
+          activeWaypoint: () => null,
+          sketching: () => sketching,
+        } as unknown as Parameters<typeof updateRouteData>[1],
+      );
+      return pushed.map((f) => f.properties.kind);
+    };
+    expect(kinds(false).filter((k) => k === "bend")).toHaveLength(1);
+    expect(kinds(true).filter((k) => k === "bend")).toHaveLength(0);
+    expect(kinds(true)).toHaveLength(3); // the line and both stops
+  });
 });
 
 // `course` defaults to `null` — no SignalK course reported — so every
