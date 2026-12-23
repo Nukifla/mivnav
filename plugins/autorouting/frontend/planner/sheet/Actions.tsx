@@ -40,9 +40,11 @@ export function LegActions(p: { m: SheetModel; leg: number }): JSX.Element {
             type="button"
             class="ps-btn"
             onClick={() => {
+              // Read first: without the selection there is no leg here.
               const { lng, lat } = spot();
+              const index = p.leg + 1;
               ui.select(null);
-              planner.addStop({ lng, lat, name: "" }, p.leg + 1);
+              planner.addStop({ lng, lat, name: "" }, index);
             }}
           >
             Add stop here
@@ -85,8 +87,9 @@ export function StopActions(p: { m: SheetModel; stop: PlanStop; index: number })
                 class="ps-btn"
                 onClick={() => {
                   const boat = boatPlace(m.ctx);
+                  const { id } = p.stop;
                   ui.select(null);
-                  if (boat) planner.updateStop(p.stop.id, boat);
+                  if (boat) planner.updateStop(id, boat);
                 }}
               >
                 Start at the boat
@@ -112,8 +115,10 @@ export function StopActions(p: { m: SheetModel; stop: PlanStop; index: number })
             label={`Remove ${placeName(p.stop)}`}
             hint="Del"
             onClick={() => {
+              // Read first: shut, the sheet has no stop here once it is unselected.
+              const { id } = p.stop;
               ui.select(null);
-              planner.removeStop(p.stop.id);
+              planner.removeStop(id);
             }}
           >
             <Trash size={18} />
