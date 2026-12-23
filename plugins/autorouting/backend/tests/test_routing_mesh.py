@@ -230,6 +230,8 @@ def test_a_mesh_goes_when_its_chart_set_does(tmp_path: Path) -> None:
     names = [
         "oeuSENC-DK-2026-1-46-base.mesh.mivnav",
         "oeuSENC-DK-2026-1-47-base.mesh.mivnav",
+        "oeuSENC-DK-2026-1-46-base.ready.mivnav",
+        "oeuSENC-DK-2026-1-47-base.ready.mivnav",
         "oeuSENC-DK-2026-1-46-base.catzoc-off.mivnav",
     ]
     for name in names:
@@ -237,7 +239,7 @@ def test_a_mesh_goes_when_its_chart_set_does(tmp_path: Path) -> None:
     installed = {"oeuSENC-DK-2026-1-47-base": 1}
     stale = [p.name for p, _why in stale_artifacts(tmp_path, installed, None, "off")]
     # The older graph stays, as the standard router's fallback.
-    assert stale == [names[0]]
+    assert stale == [names[0], names[2]]
 
 
 # -- when it cannot answer -----------------------------------------------------
@@ -334,6 +336,57 @@ def test_preparing_opens_the_mesh_for_the_plan_that_follows(
     assert chartcore.mesh_cache_clear() is True
     settings(engine="mivnav")
     assert prepare() is False
+
+
+def _ready_file(client: TestClient) -> Path:
+    mesh = Path(client.get("/routing/mivnav/build").json()["path"])
+    return mesh.with_name(f"{_SET_ID}.ready.mivnav")
+
+
+def test_a_prepared_boat_is_kept_sealed_and_read_after_a_restart(
+    client: TestClient, settings
+) -> None:
+    def prepare() -> float:
+        chartcore.mesh_cache_clear()  # as a restart, or a quiet spell
+        assert client.post("/routing/prepare", json={}).json()["ready"] is True
+        return kept.stat().st_mtime_ns
+
+    _build(client)
+    kept = _ready_file(client)
+    assert not kept.exists()
+    first = prepare()
+    raw = kept.read_bytes()
+    assert raw[:8] == b"MIVNAVS1" and b"MIVNAV01" not in raw and b"LayerParams" not in raw
+    way = _plan(client)["waypoints"]
+    assert prepare() == first, "read, not worked out and written again"
+    assert _plan(client)["waypoints"] == way
+    settings(under_keel_margin_m=0.3)
+    assert prepare() != first, "another boat"
+    # Nothing but routes come and go from here, so no plan may write it.
+    second = kept.stat().st_mtime_ns
+    _plan(client, draft_m=0.7)
+    assert kept.stat().st_mtime_ns == second
+
+
+def test_a_licensed_boat_is_not_kept_or_read_without_the_key(client: TestClient) -> None:
+    _build(client)
+    KEYRING.reset()
+    KEYRING.source = _no_key
+    chartcore.mesh_cache_clear()
+    assert client.post("/routing/prepare", json={}).json()["ready"] is False
+    assert not _ready_file(client).exists()
+
+
+def test_a_boat_kept_on_another_machine_is_deleted(client: TestClient) -> None:
+    _build(client)
+    client.post("/routing/prepare", json={})
+    kept = _ready_file(client)
+    assert kept.exists()
+    KEYRING.reset()
+    KEYRING.source = lambda _o: b"\x01" * 32
+    _listing(client)
+    SEALER.wait(60)
+    assert not kept.exists()
 
 
 def _with_a_second_way(monkeypatch) -> list:

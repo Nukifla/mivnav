@@ -22,17 +22,20 @@ charted outlines only), or legs that cannot be made legal.
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import chartcore
 
-from .artifact_seal import artifact_access
+from .artifact_seal import ARTIFACT_LOCK, artifact_access
 from .config import RoutingConfig
 from .geo import Point
 from .hazards import Timings, _decode_cells, candidates_along
 from .mivnav_artifact import UnusableChartSetId, artifact_dir, kept_as, mesh_path
+
+log = logging.getLogger(__name__)
 
 #: Searches per chart set: the first, and after each failed check.
 MAX_ATTEMPTS = 9
@@ -172,6 +175,24 @@ def prepare_mesh(
         search((0.0, 0.0), (0.0, 0.0), [], 0)
     except ValueError as e:
         raise MeshUnavailable(f"its routing mesh cannot be used ({e})") from e
+
+
+def keep_prepared(ocharts, data_root: Path, set_id: str, sequence: int) -> None:
+    """Keep what :func:`prepare_mesh` had to work out on disk, sealed like the
+    mesh, so that after a restart or a quiet spell it is only read."""
+    try:
+        path, key = _mesh_file(ocharts, data_root, set_id)
+        # Not while a build is at work: the next time will do.
+        if not ARTIFACT_LOCK.acquire(timeout=5.0):
+            return
+        try:
+            t0 = time.monotonic()
+            if chartcore.mesh_save_ready(path, set_id, sequence, key=key):
+                log.info("routing: kept %s prepared, %.1fs", set_id, time.monotonic() - t0)
+        finally:
+            ARTIFACT_LOCK.release()
+    except (MeshUnavailable, ValueError) as e:
+        log.warning("routing: %s cannot be kept prepared: %s", set_id, e)
 
 
 def has_mesh(data_root: Path, set_id: str) -> bool:

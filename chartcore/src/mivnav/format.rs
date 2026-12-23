@@ -652,6 +652,10 @@ pub enum SectionKind {
     /// which cell is where, and the cells.
     MeshCellIndex,
     MeshCells,
+    /// In a file of its own ([`crate::routing::mesh`]'s `ready`): what one
+    /// boat's water on a mesh was worked out from, and the result.
+    ReadyFrom,
+    ReadyLayer,
     /// A tag this build does not know. Skippable by `offset`/`len`.
     Unknown(u32),
 }
@@ -677,6 +681,8 @@ impl SectionKind {
             SectionKind::MeshMarks => 15,
             SectionKind::MeshCellIndex => 16,
             SectionKind::MeshCells => 17,
+            SectionKind::ReadyFrom => 18,
+            SectionKind::ReadyLayer => 19,
             SectionKind::Unknown(tag) => tag,
         }
     }
@@ -702,6 +708,8 @@ impl SectionKind {
             15 => SectionKind::MeshMarks,
             16 => SectionKind::MeshCellIndex,
             17 => SectionKind::MeshCells,
+            18 => SectionKind::ReadyFrom,
+            19 => SectionKind::ReadyLayer,
             other => SectionKind::Unknown(other),
         }
     }
@@ -1703,6 +1711,13 @@ mod tests {
             SectionKind::Landmarks,
             SectionKind::SourceRefs,
             SectionKind::HazardRings,
+            SectionKind::MeshVertices,
+            SectionKind::MeshTriangles,
+            SectionKind::MeshMarks,
+            SectionKind::MeshCellIndex,
+            SectionKind::MeshCells,
+            SectionKind::ReadyFrom,
+            SectionKind::ReadyLayer,
             SectionKind::Unknown(FUTURE_TAG),
         ];
         for k in all {

@@ -58,7 +58,7 @@ from pathlib import Path
 
 import chartcore
 
-from .mivnav_artifact import ARTIFACT_SUFFIX, MESH_SUFFIX
+from .mivnav_artifact import ARTIFACT_SUFFIX, MESH_SUFFIX, READY_SUFFIX
 
 log = logging.getLogger(__name__)
 
@@ -186,8 +186,9 @@ def stale_artifacts(
     orphans: dict[tuple[str, str], list[tuple[tuple[int, ...], str, Path]]] = {}
     out: list[tuple[Path, str]] = []
     for name in names:
-        if name.endswith(MESH_SUFFIX) and not name.startswith("."):
-            set_id = name[: -len(MESH_SUFFIX)]
+        suffix = next((s for s in (MESH_SUFFIX, READY_SUFFIX) if name.endswith(s)), None)
+        if suffix is not None and not name.startswith("."):
+            set_id = name[: -len(suffix)]
             if set_id not in installed:
                 out.append((directory / name, f"chart set {set_id} is not installed"))
             continue
