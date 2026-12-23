@@ -74,13 +74,8 @@
 //!   ramp. (The existing algorithm blocks every `SLCONS` unconditionally;
 //!   this is the one place where the new algorithm is deliberately LESS
 //!   strict than the old, and only for values v3 names explicitly.)
-//! * **`<=`, not `<`, at the depth boundary.** v3 writes
-//!   `DRVAL1 < required_depth`. This uses `<=`, matching the
-//!   boundary-favours-caution convention `routing::hazards` already
-//!   applies throughout (`drval1 <= safety_depth_m`,
-//!   `air_draft_m >= VERCLR`) — strictly more conservative than the doc,
-//!   and consistent within the crate rather than differing by one
-//!   algorithm.
+//! * **Water charted exactly as deep as a limit is deep enough**, for the
+//!   hard limit and the soft tiers alike: see `hazards::too_shallow`.
 //! * **`MARCUL`/`FSHFAC` share `allow_restricted_entry`** with `RESARE`
 //!   `RESTRN=8` rather than getting an override of their own. One knob
 //!   for the whole MVP; splitting it later is additive.
@@ -96,7 +91,8 @@ use crate::routing::buoyage::{buoy_marks, BuoyMark};
 use crate::routing::hazards::{
     asks_for_caution, entry_prohibited, finish_union_framed, geo_ring, is_openable_bridge,
     merge_frames, push_areas, push_preferred_route_geometry, push_soft_avoid_geometry,
-    radius_world_units, restricts_passage, rings_contain, union_input_frame, UnionFrame,
+    radius_world_units, restricts_passage, rings_contain, too_shallow, union_input_frame,
+    UnionFrame,
 };
 use crate::routing::preference::CATZOC_LOW_CONFIDENCE_MIN;
 
@@ -287,12 +283,12 @@ pub struct ConstraintParams {
     /// same convention `routing::hazards`' `safety_depth_m` uses). Water
     /// charted shallower than this is a HARD block (`hard`).
     pub required_depth_m: f64,
-    /// Charted depths in `(required_depth_m, avoid_depth_m]` go to
+    /// Charted depths in `[required_depth_m, avoid_depth_m)` go to
     /// [`ArtifactConstraints::depth_avoid`] — a HEAVY soft cost the
     /// search takes only when there is no way around. `<= required_depth_m`
     /// disables the tier (it would be a subset of `hard`).
     pub avoid_depth_m: f64,
-    /// Charted depths in `(avoid_depth_m, soft_prefer_depth_m]` go to
+    /// Charted depths in `[avoid_depth_m, soft_prefer_depth_m)` go to
     /// [`ArtifactConstraints::depth_soft`] — a LIGHT "prefer deeper"
     /// nudge. `<= max(required_depth_m, avoid_depth_m)` disables it.
     pub soft_prefer_depth_m: f64,
@@ -1529,7 +1525,7 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                     let blocked = match valsou {
                         // Absence is not evidence of safety (§3.3).
                         None => true,
-                        Some(v) => da.effective_depth_m(v) <= params.required_depth_m,
+                        Some(v) => too_shallow(da.effective_depth_m(v), params.required_depth_m),
                     } || (acronym == "OBSTRN" && is_foul_obstruction(f));
                     if blocked {
                         coarsest_horizontal_m = coarsest_horizontal_m.max(da.horizontal_m);
@@ -1664,11 +1660,11 @@ enum DepthTier {
 }
 
 fn depth_tier(eff: f64, p: &ConstraintParams) -> DepthTier {
-    if eff <= p.required_depth_m {
+    if too_shallow(eff, p.required_depth_m) {
         DepthTier::Hard
-    } else if eff <= p.avoid_depth_m {
+    } else if too_shallow(eff, p.avoid_depth_m) {
         DepthTier::Avoid
-    } else if eff <= p.soft_prefer_depth_m {
+    } else if too_shallow(eff, p.soft_prefer_depth_m) {
         DepthTier::Soft
     } else {
         DepthTier::None
@@ -1945,7 +1941,7 @@ fn push_shallow_soundings(
     let r = radius_world_units(feature_centre(f), buffer_m + SOUNDING_HAZARD_RADIUS_M)
         .max(MIN_HAZARD_RADIUS_WORLD);
     for pz in points {
-        if allow.effective_depth_m(pz.z) <= required_depth_m {
+        if too_shallow(allow.effective_depth_m(pz.z), required_depth_m) {
             out.extend(
                 geo::Point::new(pz.pos.x as f64, pz.pos.y as f64)
                     .buffer(r)
@@ -1956,7 +1952,7 @@ fn push_shallow_soundings(
 }
 
 /// [`push_shallow_soundings`] for a depth-tier BAND: soundings whose
-/// CATZOC-adjusted depth is in `(lo_m, hi_m]` (`lo_m` exclusive so a
+/// CATZOC-adjusted depth is in `[lo_m, hi_m)` (`hi_m` exclusive so a
 /// sounding is only ever in one tier).
 fn push_soundings_between(
     f: &Feature,
@@ -1973,7 +1969,7 @@ fn push_soundings_between(
         .max(MIN_HAZARD_RADIUS_WORLD);
     for pz in points {
         let eff = allow.effective_depth_m(pz.z);
-        if eff > lo_m && eff <= hi_m {
+        if !too_shallow(eff, lo_m) && too_shallow(eff, hi_m) {
             out.extend(
                 geo::Point::new(pz.pos.x as f64, pz.pos.y as f64)
                     .buffer(r)
@@ -2579,6 +2575,27 @@ mod tests {
             soft_prefer_depth_m: soft,
             ..params(required)
         }
+    }
+
+    #[test]
+    fn a_limit_is_about_shallower_water_only() {
+        let at_limit = |d1| {
+            built(
+                vec![depare(LAT, LON, 200.0, d1)],
+                tiered_params(2.0, 4.0, 6.0),
+            )
+        };
+        let tiers = |c: &ArtifactConstraints| {
+            let (avoid, soft) = (
+                rings_contain(&c.depth_avoid, lat_lon_to_world(LAT, LON)),
+                soft_at(c, LAT, LON),
+            );
+            (hard_at(c, LAT, LON), avoid, soft)
+        };
+        assert_eq!(tiers(&at_limit(1.9)), (true, false, false));
+        assert_eq!(tiers(&at_limit(2.0)), (false, true, false));
+        assert_eq!(tiers(&at_limit(4.0)), (false, false, true));
+        assert_eq!(tiers(&at_limit(6.0)), (false, false, false));
     }
 
     // ── the construction family (§3.3's "omitted class") ──────────────

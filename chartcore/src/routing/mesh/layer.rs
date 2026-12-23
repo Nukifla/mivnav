@@ -69,7 +69,7 @@ pub struct Weights {
 /// Everything a [`Layer`] depends on besides the mesh.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayerParams {
-    /// Decimetres: water must be charted deeper than this.
+    /// Decimetres: water must be charted at least this deep.
     pub required_dm: i16,
     /// Decimetres. `None`: no clearance check at all.
     pub air_dm: Option<i16>,
@@ -258,7 +258,7 @@ impl Layer {
                 || (!params.allow_restricted && t.flags & FLAG_RESTRICTED != 0);
             if blocked {
                 0
-            } else if t.lo > params.required_dm {
+            } else if t.lo >= params.required_dm {
                 1
             } else if params.relaxed && t.hi > params.required_dm {
                 2
@@ -526,11 +526,10 @@ impl Layer {
         if self.open[t as usize] == 2 {
             against += DEPTH_BAND_COST;
         }
-        // At the edge too: a bank charted 4 to 6 m off an open coast is not for
-        // cutting the corner of a buoyed channel.
-        if tr.lo <= self.params.avoid_dm {
+        // A limit means shallower than it: 6 m says nothing against 6 to 10 m.
+        if tr.lo < self.params.avoid_dm {
             m += w.avoid_depth;
-        } else if tr.lo <= self.params.prefer_dm {
+        } else if tr.lo < self.params.prefer_dm {
             m += w.prefer_depth;
         }
         (m, against)

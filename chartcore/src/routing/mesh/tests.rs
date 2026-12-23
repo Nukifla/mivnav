@@ -203,6 +203,33 @@ fn draft_decides_what_is_open() {
 }
 
 #[test]
+fn a_limit_is_about_shallower_water_only() {
+    // "Stay out of 2 m" leaves 2 to 4 m open, and the check agrees.
+    let cell = strait(vec![depth(0.0, 1000.0, 2.0, 4.0)]);
+    let mesh = meshed(&cell);
+    let limit = |required_dm| LayerParams {
+        required_dm,
+        ..params()
+    };
+    let r = west_to_east(&mesh, &limit(20)).expect("route");
+    assert!(!r.relaxed);
+    assert!(!blocked(&cell, &boat(2.0), &r));
+    assert!(west_to_east(&mesh, &limit(21)).is_ok_and(|r| r.relaxed));
+
+    // Nothing against 6 to 10 m at "prefer deeper than 6", nor against
+    // 4 to 6 m at "avoid below 4": straight through.
+    for (d1, d2, prefer_dm) in [(6.0, 10.0, 60), (4.0, 6.0, 0)] {
+        let cell = sea(vec![depth(0.0, 800.0, d1, d2)]);
+        let p = LayerParams {
+            prefer_dm,
+            ..params()
+        };
+        let r = west_to_east(&meshed(&cell), &p).expect("route");
+        assert_eq!(r.points.len(), 2, "{d1} to {d2} m");
+    }
+}
+
+#[test]
 fn a_depth_range_is_a_last_resort_and_says_so() {
     let cell = strait(vec![depth(0.0, 1000.0, 2.0, 5.0)]);
     let r = west_to_east(&meshed(&cell), &params()).expect("maybe deep enough");

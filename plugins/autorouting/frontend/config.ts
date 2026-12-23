@@ -87,7 +87,7 @@ export const CATZOC_MODES = ["full", "half", "depth_only", "off"] as const;
 export const AUTOROUTING_DEFAULTS: AutoroutingConfig = {
   engine: "mivnav",
   default_draft_m: 2.0,
-  under_keel_margin_m: 1.0,
+  under_keel_margin_m: 0,
   lateral_margin_m: 0,
   air_draft_m: 0,
   shallow_avoidance_radius_m: 300,

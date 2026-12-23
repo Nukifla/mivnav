@@ -290,7 +290,7 @@ class NoWayInfo(BaseModel):
     depth_m: float | None = None
     #: The deep end of that area; the same as ``depth_m`` for a sounding.
     depth_max_m: float | None = None
-    #: The water this boat needs: it must be deeper than this.
+    #: The water this boat needs: it must be at least this deep.
     need_m: float
 
 
@@ -378,7 +378,7 @@ class ProfileResponse(BaseModel):
     end_depth_max_m: float | None = None
     #: The last point is on land.
     land: bool = False
-    #: What this boat needs: more than this.
+    #: What this boat needs: at least this.
     need_m: float
 
 

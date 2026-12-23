@@ -217,7 +217,7 @@ fn ways_in(layer: &Layer, deep: &impl Fn(u32) -> bool, asked_dm: i16) -> HashMap
         }
         let (m, at, gate) = steps[i];
         done.insert(t, (m, gate));
-        let shallow = mesh.tris[t as usize].lo <= asked_dm;
+        let shallow = mesh.tris[t as usize].lo < asked_dm;
         let dear = if shallow { 1.0 + SHALLOW_COST } else { 1.0 };
         for (n, edge) in sides(t) {
             let leg = dist(at, edge);
