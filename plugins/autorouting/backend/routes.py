@@ -1702,6 +1702,14 @@ def _no_way_info(why: NoWay | None, draft_m: float, cfg: RoutingConfig) -> NoWay
     )
 
 
+#: Farther than this the standard router is not asked where the mesh router
+#: found no way: it has to read every chart along it, 6 GB of them and minutes
+#: from Aarhus to Bergen, which leaves the Pi no memory for anything else.
+_STANDARD_FAR_M = 60 * _METRES_PER_NM
+#: The same while the mesh router cannot be asked, its map being built, say.
+_STANDARD_FARTHEST_M = 150 * _METRES_PER_NM
+
+
 def _plan_live(
     ocharts: OchartsService,
     a: Point,
@@ -1819,6 +1827,11 @@ def _plan(
             if why is not None and why.kind in SHALLOW:
                 # The boat would run aground: no router changes that.
                 return _straight(a, b, why, refused, draft_m, cfg)
+            far_m = _STANDARD_FAR_M if why is not None else _STANDARD_FARTHEST_M
+            if haversine_m(a, b) > far_m and cfg.artifact_catzoc_allowance_mode == "off":
+                answer = _straight(a, b, why, refused, draft_m, cfg)
+                answer.live_unavailable = False
+                return answer
             log.info("routing: the mesh router gave up, using the standard one: %s", refused)
     with _turn(_STANDARD_GATE, timings, gone):
         response = _plan_via_mivnav(

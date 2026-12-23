@@ -53,6 +53,7 @@ mod index;
 pub mod layer;
 mod net;
 mod node;
+pub mod passage;
 pub mod profile;
 mod ready;
 mod rivals;

@@ -652,6 +652,9 @@ pub enum SectionKind {
     /// which cell is where, and the cells.
     MeshCellIndex,
     MeshCells,
+    /// Which places on a square's edge are joined by water
+    /// ([`crate::routing::mesh::passage`]).
+    MeshSides,
     /// In a file of its own ([`crate::routing::mesh`]'s `ready`): what one
     /// boat's water on a mesh was worked out from, and the result.
     ReadyFrom,
@@ -683,6 +686,7 @@ impl SectionKind {
             SectionKind::MeshCells => 17,
             SectionKind::ReadyFrom => 18,
             SectionKind::ReadyLayer => 19,
+            SectionKind::MeshSides => 20,
             SectionKind::Unknown(tag) => tag,
         }
     }
@@ -710,6 +714,7 @@ impl SectionKind {
             17 => SectionKind::MeshCells,
             18 => SectionKind::ReadyFrom,
             19 => SectionKind::ReadyLayer,
+            20 => SectionKind::MeshSides,
             other => SectionKind::Unknown(other),
         }
     }
@@ -1718,6 +1723,7 @@ mod tests {
             SectionKind::MeshCells,
             SectionKind::ReadyFrom,
             SectionKind::ReadyLayer,
+            SectionKind::MeshSides,
             SectionKind::Unknown(FUTURE_TAG),
         ];
         for k in all {

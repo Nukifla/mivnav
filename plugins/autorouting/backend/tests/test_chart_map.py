@@ -80,6 +80,24 @@ def test_no_more_is_opened_than_fits(end: Point) -> None:
     assert big.for_trip([]) == []
 
 
+def test_a_trip_round_a_peninsula_opens_the_way_round_it() -> None:
+    size = chart_map.OPEN_BYTES // 40
+    big = _map(size)
+    west, east = Point(56.0, 5.5), Point(56.0, 12.5)
+    all_water, tip = (1 << 64) - 1, 59.0
+    straight = big.for_trip([west, east])
+    for s in big.squares:
+        w, south, e, _ = chartcore.mesh_square_box(s)
+        land = w < 9.0 < e and south < tip
+        big.sides[s] = [] if land else [(0, all_water), (1, all_water)]
+    big._ways.clear()
+    files = big.for_trip([west, east])
+    over = big.squares[chart_map._at(Point(tip + 0.3, 9.0))][0]
+    assert over in files and over not in straight
+    assert len(files) * size <= chart_map.OPEN_BYTES
+    assert big.for_trip([west, Point(56.05, 12.4)], open_now=files) == files
+
+
 def test_what_is_open_is_left_for_a_trip_it_does_not_hold() -> None:
     big = _map(chart_map.OPEN_BYTES // 40)
     here = Point(56.1, 10.3)
