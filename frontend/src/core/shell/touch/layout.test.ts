@@ -66,14 +66,14 @@ describe("touchLayout", () => {
       expect(sizePx(l, "M").w).toBeLessThanOrEqual(l.panel.w - 2 * l.padX + 0.01);
     }
   });
-  test("a phone: one row for two, two rows for up to five", () => {
+  test("a phone: always one row, up to five", () => {
     const five = touchLayout({ w: 390, h: 844 }, 5);
     const seven = touchLayout({ w: 390, h: 844 }, 7);
     expect(seven).toEqual(five);
-    expect(new Set(seven.slots.map((s) => s.y)).size).toBe(2);
-    expect(seven.shelf).toBe(120);
+    for (let n = 1; n <= 5; n++) expect(new Set(touchLayout({ w: 390, h: 844 }, n).slots.map((s) => s.y)).size).toBe(1);
+    expect(seven.shelf).toBe(94);
     expect(touchLayout({ w: 390, h: 844 }, 2).shelf).toBe(78);
-    expect(touchLayout({ w: 390, h: 844 }, 5, { top: 47, right: 0, bottom: 34, left: 0 }).shelf).toBe(138);
+    expect(touchLayout({ w: 390, h: 844 }, 5, { top: 47, right: 0, bottom: 34, left: 0 }).shelf).toBe(112);
     expect(touchLayout({ w: 1180, h: 820 }, 7).slots.length).toBe(7);
   });
   test("a phone on its side has its shelf at the side", () => {

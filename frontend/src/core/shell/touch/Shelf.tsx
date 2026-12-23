@@ -175,9 +175,12 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; bar: Bar; ref: (el: HTML
     );
   };
 
-  /** The badge that takes it off stands at the end of its name. */
+  /** The badge that takes it off stands at the end of its name, or of its
+   * column, clear of the next name. */
   const badgeX = (id: string): number => {
     const s = bar.stand(id);
+    const q = bar.slot(id);
+    if (bar.order().length > 2) return Math.min(q.x + q.w - 8, t.L().panel.w - 18) - q.x - 22;
     return s ? Math.min(s.x + s.w + 2, t.L().panel.w - 18) - bar.slot(id).x - 22 : 0;
   };
 

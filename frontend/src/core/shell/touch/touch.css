@@ -290,14 +290,6 @@
   font-weight: 600;
   color: var(--v-ntl);
 }
-.ts-rule {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  height: 1px;
-  background: color-mix(in oklab, var(--color-fg-2) 14%, var(--color-chrome-2));
-  pointer-events: none;
-}
 .ts-marks {
   pointer-events: none;
 }
@@ -305,10 +297,10 @@
   opacity: 0;
 }
 /* On the way up a number leaves its name, and its plate closes round it. */
-.ts:not([data-bent]) :is(.ts-nm, .ts-age, .ts-rule, .ts-marks) {
+.ts:not([data-bent]) :is(.ts-nm, .ts-age, .ts-marks) {
   transition: opacity 0.16s 0.1s;
 }
-.ts[data-risen] :is(.ts-nm, .ts-age, .ts-rule, .ts-marks) {
+.ts[data-risen] :is(.ts-nm, .ts-age, .ts-marks) {
   opacity: 0;
   transition-delay: 0s;
 }
@@ -316,7 +308,7 @@
   transition: clip-path 0.16s;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ts :is(.ts-nm, .ts-age, .ts-rule, .ts-marks, .ts-pl) {
+  .ts :is(.ts-nm, .ts-age, .ts-marks, .ts-pl) {
     transition: none !important;
   }
 }
