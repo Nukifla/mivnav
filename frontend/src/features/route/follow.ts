@@ -11,7 +11,7 @@ import type { Accessor } from "solid-js";
 import type { Notice } from "../../core/chrome/notices";
 import type { GeoPoint } from "../../core/chrome/geo";
 import type { Route, RoutesClient } from "../../core/routes";
-import { nearestLegTargetIndex } from "./index";
+import { nearestLegTargetIndex, steerable, steerIndex } from "./index";
 
 /** A route's display name — the same fallback the route list uses. */
 export const followName = (r: Route): string => r.name.trim() || "Untitled route";
@@ -35,21 +35,26 @@ const wpLabel = (r: Route, i: number): string => r.waypoints[i]?.name.trim() || 
  *   (XTE) from the start. A boat that is genuinely elsewhere can press
  *   "Previous waypoint" to steer to point 1 first.
  * - A one-point route has only that point: 0. Empty: -1.
+ * - Never a point on land (`steerable`): the next one after it, else the last
+ *   before it.
  */
 export function followStartIndex(boat: GeoPoint | null, waypoints: Route["waypoints"]): number {
   if (waypoints.length === 0) return -1;
   if (waypoints.length === 1) return 0;
-  if (!boat) return 1;
+  if (!boat) return steerIndex(waypoints, 1);
   const i = nearestLegTargetIndex(boat, waypoints);
-  return i >= 0 ? i : 1;
+  return steerIndex(waypoints, i >= 0 ? i : 1);
 }
 
-/** The index `delta` waypoints from `index` on a route of `count` points, or
- * null when that steps off either end (no wrap: past the last point there is
- * nothing to follow, before the first there is nothing to go back to). */
-export function skipTarget(index: number, count: number, delta: number): number | null {
-  const j = index + delta;
-  return index >= 0 && j >= 0 && j < count ? j : null;
+/** The next (+1) or previous (-1) point from `index` the boat can be steered
+ * to, or null when there is none that way (no wrap: past the last point there
+ * is nothing to follow, before the first there is nothing to go back to). */
+export function skipTarget(index: number, waypoints: Route["waypoints"], delta: 1 | -1): number | null {
+  if (index < 0) return null;
+  const ok = steerable(waypoints);
+  let j = index + delta;
+  while (ok[j] === false) j += delta;
+  return ok[j] ? j : null;
 }
 
 /** The followed leg as positions on its route — what the controls need. */
@@ -140,7 +145,7 @@ export function createFollow(deps: {
     const route = client.routes().find((r) => r.id === routeId);
     const i = route ? route.waypoints.findIndex((w) => w.id === waypointId) : -1;
     if (!route || i < 0) return false;
-    return activate(route, i, `Following ${followName(route)}`);
+    return activate(route, steerIndex(route.waypoints, i), `Following ${followName(route)}`);
   };
 
   const skip = async (delta: 1 | -1): Promise<boolean> => {
@@ -148,7 +153,7 @@ export function createFollow(deps: {
     await client.refresh();
     const l = legOf();
     if (!l) return false;
-    const j = skipTarget(l.index, l.route.waypoints.length, delta);
+    const j = skipTarget(l.index, l.route.waypoints, delta);
     if (j === null) return false;
     return activate(l.route, j, delta > 0 ? "Skipped to the next waypoint" : "Back to the previous waypoint");
   };

@@ -7,14 +7,14 @@ const NOW = 1_750_000_000_000;
 const pt = (id: string, name: string, lat: number, lon: number) => ({ id, name, lat, lon });
 const route = { id: "r", name: "", plan_speed_kn: 6, rev: 1, updated: 0, waypoints: [pt("a", "A", 58, 10), pt("b", "", 58.1, 10), pt("c", "C", 58.1, 10.2)] };
 
-function make(index = 1) {
+function make(index = 1, waypoints: (typeof route)["waypoints"][number][] = route.waypoints) {
   const [self, setSelf] = createSignal<Record<string, unknown> | null>({ lat: 58.05, lng: 10, sogMs: 5.14444 });
   const [age, setAge] = createSignal<number | null>(null);
   const calls: string[] = [];
   const nav = createRouteNav({
     signalk: { self, fixAge: () => null, fixLost: () => false, gnssSettings: () => ({ delay_s: 15 }) } as unknown as SignalKState,
     model: {
-      followLeg: () => ({ route, index, mode: "line" }),
+      followLeg: () => ({ route: { ...route, waypoints }, index, mode: "line" }),
       skipWaypoint: async (n: number) => (calls.push(`skip ${n}`), true),
       startAt: async (r: string, w: string) => (calls.push(`${r} ${w}`), true),
       stopFollowing: async () => (calls.push("stop"), true),
@@ -83,3 +83,20 @@ test("actions go to the route model", () =>
     expect(calls).toEqual(["skip 1", "skip -1", "r c", "stop"]);
     done();
   }));
+
+test("an end on land is no mark, until something steers there", () => {
+  const land = [...route.waypoints, { ...pt("d", "Land", 58.2, 10.2), approximate: true }];
+  createRoot((done) => {
+    const { nav } = make(2, land);
+    expect(nav.marks().map((m) => m.id)).toEqual(["a", "b", "c"]);
+    expect(nav.turnDeg()).toBeNull();
+    expect(nav.live()!.dtgNm).toBeCloseTo(nav.live()!.dtwNm, 9);
+    done();
+  });
+  createRoot((done) => {
+    const { nav } = make(3, land);
+    expect(nav.marks().length).toBe(4);
+    expect(nav.live()).not.toBeNull();
+    done();
+  });
+});

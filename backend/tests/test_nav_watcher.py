@@ -230,6 +230,21 @@ def test_an_arrival_notification_triggers_the_lightweight_advance(harness: Calla
     assert publish_spy.calls == []
 
 
+def test_an_arrival_never_steers_on_to_a_point_on_land(harness: Callable) -> None:
+    runtime, service, watcher, publish_spy, advance_spy = harness()
+    points = [dict(w) for w in ROUTE["waypoints"]]
+    points[2]["approximate"] = True
+    runtime.routes.save("r1", {**ROUTE, "waypoints": points})
+    runtime.routes.set_active(ActiveLeg(route_id="r1", waypoint_id="w2"))
+    watcher.start()
+    wait_until(lambda: service.subscribes >= 1)
+
+    service.push(snap(next=(0.0, 0.010), arrival_circle=True))
+    wait_until(lambda: publish_spy.calls == [None])  # the course is cleared
+    assert active_of(runtime) is None
+    assert advance_spy.count == 0
+
+
 def test_an_advance_that_never_reached_signalk_is_logged_as_a_failure(
     harness: Callable, caplog
 ) -> None:

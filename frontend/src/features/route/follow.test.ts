@@ -11,7 +11,7 @@ import type { Notice } from "../../core/chrome/notices";
 import type { SignalKState } from "../../core/signalk";
 import type { InfoAction } from "../../core/info/types";
 import { DESK, type ReadCtx } from "../../core/chrome/registry";
-import { createRoutes, GO_HERE_ROUTE_ID, type ArrivalNotice } from "./index";
+import { createRoutes, GO_HERE_ROUTE_ID, sailedPart, steerable, type ArrivalNotice } from "./index";
 import { followStartIndex, skipTarget } from "./follow";
 import { pickRouteByName } from "./commands";
 
@@ -105,10 +105,71 @@ describe("followStartIndex", () => {
 
 describe("skipTarget", () => {
   test("steps within the route, never off either end", () => {
-    expect(skipTarget(1, 4, 1)).toBe(2);
-    expect(skipTarget(1, 4, -1)).toBe(0);
-    expect(skipTarget(3, 4, 1)).toBeNull();
-    expect(skipTarget(0, 4, -1)).toBeNull();
+    const w = manual().waypoints;
+    expect(skipTarget(1, w, 1)).toBe(2);
+    expect(skipTarget(1, w, -1)).toBe(0);
+    expect(skipTarget(3, w, 1)).toBeNull();
+    expect(skipTarget(0, w, -1)).toBeNull();
+    expect(skipTarget(-1, w, 1)).toBeNull();
+  });
+});
+
+/** `manual()` with an unchecked leg to each point in `ids`. */
+const unchecked = (...ids: string[]): Route => {
+  const r = manual();
+  return { ...r, waypoints: r.waypoints.map((w) => ({ ...w, approximate: ids.includes(w.id.slice(-1)) })) };
+};
+
+describe("a point on land is never steered to", () => {
+  const ok = (r: Route) => steerable(r.waypoints);
+
+  test("which points those are", () => {
+    expect(ok(manual())).toEqual([true, true, true, true]);
+    expect(ok(unchecked("d"))).toEqual([true, true, true, false]);
+    expect(ok(unchecked("b"))).toEqual([false, true, true, true]);
+    expect(ok(unchecked("b", "c"))).toEqual([false, false, true, true]);
+    expect(ok(unchecked("c", "d"))).toEqual([true, true, false, false]);
+    // One unchecked leg between checked ones: both its ends are at sea.
+    expect(ok(unchecked("c"))).toEqual([true, true, true, true]);
+    // Nothing is checked: nothing tells the points apart.
+    expect(ok(unchecked("b", "c", "d"))).toEqual([true, true, true, true]);
+    expect(steerable([])).toEqual([]);
+  });
+
+  test("Follow, Next and Steer here stop at the last water", async () => {
+    await createRoot(async (dispose) => {
+      const h = harness({ lng: 1, lat: 1.9 }, [unchecked("d")]); // beside the dashed leg
+      const r = h.client.routes()[0]!;
+      await h.model.follow(r);
+      expect(h.model.activeWaypoint()).toBe("m1-c");
+      expect(await h.model.skipWaypoint(1)).toBe(false);
+      expect(await h.model.startAt("m1", "m1-d")).toBe(true);
+      expect(h.model.activeWaypoint()).toBe("m1-c");
+      dispose();
+    });
+    expect(followStartIndex({ lng: 0, lat: -0.5 }, unchecked("b").waypoints)).toBe(1);
+    expect(skipTarget(1, unchecked("b").waypoints, -1)).toBeNull();
+  });
+
+  test("the notice says why following ended", async () => {
+    await createRoot(async (dispose) => {
+      const h = harness({ lng: 1, lat: 1 }, [unchecked("d")]);
+      await Promise.resolve(); // effects start once the root is set up
+      h.setActiveSig({ route_id: "m1", waypoint_id: "m1-c" });
+      h.setActiveSig(null); // the server, on arrival
+      expect(h.arrivals.at(-1)).toMatchObject({
+        title: "End of the checked route",
+        detail: "Stopped following. The way on to End is not checked.",
+      });
+      dispose();
+    });
+  });
+
+  test("distance left ends at the water, unless another app steers on", () => {
+    const w = unchecked("d").waypoints;
+    expect(sailedPart(w, 1).length).toBe(3);
+    expect(sailedPart(w, 3)).toBe(w);
+    expect(sailedPart(manual().waypoints, 1).length).toBe(4);
   });
 });
 

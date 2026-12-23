@@ -2299,6 +2299,9 @@ export interface paths {
          *     Nothing here advances the leg, and nothing else may on its own say-so
          *     (invariant #8). See docs/architecture/routes-api-design.md for the
          *     single-publish-to-SignalK rationale (autopilot hands-off steering).
+         *
+         *     A waypoint the boat cannot be steered to (:meth:`Route.steerable`) is
+         *     answered with the nearest one along the route that it can.
          */
         put: operations["put_active_routes_active_put"];
         post?: never;

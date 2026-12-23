@@ -8,7 +8,7 @@ import type { NavMark, RouteLive, RouteNav } from "../../core/shell/nav/types";
 import type { ValueEnv } from "../../core/shell/values/types";
 import { selfField, type SignalKState } from "../../core/signalk";
 import { shares } from "./graphics";
-import { routeMetrics, wpPoint, type RoutesModel } from "./index";
+import { routeMetrics, sailedPart, wpPoint, type RoutesModel } from "./index";
 
 /** Off the track further than this is worth a colour (`route.xte`'s limit). */
 const OFF_NM = 0.1;
@@ -29,10 +29,12 @@ export function createRouteNav(d: RouteNavDeps): RouteNav {
   });
   const route = createMemo(() => leg()?.route ?? null);
   const target = createMemo(() => leg()?.index ?? -1);
-  const measured = createMemo(() => shares(route()?.waypoints ?? []));
+  /** An end on land is never steered to: not a mark, not in what is left. */
+  const sailed = createMemo(() => sailedPart(route()?.waypoints ?? [], target()));
+  const measured = createMemo(() => shares(sailed()));
 
   const marks = createMemo<readonly NavMark[]>(() => {
-    const w = route()?.waypoints ?? [];
+    const w = sailed();
     const { at, totalNm } = measured();
     return w.map((p, i) => {
       const here = i === 0 ? 0 : (at[i - 1] ?? 0);
@@ -54,7 +56,7 @@ export function createRouteNav(d: RouteNavDeps): RouteNav {
     const lng = selfField(d.signalk, "lng");
     if (!l || lat === undefined || lng === undefined) return null;
     const sog = selfField(d.signalk, "sogMs");
-    const m = routeMetrics({ lat, lng }, l.route.waypoints, l.index, knotsFromMs(sog ?? 0));
+    const m = routeMetrics({ lat, lng }, sailed(), l.index, knotsFromMs(sog ?? 0));
     const total = measured().totalNm;
     return {
       dtwNm: m.dtwNm,
