@@ -122,6 +122,26 @@ export function sizePx(l: Pick<TouchLayout, "cw" | "ch" | "gap">, size: Size): {
   return { w: size === "S" ? l.cw : wide, h: size === "L" ? l.ch * 2 + l.gap : l.ch };
 }
 
+/** A pulled-out card's height; the ones with controls need more. */
+export const pullH = (controls: boolean): number => (controls ? 246 : 218);
+/** Its most width beside a side shelf. */
+export const PULL_W = 330;
+
+/** The same card opened from a page: over the card it came from (`from`, px in
+ * the panel), as far as the page's edges allow. */
+export function bigBox(l: TouchLayout, from: Box, controls: boolean): Box {
+  const h = pullH(controls);
+  const right = l.phone ? l.panel.w - 10 : l.padX + l.cols * (l.cw + l.gap) - l.gap;
+  const left = l.phone ? 10 : l.padX;
+  const w = l.phone ? right - left : Math.min(PULL_W, right - left);
+  return {
+    x: clamp(from.x + (from.w - w) / 2, left, right - w),
+    y: clamp(from.y + (from.h - h) / 2, l.padTop, Math.max(l.padTop, l.panel.h - l.padBottom - h)),
+    w,
+    h,
+  };
+}
+
 /** Where a cell of the grid lies, px inside the page. */
 export const cellXY = (l: TouchLayout, c: { col: number; row: number }): { x: number; y: number } => ({
   x: l.padX + c.col * (l.cw + l.gap),

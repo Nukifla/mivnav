@@ -10,6 +10,7 @@ import { prefersReducedMotion } from "../../media";
 import { sizeFor } from "../board/pack";
 import { setSize, sizeOf, type Size } from "../config";
 import { bindDrag, createMotion, SPRING, whenCalm, type Motion } from "../motion";
+import { bindPress } from "../press";
 import { ValueCard } from "../values";
 import { sizePx } from "./layout";
 import type { Placer } from "./placer";
@@ -44,6 +45,9 @@ export interface PageCtx {
   /** A size being tried out: the others make room, nothing is stored yet. */
   trySize(id: string, size: Size | null): void;
   bindLift(id: string, el: HTMLElement): () => void;
+  canEnlarge(): boolean;
+  /** Show it as large as the cards pulled off the shelf. */
+  enlarge(id: string): void;
   step(id: string, by: number): void;
   remove(id: string): void;
 }
@@ -62,6 +66,8 @@ export const Cell: Component<{ c: PageCtx; id: string }> = (p) => {
   const els = new Map<Face, HTMLElement>();
   const editing = () => t.edit() === "board";
   const mine = () => editing() && t.page() === c.tab;
+  /** A large card is already as large as it gets. */
+  const opens = () => t.edit() === "" && size() !== "L";
 
   let outer!: HTMLDivElement;
   let inner!: HTMLDivElement;
@@ -256,6 +262,7 @@ export const Cell: Component<{ c: PageCtx; id: string }> = (p) => {
     createEffect(() => {
       if (mine()) onCleanup(c.bindLift(id, outer));
     });
+    onCleanup(bindPress(outer, () => opens() && c.canEnlarge(), () => c.enlarge(id)));
     createEffect(
       on(editing, (e) => {
         if (!e || !untrack(inst)?.graphics?.body) return;
@@ -278,11 +285,11 @@ export const Cell: Component<{ c: PageCtx; id: string }> = (p) => {
     <div
       ref={outer}
       class="ts-cell"
-      classList={{ "ts-lift": c.held() === id, "ts-free": free() }}
+      classList={{ "ts-lift": c.held() === id, "ts-free": free(), "ts-opens": opens() }}
       data-id={id}
       role="group"
       aria-label={mine() ? `${name()}. Arrow keys move it.` : name()}
-      tabindex={mine() ? 0 : undefined}
+      tabindex={mine() || opens() ? 0 : undefined}
       onKeyDown={(e) => {
         if (!mine() || e.target !== outer) return;
         const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];

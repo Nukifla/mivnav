@@ -314,6 +314,29 @@
   color: var(--t-ink);
 }
 
+/* ---- a page's card, large ---- */
+.ts-big {
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  touch-action: none;
+}
+.ts-going {
+  pointer-events: none;
+}
+.ts-big > i {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in oklab, var(--t-sf) 65%, transparent);
+}
+.ts-big > section {
+  position: absolute;
+  border-radius: 20px;
+  transform-origin: 0 0;
+  background: var(--t-sf);
+  box-shadow: var(--t-sh);
+}
+
 /* ---- the dashboard ---- */
 .ts-head {
   position: absolute;
@@ -531,6 +554,9 @@
     animation: none !important;
     transition: none !important;
   }
+}
+.ts-opens {
+  cursor: pointer;
 }
 [data-edit="board"] .ts-page .ts-cell {
   cursor: grab;

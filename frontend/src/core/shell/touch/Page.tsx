@@ -23,6 +23,8 @@ export const Page: Component<{
   left: () => number;
   live: () => boolean;
   rank: () => number;
+  /** Neither the page nor the dashboard is moving. */
+  still: () => boolean;
   /** A card is in the finger: it may leave the page's own box. */
   onLift: (up: boolean) => void;
 }> = (p) => {
@@ -224,6 +226,12 @@ export const Page: Component<{
       lay(untrack(ids), true);
     },
     bindLift,
+    canEnlarge: () => t.edit() === "" && t.ctx.isOpen() && p.still(),
+    enlarge(id) {
+      const cell = cells.get(id)!;
+      const at = placer.at(id);
+      t.setBig({ id, el: cell.outer, x: at.x, y: at.y - scrollTop, ...sizePx(untrack(t.L), cell.size()) });
+    },
     step(id, by) {
       const next = placed(untrack(ids), id, untrack(ids).indexOf(id) + by);
       t.ctx.setChrome((c) => moveCard(c, tab, id, before(next, id)));
