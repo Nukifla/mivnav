@@ -73,6 +73,8 @@ export function usableCover(next: Cover, last: Cover, pane: PaneSize | undefined
 // ── State ────────────────────────────────────────────────────────────────────
 
 const parts = new Map<string, Partial<Cover>>();
+/** The same as the camera is told, where that differs. */
+const cameraParts = new Map<string, Partial<Cover>>();
 let pane: PaneSize | undefined;
 
 const [coverNow, setCoverNow] = createSignal<Cover>(NO_COVER, { equals: sameCover });
@@ -85,18 +87,22 @@ export const cover: Accessor<Cover> = coverNow;
 export const chartCover: Accessor<Cover> = chartCoverNow;
 
 function refresh(): void {
-  const next = mergeCovers(parts.values());
+  const camera = mergeCovers([...parts].map(([id, c]) => cameraParts.get(id) ?? c));
   batch(() => {
-    setCoverNow(next);
-    setChartCoverNow((last) => usableCover(next, last, pane));
+    setCoverNow(mergeCovers(parts.values()));
+    setChartCoverNow((last) => usableCover(camera, last, pane));
   });
   placeRiders();
 }
 
 /** Say what one part of the shell (`"shelf"`, `"board"`…) covers when it is at
  * rest; `null` when it is gone. Call it when a gesture is let go, with where
- * the part will end up: the chart waits for the movement to finish itself. */
-export function setCover(part: string, c: Partial<Cover> | null): void {
+ * the part will end up: the chart waits for the movement to finish itself.
+ * `camera`: what the camera should reckon with instead. A part that keeps it
+ * the same never moves the chart. */
+export function setCover(part: string, c: Partial<Cover> | null, camera?: Partial<Cover>): void {
+  if (c && camera) cameraParts.set(part, { ...camera });
+  else cameraParts.delete(part);
   if (c) parts.set(part, { ...c });
   else if (!parts.delete(part)) return;
   refresh();
