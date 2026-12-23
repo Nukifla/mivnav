@@ -528,6 +528,26 @@ def test_the_approximate_flags_survive_the_trip_to_signalk(store: RouteStore, bo
     assert [w.approximate for w in fresh.get("r1").waypoints] == [False, True, False]
 
 
+def test_stays_and_straight_legs_survive_the_trip_to_signalk(store: RouteStore, box) -> None:
+    a, b, c = HOME["waypoints"]
+    changed = [{**a, "stay_min": None}, {**b, "stay_min": 90, "straight": True}, c]
+    store.save("r1", {"name": "Lunch", "waypoints": changed})
+    stored = box.resources["r1"]["feature"]["properties"][MIVNAV_PROPERTY]["waypoints"]
+    assert [e.get("stay_min") for e in stored] == [None, 90, None]
+    assert [e.get("straight") for e in stored] == [None, True, None]
+
+    def read() -> list[tuple[int, bool]]:
+        return [(w.stay_min, w.straight) for w in reopened(box).get("r1").waypoints]
+
+    assert read() == [(0, False), (90, True), (0, False)]
+    # Another program's nonsense costs the value, not the route.
+    stored[0]["stay_min"], stored[1]["stay_min"], stored[2]["straight"] = "long", 10**9, "yes"
+    assert read() == [(0, False), (10080, True), (0, False)]
+    for bad in (-1, 10081):
+        with pytest.raises(RouteError):
+            store.save("r1", {"name": "x", "waypoints": [{**a, "stay_min": bad}, b]})
+
+
 def test_a_route_saved_before_the_approximate_key_existed_reads_as_exact(
     store: RouteStore, box
 ) -> None:
