@@ -815,3 +815,36 @@ def test_a_spot_where_the_boat_runs_aground_gets_no_route(client: TestClient, mo
         assert plan["approximate_legs"] == [True] and plan["live_unavailable"] is False
         assert plan["no_way"]["title_kind"] == "end_shallow"
         assert plan["no_way"]["depth_max_m"] <= 14.0
+
+
+def test_a_far_trip_never_goes_to_the_standard_router(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from mivnav_plugin_autorouting import mesh_plan, routes
+    from mivnav_plugin_autorouting.geo import Point
+
+    cfg = SimpleNamespace(
+        engine="mesh", artifact_catzoc_allowance_mode="off", under_keel_margin_m=1.0
+    )
+    aarhus, near, far = Point(56.16, 10.22), Point(56.7, 11.5), Point(60.4, 5.3)
+    asked = []
+
+    def standard(ocharts, a, b, *rest):
+        asked.append(b)
+        return routes._straight(a, b, None, "standard", 1.8, cfg)
+
+    def plan(b, refusal):
+        def refuse(*a, **k):
+            raise refusal
+
+        monkeypatch.setattr(routes, "_plan_via_mesh", refuse)
+        return routes._plan(None, aarhus, b, 1.8, cfg, None, routes.Timings(), False)
+
+    monkeypatch.setattr(routes, "_plan_via_mivnav", standard)
+    no_way = mesh_plan.NoWayThere("nothing leads there", mesh_plan.NoWay("no_way"))
+    for refusal in (no_way, mesh_plan.MeshUnavailable("not built yet")):
+        answer = plan(far, refusal)
+        assert answer.warnings == [str(refusal)] and answer.live_unavailable is False
+        assert not asked
+        plan(near, refusal)
+        assert asked.pop() == near

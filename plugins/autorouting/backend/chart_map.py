@@ -9,8 +9,8 @@ nowhere in the map, and an update of one set only touches the squares it
 charts. A square records which charts it was made from (:func:`wanted`); with
 any others installed it is not used.
 
-A trip opens the squares round it as one mesh (:meth:`ChartMap.for_trip`), as
-many as fit in memory.
+A trip opens the squares round the rough way there by sea as one mesh
+(:meth:`ChartMap.for_trip`), as many as fit in memory.
 """
 
 from __future__ import annotations
@@ -50,6 +50,8 @@ ON_THE_WAY_M = 60_000.0
 #: used this many squares round the other charts of its set.
 WIDE = 16
 ROUND_THE_OTHERS = 2
+#: Rough ways remembered, by the squares they are between.
+WAYS_KNOWN = 64
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,9 @@ class ChartMap:
     unfinished: set[str] = field(default_factory=set)
     #: Every square the installed charts make, built or not.
     charted: set[Square] = field(default_factory=set)
+    #: Of each square, what water joins on its edge (``mesh_square_sides``).
+    sides: dict[Square, list[tuple[int, int]]] = field(default_factory=dict)
+    _ways: dict[tuple[Square, ...], dict[Square, int]] = field(default_factory=dict)
 
     def is_charted(self, p: Point) -> bool:
         return _at(p) in self.charted
@@ -142,15 +147,22 @@ class ChartMap:
         ends = {_at(p) for p in (points[0], points[-1])}
         if not ends <= self.squares.keys():
             return []
-        near = sorted((_detour(points, s), s) for s in self.squares)
+        off = self._off_the_way(points)
+        if off:
+            # Round by round out from the way by sea.
+            near = sorted((off[s] - 1.0, _detour(points, s), s) for s in self.squares)
+        else:
+            near = sorted((_detour(points, s), 0.0, s) for s in self.squares)
         chosen: set[Square] = set()
         size = 0
         core: set[Square] = set(ends)
-        for detour, s in [*((-1.0, e) for e in sorted(ends)), *near]:
+        for detour, _, s in [*((-1.0, 0.0, e) for e in sorted(ends)), *near]:
             if s in chosen:
                 continue
             size += self.squares[s][1]
-            if size > OPEN_BYTES and chosen >= ends:
+            # The way itself may take more: without all of it there is none.
+            fits = OPEN_BYTES * (1.5 if off and off[s] == 0 else 1.0)
+            if size > fits and chosen >= ends:
                 break
             chosen.add(s)
             # Half of what fits is slack, so an end can move a good way.
@@ -160,6 +172,28 @@ class ChartMap:
         if {self.squares[s][0] for s in core} <= have <= {f for f, _ in self.squares.values()}:
             return sorted(have)
         return sorted(self.squares[s][0] for s in chosen)
+
+
+    def _off_the_way(self, points: list[Point]) -> dict[Square, int]:
+        """How many squares each is off the rough way by sea: the shortest one,
+        and the one by open water should that have a bridge or a bar across.
+        Nothing when no water known to the map leads there."""
+        stops = tuple(_at(p) for p in points)
+        known = self._ways.get(stops)
+        if known is not None:
+            return known
+        table = list(self.sides.items())
+        way: set[Square] = set()
+        for a, b in zip(points, points[1:]):
+            for deep in (False, True):
+                way.update(chartcore.mesh_sea_way(table, (a.lon, a.lat), (b.lon, b.lat), deep))
+        off = {}
+        if way:
+            off = {s: min(max(abs(s[0] - x), abs(s[1] - y)) for x, y in way) for s in self.squares}
+        if len(self._ways) >= WAYS_KNOWN:
+            self._ways.clear()
+        self._ways[stops] = off
+        return off
 
 
 def _at(p: Point) -> Square:
@@ -208,6 +242,7 @@ def current(ocharts, data_root: Path, key: bytes | None) -> ChartMap:
     for square, want in wanted(kept, directory).items():
         if is_built(want, key):
             found.squares[square] = (want.file, want.file[0].stat().st_size)
+            found.sides[square] = chartcore.mesh_square_sides(want.file, key)
         else:
             found.unfinished.update(file[1] for file, _ in want.charts)
     with _lock:

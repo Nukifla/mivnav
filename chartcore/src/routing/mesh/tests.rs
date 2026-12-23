@@ -1187,3 +1187,70 @@ fn squares_join_into_one_mesh_without_a_trace() {
         );
     }
 }
+
+#[test]
+fn the_rough_way_goes_round_land() {
+    // Three by three squares of water; the middle one is land but for a
+    // shallow channel from west to east.
+    use super::passage::way;
+    let s = f64::from(squares::SIDE);
+    let mid = |x: i32, y: i32| [(f64::from(x) + 0.5) * s, (f64::from(y) + 0.5) * s];
+    let mut map = std::collections::HashMap::new();
+    for (x, y) in (0..9).map(|i| (i % 3, i / 3)) {
+        map.insert([x, y], vec![(0, u64::MAX), (1, u64::MAX)]);
+    }
+    map.insert([1, 1], vec![(0, 1 << 8 | 1 << 24)]);
+    let go = |level, a, b| way(&map, level, a, b).expect("a way");
+    let across = go(0, mid(0, 1), mid(2, 1));
+    assert_eq!(across, [[0, 1], [1, 1], [2, 1]]);
+    let round = go(1, mid(0, 1), mid(2, 1));
+    assert!(round.len() == 5 && !round.contains(&[1, 1]), "{round:?}");
+    // Nothing joins the north side to it.
+    assert!(!go(0, mid(1, 0), mid(1, 2)).contains(&[1, 1]));
+    assert_eq!(go(0, mid(1, 0), mid(1, 0)), [[1, 0]]);
+    assert!(way(&map, 0, mid(0, 0), mid(5, 5)).is_none());
+}
+
+#[test]
+fn a_square_knows_what_water_joins_on_its_edge() {
+    let (_, place) = sea_at_a_corner();
+    let (lat, lon) = place(0.0, 0.0);
+    let deep = |d: f64| {
+        [
+            ("drval1", AttrValue::Float(d)),
+            ("drval2", AttrValue::Float(20.0)),
+        ]
+    };
+    let sides_with = |d: f64| {
+        let cell = fixtures::cell_of(
+            vec![
+                fixtures::attributed_area(
+                    "M_COVR",
+                    lat,
+                    lon,
+                    3000.0,
+                    &[("CATCOV", AttrValue::Int(1))],
+                ),
+                fixtures::attributed_area("DEPARE", lat, lon, 3000.0, &deep(d)),
+            ],
+            10_000,
+        );
+        // The square north-west of the corner: water at the south end of its
+        // east side and the east end of its south side.
+        let s = squares::square_of([cell.extent.xmin, cell.extent.ymin]);
+        super::passage::sides(
+            &build_mesh(extract_square(&[&cell], s), None)
+                .expect("meshes")
+                .0,
+        )
+    };
+    let places = 1 << 31 | 1 << 63;
+    let found = sides_with(12.0);
+    assert_eq!(found.iter().map(|w| w.0).collect::<Vec<_>>(), [0, 1]);
+    assert!(found.iter().all(|w| w.1 & places == places), "{found:x?}");
+    assert!(found
+        .iter()
+        .all(|w| w.1 & !(0xffff << 16 | 0xffff << 48) == 0));
+    assert_eq!(sides_with(5.0).len(), 1);
+    assert!(sides_with(1.0).is_empty());
+}

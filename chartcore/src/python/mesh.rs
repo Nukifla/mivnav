@@ -22,7 +22,7 @@ use crate::routing::mesh::harbour::{approach, gates};
 use crate::routing::mesh::profile::Ground;
 use crate::routing::mesh::store::Source;
 use crate::routing::mesh::{
-    self, squares, store, LayerParams, NoRoute, Reach, RouteCheck, Weights, P,
+    self, passage, squares, store, LayerParams, NoRoute, Reach, RouteCheck, Weights, P,
 };
 use crate::routing::{CatzocMode, ConstraintParams};
 
@@ -36,6 +36,8 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_square_box, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_square, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_status, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_square_sides, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_sea_way, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_route, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_profile, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_save_ready, m)?)?;
@@ -170,6 +172,36 @@ fn mesh_square<'py>(
     d.set_item("marks", stats.marks)?;
     d.set_item("dropped_edges", stats.dropped_edges)?;
     Ok(d)
+}
+
+/// Which places on the edge of a square ([`mesh_square`]'s file) are joined by
+/// water, for [`mesh_sea_way`].
+#[pyfunction]
+#[pyo3(signature = (square, key=None))]
+fn mesh_square_sides(square: File, key: Option<Vec<u8>>) -> PyResult<Vec<(u8, u64)>> {
+    let key = artifact_key_arg(key)?;
+    let source = sources(vec![square]).remove(0);
+    store::read_sides(&source, key.as_ref()).map_err(PyValueError::new_err)
+}
+
+/// The squares the shortest way by sea passes, from one `(lon, lat)` to
+/// another; none when water does not join them. `deep`: only by open water, 10
+/// m and more, else by any that is 2 m deep. Rough: what a boat can really do
+/// is [`mesh_route`]'s to say.
+#[pyfunction]
+fn mesh_sea_way(
+    py: Python<'_>,
+    squares: Vec<((i32, i32), Vec<(u8, u64)>)>,
+    start: (f64, f64),
+    end: (f64, f64),
+    deep: bool,
+) -> Vec<(i32, i32)> {
+    let map = squares.into_iter().map(|(s, w)| ([s.0, s.1], w)).collect();
+    py.detach(|| passage::way(&map, u8::from(deep), world(start), world(end)))
+        .into_iter()
+        .flatten()
+        .map(|s| (s[0], s[1]))
+        .collect()
 }
 
 /// `mivnav_artifact_status` for a mesh file: the same dict.

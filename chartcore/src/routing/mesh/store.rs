@@ -27,6 +27,7 @@ use rayon::prelude::*;
 use super::cells::{self, ChartCells};
 use super::harbour::{self, Piece};
 use super::layer::{Layer, LayerParams};
+use super::passage::{self, Joined};
 use super::ready::ReadyFile;
 use super::{Mark, Mesh, Tri, NONE, P};
 use crate::mivnav::format::{
@@ -40,7 +41,7 @@ use crate::mivnav::ArtifactKey;
 /// `schema_version` for a layout change, `derivation_version` when the same
 /// charts give another mesh ([`super::extract`], [`super::build`]).
 pub const MESH_VERSIONS: ArtifactVersions = ArtifactVersions {
-    schema_version: 10_003,
+    schema_version: 10_004,
     derivation_version: 6,
     authority_version: 1,
     band_ladder_version: 0,
@@ -87,6 +88,12 @@ pub fn write_mesh(
                 for x in [p[0], p[1], *m as i32] {
                     out.extend_from_slice(&x.to_le_bytes());
                 }
+            })
+        })?;
+        w.write_section_with(SectionKind::MeshSides, |w| {
+            chunked(w, &passage::sides(mesh), |(level, joined), out| {
+                out.push(*level);
+                out.extend_from_slice(&joined.to_le_bytes());
             })
         })
     })
@@ -405,6 +412,20 @@ fn open_file(
         Some(stale) => Err(stale.to_string()),
         None => Ok(reader),
     }
+}
+
+/// [`passage::sides`] of a square, without the rest of it.
+pub fn read_sides(square: &Source, key: Option<&ArtifactKey>) -> Result<Vec<(u8, Joined)>, String> {
+    let file = open_file(&square.path, square.chart_set, key)?;
+    let bytes = file
+        .find_section(SectionKind::MeshSides)
+        .map_err(|e| e.to_string())?
+        .ok_or("mesh file: missing section")?;
+    let one = |c: &[u8]| {
+        let joined = c[1..].try_into().map(Joined::from_le_bytes);
+        (c[0], joined.unwrap_or(0))
+    };
+    Ok(bytes.chunks_exact(9).map(one).collect())
 }
 
 /// The charts kept at `path` by [`write_charts`].
