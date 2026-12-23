@@ -36,6 +36,11 @@ const DEPTH_BAND_COST: f64 = 20.0;
 /// A poor survey costs nothing over water charted this much deeper than the
 /// boat needs: twice what CATZOC C may be wrong by at 10 m.
 const SURVEY_SPARE_DM: i16 = 50;
+/// What pleasant water is worth when choosing between ways that differ in
+/// kind: this much of what it is worth to the line itself. At full price a
+/// shallow fjord sent boats 193 nm round the top of a country instead of
+/// 75 nm through it; at half, 53 nm more than need be.
+pub(super) const GENTLE: f64 = 0.25;
 /// `Tri::lo` where the chart gives no depth.
 const UNKNOWN_DM: i16 = (DEPTH_ANY * 10.0) as i16;
 /// How far a cardinal mark's wrong side reaches, metres.
@@ -486,16 +491,31 @@ impl Layer {
 
     /// Cost per metre inside a triangle, from what it lies in.
     pub(super) fn tri_cost(&self, t: u32) -> f64 {
+        let (dull, against) = self.dislikes(t);
+        1.0 + dull + against
+    }
+
+    /// What a metre there counts when ways that differ in kind are compared.
+    pub(super) fn tri_worth(&self, t: u32) -> f64 {
+        let (dull, against) = self.dislikes(t);
+        1.0 + GENTLE * dull + against
+    }
+
+    /// What speaks against a metre inside a triangle: that it is less pleasant
+    /// than other water (shallower, a caution area, a poor survey), and that
+    /// one should not be there (a traffic lane, an area to be avoided, water
+    /// that only may be deep enough).
+    fn dislikes(&self, t: u32) -> (f64, f64) {
         let (tr, w) = (&self.mesh.tris[t as usize], &self.params.weights);
-        let mut m = 1.0;
+        let (mut m, mut against) = (0.0, 0.0);
         if tr.flags & FLAG_TSS != 0 {
-            m += w.tss;
+            against += w.tss;
         }
         if tr.flags & (FLAG_CAUTION | FLAG_RESTRICTED) != 0 {
             m += w.caution;
         }
         if tr.flags & FLAG_ATBA != 0 && w.caution > 0.0 {
-            m += 5.0 + w.caution;
+            against += 5.0 + w.caution;
         }
         // Over water charted this deep the bottom is far below the keel even
         // if a poor survey is wrong. (No depth at all is not deep.)
@@ -504,14 +524,16 @@ impl Layer {
             m += w.survey;
         }
         if self.open[t as usize] == 2 {
-            m += DEPTH_BAND_COST;
+            against += DEPTH_BAND_COST;
         }
+        // At the edge too: a bank charted 4 to 6 m off an open coast is not for
+        // cutting the corner of a buoyed channel.
         if tr.lo <= self.params.avoid_dm {
             m += w.avoid_depth;
         } else if tr.lo <= self.params.prefer_dm {
             m += w.prefer_depth;
         }
-        m
+        (m, against)
     }
 
     /// A [`Locator`] for the grid cells `wanted`.

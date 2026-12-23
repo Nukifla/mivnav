@@ -230,7 +230,7 @@ fn mesh_status<'py>(
 /// `(lon, lat)`.
 ///
 /// Returns a dict: `ways`, each a dict of `waypoints`, `worth_m` (its
-/// length and half of what makes the water unpleasant: what the ways are
+/// length and some of what makes the water unpleasant: what the ways are
 /// ranked by),
 /// `relaxed` (it had to consider water that only may be deep enough),
 /// `start_snap_m`, `end_snap_m` — or, without a route, `no_route`: `"not_connected"` or `"blocked"`. `ValueError` with

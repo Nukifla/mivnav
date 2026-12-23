@@ -16,7 +16,7 @@ use rayon::prelude::*;
 
 use super::band::{self, Bend};
 use super::closer::{legs, look_closer};
-use super::layer::LayerParams;
+use super::layer::{LayerParams, GENTLE};
 use super::rivals::{beat_rivals, branch};
 use super::search::{nearest_on, solve_near, End, IdHasher, MeshRoute, NoRoute, Reach, Search};
 use super::store::OpenMesh;
@@ -35,11 +35,6 @@ const CLOSE_SHORTER: f64 = 1.25;
 const OWN: f64 = 0.2;
 const APART: f64 = 0.02;
 const DIVIDED: f64 = 0.3;
-/// What pleasant water is worth when choosing between ways that differ in
-/// kind: this much of what it is worth to the line itself. At full price a
-/// shallow fjord sent boats 193 nm round the top of a country instead of
-/// 75 nm through it.
-const GENTLE: f64 = 0.5;
 /// To find the other ways worth giving, so many places off the best way are
 /// looked at, for at most so many ways, the best of which are laid out.
 const LOOKED_AT: usize = 200;
@@ -47,8 +42,8 @@ const KNOWN: usize = 12;
 const LAID_OUT: usize = 4;
 /// Ways are compared by about this many points each.
 const SPOTS: f64 = 120.0;
-/// How far off the network's idea of a way may be.
-const ROUGH: f64 = 1.1;
+/// How far off the network's idea of a way may be: more in a narrow channel.
+const ROUGH: f64 = 1.25;
 
 /// Shown the ways while none is finished, the likely best first.
 pub type Sketch<'a> = &'a (dyn Fn(Vec<Vec<P>>) + Sync);
@@ -119,8 +114,20 @@ fn keep_useful<T>(ways: &mut Vec<T>, size: impl Fn(&T) -> (f64, f64), slack: f64
     ways.truncate(max);
 }
 
-fn worth(long: f64, cost: f64) -> f64 {
-    long + GENTLE * (cost - long)
+/// What ways are compared by, metres. Not how near shoals and marks a way
+/// goes: every channel has them on both sides, and that is no reason to go
+/// round the country instead.
+pub(super) fn worth(search: &Search, line: &[Bend]) -> f64 {
+    let price = |t| search.layer.tri_worth(t);
+    line.windows(2)
+        .filter_map(|l| search.glide_by(l[0].at, l[0].tri, l[1].at, f64::MAX, price))
+        .map(|leg| leg.0)
+        .sum()
+}
+
+/// The same for a way the network prices at `cost`, shoals and marks included.
+fn roughly_worth(long: f64, cost: f64) -> f64 {
+    long + GENTLE * (cost - long).max(0.0)
 }
 
 struct Laid {
@@ -140,11 +147,11 @@ impl Laid {
     fn of(search: &Search, line: Vec<Bend>) -> Option<Laid> {
         let cost = band::cost(search, &line);
         let long: f64 = line.windows(2).map(|l| dist(l[0].at, l[1].at)).sum();
-        (cost < band::BROKEN).then_some(Laid {
+        (cost < band::BROKEN).then(|| Laid {
+            worth: worth(search, &line),
             line,
             cost,
             long,
-            worth: worth(long, cost),
         })
     }
 
@@ -272,7 +279,7 @@ fn others(trip: &Trip, out: &Tree, back: &Tree, trunk: &Trunk) -> Vec<Vec<u32>> 
     };
     let size = |line: &[(P, u32)], cost: f32| {
         let long = line.windows(2).map(|l| dist(l[0].0, l[1].0)).sum();
-        (long, worth(long, f64::from(cost)))
+        (long, roughly_worth(long, f64::from(cost)))
     };
     let mut known = vec![line(path)];
     let mut ways = vec![(size(&known[0], least), path.to_vec())];
