@@ -1,6 +1,6 @@
 // The COMMAND registry — the ONE place a "thing you can do" is declared, read
-// by the command palette, the accelerators (App.tsx), and the future
-// shortcuts editor. Split rationale: docs/architecture/command-registry.md.
+// by the command palette, the accelerators (App.tsx), and the
+// shortcuts editor (settings/Shortcuts.tsx). Split rationale: docs/architecture/command-registry.md.
 
 import type { Component } from "solid-js";
 
@@ -52,7 +52,7 @@ export interface Keybinding {
 }
 
 /** ONE command. Declared once; drives the palette entry, the keystroke and
- * the (future) shortcuts-editor row. */
+ * the shortcuts-editor row. */
 export interface Command {
   /** Stable id — the palette's list key, the accelerator's handle, and the
    * shortcuts editor's key for a rebind. Stable across relabels so a rebind

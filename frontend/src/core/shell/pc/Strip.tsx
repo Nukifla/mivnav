@@ -141,13 +141,8 @@ export function Strip(p: { ui: Ui; pointer?: Accessor<GeoPoint | null> }): JSX.E
 
   const mainMenu = (e: MouseEvent): void => {
     const el = e.currentTarget as HTMLElement;
-    const own: MenuEntry[] = [
-      { label: "Add a value to the row…", run: openAdd },
-      { label: "Shortcuts", hint: "?", run: () => state.setHelp(true) },
-    ];
     const entries: MenuEntry[] = [];
     for (const g of GROUPS) {
-      if (g === "screen") entries.push(...own, null);
       const items = ctx.menu().filter((m) => m.group === g);
       entries.push(
         ...items.map((m) => ({

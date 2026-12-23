@@ -4,10 +4,8 @@
 import Command from "lucide-solid/icons/command";
 import MapPinned from "lucide-solid/icons/map-pinned";
 import Moon from "lucide-solid/icons/moon";
-import RefreshCw from "lucide-solid/icons/refresh-cw";
 import RouteIcon from "lucide-solid/icons/route";
 import Sailboat from "lucide-solid/icons/sailboat";
-import Search from "lucide-solid/icons/search";
 import Settings from "lucide-solid/icons/settings";
 import Ship from "lucide-solid/icons/ship";
 import TriangleAlert from "lucide-solid/icons/triangle-alert";
@@ -15,7 +13,7 @@ import { onCleanup, onMount, type Accessor, type Component, type ParentComponent
 import type { Command as AppCommand } from "./core/chrome/command";
 import type { GeoPoint } from "./core/chrome/geo";
 import { createClock, createFixAge } from "./core/chrome/core";
-import { CPA_MODES, hardResetClient, PALETTE_MODES } from "./core/chrome/Launcher";
+import { CPA_MODES, PALETTE_MODES } from "./core/chrome/Launcher";
 import type { CpaMode } from "./core/collisionSettings";
 import { createLooks } from "./core/shell/alarm";
 import type { MenuItem } from "./core/shell/ctx";
@@ -37,7 +35,6 @@ const ICON = 18;
 
 export interface MenuDeps {
   openPalette: () => void;
-  openSearch: () => void;
   openRoutes: () => void;
   openNotices: () => void;
   openBuddies: () => void;
@@ -47,16 +44,13 @@ export interface MenuDeps {
   setPalette: (p: Palette) => void;
   cpaMode: Accessor<CpaMode>;
   setCpaMode: (m: CpaMode) => void;
-  /** There is a keyboard to press the shortcuts on. */
-  keys: Accessor<boolean>;
+  /** The key of a command, "" with none or no keyboard to press it on. */
+  keyOf: (commandId: string) => string;
 }
 
-const hint = (d: MenuDeps, keys: string) => () => (d.keys() ? keys : "");
-
-/** Everything the old rail's menu had. Static: what changes is read inside. */
+/** Static: what changes is read inside. */
 export const shellMenu = (d: MenuDeps): readonly MenuItem[] => [
-  { id: "search", group: "chart", label: "Search", icon: () => <Search size={ICON} />, run: d.openSearch, detail: hint(d, "Ctrl F") },
-  { id: "commands", group: "chart", label: "All commands", icon: () => <Command size={ICON} />, run: d.openPalette, detail: hint(d, "Ctrl K") },
+  { id: "commands", group: "chart", label: "All commands", icon: () => <Command size={ICON} />, run: d.openPalette, detail: () => d.keyOf("toggle-palette") },
   { id: "routes", group: "lists", label: "Routes", icon: () => <RouteIcon size={ICON} />, run: d.openRoutes },
   { id: "marks", group: "lists", label: "Marks", icon: () => <MapPinned size={ICON} />, run: d.openMarks },
   { id: "buddies", group: "lists", label: "Buddies", icon: () => <Sailboat size={ICON} />, run: d.openBuddies },
@@ -82,14 +76,6 @@ export const shellMenu = (d: MenuDeps): readonly MenuItem[] => [
     choose: (id) => d.setCpaMode(id as CpaMode),
   },
   { id: "settings", group: "app", label: "Settings", icon: () => <Settings size={ICON} />, run: d.openSettings },
-  {
-    id: "reset",
-    group: "app",
-    label: "Clear cache and reload",
-    icon: () => <RefreshCw size={ICON} />,
-    run: () => void hardResetClient(),
-    confirm: "This also clears this device's settings. Clear?",
-  },
 ];
 
 export interface NewDashboardProps {

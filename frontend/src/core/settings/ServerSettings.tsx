@@ -22,6 +22,8 @@ import DatasetListSection from "./DatasetList";
 import RegionListSection from "./regions";
 import StorageSection from "./Storage";
 import SoftwareSection from "./Software";
+import ClearCacheSection from "./ClearCache";
+import RefreshCw from "lucide-solid/icons/refresh-cw";
 import PluginsSection from "./Plugins";
 import { DiskTileCacheMeter } from "./diskTileCache";
 import { HistoryProviderField } from "./historyProvider";
@@ -578,7 +580,7 @@ export const BOAT_CATEGORIES: readonly SettingsCategory[] = [
   // Chart detail rides here too, above the locked set-once fields: a rarely
   // touched boat-wide tuning knob, not something for the main rail.
   defineSettingsCategory({ id: "advanced", title: "Advanced", icon: SlidersHorizontal, group: "server", order: 80,
-    blurb: "Chart detail, beta features, paths, caches and tuning — mostly set once when the boat's computer is set up." }),
+    blurb: "Chart detail, beta features, paths, caches and tuning — mostly set once when the boat's computer is set up. Clearing this screen's cache is here too." }),
   defineSettingsCategory({ id: "plugins", title: "Plugins", icon: Puzzle, group: "server", order: 85,
     blurb: "Add-ons installed on the boat's server, and switching them on or off." }),
   defineSettingsCategory({ id: "software", title: "Software", icon: Package, group: "server", order: 90,
@@ -686,6 +688,16 @@ export const BOAT_SECTIONS: readonly SettingsSection<SettingsCtx>[] = [
     category: "advanced",
     order: 10,
     render: (p) => <AdvancedSection cfg={p.ctx.cfg} />,
+  }),
+  // This screen's, not the boat's, but this is where people look for it.
+  defineSettingsSection<SettingsCtx>({
+    id: "clear-cache",
+    title: "Clear cache",
+    icon: RefreshCw,
+    group: "server",
+    category: "advanced",
+    order: 20,
+    render: () => <ClearCacheSection />,
   }),
   defineSettingsSection<SettingsCtx>({
     id: "plugins",

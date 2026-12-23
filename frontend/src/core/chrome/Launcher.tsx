@@ -2,38 +2,16 @@ import { Popover } from "@kobalte/core/popover";
 import Command from "lucide-solid/icons/command";
 import MapPinned from "lucide-solid/icons/map-pinned";
 import Menu from "lucide-solid/icons/menu";
-import RefreshCw from "lucide-solid/icons/refresh-cw";
 import Sailboat from "lucide-solid/icons/sailboat";
 import RouteIcon from "lucide-solid/icons/route";
 import Settings from "lucide-solid/icons/settings";
 import TriangleAlert from "lucide-solid/icons/triangle-alert";
 import { createSignal, For, Show, type Accessor, type Component, type JSX } from "solid-js";
-import { clearAllClientState } from "../tileCache";
 import { Kbd } from "../ui/Kbd";
 import type { Palette } from "../style/colors";
 import type { CpaMode } from "../collisionSettings";
 import { railDensity } from "./rail-density";
 import type { Density } from "./registry";
-
-/**
- * The overflow menu's "hard reset" escape hatch: drops caches/SW/settings and
- * reloads, for stale tiles/icons/SW assets surviving a deploy. Actual
- * clearing logic lives in `tileCache.ts`'s `clearAllClientState`, unit-tested.
- */
-export async function hardResetClient(): Promise<void> {
-  try {
-    await clearAllClientState({
-      // `typeof` first: the boat's plain-HTTP LAN has neither Cache
-      // Storage nor Service Worker (both secure-context-only); a bare
-      // reference would throw before `storage.clear()` ran.
-      caches: typeof caches !== "undefined" ? caches : undefined,
-      serviceWorker: typeof navigator !== "undefined" ? navigator.serviceWorker : undefined,
-      storage: localStorage,
-    });
-  } finally {
-    location.reload();
-  }
-}
 
 // Kobalte `Popover` portals, so it escapes the rail's own `overflow` without
 // the rail having to stop clipping its scroll. Controlled (not
@@ -83,21 +61,14 @@ export const Launcher: Component<{
   style?: JSX.CSSProperties;
 }> = (props) => {
   const [open, setOpen] = createSignal(false);
-  // Armed by a first click, reset whenever the menu closes so re-opening it
-  // never lands on the "really?" state from a previous visit.
-  const [resetArmed, setResetArmed] = createSignal(false);
   const item =
     "flex w-full items-center gap-2.5 rounded px-2.5 py-[7px] text-left text-xs text-fg hover:bg-accent hover:text-accent-fg";
   const pick = (run: () => void) => () => {
     setOpen(false);
     run();
   };
-  const onOpenChange = (next: boolean): void => {
-    setOpen(next);
-    if (!next) setResetArmed(false);
-  };
   return (
-    <Popover open={open()} onOpenChange={onOpenChange} placement="top-end" gutter={6}>
+    <Popover open={open()} onOpenChange={setOpen} placement="top-end" gutter={6}>
       <Popover.Trigger
         // Not "Tools & settings": the menu contains a "Settings" item, and a
         // name containing another control's makes both unaddressable by name.
@@ -226,36 +197,6 @@ export const Launcher: Component<{
             Settings
             <Kbd class="ml-auto text-[9px]">device · boat</Kbd>
           </button>
-          <hr class="mx-0.5 my-1 border-line-2" />
-          {/* Two clicks (armed, then confirmed): wipes every device setting
-              along with the caches, and there is no undo. jt zyrrxnno. */}
-          <Show
-            when={resetArmed()}
-            fallback={
-              <button
-                type="button"
-                class={item}
-                title="Delete every cached tile/icon, unregister the Service Worker, clear device settings, then reload"
-                onClick={() => setResetArmed(true)}
-              >
-                <RefreshCw size={15} aria-hidden="true" class="shrink-0" />
-                Clear cache &amp; reload
-              </button>
-            }
-          >
-            <button
-              type="button"
-              class={`${item} text-alarm`}
-              onClick={() => {
-                setResetArmed(false);
-                setOpen(false);
-                void hardResetClient();
-              }}
-            >
-              <RefreshCw size={15} aria-hidden="true" class="shrink-0" />
-              Really clear &amp; reload?
-            </button>
-          </Show>
         </Popover.Content>
       </Popover.Portal>
     </Popover>

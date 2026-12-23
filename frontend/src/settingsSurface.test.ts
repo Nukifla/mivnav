@@ -37,6 +37,7 @@ import {
 } from "./core/settings/registry";
 import { BOAT_CATEGORIES, BOAT_SECTIONS } from "./core/settings/ServerSettings";
 import type { SettingsCtx } from "./core/settings/ctx";
+import { shortcutsSettings } from "./core/settings/Shortcuts";
 
 // Built under an owner (each feature's catalog uses createSignal/onCleanup), and
 // with a stub fetch so nothing reaches the network — the same idiom as
@@ -58,13 +59,15 @@ const features = createRoot(() => [
   }).feature,
 ]);
 
+const shortcuts = shortcutsSettings({ commands: () => [], custom: () => ({}), setCustom: () => {} });
+
 /** Assembled as App.tsx assembles it. The instruments feature needs a live
  * SignalK client, so its shallow-water section is added directly — it is the
  * one that once landed in the rail by accident (no category named). */
 const reg = createSettingsRegistry<SettingsCtx>(
   [...DEVICE_SETTINGS, ...BOAT_SETTINGS, ...COLLISION_SETTINGS, ...GNSS_SETTINGS, ...SHALLOW_SETTINGS, ...featureSettings(features)],
-  [...DEVICE_SECTIONS, ...BOAT_SECTIONS, SHALLOW_SECTION, ...featureSettingsSections(features)],
-  [...DEVICE_CATEGORIES, ...BOAT_CATEGORIES, ...featureSettingsCategories(features)],
+  [...DEVICE_SECTIONS, shortcuts.section, ...BOAT_SECTIONS, SHALLOW_SECTION, ...featureSettingsSections(features)],
+  [...DEVICE_CATEGORIES, shortcuts.category, ...BOAT_CATEGORIES, ...featureSettingsCategories(features)],
 );
 
 describe("the assembled settings surface", () => {
@@ -82,7 +85,7 @@ describe("the assembled settings surface", () => {
     // Lights/Display density merged into one "appearance" pane; "overlays" is
     // gone (its members either moved into Display or into the Layers panel).
     // The theme editor is a section of "diagnostics" (Developer), not a pane.
-    expect(device).toEqual(["profiles", "appearance", "chart-data", "ais", "diagnostics"]);
+    expect(device).toEqual(["profiles", "appearance", "chart-data", "ais", "shortcuts", "diagnostics"]);
     expect(server).toEqual([
       "charts",
       // Datasets + the regions they are baked for.
@@ -111,8 +114,8 @@ describe("the assembled settings surface", () => {
     expect(reg.sectionsFor("routes").map((s) => s.id)).toEqual(["nav"]);
   });
 
-  test("Advanced holds Chart detail, above the locked set-once fields", () => {
-    expect(reg.sectionsFor("advanced").map((s) => s.id)).toEqual(["chart-detail", "advanced"]);
+  test("Advanced holds Chart detail, the locked set-once fields, then clearing the cache", () => {
+    expect(reg.sectionsFor("advanced").map((s) => s.id)).toEqual(["chart-detail", "advanced", "clear-cache"]);
   });
 
   test("Datasets holds the regions it bakes for", () => {

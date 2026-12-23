@@ -182,12 +182,28 @@ export interface SoftwareUpdateSeams {
   reload: () => void;
 }
 
-/** Ask the Service Worker to fetch the new build first, so the reload lands
+/** Longest wait for the Service Worker to store the new build. */
+const WORKER_TIMEOUT_MS = 20_000;
+
+/** Resolves once `worker` is in charge (or gave up installing). */
+const settled = (worker: ServiceWorker): Promise<void> =>
+  new Promise((resolve) => {
+    const look = () => {
+      if (worker.state === "activated" || worker.state === "redundant") resolve();
+    };
+    worker.addEventListener("statechange", look);
+    look();
+    setTimeout(resolve, WORKER_TIMEOUT_MS);
+  });
+
+/** Have the Service Worker fetch the new build first, so the reload lands
  * on the new frontend rather than the precached old one. */
-async function reloadOntoNewBuild(): Promise<void> {
+export async function reloadOntoNewBuild(): Promise<void> {
   try {
     const registration = await navigator.serviceWorker?.getRegistration();
     await registration?.update();
+    const next = registration?.installing ?? registration?.waiting;
+    if (next) await settled(next);
   } catch {
     // No SW (dev server, http on a LAN IP): a plain reload is all there is.
   }
