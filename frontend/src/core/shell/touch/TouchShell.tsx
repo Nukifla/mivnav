@@ -130,11 +130,13 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
     );
     createEffect(() => {
       void t.L().phone;
-      onCleanup(t.bindOpen(grip));
+      onCleanup(t.bindOpen(grip, { tap: press }));
       // The shelf itself, where no value is; and the whole panel while it moves,
       // so it can be caught anywhere.
       onCleanup(
         t.bindOpen(panel, {
+          // On its way down to the tab: a tap brings it back, as on the tab.
+          tap: () => tab() && press(),
           filter: (e) => {
             const at = e.target as Element;
             return ctx.open.moving() ? !at.closest(".ts-head") : !ctx.isOpen() && !at.closest(".ts-val, button");
