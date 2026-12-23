@@ -89,6 +89,19 @@ describe("setCover", () => {
     setCover("board", null);
     expect(chartCover().bottom).toBe(100);
   });
+
+  test("a part may keep the camera's cover while its own changes", () => {
+    setPane(PHONE);
+    setCover("shelf", { bottom: 92 }, { bottom: 92 });
+    const still = chartCover();
+    for (const bottom of [54, 500, 92]) {
+      setCover("shelf", { bottom }, { bottom: 92 });
+      expect(cover().bottom).toBe(bottom);
+      expect(chartCover()).toBe(still);
+    }
+    setCover("shelf", { bottom: 60 });
+    expect(chartCover().bottom).toBe(60);
+  });
 });
 
 describe("riders", () => {

@@ -89,7 +89,8 @@ export const Shell: Component<ShellProps> = (p) => {
   const shut = () => (ctx.tucked() ? covers().tucked : covers().closed);
   createEffect(() => {
     if (ctx.size().w === 0) return;
-    setCover("dashboard", ctx.isOpen() ? covers().open : shut());
+    // A phone's shelf never moves the chart: to the camera it is always the card.
+    setCover("dashboard", ctx.isOpen() ? covers().open : shut(), covers().phone ? covers().closed : undefined);
   });
   onCleanup(() => setCover("dashboard", null));
   // The map's buttons slide in step with the panel.
