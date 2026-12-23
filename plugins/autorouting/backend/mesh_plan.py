@@ -48,6 +48,9 @@ MAX_WAYS = 3
 #: next to nothing, for 0.5 % more of everything else (Danish set).
 TURN_M_PER_WEIGHT = 100.0
 MIN_TURN_M = 15.0
+#: How far an end nobody can sail to may be from the water the route goes to
+#: instead, metres.
+FAR_M = 50_000.0
 
 
 class MeshUnavailable(Exception):
@@ -66,6 +69,10 @@ class MeshRoute:
     depth_band: list[bool]
     start_snap_m: float
     end_snap_m: float
+    #: The route begins / ends at the nearest water, too far from where it was
+    #: asked to for that to count as the same place.
+    start_far: bool = False
+    end_far: bool = False
 
 
 class Progress:
@@ -140,11 +147,16 @@ def plan_on_mesh(
     chart_sets: list[tuple[str, int]],
     timings: Timings,
     progress: Progress | None = None,
+    home: tuple[str | None, str | None] = (None, None),
 ) -> list[MeshRoute]:
     """Legal routes from ``a`` to ``b`` on the first of ``chart_sets``
     (``(id, sequence)``, best first) that has one, else
     :class:`MeshUnavailable`. The best comes first, then other ways worth
-    choosing from, if any."""
+    choosing from, if any.
+
+    ``home``: the set that charts the start best, and the end. Its word is
+    taken that a boat cannot go there: the route then keeps to the nearest
+    water that leads to the other end (``start_far``, ``end_far``)."""
     if cfg.artifact_catzoc_allowance_mode != "off":
         raise MeshUnavailable("it does not support a survey-quality (CATZOC) allowance")
     if not chart_sets:
@@ -155,9 +167,9 @@ def plan_on_mesh(
     reasons: list[str] = []
     for set_id, sequence in chart_sets:
         try:
-            return _on_one_set(
-                ocharts, a, b, cfg, data_root, set_id, sequence, boat, checker, timings, progress
-            )
+            far_m = tuple(FAR_M if h == set_id else 0.0 for h in home)
+            search = _searcher(ocharts, boat, cfg, data_root, set_id, sequence, far_m)
+            return _on_one_set(a, b, cfg, set_id, search, checker, timings, progress)
         except MeshUnavailable as e:
             progress.ways([])
             reasons.append(f"{set_id}: {e}")
@@ -225,7 +237,15 @@ def _mesh_file(ocharts, data_root: Path, set_id: str) -> tuple[Path, bytes | Non
     return path, key
 
 
-def _searcher(ocharts, boat: dict, cfg: RoutingConfig, data_root: Path, set_id: str, sequence: int):
+def _searcher(
+    ocharts,
+    boat: dict,
+    cfg: RoutingConfig,
+    data_root: Path,
+    set_id: str,
+    sequence: int,
+    far_m: tuple[float, float] = (0.0, 0.0),
+):
     """``search(start, end, avoid, max_ways, sketch)`` on a chart set's mesh, points
     as ``(lon, lat)``: ``chartcore.mesh_route`` for this boat and settings."""
     path, key = _mesh_file(ocharts, data_root, set_id)
@@ -240,6 +260,7 @@ def _searcher(ocharts, boat: dict, cfg: RoutingConfig, data_root: Path, set_id: 
             key=key,
             avoid=avoid,
             snap_m=_snap_m(cfg),
+            reach_m=far_m,
             **boat,
             iala_region=cfg.iala_region,
             avoid_depth_m=cfg.avoid_depth_below_m,
@@ -265,10 +286,7 @@ def _snap_m(cfg: RoutingConfig) -> float:
     return max(cfg.artifact_endpoint_grace_radius_m, 1.0)
 
 
-def _on_one_set(
-    ocharts, a, b, cfg, data_root, set_id, sequence, boat, checker, timings, progress
-) -> list[MeshRoute]:
-    search = _searcher(ocharts, boat, cfg, data_root, set_id, sequence)
+def _on_one_set(a, b, cfg, set_id, search, checker, timings, progress) -> list[MeshRoute]:
 
     def checked(way: dict) -> tuple[MeshRoute, int, list]:
         """The route, how many of its legs fail, and where."""
@@ -280,6 +298,8 @@ def _on_one_set(
             depth_band=band,
             start_snap_m=way["start_snap_m"],
             end_snap_m=way["end_snap_m"],
+            start_far=way["start_snap_m"] > _snap_m(cfg),
+            end_far=way["end_snap_m"] > _snap_m(cfg),
         )
         return route, sum(blocked), points
 

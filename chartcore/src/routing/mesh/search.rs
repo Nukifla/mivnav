@@ -5,6 +5,7 @@
 //! straight leg costs. A trip is found on the network of ways
 //! ([`super::ways`]); this lays out its parts.
 
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -13,7 +14,7 @@ use rayon::prelude::*;
 
 use super::layer::{Layer, LayerParams};
 use super::store::OpenMesh;
-use super::{cross, dist, lerp, metres_per_unit, NONE, P};
+use super::{cross, dist, lerp, metres_per_unit, FLAG_CHARTED, NONE, P};
 
 /// Edge points are at most this far apart, up to [`MAX_EDGE_POINTS`].
 const EDGE_POINT_M: f64 = 120.0;
@@ -70,15 +71,105 @@ pub(super) type Ids = HashSet<u32, BuildHasherDefault<IdHasher>>;
 /// where they were asked for to be worth it, metres.
 const NEARER_M: f64 = 20.0;
 
+/// How far to look for usable water, one after the other, metres.
+const FARTHER_M: [f64; 3] = [1_000.0, 5_000.0, 20_000.0];
+
+/// How far the ends may be moved to usable water, metres.
+#[derive(Clone, Copy, Debug)]
+pub struct Reach {
+    /// Always.
+    pub snap_m: f64,
+    /// The start and the end, when there is no way with less, and where the
+    /// charts say that nobody can go there. (Where they say nothing, it may
+    /// be fine water on other charts.)
+    pub far_m: [f64; 2],
+}
+
+/// How far past a spot that led nowhere to look for the next, metres; twice
+/// as far each time.
+const PAST_M: f64 = 100.0;
+const PASTS: usize = 8;
+
+/// How far each end may, and must, be moved, metres.
+type Moves = [(f64, f64); 2];
+
+/// Solve with the ends moved as little as will do. `avoid`: as for
+/// [`super::find_ways`].
+pub(super) fn solve_near(
+    mesh: &OpenMesh,
+    params: &LayerParams,
+    [from, to]: [P; 2],
+    reach: Reach,
+    avoid: &[P],
+    solve: impl Fn(&Search, &(End, End)) -> Vec<(Vec<P>, f64)>,
+) -> Result<Vec<MeshRoute>, NoRoute> {
+    let banned = |layer: &Layer| {
+        let at = |p: &P| {
+            let mut near = layer.net().tris_near(*p, 0.0).into_iter();
+            near.find(|t| layer.mesh.contains(*t, *p))
+        };
+        avoid.iter().filter_map(at).collect()
+    };
+    let tried = Cell::new(None);
+    let noted = |search: &Search, ends: &(End, End)| {
+        tried.set(Some(*ends));
+        solve(search, ends)
+    };
+    let within = |moves: Moves| strict_first(mesh, params, from, to, moves, &banned, &noted);
+
+    let mut moves = [(0.0, reach.snap_m); 2];
+    let mut found = within(moves);
+    let charted = |q: P| mesh.mesh.at(q).is_some_and(|t| t.flags & FLAG_CHARTED != 0);
+    for farther in FARTHER_M.into_iter().chain([f64::MAX]) {
+        if !matches!(found, Err(NoRoute::NotConnected)) {
+            break;
+        }
+        let before = moves;
+        for (i, q) in [from, to].into_iter().enumerate() {
+            let far = reach.far_m[i].min(farther);
+            if far > moves[i].1 && charted(q) {
+                moves[i].1 = far;
+            }
+        }
+        if moves != before {
+            found = within(moves);
+        }
+    }
+    // The nearest water may lie behind a spot to avoid: look past it.
+    let mut past = PAST_M;
+    for _ in 0..PASTS {
+        let Some((a, b)) = tried.get().filter(|_| found.is_err()) else {
+            break;
+        };
+        let to_avoid = |e: &End| {
+            avoid
+                .iter()
+                .map(|p| dist(*p, e.at))
+                .fold(f64::MAX, f64::min)
+        };
+        let far = [a, b].into_iter().enumerate();
+        let cut_off = far
+            .filter(|(_, e)| e.moved_m > reach.snap_m && !avoid.is_empty())
+            .min_by(|x, y| to_avoid(&x.1).total_cmp(&to_avoid(&y.1)));
+        let Some((i, end)) = cut_off else {
+            break;
+        };
+        moves[i] = (end.moved_m + past, reach.far_m[i]);
+        past *= 2.0;
+        found = within(moves);
+    }
+    found
+}
+
 /// Solve on the strict layer, or on the relaxed one when strict finds nothing
 /// or would move an end where relaxed need not. `solve` gives the lines it
 /// finds, best first. Never `Ok` and empty.
-pub(super) fn strict_first(
+fn strict_first(
     mesh: &OpenMesh,
     params: &LayerParams,
     from: P,
     to: P,
-    snap_m: f64,
+    moves: Moves,
     banned: impl Fn(&Layer) -> Ids,
     solve: impl Fn(&Search, &(End, End)) -> Vec<(Vec<P>, f64)>,
 ) -> Result<Vec<MeshRoute>, NoRoute> {
@@ -98,12 +189,12 @@ pub(super) fn strict_first(
     let strict = layer(false);
     let shut = banned(&strict);
     let search = Search::new(&strict, &shut);
-    if let Some(e) = search.ends(from, to, snap_m) {
+    if let Some(e) = search.ends(from, to, moves) {
         let better = moved(&e) > NEARER_M && {
             let loose = layer(true);
             let shut = banned(&loose);
             Search::new(&loose, &shut)
-                .ends(from, to, snap_m)
+                .ends(from, to, moves)
                 .is_some_and(|l| moved(&l) + NEARER_M < moved(&e))
         };
         if !better {
@@ -116,7 +207,7 @@ pub(super) fn strict_first(
     let loose = layer(true);
     let shut = banned(&loose);
     let search = Search::new(&loose, &shut);
-    let e = search.ends(from, to, snap_m).ok_or(NoRoute::NotConnected)?;
+    let e = search.ends(from, to, moves).ok_or(NoRoute::NotConnected)?;
     let lines = solve(&search, &e);
     if lines.is_empty() {
         return Err(NoRoute::Blocked);
@@ -184,15 +275,13 @@ impl<'a> Search<'a> {
     }
 
     /// The nearest usable spot to `q` in every separate stretch of water
-    /// within `max` metres.
-    fn spots(&self, q: P, max: f64) -> Vec<End> {
+    /// within `max` metres and at least `min` away.
+    fn spots(&self, q: P, (min, max): (f64, f64)) -> Vec<End> {
         let mesh = &self.layer.mesh;
         let max_units = (max + 1.0) / metres_per_unit(q[1]);
-        let near = match self.layer.net_if_made() {
-            Some(net) => net.tris_near(q, max_units),
-            None => (0..mesh.tris.len() as u32).collect(),
-        };
-        let found: Vec<End> = near
+        let net = self.layer.net();
+        let found: Vec<End> = net
+            .tris_near(q, max_units)
             .into_par_iter()
             .filter_map(|t| {
                 if !self.open(t) {
@@ -207,7 +296,7 @@ impl<'a> Search<'a> {
                 if away {
                     return None;
                 }
-                if mesh.contains(t, q) {
+                if min == 0.0 && mesh.contains(t, q) {
                     return Some(End {
                         tri: t,
                         at: q,
@@ -225,7 +314,7 @@ impl<'a> Search<'a> {
                 // A few metres in from the edge.
                 let at = lerp(near, c, (5.0 / dist(near, c).max(1e-6)).min(1.0));
                 let moved_m = dist(at, q);
-                (moved_m < max).then_some(End {
+                (moved_m >= min && moved_m < max).then_some(End {
                     tri: t,
                     at,
                     moved_m,
@@ -234,9 +323,7 @@ impl<'a> Search<'a> {
             .collect();
         let mut best: HashMap<u32, End> = HashMap::new();
         for e in found {
-            let b = best
-                .entry(self.layer.component[e.tri as usize])
-                .or_insert(e);
+            let b = best.entry(net.water(e.tri)).or_insert(e);
             if (e.moved_m, e.tri) < (b.moved_m, b.tri) {
                 *b = e;
             }
@@ -247,12 +334,12 @@ impl<'a> Search<'a> {
     }
 
     /// Both ends in the same connected water, moved as little as possible.
-    pub(super) fn ends(&self, from: P, to: P, max: f64) -> Option<(End, End)> {
-        let component = |e: &End| self.layer.component[e.tri as usize];
-        let b = self.spots(to, max);
-        self.spots(from, max)
+    pub(super) fn ends(&self, from: P, to: P, moves: Moves) -> Option<(End, End)> {
+        let water = |e: &End| self.layer.net().water(e.tri);
+        let b = self.spots(to, moves[1]);
+        self.spots(from, moves[0])
             .into_iter()
-            .filter_map(|x| Some((x, *b.iter().find(|y| component(y) == component(&x))?)))
+            .filter_map(|x| Some((x, *b.iter().find(|y| water(y) == water(&x))?)))
             .min_by(|a, b| (a.0.moved_m + a.1.moved_m).total_cmp(&(b.0.moved_m + b.1.moved_m)))
     }
 

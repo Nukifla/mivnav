@@ -1607,6 +1607,7 @@ def _plan_via_mesh(
         [(set_id, sequence) for set_id, sequence, *_ in sets],
         timings,
         progress,
+        home=(_charted_best_by(ocharts, a), _charted_best_by(ocharts, b)),
     )
     response = PlanResponse(
         **_mesh_answer(a, b, best),
@@ -1617,28 +1618,62 @@ def _plan_via_mesh(
     return response
 
 
+def _charted_best_by(ocharts: OchartsService, p: Point) -> str | None:
+    """The chart set with most detail at ``p``."""
+    sets = _by_detail(_corridor_chart_sets(ocharts, p, p))
+    return sets[0][0] if sets else None
+
+
 def _mesh_answer(a: Point, b: Point, route: MeshRoute) -> dict:
-    """What a mesh route says on the wire."""
+    """What a mesh route says on the wire. An end nobody can sail to is joined
+    to the nearest water by a straight leg flagged ``approximate``."""
     points = [Point(lat, lon) for lon, lat in route.waypoints]
-    warnings = [
-        _artifact_snap_reason(label, asked, used, snap_m)
-        for label, asked, used, snap_m in (
-            ("start point", a, points[0], route.start_snap_m),
-            ("destination", b, points[-1], route.end_snap_m),
+    warnings = []
+    far = [
+        f"the {label} is {_distance(metres)}"
+        for label, metres, is_far in (
+            ("start point", route.start_snap_m, route.start_far),
+            ("destination", route.end_snap_m, route.end_far),
         )
-        if snap_m > _MESH_SNAP_NOTICE_M
+        if is_far
+    ]
+    if far:
+        warnings.append(
+            f"{' and '.join(far)} from the nearest water this boat can use on the way there. "
+            "The dashed line across is not checked."
+        )
+    warnings += [
+        _artifact_snap_reason(label, asked, used, snap_m)
+        for label, asked, used, snap_m, is_far in (
+            ("start point", a, points[0], route.start_snap_m, route.start_far),
+            ("destination", b, points[-1], route.end_snap_m, route.end_far),
+        )
+        if snap_m > _MESH_SNAP_NOTICE_M and not is_far
     ]
     if any(route.depth_band):
         warnings.append(_DEPTH_BAND_WARNING)
     warnings.append(_MIVNAV_WARNING)
+    before, after = [a] * route.start_far, [b] * route.end_far
+    legs = len(points) - 1
+    points = [*before, *points, *after]
     distance_m = sum(haversine_m(p, q) for p, q in zip(points, points[1:]))
     return {
         "waypoints": [LatLon(lat=p.lat, lon=p.lon) for p in points],
         "distance_nm": distance_m / _METRES_PER_NM,
         "warnings": warnings,
-        "approximate_legs": [False] * (len(points) - 1),
-        "check_manually_legs": route.check_manually,
+        "approximate_legs": [True] * len(before) + [False] * legs + [True] * len(after),
+        "check_manually_legs": [
+            *([False] * len(before)),
+            *route.check_manually,
+            *([False] * len(after)),
+        ],
     }
+
+
+def _distance(metres: float) -> str:
+    if metres < 1000.0:
+        return f"{metres:.0f} m"
+    return f"{metres / _METRES_PER_NM:.1f} nm"
 
 
 def _plan(

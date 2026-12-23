@@ -174,6 +174,16 @@ export function planIsUnreachable(plan: Pick<PlanResult, "approximateLegs">): bo
   return plan.approximateLegs.some(Boolean);
 }
 
+/** What to call a plan with unchecked legs. When only its first or last leg
+ * is one, the rest is a real route: to the water nearest an end nobody can
+ * sail to. */
+export function uncheckedTitle(plan: Pick<PlanResult, "approximateLegs">): string {
+  const legs = plan.approximateLegs;
+  return !legs.every(Boolean) && !legs.slice(1, -1).some(Boolean)
+    ? "Route isn’t checked all the way"
+    : "Route may cross charted danger";
+}
+
 /** A route is about to be asked for near `at`: lets the server get ready, so
  * the first plan is quick. Nothing depends on it. */
 export function prepareRouting(at: GeoPoint | null, fetchImpl: PlanFetch = fetch): void {

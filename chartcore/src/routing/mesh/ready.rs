@@ -204,10 +204,6 @@ fn encode(layer: &Layer, w: &mut dyn Write) -> io::Result<()> {
     put_all(w, layer.fences.iter().map(Fence::numbers))?;
     put_all(w, net.first.iter().copied())?;
     put_all(w, net.tris.iter().copied())?;
-    // The triangles of a patch reach each other, so one number does.
-    let patches = &net.first[..net.first.len() - 1];
-    let first_of = |p: &u32| net.tris[*p as usize] as usize;
-    put_all(w, patches.iter().map(|p| layer.component[first_of(p)]))?;
     put_all(w, net.anchors.iter().copied())?;
     put_all(w, net.links.from.iter().copied())?;
     put_all(w, net.links.all.iter().map(|l| (l.to, l.cost)))
@@ -220,7 +216,6 @@ fn decode(mut b: &[u8], mesh: &Arc<Mesh>, params: &LayerParams) -> Option<Layer>
     let fences = take_all(b)?.into_iter().map(Fence::from_numbers).collect();
     let first: Vec<u32> = take_all(b)?;
     let tris: Vec<u32> = take_all(b)?;
-    let patch_component: Vec<u32> = take_all(b)?;
     let anchors: Vec<(P, u32)> = take_all(b)?;
     let from: Vec<u32> = take_all(b)?;
     let all: Vec<(u32, f32)> = take_all(b)?;
@@ -234,7 +229,6 @@ fn decode(mut b: &[u8], mesh: &Arc<Mesh>, params: &LayerParams) -> Option<Layer>
             && at.windows(2).all(|w| w[0] <= w[1])
     }
     let sound = b.is_empty()
-        && patch_component.len() == n
         && cuts(&first, n, tris.len())
         && cuts(&from, n, all.len())
         && tris.iter().all(|t| (*t as usize) < size)
@@ -244,14 +238,13 @@ fn decode(mut b: &[u8], mesh: &Arc<Mesh>, params: &LayerParams) -> Option<Layer>
         return None;
     }
 
-    let (mut patch_of, mut component) = (vec![NONE; size], vec![NONE; size]);
-    for (p, c) in patch_component.iter().enumerate() {
-        for &t in &tris[first[p] as usize..first[p + 1] as usize] {
+    let mut patch_of = vec![NONE; size];
+    for (p, w) in first.windows(2).enumerate() {
+        for &t in &tris[w[0] as usize..w[1] as usize] {
             patch_of[t as usize] = p as u32;
-            component[t as usize] = *c;
         }
     }
-    let layer = Layer::kept(mesh.clone(), *params, component, zones, fences)?;
+    let layer = Layer::kept(mesh.clone(), *params, &patch_of, zones, fences)?;
     let all = all
         .into_iter()
         .map(|(to, cost)| Link { to, cost })

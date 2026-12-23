@@ -140,7 +140,7 @@ def test_a_mesh_route_reaches_the_basin_legally(client: TestClient) -> None:
     assert status["engine"] == "mesh" and status["triangles"] > 100, status
     assert status["cell_count"] == 1
     plan = _plan(client, debug=True)
-    assert plan["engine"] == "mesh", plan["warnings"]
+    assert plan["engine"] == "mesh"
     legs = len(plan["waypoints"]) - 1
     assert legs > 1  # the moles are in the way
     assert len(plan["check_manually_legs"]) == len(plan["approximate_legs"]) == legs
@@ -274,6 +274,37 @@ def test_a_boat_too_deep_for_the_basin_gets_no_mesh_route(client: TestClient) ->
     _fell_back(_plan(client, draft_m=15.0), "deep enough")
 
 
+def test_an_end_on_land_gets_a_route_to_the_nearest_water(
+    client: TestClient, settings
+) -> None:
+    _build(client)
+    settings(artifact_endpoint_grace_radius_m=5.0)
+    land = {"lat": 53.9930, "lon": 11.3766}
+    plan = _plan(client, to=land)
+    assert plan["engine"] == "mesh"
+    ends = [plan["waypoints"][0], plan["waypoints"][-1]]
+    assert ends[1] == land and ends[0] != land
+    assert plan["approximate_legs"][-1] is True and not any(plan["approximate_legs"][:-1])
+    legs = len(plan["waypoints"]) - 1
+    assert legs >= 2 and len(plan["approximate_legs"]) == len(plan["check_manually_legs"]) == legs
+    assert plan["warnings"][0].startswith("the destination is ")
+    assert "not checked" in plan["warnings"][0]
+    # The part at sea is as legal as any.
+    sea = {"waypoints": plan["waypoints"][:-1], "draft_m": 0.5}
+    verdict = client.post("/routing/verify", json=sea)
+    assert verdict.status_code == 200, verdict.text
+
+    back = _plan(client, **{"from": land, "to": _NORTH})
+    assert back["waypoints"][0] == land
+    assert back["approximate_legs"][0] is True and not any(back["approximate_legs"][1:])
+    assert back["warnings"][0].startswith("the start point is ")
+
+
+def test_an_end_off_the_charts_is_not_joined_to_them(client: TestClient) -> None:
+    _build(client)
+    _fell_back(_plan(client, to={"lat": 53.9, "lon": 11.9}), "")
+
+
 class _Check:
     """Refuses the first `bad` proposals at a fixed spot."""
 
@@ -325,7 +356,7 @@ def test_preparing_opens_the_mesh_for_the_plan_that_follows(
     real = chartcore.mesh_route
 
     def spy(*args, **kw):
-        asked.append({k: v for k, v in kw.items() if k not in ("max_ways", "avoid", "sketch")})
+        asked.append({k: v for k, v in kw.items() if k not in ("max_ways", "avoid", "sketch", "reach_m")})
         return real(*args, **kw)
 
     monkeypatch.setattr(mesh_plan.chartcore, "mesh_route", spy)

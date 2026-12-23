@@ -34,6 +34,8 @@
 //! Coordinates are the crate's world units (`coords`), y south, as `f64`
 //! in the search and exact `i32` in the mesh.
 
+use rayon::prelude::*;
+
 mod band;
 pub mod build;
 pub mod cells;
@@ -55,7 +57,7 @@ pub use build::{build_mesh, MeshStats};
 pub use check::{LegCheck, RouteCheck};
 pub use extract::{extract, MeshInput};
 pub use layer::{Layer, LayerParams, Weights};
-pub use search::{MeshRoute, NoRoute};
+pub use search::{MeshRoute, NoRoute, Reach};
 pub use ways::{find_ways, Sketch};
 
 /// A point in world units.
@@ -147,7 +149,6 @@ impl Mesh {
     /// close by on the water then lies close by in memory, and every walk and
     /// search waits less for it.
     pub fn sort_by_place(&mut self) {
-        use rayon::prelude::*;
         // Interleave the bits of x and y.
         let spread = |v: u32| {
             let mut x = u64::from(v);
@@ -203,6 +204,13 @@ impl Mesh {
     pub(crate) fn contains(&self, t: u32, q: P) -> bool {
         let v = self.corners(t);
         (0..3).all(|i| cross(v[i], v[(i + 1) % 3], q) >= 0.0)
+    }
+
+    /// The triangle at `q`, whatever it is.
+    pub(crate) fn at(&self, q: P) -> Option<&Tri> {
+        let all = (0..self.tris.len() as u32).into_par_iter();
+        let t = all.find_any(|&t| self.contains(t, q))?;
+        Some(&self.tris[t as usize])
     }
 
     /// `(min, max)` corner of every vertex.
