@@ -120,6 +120,16 @@ def _check_id(chart_set_id: str) -> None:
         )
 
 
+def kept_as(cell_path: Path) -> str:
+    """What a mesh file calls a chart it keeps: a chart file replaced since
+    is another one, whatever the set says."""
+    try:
+        st = cell_path.stat()
+    except OSError:
+        return cell_path.name
+    return f"{cell_path.name}|{st.st_size}|{st.st_mtime_ns}"
+
+
 def mesh_path(data_root: Path, chart_set_id: str) -> Path:
     """Where this chart set's routing mesh lives. Raises as
     :func:`artifact_path` does."""

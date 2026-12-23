@@ -12,7 +12,7 @@ use rayon::prelude::*;
 
 use super::band::{self, Bend};
 use super::net::end;
-use super::search::nearest_on;
+use super::search::{nearest_on, Ids};
 use super::trip::{leaving, Trip};
 use super::{dist, lerp, P};
 
@@ -28,25 +28,52 @@ const LOOK_M: f64 = 300.0;
 /// nothing worth going round lies between them.
 const HOP: f64 = 3.0;
 const HOP_M: f64 = 20.0;
+/// The way through a window may cost this many times the old line before it is
+/// pulled tight.
+const CROOKED: f64 = 1.1;
 /// A window's new line must save this much, metres.
 const WORTH_M: f64 = 10.0;
 
 type Spot = (P, u32);
 
-pub(super) fn look_closer(trip: &Trip, line: Vec<Bend>) -> Vec<Bend> {
-    let mut spots: Vec<Spot> = line.iter().map(|b| (b.at, b.tri)).collect();
+/// A point of the line, and whether it is only there because a window was cut
+/// at it.
+type Point = (Bend, bool);
+
+/// The legs of a line, by the ids of their bends.
+pub(super) fn legs(line: &[Bend]) -> HashSet<(u64, u64)> {
+    line.windows(2).map(|l| (l[0].id, l[1].id)).collect()
+}
+
+/// `seen`: legs that have been looked at already.
+pub(super) fn look_closer(trip: &Trip, line: Vec<Bend>, seen: &HashSet<(u64, u64)>) -> Vec<Bend> {
+    let mut points: Vec<Point> = line.iter().map(|b| (b.clone(), false)).collect();
     // Twice, so that every cut is once in the middle of a window.
     for first in [WINDOW_M, WINDOW_M / 2.0] {
-        let windows = cut(trip, &spots, first);
-        let better: Vec<Option<Vec<Spot>>> = windows.par_iter().map(|w| closer(trip, w)).collect();
-        spots.clear();
-        for (old, new) in windows.into_iter().zip(better) {
+        let windows = cut(trip, &points, first, seen);
+        let better: Vec<Option<Vec<Bend>>> = windows
+            .par_iter()
+            .map(|(w, seen)| if *seen { None } else { closer(trip, w) })
+            .collect();
+        points.clear();
+        for ((mut window, _), new) in windows.into_iter().zip(better) {
+            if let Some(new) = new {
+                let ends = (window[0].0.clone(), window.pop());
+                window = new.into_iter().map(|b| (b, false)).collect();
+                // The bends at its ends are still the same ones.
+                window[0].0 = ends.0;
+                window.pop();
+                window.extend(ends.1.map(|e| (e.0, false)));
+            }
             // Windows share the point they meet at.
-            spots.pop();
-            spots.extend(new.unwrap_or(old));
+            if let Some((_, only_cut)) = points.pop() {
+                window[0].1 &= only_cut;
+            }
+            points.extend(window);
         }
+        points.retain(|p| !p.1);
     }
-    let new = band::pull_tight(trip.search, spots);
+    let new = band::settle(trip.search, points.into_iter().map(|p| p.0).collect(), true);
     if band::cost(trip.search, &new) < band::cost(trip.search, &line) {
         new
     } else {
@@ -54,14 +81,20 @@ pub(super) fn look_closer(trip: &Trip, line: Vec<Bend>) -> Vec<Bend> {
     }
 }
 
-/// Windows of `WINDOW_M`, the first of `first` metres. A cut inside a leg
-/// adds a point to it.
-fn cut(trip: &Trip, line: &[Spot], first: f64) -> Vec<Vec<Spot>> {
+/// Windows of `WINDOW_M`, the first of `first` metres, and whether all of it
+/// has been `seen`. A cut inside a leg adds a point to it.
+fn cut(
+    trip: &Trip,
+    line: &[Point],
+    first: f64,
+    seen: &HashSet<(u64, u64)>,
+) -> Vec<(Vec<Point>, bool)> {
     let mut windows = vec![];
-    let mut open = vec![line[0]];
+    let mut open = (vec![line[0].clone()], true);
     let mut left = first;
     for l in line.windows(2) {
-        let ((a, tri), (b, _)) = (l[0], l[1]);
+        let (a, tri, b) = (l[0].0.at, l[0].0.tri, l[1].0.at);
+        let known = seen.contains(&(l[0].0.id, l[1].0.id));
         let len = dist(a, b);
         let mut done = 0.0;
         while len - done > left {
@@ -69,19 +102,23 @@ fn cut(trip: &Trip, line: &[Spot], first: f64) -> Vec<Vec<Spot>> {
             left = WINDOW_M;
             let at = lerp(a, b, done / len);
             if let Some((_, tri)) = trip.search.glide(a, tri, at, f64::MAX) {
-                open.push((at, tri));
-                windows.push(std::mem::replace(&mut open, vec![(at, tri)]));
+                let here = (Bend::new((at, tri)), true);
+                open.0.push(here.clone());
+                open.1 &= known;
+                windows.push(std::mem::replace(&mut open, (vec![here], true)));
             }
         }
         left -= len - done;
-        open.push(l[1]);
+        open.0.push(l[1].clone());
+        open.1 &= known;
     }
     windows.push(open);
     windows
 }
 
 /// A cheaper line between the ends of `w`, if there is one close by.
-fn closer(trip: &Trip, w: &[Spot]) -> Option<Vec<Spot>> {
+fn closer(trip: &Trip, w: &[Point]) -> Option<Vec<Bend>> {
+    let w: Vec<Spot> = w.iter().map(|(b, _)| (b.at, b.tri)).collect();
     let (mut old, mut metres) = (0.0, 0.0);
     for l in w.windows(2) {
         old += trip.search.walk(l[0].0, l[0].1, l[1].0, f64::MAX)?.0 + trip.search.turn_m();
@@ -90,7 +127,7 @@ fn closer(trip: &Trip, w: &[Spot]) -> Option<Vec<Spot>> {
     if old < metres * PLAIN + PLAIN_M {
         return None;
     }
-    let mut on = HashSet::new();
+    let mut on = Ids::default();
     for l in w.windows(2) {
         let ((a, tri), (b, _)) = (l[0], l[1]);
         let n = (dist(a, b) / LOOK_M).ceil().max(1.0);
@@ -101,13 +138,13 @@ fn closer(trip: &Trip, w: &[Spot]) -> Option<Vec<Spot>> {
     let near = trip.around(on);
     let (from, to) = (w[0], w[w.len() - 1]);
     let kept = trip.search.within(&trip.net.patch_of, &near);
-    let chain = kept.chain(end(from.0, from.1), end(to.0, to.1))?;
-    if beside(trip, w, &chain) {
+    let ends = (end(from.0, from.1), end(to.0, to.1));
+    let (_, chain) = kept.chain_cost(ends.0, ends.1, old * CROOKED)?;
+    if beside(trip, &w, &chain) {
         return None;
     }
     let line = band::pull_tight(trip.search, leaving(&chain).chain([to]).collect());
-    let spots = || line.iter().map(|b| (b.at, b.tri)).collect();
-    (band::cost(trip.search, &line) + WORTH_M < old).then(spots)
+    (band::cost(trip.search, &line) + WORTH_M < old).then_some(line)
 }
 
 /// Does `chain` run the same way as `line`: from each of its points, is the

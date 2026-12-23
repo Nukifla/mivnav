@@ -3,20 +3,33 @@
 
 //! The last word on a mesh route: is every leg legal on the current charts?
 //!
-//! The polygons are the standard router's own
-//! (`routing::artifact::constraints`, finest chart wins), built from the
-//! cells the route passes through for this very boat — not from the mesh.
+//! The rules are the standard router's own (`build_one_cell`, finest chart
+//! wins), applied to the cells the route passes through for this very boat —
+//! not taken from the mesh. Only what lies near the route is looked at, and
+//! nothing is clipped: along each leg we work out where a cell is the finest
+//! one and where its polygons are, and see whether the two meet.
 
-use super::index::{edges, PolyIndex, Rings};
+use geo::BoundingRect;
+use rayon::prelude::*;
+
 use super::{cross, dist, lerp, P};
-use crate::model::Cell;
-use crate::routing::artifact::constraints::build_cells_ring_clipped;
-use crate::routing::ConstraintParams;
+use crate::coords::{Extent, WorldXy};
+use crate::coverage::{cell_coverage, signed_area2_world, Coverage};
+use crate::model::{Cell, Feature, Geometry};
+use crate::routing::artifact::catzoc::allowance;
+use crate::routing::artifact::constraints::build_one_cell;
+use crate::routing::hazards::radius_world_units;
+use crate::routing::{CatzocMode, ConstraintParams};
 
-/// Legs are looked up in pieces this long.
-const PIECE_M: f64 = 500.0;
 /// Spacing of the points reported inside an obstruction.
 const HIT_STEP_M: f64 = 2.0;
+/// `build_one_cell` grows a point by at most this besides the margins.
+const POINT_M: f64 = 10.0;
+/// Finer charts reach this much farther (world units, ~4 cm): two that abut
+/// on different vertices leave no crack for a coarser one to show through.
+const SEAM: f64 = 1.5;
+/// That along a leg which nearly runs along the seam, at most.
+const SEAM_ALONG: f64 = 100.0;
 
 /// What one leg runs into.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,117 +44,382 @@ pub struct LegCheck {
     pub check_manually: bool,
 }
 
-struct Shapes {
-    rings: Vec<Rings>,
-    index: PolyIndex,
+/// Stretches of a leg, 0 its start and 1 its end: sorted, apart.
+type Spans = Vec<(f64, f64)>;
+
+/// The current charts for one boat.
+pub struct RouteCheck<'a> {
+    /// Finest first, each with what it covers.
+    cells: Vec<(&'a Cell, Option<Cover>)>,
+    params: ConstraintParams,
 }
 
-impl Shapes {
-    fn new(polys: impl Iterator<Item = geo::Polygon<f64>>) -> Shapes {
-        use rayon::prelude::*;
-        let rings: Vec<Rings> = polys
-            .map(|p| {
-                std::iter::once(p.exterior())
-                    .chain(p.interiors())
-                    .map(|r| {
-                        r.0.iter()
-                            .map(|c| [c.x.round() as i32, c.y.round() as i32])
-                            .collect()
-                    })
-                    .collect()
-            })
-            .collect();
-        let index = PolyIndex::new(rings.par_iter());
-        Shapes { rings, index }
-    }
-
-    fn hit(&self, a: P, b: P) -> bool {
-        let n = (dist(a, b) / PIECE_M).ceil().max(1.0) as usize;
-        (0..n).any(|i| {
-            let p = lerp(a, b, i as f64 / n as f64);
-            let q = lerp(a, b, (i + 1) as f64 / n as f64);
-            self.index.any_at(p) || self.index.any_at(q) || self.crossings(p, q).next().is_some()
-        })
-    }
-
-    /// Where outlines properly cross `p q`.
-    fn crossings(&self, p: P, q: P) -> impl Iterator<Item = P> + '_ {
-        let lo = [p[0].min(q[0]), p[1].min(q[1])];
-        let hi = [p[0].max(q[0]), p[1].max(q[1])];
-        self.index.in_box(lo, hi).flat_map(move |k| {
-            edges(&self.rings[k]).filter_map(move |(c, d)| {
-                let (o1, o2) = (cross(p, q, c), cross(p, q, d));
-                let (o3, o4) = (cross(c, d, p), cross(c, d, q));
-                (o1 * o2 < 0.0 && o3 * o4 < 0.0).then(|| lerp(p, q, o3 / (o3 - o4)))
-            })
-        })
-    }
+/// Outlines of what a cell charts, and of what in there it says it does not.
+struct Cover {
+    extent: Extent,
+    charted: Vec<Vec<[P; 2]>>,
+    blank: Vec<Vec<[P; 2]>>,
 }
 
-/// The current charts' constraints for one boat, over the cells it was
-/// built from.
-pub struct RouteCheck {
-    hard: Shapes,
-    band: Shapes,
-    manual: Shapes,
-}
-
-impl RouteCheck {
-    /// `params.split_depth_band` is forced on: the mesh needs to know the
-    /// two kinds of too-shallow apart.
-    pub fn new(cells: &[&Cell], params: &ConstraintParams) -> RouteCheck {
-        let mut params = *params;
-        params.split_depth_band = true;
-        params.build_charted_depth = false;
-        let mut parts = build_cells_ring_clipped(cells, &params);
-        let mut take = |f: fn(&mut _) -> &mut Vec<geo::Polygon<f64>>| {
-            let v: Vec<_> = parts
-                .iter_mut()
-                .flat_map(|p| std::mem::take(f(p)))
-                .collect();
-            Shapes::new(v.into_iter())
+impl Cover {
+    fn new(c: Coverage) -> Cover {
+        let sides = |r: Vec<WorldXy>| {
+            let p = |i: usize| [f64::from(r[i].x), f64::from(r[i].y)];
+            (0..r.len()).map(|i| [p(i), p((i + 1) % r.len())]).collect()
         };
-        RouteCheck {
-            hard: take(
-                |p: &mut crate::routing::artifact::constraints::CellConstraints| &mut p.hard,
-            ),
-            band: take(|p| &mut p.depth_band),
-            manual: take(|p| &mut p.check_manually),
+        let extent = c.extent;
+        let (charted, blank): (Vec<_>, Vec<_>) =
+            c.rings.into_iter().partition(|r| signed_area2_world(r) > 0);
+        Cover {
+            extent,
+            charted: charted.into_iter().map(sides).collect(),
+            blank: blank.into_iter().map(sides).collect(),
         }
     }
 
-    pub fn legs(&self, route: &[P]) -> Vec<LegCheck> {
-        route
-            .windows(2)
-            .map(|l| LegCheck {
-                blocked: self.hard.hit(l[0], l[1]),
-                depth_band: self.band.hit(l[0], l[1]),
-                check_manually: self.manual.hit(l[0], l[1]),
-            })
-            .collect()
+    /// Where a leg is on it.
+    fn along(&self, leg: &[P; 2]) -> Spans {
+        if !meets(leg, &self.extent, SEAM) {
+            return vec![];
+        }
+        let of = |rings: &[Vec<[P; 2]>], grow: f64| {
+            let each = rings
+                .iter()
+                .flat_map(|r| inside(r.iter().copied(), leg, grow));
+            join(each.collect())
+        };
+        minus(&of(&self.charted, SEAM), &of(&self.blank, 0.0))
+    }
+}
+
+/// Per leg: what blocks it where, and the two softer verdicts.
+#[derive(Default)]
+struct Found {
+    blocked: Spans,
+    depth_band: bool,
+    check_manually: bool,
+}
+
+impl<'a> RouteCheck<'a> {
+    /// `params.split_depth_band` is forced on: the mesh needs to know the
+    /// two kinds of too-shallow apart.
+    pub fn new(cells: &[&'a Cell], params: &ConstraintParams) -> RouteCheck<'a> {
+        let mut cells: Vec<_> = cells
+            .iter()
+            .map(|c| (*c, cell_coverage(c).map(Cover::new)))
+            .collect();
+        // Stable: ties stay in the order given, as in `build_cells_ring_clipped`.
+        cells.sort_by_key(|(c, _)| match c.meta.compilation_scale {
+            0 => u32::MAX,
+            s => s,
+        });
+        let params = ConstraintParams {
+            split_depth_band: true,
+            build_charted_depth: false,
+            ..*params
+        };
+        RouteCheck { cells, params }
     }
 
-    /// Points of the route inside what blocks it, for the next search to
-    /// keep away from.
-    pub fn blocked_points(&self, route: &[P]) -> Vec<P> {
-        let mut out = vec![];
-        for l in route.windows(2) {
-            if !self.hard.hit(l[0], l[1]) {
-                continue;
+    pub fn legs(&self, route: &[P]) -> Vec<LegCheck> {
+        self.check(route).0
+    }
+
+    /// The verdict on every leg, and points of the route inside what blocks
+    /// it, for the next search to keep away from.
+    pub fn check(&self, route: &[P]) -> (Vec<LegCheck>, Vec<P>) {
+        let legs: Vec<[P; 2]> = route
+            .windows(2)
+            // A leg of no length is still somewhere.
+            .map(|l| {
+                [
+                    l[0],
+                    if l[0] == l[1] {
+                        [l[1][0] + 0.5, l[1][1]]
+                    } else {
+                        l[1]
+                    },
+                ]
+            })
+            .collect();
+        let mut found: Vec<Found> = legs.iter().map(|_| Found::default()).collect();
+        let hits: Vec<_> = self
+            .finest(&legs)
+            .into_par_iter()
+            .zip(&self.cells)
+            .map(|(seen, (cell, _))| self.look(cell, &legs, &seen))
+            .collect();
+        for (leg, kind, spans) in hits.into_iter().flatten() {
+            match kind {
+                Kind::Hard => found[leg].blocked.extend(spans),
+                Kind::Band => found[leg].depth_band = true,
+                Kind::Manual => found[leg].check_manually = true,
             }
-            let before = out.len();
-            let k = (dist(l[0], l[1]) / HIT_STEP_M).ceil().max(1.0) as usize;
-            for j in 0..=k {
-                let p = lerp(l[0], l[1], j as f64 / k as f64);
-                if self.hard.index.any_at(p) {
-                    out.push(p);
+        }
+        let mut points = vec![];
+        for (l, f) in legs.iter().zip(&mut found) {
+            f.blocked = join(std::mem::take(&mut f.blocked));
+            let k = (dist(l[0], l[1]) / HIT_STEP_M).ceil().max(1.0);
+            for &(s, e) in &f.blocked {
+                let steps = (s * k).ceil() as usize..=(e * k).floor() as usize;
+                if steps.is_empty() {
+                    // Thinner than a step.
+                    points.push(lerp(l[0], l[1], (s + e) / 2.0));
                 }
+                points.extend(steps.map(|j| lerp(l[0], l[1], j as f64 / k)));
             }
-            if out.len() == before {
-                // Thinner than a step.
-                out.extend(self.hard.crossings(l[0], l[1]));
+        }
+        let verdict = |f: &Found| LegCheck {
+            blocked: !f.blocked.is_empty(),
+            depth_band: f.depth_band,
+            check_manually: f.check_manually,
+        };
+        (found.iter().map(verdict).collect(), points)
+    }
+
+    /// For every cell, the stretches of the legs where no finer one covers:
+    /// the leg and the stretch.
+    fn finest(&self, legs: &[[P; 2]]) -> Vec<Vec<(usize, Spans)>> {
+        let covered: Vec<Vec<Spans>> = self
+            .cells
+            .par_iter()
+            .map(|(_, c)| {
+                legs.iter()
+                    .map(|l| c.as_ref().map_or(vec![], |c| c.along(l)))
+                    .collect()
+            })
+            .collect();
+        let mut open: Vec<Spans> = vec![vec![(0.0, 1.0)]; legs.len()];
+        let mut out = vec![];
+        for covered in covered {
+            let left = open.iter().cloned().enumerate();
+            out.push(left.filter(|(_, s)| !s.is_empty()).collect());
+            for (open, c) in open.iter_mut().zip(covered) {
+                if !c.is_empty() {
+                    *open = minus(open, &c);
+                }
             }
         }
         out
     }
+
+    /// What `cell` puts in the way where it is the one to go by.
+    fn look(
+        &self,
+        cell: &Cell,
+        legs: &[[P; 2]],
+        seen: &[(usize, Spans)],
+    ) -> Vec<(usize, Kind, Spans)> {
+        let worst = allowance(None, self.params.catzoc_mode).horizontal_m;
+        let centre = WorldXy::new(
+            cell.extent.xmin,
+            (cell.extent.ymin / 2) + (cell.extent.ymax / 2),
+        );
+        let pad = 2.0
+            + radius_world_units(
+                centre,
+                1.1 * (self.params.lateral_margin_m + worst + POINT_M),
+            );
+        let mut pieces: Vec<[P; 2]> = vec![];
+        for (i, spans) in seen {
+            let l = legs[*i];
+            pieces.extend(
+                spans
+                    .iter()
+                    .map(|s| [lerp(l[0], l[1], s.0), lerp(l[0], l[1], s.1)]),
+            );
+        }
+        pieces.retain(|p| meets(p, &cell.extent, pad));
+        if pieces.is_empty() {
+            return vec![];
+        }
+        let near = |e: &Extent| e.valid && pieces.iter().any(|p| meets(p, e, pad));
+        let zones = self.params.catzoc_mode != CatzocMode::Off;
+        let features = cell.features.iter();
+        let part = Cell {
+            meta: cell.meta.clone(),
+            features: features.filter_map(|f| cut_down(f, &near, zones)).collect(),
+            extent: cell.extent,
+        };
+        let built = build_one_cell(&part, &self.params);
+        let mut out = vec![];
+        for (kind, polys) in [
+            (Kind::Hard, &built.hard),
+            (Kind::Band, &built.depth_band),
+            (Kind::Manual, &built.check_manually),
+        ] {
+            for poly in polys {
+                let Some(b) = poly.bounding_rect() else {
+                    continue;
+                };
+                let (lo, hi) = (b.min().x_y(), b.max().x_y());
+                let rings = || {
+                    std::iter::once(poly.exterior())
+                        .chain(poly.interiors())
+                        .flat_map(|r| r.0.windows(2).map(|e| [[e[0].x, e[0].y], [e[1].x, e[1].y]]))
+                };
+                for (i, spans) in seen {
+                    if passes(&legs[*i], [lo.0, lo.1], [hi.0, hi.1]) {
+                        let hit = both(&inside(rings(), &legs[*i], 0.0), spans);
+                        if !hit.is_empty() {
+                            out.push((*i, kind, hit));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Hard,
+    Band,
+    Manual,
+}
+
+/// `f` if it is near, without the parts that are not.
+fn cut_down(f: &Feature, near: &impl Fn(&Extent) -> bool, zones: bool) -> Option<Feature> {
+    if zones && f.acronym == "M_QUAL" {
+        return Some(f.clone());
+    }
+    if !near(&f.extent) {
+        return None;
+    }
+    let at = |p: WorldXy| Extent::new(p.x, p.x, p.y, p.y);
+    let geometry = match f.geometry.as_ref()? {
+        Geometry::MultiPoint(ps) => {
+            let ps: Vec<_> = ps.iter().filter(|p| near(&at(p.pos))).copied().collect();
+            if ps.is_empty() {
+                return None;
+            }
+            Geometry::MultiPoint(ps)
+        }
+        // Growing a line into an outline is dear, and quays are long.
+        Geometry::Lines(lines) => {
+            let mut parts: Vec<Vec<WorldXy>> = vec![];
+            for line in lines {
+                let mut open = false;
+                for s in line.windows(2) {
+                    let mut e = at(s[0]);
+                    e.extend_point(s[1]);
+                    let is = near(&e);
+                    match parts.last_mut() {
+                        Some(part) if is && open => part.push(s[1]),
+                        _ if is => parts.push(s.to_vec()),
+                        _ => {}
+                    }
+                    open = is;
+                }
+            }
+            Geometry::Lines(parts)
+        }
+        g => g.clone(),
+    };
+    // Its extent stays the whole feature's: buffers are sized at its centre.
+    Some(Feature {
+        type_code: f.type_code,
+        acronym: f.acronym.clone(),
+        attributes: f.attributes.clone(),
+        geometry: Some(geometry),
+        extent: f.extent,
+        scamin: None,
+        rcid: None,
+        lnam: None,
+        lnam_refs: vec![],
+        group: None,
+        spatial_quapos: vec![],
+    })
+}
+
+/// Does the line come within `pad` of the box?
+fn meets(l: &[P; 2], e: &Extent, pad: f64) -> bool {
+    let lo = [f64::from(e.xmin) - pad, f64::from(e.ymin) - pad];
+    let hi = [f64::from(e.xmax) + pad, f64::from(e.ymax) + pad];
+    passes(l, lo, hi)
+}
+
+fn passes(l: &[P; 2], lo: P, hi: P) -> bool {
+    let (mut from, mut to) = (0.0f64, 1.0f64);
+    for k in 0..2 {
+        let (a, d) = (l[0][k], l[1][k] - l[0][k]);
+        if d == 0.0 {
+            if a < lo[k] || a > hi[k] {
+                return false;
+            }
+            continue;
+        }
+        let (s, e) = ((lo[k] - a) / d, (hi[k] - a) / d);
+        from = from.max(s.min(e));
+        to = to.min(s.max(e));
+    }
+    from <= to
+}
+
+/// Where a leg is inside an outline (even-odd), `grow` world units across it
+/// to either side.
+fn inside(outline: impl Iterator<Item = [P; 2]>, leg: &[P; 2], grow: f64) -> Spans {
+    let [a, b] = *leg;
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let long2 = d[0] * d[0] + d[1] * d[1];
+    // Every crossing with the endless line: in and out take turns.
+    let mut cuts: Vec<(f64, f64)> = vec![];
+    for [c, e] in outline {
+        let (o, q) = (cross(a, b, c), cross(a, b, e));
+        if (o > 0.0) == (q > 0.0) {
+            continue;
+        }
+        let x = lerp(c, e, o / (o - q));
+        let t = ((x[0] - a[0]) * d[0] + (x[1] - a[1]) * d[1]) / long2;
+        let wider = if grow > 0.0 {
+            let edge = (e[0] - c[0]).hypot(e[1] - c[1]);
+            (grow * edge / (o - q).abs()).min(SEAM_ALONG / long2.sqrt())
+        } else {
+            0.0
+        };
+        cuts.push((t, wider));
+    }
+    cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let pairs = cuts.chunks_exact(2);
+    let spans = pairs.map(|c| ((c[0].0 - c[0].1).max(0.0), (c[1].0 + c[1].1).min(1.0)));
+    join(spans.filter(|s| s.0 < s.1).collect())
+}
+
+fn join(mut spans: Spans) -> Spans {
+    spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut out: Spans = vec![];
+    for s in spans {
+        match out.last_mut() {
+            Some(l) if s.0 <= l.1 => l.1 = l.1.max(s.1),
+            _ => out.push(s),
+        }
+    }
+    out
+}
+
+fn minus(from: &Spans, what: &Spans) -> Spans {
+    let mut out = vec![];
+    for &(mut s, e) in from {
+        for &(x, y) in what {
+            if x > s {
+                out.push((s, x.min(e)));
+            }
+            s = s.max(y);
+            if s >= e {
+                break;
+            }
+        }
+        if s < e {
+            out.push((s, e));
+        }
+    }
+    out
+}
+
+fn both(a: &Spans, b: &Spans) -> Spans {
+    let pairs = a
+        .iter()
+        .flat_map(|x| b.iter().map(move |y| (x.0.max(y.0), x.1.min(y.1))));
+    pairs.filter(|s| s.0 < s.1).collect()
 }

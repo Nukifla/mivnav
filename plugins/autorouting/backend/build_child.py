@@ -19,7 +19,7 @@ Protocol. The job arrives as ONE JSON line on stdin (cell keys and the
 artifact key are secrets, so never argv)::
 
     {"set_id", "sequence", "mode", "out_path", "key_hex": str|null,
-     "cells": [{"path", "key", "name"}], "daemon_exe": str|null,
+     "cells": [{"path", "key", "name", "kept_as"}], "daemon_exe": str|null,
      "work_dir": str|null, "s52_path": str|null,
      "engine": "mivnav"|"mesh"}
 
@@ -139,7 +139,7 @@ def main() -> int:
     os.makedirs(os.path.dirname(job["out_path"]), exist_ok=True)
     t1 = time.monotonic()
     if job.get("engine") == "mesh":
-        mesh_input = chartcore.MeshInput(cells)
+        mesh_input = chartcore.MeshInput(cells, [spec["kept_as"] for spec in specs])
         # The mesh needs their memory, not them.
         cells.clear()
         made = chartcore.mesh_build(

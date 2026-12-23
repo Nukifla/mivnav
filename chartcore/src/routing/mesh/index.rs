@@ -1,13 +1,13 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Point-in-polygon and box lookups over many polygons: an R-tree of their
+//! Point-in-polygon lookups over many polygons: an R-tree of their
 //! boxes, and each polygon's edges bucketed by y (a coastline has tens of
 //! thousands of edges; a point meets a handful).
 
 use rayon::prelude::*;
 use rstar::primitives::{GeomWithData, Rectangle};
-use rstar::{RTree, AABB};
+use rstar::RTree;
 
 /// Closed rings (first point not repeated), even-odd.
 pub(crate) type Rings = Vec<Vec<[i32; 2]>>;
@@ -101,18 +101,5 @@ impl PolyIndex {
                 f(g.data as usize);
             }
         }
-    }
-
-    pub(crate) fn any_at(&self, p: [f64; 2]) -> bool {
-        self.tree
-            .locate_all_at_point(&p)
-            .any(|g| self.polys[g.data as usize].contains(p[0], p[1]))
-    }
-
-    /// Polygons whose box meets the box `lo..hi`.
-    pub(crate) fn in_box(&self, lo: [f64; 2], hi: [f64; 2]) -> impl Iterator<Item = usize> + '_ {
-        self.tree
-            .locate_in_envelope_intersecting(&AABB::from_corners(lo, hi))
-            .map(|g| g.data as usize)
     }
 }

@@ -4,7 +4,7 @@
 //! The mesh on disk and in memory.
 //!
 //! A mesh file IS a `.mivnav` container ([`crate::mivnav::format`]) with
-//! three sections of its own and its own versions, so everything that
+//! sections of its own and its own versions, so everything that
 //! container guarantees holds here too: sealed with the same machine key
 //! ([`crate::mivnav::sealed`]), no plaintext byte on disk, published by an
 //! atomic rename, refused when built from other charts or by another
@@ -19,6 +19,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use super::cells::{self, ChartCells};
 use super::layer::{Layer, LayerParams};
 use super::{Mark, Mesh, Tri, NONE};
 use crate::mivnav::format::{
@@ -32,8 +33,8 @@ use crate::mivnav::ArtifactKey;
 /// `schema_version` for a layout change, `derivation_version` when the same
 /// charts give another mesh ([`super::extract`], [`super::build`]).
 pub const MESH_VERSIONS: ArtifactVersions = ArtifactVersions {
-    schema_version: 10_001,
-    derivation_version: 4,
+    schema_version: 10_002,
+    derivation_version: 5,
     authority_version: 1,
     band_ladder_version: 0,
     resolution_policy_version: 0,
@@ -46,12 +47,14 @@ const MARK_BYTES: usize = 12;
 /// Layers kept: strict and relaxed for one boat.
 const MAX_LAYERS: usize = 2;
 
-/// Publish `mesh` at `path`, sealed when `key` is given.
+/// Publish `mesh` at `path`, sealed when `key` is given, with the charts it
+/// was made from: the name of each and [`cells::encode`]'s bytes.
 pub fn write_mesh(
     path: &Path,
     chart_set: ChartSetIdentity,
     key: Option<&ArtifactKey>,
     mesh: &Mesh,
+    charts: &[(String, Vec<u8>)],
 ) -> io::Result<()> {
     write_artifact_atomically_sealed(path, chart_set, MESH_VERSIONS, key, |w| {
         w.write_section_with(SectionKind::MeshVertices, |w| {
@@ -77,6 +80,10 @@ pub fn write_mesh(
                     out.extend_from_slice(&x.to_le_bytes());
                 }
             })
+        })?;
+        w.write_section(SectionKind::MeshCellIndex, &cells::index(charts))?;
+        w.write_section_with(SectionKind::MeshCells, |w| {
+            charts.iter().try_for_each(|(_, bytes)| w.write_all(bytes))
         })
     })
 }
@@ -200,6 +207,25 @@ struct CacheKey {
     key: Option<ArtifactKey>,
 }
 
+impl CacheKey {
+    fn new(
+        path: &Path,
+        chart_set: ChartSetIdentity,
+        key: Option<&ArtifactKey>,
+    ) -> Result<CacheKey, String> {
+        let meta = std::fs::metadata(path).map_err(|e| format!("no routing mesh: {e}"))?;
+        Ok(CacheKey {
+            path: path.to_path_buf(),
+            inode: (meta.dev(), meta.ino()),
+            chart_set,
+            key: key.copied(),
+        })
+    }
+}
+
+/// Sets whose charts stay open.
+const MAX_CHARTS: usize = 4;
+static CHARTS: Mutex<Vec<(CacheKey, Arc<ChartCells>)>> = Mutex::new(vec![]);
 static CACHE: Mutex<Option<(CacheKey, Arc<OpenMesh>)>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -213,13 +239,7 @@ pub fn open(
     chart_set: ChartSetIdentity,
     key: Option<&ArtifactKey>,
 ) -> Result<Arc<OpenMesh>, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("no routing mesh: {e}"))?;
-    let cache_key = CacheKey {
-        path: path.to_path_buf(),
-        inode: (meta.dev(), meta.ino()),
-        chart_set,
-        key: key.copied(),
-    };
+    let cache_key = CacheKey::new(path, chart_set, key)?;
     let mut cache = lock(&CACHE);
     if let Some((k, m)) = cache.as_ref() {
         if *k == cache_key {
@@ -227,10 +247,7 @@ pub fn open(
         }
     }
     *cache = None;
-    let reader = ArtifactReader::open(path, key).map_err(|e| e.to_string())?;
-    if let Some(stale) = reader.staleness(chart_set, &MESH_VERSIONS) {
-        return Err(stale.to_string());
-    }
+    let reader = open_file(path, chart_set, key)?;
     let mesh = Arc::new(OpenMesh::new(
         read_mesh(&reader).map_err(|e| e.to_string())?,
     ));
@@ -238,8 +255,43 @@ pub fn open(
     Ok(mesh)
 }
 
+fn open_file(
+    path: &Path,
+    chart_set: ChartSetIdentity,
+    key: Option<&ArtifactKey>,
+) -> Result<ArtifactReader<'static>, String> {
+    let reader = ArtifactReader::open(path, key).map_err(|e| e.to_string())?;
+    match reader.staleness(chart_set, &MESH_VERSIONS) {
+        Some(stale) => Err(stale.to_string()),
+        None => Ok(reader),
+    }
+}
+
+/// The charts in the mesh at `path`, as [`open`] but without the mesh: a
+/// route along a border needs those of several.
+pub fn open_charts(
+    path: &Path,
+    chart_set: ChartSetIdentity,
+    key: Option<&ArtifactKey>,
+) -> Result<Arc<ChartCells>, String> {
+    let cache_key = CacheKey::new(path, chart_set, key)?;
+    let mut cache = lock(&CHARTS);
+    if let Some((_, c)) = cache.iter().find(|(k, _)| *k == cache_key) {
+        return Ok(c.clone());
+    }
+    let file = open_file(path, chart_set, key)?;
+    let charts = Arc::new(ChartCells::new(file).map_err(|e| e.to_string())?);
+    cache.retain(|(k, _)| k.path != cache_key.path);
+    if cache.len() >= MAX_CHARTS {
+        cache.remove(0);
+    }
+    cache.push((cache_key, charts.clone()));
+    Ok(charts)
+}
+
 /// Let go of the opened mesh (its file was replaced, or nobody routes).
 /// `true` when there was one.
 pub fn clear_cache() -> bool {
-    lock(&CACHE).take().is_some()
+    let charts = std::mem::take(&mut *lock(&CHARTS));
+    lock(&CACHE).take().is_some() || !charts.is_empty()
 }

@@ -648,6 +648,10 @@ pub enum SectionKind {
     MeshVertices,
     MeshTriangles,
     MeshMarks,
+    /// Its charts as the check reads them ([`crate::routing::mesh::cells`]):
+    /// which cell is where, and the cells.
+    MeshCellIndex,
+    MeshCells,
     /// A tag this build does not know. Skippable by `offset`/`len`.
     Unknown(u32),
 }
@@ -671,6 +675,8 @@ impl SectionKind {
             SectionKind::MeshVertices => 13,
             SectionKind::MeshTriangles => 14,
             SectionKind::MeshMarks => 15,
+            SectionKind::MeshCellIndex => 16,
+            SectionKind::MeshCells => 17,
             SectionKind::Unknown(tag) => tag,
         }
     }
@@ -694,6 +700,8 @@ impl SectionKind {
             13 => SectionKind::MeshVertices,
             14 => SectionKind::MeshTriangles,
             15 => SectionKind::MeshMarks,
+            16 => SectionKind::MeshCellIndex,
+            17 => SectionKind::MeshCells,
             other => SectionKind::Unknown(other),
         }
     }
@@ -1384,6 +1392,20 @@ impl<'a> ArtifactReader<'a> {
     /// authenticate is the error case.
     pub fn section_bytes(&self, entry: SectionEntry) -> Result<Cow<'_, [u8]>, FormatError> {
         self.data.range(entry.offset, entry.len)
+    }
+
+    /// `len` bytes from byte `offset` of section `entry`, not kept in the
+    /// block cache. `Err` past the section's end.
+    pub fn section_part(
+        &self,
+        entry: SectionEntry,
+        offset: u64,
+        len: u64,
+    ) -> Result<Cow<'_, [u8]>, FormatError> {
+        match offset.checked_add(len) {
+            Some(end) if end <= entry.len => self.data.range(entry.offset + offset, len),
+            _ => Err(format_err("read past the end of a section")),
+        }
     }
 
     /// Fill `buf` from byte `offset` of section `entry` — a few bytes of a

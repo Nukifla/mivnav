@@ -23,7 +23,8 @@
 //!    compares exactly where the network cannot tell ([`rivals`],
 //!    [`closer`], on the triangles themselves with [`search`]);
 //! 4. is checked, leg by leg, against the standard router's own hard
-//!    constraints built from the current charts ([`check`]). A leg that
+//!    constraints built from the current charts ([`check`]), kept beside
+//!    the mesh so that none has to be decoded ([`cells`]). A leg that
 //!    fails has its triangles banned and the search runs again; the caller
 //!    never returns a route that still fails.
 //!
@@ -35,6 +36,7 @@
 
 mod band;
 pub mod build;
+pub mod cells;
 pub mod check;
 mod closer;
 pub mod extract;

@@ -43,7 +43,7 @@ pub enum NoRoute {
 
 /// Triangle ids and edge ids are spread enough that one multiply mixes them.
 #[derive(Default)]
-struct IdHasher(u64);
+pub(super) struct IdHasher(u64);
 
 impl Hasher for IdHasher {
     fn finish(&self) -> u64 {
@@ -54,11 +54,17 @@ impl Hasher for IdHasher {
             self.write_u64(self.0 ^ u64::from(*b));
         }
     }
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(u64::from(v));
+    }
     fn write_u64(&mut self, v: u64) {
         let x = (v ^ (v >> 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         self.0 = x ^ (x >> 29);
     }
 }
+
+/// Triangles or patches.
+pub(super) type Ids = HashSet<u32, BuildHasherDefault<IdHasher>>;
 
 /// Water that only may be deep enough must bring the ends this much nearer to
 /// where they were asked for to be worth it, metres.
@@ -73,7 +79,7 @@ pub(super) fn strict_first(
     from: P,
     to: P,
     snap_m: f64,
-    banned: impl Fn(&Layer) -> HashSet<u32>,
+    banned: impl Fn(&Layer) -> Ids,
     solve: impl Fn(&Search, &(End, End)) -> Vec<(Vec<P>, f64)>,
 ) -> Result<Vec<MeshRoute>, NoRoute> {
     let layer = |relaxed| mesh.layer(&LayerParams { relaxed, ..*params });
@@ -130,9 +136,9 @@ pub(super) struct End {
 #[derive(Clone, Copy)]
 pub(super) struct Search<'a> {
     pub(super) layer: &'a Layer,
-    pub(super) banned: &'a HashSet<u32>,
+    pub(super) banned: &'a Ids,
     /// Only these patches of water ([`super::net`]), when set.
-    within: Option<(&'a [u32], &'a HashSet<u32>)>,
+    within: Option<(&'a [u32], &'a Ids)>,
     /// Longest pace between looks at shoals and marks, metres, where they are
     /// near. Longer is quicker and good enough to compare ways.
     pace: f64,
@@ -142,7 +148,7 @@ pub(super) struct Search<'a> {
 const PACE_M: f64 = 12.0;
 
 impl<'a> Search<'a> {
-    pub(super) fn new(layer: &'a Layer, banned: &'a HashSet<u32>) -> Search<'a> {
+    pub(super) fn new(layer: &'a Layer, banned: &'a Ids) -> Search<'a> {
         Search {
             layer,
             banned,
@@ -152,7 +158,7 @@ impl<'a> Search<'a> {
     }
 
     /// The same search kept to a few patches.
-    pub(super) fn within(self, patch_of: &'a [u32], patches: &'a HashSet<u32>) -> Search<'a> {
+    pub(super) fn within(self, patch_of: &'a [u32], patches: &'a Ids) -> Search<'a> {
         Search {
             within: Some((patch_of, patches)),
             ..self
@@ -266,10 +272,11 @@ impl<'a> Search<'a> {
     /// The cheapest chain of edge points from `s` to `g`: each with the
     /// triangle it was reached through.
     pub(super) fn chain(&self, s: End, g: End) -> Option<Vec<(P, u32)>> {
-        Some(self.chain_cost(s, g)?.1)
+        Some(self.chain_cost(s, g, f64::MAX)?.1)
     }
 
-    pub(super) fn chain_cost(&self, s: End, g: End) -> Option<(f64, Vec<(P, u32)>)> {
+    /// The same and what it costs, if that is no more than `cap`.
+    pub(super) fn chain_cost(&self, s: End, g: End, cap: f64) -> Option<(f64, Vec<(P, u32)>)> {
         struct Node {
             cost: f64,
             parent: u64,
@@ -336,7 +343,10 @@ impl<'a> Search<'a> {
                 let mut relax = |key: u64, p: P| {
                     let len = dist(at, p);
                     let known = best.get(&key);
-                    if known.is_some_and(|e| e.done || cost + len * per_m >= e.cost) {
+                    let least = cost + len * per_m;
+                    if known.is_some_and(|e| e.done || least >= e.cost)
+                        || least + dist(p, g.at) > cap
+                    {
                         return;
                     }
                     let there = known.map_or_else(|| layer.point_cost(p).0, |e| e.extra);
@@ -433,7 +443,8 @@ impl<'a> Search<'a> {
             done = s;
             from = t;
             t = tr.n[i];
-            if !self.open(t) || cost > cap {
+            // No metre of the rest costs less than a metre.
+            if !self.open(t) || cost + (1.0 - done) * len > cap {
                 return None;
             }
         }
@@ -441,7 +452,7 @@ impl<'a> Search<'a> {
     }
 
     /// `cost` and what shoals and marks add to it along `a b`.
-    fn near_things(&self, a: P, b: P, mut cost: f64, cap: f64) -> Option<f64> {
+    pub(super) fn near_things(&self, a: P, b: P, mut cost: f64, cap: f64) -> Option<f64> {
         let (layer, len) = (self.layer, dist(a, b));
         if len < 1e-6 {
             return Some(cost);
@@ -461,7 +472,9 @@ impl<'a> Search<'a> {
                 (here.1 / 2.0).clamp(self.pace, 100.0)
             };
             let step = step.min(len - s).max(1e-3);
-            let next = layer.point_cost(lerp(a, b, (s + step) / len));
+            // At most a step farther off than here. Not when `here` found
+            // nothing: then that is only as far as it looked.
+            let next = layer.point_cost_within(lerp(a, b, (s + step) / len), here.1 + step + 0.1);
             cost += step * (here.0 + next.0) / 2.0;
             s += step;
             here = next;

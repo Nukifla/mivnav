@@ -153,6 +153,22 @@ def test_a_mesh_route_reaches_the_basin_legally(client: TestClient) -> None:
     assert verdict["safe"], verdict["reasons"]
 
 
+def test_a_check_decodes_no_chart_the_mesh_was_made_of(
+    client: TestClient, ocharts: OchartsService, monkeypatch
+) -> None:
+    _build(client)
+    decoded = []
+    real = ocharts.load_cell
+    monkeypatch.setattr(ocharts, "load_cell", lambda *a: decoded.append(a) or real(*a))
+    plan = _plan(client)
+    assert plan["engine"] == "mesh" and not decoded
+    # The same chart by name, but not the file it was.
+    chart = next(iter(ocharts.sets().values())).cells[0].path
+    os.utime(chart, ns=(1, 1))
+    assert _plan(client)["waypoints"] == plan["waypoints"]
+    assert len(decoded) == 1
+
+
 # -- at rest -------------------------------------------------------------------
 
 

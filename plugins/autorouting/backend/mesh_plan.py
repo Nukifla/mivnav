@@ -6,7 +6,8 @@ The search runs on a chart set's precomputed triangle mesh
 policy of :mod:`.artifact_seal`. What it finds is only a proposal:
 :func:`plan_on_mesh` then checks every leg against the hard constraints the
 standard router obeys, built from the CURRENT cells of every installed set
-under the route. A leg that fails is fed back as a place to avoid and the
+under the route (read from the mesh files, which keep what can stop a boat;
+decoded where there is none). A leg that fails is fed back as a place to avoid and the
 search runs again. A route that still fails is never returned.
 
 Where two ways that differ in kind (round Skagen, or through the Limfjord)
@@ -31,7 +32,7 @@ from .artifact_seal import artifact_access
 from .config import RoutingConfig
 from .geo import Point
 from .hazards import Timings, _decode_cells, candidates_along
-from .mivnav_artifact import UnusableChartSetId, artifact_dir, mesh_path
+from .mivnav_artifact import UnusableChartSetId, artifact_dir, kept_as, mesh_path
 
 #: Searches per chart set: the first, and after each failed check.
 MAX_ATTEMPTS = 9
@@ -75,31 +76,55 @@ class Progress:
 
 
 class _RouteChecker:
-    """The hard constraints of the cells under a route, rebuilt only when a
-    new proposal leaves the cells already read."""
+    """Checks routes against the hard constraints of the cells under them."""
 
-    def __init__(self, ocharts, boat: dict, timings: Timings) -> None:
+    def __init__(self, ocharts, boat: dict, data_root: Path, timings: Timings) -> None:
         self._ocharts = ocharts
         self._boat = boat
+        self._data_root = data_root
         self._timings = timings
-        self._cells: dict[tuple[str, str], tuple] = {}
-        self._check = None
 
     def check(self, waypoints: list[tuple[float, float]]):
         t0 = time.monotonic()
-        found = {
-            (cs.id, str(cell.path)): (cs, cell)
-            for cs, cell in candidates_along(self._ocharts, waypoints)
-        }
-        if self._check is None or not found.keys() <= self._cells.keys():
-            self._cells.update(found)
-            cells = _decode_cells(self._ocharts, list(self._cells.values()), None)
-            self._timings.record("mesh_check_cells", t0, f"{len(cells)} cells")
-            t0 = time.monotonic()
-            self._check = chartcore.MeshCheck(cells, **self._boat)
-        result = self._check.check(waypoints)
+        candidates = candidates_along(self._ocharts, waypoints)
+        kept = self._kept(candidates)
+
+        def load(cs, cell):
+            found = kept.get((cs.id, kept_as(cell.path)))
+            return found if found is not None else self._ocharts.load_cell(cs, cell)
+
+        cells = _decode_cells(self._ocharts, candidates, None, load)
+        self._timings.record("mesh_check_cells", t0, f"{len(cells)} cells, {len(kept)} kept")
+        t0 = time.monotonic()
+        result = chartcore.MeshCheck(cells, **self._boat).check(waypoints)
         self._timings.record("mesh_check", t0, f"{sum(result[0])} of {len(result[0])} legs fail")
         return result
+
+    def _kept(self, candidates: list[tuple]) -> dict[tuple[str, str], object]:
+        """Those of the cells that the mesh files hold: read in a moment,
+        where decoding one can take a second. Only from a file made of the
+        very chart files installed now."""
+        names: dict[str, list[str]] = {}
+        sequence = {}
+        for cs, cell in candidates:
+            names.setdefault(cs.id, []).append(kept_as(cell.path))
+            sequence[cs.id] = cs.sequence
+        kept = {}
+        for set_id, wanted in names.items():
+            try:
+                path, key = _mesh_file(self._ocharts, self._data_root, set_id)
+                cells = chartcore.mesh_cells(
+                    path,
+                    set_id,
+                    sequence[set_id],
+                    wanted,
+                    key=key,
+                    required_depth_m=self._boat["required_depth_m"],
+                )
+            except (MeshUnavailable, ValueError):
+                continue
+            kept.update({(set_id, n): c for n, c in zip(wanted, cells) if c is not None})
+        return kept
 
 
 def plan_on_mesh(
@@ -123,7 +148,7 @@ def plan_on_mesh(
         raise MeshUnavailable("no installed chart set covers this trip")
     progress = progress or Progress()
     boat = _boat(cfg, required_depth_m)
-    checker = _RouteChecker(ocharts, boat, timings)
+    checker = _RouteChecker(ocharts, boat, data_root, timings)
     reasons: list[str] = []
     for set_id, sequence in chart_sets:
         try:
@@ -165,9 +190,8 @@ def _boat(cfg: RoutingConfig, required_depth_m: float) -> dict:
     }
 
 
-def _searcher(ocharts, boat: dict, cfg: RoutingConfig, data_root: Path, set_id: str, sequence: int):
-    """``search(start, end, avoid, max_ways, sketch)`` on a chart set's mesh, points
-    as ``(lon, lat)``: ``chartcore.mesh_route`` for this boat and settings."""
+def _mesh_file(ocharts, data_root: Path, set_id: str) -> tuple[Path, bytes | None]:
+    """A chart set's mesh and the key to it."""
     try:
         path = mesh_path(data_root, set_id)
     except UnusableChartSetId as e:
@@ -177,6 +201,13 @@ def _searcher(ocharts, boat: dict, cfg: RoutingConfig, data_root: Path, set_id: 
         raise MeshUnavailable(locked)
     if not path.exists():
         raise MeshUnavailable("its routing mesh is not built yet")
+    return path, key
+
+
+def _searcher(ocharts, boat: dict, cfg: RoutingConfig, data_root: Path, set_id: str, sequence: int):
+    """``search(start, end, avoid, max_ways, sketch)`` on a chart set's mesh, points
+    as ``(lon, lat)``: ``chartcore.mesh_route`` for this boat and settings."""
+    path, key = _mesh_file(ocharts, data_root, set_id)
 
     def search(start, end, avoid, max_ways, sketch=None) -> dict:
         return chartcore.mesh_route(
@@ -218,7 +249,7 @@ def _on_one_set(
 ) -> list[MeshRoute]:
     search = _searcher(ocharts, boat, cfg, data_root, set_id, sequence)
 
-    def checked(way: dict, checker: _RouteChecker) -> tuple[MeshRoute, int, list]:
+    def checked(way: dict) -> tuple[MeshRoute, int, list]:
         """The route, how many of its legs fail, and where."""
         blocked, band, manual, points = checker.check(way["waypoints"])
         route = MeshRoute(
@@ -255,7 +286,7 @@ def _on_one_set(
                     f"destination, or one of them is over {_snap_m(cfg):.0f} m from such water"
                 )
             raise MeshUnavailable("no way through for this boat")
-        best, failing, points = checked(ways[0], checker)
+        best, failing, points = checked(ways[0])
         if failing:
             if legal:
                 break
@@ -266,9 +297,7 @@ def _on_one_set(
         if not legal:
             progress.ways(shown)
         for i, way in enumerate(ways[1:], 1):
-            # Another way is over other cells: a checker of its own, so the
-            # two sets of constraints are never in memory together for long.
-            route, fails, points = checked(way, _RouteChecker(ocharts, boat, timings))
+            route, fails, points = checked(way)
             if fails:
                 refused.extend(points)
             else:

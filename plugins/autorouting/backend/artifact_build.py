@@ -99,7 +99,7 @@ from mivnav.ingest.runner import ST_BAKE, ST_FETCH, BaseJobStatus, IngestRunner
 from . import memguard
 from .artifact_editions import collect_stale_locked, parse_artifact_name, parse_set_id
 from .artifact_seal import ARTIFACT_LOCK, artifact_access
-from .mivnav_artifact import ENGINE_MESH, ENGINE_MIVNAV, artifact_dir, engine_path
+from .mivnav_artifact import ENGINE_MESH, ENGINE_MIVNAV, artifact_dir, engine_path, kept_as
 
 log = logging.getLogger(__name__)
 
@@ -761,7 +761,13 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
             "out_path": str(path),
             "key_hex": key.hex() if key is not None else None,
             "cells": [
-                {"path": str(c.path), "key": c.key, "name": c.path.name} for c in cs.cells
+                {
+                    "path": str(c.path),
+                    "key": c.key,
+                    "name": c.path.name,
+                    "kept_as": kept_as(c.path),
+                }
+                for c in cs.cells
             ],
             "daemon_exe": None,
             "work_dir": None,

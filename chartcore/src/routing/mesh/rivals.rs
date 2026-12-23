@@ -6,14 +6,12 @@
 //! every such place along the chosen way, lay the other way round it out
 //! exactly, and take it when it is the cheaper after all.
 
-use std::collections::HashSet;
-
 use rayon::prelude::*;
 
 use super::band::{self, Bend};
 use super::net::end;
 use super::search::{nearest_on, End};
-use super::trip::{Tree, Trip};
+use super::trip::{Tree, Trip, Trunk};
 use super::{dist, NONE, P};
 
 /// A rival may look dearer by this much of the stretch it replaces, which is
@@ -28,18 +26,18 @@ const LOOKED_AT: usize = 2000;
 /// It must save this much, metres.
 const WORTH_M: f64 = 10.0;
 
-/// The better line, if there is one. `line` is the way `path` laid out; `out`
+/// The better line, if there is one. `line` is the best way laid out; `out`
 /// and `back` are the trees from the trip's two ends.
 pub(super) fn beat_rivals(
     trip: &Trip,
     out: &Tree,
     back: &Tree,
-    path: &[u32],
+    trunk: &Trunk,
     line: &[Bend],
 ) -> Option<Vec<Bend>> {
-    let mut won: Vec<Detour> = rivals(trip, out, back, path)
+    let mut won: Vec<Detour> = rivals(trip, out, back, trunk)
         .par_iter()
-        .filter_map(|r| detour(trip, line, r))
+        .filter_map(|r| detour(trip, line, r).filter(|d| d.saves > WORTH_M))
         .collect();
     if won.is_empty() {
         return None;
@@ -53,16 +51,36 @@ pub(super) fn beat_rivals(
         }
     }
     taken.sort_by(|a, b| a.from.0.cmp(&b.from.0).then(a.from.1.total_cmp(&b.from.1)));
-    let mut spots: Vec<(P, u32)> = vec![];
+    let new = joined(trip, line, taken);
+    (band::cost(trip.search, &new) < band::cost(trip.search, line)).then_some(new)
+}
+
+/// `line` by way of `detours`, which come in order and apart.
+fn joined(trip: &Trip, line: &[Bend], detours: Vec<Detour>) -> Vec<Bend> {
+    let mut new: Vec<Bend> = vec![];
     let mut next = 0;
-    for d in taken {
-        spots.extend(line[next..=d.from.0].iter().map(|b| (b.at, b.tri)));
-        spots.extend(d.line.iter().map(|b| (b.at, b.tri)));
+    for d in detours {
+        new.extend_from_slice(&line[next..=d.from.0]);
+        new.extend(d.line);
         next = d.to.0 + 1;
     }
-    spots.extend(line[next..].iter().map(|b| (b.at, b.tri)));
-    let new = band::pull_tight(trip.search, spots);
-    (band::cost(trip.search, &new) < band::cost(trip.search, line)).then_some(new)
+    new.extend_from_slice(&line[next..]);
+    band::settle(trip.search, new, false)
+}
+
+/// The line along `way`, an other way than `path`, whose tight line is `line`:
+/// only where they differ is there anything to do.
+pub(super) fn branch(trip: &Trip, line: &[Bend], path: &[u32], way: &[u32]) -> Option<Vec<Bend>> {
+    let same = |x: &mut dyn Iterator<Item = (&u32, &u32)>| x.take_while(|(a, b)| a == b).count();
+    let before = same(&mut path.iter().zip(way));
+    let after = same(&mut path.iter().rev().zip(way.iter().rev()));
+    let to = (way.len() + 1 - after.max(1)).max(before);
+    let rival = Rival {
+        way: way[before.saturating_sub(1)..to].to_vec(),
+        from_start: before == 0,
+        to_end: after == 0,
+    };
+    Some(joined(trip, line, vec![detour(trip, line, &rival)?]))
 }
 
 /// Another way round part of the chosen one, from the anchor where it leaves
@@ -75,9 +93,8 @@ struct Rival {
     to_end: bool,
 }
 
-fn rivals(trip: &Trip, out: &Tree, back: &Tree, path: &[u32]) -> Vec<Rival> {
-    let trunk: HashSet<u32> = path.iter().copied().collect();
-    let (leave, join) = (out.leaves(&trunk), back.leaves(&trunk));
+fn rivals(trip: &Trip, out: &Tree, back: &Tree, trunk: &Trunk) -> Vec<Rival> {
+    let (path, leave, join) = (&trunk.path, &trunk.leave, &trunk.join);
     let least = out.cost[path[0] as usize] + back.cost[path[0] as usize];
     let at = |t: &Tree, p: u32| if p == NONE { 0.0 } else { t.cost[p as usize] };
     let mut found: Vec<(f32, u32)> = out
@@ -96,8 +113,8 @@ fn rivals(trip: &Trip, out: &Tree, back: &Tree, path: &[u32]) -> Vec<Rival> {
         if rivals.len() == LAID_OUT {
             break;
         }
-        let mut way = out.path_from(p, &trunk);
-        let mut rest = back.path_from(p, &trunk);
+        let mut way = out.path_from(p, &trunk.on);
+        let mut rest = back.path_from(p, &trunk.on);
         rest.pop();
         way.extend(rest.into_iter().rev());
         let new = way.iter().filter(|p| !seen.contains(p)).count();
@@ -158,7 +175,7 @@ fn detour(trip: &Trip, line: &[Bend], rival: &Rival) -> Option<Detour> {
     old += price(&here, b.at)?;
     let line = band::pull_tight(trip.search, trip.line(&(a, b), way)?);
     let saves = old - band::cost(trip.search, &line);
-    (saves > WORTH_M).then_some(Detour {
+    Some(Detour {
         from,
         to,
         line,
