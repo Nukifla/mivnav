@@ -27,7 +27,8 @@ file, without one only a plaintext file.
 
 A routing mesh (``.mesh.mivnav``, :mod:`.mesh_plan`) holds the same
 licensed depths, uses the same container and goes by the same policy, key
-and clean-up; everything here applies to both.
+and clean-up; so does what is kept beside it (``.ready.mivnav``, one boat's
+water on that mesh). Everything here applies to all of them.
 
 **Artifacts from before encryption** are sealed in place, in the
 background (:class:`ArtifactSealer`), not rebuilt: a national rebuild

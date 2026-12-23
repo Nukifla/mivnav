@@ -69,7 +69,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import chartcore
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from mivnav_plugin_autorouting.artifact_build import MivnavBuildError, MivnavBuildRunner
 from mivnav_plugin_autorouting.artifact_editions import previous_edition_artifact
@@ -105,6 +105,7 @@ from mivnav_plugin_autorouting.mesh_plan import (
     MeshUnavailable,
     Progress,
     has_mesh,
+    keep_prepared,
     plan_on_mesh,
     prepare_mesh,
 )
@@ -1744,6 +1745,7 @@ def _boat_draft(asked: float | None, signalk: SignalKService, cfg: RoutingConfig
 @router.post("/prepare")
 def prepare(
     body: PrepareRequest,
+    after: BackgroundTasks,
     ocharts: OchartsService = Depends(get_ocharts),
     signalk: SignalKService = Depends(get_signalk),
     runtime: Runtime = Depends(get_runtime),
@@ -1768,10 +1770,13 @@ def prepare(
     autobuild = cast(RoutingRuntime, runtime.feature("routing")).autobuild
     with autobuild.route_activity(ocharts), _PLAN_GATE.slot():
         try:
+            t0 = time.monotonic()
             prepare_mesh(ocharts, depth_m, cfg, data_root, *sets[0])
+            log.info("routing: %s ready in %.1fs", sets[0][0], time.monotonic() - t0)
         except MeshUnavailable as e:
             log.info("routing: mesh not made ready: %s", e)
             return PrepareResponse(ready=False)
+    after.add_task(keep_prepared, ocharts, data_root, *sets[0])
     return PrepareResponse(ready=True)
 
 

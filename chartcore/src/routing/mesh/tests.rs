@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use std::sync::atomic::Ordering::Relaxed;
+
 use super::store::{self, OpenMesh};
 use super::*;
 use crate::coords::lat_lon_to_world;
@@ -391,6 +393,100 @@ fn a_plaintext_mesh_is_refused_once_there_is_a_key() {
     store::write_mesh(&path, charts, None, &mesh, &[]).expect("writes");
     assert!(store::open(&path, charts, None).is_ok());
     assert!(store::open(&path, charts, Some(&[9; 32])).is_err());
+}
+
+/// Everything a search reads of a layer, to compare two.
+fn contents(l: &Layer) -> impl PartialEq + std::fmt::Debug {
+    let net = l.net();
+    let zones: Vec<_> = l.zones.iter().map(|z| z.numbers()).collect();
+    let fences: Vec<_> = l.fences.iter().map(|f| f.numbers()).collect();
+    let costs: Vec<_> = (0..200)
+        .map(|i| at(f64::from(i % 20 - 10) * 9.0, f64::from(i / 20 - 5) * 9.0))
+        .map(|p| (l.point_cost(p), l.has_marks(p)))
+        .collect();
+    let links: Vec<_> = net.links.all.iter().map(|l| (l.to, l.cost)).collect();
+    (
+        (l.open.clone(), l.component.clone(), zones, fences, costs),
+        (net.patch_of.clone(), net.first.clone(), net.tris.clone()),
+        (net.anchors.clone(), net.links.from.clone(), links),
+    )
+}
+
+#[test]
+fn a_prepared_boat_is_kept_sealed_and_comes_back_the_same() {
+    let dir = TempDir::new("ready");
+    let (path, kept) = (dir.0.join("a.mesh.mivnav"), dir.0.join("a.ready.mivnav"));
+    let cell = sea(vec![
+        area("LNDARE", 0.0, 900.0, 400.0, &[]),
+        depth(1200.0, 600.0, 2.0, 5.0),
+        buoy(0.0, 60.0, 2),
+        buoy(0.0, -60.0, 1),
+    ]);
+    let mesh = build_mesh(extract(&[&cell]), None).expect("meshes").0;
+    let (charts, key) = (ChartSetIdentity::new("set", 7), [9u8; 32]);
+    let write = || store::write_mesh(&path, charts, Some(&key), &mesh, &[]).expect("writes");
+    write();
+    let open = || {
+        store::clear_cache();
+        store::open(&path, charts, Some(&key)).expect("opens")
+    };
+    let both = [false, true].map(|relaxed| LayerParams {
+        relaxed,
+        ..params()
+    });
+    let from_disk = |p: &LayerParams| open().layer(p).on_disk.load(Relaxed);
+
+    let first = open();
+    assert!(!first.save_ready().expect("nothing to write"));
+    first.prepare(&params());
+    assert!(first.save_ready().expect("writes"));
+    assert!(!first.save_ready().expect("nothing new"));
+    let again = open();
+    for p in &both {
+        let (made, read) = (first.layer(p), again.layer(p));
+        assert!(read.on_disk.load(Relaxed), "read, not worked out");
+        assert!(!made.zones.is_empty() && !made.fences.is_empty());
+        assert!(contents(&made) == contents(&read));
+    }
+    let routes = [&first, &again].map(|m| west_to_east(m, &params()).expect("a way").points);
+    assert_eq!(routes[0], routes[1]);
+    again.prepare(&params());
+    assert!(!again.save_ready().expect("it is there already"));
+
+    // Sealed: nothing of it can be read off the disk.
+    let raw = std::fs::read(&kept).expect("reads");
+    assert_eq!(&raw[..8], b"MIVNAVS1");
+    let net = first.layer(&params());
+    let tris: Vec<u8> = net.net().tris[..8]
+        .iter()
+        .flat_map(|t| t.to_le_bytes())
+        .collect();
+    for plain in [&b"MIVNAV01"[..], b"LayerParams", b"required_dm", &tris] {
+        assert!(!raw.windows(plain.len()).any(|w| w == plain));
+    }
+    assert!(ArtifactReader::open(&kept, None).is_err());
+    assert!(ArtifactReader::open(&kept, Some(&[1; 32])).is_err());
+    assert_eq!(std::fs::read_dir(&dir.0).expect("lists").count(), 2);
+
+    // Another boat, another taste, a damaged file, another mesh: not used.
+    let mut deeper = params();
+    deeper.required_dm += 1;
+    assert!(!from_disk(&deeper));
+    let mut calmer = params();
+    calmer.weights.shoal += 0.1;
+    assert!(!from_disk(&calmer));
+    assert!(from_disk(&params()));
+    let mut damaged = raw.clone();
+    let half = damaged.len() / 2;
+    damaged[half] ^= 1;
+    std::fs::write(&kept, &damaged).expect("writes");
+    assert!(!both.iter().all(from_disk));
+    west_to_east(&open(), &params()).expect("a way all the same");
+    std::fs::write(&kept, &raw).expect("writes");
+    assert!(both.iter().all(from_disk));
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write();
+    assert!(!from_disk(&params()));
 }
 
 #[test]

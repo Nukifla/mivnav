@@ -366,6 +366,9 @@ impl<W: Write + Seek> Seek for SealedWriter<W> {
 // Reader
 // ---------------------------------------------------------------------------
 
+/// Blocks read at a time by each thread while reading a long range.
+const PARALLEL_BLOCKS: usize = 16;
+
 /// A bounded LRU of decrypted blocks. Eviction scans for the oldest tick:
 /// O(capacity) = 512 compares, noise next to the 64 KiB decrypt a miss
 /// costs anyway.
@@ -587,8 +590,26 @@ impl SealedFile {
     /// into the result WITHOUT entering the cache, so reading a big
     /// section once never evicts what the queries keep hot.
     pub fn read_range(&self, offset: u64, len: usize) -> Result<Vec<u8>, FormatError> {
+        use rayon::prelude::*;
+
         self.check_range(offset, len)?;
         let bs = self.blocks.block_size as u64;
+        // A long one in pieces that begin where a block does, side by side.
+        let piece = self.blocks.block_size * PARALLEL_BLOCKS;
+        if len > piece {
+            let mut out = vec![0u8; len];
+            let head = (offset.next_multiple_of(bs) - offset) as usize;
+            let (first, rest) = out.split_at_mut(head);
+            first.copy_from_slice(&self.read_range(offset, head)?);
+            rest.par_chunks_mut(piece)
+                .enumerate()
+                .try_for_each(|(i, to)| {
+                    let at = offset + (head + i * piece) as u64;
+                    to.copy_from_slice(&self.read_range(at, to.len())?);
+                    Ok::<(), FormatError>(())
+                })?;
+            return Ok(out);
+        }
         let mut out = Vec::with_capacity(len);
         while out.len() < len {
             let at = offset + out.len() as u64;
@@ -1010,6 +1031,9 @@ mod tests {
             assert_eq!(len, sealed_len(n as u64));
             let f = open(&dst, &KEY).unwrap();
             assert_eq!(f.read_range(0, n).unwrap(), plain);
+            let part = n / 7..n - n / 9;
+            let read = f.read_range(part.start as u64, part.len()).unwrap();
+            assert_eq!(read, plain[part]);
             // never overwrites
             assert!(seal_file(&src, &dst, &KEY).is_err());
             assert!(

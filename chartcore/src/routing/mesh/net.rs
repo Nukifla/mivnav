@@ -62,7 +62,7 @@ pub struct Net {
 
 /// Links by patch, both ways: `all[from[p]..from[p + 1]]`.
 pub(super) struct Links {
-    from: Vec<u32>,
+    pub(super) from: Vec<u32>,
     pub(super) all: Vec<Link>,
 }
 
@@ -110,10 +110,7 @@ impl Net {
             .into_par_iter()
             .map(|p| neighbours(layer, &shore, &patch_of, members(p), p as u32))
             .collect();
-        let boxes = (0..n)
-            .into_par_iter()
-            .map(|p| bounds(layer, members(p)))
-            .collect();
+        let boxes = boxes(layer, &first, &tris);
         let anchors: Vec<(P, u32)> = (0..n)
             .into_par_iter()
             .map(|p| anchor(layer, members(p)))
@@ -132,6 +129,26 @@ impl Net {
             .for_each(|(p, out)| out.extend(strides(&search, &step, &anchors, p as u32)));
         drop(step);
         let links = Links::new(&half);
+        Net {
+            patch_of,
+            first,
+            tris,
+            boxes,
+            anchors,
+            links,
+        }
+    }
+
+    /// From what was worked out before.
+    pub(super) fn kept(
+        layer: &Layer,
+        patch_of: Vec<u32>,
+        first: Vec<u32>,
+        tris: Vec<u32>,
+        anchors: Vec<(P, u32)>,
+        links: Links,
+    ) -> Net {
+        let boxes = boxes(layer, &first, &tris);
         Net {
             patch_of,
             first,
@@ -464,6 +481,13 @@ fn neighbours(
     out.sort_unstable();
     out.dedup();
     out
+}
+
+fn boxes(layer: &Layer, first: &[u32], tris: &[u32]) -> Vec<[P; 2]> {
+    first
+        .par_windows(2)
+        .map(|w| bounds(layer, &tris[w[0] as usize..w[1] as usize]))
+        .collect()
 }
 
 fn bounds(layer: &Layer, members: &[u32]) -> [P; 2] {

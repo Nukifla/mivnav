@@ -44,6 +44,7 @@ mod index;
 pub mod layer;
 mod net;
 mod node;
+mod ready;
 mod rivals;
 pub mod search;
 pub mod store;

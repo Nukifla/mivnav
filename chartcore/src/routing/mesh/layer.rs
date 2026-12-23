@@ -7,6 +7,7 @@
 //! it is built once (~1 s on the Pi for Denmark) and kept.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
@@ -97,6 +98,39 @@ pub(super) struct Fence {
     cost: f64,
 }
 
+impl Zone {
+    /// As plain numbers, to be kept ([`super::ready`]).
+    pub(super) fn numbers(&self) -> [f64; 7] {
+        let ([x, y], [wx, wy]) = (self.at, self.wrong);
+        let gate = f64::from(u8::from(self.gate));
+        [x, y, wx, wy, self.radius, self.clear, gate]
+    }
+
+    pub(super) fn from_numbers([x, y, wx, wy, radius, clear, gate]: [f64; 7]) -> Zone {
+        Zone {
+            at: [x, y],
+            wrong: [wx, wy],
+            radius,
+            clear,
+            gate: gate != 0.0,
+        }
+    }
+}
+
+impl Fence {
+    pub(super) fn numbers(&self) -> [f64; 5] {
+        [self.a[0], self.a[1], self.b[0], self.b[1], self.cost]
+    }
+
+    pub(super) fn from_numbers([ax, ay, bx, by, cost]: [f64; 5]) -> Fence {
+        Fence {
+            a: [ax, ay],
+            b: [bx, by],
+            cost,
+        }
+    }
+}
+
 /// A lateral mark: where, and is it to port coming in?
 struct Lateral {
     at: P,
@@ -138,6 +172,8 @@ pub struct Layer {
     quiet: Vec<bool>,
     /// The network of ways through this water, made when first asked for.
     net: OnceLock<super::net::Net>,
+    /// It is on disk as well ([`super::ready`]).
+    pub(super) on_disk: AtomicBool,
 }
 
 #[derive(Default)]
@@ -170,6 +206,50 @@ fn offset(a: P, dir: P, k: f64) -> P {
 
 impl Layer {
     pub fn new(mesh: Arc<Mesh>, params: LayerParams) -> Layer {
+        let mut layer = Layer::bare(mesh, params);
+        layer.component = components(&layer.mesh, &layer.open);
+        if layer.marks_count() {
+            let (zones, fences) = layer.place_marks();
+            layer.set_marks(zones, fences);
+        }
+        layer.quiet = layer.quiet_cells();
+        layer
+    }
+
+    /// From what was worked out before. `None` when it belongs to other water.
+    pub(super) fn kept(
+        mesh: Arc<Mesh>,
+        params: LayerParams,
+        component: Vec<u32>,
+        zones: Vec<Zone>,
+        fences: Vec<Fence>,
+    ) -> Option<Layer> {
+        let mut layer = Layer::bare(mesh, params);
+        let both = layer.open.par_iter().zip(&component);
+        if !both.all(|(open, c)| (*open != 0) == (*c != NONE)) {
+            return None;
+        }
+        layer.component = component;
+        if layer.marks_count() {
+            layer.set_marks(zones, fences);
+        }
+        layer.quiet = layer.quiet_cells();
+        Some(layer)
+    }
+
+    /// With its network, as kept.
+    pub(super) fn with_net(mut self, net: super::net::Net) -> Option<Layer> {
+        self.on_disk = AtomicBool::new(true);
+        self.net.set(net).ok()?;
+        Some(self)
+    }
+
+    fn marks_count(&self) -> bool {
+        self.params.weights.buoy > 0.0 && self.params.weights.buoy_radius_m > 0.0
+    }
+
+    /// All that takes no time: open water and its shore.
+    fn bare(mesh: Arc<Mesh>, params: LayerParams) -> Layer {
         let state = |t: &super::Tri| {
             let blocked = t.flags & FLAG_CHARTED == 0
                 || params.air_dm.is_some_and(|a| t.air <= a)
@@ -188,13 +268,12 @@ impl Layer {
         let (lo, hi) = mesh.bounds();
         let nx = ((hi[0] - lo[0]) / CELL) as usize + 1;
         let ny = ((hi[1] - lo[1]) / CELL) as usize + 1;
-        let component = components(&mesh, &open);
         let (start, shore) = shoreline(&mesh, &open, lo, nx, ny);
-        let mut layer = Layer {
+        Layer {
             mesh,
             params,
             open,
-            component,
+            component: vec![],
             origin: lo,
             nx,
             ny,
@@ -207,12 +286,8 @@ impl Layer {
             near_marks: vec![NearMarks::default()],
             quiet: vec![],
             net: OnceLock::new(),
-        };
-        if params.weights.buoy > 0.0 && params.weights.buoy_radius_m > 0.0 {
-            layer.place_marks();
+            on_disk: AtomicBool::new(false),
         }
-        layer.quiet = layer.quiet_cells();
-        layer
     }
 
     /// The network, if some search has asked for it already.
@@ -487,7 +562,7 @@ impl Layer {
     }
 
     /// Turn every mark into a cost zone and fences.
-    fn place_marks(&mut self) {
+    fn place_marks(&self) -> (Vec<Zone>, Vec<Fence>) {
         let region = self.params.iala_region;
         let mut lateral: Vec<Lateral> = vec![];
         let mut cardinal: Vec<(P, P)> = vec![];
@@ -529,25 +604,23 @@ impl Layer {
             )
             .collect();
         keep_agreed_links(&mut made);
+        let (zones, fences): (Vec<Zone>, Vec<Vec<Fence>>) = made.into_iter().unzip();
+        (zones, fences.into_iter().flatten().collect())
+    }
 
+    fn set_marks(&mut self, zones: Vec<Zone>, fences: Vec<Fence>) {
         self.marks_at = vec![0; self.nx * self.ny];
-        for (z, fences) in made {
-            let i = self.zones.len() as u32;
-            let r = z.radius;
-            self.add_marks(
-                offset(z.at, [-1.0, -1.0], r),
-                offset(z.at, [1.0, 1.0], r),
-                |m| m.zones.push(i),
-            );
-            self.zones.push(z);
-            for f in fences {
-                let i = self.fences.len() as u32;
-                let lo = [f.a[0].min(f.b[0]), f.a[1].min(f.b[1])];
-                let hi = [f.a[0].max(f.b[0]), f.a[1].max(f.b[1])];
-                self.add_marks(lo, hi, |m| m.fences.push(i));
-                self.fences.push(f);
-            }
+        for (i, z) in zones.iter().enumerate() {
+            let (lo, hi) = ([-1.0, -1.0], [1.0, 1.0]);
+            let (lo, hi) = (offset(z.at, lo, z.radius), offset(z.at, hi, z.radius));
+            self.add_marks(lo, hi, |m| m.zones.push(i as u32));
         }
+        for (i, f) in fences.iter().enumerate() {
+            let lo = [f.a[0].min(f.b[0]), f.a[1].min(f.b[1])];
+            let hi = [f.a[0].max(f.b[0]), f.a[1].max(f.b[1])];
+            self.add_marks(lo, hi, |m| m.fences.push(i as u32));
+        }
+        (self.zones, self.fences) = (zones, fences);
     }
 
     /// A fence from `at` to the shoal behind it, or `reach` metres, or

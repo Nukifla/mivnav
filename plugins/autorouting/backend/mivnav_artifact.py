@@ -75,6 +75,11 @@ ARTIFACT_SUFFIX = ".mivnav"
 #: mode in the name: the mesh holds the charted depths as they are.
 MESH_SUFFIX = ".mesh" + ARTIFACT_SUFFIX
 
+#: Beside a mesh, sealed the same way: this boat's water on it, worked out by
+#: the last ``/routing/prepare``. chartcore names, checks and reads it
+#: (``chartcore/src/routing/mesh/ready.rs``); it is only a cache.
+READY_SUFFIX = ".ready" + ARTIFACT_SUFFIX
+
 #: ``RoutingConfig.engine`` values.
 ENGINE_MIVNAV = "mivnav"
 ENGINE_MESH = "mesh"

@@ -29,6 +29,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_build, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_status, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_route, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_save_ready, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_cache_clear, m)?)
 }
 
@@ -385,6 +386,24 @@ impl MeshCheck {
             points.into_iter().map(lonlat).collect(),
         )
     }
+}
+
+/// Keep on disk, beside the mesh at `path` and sealed as it is, what the last
+/// `mesh_route(max_ways=0)` had to work out, so the next start only reads it.
+/// `True` when something was written. `ValueError` when it could not be.
+#[pyfunction]
+#[pyo3(signature = (path, chart_set_id, chart_set_sequence, key=None))]
+fn mesh_save_ready(
+    py: Python<'_>,
+    path: PathBuf,
+    chart_set_id: &str,
+    chart_set_sequence: u64,
+    key: Option<Vec<u8>>,
+) -> PyResult<bool> {
+    let key = artifact_key_arg(key)?;
+    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
+    py.detach(|| store::save_ready(&path, identity, key.as_ref()))
+        .map_err(PyValueError::new_err)
 }
 
 /// Let go of the opened mesh and its memory (~a few hundred MB for a

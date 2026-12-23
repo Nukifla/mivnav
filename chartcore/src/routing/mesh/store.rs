@@ -12,15 +12,19 @@
 //! decrypted into memory only.
 //!
 //! The opened mesh and the last boats' [`Layer`]s stay cached until
-//! [`clear_cache`].
+//! [`clear_cache`]; the last boat's are kept on disk too ([`super::ready`]).
 
 use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard};
+
+use rayon::prelude::*;
 
 use super::cells::{self, ChartCells};
 use super::layer::{Layer, LayerParams};
+use super::ready::ReadyFile;
 use super::{Mark, Mesh, Tri, NONE};
 use crate::mivnav::format::{
     write_artifact_atomically_sealed, ArtifactReader, ArtifactVersions, ChartSetIdentity,
@@ -120,11 +124,11 @@ pub fn read_mesh(r: &ArtifactReader<'_>) -> Result<Mesh, FormatError> {
     let short = |c: &[u8], i: usize| i16::from_le_bytes([c[i], c[i + 1]]);
 
     let verts: Vec<[i32; 2]> = section(SectionKind::MeshVertices, VERT_BYTES)?
-        .chunks_exact(VERT_BYTES)
+        .par_chunks_exact(VERT_BYTES)
         .map(|c| [int(c, 0), int(c, 4)])
         .collect();
     let tris: Vec<Tri> = section(SectionKind::MeshTriangles, TRI_BYTES)?
-        .chunks_exact(TRI_BYTES)
+        .par_chunks_exact(TRI_BYTES)
         .map(|c| Tri {
             v: [0, 4, 8].map(|i| int(c, i) as u32),
             n: [12, 16, 20].map(|i| int(c, i) as u32),
@@ -134,7 +138,7 @@ pub fn read_mesh(r: &ArtifactReader<'_>) -> Result<Mesh, FormatError> {
             flags: short(c, 30) as u16,
         })
         .collect();
-    let sound = tris.iter().all(|t| {
+    let sound = tris.par_iter().all(|t| {
         t.v.iter().all(|v| (*v as usize) < verts.len())
             && t.n.iter().all(|n| *n == NONE || (*n as usize) < tris.len())
     });
@@ -153,6 +157,10 @@ pub fn read_mesh(r: &ArtifactReader<'_>) -> Result<Mesh, FormatError> {
 pub struct OpenMesh {
     pub mesh: Arc<Mesh>,
     layers: Mutex<Vec<(LayerParams, Arc<Layer>)>>,
+    /// Where to keep prepared ones; `None` for a mesh without a file.
+    ready: Option<ReadyFile>,
+    /// Prepared, and not on disk yet.
+    unsaved: Mutex<Option<[Arc<Layer>; 2]>>,
 }
 
 impl OpenMesh {
@@ -160,15 +168,35 @@ impl OpenMesh {
         OpenMesh {
             mesh: Arc::new(mesh),
             layers: Mutex::new(vec![]),
+            ready: None,
+            unsaved: Mutex::new(None),
         }
     }
 
     /// Do now what the first route for this boat would wait for.
     pub fn prepare(&self, params: &LayerParams) {
         // Trips from or to a harbour often need the relaxed one.
-        for relaxed in [false, true] {
-            self.layer(&LayerParams { relaxed, ..*params }).net();
-        }
+        let layers = [false, true].map(|relaxed| {
+            let layer = self.layer(&LayerParams { relaxed, ..*params });
+            layer.net();
+            layer
+        });
+        let on_disk = layers.iter().all(|l| l.on_disk.load(Relaxed));
+        *lock(&self.unsaved) = (!on_disk).then_some(layers);
+    }
+
+    /// Keep on disk what [`Self::prepare`] had to work out. `false` when
+    /// there is nothing new.
+    pub(super) fn save_ready(&self) -> io::Result<bool> {
+        let Some(layers) = lock(&self.unsaved).take() else {
+            return Ok(false);
+        };
+        let Some(ready) = &self.ready else {
+            return Ok(false);
+        };
+        ready.save(&layers)?;
+        layers.iter().for_each(|l| l.on_disk.store(true, Relaxed));
+        Ok(true)
     }
 
     #[cfg(test)]
@@ -190,8 +218,11 @@ impl OpenMesh {
             if layers.len() >= MAX_LAYERS {
                 layers.remove(0);
             }
-            let layer = Arc::new(Layer::new(self.mesh.clone(), *params));
-            layers.push((*params, layer));
+            let kept = self.ready.as_ref();
+            let layer = kept
+                .and_then(|r| r.load(&self.mesh, params))
+                .unwrap_or_else(|| Layer::new(self.mesh.clone(), *params));
+            layers.push((*params, Arc::new(layer)));
         }
         layers[layers.len() - 1].1.clone()
     }
@@ -247,10 +278,13 @@ pub fn open(
         }
     }
     *cache = None;
+    let ready = ReadyFile::new(path, chart_set, key);
     let reader = open_file(path, chart_set, key)?;
-    let mesh = Arc::new(OpenMesh::new(
-        read_mesh(&reader).map_err(|e| e.to_string())?,
-    ));
+    let mesh = read_mesh(&reader).map_err(|e| e.to_string())?;
+    let mesh = Arc::new(OpenMesh {
+        ready,
+        ..OpenMesh::new(mesh)
+    });
     *cache = Some((cache_key, mesh.clone()));
     Ok(mesh)
 }
@@ -287,6 +321,23 @@ pub fn open_charts(
     }
     cache.push((cache_key, charts.clone()));
     Ok(charts)
+}
+
+/// Keep on disk, beside the mesh and protected as it is, what the last
+/// [`OpenMesh::prepare`] worked out. `false` when there is nothing new, or
+/// that mesh is not open any more.
+pub fn save_ready(
+    path: &Path,
+    chart_set: ChartSetIdentity,
+    key: Option<&ArtifactKey>,
+) -> Result<bool, String> {
+    let cache_key = CacheKey::new(path, chart_set, key)?;
+    let open = lock(&CACHE)
+        .as_ref()
+        .filter(|(k, _)| *k == cache_key)
+        .map(|(_, m)| m.clone());
+    open.map_or(Ok(false), |m| m.save_ready())
+        .map_err(|e| e.to_string())
 }
 
 /// Let go of the opened mesh (its file was replaced, or nobody routes).
