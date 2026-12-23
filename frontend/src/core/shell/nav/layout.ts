@@ -51,6 +51,8 @@ export interface Geo {
   full: number;
   /** Height of the plate that slides. */
   plate: number;
+  /** Screen above the bar's own top: the camera or the clock. */
+  over: number;
   row: number;
   button: number;
   cy: number;
@@ -87,8 +89,8 @@ export function barWidth(avail: number, pc: boolean, phone: boolean): number {
 
 export type Content = { kind: "route"; rows: number } | { kind: "anchor" };
 
-export function layout(o: { avail: number; height: number; pc: boolean; phone: boolean; content: Content; reserve?: number }): Geo {
-  const { pc } = o;
+export function layout(o: { avail: number; height: number; pc: boolean; phone: boolean; content: Content; reserve?: number; over?: number }): Geo {
+  const { pc, over = 0 } = o;
   const w = barWidth(o.avail, pc, o.phone);
   const two = w < 540;
   const narrow = w < 335;
@@ -111,7 +113,8 @@ export function layout(o: { avail: number; height: number; pc: boolean; phone: b
   const tx = two ? px + 4 : ex - (pc ? 78 : 90);
   return {
     w, pc, two, narrow, head, small, full, row, button, cy, px, pw, ph, dx, fs, nx, ex, tx,
-    plate: head + full + SPARE,
+    plate: head + full + SPARE + over,
+    over,
     nw: two ? w - nx - 8 : tx - 20 - nx,
     ty: two ? (pc ? 57 : 69) : cy - (pc ? 18 : 20),
     vf: pc ? 18 : 21,
@@ -159,6 +162,9 @@ export const showMore = (a: number): number => smooth(0.4, 0.95, a);
 export const showLess = (a: number): number => 1 - smooth(0.2, 0.7, a);
 export const showGrip = (a: number): number => smooth(0.6, 1, a);
 
+/** Where the plate's lower edge is. On its way out it also clears the camera area. */
+const plateEdge = (g: Geo, v: number): number => edgeAt(g, v) - g.over * clamp((TAB - v) / TAB, 0, 1);
+
 const n = (x: number) => String(Math.round(x * 1000) / 1000);
 const move = (x: number, y: number, more = "") => `translate3d(${n(x)}px,${n(y)}px,0)${more}`;
 
@@ -166,13 +172,13 @@ const move = (x: number, y: number, more = "") => `translate3d(${n(x)}px,${n(y)}
  * side, R inside it the right, and the body moves back so nothing in it seems
  * to move. */
 export const pose = {
-  L: (g: Geo, v: number) => ({ transform: move(g.k0 * (1 - grown(g, v)), edgeAt(g, v) - g.plate) }),
+  L: (g: Geo, v: number) => ({ transform: move(g.k0 * (1 - grown(g, v)), plateEdge(g, v) - g.plate) }),
   R: (g: Geo, v: number) => ({ transform: move(-2 * g.k0 * (1 - grown(g, v)), 0) }),
   body: (g: Geo, v: number) => ({
     transform: move(g.k0 * (1 - grown(g, v)), g.plate - edgeAt(g, v) + Math.min(0, v - TAB)),
   }),
-  shadeL: (g: Geo, v: number) => ({ transform: move(g.k0 * (1 - grown(g, v)), edgeAt(g, v) - g.plate) }),
-  shadeR: (g: Geo, v: number) => ({ transform: move(-g.k0 * (1 - grown(g, v)), edgeAt(g, v) - g.plate) }),
+  shadeL: (g: Geo, v: number) => ({ transform: move(g.k0 * (1 - grown(g, v)), plateEdge(g, v) - g.plate) }),
+  shadeR: (g: Geo, v: number) => ({ transform: move(-g.k0 * (1 - grown(g, v)), plateEdge(g, v) - g.plate) }),
   edge: (g: Geo, v: number) => ({ transform: move(0, edgeAt(g, v)) }),
   /** The arrow's box, 24 × 20 in the tab. `box` moves, `cut` shortens it. */
   box: (g: Geo, v: number) => {

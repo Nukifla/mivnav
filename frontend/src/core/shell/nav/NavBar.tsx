@@ -66,6 +66,7 @@ export const NavBar: Component<NavBarProps> = (p) => {
         phone: p.phone,
         content: src()?.kind === "anchor" ? { kind: "anchor" } : { kind: "route", rows: rows() },
         reserve: p.reserve,
+        over: p.rect.top,
       }),
     undefined,
     { equals: (a, b) => (Object.keys(a) as (keyof Geo)[]).every((k) => a[k] === b[k]) },
@@ -105,11 +106,10 @@ export const NavBar: Component<NavBarProps> = (p) => {
 
   let wrap!: HTMLDivElement;
   let mid!: HTMLDivElement;
-  const el = {} as Record<"cap" | "line" | "L" | "R" | "body" | "shadeL" | "shadeR" | "hit" | "box" | "cut" | "icon" | "angle" | "distance" | "time" | "pre" | "timeLabel" | "more" | "note" | "grip", HTMLElement | SVGElement>;
+  const el = {} as Record<"line" | "L" | "R" | "body" | "shadeL" | "shadeR" | "hit" | "box" | "cut" | "icon" | "angle" | "distance" | "time" | "pre" | "timeLabel" | "more" | "note" | "grip", HTMLElement | SVGElement>;
 
   onMount(() => {
     const at = (key: keyof typeof el, f: (g: Geo, v: number) => TrackStyle) => bar.track(el[key], (v) => f(geo(), v));
-    at("cap", pose.line);
     at("line", pose.line);
     at("shadeL", pose.shadeL);
     at("shadeR", pose.shadeR);
@@ -235,26 +235,21 @@ export const NavBar: Component<NavBarProps> = (p) => {
     return s?.kind === kind ? (s as Extract<NavSource, { kind: K }>) : undefined;
   };
 
+  /** A screen with a camera in it has round corners: the line's ends stay out of them. */
+  const corner = () => (p.rect.top > 0 ? 24 : 0);
+
   p.ref?.(api);
 
   return (
-    <>
-    {/* Behind the camera or the clock: part of the bar, not a gap of chart. */}
-    <div
-      ref={(e) => (el.cap = e)}
-      class="nb nb-cap"
-      classList={{ near: near() }}
-      style={{ left: `${p.rect.left}px`, top: "0px", width: `${p.rect.width}px`, height: `${p.rect.top}px`, visibility: gone() ? "hidden" : undefined }}
-    />
     <div
       class="nb"
-      style={{ left: `${p.rect.left}px`, top: `${p.rect.top}px`, width: `${p.rect.width}px`, height: `${p.rect.height}px`, visibility: gone() ? "hidden" : undefined }}
+      style={{ left: `${p.rect.left}px`, top: "0px", width: `${p.rect.width}px`, height: `${p.rect.top + p.rect.height}px`, visibility: gone() ? "hidden" : undefined }}
       data-pc={p.coarse ? undefined : ""}
     >
       <div
         ref={wrap}
         class="nb-wrap"
-        style={{ left: `${Math.round((p.rect.width - geo().w) / 2)}px`, width: `${geo().w}px`, "--plate": `${geo().plate}px`, "--round": `${p.coarse ? ROUND : 12}px`, "--tab-fs": `${TAB_FS}px`, "--unit": `${UNIT_EM}em`, "--unit-gap": `${UNIT_GAP}em` }}
+        style={{ left: `${Math.round((p.rect.width - geo().w) / 2)}px`, top: `${geo().over}px`, width: `${geo().w}px`, "--plate": `${geo().plate}px`, "--over": `${geo().over}px`, "--round": `${p.coarse ? ROUND : 12}px`, "--tab-fs": `${TAB_FS}px`, "--unit": `${UNIT_EM}em`, "--unit-gap": `${UNIT_GAP}em` }}
         onClick={onClick}
       >
         <div class="nb-shade" data-side="l"><i ref={(e) => (el.shadeL = e)} /></div>
@@ -282,7 +277,7 @@ export const NavBar: Component<NavBarProps> = (p) => {
               ref={(e) => (el.body = e)}
               classList={{ old: head()?.old, near: near(), two: geo().two, pc: geo().pc, anchor: src()?.kind === "anchor" }}
             >
-              <div class="nb-near" style={{ height: `${geo().head}px` }} />
+              <div class="nb-near" style={{ top: `${-geo().over}px`, height: `${geo().head + geo().over}px` }} />
               <div class="nb-box" ref={(e) => (el.box = e)} style={{ width: `${geo().pw}px`, height: `${geo().ph}px` }}>
                 <div ref={(e) => (el.cut = e)}>
                   <div ref={(e) => (el.icon = e)}>
@@ -369,11 +364,11 @@ export const NavBar: Component<NavBarProps> = (p) => {
           </div>
         </div>
       </div>
-      <div class="nb-top" ref={(e) => (el.line = e)}>
-        <Show when={src()}>{(s) => <NavLine src={s()} w={p.rect.width} pc={!p.coarse} lit={pointed()} />}</Show>
+      {/* At the very top of the screen, beside the camera and not under it. */}
+      <div class="nb-top" ref={(e) => (el.line = e)} style={{ left: `${corner()}px`, right: `${corner()}px` }}>
+        <Show when={src()}>{(s) => <NavLine src={s()} w={p.rect.width - 2 * corner()} pc={!p.coarse} lit={pointed()} />}</Show>
       </div>
     </div>
-    </>
   );
 };
 

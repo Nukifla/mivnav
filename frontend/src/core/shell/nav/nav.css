@@ -6,13 +6,6 @@
   display: block;
   overflow: visible;
 }
-.nb-cap {
-  background: var(--v-sf);
-  transition: background-color 0.25s;
-}
-.nb-cap.near {
-  background: var(--v-acc);
-}
 .nb-wrap {
   position: absolute;
   top: 0;
@@ -48,7 +41,7 @@
 /* ---- shadow: two halves that slide under a cut in the middle ---- */
 .nb-shade {
   position: absolute;
-  top: 0;
+  top: calc(-1 * var(--over));
   width: calc(50% + 40px);
   height: calc(var(--plate) + 40px);
   overflow: hidden;
@@ -56,7 +49,7 @@
 }
 .nb-shade > i {
   position: absolute;
-  top: 0;
+  top: var(--over);
   width: calc(100% + 60px);
   height: var(--plate);
   border-radius: 0 0 var(--round) var(--round);
