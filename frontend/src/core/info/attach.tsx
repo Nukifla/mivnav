@@ -58,15 +58,15 @@ export interface InfoAttachOptions {
    * already-open panel is dismissed here instead. Does not reopen on exit.
    */
   modeActive?: Accessor<boolean>;
-  /** "Go here" — route straight to a point and follow it. Given one, the panel
-   * shows a primary button on any placed hit. `chrome/route.ts`'s `goTo` is
-   * exactly this shape. */
+  /** "Go here" — a route from the boat to a point (App: the route planner, or a
+   * straight line). Given one, the panel shows a primary button on any placed
+   * hit. */
   goHere?: (to: InfoPoint, label?: string) => void;
   /** Is there a boat fix to route FROM? Gates the Go here button — a route
    * from an unknown start is a lie. */
   canGoHere?: Accessor<boolean>;
-  /** Is a route currently FOLLOWED? When true, Go here arms a two-tap confirm
-   * before replacing the followed passage. */
+  /** Is a route currently FOLLOWED? When true and there is no route planner, Go
+   * to arms a two-tap confirm before replacing the followed passage. */
   isFollowing?: Accessor<boolean>;
   /** "Measure" — enter the measure tool anchored at a point. Given one, the
    * panel shows a Measure button beside Go here on any placed hit. */

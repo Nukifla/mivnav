@@ -548,6 +548,16 @@
 .nb-buttons.anchor {
   grid-template-columns: 1fr 1fr 1.75fr 1.55fr;
 }
+.nb-buttons.five {
+  grid-template-columns: 1.2fr 0.85fr 0.85fr 1.25fr 0.85fr;
+}
+.two .nb-buttons.five {
+  gap: 5px;
+}
+.two .nb-buttons.five > button {
+  padding: 0;
+  font-size: 14.5px;
+}
 .nb-buttons > button {
   position: relative;
   overflow: hidden;
@@ -615,6 +625,16 @@
 }
 .pc .nb-buttons > .end {
   grid-column: 5;
+}
+.pc .nb-buttons.five {
+  grid-template-columns: repeat(4, auto) 1fr auto;
+}
+.pc .nb-buttons.five > button {
+  padding: 0 12px;
+  font-size: 13px;
+}
+.pc .nb-buttons.five > .end {
+  grid-column: 6;
 }
 .nb-note {
   position: absolute;

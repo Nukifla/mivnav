@@ -1,6 +1,6 @@
-// The plugin's setup against a fake host: it registers the route planner and
-// attaches its editor to the host's routes feature, contributes the editor
-// mode, the route-test probe and the settings, and undoes both seams when
+// The plugin's setup against a fake host: it registers the route planner,
+// contributes its mode, commands and sheet, the route-test probe and the
+// settings, and undoes the registration when
 // the app's owner goes away (bun shares one module registry across test
 // files, so nothing may outlive this test).
 
@@ -14,7 +14,7 @@ import { DESK } from "../../../frontend/src/core/chrome/registry";
 import { createRoutes } from "../../../frontend/src/features/route";
 import type { PluginHost } from "../../../frontend/src/plugins";
 import plugin from "./index";
-import { CHOOSE_ON_MAP_RESULT, slotSearchPick, USE_BOAT_POSITION_RESULT } from "./searchPick";
+import { plannerCommands } from "./commands";
 
 function fakeClient(): RoutesClient {
   const [routes, setRoutes] = createSignal<Route[]>([]);
@@ -34,7 +34,7 @@ function fakeClient(): RoutesClient {
 }
 
 describe("the autorouting plugin's setup", () => {
-  test("registers the planner and the edit session, and undoes both on dispose", () => {
+  test("registers the planner, and undoes it on dispose", () => {
     const signalk = { self: () => ({ lng: 0, lat: 0 }), course: () => null } as unknown as SignalKState;
     const client = fakeClient();
     const entered: string[] = [];
@@ -50,6 +50,7 @@ describe("the autorouting plugin's setup", () => {
         notify: () => {},
         routes: { model: routes.model, client, openList: () => {} },
         density: () => DESK,
+        pointerCoarse: () => false,
         openSearch: () => {},
       };
       expect(routePlanner()).toBeNull();
@@ -62,20 +63,12 @@ describe("the autorouting plugin's setup", () => {
         "routing-prefs",
         "routing-engines",
       ]);
-      expect(instance.RailChrome).toBeDefined();
+      expect(instance.PaneChrome).toBeDefined();
 
-      // The planner is the editor: "New route" enters the route-edit mode.
       const planner = routePlanner();
       expect(planner).not.toBeNull();
       planner!.newRoute();
       expect(entered).toEqual(["route-edit"]);
-
-      // The editor is the overlay's edit session: its draft is what is drawn.
-      const mode = instance.features![0]!.core.modes![0]!;
-      mode.enter!();
-      expect(routes.model.editing()).toBe(true);
-      mode.leave!();
-      expect(routes.model.editing()).toBe(false);
 
       dispose();
     });
@@ -83,35 +76,30 @@ describe("the autorouting plugin's setup", () => {
   });
 });
 
-describe("slotSearchPick", () => {
-  test("pinned rows and where a pick goes", () => {
+describe("the commands", () => {
+  const commands = (mode: string | null, stops: number, problem: unknown = null) => {
     const calls: string[] = [];
-    const model = {
-      beginPickOnMap: (t: unknown) => calls.push(`map:${JSON.stringify(t)}`),
-      setToBoat: () => calls.push("toBoat"),
-      setFromBoat: () => calls.push("fromBoat"),
-      insertStop: async (id: string) => (calls.push(`insert:${id}`), true),
-      setStop: async (slot: { kind: string }) => (calls.push(`set:${slot.kind}`), true),
-    };
-    let fix = true;
-    const from = slotSearchPick(model, () => fix, { kind: "from" });
-    expect(from.pinned!()).toEqual([USE_BOAT_POSITION_RESULT, CHOOSE_ON_MAP_RESULT]);
-    fix = false;
-    expect(from.pinned!()).toEqual([CHOOSE_ON_MAP_RESULT]);
-    const insert = slotSearchPick(model, () => true, { kind: "insert", beforeId: "x" });
-    expect(insert.pinned!()).toEqual([CHOOSE_ON_MAP_RESULT]);
+    const list = plannerCommands(
+      { activeMode: () => mode, toggleMode: (id: string) => calls.push(`toggle ${id}`) } as never,
+      { stops: () => Array(stops), summary: () => ({ problem }), go: async () => (calls.push("go"), true) } as never,
+      { openBlank: () => calls.push("blank") } as never,
+    );
+    const get = (id: string) => list.find((c) => c.id === id)!;
+    return { calls, get, run: (id: string) => get(id).run({ close: () => {} } as never) };
+  };
 
-    from.onSelect(USE_BOAT_POSITION_RESULT);
-    slotSearchPick(model, () => true, { kind: "to" }).onSelect(USE_BOAT_POSITION_RESULT);
-    insert.onSelect(CHOOSE_ON_MAP_RESULT);
-    insert.onSelect({ ...CHOOSE_ON_MAP_RESULT, source: "poi", lat: 1, lon: 2, title: "Fuel" });
-    from.onSelect({ ...CHOOSE_ON_MAP_RESULT, source: "poi", lat: 1, lon: 2, title: "Fuel" });
-    expect(calls).toEqual([
-      "fromBoat",
-      "toBoat",
-      'map:{"kind":"insert","beforeId":"x"}',
-      "insert:x",
-      "set:from",
-    ]);
+  test("one opens and closes the planner, one starts a new route", () => {
+    expect(commands(null, 0).get("mode-route").label).toBe("Plan route");
+    const c = commands("route-edit", 0);
+    expect(c.get("mode-route").label).toBe("Close route planner");
+    c.run("mode-route");
+    c.run("route-new");
+    expect(c.calls).toEqual(["toggle route-edit", "blank"]);
+  });
+
+  test("Go only with a route that leads there, and without a key", () => {
+    const enabled = (...a: Parameters<typeof commands>): boolean => commands(...a).get("route-go").enabled!(undefined as never);
+    expect([enabled("route-edit", 2), enabled("route-edit", 1), enabled(null, 2), enabled("route-edit", 2, {})]).toEqual([true, false, false, false]);
+    expect(commands("route-edit", 2).get("route-go").keybinding).toBeUndefined();
   });
 });

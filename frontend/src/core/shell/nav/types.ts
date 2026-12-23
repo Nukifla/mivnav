@@ -72,6 +72,8 @@ export interface RouteNav extends NavCommon {
   next(): Promise<unknown>;
   stop(): Promise<unknown>;
   startAt(markId: string): Promise<unknown>;
+  /** Change the route under way; null while nothing here can do that. */
+  edit?: Accessor<(() => void) | null>;
 }
 
 /** What became of the last thing asked for. */

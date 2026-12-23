@@ -43,10 +43,9 @@ export interface RouteProviderDeps {
    * until then, when `queryAt` answers nothing. Typed structurally so the
    * provider drives against a `queryRenderedFeatures` double in tests. */
   map: Accessor<QueryableMap | undefined>;
-  /** The route the chart DRAWS (`shownRoute`) — the draft while editing, else
-   * the followed route. Read live so a tap resolves against what is on screen. */
+  /** The route the chart DRAWS (`shownRoute`). Read live so a tap resolves against what is on screen. */
   route: Accessor<Route | null>;
-  /** True while the editor is open; `queryAt` answers nothing then. */
+  /** True while a route planner is open; `queryAt` answers nothing then. */
   editing: Accessor<boolean>;
   /** Is a route currently being FOLLOWED — gates the ETA row. */
   following: Accessor<boolean>;

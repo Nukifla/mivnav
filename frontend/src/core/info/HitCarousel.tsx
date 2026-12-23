@@ -331,11 +331,12 @@ const HitDetailBody: Component<{
   </>
 );
 
-/** Two-tap "Go here" gate: `"arm"` on first tap while a route is followed (a
- * mis-tap can't discard a planned passage), `"proceed"` on confirm or when
- * nothing is followed. Same arm/confirm idiom as RouteList's delete. */
-export function goHereGate(following: boolean, armed: boolean): "arm" | "proceed" {
-  return following && !armed ? "arm" : "proceed";
+/** Two-tap "Go to" gate, for when it follows at once: `"arm"` on first tap while
+ * a route is followed (a mis-tap can't discard a planned passage), `"proceed"`
+ * on confirm or when nothing is followed. With a route planner nothing is
+ * replaced before Go is pressed there, so one tap is enough. */
+export function goHereGate(following: boolean, armed: boolean, planner: boolean): "arm" | "proceed" {
+  return following && !armed && !planner ? "arm" : "proceed";
 }
 
 /**
@@ -521,8 +522,8 @@ export const HitSlide: Component<{
   hit: Accessor<InfoHit | undefined>;
   goHere?: (to: InfoPoint, label?: string) => void;
   canGoHere?: Accessor<boolean>;
-  /** Is a route currently being FOLLOWED? When so, "Go here" arms before it
-   * replaces that passage (a two-tap confirm); absent → assume not following. */
+  /** Is a route currently being FOLLOWED? When so, a "Go to" without a planner
+   * arms before it replaces that passage; absent → assume not following. */
   isFollowing?: Accessor<boolean>;
   measureFrom?: (from: InfoPoint) => void;
   /** Drop a new mark here; the new mark opens its own panel. */
@@ -548,7 +549,7 @@ export const HitSlide: Component<{
   const goHere = () => {
     const to = target();
     if (!to || !props.goHere || !canGo()) return;
-    if (goHereGate(following(), armed()) === "arm") {
+    if (goHereGate(following(), armed(), !!routePlanner()) === "arm") {
       setArmed(true);
       return;
     }
@@ -572,8 +573,9 @@ export const HitSlide: Component<{
     if (!at || !props.addMark) return;
     props.addMark(at);
   };
-  // Open water only: anything else has a subject of its own to act on.
-  const canNewRoute = () => !!props.newRouteFrom && props.hit()?.providerId === POINT_PROVIDER_ID;
+  // Open water only: anything else has a subject of its own to act on. A route
+  // planner does by-hand routes too: one way in, not two.
+  const canNewRoute = () => !!props.newRouteFrom && !routePlanner() && props.hit()?.providerId === POINT_PROVIDER_ID;
   const newRoute = () => {
     const at = target();
     if (!at || !props.newRouteFrom) return;

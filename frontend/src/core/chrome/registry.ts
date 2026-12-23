@@ -156,6 +156,9 @@ export interface Mode {
    * slot while the mode is active (Rail.tsx) — the route editor's
    * `RouteBar`. A solo mode without one keeps the strip. */
   ownsBottomBar?: boolean;
+  /** Follow-boat rests while the mode is on: the chart moves only by hand or
+   * because the mode moves it. */
+  holdsChart?: boolean;
   /** Registered but not enumerated into either tool stack's button row
    * (`modeList()` in MapView.tsx) — for a mode reachable only from a specific
    * settings/menu affordance, where a stray button would have no obvious "why am I here".

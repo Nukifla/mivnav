@@ -62,6 +62,8 @@ export interface PluginHost {
   };
   /** The chrome's display density (a setting, not a breakpoint). */
   density: Accessor<Density>;
+  /** Is this screen worked with fingers? */
+  pointerCoarse: Accessor<boolean>;
   /** Open the search overlay for a pick (usable once the app is built). */
   openSearch: (pick: SearchPick) => void;
 }
@@ -89,6 +91,10 @@ export interface PluginInstance {
    * the Rail: a mode's phone bottom bar taking the Rail's slot (see
    * `Mode.ownsBottomBar`), or a desktop drawer. */
   RailChrome?: Component;
+  /** Chrome over the chart, inside its pane and on top of the dashboard; only
+   * the alarms are above it. It says itself what it hides (`setCover` in
+   * core/shell/geometry.ts) and never changes the pane's size. */
+  PaneChrome?: Component;
 }
 
 export interface MivnavPlugin {

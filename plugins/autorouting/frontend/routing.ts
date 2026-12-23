@@ -5,7 +5,7 @@
 // differently. See the backend's routes.py for the response shape this
 // mirrors. Request/response types are local, not `api.generated`'s.
 //
-// Used by the route editor (./editor.ts: "Go here" and the From/Stop/To
+// Used by the route planner (./planner/engine: "Go here" and the From/Stop/To
 // list) and the route-test probe (./routeTest).
 
 import type { GeoPoint } from "../../../frontend/src/core/chrome/geo";
@@ -15,6 +15,8 @@ export interface PlannedWay {
   distanceNm: number;
   /** As `PlanResult.approximateLegs`. */
   approximateLegs: boolean[];
+  /** As `PlanResult.checkManuallyLegs`. */
+  checkManuallyLegs: boolean[];
 }
 
 export interface PlanResult {
@@ -169,7 +171,7 @@ export type PlanFetch = (input: string, init?: RequestInit) => Promise<Response>
  * Structured, not a warning-text substring match:
  * `PlanResponse.approximate_legs` is exactly this fact, straight from
  * `chartcore.shortest_path` itself. Shared by both callers that need to
- * tell the two apart (./editor.ts's `goTo`, ./routeTest's pill). */
+ * tell the two apart (./planner/engine/sail.ts, ./routeTest's pill). */
 export function planIsUnreachable(plan: Pick<PlanResult, "approximateLegs">): boolean {
   return plan.approximateLegs.some(Boolean);
 }
@@ -227,6 +229,118 @@ export async function planRoute(
   );
 }
 
+/** One leg asked of the router by the planner. */
+export interface RouterQuestion {
+  from: GeoPoint;
+  to: GeoPoint;
+  /** Metres; left out: the boat's own. */
+  draftM?: number;
+  mastM?: number;
+  /** Quick: one way, no fallback, no second-best. */
+  live?: boolean;
+}
+
+export type NoWayKind = "end_shallow" | "start_shallow" | "no_way" | "land";
+
+export interface RouterAnswer {
+  /** The best first. Never empty. */
+  ways: PlannedWay[];
+  warnings: string[];
+  noWay?: { kind: NoWayKind; at?: GeoPoint; depthM?: number; needM?: number };
+  /** `live` was asked where only a full plan can answer. */
+  liveUnavailable: boolean;
+  /** What the router planned for, metres. */
+  needM?: number;
+  mastM?: number;
+}
+
+/** Ask for one leg. `onRough` gets the best line so far while it is looked for. */
+export async function askRouter(
+  q: RouterQuestion,
+  opts: { fetch?: PlanFetch; signal?: AbortSignal; onRough?: (way: WaySoFar) => void } = {},
+): Promise<RouterAnswer> {
+  const res = await (opts.fetch ?? fetch)(`${BASE}/plan`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: EVENT_STREAM },
+    body: JSON.stringify({
+      from: { lat: q.from.lat, lon: q.from.lng },
+      to: { lat: q.to.lat, lon: q.to.lng },
+      ...(q.draftM !== undefined ? { draft_m: q.draftM } : {}),
+      ...(q.mastM !== undefined ? { mast_m: q.mastM } : {}),
+      ...(q.live ? { live: true } : {}),
+    }),
+    signal: opts.signal,
+  });
+  if (!res.ok) throw new PlanError(res.status, await res.text().catch(() => ""));
+  const body = res.headers.get("Content-Type")?.startsWith(EVENT_STREAM)
+    ? await watchPlan(res, ({ ways }) => ways[0] && opts.onRough?.(ways[0]))
+    : ((await res.json()) as WirePlan);
+  const plan = planFromWire(body);
+  const no = body.no_way;
+  return {
+    ways: [plan, ...plan.alternatives].map(({ waypoints, distanceNm, approximateLegs, checkManuallyLegs }) => ({
+      waypoints,
+      distanceNm,
+      approximateLegs,
+      checkManuallyLegs,
+    })),
+    warnings: plan.warnings,
+    noWay: no
+      ? {
+          kind: no.title_kind,
+          at: no.at ? { lng: no.at.lon, lat: no.at.lat } : undefined,
+          depthM: no.depth_m ?? undefined,
+          needM: no.need_m ?? undefined,
+        }
+      : undefined,
+    liveUnavailable: body.live_unavailable ?? false,
+    needM: body.need_m ?? undefined,
+    mastM: body.mast_m ?? undefined,
+  };
+}
+
+export interface DepthProfile {
+  /** Below zero it dries. Null also when part of the line has no charted depth. */
+  least: { m: number; at: GeoPoint } | null;
+  endDepthM: number | null;
+  /** Where the line meets land or a danger. */
+  blocked: GeoPoint | null;
+  /** The last point is on land. */
+  land: boolean;
+}
+
+/** The charted depths along a line; of one point: how deep it is there. */
+export async function depthProfile(
+  points: readonly GeoPoint[],
+  draftM?: number,
+  opts: { fetch?: PlanFetch; signal?: AbortSignal } = {},
+): Promise<DepthProfile> {
+  const res = await (opts.fetch ?? fetch)(`${BASE}/profile`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      points: points.map((p) => ({ lat: p.lat, lon: p.lng })),
+      ...(draftM !== undefined ? { draft_m: draftM } : {}),
+    }),
+    signal: opts.signal,
+  });
+  if (!res.ok) throw new PlanError(res.status, await res.text().catch(() => ""));
+  const body = (await res.json()) as {
+    least: { depth_m: number; at: WirePoint } | null;
+    end_depth_m: number | null;
+    blocked?: WirePoint | null;
+    unknown?: boolean;
+    land?: boolean;
+  };
+  const at = (p: WirePoint): GeoPoint => ({ lng: p.lon, lat: p.lat });
+  return {
+    least: body.least && !body.unknown ? { m: body.least.depth_m, at: at(body.least.at) } : null,
+    endDepthM: body.end_depth_m ?? null,
+    blocked: body.blocked ? at(body.blocked) : null,
+    land: body.land ?? false,
+  };
+}
+
 type WirePoint = { lat: number; lon: number };
 
 interface WirePlan {
@@ -235,10 +349,15 @@ interface WirePlan {
   warnings: string[];
   approximate_legs: boolean[];
   check_manually_legs: boolean[];
+  no_way?: { title_kind: NoWayKind; at?: WirePoint | null; depth_m?: number | null; need_m?: number | null } | null;
+  live_unavailable?: boolean | null;
+  need_m?: number | null;
+  mast_m?: number | null;
   alternatives?: {
     waypoints: WirePoint[];
     distance_nm: number;
     approximate_legs: boolean[];
+    check_manually_legs?: boolean[];
   }[];
   debug_legs:
     | {
@@ -314,6 +433,7 @@ function planFromWire(body: WirePlan): PlanResult {
       waypoints: toPoints(way.waypoints),
       distanceNm: way.distance_nm,
       approximateLegs: way.approximate_legs,
+      checkManuallyLegs: way.check_manually_legs ?? [],
     })),
     debugLegs: body.debug_legs?.map((leg) => ({
       bbox: leg.bbox,

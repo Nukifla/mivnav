@@ -32,16 +32,20 @@ describe("copyStatusLabel (the copy row's verdict)", () => {
 
 describe("goHereGate (Go here two-tap arm)", () => {
   test("not following → proceed on the first tap, armed or not", () => {
-    expect(goHereGate(false, false)).toBe("proceed");
-    expect(goHereGate(false, true)).toBe("proceed");
+    expect(goHereGate(false, false, false)).toBe("proceed");
+    expect(goHereGate(false, true, false)).toBe("proceed");
   });
 
   test("following → arm on the first tap (nothing armed yet)", () => {
-    expect(goHereGate(true, false)).toBe("arm");
+    expect(goHereGate(true, false, false)).toBe("arm");
   });
 
   test("following and already armed → proceed on the confirming second tap", () => {
-    expect(goHereGate(true, true)).toBe("proceed");
+    expect(goHereGate(true, true, false)).toBe("proceed");
+  });
+
+  test("with a route planner nothing is replaced yet → one tap", () => {
+    expect(goHereGate(true, false, true)).toBe("proceed");
   });
 });
 

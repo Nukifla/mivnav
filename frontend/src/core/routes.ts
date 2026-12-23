@@ -32,6 +32,10 @@ export interface Waypoint {
    * route with none set reads as having no stops (its waypoints render as
    * plain route-line bends). */
   stop?: boolean;
+  /** Minutes the boat stays at this stop. */
+  stay_min?: number | null;
+  /** The leg arriving here is a straight line on purpose, not planned. */
+  straight?: boolean;
 }
 
 /** Default planning speed (knots) for a route that carries none — mirrors the
