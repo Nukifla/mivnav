@@ -196,3 +196,11 @@ describe("why numbers are old", () => {
     expect(createStale(sk(9, false), { linkAge: c(null), fixAge: c(11) })()).toEqual({ why: "gps", age: 11 });
   });
 });
+
+test("a bar under a camera covers it while shown and clears it when gone", () => {
+  const g = layout({ avail: 360, height: 640, pc: false, phone: true, content: { kind: "route", rows: 4 }, over: 40 });
+  const y = (v: number) => Number(/,(-?[\d.]+)px,0\)/.exec(pose.L(g, v).transform)![1]);
+  expect(y(pulled(g, 9999, 2))).toBeLessThanOrEqual(-40);
+  expect(y(TAB) + g.plate).toBe(TAB);
+  expect(y(0) + g.plate).toBeLessThanOrEqual(-40);
+});
