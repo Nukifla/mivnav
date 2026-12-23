@@ -109,13 +109,14 @@ class Timings:
     console open.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, level: int = logging.INFO) -> None:
         self.steps: list[Step] = []
+        self._level = level
 
     def record(self, label: str, start: float, detail: str = "") -> None:
         ms = (time.monotonic() - start) * 1000
         self.steps.append(Step(label, ms, detail))
-        log.info("routing: %-28s %6.0fms%s", label, ms, f"  ({detail})" if detail else "")
+        log.log(self._level, "routing: %-28s %6.0fms%s", label, ms, f"  ({detail})" if detail else "")
 
     def as_wire(self) -> list[dict]:
         return [{"step": s.label, "ms": round(s.ms, 1), "detail": s.detail} for s in self.steps]

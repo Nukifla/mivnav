@@ -18,6 +18,8 @@ use crate::coords::{lat_lon_to_world, worldx_to_lon, worldy_to_lat};
 use crate::mivnav::{BuildProgress, ChartSetIdentity};
 use crate::model;
 use crate::routing::mesh::cells::{self, DEEPEST_M};
+use crate::routing::mesh::harbour::{approach, gates};
+use crate::routing::mesh::profile::Ground;
 use crate::routing::mesh::{self, store, LayerParams, NoRoute, Reach, RouteCheck, Weights, P};
 use crate::routing::{CatzocMode, ConstraintParams};
 
@@ -29,6 +31,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_build, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_status, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_route, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_profile, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_save_ready, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_cache_clear, m)?)
 }
@@ -153,6 +156,12 @@ fn mesh_status<'py>(
 /// the likely best first, each rough at first. Which ones there are and in
 /// what order may still change.
 ///
+/// `bare_depth_m`: what the boat needs just to float. Where an end is not to
+/// be reached with more, the ways stop, or begin, at the spot in `gates`
+/// (start, end; else `None`) where the approach to it begins. `approaching`
+/// then finds that last stretch, from a spot near `end` that is deep enough,
+/// into `end`, deep enough for `bare_depth_m` only.
+///
 /// The answer is NOT checked against the charts: that is [`MeshCheck`]'s,
 /// whose blocked points go back in as `avoid`.
 #[pyfunction]
@@ -163,6 +172,7 @@ fn mesh_status<'py>(
     shallow_avoidance_radius_m, shallow_avoidance_weight, buoyage_avoidance_radius_m,
     buoyage_avoidance_weight, tss_avoidance_weight, caution_area_avoidance_weight,
     low_confidence_survey_avoidance_weight, turn_m, max_ways=1, sketch=None, reach_m=(0.0, 0.0),
+    bare_depth_m=None, approaching=false,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn mesh_route<'py>(
@@ -195,6 +205,8 @@ fn mesh_route<'py>(
     max_ways: usize,
     sketch: Option<Py<PyAny>>,
     reach_m: (f64, f64),
+    bare_depth_m: Option<f64>,
+    approaching: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let key = artifact_key_arg(key)?;
     let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
@@ -222,20 +234,27 @@ fn mesh_route<'py>(
         },
     };
     let avoid: Vec<P> = avoid.into_iter().map(world).collect();
-    let found = py.detach(|| {
+    let (found, gates) = py.detach(|| {
         let open = store::open(&path, identity, key.as_ref()).map_err(PyValueError::new_err)?;
         if max_ways == 0 {
             open.prepare(&params);
-            return PyResult::Ok(Ok(vec![]));
+            return PyResult::Ok((Ok(vec![]), [None; 2]));
         }
         let (from, to) = (world(start), world(end));
         let far_m = reach_m.into();
         let reach = Reach { snap_m, far_m };
+        let bare_dm = bare_depth_m.map_or(params.required_dm, dm);
+        if approaching {
+            let way = approach(&open, &params, bare_dm, from, to, reach, &avoid);
+            return Ok((way, [None; 2]));
+        }
+        let gates = gates(&open, &params, bare_dm, [from, to], reach);
+        let (from, to) = (gates[0].unwrap_or(from), gates[1].unwrap_or(to));
         let find = |show: mesh::Sketch| {
             mesh::find_ways(&open, &params, from, to, reach, &avoid, max_ways, show)
         };
         let Some(sketch) = sketch else {
-            return Ok(find(&|_| ()));
+            return Ok((find(&|_| ()), gates));
         };
         // Python is called from here, never from a search thread: one that
         // waits for the interpreter could hold up whoever has it.
@@ -251,10 +270,11 @@ fn mesh_route<'py>(
                 let ways: Vec<_> = ways.into_iter().map(line).collect();
                 Python::attach(|py| sketch.call1(py, (ways,)).map(drop))?;
             }
-            Ok(search.join().unwrap_or_else(|p| resume_unwind(p)))
+            Ok((search.join().unwrap_or_else(|p| resume_unwind(p)), gates))
         })
     })?;
     let d = PyDict::new(py);
+    d.set_item("gates", (gates[0].map(lonlat), gates[1].map(lonlat)))?;
     match found {
         Ok(found) => {
             let ways = found
@@ -376,14 +396,7 @@ impl MeshCheck {
         waypoints: Vec<(f64, f64)>,
     ) -> (Vec<bool>, Vec<bool>, Vec<bool>, Vec<(f64, f64)>) {
         let route: Vec<P> = waypoints.into_iter().map(world).collect();
-        let cells: Vec<&model::Cell> = self
-            .cells
-            .iter()
-            .map(|c| match c {
-                AnyCell::Slim(c) => &*c.get().cell,
-                AnyCell::Whole(c) => c.get().tiler.cell(),
-            })
-            .collect();
+        let cells = self.models();
         let (legs, points) = py.detach(|| RouteCheck::new(&cells, &self.params).check(&route));
         (
             legs.iter().map(|l| l.blocked).collect(),
@@ -392,6 +405,82 @@ impl MeshCheck {
             points.into_iter().map(lonlat).collect(),
         )
     }
+
+    /// Is this `(lon, lat)` on land, by the finest of the charts there?
+    fn on_land(&self, py: Python<'_>, at: (f64, f64)) -> bool {
+        let cells = self.models();
+        py.detach(|| RouteCheck::new(&cells, &self.params).on_land(world(at)))
+    }
+}
+
+impl MeshCheck {
+    fn models(&self) -> Vec<&model::Cell> {
+        let cells = self.cells.iter();
+        cells
+            .map(|c| match c {
+                AnyCell::Slim(c) => &*c.get().cell,
+                AnyCell::Whole(c) => c.get().tiler.cell(),
+            })
+            .collect()
+    }
+}
+
+/// Charted depths along a `(lon, lat)` line, from the mesh at `path`: a dict of
+/// `least` (`(depth_m, (lon, lat))`, but for `skip_m` metres at both ends),
+/// `blocked` (the first spot there that is land, a structure, a danger of
+/// unknown depth or closed to all), `unknown` (part of it has no charted
+/// depth), and `start` and `end`: `"unknown"`, `"never"` (as `blocked`) or
+/// the shallow and the deep end of the charted depth.
+///
+/// `None` when `if_open` and another mesh, or none, is open. `ValueError` with
+/// the reason when the file cannot be used.
+#[pyfunction]
+#[pyo3(signature = (path, chart_set_id, chart_set_sequence, points, *, key=None, skip_m=0.0, if_open=false))]
+#[allow(clippy::too_many_arguments)]
+fn mesh_profile<'py>(
+    py: Python<'py>,
+    path: PathBuf,
+    chart_set_id: &str,
+    chart_set_sequence: u64,
+    points: Vec<(f64, f64)>,
+    key: Option<Vec<u8>>,
+    skip_m: f64,
+    if_open: bool,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let key = artifact_key_arg(key)?;
+    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
+    let line: Vec<P> = points.into_iter().map(world).collect();
+    let (Some(&first), Some(&last)) = (line.first(), line.last()) else {
+        return Err(PyValueError::new_err("no points"));
+    };
+    let read = || {
+        let open = if if_open {
+            store::opened(&path, identity, key.as_ref())?
+        } else {
+            Some(store::open(&path, identity, key.as_ref())?)
+        };
+        let look = |m: Arc<store::OpenMesh>| {
+            let ground = |p| m.ground_at(p);
+            (m.profile(&line, skip_m), ground(first), ground(last))
+        };
+        Ok(open.map(look))
+    };
+    let found = py.detach(read).map_err(PyValueError::new_err::<String>)?;
+    let Some((along, start, end)) = found else {
+        return Ok(None);
+    };
+    let d = PyDict::new(py);
+    d.set_item("least", along.least.map(|(m, p)| (m, lonlat(p))))?;
+    d.set_item("blocked", along.blocked.map(lonlat))?;
+    d.set_item("unknown", along.unknown)?;
+    for (name, ground) in [("start", start), ("end", end)] {
+        match ground {
+            Ground::Unknown => d.set_item(name, "unknown")?,
+            Ground::Never => d.set_item(name, "never")?,
+            Ground::Depth(lo, hi) => d.set_item(name, (lo, hi))?,
+        }
+    }
+    Ok(Some(d))
 }
 
 /// Keep on disk, beside the mesh at `path` and sealed as it is, what the last

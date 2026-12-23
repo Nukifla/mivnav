@@ -8,6 +8,8 @@
                                      to another
     POST /routing/prepare            a route is about to be asked for: open
                                      the mesh and get it ready
+    POST /routing/profile            least charted depth along a line, and
+                                     the depth at its end
     POST /routing/verify             flag legs of a given route that cross
                                      charted danger
     POST /routing/mivnav/build       build one chart set's precomputed
@@ -55,18 +57,19 @@ it.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
 import os
-import queue
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import chartcore
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
@@ -101,9 +104,14 @@ from mivnav_plugin_autorouting.hazards import (
 )
 from mivnav_plugin_autorouting.memguard import SERVER_RESERVE
 from mivnav_plugin_autorouting.mesh_plan import (
+    SHALLOW,
+    Gone,
     MeshRoute,
     MeshUnavailable,
+    NoWay,
+    NoWayThere,
     Progress,
+    depth_profile,
     has_mesh,
     keep_prepared,
     plan_on_mesh,
@@ -228,6 +236,15 @@ class PlanRequest(BaseModel):
     #: failing that, ``RoutingConfig.default_draft_m`` — see that field's
     #: docstring for why the fallback is conservative, not accurate.
     draft_m: float | None = Field(default=None, gt=0)
+    #: Metres the mast stands above the water, for this route; 0: do not look
+    #: at bridges. Omit for ``RoutingConfig.air_draft_m``.
+    mast_m: float | None = Field(default=None, ge=0, le=200)
+    #: The route is being dragged about: only the mesh router, only the best
+    #: way, and an answer soon. It ends in ``PlanResponse.no_way`` or
+    #: ``live_unavailable`` where the full request would ask the standard
+    #: router. Ask for it as an event stream: only there is it noticed that
+    #: the client hung up.
+    live: bool = False
     #: Include ``PlanResponse.timings`` on the wire. The breakdown is
     #: BUILT and LOGGED either way (see ``hazards.Timings`` — the point is
     #: to watch a request work in ``just dev``'s own console), so this
@@ -256,6 +273,25 @@ class PlanAlternative(BaseModel):
     warnings: list[str]
     approximate_legs: list[bool]
     check_manually_legs: list[bool]
+
+
+class NoWayInfo(BaseModel):
+    """Why the boat cannot get to an end."""
+
+    #: ``end_shallow``, ``start_shallow``: not deep enough at that end.
+    #: ``land``: an end is on land. ``no_way``: the ends are fine, nothing
+    #: leads there.
+    title_kind: Literal["end_shallow", "start_shallow", "land", "no_way"]
+    #: The end, or for ``no_way`` the too shallow spot before it; null when
+    #: there is no one spot.
+    at: LatLon | None = None
+    #: Charted depth there: the shallow end of the depth area. Below zero it
+    #: dries.
+    depth_m: float | None = None
+    #: The deep end of that area; the same as ``depth_m`` for a sounding.
+    depth_max_m: float | None = None
+    #: The water this boat needs: it must be deeper than this.
+    need_m: float
 
 
 class PlanResponse(BaseModel):
@@ -299,8 +335,52 @@ class PlanResponse(BaseModel):
     #: ``"mesh"``. The standard one also answers what the mesh router cannot
     #: (a warning then says why).
     engine: str = ENGINE_MIVNAV
+    #: What was planned for: draft and under-keel margin, and the mast height
+    #: (0: bridges were not looked at).
+    need_m: float = 0.0
+    mast_m: float = 0.0
+    #: Set when the boat cannot get to an end. There may still be a route to
+    #: the nearest water: then not all of ``approximate_legs`` are true.
+    no_way: NoWayInfo | None = None
+    #: A ``live`` request the mesh router has no answer to: no mesh here, or
+    #: it takes a full request to tell. The line is straight and unchecked.
+    live_unavailable: bool = False
     #: The chart set `(id, sequence)` whose mesh this came from. Not sent.
     _mesh_set: tuple[str, int] | None = PrivateAttr(default=None)
+
+
+class ProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    #: One point asks how deep it is there.
+    points: list[LatLon] = Field(min_length=1, max_length=5000)
+    #: As in ``PlanRequest``; only for ``ProfileResponse.need_m``.
+    draft_m: float | None = Field(default=None, gt=0)
+
+
+class ProfileDepth(BaseModel):
+    depth_m: float
+    at: LatLon
+
+
+class ProfileResponse(BaseModel):
+    """Charted depths, the shallow end of a depth area each. Below zero it
+    dries. All null when no chart with a routing mesh covers the line."""
+
+    #: The least on the way, leaving out the harbour approaches (0.3 nm at
+    #: both ends).
+    least: ProfileDepth | None = None
+    #: The first spot there, if any, on land, a structure or a danger of
+    #: unknown depth: only a line drawn by hand has one.
+    blocked: LatLon | None = None
+    #: Part of the line has no charted depth: ``least`` is not all there is.
+    unknown: bool = True
+    #: At the last point: the shallow and the deep end of the depth area.
+    end_depth_m: float | None = None
+    end_depth_max_m: float | None = None
+    #: The last point is on land.
+    land: bool = False
+    #: What this boat needs: more than this.
+    need_m: float
 
 
 class VerifyRequest(BaseModel):
@@ -1593,6 +1673,7 @@ def _plan_via_mesh(
     data_root: Path,
     timings: Timings,
     progress: Progress | None = None,
+    live: bool = False,
 ) -> PlanResponse:
     """The mesh router's answer, or :class:`MeshUnavailable`. Chart sets are
     tried by how many detailed cells they have along the trip."""
@@ -1602,20 +1683,74 @@ def _plan_via_mesh(
         a,
         b,
         draft_m + cfg.under_keel_margin_m,
+        draft_m,
         cfg,
         data_root,
         [(set_id, sequence) for set_id, sequence, *_ in sets],
         timings,
         progress,
         home=(_charted_best_by(ocharts, a), _charted_best_by(ocharts, b)),
+        live=live,
     )
     response = PlanResponse(
         **_mesh_answer(a, b, best),
         alternatives=[PlanAlternative(**_mesh_answer(a, b, r)) for r in others],
         engine=ENGINE_MESH,
+        no_way=_no_way_info(best.no_way, draft_m, cfg),
     )
     response._mesh_set = next((s[0], s[1]) for s in sets if s[0] == best.chart_set_id)
     return response
+
+
+def _no_way_info(why: NoWay | None, draft_m: float, cfg: RoutingConfig) -> NoWayInfo | None:
+    if why is None:
+        return None
+    return NoWayInfo(
+        title_kind=cast(Any, why.kind),
+        at=None if why.at is None else LatLon(lat=why.at[1], lon=why.at[0]),
+        depth_m=why.depth_m,
+        depth_max_m=why.depth_m if why.depth_max_m is None else why.depth_max_m,
+        need_m=draft_m + cfg.under_keel_margin_m,
+    )
+
+
+def _plan_live(
+    ocharts: OchartsService,
+    a: Point,
+    b: Point,
+    draft_m: float,
+    cfg: RoutingConfig,
+    data_root: Path,
+    timings: Timings,
+    progress: Progress | None,
+) -> PlanResponse:
+    """The mesh router's best way, or at once why there is none."""
+    why = None
+    try:
+        if cfg.engine != ENGINE_MESH:
+            raise MeshUnavailable("the mesh router is switched off")
+        return _plan_via_mesh(ocharts, a, b, draft_m, cfg, data_root, timings, progress, live=True)
+    except NoWayThere as e:
+        why, text = e.why, str(e)
+    except MeshUnavailable as e:
+        text = str(e)
+    return _straight(a, b, why, text, draft_m, cfg)
+
+
+def _straight(
+    a: Point, b: Point, why: NoWay | None, text: str, draft_m: float, cfg: RoutingConfig
+) -> PlanResponse:
+    """No route: a line to draw, and why."""
+    return PlanResponse(
+        waypoints=[LatLon(lat=p.lat, lon=p.lon) for p in (a, b)],
+        distance_nm=haversine_m(a, b) / _METRES_PER_NM,
+        warnings=[text],
+        approximate_legs=[True],
+        check_manually_legs=[False],
+        engine=ENGINE_MESH,
+        no_way=_no_way_info(why, draft_m, cfg),
+        live_unavailable=why is None,
+    )
 
 
 def _charted_best_by(ocharts: OchartsService, p: Point) -> str | None:
@@ -1688,20 +1823,39 @@ def _plan(
     progress: Progress | None = None,
 ) -> PlanResponse:
     """Plan with the chosen router; the standard one takes over whatever the
-    mesh router cannot answer."""
-    refused = None
+    mesh router cannot answer. Each has its own queue: the
+    standard one may take a minute, and a mesh route need not wait for that."""
+    refused = why = None
     if cfg.engine == ENGINE_MESH:
         try:
-            return _plan_via_mesh(ocharts, a, b, draft_m, cfg, data_root, timings, progress)
+            with _turn(_PLAN_GATE, timings):
+                return _plan_via_mesh(ocharts, a, b, draft_m, cfg, data_root, timings, progress)
         except MeshUnavailable as e:
             refused = str(e)
+            why = e.why if isinstance(e, NoWayThere) else None
+            if why is not None and why.kind in SHALLOW:
+                # The boat would run aground: no router changes that.
+                return _straight(a, b, why, refused, draft_m, cfg)
             log.info("routing: the mesh router gave up, using the standard one: %s", refused)
-    response = _plan_via_mivnav(ocharts, a, b, draft_m, cfg, data_root, timings, collect_debug)
+    with _turn(_STANDARD_GATE, timings):
+        response = _plan_via_mivnav(
+            ocharts, a, b, draft_m, cfg, data_root, timings, collect_debug
+        )
     if refused is not None:
         response.warnings.insert(
             0, f"planned with the standard router, because the mesh router could not: {refused}"
         )
+    # The standard router may know better.
+    if all(response.approximate_legs):
+        response.no_way = _no_way_info(why, draft_m, cfg)
     return response
+
+
+@dataclass(eq=False)
+class _Waiting:
+    live: bool
+    #: Newer live requests took its place.
+    dropped: bool = False
 
 
 class _PlanGate:
@@ -1721,30 +1875,59 @@ class _PlanGate:
     counted."""
 
     def __init__(self, slots: int, max_waiting: int, wait_s: float) -> None:
-        self._sem = threading.BoundedSemaphore(slots)
-        self._lock = threading.Lock()
-        self._waiting = 0
+        self._turn = threading.Condition()
+        self._free = slots
+        #: First come, first served.
+        self._line: list[_Waiting] = []
         self.max_waiting = max_waiting
         self.wait_s = wait_s
 
     @contextmanager
-    def slot(self) -> Iterator[None]:
-        if not self._sem.acquire(blocking=False):
-            with self._lock:
-                if self._waiting >= self.max_waiting:
-                    raise _router_busy(f"{self._waiting} route requests already waiting")
-                self._waiting += 1
+    def slot(self, gone: Callable[[], bool] | None = None) -> Iterator[None]:
+        """A turn. ``gone``: for a live request, whether its client hung up;
+        it then leaves the line with :class:`Gone` (see :meth:`wake`), and
+        when too many of them wait, the oldest has to."""
+        me = _Waiting(live=gone is not None)
+        with self._turn:
+            if not self._free or self._line:
+                alike = [w for w in self._line if w.live == me.live and not w.dropped]
+                if me.live and len(alike) >= _MAX_LIVE_WAITING:
+                    alike[0].dropped = True
+                    self._turn.notify_all()
+                elif not me.live and len(alike) >= self.max_waiting:
+                    raise _router_busy(f"{len(alike)} route requests already waiting")
+            self._line.append(me)
+
+            def out() -> bool:
+                return me.dropped or (gone is not None and gone())
+
+            def turn() -> bool:
+                return out() or (self._free > 0 and self._line[0] is me)
+
+            wait_s = min(self.wait_s, _LIVE_WAIT_S) if me.live else self.wait_s
             try:
-                acquired = self._sem.acquire(timeout=self.wait_s)
+                called = self._turn.wait_for(turn, wait_s)
+                if gone is not None and gone():
+                    raise Gone
+                if me.dropped:
+                    raise _router_busy("newer live requests came")
+                if not called:
+                    raise _router_busy(f"waited {wait_s:.0f} s for an earlier route")
+                self._free -= 1
             finally:
-                with self._lock:
-                    self._waiting -= 1
-            if not acquired:
-                raise _router_busy(f"waited {self.wait_s:.0f} s for an earlier route")
+                self._line.remove(me)
+                self._turn.notify_all()
         try:
             yield
         finally:
-            self._sem.release()
+            with self._turn:
+                self._free += 1
+                self._turn.notify_all()
+
+    def wake(self) -> None:
+        """A client hung up: let whoever waits look."""
+        with self._turn:
+            self._turn.notify_all()
 
 
 def _router_busy(why: str) -> HTTPException:
@@ -1755,7 +1938,24 @@ def _router_busy(why: str) -> HTTPException:
     )
 
 
+#: Live requests that may wait at once, and how long. Each client has one
+#: under way at a time.
+_MAX_LIVE_WAITING = 3
+_LIVE_WAIT_S = 5.0
+
 _PLAN_GATE = _PlanGate(slots=1, max_waiting=4, wait_s=600.0)
+_STANDARD_GATE = _PlanGate(slots=1, max_waiting=4, wait_s=600.0)
+
+
+@contextmanager
+def _turn(
+    gate: _PlanGate, timings: Timings, gone: Callable[[], bool] | None = None
+) -> Iterator[None]:
+    t0 = time.monotonic()
+    with gate.slot(gone):
+        timings.record("plan_queue", t0, "waited for an earlier /plan to finish")
+        yield
+
 
 #: A plan that took longer than this gets its heap trimmed afterwards (the
 #: trim walks every arena: tens of ms on a big heap, noise next to it).
@@ -1870,38 +2070,64 @@ _EVENT_STREAM = "text/event-stream"
 
 
 class _Pieces(Progress):
-    """A plan's progress as server-sent events."""
+    """A plan's progress as server-sent events. A live plan stops when nobody
+    listens any more; any other runs to its end, like any request."""
 
-    def __init__(self) -> None:
-        self._queue: queue.SimpleQueue[dict | None] = queue.SimpleQueue()
+    def __init__(self, live: bool) -> None:
+        self._live = live
+        self._hung_up = threading.Event()
+        self._put: Callable[[dict | None], None] = lambda piece: None
+
+    def gone(self) -> bool:
+        return self._live and self._hung_up.is_set()
 
     def ways(self, ways: list[tuple[list[tuple[float, float]], bool]]) -> None:
         def wire(points, checked) -> dict:
             waypoints = [{"lat": lat, "lon": lon} for lon, lat in points]
             return {"waypoints": waypoints, "checked": checked}
 
-        self._queue.put({"kind": "ways", "ways": [wire(*w) for w in ways]})
+        self._put({"kind": "ways", "ways": [wire(*w) for w in ways]})
 
     def stream(self, plan: Callable[[], PlanResponse]) -> StreamingResponse:
-        """`plan`'s progress, then its answer or why there is none. It runs
-        to its end even when nobody listens any more, like any request."""
+        """`plan`'s progress, then its answer or why there is none."""
 
         def run() -> None:
             try:
                 last = {"kind": "done", "plan": plan().model_dump(mode="json")}
+            except Gone:
+                last = None
             except HTTPException as e:
                 last = {"kind": "error", "status": e.status_code, "detail": str(e.detail)}
             except Exception:  # noqa: BLE001 — too late for a 500: the stream has begun
                 log.exception("routing: planning failed")
                 last = {"kind": "error", "status": 500, "detail": "planning failed"}
-            self._queue.put(last)
-            self._queue.put(None)
+            if last is not None:
+                self._put(last)
+            self._put(None)
 
-        def events() -> Iterator[str]:
-            for piece in iter(self._queue.get, None):
-                yield f"data: {json.dumps(piece)}\n\n"
+        async def events() -> AsyncIterator[str]:
+            loop = asyncio.get_running_loop()
+            pieces: asyncio.Queue[dict | None] = asyncio.Queue()
 
-        threading.Thread(target=run, name="route-plan", daemon=True).start()
+            def put(piece: dict | None) -> None:
+                if self._hung_up.is_set():
+                    return
+                try:
+                    loop.call_soon_threadsafe(pieces.put_nowait, piece)
+                except RuntimeError:  # the server stops
+                    self._hung_up.set()
+
+            self._put = put
+            threading.Thread(target=run, name="route-plan", daemon=True).start()
+            try:
+                while (piece := await pieces.get()) is not None:
+                    yield f"data: {json.dumps(piece)}\n\n"
+            finally:
+                # Cancelled here when the client hangs up.
+                self._hung_up.set()
+                if self._live:
+                    _PLAN_GATE.wake()
+
         return StreamingResponse(
             events(), media_type=_EVENT_STREAM, headers={"Cache-Control": "no-store"}
         )
@@ -1926,9 +2152,9 @@ def plan_route(
     a = Point(body.from_.lat, body.from_.lon)
     b = Point(body.to.lat, body.to.lon)
     if _EVENT_STREAM in request.headers.get("accept", ""):
-        pieces = _Pieces()
+        pieces = _Pieces(body.live)
         return pieces.stream(lambda: _answer(body, a, b, ocharts, signalk, runtime, pieces))
-    return _answer(body, a, b, ocharts, signalk, runtime)
+    return _answer(body, a, b, ocharts, signalk, runtime, Progress())
 
 
 def _answer(
@@ -1938,32 +2164,31 @@ def _answer(
     ocharts: OchartsService,
     signalk: SignalKService,
     runtime: Runtime,
-    progress: Progress | None = None,
+    progress: Progress,
 ) -> PlanResponse:
     """One `/plan`, when its turn comes."""
-    cfg = autorouting_config(runtime.config.get())
+    boats_own = cfg = autorouting_config(runtime.config.get())
+    if body.mast_m is not None:
+        cfg = cfg.model_copy(update={"air_draft_m": body.mast_m})
 
     draft_m = _boat_draft(body.draft_m, signalk, cfg)
 
-    timings = Timings()
+    # Several live ones a second would drown the journal.
+    timings = Timings(logging.DEBUG if body.live else logging.INFO)
     t_total = time.monotonic()
     autobuild = cast(RoutingRuntime, runtime.feature("routing")).autobuild
-    with autobuild.route_activity(ocharts), _PLAN_GATE.slot():
-        timings.record("plan_queue", t_total, "waited for an earlier /plan to finish")
+    with autobuild.route_activity(ocharts):
         t_plan = time.monotonic()
         rss_before = rss_bytes()
         try:
-            response = _plan(
-                ocharts,
-                a,
-                b,
-                draft_m,
-                cfg,
-                runtime.config.get().data_root,
-                timings,
-                body.debug,
-                progress,
-            )
+            data_root = runtime.config.get().data_root
+            trip = (ocharts, a, b, draft_m, cfg, data_root, timings)
+            if body.live:
+                with _turn(_PLAN_GATE, timings, progress.gone):
+                    t_plan = time.monotonic()
+                    response = _plan_live(*trip, progress)
+            else:
+                response = _plan(*trip, body.debug, progress)
         finally:
             # A plan's heap (decoded corridors, constraint unions, a
             # rebuilt topology) stays with glibc until trimmed: ~2.3 GB
@@ -1974,13 +2199,61 @@ def _answer(
                 SERVER_RESERVE.note_route(rss_before, rss_bytes())
                 trim_heap("route plan")
     chart_set = response._mesh_set
-    if chart_set is not None and draft_m == _boat_draft(None, signalk, cfg):
+    if (
+        chart_set is not None
+        and not body.live
+        and cfg == boats_own
+        and draft_m == _boat_draft(None, signalk, cfg)
+    ):
         _AFTER_PLANS.then(lambda: _keep_after_plan(ocharts, signalk, runtime, chart_set))
+    response.need_m = draft_m + cfg.under_keel_margin_m
+    response.mast_m = cfg.air_draft_m
     _flag_previous_edition(response, timings)
     timings.record("total", t_total, f"draft {draft_m:.1f}m")
     if body.debug:
         response.timings = timings.as_wire()
     return response
+
+
+#: What a harbour approach is, metres: 0.3 nm.
+_APPROACH_M = 0.3 * _METRES_PER_NM
+
+
+@router.post("/profile")
+def profile(
+    body: ProfileRequest,
+    ocharts: OchartsService = Depends(get_ocharts),
+    signalk: SignalKService = Depends(get_signalk),
+    runtime: Runtime = Depends(get_runtime),
+) -> ProfileResponse:
+    """The least charted depth along a line, and the depth at its end: for
+    people to read, not a check (that is `/verify`)."""
+    config = runtime.config.get()
+    cfg = autorouting_config(config)
+    need_m = _boat_draft(body.draft_m, signalk, cfg) + cfg.under_keel_margin_m
+    points = [Point(p.lat, p.lon) for p in body.points]
+    sets = [(s[0], s[1]) for s in _by_detail(_corridor_chart_sets(ocharts, points[0], points[-1]))]
+    autobuild = cast(RoutingRuntime, runtime.feature("routing")).autobuild
+    with autobuild.route_activity(ocharts):
+        found = depth_profile(
+            ocharts, points, _APPROACH_M, need_m, cfg, config.data_root, sets, _PLAN_GATE.slot
+        )
+    if found is None:
+        return ProfileResponse(need_m=need_m)
+    lowest, highest = found.end_depth_m or (None, None)
+    least = None
+    if found.least is not None:
+        depth_m, (lon, lat) = found.least
+        least = ProfileDepth(depth_m=depth_m, at=LatLon(lat=lat, lon=lon))
+    return ProfileResponse(
+        least=least,
+        blocked=None if found.blocked is None else LatLon(lat=found.blocked[1], lon=found.blocked[0]),
+        unknown=found.unknown,
+        end_depth_m=lowest,
+        end_depth_max_m=highest,
+        land=found.end_on_land,
+        need_m=need_m,
+    )
 
 
 @router.post("/verify")

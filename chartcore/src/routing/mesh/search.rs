@@ -14,7 +14,7 @@ use rayon::prelude::*;
 
 use super::layer::{Layer, LayerParams};
 use super::store::OpenMesh;
-use super::{cross, dist, lerp, metres_per_unit, FLAG_CHARTED, NONE, P};
+use super::{cross, dist, lerp, metres_per_unit, Exit, FLAG_CHARTED, NONE, P};
 
 /// Edge points are at most this far apart, up to [`MAX_EDGE_POINTS`].
 const EDGE_POINT_M: f64 = 120.0;
@@ -69,7 +69,7 @@ pub(super) type Ids = HashSet<u32, BuildHasherDefault<IdHasher>>;
 
 /// Water that only may be deep enough must bring the ends this much nearer to
 /// where they were asked for to be worth it, metres.
-const NEARER_M: f64 = 20.0;
+pub(super) const NEARER_M: f64 = 20.0;
 
 /// How far to look for usable water, one after the other, metres.
 const FARTHER_M: [f64; 3] = [1_000.0, 5_000.0, 20_000.0];
@@ -119,7 +119,10 @@ pub(super) fn solve_near(
 
     let mut moves = [(0.0, reach.snap_m); 2];
     let mut found = within(moves);
-    let charted = |q: P| mesh.mesh.at(q).is_some_and(|t| t.flags & FLAG_CHARTED != 0);
+    let charted = |q: P| {
+        let t = mesh.find(q).map(|t| mesh.mesh.tris[t as usize]);
+        t.is_some_and(|t| t.flags & FLAG_CHARTED != 0)
+    };
     for farther in FARTHER_M.into_iter().chain([f64::MAX]) {
         if !matches!(found, Err(NoRoute::NotConnected)) {
             break;
@@ -276,7 +279,7 @@ impl<'a> Search<'a> {
 
     /// The nearest usable spot to `q` in every separate stretch of water
     /// within `max` metres and at least `min` away.
-    fn spots(&self, q: P, (min, max): (f64, f64)) -> Vec<End> {
+    pub(super) fn spots(&self, q: P, (min, max): (f64, f64)) -> Vec<End> {
         let mesh = &self.layer.mesh;
         let max_units = (max + 1.0) / metres_per_unit(q[1]);
         let net = self.layer.net();
@@ -500,36 +503,20 @@ impl<'a> Search<'a> {
         let mut from = NONE;
         // The bound only stops a walk that rounding sends in circles.
         for _ in 0..200_000 {
-            let tr = &layer.mesh.tris[t as usize];
-            let v = layer.mesh.corners(t);
-            let (mut outside, mut exit) = (false, None::<(usize, f64)>);
-            for i in 0..3 {
-                let (u, w) = (v[i], v[(i + 1) % 3]);
-                let edge = (w[0] - u[0]).hypot(w[1] - u[1]);
-                if cross(u, w, b) >= -0.01 * edge {
-                    continue;
-                }
-                outside = true;
-                let back = tr.n[i] == from && from != NONE;
-                if back || cross(a, b, u) > 0.0 || cross(a, b, w) < 0.0 {
-                    continue;
-                }
-                let s = cross(u, w, a) / (cross(u, w, a) - cross(u, w, b));
-                if exit.is_none_or(|(_, x)| s > x) {
-                    exit = Some((i, s));
-                }
-            }
             let per_m = layer.tri_cost(t);
-            if !outside {
-                cost += per_m * (1.0 - done) * len;
-                break;
-            }
-            let (i, s) = exit?;
+            let (i, s) = match layer.mesh.exit(t, from, a, b) {
+                Exit::Ends => {
+                    cost += per_m * (1.0 - done) * len;
+                    break;
+                }
+                Exit::Lost => return None,
+                Exit::Through(i, s) => (i, s),
+            };
             let s = s.clamp(done, 1.0);
             cost += per_m * (s - done) * len;
             done = s;
             from = t;
-            t = tr.n[i];
+            t = layer.mesh.tris[t as usize].n[i];
             // No metre of the rest costs less than a metre.
             if !self.open(t) || cost + (1.0 - done) * len > cap {
                 return None;

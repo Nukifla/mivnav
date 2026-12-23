@@ -912,3 +912,84 @@ fn the_shore_is_as_near_as_it_is() {
         assert!((near.0 - layer.point_cost(p).0).abs() < 1e-3);
     }
 }
+
+#[test]
+fn a_profile_says_how_deep_it_is_along_a_line() {
+    use super::profile::Ground;
+    let mesh = meshed(&strait(vec![
+        depth(0.0, 1000.0, 3.0, 5.0),
+        area("LNDARE", 500.0, 0.0, 100.0, &[]),
+    ]));
+    let least = |p: &profile::Profile| p.least.expect("a depth").0;
+    let north = [at(-2500.0, 600.0), at(-1500.0, 600.0), at(2500.0, 600.0)];
+    let p = mesh.profile(&north, 0.0);
+    assert_eq!(least(&p), 3.0);
+    let (_, spot) = p.least.expect("a depth");
+    assert!(dist(spot, at(0.0, 600.0)) < 1000.0, "in the middle square");
+    assert!(p.blocked.is_none() && !p.unknown);
+    // The ends do not count when asked not to.
+    let short = [at(-2500.0, 0.0), at(-900.0, 0.0)];
+    assert_eq!(least(&mesh.profile(&short, 0.0)), 3.0);
+    assert_eq!(least(&mesh.profile(&short, 300.0)), 10.0);
+    assert!(mesh.profile(&short, 900.0).least.is_none());
+    // Over the island, and off the chart.
+    let over = mesh.profile(&[at(-2500.0, 0.0), at(2500.0, 0.0)], 0.0);
+    let hit = over.blocked.expect("the island");
+    assert!(dist(hit, at(500.0, 0.0)) < 150.0);
+    assert!(!over.unknown);
+    let off = mesh.profile(&[at(2500.0, 0.0), at(9000.0, 0.0)], 0.0);
+    assert!(off.unknown && least(&off) == 10.0);
+
+    assert_eq!(mesh.ground_at(at(0.0, 0.0)), Ground::Depth(3.0, 5.0));
+    assert_eq!(mesh.ground_at(at(500.0, 0.0)), Ground::Never);
+    assert_eq!(mesh.ground_at(at(9000.0, 0.0)), Ground::Unknown);
+}
+
+#[test]
+fn land_is_what_the_finest_chart_calls_land() {
+    let rough = chart(
+        90_000,
+        0.0,
+        3000.0,
+        vec![area("LNDARE", 0.0, 0.0, 800.0, &[])],
+    );
+    let fine = chart(10_000, 0.0, 300.0, vec![depth(0.0, 300.0, 5.0, 8.0)]);
+    let check = |cells: &[&Cell], east| RouteCheck::new(cells, &boat(2.0)).on_land(at(east, 0.0));
+    assert!(check(&[&rough], 0.0));
+    assert!(!check(&[&rough, &fine], 0.0));
+    assert!(check(&[&rough, &fine], 500.0));
+    assert!(!check(&[&rough, &fine], 1500.0));
+}
+
+/// Deep water, 2–3 m, land: east of the shallows lies the harbour.
+fn shallow_harbour(d1: f64, d2: f64) -> OpenMesh {
+    meshed(&strait(vec![depth(0.0, 1000.0, d1, d2)]))
+}
+
+#[test]
+fn a_harbour_too_shallow_for_the_margin_has_a_gate() {
+    let ends = |x: f64| [at(-2500.0, 0.0), at(x, 0.0)];
+    let reach = Reach {
+        snap_m: 100.0,
+        far_m: [0.0; 2],
+    };
+    let gates = |m: &OpenMesh, x: f64| harbour::gates(m, &params(), 20, ends(x), reach);
+    // The boat needs 2.8 m and draws 2.0 m.
+    let mesh = shallow_harbour(1.0, 2.5);
+    assert_eq!(
+        west_to_east(&mesh, &params()).err(),
+        Some(NoRoute::NotConnected)
+    );
+    let [None, Some(gate)] = gates(&mesh, 500.0) else {
+        panic!("one gate, at the end");
+    };
+    let edge = at(-1000.0, 0.0)[0];
+    assert!(gate[0] < edge && dist(gate, [edge, gate[1]]) < 60.0);
+    find_route(&mesh, &params(), ends(0.0)[0], gate, 1.0, &[]).expect("deep all the way");
+    let into = harbour::approach(&mesh, &params(), 20, gate, ends(500.0)[1], reach, &[]);
+    assert_eq!(into.expect("a way in")[0].end_moved_m, 0.0);
+    // Not where it runs aground, nor where the usual rules have a way.
+    assert_eq!(gates(&shallow_harbour(1.0, 1.9), 500.0), [None; 2]);
+    assert_eq!(gates(&shallow_harbour(2.0, 5.0), 500.0), [None; 2]);
+    assert_eq!(gates(&mesh, -1500.0), [None; 2]);
+}
