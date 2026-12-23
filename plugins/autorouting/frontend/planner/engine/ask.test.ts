@@ -96,6 +96,32 @@ describe("the plan at rest", () => {
     expect(r.asker.rough(q(1))).toBeUndefined();
   });
 
+  test("slow to open its map, the router is waited for, and the line shows as it comes", async () => {
+    const r = router({ liveTimeoutMs: 5 });
+    r.asker.rest([q(1)]);
+    await tick(20);
+    expect([r.asker.failed(q(1)), r.calls[0]!.dropped, r.calls.length]).toEqual([false, false, 1]);
+    r.calls[0]!.rough({ waypoints: [{ lng: 0.5, lat: 1 }], checked: false });
+    expect(r.asker.rough(q(1))).toHaveLength(3);
+    r.asker.stop();
+  });
+
+  test("a place picked while its route is looked for shows the line so far, then the next", async () => {
+    const r = router();
+    void r.asker.preview([q(1)]);
+    r.calls[0]!.rough({ waypoints: [{ lng: 0.4, lat: 1 }], checked: false });
+    expect(r.changes()).toBe(0);
+    r.asker.rest([q(1)]);
+    expect(r.asker.rough(q(1))![1]!.lng).toBe(0.4);
+    r.calls[0]!.rough({ waypoints: [{ lng: 0.5, lat: 1 }], checked: false });
+    expect(r.changes()).toBe(1);
+    expect(r.asker.rough(q(1))![1]!.lng).toBe(0.5);
+    expect(r.calls).toHaveLength(1);
+    await r.calls[0]!.ok();
+    expect(r.changes()).toBe(2);
+    r.asker.stop();
+  });
+
   test("no way needs no slower search, but a place on land does", async () => {
     const r = router();
     r.asker.rest([q(1), q(2)]);
@@ -186,6 +212,25 @@ describe("a drag", () => {
     r.asker.stop();
   });
 
+  test("a slow answer under the finger is given up on, but not once let go", async () => {
+    const err = spyOn(console, "error").mockImplementation(() => {});
+    const r = router({ liveTimeoutMs: 5 });
+    const f = finger();
+    r.asker.drag(f.source);
+    await tick(20);
+    expect([r.calls[0]!.dropped, f.got]).toEqual([true, [null]]);
+    r.asker.drag(null);
+    const g = finger();
+    g.at = 3;
+    r.asker.drag(g.source);
+    r.asker.drag(null);
+    r.asker.rest([q(3)]);
+    await tick(20);
+    expect(r.calls.at(-1)!.dropped).toBe(false);
+    err.mockRestore();
+    r.asker.stop();
+  });
+
   test("let go: the request for just that place goes on, an answer of the drag is used again", async () => {
     const r = router();
     const f = finger();
@@ -265,8 +310,10 @@ describe("is there a way", () => {
     expect(of([false, false])).toBe("ok");
     expect(of([true, true])).toBe("none");
     expect(of([false, true], "end_shallow")).toBe("none");
-    expect(of([false, true], "no_way")).toBe("none");
     expect(of([false, false], "no_way")).toBe("none");
+  });
+  test("yes when only the last piece, to a place nobody gets to, is not checked", () => {
+    expect(of([false, true], "no_way")).toBe("ok");
   });
   test("yes to the water nearest to land, and out of the shallows the boat is in", () => {
     expect(of([false, true], "land")).toBe("ok");

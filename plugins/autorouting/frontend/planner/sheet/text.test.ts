@@ -46,6 +46,10 @@ describe("under a stop's name", () => {
     }
     expect(stopLine(leg({ shallowEndM: 2.1 }), 6480, 0, false).warn).toBe("only 2.1 m");
   });
+  test("a last piece nobody checked", () => {
+    expect(stopLine(leg({ approximate: [false, true] }), 6480, 0).warn).toBe("check the chart");
+    expect(stopLine(leg({ mode: "straight", approximate: [true] }), 6480, 0).warn).toBe("");
+  });
   test("no way, and nobody asked", () => {
     expect(stopLine(leg({ state: "none", noWay: { title: "Orth is too shallow" } }), 0, 0).warn).toBe("Orth is too shallow");
     expect(stopLine(leg({ mode: "straight", blockedAt: at }), 60, 0).warn).toBe("straight over land or a danger");
