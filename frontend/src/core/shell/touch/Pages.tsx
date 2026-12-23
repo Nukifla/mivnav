@@ -6,7 +6,7 @@ import Plus from "lucide-solid/icons/plus";
 import X from "lucide-solid/icons/x";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Component } from "solid-js";
 import { bindDrag, createMotion, SPRING } from "../motion";
-import { landsOnPage, pageThrow } from "./layout";
+import { landsOnPage, pageRubber, pageSpring, pageUnrubber } from "./layout";
 import { Page } from "./Page";
 import { ramp, same, type Touch } from "./touch";
 
@@ -88,7 +88,8 @@ export const Pages: Component<{ t: Touch }> = (p) => {
     setHop(null);
     X_.set(Math.abs(v - h.seat) < 0.5 ? real : h.to);
   };
-  const turn = (i: number, velocity?: number): void => {
+  /** `thrown`: let go by a finger at this speed, pages per second. */
+  const turn = (i: number, thrown?: number): void => {
     const ids = untrack(t.tabs);
     const id = ids[i];
     if (!id) return;
@@ -106,12 +107,14 @@ export const Pages: Component<{ t: Touch }> = (p) => {
       t.ahead.hurry(0);
       setHop({ from, to: i, seat });
       t.setPage(id);
-      void X_.to(seat, { velocity }).then(rested);
+      void X_.to(seat).then(rested);
     } else {
       const [a, b] = [Math.min(from, i, Math.floor(X_.value())), Math.max(from, i, Math.ceil(X_.value()))];
       setSeen(ids.slice(Math.max(0, a), b + 1));
+      // On its way before the page changes, or the effect below, which follows
+      // changes from outside, would jump there first.
+      void X_.to(i, thrown === undefined ? undefined : pageSpring(i - X_.value(), thrown)).then(rested);
       t.setPage(id);
-      void X_.to(i, { velocity }).then(rested);
     }
     showTab(id, true);
   };
@@ -184,23 +187,21 @@ export const Pages: Component<{ t: Touch }> = (p) => {
 
     let x0 = 0;
     let from = 0;
-    let min = 0;
     let max = 0;
     onCleanup(
       bindDrag(strip, {
         axis: "x",
-        filter: () => t.ctx.isOpen() && !t.ctx.open.moving() && !lifted(),
+        // The last bit of opening is too small to see: no reason to wait for it.
+        filter: () => t.ctx.isOpen() && (!t.ctx.open.moving() || t.ctx.open.value() > 0.97) && !lifted(),
         onStart() {
           dragging = true;
           unhop();
-          x0 = X_.grab();
+          max = untrack(t.tabs).length - 1;
+          x0 = pageUnrubber(X_.grab(), max);
           from = index(untrack(t.page));
-          [min, max] = [0, untrack(t.tabs).length - 1];
         },
         onMove(d) {
-          let v = x0 - d.dx / dw();
-          if (v < min) v = min + (v - min) * 0.3;
-          if (v > max) v = max + (v - max) * 0.3;
+          const v = pageRubber(x0 - d.dx / dw(), max);
           const ids = untrack(t.tabs);
           const a = Math.max(0, Math.floor(v));
           setSeen(ids.slice(a, Math.min(ids.length, Math.ceil(v) + 1)));
@@ -209,8 +210,10 @@ export const Pages: Component<{ t: Touch }> = (p) => {
         },
         onEnd(d) {
           dragging = false;
-          const v = -d.vx / dw();
-          turn(landsOnPage(X_.value(), v, from, min, max), pageThrow(v));
+          const x = X_.value();
+          // Past an end the pages no longer went at the finger's speed.
+          const v = x < 0 || x > max ? 0 : -d.vx / dw();
+          turn(landsOnPage({ x, from, travel: -d.dx, speed: -d.vx, max }), v);
         },
       }),
     );
@@ -246,7 +249,7 @@ export const Pages: Component<{ t: Touch }> = (p) => {
   return (
     <>
       <div ref={late} class="ts-late" classList={{ "ts-up": lifted() }} inert={!t.ctx.isOpen()}>
-        <div ref={strip} class="ts-strip">
+        <div ref={strip} class="ts-strip" style={{ "--ts-n": t.tabs().length }}>
           <For each={t.tabs()}>
             {(id, i) => <Page t={t} tab={id} left={() => seatOf(i()) * t.L().panel.w} live={() => live(id)} rank={() => rank(id)} still={() => !X_.moving() && !t.ctx.open.moving()} onLift={setLifted} />}
           </For>

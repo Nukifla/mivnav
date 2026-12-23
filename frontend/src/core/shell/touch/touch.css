@@ -577,6 +577,14 @@
   position: absolute;
   inset: 0;
 }
+/* A page on its way out takes no touches, and the strip's own box moves off with
+   it: this catches the finger there. One page more at each end. */
+.ts-strip::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -100%;
+  width: calc((var(--ts-n) + 2) * 100%);
+}
 .ts-page {
   position: absolute;
   top: 0;
