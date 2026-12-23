@@ -1993,7 +1993,11 @@ def prepare(
 
 
 def _make_ready(
-    ocharts: OchartsService, signalk: SignalKService, runtime: Runtime, trip: list[Point]
+    ocharts: OchartsService,
+    signalk: SignalKService,
+    runtime: Runtime,
+    trip: list[Point],
+    if_open: bool = False,
 ) -> Squares | None:
     """Get this boat's water on the map round a trip ready for the next route."""
     config = runtime.config.get()
@@ -2003,7 +2007,7 @@ def _make_ready(
     with autobuild.route_activity(ocharts), _PLAN_GATE.slot():
         t0 = time.monotonic()
         try:
-            squares = prepare_mesh(ocharts, depth_m, cfg, config.data_root, trip)
+            squares = prepare_mesh(ocharts, depth_m, cfg, config.data_root, trip, if_open)
         except MeshUnavailable as e:
             log.info("routing: mesh not made ready: %s", e)
             return None
@@ -2041,7 +2045,7 @@ def _keep_after_plan(
     ocharts: OchartsService, signalk: SignalKService, runtime: Runtime, trip: list[Point]
 ) -> None:
     try:
-        squares = _make_ready(ocharts, signalk, runtime, trip)
+        squares = _make_ready(ocharts, signalk, runtime, trip, if_open=True)
         if squares is not None:
             keep_prepared(squares)
     except HTTPException:  # the router is busy: the next route brings it up again
