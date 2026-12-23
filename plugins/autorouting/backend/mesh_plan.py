@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Planning with the mesh router (``RoutingConfig.engine == "mesh"``).
 
-The search runs on a chart set's precomputed triangle mesh
-(``chartcore/src/routing/mesh``), opened from its sealed file under the
-policy of :mod:`.artifact_seal`. What it finds is only a proposal:
+The search runs on a precomputed triangle mesh of all charts installed, whoever
+made them (:mod:`.chart_map`, ``chartcore/src/routing/mesh``), opened from its
+sealed files under the policy of :mod:`.artifact_seal`. What it finds is only a proposal:
 :func:`plan_on_mesh` then checks every leg against the hard constraints the
 standard router obeys, built from the CURRENT cells of every installed set
 under the route (read from the mesh files, which keep what can stop a boat;
@@ -15,7 +15,7 @@ are close, it gives both, best first, each checked the same way.
 
 It answers or says why not (:class:`MeshUnavailable`); the caller then plans
 with the standard router and passes the reason on as a warning. Reasons are:
-no usable mesh, both ends not on one chart set's mesh, no way through, a
+no usable mesh, an end where none is built, no way through, a
 CATZOC allowance (which grows hazards by survey quality; the mesh holds the
 charted outlines only), or legs that cannot be made legal.
 """
@@ -29,6 +29,7 @@ from pathlib import Path
 
 import chartcore
 
+from . import chart_map
 from .artifact_seal import ARTIFACT_LOCK, artifact_access
 from .config import RoutingConfig
 from .geo import Point, haversine_m
@@ -37,7 +38,7 @@ from .mivnav_artifact import UnusableChartSetId, artifact_dir, kept_as, mesh_pat
 
 log = logging.getLogger(__name__)
 
-#: Searches per chart set: the first, and after each failed check.
+#: Searches: the first, and after each failed check.
 MAX_ATTEMPTS = 9
 #: Of those, how many may go to making another way legal once the best is.
 MAX_EXTRA_ATTEMPTS = 2
@@ -102,7 +103,6 @@ class Gone(Exception):
 class MeshRoute:
     """A route whose every leg passed the check. ``(lon, lat)`` points."""
 
-    chart_set_id: str
     waypoints: list[tuple[float, float]]
     #: Per leg: needs a human's judgement / crosses a "may be deep enough"
     #: depth area.
@@ -200,27 +200,18 @@ def plan_on_mesh(
     draft_m: float,
     cfg: RoutingConfig,
     data_root: Path,
-    chart_sets: list[tuple[str, int]],
     timings: Timings,
     progress: Progress | None = None,
-    home: tuple[str | None, str | None] = (None, None),
     live: bool = False,
 ) -> list[MeshRoute]:
-    """Legal routes from ``a`` to ``b`` on the first of ``chart_sets``
-    (``(id, sequence)``, best first) that has one, else
-    :class:`MeshUnavailable`. The best comes first, then other ways worth
-    choosing from, if any.
+    """Legal routes from ``a`` to ``b``, else :class:`MeshUnavailable`. The best
+    comes first, then other ways worth choosing from, if any. Where the charts
+    say a boat cannot go to an end, the route keeps to the nearest water that
+    leads to the other (``start_far``, ``end_far``).
 
-    ``home``: the set that charts the start best, and the end. Its word is
-    taken that a boat cannot go there: the route then keeps to the nearest
-    water that leads to the other end (``start_far``, ``end_far``).
-
-    ``live``: the route is being dragged about. Only the best way, from one
-    set, and soon."""
+    ``live``: the route is being dragged about. Only the best way, and soon."""
     if cfg.artifact_catzoc_allowance_mode != "off":
         raise MeshUnavailable("it does not support a survey-quality (CATZOC) allowance")
-    if not chart_sets:
-        raise MeshUnavailable("no installed chart set covers this trip")
     progress = progress or Progress()
     boat = _boat(cfg, required_depth_m)
     checker = _RouteChecker(ocharts, boat, data_root, timings)
@@ -228,78 +219,65 @@ def plan_on_mesh(
     if draft_m < required_depth_m:
         floats = {**boat, "required_depth_m": draft_m}
         afloat = _RouteChecker(ocharts, floats, data_root, timings)
-    if live:
-        chart_sets = _for_live(chart_sets, home, data_root)
-    reasons: list[str] = []
-    no_way: NoWay | None = None
-    for set_id, sequence in chart_sets:
-        if progress.gone():
-            raise Gone
+    squares = _squares(ocharts, data_root, [a, b])
+    look = _depths(squares)
+    # Only where a chart says so is an end out of reach; and no other water will
+    # do for a spot where the boat runs aground.
+    far_m = tuple(
+        FAR_M if _is_charted(look, p) and not _aground(look, p, draft_m) else 0.0 for p in (a, b)
+    )
+    _opened(squares)
+    search = _searcher(boat, cfg, squares, far_m, draft_m)
+
+    def why(route: MeshRoute | None, refused: bool) -> NoWay | None:
         try:
-            look = _depths(ocharts, data_root, set_id, sequence)
-            # No other water will do for a spot where the boat runs aground.
-            far_m = tuple(
-                FAR_M if h == set_id and not _aground(look, p, draft_m) else 0.0
-                for h, p in zip(home, (a, b))
-            )
-            search = _searcher(ocharts, boat, cfg, data_root, set_id, sequence, far_m, draft_m)
+            return _why_not(a, b, route, refused, look, required_depth_m, draft_m, checker)
+        except ValueError:  # a file was replaced meanwhile
+            return None
 
-            def why(route: MeshRoute | None, refused: bool) -> NoWay | None:
-                try:
-                    return _why_not(
-                        a, b, route, refused, look, required_depth_m, draft_m, checker
-                    )
-                except ValueError:  # the file was replaced meanwhile
-                    return None
-
-            _remember_open(set_id)
-            return _on_one_set(
-                a, b, cfg, set_id, search, checker, afloat, timings, progress, why, live
-            )
-        except MeshUnavailable as e:
-            progress.ways([])
-            reasons.append(f"{set_id}: {e}")
-            if isinstance(e, NoWayThere):
-                no_way = no_way or e.why
-                if home == (set_id, set_id):
-                    break  # it charts both ends best: no other knows better
-    if no_way is not None:
-        raise NoWayThere("; ".join(reasons), no_way)
-    raise MeshUnavailable("; ".join(reasons))
+    return _on_the_map(a, b, cfg, search, checker, afloat, timings, progress, why, live)
 
 
-#: The set whose mesh was searched last, so the one that is open.
-_open_set: str | None = None
+#: Files and the key to them.
+Squares = tuple[list[chart_map.File], bytes | None]
+#: The squares opened last.
+_open_now: list[chart_map.File] = []
 
 
-def _remember_open(set_id: str) -> None:
-    global _open_set
-    _open_set = set_id
+def _squares(ocharts, data_root: Path, points: list[Point]) -> Squares:
+    """The part of the map for a trip by ``points``."""
+    key = _key(ocharts, data_root)
+    files = chart_map.current(ocharts, data_root, key).for_trip(points, _open_now)
+    if not files:
+        boxes = [c.extent for cs in ocharts.sets().values() for c in cs.cells]
+        for p in points:
+            if not any(w <= p.lon <= e and s <= p.lat <= n for w, s, e, n in boxes):
+                raise MeshUnavailable("no installed chart covers both ends of this trip")
+        raise MeshUnavailable("its routing map is not built yet from the charts installed now")
+    return files, key
 
 
-def _for_live(
-    chart_sets: list[tuple[str, int]], home: tuple[str | None, str | None], data_root: Path
-) -> list[tuple[str, int]]:
-    """The one set to search. The open mesh as long as it is home to an end:
-    changing over takes seconds, and near a border a finger does it often."""
-    built = [s for s in chart_sets if has_mesh(data_root, s[0])]
-    if not built:
-        raise MeshUnavailable("no chart set on this trip has a routing mesh")
-    still = [s for s in built if s[0] == _open_set and s[0] in home]
-    return (still or built)[:1]
+def _opened(squares: Squares) -> None:
+    global _open_now
+    _open_now = squares[0]
 
 
-def _depths(ocharts, data_root: Path, set_id: str, sequence: int):
-    """``look(points, skip_m=0, if_open=False)``: ``chartcore.mesh_profile``
-    on a chart set's mesh."""
-    path, key = _mesh_file(ocharts, data_root, set_id)
+def _depths(squares: Squares):
+    """``look(points, skip_m=0, if_open=False)``: ``chartcore.mesh_profile`` on
+    these squares."""
+    files, key = squares
 
     def look(points, skip_m: float = 0.0, if_open: bool = False) -> dict | None:
-        return chartcore.mesh_profile(
-            path, set_id, sequence, points, key=key, skip_m=skip_m, if_open=if_open
-        )
+        return chartcore.mesh_profile(files, points, key=key, skip_m=skip_m, if_open=if_open)
 
     return look
+
+
+def _is_charted(look, p: Point) -> bool:
+    try:
+        return look([(p.lon, p.lat)])["end"] != "unknown"
+    except ValueError:  # the search says what is wrong with the file
+        return False
 
 
 def _aground(look, p: Point, draft_m: float) -> bool:
@@ -385,37 +363,22 @@ def depth_profile(
     required_depth_m: float,
     cfg: RoutingConfig,
     data_root: Path,
-    chart_sets: list[tuple[str, int]],
     turn,
 ) -> DepthProfile | None:
-    """What the charts say of the depth along ``points``, from the mesh that is
-    open if it knows, else from the first of ``chart_sets`` that has one, which
-    is opened inside ``turn()``. ``None``: no mesh here."""
+    """What the charts say of the depth along ``points``, from the squares that
+    are open if they do, else from those round it, opened inside ``turn()``.
+    ``None``: no map here."""
     line = [(p.lon, p.lat) for p in points]
-    looks = []
-    for set_id, sequence in chart_sets:
-        try:
-            looks.append((set_id, _depths(ocharts, data_root, set_id, sequence)))
-        except MeshUnavailable:
-            continue
-    found = None
-    for i, (_, look) in enumerate(looks):
-        try:
-            found = look(line, skip_m, if_open=True)
-        except ValueError:
-            continue
-        if found is not None:
-            looks.pop(i)
-            break
-    if found is None or found["start"] == found["end"] == "unknown":
-        for set_id, look in looks:
-            try:
-                with turn():
-                    found = look(line, skip_m)
-                    _remember_open(set_id)
-                break
-            except ValueError:
-                continue
+    try:
+        squares = _squares(ocharts, data_root, points)
+        look = _depths(squares)
+        found = look(line, skip_m, if_open=True)
+        if found is None:
+            with turn():
+                found = look(line, skip_m)
+                _opened(squares)
+    except (MeshUnavailable, ValueError):
+        return None
     if found is None:
         return None
     end = found["end"]
@@ -431,41 +394,36 @@ def depth_profile(
 
 
 def prepare_mesh(
-    ocharts, required_depth_m: float, cfg: RoutingConfig, data_root: Path, set_id: str, sequence: int
-) -> None:
-    """Open a chart set's mesh and work out this boat's water on it, which
-    the first route would otherwise wait for. :class:`MeshUnavailable` when
-    it cannot."""
-    search = _searcher(ocharts, _boat(cfg, required_depth_m), cfg, data_root, set_id, sequence)
+    ocharts, required_depth_m: float, cfg: RoutingConfig, data_root: Path, points: list[Point]
+) -> Squares:
+    """Open the map round ``points`` and work out this boat's water on it, which
+    the first route would otherwise wait for. :class:`MeshUnavailable` when it
+    cannot."""
+    squares = _squares(ocharts, data_root, points)
+    search = _searcher(_boat(cfg, required_depth_m), cfg, squares)
     try:
         search((0.0, 0.0), (0.0, 0.0), [], 0)
     except ValueError as e:
-        raise MeshUnavailable(f"its routing mesh cannot be used ({e})") from e
+        raise MeshUnavailable(f"the routing map cannot be used ({e})") from e
+    _opened(squares)
+    return squares
 
 
-def keep_prepared(ocharts, data_root: Path, set_id: str, sequence: int) -> None:
+def keep_prepared(squares: Squares) -> None:
     """Keep what :func:`prepare_mesh` had to work out on disk, sealed like the
-    mesh, so that after a restart or a quiet spell it is only read."""
+    map, so that after a restart or a quiet spell it is only read."""
+    files, key = squares
+    # Not while a build is at work: the next time will do.
+    if not ARTIFACT_LOCK.acquire(timeout=5.0):
+        return
     try:
-        path, key = _mesh_file(ocharts, data_root, set_id)
-        # Not while a build is at work: the next time will do.
-        if not ARTIFACT_LOCK.acquire(timeout=5.0):
-            return
-        try:
-            t0 = time.monotonic()
-            if chartcore.mesh_save_ready(path, set_id, sequence, key=key):
-                log.info("routing: kept %s prepared, %.1fs", set_id, time.monotonic() - t0)
-        finally:
-            ARTIFACT_LOCK.release()
-    except (MeshUnavailable, ValueError) as e:
-        log.warning("routing: %s cannot be kept prepared: %s", set_id, e)
-
-
-def has_mesh(data_root: Path, set_id: str) -> bool:
-    try:
-        return mesh_path(data_root, set_id).exists()
-    except UnusableChartSetId:
-        return False
+        t0 = time.monotonic()
+        if chartcore.mesh_save_ready(files, key=key):
+            log.info("routing: kept the map prepared, %.1fs", time.monotonic() - t0)
+    except ValueError as e:
+        log.warning("routing: the map cannot be kept prepared: %s", e)
+    finally:
+        ARTIFACT_LOCK.release()
 
 
 def _boat(cfg: RoutingConfig, required_depth_m: float) -> dict:
@@ -477,8 +435,18 @@ def _boat(cfg: RoutingConfig, required_depth_m: float) -> dict:
     }
 
 
+def _key(ocharts, data_root: Path) -> bytes | None:
+    """The key to the map. Without one only free charts are in it."""
+    key = None
+    for set_id in ocharts.sets():
+        key, locked = artifact_access(ocharts, set_id, artifact_dir(data_root))
+        if locked is not None:
+            raise MeshUnavailable(locked)
+    return key
+
+
 def _mesh_file(ocharts, data_root: Path, set_id: str) -> tuple[Path, bytes | None]:
-    """A chart set's mesh and the key to it."""
+    """A chart set's kept charts and the key to them."""
     try:
         path = mesh_path(data_root, set_id)
     except UnusableChartSetId as e:
@@ -487,32 +455,27 @@ def _mesh_file(ocharts, data_root: Path, set_id: str) -> tuple[Path, bytes | Non
     if locked is not None:
         raise MeshUnavailable(locked)
     if not path.exists():
-        raise MeshUnavailable("its routing mesh is not built yet")
+        raise MeshUnavailable("its charts are not kept yet")
     return path, key
 
 
 def _searcher(
-    ocharts,
     boat: dict,
     cfg: RoutingConfig,
-    data_root: Path,
-    set_id: str,
-    sequence: int,
+    squares: Squares,
     far_m: tuple[float, float] = (0.0, 0.0),
     draft_m: float | None = None,
 ):
-    """``search(start, end, avoid, max_ways, sketch, approaching)`` on a chart
-    set's mesh, points as ``(lon, lat)``: ``chartcore.mesh_route`` for this boat
-    and settings."""
-    path, key = _mesh_file(ocharts, data_root, set_id)
+    """``search(start, end, avoid, max_ways, sketch, approaching)`` on these
+    squares, points as ``(lon, lat)``: ``chartcore.mesh_route`` for this boat and
+    settings."""
+    files, key = squares
 
     def search(start, end, avoid, max_ways, sketch=None, approaching=None) -> dict:
         # An approach is always searched towards its end, 0 the route's start.
         reach_m = far_m if approaching is None else (0.0, min(far_m[approaching], APPROACH_M))
         return chartcore.mesh_route(
-            path,
-            set_id,
-            sequence,
+            files,
             start,
             end,
             key=key,
@@ -684,8 +647,8 @@ def _eased(line: _Checked, asked, gates, search, checker, afloat) -> _Checked:
     return out
 
 
-def _on_one_set(
-    a, b, cfg, set_id, search, checker, afloat, timings, progress, why, live
+def _on_the_map(
+    a, b, cfg, search, checker, afloat, timings, progress, why, live
 ) -> list[MeshRoute]:
     """``checker``: for all the depth asked for; ``afloat``: for the bare
     draught, if that is less. ``why(route, refused)``: :func:`_why_not`."""
@@ -715,7 +678,6 @@ def _on_one_set(
                 start_m, end_m = _m(asked[0], line.points[0]), _m(asked[1], line.points[-1])
             timings.record("mesh_approach", t0)
         route = MeshRoute(
-            chart_set_id=set_id,
             waypoints=line.points,
             check_manually=line.manual,
             depth_band=line.band,
@@ -741,11 +703,11 @@ def _on_one_set(
             sketch = None if legal else lambda ways: progress.ways([(w, False) for w in ways])
             found = search(*asked, avoid, 1 if live else MAX_WAYS, sketch)
         except ValueError as e:  # stale, foreign, damaged, …
-            raise MeshUnavailable(f"its routing mesh cannot be used ({e})") from e
+            raise MeshUnavailable(f"the routing map cannot be used ({e})") from e
         no_route, gates = found.get("no_route"), found["gates"]
         ways = found.get("ways", [])
         detail = no_route or ", ".join(f"{len(w['waypoints']) - 1} legs" for w in ways)
-        timings.record("mesh_search", t0, f"{set_id}, try {attempt + 1}: {detail}")
+        timings.record("mesh_search", t0, f"try {attempt + 1}: {detail}")
         if no_route is not None:
             if legal or failing:
                 dead_end = True

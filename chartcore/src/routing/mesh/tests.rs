@@ -349,6 +349,7 @@ impl Drop for TempDir {
 
 #[test]
 fn a_mesh_is_sealed_on_disk_and_opens_only_for_its_charts_and_key() {
+    let _alone = ONE_CACHE.lock().unwrap_or_else(|p| p.into_inner());
     let dir = TempDir::new("sealed");
     let path = dir.0.join("a.mesh.mivnav");
     let mesh = build_mesh(extract(&[&sea(vec![buoy(0.0, 0.0, 1)])]), None)
@@ -356,7 +357,7 @@ fn a_mesh_is_sealed_on_disk_and_opens_only_for_its_charts_and_key() {
         .0;
     let charts = ChartSetIdentity::new("set", 7);
     let key = [9u8; 32];
-    store::write_mesh(&path, charts, Some(&key), &mesh, &[]).expect("writes");
+    store::write_mesh(&path, charts, Some(&key), &mesh).expect("writes");
 
     let raw = std::fs::read(&path).expect("reads");
     assert_eq!(&raw[..8], b"MIVNAVS1");
@@ -369,13 +370,13 @@ fn a_mesh_is_sealed_on_disk_and_opens_only_for_its_charts_and_key() {
     assert!(!raw.windows(plain.len()).any(|w| w == plain));
     assert_eq!(std::fs::read_dir(&dir.0).expect("lists").count(), 1);
 
-    let open = store::open(&path, charts, Some(&key)).expect("opens");
+    let open = open_one(&path, charts, Some(&key)).expect("opens");
     assert_eq!(*open.mesh, mesh);
     drop(open);
-    assert!(store::open(&path, charts, Some(&[1; 32])).is_err());
-    assert!(store::open(&path, charts, None).is_err());
-    assert!(store::open(&path, ChartSetIdentity::new("set", 8), Some(&key)).is_err());
-    assert!(store::open(&path, ChartSetIdentity::new("other", 7), Some(&key)).is_err());
+    assert!(open_one(&path, charts, Some(&[1; 32])).is_err());
+    assert!(open_one(&path, charts, None).is_err());
+    assert!(open_one(&path, ChartSetIdentity::new("set", 8), Some(&key)).is_err());
+    assert!(open_one(&path, ChartSetIdentity::new("other", 7), Some(&key)).is_err());
 
     // Never taken for a `.mivnav`, nor the other way round.
     let reader = ArtifactReader::open(&path, Some(&key)).expect("opens");
@@ -386,15 +387,16 @@ fn a_mesh_is_sealed_on_disk_and_opens_only_for_its_charts_and_key() {
 
 #[test]
 fn a_plaintext_mesh_is_refused_once_there_is_a_key() {
+    let _alone = ONE_CACHE.lock().unwrap_or_else(|p| p.into_inner());
     let dir = TempDir::new("plain");
     let path = dir.0.join("a.mesh.mivnav");
     let mesh = build_mesh(extract(&[&sea(vec![])]), None)
         .expect("meshes")
         .0;
     let charts = ChartSetIdentity::new("free", 1);
-    store::write_mesh(&path, charts, None, &mesh, &[]).expect("writes");
-    assert!(store::open(&path, charts, None).is_ok());
-    assert!(store::open(&path, charts, Some(&[9; 32])).is_err());
+    store::write_mesh(&path, charts, None, &mesh).expect("writes");
+    assert!(open_one(&path, charts, None).is_ok());
+    assert!(open_one(&path, charts, Some(&[9; 32])).is_err());
 }
 
 /// Everything a search reads of a layer, to compare two.
@@ -416,8 +418,9 @@ fn contents(l: &Layer) -> impl PartialEq + std::fmt::Debug {
 
 #[test]
 fn a_prepared_boat_is_kept_sealed_and_comes_back_the_same() {
+    let _alone = ONE_CACHE.lock().unwrap_or_else(|p| p.into_inner());
     let dir = TempDir::new("ready");
-    let (path, kept) = (dir.0.join("a.mesh.mivnav"), dir.0.join("a.ready.mivnav"));
+    let path = dir.0.join("a.mesh.mivnav");
     let cell = sea(vec![
         area("LNDARE", 0.0, 900.0, 400.0, &[]),
         depth(1200.0, 600.0, 2.0, 5.0),
@@ -426,11 +429,11 @@ fn a_prepared_boat_is_kept_sealed_and_comes_back_the_same() {
     ]);
     let mesh = build_mesh(extract(&[&cell]), None).expect("meshes").0;
     let (charts, key) = (ChartSetIdentity::new("set", 7), [9u8; 32]);
-    let write = || store::write_mesh(&path, charts, Some(&key), &mesh, &[]).expect("writes");
+    let write = || store::write_mesh(&path, charts, Some(&key), &mesh).expect("writes");
     write();
     let open = || {
         store::clear_cache();
-        store::open(&path, charts, Some(&key)).expect("opens")
+        open_one(&path, charts, Some(&key)).expect("opens")
     };
     let both = [false, true].map(|relaxed| LayerParams {
         relaxed,
@@ -456,6 +459,11 @@ fn a_prepared_boat_is_kept_sealed_and_comes_back_the_same() {
     assert!(!again.save_ready().expect("it is there already"));
 
     // Sealed: nothing of it can be read off the disk.
+    let mut files = std::fs::read_dir(&dir.0).expect("lists").flatten();
+    let kept = files
+        .find_map(|e| Some(e.path()).filter(|p| *p != path))
+        .expect("is kept");
+    assert!(kept.to_string_lossy().ends_with(".ready.mivnav"));
     let raw = std::fs::read(&kept).expect("reads");
     assert_eq!(&raw[..8], b"MIVNAVS1");
     let net = first.layer(&params());
@@ -850,19 +858,23 @@ fn a_kept_chart_says_what_the_whole_one_does() {
         .push(area("RESARE", 2000.0, 500.0, 300.0, &[name, entry]));
     whole.features.push(depth(2000.0, 900.0, 16.0, 20.0));
     let slim = cells::slim(&whole);
-    // The deepest water, the deep sounding and the name are gone.
-    assert_eq!(slim.features.len(), whole.features.len() - 1);
+    // The deep sounding and the name are gone; the deepest water stops nobody,
+    // but a square is made of it.
+    whole.features.push(area("SEAARE", 0.0, 0.0, 500.0, &[]));
+    assert_eq!(cells::slim(&whole), slim);
+    let soundings = slim.features.iter().find(|f| f.acronym == "SOUNDG");
+    let left = soundings.and_then(|f| f.geometry.as_ref());
+    assert!(matches!(left, Some(crate::model::Geometry::MultiPoint(ps)) if ps.len() == 2));
     assert!(slim.features.iter().all(|f| f.attr("OBJNAM").is_none()));
 
     let dir = std::env::temp_dir().join(format!("mesh-cells-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let (path, charts, key) = (dir.join("x.mesh"), ChartSetIdentity::new("x", 1), [7u8; 32]);
-    let mesh = build_mesh(extract(&[&whole]), None).expect("meshes").0;
     let kept = [
         ("a".to_string(), vec![]),
         ("b".to_string(), cells::encode(&slim)),
     ];
-    store::write_mesh(&path, charts, Some(&key), &mesh, &kept).expect("writes");
+    store::write_charts(&path, charts, Some(&key), &kept).expect("writes");
     let file = store::open_charts(&path, charts, Some(&key)).expect("opens");
     assert!(file.get("c").expect("reads").is_none());
     assert!(file.get("a").is_err(), "damaged");
@@ -994,6 +1006,59 @@ fn a_harbour_too_shallow_for_the_margin_has_a_gate() {
     assert_eq!(gates(&mesh, -1500.0), [None; 2]);
 }
 
+fn open_one(
+    path: &std::path::Path,
+    chart_set: ChartSetIdentity,
+    key: Option<&[u8; 32]>,
+) -> Result<std::sync::Arc<OpenMesh>, String> {
+    let path = path.to_path_buf();
+    store::open(&[store::Source { path, chart_set }], key)
+}
+
+#[test]
+fn squares_on_disk_open_as_one_and_serve_shorter_trips_too() {
+    let _alone = ONE_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    let (_, place) = sea_at_a_corner();
+    let (lat, lon) = place(0.0, 0.0);
+    let deep = [
+        ("drval1", AttrValue::Float(10.0)),
+        ("drval2", AttrValue::Float(20.0)),
+    ];
+    let cell = fixtures::cell_of(
+        vec![
+            fixtures::attributed_area("M_COVR", lat, lon, 3000.0, &[("CATCOV", AttrValue::Int(1))]),
+            fixtures::attributed_area("DEPARE", lat, lon, 3000.0, &deep),
+        ],
+        10_000,
+    );
+    // What is kept of a chart gives the very same squares.
+    let kept = cells::decode(&cells::encode(&cells::slim(&cell))).expect("reads");
+    let dir = TempDir::new("squares");
+    let c = squares::square_of([cell.extent.xmin, cell.extent.ymin]);
+    let mut sources = vec![];
+    for (i, s) in [[0, 0], [1, 0], [0, 1], [1, 1]].into_iter().enumerate() {
+        let s = [c[0] + s[0], c[1] + s[1]];
+        let of = |c: &Cell| build_mesh(extract_square(&[c], s), None).expect("meshes").0;
+        let mesh = of(&kept);
+        assert_eq!(mesh, of(&cell));
+        let path = dir.0.join(format!("{i}.mesh.mivnav"));
+        let chart_set = ChartSetIdentity::new(&format!("{s:?}"), 1);
+        store::write_mesh(&path, chart_set, None, &mesh).expect("writes");
+        sources.push(store::Source { path, chart_set });
+    }
+    store::clear_cache();
+    let all = store::open(&sources, None).expect("opens");
+    assert_whole(&all.mesh);
+    let part = store::open(&sources[1..3], None).expect("opens");
+    assert!(std::sync::Arc::ptr_eq(&all, &part), "nothing is read again");
+    store::clear_cache();
+    assert!(store::opened(&sources[..1], None).expect("looks").is_none());
+    assert!(store::open(&[], None).is_err());
+}
+
+/// The opened mesh is the process's: tests that look at it take turns.
+static ONE_CACHE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// As [`meshed`], but square by square and joined.
 fn meshed_in_squares(cells: &[&Cell]) -> Mesh {
     let (mut lo, mut hi) = ([i32::MAX; 2], [i32::MIN; 2]);
@@ -1003,7 +1068,11 @@ fn meshed_in_squares(cells: &[&Cell]) -> Mesh {
     }
     let (a, z) = (squares::square_of(lo), squares::square_of(hi));
     let all = (a[0]..=z[0]).flat_map(|x| (a[1]..=z[1]).map(move |y| [x, y]));
-    let part = |s| build_mesh(extract_square(cells, s), None).expect("meshes").0;
+    let part = |s| {
+        build_mesh(extract_square(cells, s), None)
+            .expect("meshes")
+            .0
+    };
     squares::join(all.map(part).collect())
 }
 
@@ -1039,7 +1108,10 @@ fn sea_at_a_corner() -> (P, impl Fn(f64, f64) -> (f64, f64)) {
     let lat = crate::coords::worldy_to_lat(corner[1] as i32);
     let lon = crate::coords::worldx_to_lon(corner[0] as i32);
     let place = move |east: f64, north: f64| {
-        (lat + north * DLAT, lon + east * DLAT / lat.to_radians().cos())
+        (
+            lat + north * DLAT,
+            lon + east * DLAT / lat.to_radians().cos(),
+        )
     };
     (corner, place)
 }
@@ -1051,7 +1123,10 @@ fn squares_join_into_one_mesh_without_a_trace() {
         let (lat, lon) = place(east, north);
         fixtures::attributed_area(class, lat, lon, half, attrs)
     };
-    let deep = [("drval1", AttrValue::Float(10.0)), ("drval2", AttrValue::Float(20.0))];
+    let deep = [
+        ("drval1", AttrValue::Float(10.0)),
+        ("drval2", AttrValue::Float(20.0)),
+    ];
     let covered = [("CATCOV", AttrValue::Int(1))];
     // Two countries' charts, the finer over the middle, an island and a shoal
     // across the lines between the squares.
@@ -1063,7 +1138,10 @@ fn squares_join_into_one_mesh_without_a_trace() {
         ],
         90_000,
     );
-    let shoal = [("drval1", AttrValue::Float(1.0)), ("drval2", AttrValue::Float(2.0))];
+    let shoal = [
+        ("drval1", AttrValue::Float(1.0)),
+        ("drval2", AttrValue::Float(2.0)),
+    ];
     let fine = fixtures::cell_of(
         vec![
             thing("M_COVR", 437.0, 100.0, 1000.0, &covered),
@@ -1101,6 +1179,11 @@ fn squares_join_into_one_mesh_without_a_trace() {
             one.worth_m,
             other.worth_m
         );
-        assert!(one.points.len() <= other.points.len() + 1, "{:?} {:?}", one.points, other.points);
+        assert!(
+            one.points.len() <= other.points.len() + 1,
+            "{:?} {:?}",
+            one.points,
+            other.points
+        );
     }
 }

@@ -1,18 +1,21 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! The charts as [`super::check`] reads them, kept in the mesh file: a check
-//! then waits for no chart to be decoded. A cell keeps every feature that
-//! could stop some boat, with its own outline and attributes, and what it
-//! covers; so the same rules run on it as on the whole cell.
+//! The charts of a set as the mesh router reads them, kept in one file: no
+//! chart has to be decoded for a check ([`super::check`]) or for a square
+//! ([`super::squares`]). A cell keeps every feature that could stop some boat
+//! or that the mesh is made from, with its own outline and attributes, and
+//! what it covers; so the same rules run on it as on the whole cell.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use super::extract::says_something;
 use crate::coords::{Extent, WorldXy};
 use crate::mivnav::format::{ArtifactReader, FormatError, SectionEntry, SectionKind};
 use crate::model::{AttrValue, Cell, CellMeta, Feature, Geometry, PointZ, Polygon};
 use crate::routing::artifact::constraints::build_one_cell;
+use crate::routing::buoyage::buoy_marks;
 use crate::routing::{CatzocMode, ConstraintParams};
 
 /// A boat needing more water than this must be checked on the whole cells.
@@ -25,7 +28,11 @@ const TEXT: [&str; 10] = [
     "RECDAT",
 ];
 
-/// `cell` without what stops no boat needing up to [`DEEPEST_M`]. Found out
+/// Kept whatever they say: what a cell covers, and which way its buoys go.
+const MARKS: [&str; 2] = ["M_COVR", "M_NSYS"];
+
+/// `cell` without what the mesh has no use for and what stops no boat needing
+/// up to [`DEEPEST_M`]. Found out
 /// by asking the rules about the neediest boat there is, feature by feature.
 pub fn slim(cell: &Cell) -> Cell {
     let neediest = ConstraintParams {
@@ -55,12 +62,15 @@ pub fn slim(cell: &Cell) -> Cell {
         let c = build_one_cell(&alone, &neediest);
         let matters =
             !(c.hard.is_empty() && c.depth_band.is_empty() && c.check_manually.is_empty());
+        let wanted = says_something(&alone)
+            || MARKS.contains(&alone.features[0].acronym.as_str())
+            || !buoy_marks(&alone).is_empty();
         let mut f = alone.features.into_iter().next()?;
         f.attributes.retain(|k, _| !TEXT.contains(&k.as_str()));
         (f.scamin, f.rcid, f.lnam, f.group) = (None, None, None, None);
         f.lnam_refs.clear();
         f.spatial_quapos.clear();
-        (matters || f.acronym == "M_COVR").then_some(f)
+        (matters || wanted).then_some(f)
     };
     Cell {
         meta: CellMeta {
@@ -379,11 +389,20 @@ impl ChartCells {
         })
     }
 
-    /// `None` when the mesh was not made with a cell of that name.
-    pub fn get(&self, name: &str) -> Result<Option<Arc<Cell>>, FormatError> {
+    /// The cell itself, not kept in memory. `None` when there is none of that
+    /// name.
+    pub fn read(&self, name: &str) -> Result<Option<Cell>, FormatError> {
         let Some(&(offset, len)) = self.at.get(name) else {
             return Ok(None);
         };
+        let bytes = self.file.section_part(self.section, offset, len)?;
+        let cell = decode(&bytes)
+            .ok_or_else(|| FormatError::Format(format!("kept charts: {name} is damaged")))?;
+        Ok(Some(cell))
+    }
+
+    /// The same, kept for the next time.
+    pub fn get(&self, name: &str) -> Result<Option<Arc<Cell>>, FormatError> {
         let kept = || self.kept.lock().unwrap_or_else(|p| p.into_inner());
         {
             let mut kept = kept();
@@ -392,10 +411,9 @@ impl ChartCells {
                 return Ok(kept.last().map(|(_, c)| c.clone()));
             }
         }
-        let bytes = self.file.section_part(self.section, offset, len)?;
-        let cell = decode(&bytes)
-            .ok_or_else(|| FormatError::Format(format!("mesh file: chart {name} is damaged")))?;
-        let cell = Arc::new(cell);
+        let Some(cell) = self.read(name)?.map(Arc::new) else {
+            return Ok(None);
+        };
         let mut kept = kept();
         kept.push((name.to_string(), cell.clone()));
         let mut size: u64 = kept.iter().map(|(n, _)| self.at[n].1).sum();

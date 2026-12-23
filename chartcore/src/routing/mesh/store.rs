@@ -1,9 +1,11 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! The mesh on disk and in memory.
+//! The mesh on disk and in memory: a file per square ([`super::squares`]),
+//! opened several at once as one mesh, and one per chart set with its charts
+//! ([`super::cells`]).
 //!
-//! A mesh file IS a `.mivnav` container ([`crate::mivnav::format`]) with
+//! Each of them IS a `.mivnav` container ([`crate::mivnav::format`]) with
 //! sections of its own and its own versions, so everything that
 //! container guarantees holds here too: sealed with the same machine key
 //! ([`crate::mivnav::sealed`]), no plaintext byte on disk, published by an
@@ -38,8 +40,8 @@ use crate::mivnav::ArtifactKey;
 /// `schema_version` for a layout change, `derivation_version` when the same
 /// charts give another mesh ([`super::extract`], [`super::build`]).
 pub const MESH_VERSIONS: ArtifactVersions = ArtifactVersions {
-    schema_version: 10_002,
-    derivation_version: 5,
+    schema_version: 10_003,
+    derivation_version: 6,
     authority_version: 1,
     band_ladder_version: 0,
     resolution_policy_version: 0,
@@ -55,14 +57,12 @@ const MAX_PIECES: usize = 4;
 /// Layers kept: strict and relaxed for one boat.
 const MAX_LAYERS: usize = 2;
 
-/// Publish `mesh` at `path`, sealed when `key` is given, with the charts it
-/// was made from: the name of each and [`cells::encode`]'s bytes.
+/// Publish `mesh` at `path`, sealed when `key` is given.
 pub fn write_mesh(
     path: &Path,
     chart_set: ChartSetIdentity,
     key: Option<&ArtifactKey>,
     mesh: &Mesh,
-    charts: &[(String, Vec<u8>)],
 ) -> io::Result<()> {
     write_artifact_atomically_sealed(path, chart_set, MESH_VERSIONS, key, |w| {
         w.write_section_with(SectionKind::MeshVertices, |w| {
@@ -88,7 +88,19 @@ pub fn write_mesh(
                     out.extend_from_slice(&x.to_le_bytes());
                 }
             })
-        })?;
+        })
+    })
+}
+
+/// Publish the charts of a set as [`ChartCells`] reads them: the name of each
+/// and [`cells::encode`]'s bytes.
+pub fn write_charts(
+    path: &Path,
+    chart_set: ChartSetIdentity,
+    key: Option<&ArtifactKey>,
+    charts: &[(String, Vec<u8>)],
+) -> io::Result<()> {
+    write_artifact_atomically_sealed(path, chart_set, MESH_VERSIONS, key, |w| {
         w.write_section(SectionKind::MeshCellIndex, &cells::index(charts))?;
         w.write_section_with(SectionKind::MeshCells, |w| {
             charts.iter().try_for_each(|(_, bytes)| w.write_all(bytes))
@@ -287,6 +299,13 @@ impl OpenMesh {
     }
 }
 
+/// One file and the charts it must have been made from.
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub path: PathBuf,
+    pub chart_set: ChartSetIdentity,
+}
+
 /// Which file, which charts, which key: a rebuild at the same path has
 /// another inode and so another cache entry.
 #[derive(PartialEq)]
@@ -298,66 +317,81 @@ struct CacheKey {
 }
 
 impl CacheKey {
-    fn new(
-        path: &Path,
-        chart_set: ChartSetIdentity,
-        key: Option<&ArtifactKey>,
-    ) -> Result<CacheKey, String> {
-        let meta = std::fs::metadata(path).map_err(|e| format!("no routing mesh: {e}"))?;
+    fn new(from: &Source, key: Option<&ArtifactKey>) -> Result<CacheKey, String> {
+        let meta = std::fs::metadata(&from.path).map_err(|e| format!("no routing mesh: {e}"))?;
         Ok(CacheKey {
-            path: path.to_path_buf(),
+            path: from.path.clone(),
             inode: (meta.dev(), meta.ino()),
-            chart_set,
+            chart_set: from.chart_set,
             key: key.copied(),
         })
+    }
+
+    fn all(from: &[Source], key: Option<&ArtifactKey>) -> Result<Vec<CacheKey>, String> {
+        from.iter().map(|s| CacheKey::new(s, key)).collect()
     }
 }
 
 /// Sets whose charts stay open.
 const MAX_CHARTS: usize = 4;
 static CHARTS: Mutex<Vec<(CacheKey, Arc<ChartCells>)>> = Mutex::new(vec![]);
-static CACHE: Mutex<Option<(CacheKey, Arc<OpenMesh>)>> = Mutex::new(None);
+static CACHE: Mutex<Option<(Vec<CacheKey>, Arc<OpenMesh>)>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The mesh at `path` if it is the one open now: only one is, and routes
-/// wait for it when another takes its place.
+/// The mesh now open if all of these squares are in it: only one is, and
+/// routes wait for it when another takes its place.
 pub fn opened(
-    path: &Path,
-    chart_set: ChartSetIdentity,
+    squares: &[Source],
     key: Option<&ArtifactKey>,
 ) -> Result<Option<Arc<OpenMesh>>, String> {
-    let cache_key = CacheKey::new(path, chart_set, key)?;
-    let cache = lock(&CACHE);
-    let hit = cache.as_ref().filter(|(k, _)| *k == cache_key);
-    Ok(hit.map(|(_, m)| m.clone()))
+    let wanted = CacheKey::all(squares, key)?;
+    Ok(held(&lock(&CACHE), &wanted))
 }
 
-/// Open the mesh at `path` for these charts, from the cache when it is the
-/// one last opened. `Err` says why it cannot be used.
-pub fn open(
-    path: &Path,
-    chart_set: ChartSetIdentity,
-    key: Option<&ArtifactKey>,
-) -> Result<Arc<OpenMesh>, String> {
-    let cache_key = CacheKey::new(path, chart_set, key)?;
+fn held(
+    cache: &Option<(Vec<CacheKey>, Arc<OpenMesh>)>,
+    wanted: &[CacheKey],
+) -> Option<Arc<OpenMesh>> {
+    let (have, mesh) = cache.as_ref()?;
+    wanted
+        .iter()
+        .all(|w| have.contains(w))
+        .then(|| mesh.clone())
+}
+
+/// Open these squares as one mesh, from the cache when the mesh last opened
+/// has them all. `Err` says why one cannot be used.
+pub fn open(squares: &[Source], key: Option<&ArtifactKey>) -> Result<Arc<OpenMesh>, String> {
+    if squares.is_empty() {
+        return Err("no routing mesh here".into());
+    }
+    let wanted = CacheKey::all(squares, key)?;
     let mut cache = lock(&CACHE);
-    if let Some((k, m)) = cache.as_ref() {
-        if *k == cache_key {
-            return Ok(m.clone());
-        }
+    if let Some(mesh) = held(&cache, &wanted) {
+        return Ok(mesh);
     }
     *cache = None;
-    let ready = ReadyFile::new(path, chart_set, key);
-    let reader = open_file(path, chart_set, key)?;
-    let mesh = read_mesh(&reader).map_err(|e| e.to_string())?;
+    let ready = ReadyFile::new(squares, key);
+    let read = |s: &Source| {
+        let file = open_file(&s.path, s.chart_set, key)?;
+        read_mesh(&file).map_err(|e| e.to_string())
+    };
+    let mut parts = squares
+        .par_iter()
+        .map(read)
+        .collect::<Result<Vec<_>, String>>()?;
+    let mesh = match parts.len() {
+        1 => parts.remove(0),
+        _ => super::squares::join(parts),
+    };
     let mesh = Arc::new(OpenMesh {
         ready,
         ..OpenMesh::new(mesh)
     });
-    *cache = Some((cache_key, mesh.clone()));
+    *cache = Some((wanted, mesh.clone()));
     Ok(mesh)
 }
 
@@ -373,14 +407,17 @@ fn open_file(
     }
 }
 
-/// The charts in the mesh at `path`, as [`open`] but without the mesh: a
-/// route along a border needs those of several.
+/// The charts kept at `path` by [`write_charts`].
 pub fn open_charts(
     path: &Path,
     chart_set: ChartSetIdentity,
     key: Option<&ArtifactKey>,
 ) -> Result<Arc<ChartCells>, String> {
-    let cache_key = CacheKey::new(path, chart_set, key)?;
+    let source = Source {
+        path: path.to_path_buf(),
+        chart_set,
+    };
+    let cache_key = CacheKey::new(&source, key)?;
     let mut cache = lock(&CHARTS);
     if let Some((_, c)) = cache.iter().find(|(k, _)| *k == cache_key) {
         return Ok(c.clone());
@@ -398,12 +435,8 @@ pub fn open_charts(
 /// Keep on disk, beside the mesh and protected as it is, what the last
 /// [`OpenMesh::prepare`] worked out. `false` when there is nothing new, or
 /// that mesh is not open any more.
-pub fn save_ready(
-    path: &Path,
-    chart_set: ChartSetIdentity,
-    key: Option<&ArtifactKey>,
-) -> Result<bool, String> {
-    opened(path, chart_set, key)?
+pub fn save_ready(squares: &[Source], key: Option<&ArtifactKey>) -> Result<bool, String> {
+    opened(squares, key)?
         .map_or(Ok(false), |m| m.save_ready())
         .map_err(|e| e.to_string())
 }

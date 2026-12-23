@@ -16,9 +16,9 @@ use std::collections::HashMap;
 use super::{Mesh, Tri, NONE};
 use crate::routing::artifact::constraints::crop_polygon;
 
-/// Side of a square, world units (~90 km at 56°N). A whole number of the
+/// Side of a square, world units (~45 km at 56°N). A whole number of the
 /// grid cells patches are cut along.
-pub const SIDE: i32 = 1 << 21;
+pub const SIDE: i32 = 1 << 20;
 /// Vertices on a square's edge are at most this far apart, so open water
 /// there is cut no coarser than elsewhere.
 pub(super) const EDGE_STEP: i32 = 1 << 15;

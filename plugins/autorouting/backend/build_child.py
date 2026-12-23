@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The child process that decodes a chart set and builds its ``.mivnav``
-graph, or its routing mesh.
+graph, or keeps its charts for the mesh router and builds the squares of the
+map they reach into (:mod:`.chart_map`).
 
 Run by :mod:`.artifact_build` as ``python -I <this file>``, never imported
 by the server: it imports only the standard library and ``chartcore``, so
@@ -21,7 +22,11 @@ artifact key are secrets, so never argv)::
     {"set_id", "sequence", "mode", "out_path", "key_hex": str|null,
      "cells": [{"path", "key", "name", "kept_as"}], "daemon_exe": str|null,
      "work_dir": str|null, "s52_path": str|null,
-     "engine": "mivnav"|"mesh"}
+     "engine": "mivnav"|"mesh",
+     "squares": [{"square": [x, y], "file": [path, id, sequence],
+                  "charts": [[[path, id, sequence], [name]]]}]}
+
+(``squares``: for the mesh only, those to build once the charts are kept.)
 
 Events go back as JSON lines on the original stdout (``ev`` names the
 kind): ``log``, ``progress``, ``decoded``, ``estimate``, ``report``,
@@ -96,6 +101,7 @@ def main() -> int:
     daemon = None
     t0 = time.monotonic()
     cells = []
+    mesh = job.get("engine") == "mesh"
     failed: list[str] = []
     try:
         if job.get("daemon_exe"):
@@ -106,7 +112,10 @@ def main() -> int:
                 return 2
         for i, spec in enumerate(specs):
             try:
-                cells.append(chartcore.Cell.open(spec["path"], spec["key"], daemon, s52))
+                cell = chartcore.Cell.open(spec["path"], spec["key"], daemon, s52)
+                # The mesh router keeps a small part of each: never hold them all.
+                cells.append((spec["kept_as"], chartcore.mesh_slim(cell)) if mesh else cell)
+                del cell
             except Exception as e:  # noqa: BLE001 — collected, the parent fails the job
                 failed.append(spec["name"])
                 print(f"mivnav build child: {spec['name']} would not decode: {e}", file=sys.stderr)
@@ -116,7 +125,7 @@ def main() -> int:
             daemon.stop()
             daemon.wait_for_state("unknown", 20.0)
             del daemon
-    decoded_bytes = sum(int(c.approx_bytes) for c in cells)
+    decoded_bytes = sum(len(c[1]) if mesh else int(c.approx_bytes) for c in cells)
     _emit(
         "decoded",
         cells=len(cells),
@@ -138,14 +147,30 @@ def main() -> int:
 
     os.makedirs(os.path.dirname(job["out_path"]), exist_ok=True)
     t1 = time.monotonic()
-    if job.get("engine") == "mesh":
-        mesh_input = chartcore.MeshInput(cells, [spec["kept_as"] for spec in specs])
-        # The mesh needs their memory, not them.
-        cells.clear()
-        made = chartcore.mesh_build(
-            job["out_path"], job["set_id"], job["sequence"], mesh_input, progress=progress, key=key
+    if mesh:
+        made = {"bytes": 0, "polygons": 0, "triangles": 0, "marks": 0, "dropped_edges": 0}
+        made["bytes"] = chartcore.mesh_keep_charts(
+            job["out_path"], job["set_id"], job["sequence"], cells, key=key
         )
-        _emit("report", seconds=time.monotonic() - t1, **made)
+        cells.clear()
+        squares = job["squares"]
+        for i, want in enumerate(squares):
+            _emit("progress", done=i, total=len(squares), task="building the map")
+            t2 = time.monotonic()
+            one = chartcore.mesh_square(
+                tuple(want["file"]),
+                tuple(want["square"]),
+                [(tuple(file), names) for file, names in want["charts"]],
+                key=key,
+            )
+            for what in made:
+                made[what] += one[what]
+            x, y = want["square"]
+            print(
+                f"square {x} {y}: {one['triangles']} triangles, {time.monotonic() - t2:.1f}s",
+                file=sys.stderr,
+            )
+        _emit("report", seconds=time.monotonic() - t1, squares=len(squares), **made)
         return 0
     report = chartcore.mivnav_build_artifact(
         job["out_path"],

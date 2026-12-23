@@ -6,11 +6,11 @@
 use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyBytes, PyDict};
 use rayon::prelude::*;
 
 use super::{artifact_key_arg, artifact_status_dict, parse_iala_region, Cell, PyProgress};
@@ -20,15 +20,21 @@ use crate::model;
 use crate::routing::mesh::cells::{self, DEEPEST_M};
 use crate::routing::mesh::harbour::{approach, gates};
 use crate::routing::mesh::profile::Ground;
-use crate::routing::mesh::{self, store, LayerParams, NoRoute, Reach, RouteCheck, Weights, P};
+use crate::routing::mesh::store::Source;
+use crate::routing::mesh::{
+    self, squares, store, LayerParams, NoRoute, Reach, RouteCheck, Weights, P,
+};
 use crate::routing::{CatzocMode, ConstraintParams};
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<MeshInput>()?;
     m.add_class::<MeshCell>()?;
     m.add_class::<MeshCheck>()?;
     m.add_function(wrap_pyfunction!(mesh_cells, m)?)?;
-    m.add_function(wrap_pyfunction!(mesh_build, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_slim, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_keep_charts, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_squares, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_square_box, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_square, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_status, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_route, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_profile, m)?)?;
@@ -48,76 +54,121 @@ fn lonlat(p: P) -> (f64, f64) {
     )
 }
 
-/// What a mesh build needs from a chart set. Independent of the cells it
-/// was read from: drop those before [`mesh_build`], which wants the memory.
-#[pyclass(module = "chartcore", frozen)]
-struct MeshInput {
-    inner: Mutex<Option<(mesh::MeshInput, Vec<(String, Vec<u8>)>)>>,
-    #[pyo3(get)]
-    polygons: usize,
+/// A mesh or charts file and what it must have been made from: path, id,
+/// sequence.
+type File = (PathBuf, String, u64);
+
+fn sources(files: Vec<File>) -> Vec<Source> {
+    let one = |(path, id, sequence): File| Source {
+        path,
+        chart_set: ChartSetIdentity::new(&id, sequence),
+    };
+    files.into_iter().map(one).collect()
 }
 
-#[pymethods]
-impl MeshInput {
-    #[new]
-    /// `names`: what [`mesh_cells`] will call each of the cells.
-    fn new(py: Python<'_>, cells: Vec<PyRef<'_, Cell>>, names: Vec<String>) -> PyResult<MeshInput> {
-        if names.len() != cells.len() {
-            return Err(PyValueError::new_err("as many names as cells"));
-        }
-        let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
-        let (input, charts) = py.detach(|| {
-            let slim =
-                |(name, cell): (String, &&model::Cell)| (name, cells::encode(&cells::slim(cell)));
-            let charts = names.into_par_iter().zip(&models).map(slim).collect();
-            (mesh::extract(&models), charts)
-        });
-        Ok(MeshInput {
-            polygons: input.polygons(),
-            inner: Mutex::new(Some((input, charts))),
-        })
-    }
-}
-
-/// Build the routing mesh of a whole chart set and publish it at `path`:
-/// sealed under `key`, or in plaintext without one, exactly as
-/// `mivnav_build_artifact` does. Uses `input` up. Releases the GIL;
-/// `progress` as there. Returns what it made; `ValueError` when there is
-/// nothing to build from, `OSError` when the file cannot be written.
+/// What the mesh router reads of a cell, as bytes for [`mesh_keep_charts`]:
+/// the cell itself, far bigger, can go.
 #[pyfunction]
-#[pyo3(signature = (path, chart_set_id, chart_set_sequence, input, progress=None, key=None))]
-fn mesh_build<'py>(
-    py: Python<'py>,
+fn mesh_slim<'py>(py: Python<'py>, cell: PyRef<'_, Cell>) -> Bound<'py, PyBytes> {
+    let model = cell.tiler.cell();
+    PyBytes::new(py, &py.detach(|| cells::encode(&cells::slim(model))))
+}
+
+/// Keep the `charts` of a set, `(name, mesh_slim(cell))` each, in one file at
+/// `path`, sealed under `key`: squares are built from it ([`mesh_square`]) and
+/// routes checked against it ([`mesh_cells`]). Returns its size.
+#[pyfunction]
+#[pyo3(signature = (path, chart_set_id, chart_set_sequence, charts, key=None))]
+fn mesh_keep_charts(
+    py: Python<'_>,
     path: PathBuf,
     chart_set_id: &str,
     chart_set_sequence: u64,
-    input: &MeshInput,
+    charts: Vec<(String, Vec<u8>)>,
+    key: Option<Vec<u8>>,
+) -> PyResult<u64> {
+    let key = artifact_key_arg(key)?;
+    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
+    py.detach(|| {
+        store::write_charts(&path, identity, key.as_ref(), &charts)?;
+        Ok(std::fs::metadata(&path)?.len())
+    })
+}
+
+/// The squares of the map that a box of `(lon, lat)` corners reaches into.
+#[pyfunction]
+fn mesh_squares(west: f64, south: f64, east: f64, north: f64) -> Vec<(i32, i32)> {
+    let [a, z] = [(west, north), (east, south)].map(|p| {
+        let w = lat_lon_to_world(p.1, p.0);
+        squares::square_of([w.x, w.y])
+    });
+    (a[0]..=z[0])
+        .flat_map(|x| (a[1]..=z[1]).map(move |y| (x, y)))
+        .collect()
+}
+
+/// Its west, south, east and north side, in degrees.
+#[pyfunction]
+fn mesh_square_box(square: (i32, i32)) -> (f64, f64, f64, f64) {
+    let [lo, hi] = squares::corners([square.0, square.1]);
+    (
+        worldx_to_lon(lo[0]),
+        worldy_to_lat(hi[1]),
+        worldx_to_lon(hi[0]),
+        worldy_to_lat(lo[1]),
+    )
+}
+
+/// Build one square of the map and publish it at `out`, sealed under `key`.
+/// `charts`: files of [`mesh_keep_charts`], each with the names of its cells
+/// that reach into the square; the finest chart wins, whichever set it is of.
+/// Squares of the same charts fit together. Releases the GIL; `progress` as
+/// for `mivnav_build_artifact`. Returns what it made.
+#[pyfunction]
+#[pyo3(signature = (out, square, charts, *, progress=None, key=None))]
+fn mesh_square<'py>(
+    py: Python<'py>,
+    out: File,
+    square: (i32, i32),
+    charts: Vec<(File, Vec<String>)>,
     progress: Option<Py<PyAny>>,
     key: Option<Vec<u8>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let key = artifact_key_arg(key)?;
-    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
-    let (input, charts) = input
-        .inner
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .take()
-        .ok_or_else(|| PyValueError::new_err("this MeshInput was already built"))?;
+    let (path, id, sequence) = out;
+    let identity = ChartSetIdentity::new(&id, sequence);
     let sink = progress.map(|cb| PyProgress { cb });
     let stats = py.detach(|| {
+        let mut cells: Vec<(u32, String, String, model::Cell)> = vec![];
+        for ((path, set, sequence), names) in charts {
+            let from = ChartSetIdentity::new(&set, sequence);
+            let file = store::open_charts(&path, from, key.as_ref())
+                .map_err(|e| PyValueError::new_err(format!("{set}: {e}")))?;
+            let read: Vec<_> = names.into_par_iter().map(|n| (file.read(&n), n)).collect();
+            for (cell, name) in read {
+                let cell = cell
+                    .map_err(|e| PyValueError::new_err(e.to_string()))?
+                    .ok_or_else(|| PyValueError::new_err(format!("{set} keeps no chart {name}")))?;
+                cells.push((cell.meta.compilation_scale, set.clone(), name, cell));
+            }
+        }
+        // Every square must rank its charts alike.
+        cells.sort_by(|a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
+        let models: Vec<&model::Cell> = cells.iter().map(|c| &c.3).collect();
+        let input = mesh::extract_square(&models, [square.0, square.1]);
+        drop(models);
+        drop(cells);
         let progress = sink.as_ref().map(|p| p as &dyn BuildProgress);
         let (built, stats) = mesh::build_mesh(input, progress).map_err(PyValueError::new_err)?;
-        store::write_mesh(&path, identity, key.as_ref(), &built, &charts)?;
+        store::write_mesh(&path, identity, key.as_ref(), &built)?;
         PyResult::Ok(stats)
     })?;
     let d = PyDict::new(py);
     d.set_item("bytes", std::fs::metadata(&path)?.len())?;
     d.set_item("polygons", stats.polygons)?;
-    d.set_item("vertices", stats.vertices)?;
     d.set_item("triangles", stats.triangles)?;
     d.set_item("marks", stats.marks)?;
     d.set_item("dropped_edges", stats.dropped_edges)?;
-    d.set_item("seams_healed", stats.seams_healed)?;
     Ok(d)
 }
 
@@ -135,7 +186,7 @@ fn mesh_status<'py>(
     artifact_status_dict(py, path, identity, key, &store::MESH_VERSIONS)
 }
 
-/// Search the mesh at `path` for up to `max_ways` ways there, different in
+/// Search the map made of `squares` (files of [`mesh_square`]) for up to `max_ways` ways there, different in
 /// kind (either side of an island, not of a buoy), best first. Points are
 /// `(lon, lat)`.
 ///
@@ -166,7 +217,7 @@ fn mesh_status<'py>(
 /// whose blocked points go back in as `avoid`.
 #[pyfunction]
 #[pyo3(signature = (
-    path, chart_set_id, chart_set_sequence, start, end, *, key=None, avoid=Vec::new(), snap_m,
+    squares, start, end, *, key=None, avoid=Vec::new(), snap_m,
     required_depth_m, required_air_draft_m, lateral_margin_m, allow_restricted_entry,
     iala_region, avoid_depth_m, avoid_depth_weight, prefer_depth_m, prefer_depth_weight,
     shallow_avoidance_radius_m, shallow_avoidance_weight, buoyage_avoidance_radius_m,
@@ -177,9 +228,7 @@ fn mesh_status<'py>(
 #[allow(clippy::too_many_arguments)]
 fn mesh_route<'py>(
     py: Python<'py>,
-    path: PathBuf,
-    chart_set_id: &str,
-    chart_set_sequence: u64,
+    squares: Vec<File>,
     start: (f64, f64),
     end: (f64, f64),
     key: Option<Vec<u8>>,
@@ -209,7 +258,7 @@ fn mesh_route<'py>(
     approaching: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let key = artifact_key_arg(key)?;
-    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
+    let squares = sources(squares);
     let dm = |m: f64| (m * 10.0).round().clamp(-990.0, 9980.0) as i16;
     let params = LayerParams {
         required_dm: dm(required_depth_m),
@@ -235,7 +284,7 @@ fn mesh_route<'py>(
     };
     let avoid: Vec<P> = avoid.into_iter().map(world).collect();
     let (found, gates) = py.detach(|| {
-        let open = store::open(&path, identity, key.as_ref()).map_err(PyValueError::new_err)?;
+        let open = store::open(&squares, key.as_ref()).map_err(PyValueError::new_err)?;
         if max_ways == 0 {
             open.prepare(&params);
             return PyResult::Ok((Ok(vec![]), [None; 2]));
@@ -309,8 +358,8 @@ struct MeshCell {
     cell: Arc<model::Cell>,
 }
 
-/// The cells called `names` out of the mesh at `path`: a list as long, `None`
-/// for one it was not made with. No chart is decoded for it. `ValueError`
+/// The cells called `names` out of a file of [`mesh_keep_charts`]: a list as
+/// long, `None` for one it does not have. No chart is decoded for it. `ValueError`
 /// with the reason when the file cannot be used, or not for a boat needing
 /// `required_depth_m`.
 #[pyfunction]
@@ -425,7 +474,7 @@ impl MeshCheck {
     }
 }
 
-/// Charted depths along a `(lon, lat)` line, from the mesh at `path`: a dict of
+/// Charted depths along a `(lon, lat)` line, from the map made of `squares`: a dict of
 /// `least` (`(depth_m, (lon, lat))`, but for `skip_m` metres at both ends),
 /// `blocked` (the first spot there that is land, a structure, a danger of
 /// unknown depth or closed to all), `unknown` (part of it has no charted
@@ -435,29 +484,27 @@ impl MeshCheck {
 /// `None` when `if_open` and another mesh, or none, is open. `ValueError` with
 /// the reason when the file cannot be used.
 #[pyfunction]
-#[pyo3(signature = (path, chart_set_id, chart_set_sequence, points, *, key=None, skip_m=0.0, if_open=false))]
+#[pyo3(signature = (squares, points, *, key=None, skip_m=0.0, if_open=false))]
 #[allow(clippy::too_many_arguments)]
 fn mesh_profile<'py>(
     py: Python<'py>,
-    path: PathBuf,
-    chart_set_id: &str,
-    chart_set_sequence: u64,
+    squares: Vec<File>,
     points: Vec<(f64, f64)>,
     key: Option<Vec<u8>>,
     skip_m: f64,
     if_open: bool,
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
     let key = artifact_key_arg(key)?;
-    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
+    let squares = sources(squares);
     let line: Vec<P> = points.into_iter().map(world).collect();
     let (Some(&first), Some(&last)) = (line.first(), line.last()) else {
         return Err(PyValueError::new_err("no points"));
     };
     let read = || {
         let open = if if_open {
-            store::opened(&path, identity, key.as_ref())?
+            store::opened(&squares, key.as_ref())?
         } else {
-            Some(store::open(&path, identity, key.as_ref())?)
+            Some(store::open(&squares, key.as_ref())?)
         };
         let look = |m: Arc<store::OpenMesh>| {
             let ground = |p| m.ground_at(p);
@@ -483,21 +530,15 @@ fn mesh_profile<'py>(
     Ok(Some(d))
 }
 
-/// Keep on disk, beside the mesh at `path` and sealed as it is, what the last
+/// Keep on disk, beside its squares and sealed as they are, what the last
 /// `mesh_route(max_ways=0)` had to work out, so the next start only reads it.
 /// `True` when something was written. `ValueError` when it could not be.
 #[pyfunction]
-#[pyo3(signature = (path, chart_set_id, chart_set_sequence, key=None))]
-fn mesh_save_ready(
-    py: Python<'_>,
-    path: PathBuf,
-    chart_set_id: &str,
-    chart_set_sequence: u64,
-    key: Option<Vec<u8>>,
-) -> PyResult<bool> {
+#[pyo3(signature = (squares, key=None))]
+fn mesh_save_ready(py: Python<'_>, squares: Vec<File>, key: Option<Vec<u8>>) -> PyResult<bool> {
     let key = artifact_key_arg(key)?;
-    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
-    py.detach(|| store::save_ready(&path, identity, key.as_ref()))
+    let squares = sources(squares);
+    py.detach(|| store::save_ready(&squares, key.as_ref()))
         .map_err(PyValueError::new_err)
 }
 

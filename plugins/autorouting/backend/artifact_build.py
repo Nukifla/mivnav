@@ -99,6 +99,7 @@ from mivnav.ingest.runner import ST_BAKE, ST_FETCH, BaseJobStatus, IngestRunner
 from . import memguard
 from .artifact_editions import collect_stale_locked, parse_artifact_name, parse_set_id
 from .artifact_seal import ARTIFACT_LOCK, artifact_access
+from . import chart_map
 from .mivnav_artifact import ENGINE_MESH, ENGINE_MIVNAV, artifact_dir, engine_path, kept_as
 
 log = logging.getLogger(__name__)
@@ -127,11 +128,15 @@ GEOMETRY_BYTES_PER_THREAD = 32 << 20
 #: pre-flight never asks for more; below the floor chartcore clamps up.
 BUDGET_MAX_BYTES = 512 << 20
 BUDGET_MIN_BYTES = 64 << 20
-#: A mesh build's peak memory and its file, per byte of cell file, over the
-#: process itself. Measured: 381 Danish cells, 138 MB of files, peak 827 MB,
-#: a 146 MB mesh; 323 German ones, 166 MB, peak 935 MB, 135 MB.
-MESH_PEAK_BYTES_PER_FILE_BYTE = 8
-MESH_PEAK_BYTES_MIN = 256 << 20
+#: A mesh build's peak memory: this much, and so much per byte of cell file.
+#: One cell or one square at a time, so it is the densest square that counts.
+#: Measured: 323 German cells, 166 MB of files, peak 412 MB; 81 Dutch ones,
+#: 677 MB, 1142 MB.
+MESH_PEAK_BYTES_PER_FILE_BYTE = 1.5
+MESH_PEAK_BYTES_MIN = 300 << 20
+#: What is kept of the cells, held from their decoding on.
+MESH_KEPT_BYTES_PER_FILE_BYTE = 0.12
+#: The set's kept charts and its squares on disk.
 MESH_DISK_BYTES_PER_FILE_BYTE = 2
 #: Free disk a build leaves on the artifact's filesystem, beyond its
 #: scratch spill and the new artifact.
@@ -213,11 +218,11 @@ class MeshEstimate:
 
     @property
     def decode_bytes(self) -> int:
-        return max(DECODE_BYTES_MIN, self.file_bytes * DECODE_BYTES_PER_FILE_BYTE)
+        return int(self.file_bytes * MESH_KEPT_BYTES_PER_FILE_BYTE)
 
     @property
     def peak_bytes(self) -> int:
-        return max(MESH_PEAK_BYTES_MIN, self.file_bytes * MESH_PEAK_BYTES_PER_FILE_BYTE)
+        return MESH_PEAK_BYTES_MIN + int(self.file_bytes * MESH_PEAK_BYTES_PER_FILE_BYTE)
 
     @property
     def disk_bytes(self) -> int:
@@ -773,6 +778,8 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
             "work_dir": None,
             "s52_path": ocharts.s52_source,
         }
+        if engine == ENGINE_MESH:
+            job["squares"] = self._squares(ocharts, cs, path, key)
 
         stderr_tail: collections.deque[str] = collections.deque(maxlen=20)
         loan = _DaemonLoan(ocharts) if needs_daemon else None
@@ -839,6 +846,7 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
                 watchdog.stop()
                 self._update(child_peak_rss_bytes=watchdog.peak_rss)
             _remove_temp_files(path)
+            chartcore.mesh_cache_clear()
 
         self._publish_report(cs, report)
         try:
@@ -846,12 +854,33 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
             superseded = collect_stale_locked(
                 path.parent, installed, key, catzoc_allowance_mode
             )
+            superseded += chart_map.tidy(ocharts, path.parent)
         except Exception:  # noqa: BLE001 — clean-up must not fail a good build
             log.warning("mivnav build: clean-up after publish failed", exc_info=True)
             superseded = []
         if superseded:
             self._update(superseded=superseded)
             self._log(f"deleted superseded: {', '.join(superseded)}")
+
+    def _squares(self, ocharts, cs, path: Path, key: bytes | None) -> list[dict]:
+        """The squares of the map to build after this set's charts are kept:
+        those it reaches into that are not what they should then be."""
+        data_root = self._data_root()
+        kept = [
+            other
+            for other in ocharts.sets().values()
+            if other.id != cs.id and chart_map.is_kept(other, data_root, key)
+        ]
+        squares = chart_map.wanted([*kept, cs], path.parent, only=cs.id)
+        return [
+            {
+                "square": w.square,
+                "file": _wire(w.file),
+                "charts": [(_wire(file), names) for file, names in w.charts],
+            }
+            for _, w in sorted(squares.items())
+            if not chart_map.is_built(w, key)
+        ]
 
     def _run_child(self, child, cs, pre, watchdog, loan) -> dict | None:
         """Read the child's events until it exits; returns its report."""
@@ -1002,7 +1031,8 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
             build_seconds=report["seconds"],
         )
         text = (
-            f"{report['polygons']} chart outlines -> {report['triangles']} triangles, "
+            f"{report['squares']} squares, {report['polygons']} chart outlines -> "
+            f"{report['triangles']} triangles, "
             f"{report['marks']} marks, {report['dropped_edges']} edges dropped, "
             f"{report['bytes']} bytes, decode {status['decode_seconds']:.1f}s + build "
             f"{report['seconds']:.1f}s, peak {_mb(status['child_peak_rss_bytes'])} "
@@ -1010,6 +1040,11 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
         )
         self._log(text)
         log.info("mesh build %s: %d cells, %s", cs.id, status["cell_count"], text)
+
+
+def _wire(file: chart_map.File) -> list:
+    path, set_id, sequence = file
+    return [str(path), set_id, sequence]
 
 
 def _events(child: subprocess.Popen) -> Iterator[dict]:

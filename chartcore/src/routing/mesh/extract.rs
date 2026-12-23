@@ -255,6 +255,11 @@ fn outline(f: &Feature, out: &mut Vec<geo::Polygon<f64>>) -> bool {
     }
 }
 
+/// Does the mesh take anything from this cell?
+pub(super) fn says_something(cell: &Cell) -> bool {
+    !tagged_features(cell).is_empty()
+}
+
 fn tagged_features(cell: &Cell) -> Vec<Tagged<geo::Polygon<f64>>> {
     const NEVER: f32 = DEPTH_NEVER;
     const ANY: f32 = DEPTH_ANY;

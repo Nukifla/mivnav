@@ -3,12 +3,14 @@
 
 //! The mesh router: a second, selectable route engine.
 //!
-//! Every charted outline of a chart set (coast, depth areas, dangers,
+//! Every charted outline (coast, depth areas, dangers,
 //! bridges, traffic lanes, …) becomes an edge of one constrained Delaunay
 //! triangulation, and every triangle carries the shallowest depth, the
 //! clearance and the zone flags of the water it lies in. That mesh knows
 //! no boat, so it is built once per chart edition ([`extract`], [`build`])
-//! and stored sealed like a `.mivnav` ([`store`]). A route then:
+//! and stored sealed like a `.mivnav` ([`store`]). It is made of the charts of
+//! every set at once, a square of the world at a time ([`squares`]): a trip
+//! opens the squares round it as one mesh. A route then:
 //!
 //! 1. opens the triangles this draft and mast height can use and indexes
 //!    the shoreline between them and the rest ([`layer`]);
@@ -23,8 +25,8 @@
 //!    compares exactly where the network cannot tell ([`rivals`],
 //!    [`closer`], on the triangles themselves with [`search`]);
 //! 4. is checked, leg by leg, against the standard router's own hard
-//!    constraints built from the current charts ([`check`]), kept beside
-//!    the mesh so that none has to be decoded ([`cells`]). A leg that
+//!    constraints built from the current charts ([`check`]), kept so that
+//!    none has to be decoded ([`cells`]). A leg that
 //!    fails has its triangles banned and the search runs again; the caller
 //!    never returns a route that still fails.
 //!

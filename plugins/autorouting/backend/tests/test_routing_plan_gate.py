@@ -326,27 +326,6 @@ def test_concurrent_plan_requests_run_one_at_a_time(monkeypatch, isolated_runtim
     assert peak == 1
 
 
-def test_only_sets_that_chart_both_ends_are_asked(monkeypatch) -> None:
-    """Opening a neighbour's mesh for nothing filled a Pi's memory."""
-    a, b = Point(56.165, 10.221), Point(57.9, 7.0)
-    corridor = [("near", 1, 9, 8000, 9), ("far", 1, 5, 8000, 5), ("both", 1, 3, 8000, 3)]
-    at = {a: {"near", "both"}, b: {"far", "both"}}
-    monkeypatch.setattr(routes, "_corridor_chart_sets", lambda *_: corridor)
-    monkeypatch.setattr(routes, "_sets_at", lambda _, p: at[p])
-    assert [s[0] for s in routes._sets_for(None, a, b)] == ["both"]
-
-
-def test_an_overview_does_not_count_where_there_is_better(monkeypatch) -> None:
-    def cells(*scales):
-        found = [(SimpleNamespace(id=i), SimpleNamespace(scale=s)) for i, s in scales]
-        monkeypatch.setattr(routes, "_candidate_cells", lambda *_: found)
-        return routes._sets_at(None, Point(56.0, 10.0))
-
-    assert cells(("dk", 22000), ("de", 90000), ("no", 1500000)) == {"dk", "de"}
-    assert cells(("dk", 350000), ("no", 1500000)) == {"dk"}
-    assert cells() == set()
-
-
 def test_a_mesh_route_does_not_wait_for_the_standard_router(monkeypatch) -> None:
     started, finish = threading.Event(), threading.Event()
 
