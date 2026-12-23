@@ -161,8 +161,8 @@ const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = (props) => {
               </>
             }
           >
-            One precomputed mesh per chart set. A build takes about a minute per chart set and runs
-            in the background. When the mesh router cannot plan a trip (no mesh yet, or a CATZOC
+            All chart sets make one map, so a route can cross from one into another. A build adds a
+            chart set to it: a few minutes in the background. When the mesh router cannot plan a trip (no mesh yet, or a CATZOC
             allowance other than off), the standard router does, and the route says why.
           </Show>
         </p>

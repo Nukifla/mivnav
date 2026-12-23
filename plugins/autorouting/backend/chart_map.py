@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""The mesh router's map: the charts of every installed set as one, cut into
+squares (``chartcore/src/routing/mesh/squares.rs``).
+
+Each set keeps its charts in one file (``<set>.mesh.mivnav``); a square
+(``map-<x>_<y>.square.mivnav``) is meshed from all of the kept charts that
+reach into it, whichever set they are of. So a border between two sets is
+nowhere in the map, and an update of one set only touches the squares it
+charts. A square records which charts it was made from (:func:`wanted`); with
+any others installed it is not used.
+
+A trip opens the squares round it as one mesh (:meth:`ChartMap.for_trip`), as
+many as fit in memory.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import threading
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import chartcore
+
+from .geo import Point, haversine_m
+from .mivnav_artifact import (
+    READY_SUFFIX,
+    SQUARE_SUFFIX,
+    UnusableChartSetId,
+    artifact_dir,
+    kept_as,
+    mesh_path,
+    square_path,
+)
+
+Square = tuple[int, int]
+#: A file and what it must have been made from: path, id, sequence.
+File = tuple[Path, str, int]
+
+#: Squares opened at once, bytes on disk; about five times that in memory.
+OPEN_BYTES = 256 << 20
+#: A square is on the way when going by its middle is a detour of at most this
+#: part of the trip, and this much more (metres).
+ON_THE_WAY = 0.25
+ON_THE_WAY_M = 60_000.0
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """A square as it should be: its file, and the kept charts it is made of."""
+
+    square: Square
+    file: File
+    charts: list[tuple[File, list[str]]]
+
+
+def wanted(sets: Iterable, directory: Path, only: str | None = None) -> dict[Square, Wanted]:
+    """Every square of the map made of ``sets`` (chart sets whose charts are
+    kept), or those that ``only`` reaches into."""
+    by: dict[Square, dict[str, tuple[File, list[str]]]] = {}
+    mine: set[Square] = set()
+    for cs in sorted(sets, key=lambda cs: cs.id):
+        kept = (mesh_path_in(directory, cs.id), cs.id, cs.sequence)
+        for cell in cs.cells:
+            name = kept_as(cell.path)
+            for square in chartcore.mesh_squares(*cell.extent):
+                by.setdefault(square, {}).setdefault(cs.id, (kept, []))[1].append(name)
+                if cs.id == only:
+                    mine.add(square)
+    out = {}
+    for square, charts in by.items():
+        if only is not None and square not in mine:
+            continue
+        told = hashlib.sha256()
+        for set_id, (_, names) in charts.items():
+            names.sort()
+            told.update("\n".join([set_id, *names, ""]).encode())
+        sequence = int.from_bytes(told.digest()[:7])
+        file = (square_path(directory, square), f"map {square[0]} {square[1]}", sequence)
+        out[square] = Wanted(square, file, list(charts.values()))
+    return out
+
+
+def mesh_path_in(directory: Path, set_id: str) -> Path:
+    return directory / mesh_path(Path("/"), set_id).name
+
+
+def is_built(want: Wanted, key: bytes | None) -> bool:
+    return bool(chartcore.mesh_status(*want.file, key=key)["usable"])
+
+
+@dataclass
+class ChartMap:
+    """The squares that are built and current."""
+
+    #: With the size of each on disk.
+    squares: dict[Square, tuple[File, int]] = field(default_factory=dict)
+    #: Kept charts whose squares are not all built.
+    unfinished: set[str] = field(default_factory=set)
+
+    def for_trip(self, points: list[Point], open_now: Iterable[File] = ()) -> list[File]:
+        """The files to open for a trip by ``points``, always in the same
+        order. Those open now when they hold all that is on the way: opening
+        others takes seconds. Without points all of them, if they fit. Empty
+        when an end is on no square."""
+        if not points:
+            fits = sum(size for _, size in self.squares.values()) <= OPEN_BYTES
+            return sorted(f for f, _ in self.squares.values()) if fits else []
+        ends = {_at(p) for p in (points[0], points[-1])}
+        if not ends <= self.squares.keys():
+            return []
+        near = sorted((_detour(points, s), s) for s in self.squares)
+        chosen: set[Square] = set()
+        size = 0
+        core: set[Square] = set(ends)
+        for detour, s in [*((-1.0, e) for e in sorted(ends)), *near]:
+            if s in chosen:
+                continue
+            size += self.squares[s][1]
+            if size > OPEN_BYTES and chosen >= ends:
+                break
+            chosen.add(s)
+            # Half of what fits is slack, so an end can move a good way.
+            if detour <= 0.0 and size <= OPEN_BYTES / 2:
+                core.add(s)
+        have = set(open_now)
+        if {self.squares[s][0] for s in core} <= have <= {f for f, _ in self.squares.values()}:
+            return sorted(have)
+        return sorted(self.squares[s][0] for s in chosen)
+
+
+def _at(p: Point) -> Square:
+    return chartcore.mesh_squares(p.lon, p.lat, p.lon, p.lat)[0]
+
+
+def _detour(points: list[Point], square: Square) -> float:
+    """Metres by which going by the square's middle is too long to count as on
+    the way, for the leg it is nearest to; nothing or less: it is on the way."""
+    w, s, e, n = chartcore.mesh_square_box(square)
+    middle = Point((s + n) / 2, (w + e) / 2)
+    least = math.inf
+    for a, b in zip(points, points[1:]):
+        long = haversine_m(a, b)
+        extra = haversine_m(a, middle) + haversine_m(middle, b) - long
+        least = min(least, extra - ON_THE_WAY * long - ON_THE_WAY_M)
+    return least
+
+
+_lock = threading.Lock()
+#: What the last map was read from, and it.
+_last: tuple[tuple, ChartMap] | None = None
+
+
+def current(ocharts, data_root: Path, key: bytes | None) -> ChartMap:
+    """The map as it is on disk now. Looking costs next to nothing while
+    neither the charts nor the files change."""
+    global _last
+    directory = artifact_dir(data_root)
+    sets = ocharts.sets()
+    try:
+        changed = directory.stat().st_mtime_ns
+    except OSError:
+        return ChartMap()
+    told = (
+        str(directory),
+        changed,
+        key is not None,
+        tuple(sorted((sid, cs.sequence, len(cs.cells)) for sid, cs in sets.items())),
+    )
+    with _lock:
+        if _last is not None and _last[0] == told:
+            return _last[1]
+    kept = [cs for cs in sets.values() if is_kept(cs, data_root, key)]
+    found = ChartMap()
+    for square, want in wanted(kept, directory).items():
+        if is_built(want, key):
+            found.squares[square] = (want.file, want.file[0].stat().st_size)
+        else:
+            found.unfinished.update(file[1] for file, _ in want.charts)
+    with _lock:
+        _last = (told, found)
+    return found
+
+
+def is_kept(cs, data_root: Path, key: bytes | None) -> bool:
+    try:
+        path = mesh_path(data_root, cs.id)
+    except UnusableChartSetId:
+        return False
+    return bool(chartcore.mesh_status(path, cs.id, cs.sequence, key=key)["usable"])
+
+
+#: What boats were made ready for: the map round home, and a trip or two.
+READY_KEPT = 4
+
+
+def tidy(ocharts, directory: Path) -> list[str]:
+    """Delete squares that no installed chart reaches into any more, and all but
+    the last boats' water. With the artifact lock held."""
+    named = {square_path(directory, s).name for s in wanted(ocharts.sets().values(), directory)}
+    squares = [p for p in directory.glob(f"map-*{SQUARE_SUFFIX}") if p.name not in named]
+    ready = sorted(
+        directory.glob(f"map-*{READY_SUFFIX}"), key=lambda p: p.stat().st_mtime, reverse=True
+    )
+    # From before the map, one per chart set.
+    old = [p for p in directory.glob(f"*{READY_SUFFIX}") if not p.name.startswith("map-")]
+    gone = [*squares, *ready[READY_KEPT:], *old]
+    for path in gone:
+        path.unlink(missing_ok=True)
+    return [p.name for p in gone]

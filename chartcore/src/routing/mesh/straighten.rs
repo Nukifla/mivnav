@@ -111,10 +111,16 @@ fn thin(pts: &[Pt], line: Vec<u32>, tolerance_m: f64) -> Vec<u32> {
         let off = |k: usize| {
             let p = at(k);
             let (px, py) = (p[0] - a[0], p[1] - a[1]);
-            let t = if long > 0.0 { ((px * dx + py * dy) / long).clamp(0.0, 1.0) } else { 0.0 };
+            let t = if long > 0.0 {
+                ((px * dx + py * dy) / long).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             (px - t * dx).hypot(py - t * dy)
         };
-        let most = (i + 1..j).map(|k| (off(k), k)).max_by(|x, y| x.0.total_cmp(&y.0));
+        let most = (i + 1..j)
+            .map(|k| (off(k), k))
+            .max_by(|x, y| x.0.total_cmp(&y.0));
         if let Some((d, k)) = most {
             if d > far {
                 kept[k] = true;
@@ -127,5 +133,8 @@ fn thin(pts: &[Pt], line: Vec<u32>, tolerance_m: f64) -> Vec<u32> {
     if ring && left < 4 {
         return line;
     }
-    line.into_iter().zip(kept).filter_map(|(v, k)| k.then_some(v)).collect()
+    line.into_iter()
+        .zip(kept)
+        .filter_map(|(v, k)| k.then_some(v))
+        .collect()
 }

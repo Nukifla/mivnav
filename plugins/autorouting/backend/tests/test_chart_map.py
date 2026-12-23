@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""The map made of every installed set's charts: which squares there are, what
+each is made of, and which are opened for a trip."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import chartcore
+import pytest
+from mivnav_plugin_autorouting import chart_map
+from mivnav_plugin_autorouting.chart_map import ChartMap, wanted
+from mivnav_plugin_autorouting.geo import Point
+from mivnav_plugin_autorouting.mivnav_artifact import READY_SUFFIX
+
+_DIR = Path("/map")
+
+
+def _set(set_id: str, *boxes, sequence: int = 1):
+    cells = [
+        SimpleNamespace(path=Path(f"/{set_id}/{i}.senc"), extent=box) for i, box in enumerate(boxes)
+    ]
+    return SimpleNamespace(id=set_id, sequence=sequence, cells=cells)
+
+
+def test_a_square_is_made_of_every_set_that_reaches_into_it() -> None:
+    dk = _set("dk", (9.0, 56.0, 11.0, 58.0))
+    no = _set("no", (10.0, 57.5, 12.0, 60.0))
+    squares = wanted([dk, no], _DIR)
+    shared = chartcore.mesh_squares(10.5, 57.7, 10.5, 57.7)[0]
+    assert [file[1] for file, _ in squares[shared].charts] == ["dk", "no"]
+    assert wanted([no, dk], _DIR) == squares, "whatever order they come in"
+    # An update of one set leaves the squares of the other alone.
+    newer = wanted([dk, _set("no-2", (10.0, 57.5, 12.0, 60.0))], _DIR)
+    away = chartcore.mesh_squares(9.2, 56.2, 9.2, 56.2)[0]
+    assert newer[away] == squares[away]
+    assert newer[shared].file[0] == squares[shared].file[0]
+    assert newer[shared].file[2] != squares[shared].file[2]
+    assert away not in wanted([dk, no], _DIR, only="no") and shared in wanted([dk, no], _DIR, "no")
+
+
+def _map(size: int) -> ChartMap:
+    squares = wanted([_set("all", (4.0, 54.0, 14.0, 62.0))], _DIR)
+    return ChartMap({s: (w.file, size) for s, w in squares.items()})
+
+
+def test_all_of_a_small_map_is_opened_and_stays_open() -> None:
+    small = _map(1000)
+    here, there = Point(56.1, 10.3), Point(59.0, 10.6)
+    files = small.for_trip([here, there])
+    assert len(files) == len(small.squares) and files == small.for_trip([there, here])
+    assert small.for_trip([]) == files
+
+
+@pytest.mark.parametrize("end", [Point(57.0, 10.7), Point(59.0, 10.6), Point(61.5, 4.6)])
+def test_no_more_is_opened_than_fits(end: Point) -> None:
+    size = chart_map.OPEN_BYTES // 40
+    big = _map(size)
+    here = Point(56.1, 10.3)
+    files = big.for_trip([here, end])
+    assert len(files) * size <= chart_map.OPEN_BYTES < len(big.squares) * size
+    for p in (here, end, Point((here.lat + end.lat) / 2, (here.lon + end.lon) / 2)):
+        assert big.squares[chart_map._at(p)][0] in files
+    # Moving an end a little opens nothing else.
+    near = Point(end.lat - 0.05, end.lon + 0.05)
+    assert big.for_trip([here, near], open_now=files) == files
+    assert big.for_trip([]) == []
+
+
+def test_what_is_open_is_left_for_a_trip_it_does_not_hold() -> None:
+    big = _map(chart_map.OPEN_BYTES // 40)
+    here = Point(56.1, 10.3)
+    south = big.for_trip([here, here])
+    north = big.for_trip([here, Point(61.5, 4.6)], open_now=south)
+    assert north != south
+    assert big.for_trip([here, Point(20.0, 20.0)]) == [], "no chart there"
+
+
+def test_tidying_keeps_what_installed_charts_are_in(tmp_path: Path) -> None:
+    dk, gone = _set("dk", (9.0, 56.0, 9.1, 56.1)), _set("de", (14.0, 54.0, 14.1, 54.1))
+    keep = [w.file[0] for w in wanted([dk], tmp_path).values()]
+    drop = [w.file[0] for w in wanted([gone], tmp_path).values()]
+    ready = [tmp_path / f"map-{i}{READY_SUFFIX}" for i in range(chart_map.READY_KEPT + 1)]
+    other = tmp_path / "dk.mesh.mivnav"
+    for path in [*keep, *drop, *ready, other]:
+        path.write_bytes(b"")
+    ocharts = SimpleNamespace(sets=lambda: {"dk": dk})
+    deleted = chart_map.tidy(ocharts, tmp_path)
+    assert set(deleted) >= {p.name for p in drop} and len(deleted) == len(drop) + 1
+    assert all(p.exists() for p in [*keep, other])

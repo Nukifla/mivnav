@@ -181,7 +181,9 @@ def test_the_mesh_is_sealed_on_disk_and_listed(client: TestClient) -> None:
     raw = path.read_bytes()
     assert raw[:8] == b"MIVNAVS1"
     assert b"MIVNAV01" not in raw
-    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    square, kept = sorted(path.parent.iterdir())
+    assert kept == path and square.name.startswith("map-") and square.name.endswith(".square.mivnav")
+    assert square.read_bytes()[:8] == b"MIVNAVS1"
     entry = _listing(client)
     assert entry["usable"] is True and entry["sealed"] is True and entry["engine"] == "mesh"
 
@@ -260,7 +262,14 @@ def test_changed_charts_make_the_mesh_stale(
     os.utime(set_dir / "keys.xml", ns=(bumped, bumped))
     ocharts.invalidate()
     assert _listing(client)["kind"] == "sequence"
-    _fell_back(_plan(client), "cannot be used")
+    _fell_back(_plan(client), "not built yet")
+    # Its charts are kept, but not all of the map they are in is there.
+    _build(client)
+    next(Path(_listing(client)["path"]).parent.glob("*.square.mivnav")).unlink()
+    assert _listing(client)["kind"] == "unfinished"
+    _fell_back(_plan(client), "not built yet")
+    _build(client)
+    assert _plan(client)["engine"] == "mesh"
 
 
 def test_a_catzoc_allowance_goes_to_the_standard_router(client: TestClient, settings) -> None:
@@ -365,9 +374,9 @@ def test_preparing_opens_the_mesh_for_the_plan_that_follows(
     assert prepare() is False
 
 
-def _ready_file(client: TestClient) -> Path:
+def _ready_files(client: TestClient) -> list[Path]:
     mesh = Path(client.get("/routing/mivnav/build").json()["path"])
-    return mesh.with_name(f"{_SET_ID}.ready.mivnav")
+    return sorted(mesh.parent.glob("*.ready.mivnav"))
 
 
 def test_a_prepared_boat_is_kept_sealed_and_read_after_a_restart(
@@ -376,12 +385,13 @@ def test_a_prepared_boat_is_kept_sealed_and_read_after_a_restart(
     def prepare() -> float:
         chartcore.mesh_cache_clear()  # as a restart, or a quiet spell
         assert client.post("/routing/prepare", json={}).json()["ready"] is True
+        (kept,) = _ready_files(client)
         return kept.stat().st_mtime_ns
 
     _build(client)
-    kept = _ready_file(client)
-    assert not kept.exists()
+    assert not _ready_files(client)
     first = prepare()
+    (kept,) = _ready_files(client)
     raw = kept.read_bytes()
     assert raw[:8] == b"MIVNAVS1" and b"MIVNAV01" not in raw and b"LayerParams" not in raw
     way = _plan(client)["waypoints"]
@@ -403,15 +413,15 @@ def test_an_ordinary_route_is_followed_by_keeping_the_boat(
     monkeypatch.setattr(routes._AFTER_PLANS, "then", jobs.append)
     _build(client)
     chartcore.mesh_cache_clear()
-    kept = _ready_file(client)
     settings(default_draft_m=0.6)
     _plan(client)  # another draft than the boat's
     assert jobs == []
     settings(default_draft_m=0.5)
     plan = client.post("/routing/plan", json={"from": _NORTH, "to": _BASIN}).json()
-    assert "_mesh_set" not in plan and not kept.exists()
+    assert not _ready_files(client)
     assert plan["engine"] == "mesh" and len(jobs) == 1
     jobs[0]()
+    (kept,) = _ready_files(client)
     assert kept.read_bytes()[:8] == b"MIVNAVS1"
 
 
@@ -429,14 +439,13 @@ def test_a_licensed_boat_is_not_kept_or_read_without_the_key(client: TestClient)
     KEYRING.source = _no_key
     chartcore.mesh_cache_clear()
     assert client.post("/routing/prepare", json={}).json()["ready"] is False
-    assert not _ready_file(client).exists()
+    assert not _ready_files(client)
 
 
 def test_a_boat_kept_on_another_machine_is_deleted(client: TestClient) -> None:
     _build(client)
     client.post("/routing/prepare", json={})
-    kept = _ready_file(client)
-    assert kept.exists()
+    (kept,) = _ready_files(client)
     KEYRING.reset()
     KEYRING.source = lambda _o: b"\x01" * 32
     _listing(client)

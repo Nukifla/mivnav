@@ -99,13 +99,12 @@ pub fn build_mesh(
     drop_harmless_points(&mut polys);
     let frame = square.map(|s| squares::frame(squares::corners(s)));
     let (pts, edges) = chart_edges(&polys, frame.as_ref());
-    if polys.is_empty() || pts.len() < 3 {
+    if (polys.is_empty() && square.is_none()) || pts.len() < 3 {
         return Err("the charts hold no outline to build a mesh from".into());
     }
     let (pts, edges) = node(pts, edges);
-    let tolerance = std::env::var("TOL").ok().and_then(|t| t.parse().ok()).unwrap_or(STRAIGHTEN_M);
     let on_frame = |p: [i32; 2]| square.is_some() && squares::on_line(p);
-    let (pts, edges) = straighten(pts, edges, tolerance, on_frame);
+    let (pts, edges) = straighten(pts, edges, STRAIGHTEN_M, on_frame);
     // A line drawn straight may now cross its neighbour.
     let (mut pts, edges) = node(pts, edges);
 

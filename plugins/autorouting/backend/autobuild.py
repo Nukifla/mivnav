@@ -51,6 +51,7 @@ import chartcore
 from mivnav.memory import trim_heap
 from mivnav.plugins import is_enabled
 
+from . import chart_map
 from .artifact_build import MivnavBuildError, MivnavBuildRunner
 from .artifact_editions import collect_stale, previous_edition_artifact
 from .artifact_seal import ARTIFACT_LOCK, KEYRING
@@ -251,6 +252,11 @@ class AutoBuilder:
         engine, build_kind = cfg.engine, _build_kind(cfg.engine, mode)
         directory = artifact_dir(data_root)
         collect_stale(directory, installed, KEYRING.cached(), ARTIFACT_LOCK, mode)
+        if directory.is_dir() and ARTIFACT_LOCK.acquire(blocking=False):
+            try:
+                chart_map.tidy(ocharts, directory)
+            finally:
+                ARTIFACT_LOCK.release()
 
         now = self._clock()
         candidates: list[tuple[int, str]] = []

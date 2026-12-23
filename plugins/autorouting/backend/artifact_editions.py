@@ -37,7 +37,7 @@ configured mode stays, as the fallback, until the current edition has
 its own.
 
 A routing mesh (``<set_id>.mesh.mivnav``) has no such fallback — it IS
-what the mesh router searches, and it takes about a minute to rebuild —
+what the mesh router reads, and it takes about a minute to rebuild —
 so it goes as soon as its set is not installed.
 
 Families and editions are read from the set id alone: the run of
@@ -186,6 +186,8 @@ def stale_artifacts(
     orphans: dict[tuple[str, str], list[tuple[tuple[int, ...], str, Path]]] = {}
     out: list[tuple[Path, str]] = []
     for name in names:
+        if name.startswith("map-"):  # no one set's: :func:`.chart_map.tidy`
+            continue
         suffix = next((s for s in (MESH_SUFFIX, READY_SUFFIX) if name.endswith(s)), None)
         if suffix is not None and not name.startswith("."):
             set_id = name[: -len(suffix)]

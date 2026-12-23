@@ -11,7 +11,8 @@ own installed charts, avoiding what the chart says is unsafe.
   the chart set's precomputed `.mivnav` graph, fine-searched leg by leg.
 - **Two routers**, picked in Settings → Routes → Auto-routing → Router
   (`engine`). "Standard" is the search above. "Mesh" plans on a precomputed
-  triangle mesh of the charts, then checks every leg against the current
+  triangle mesh of all installed charts as one map, so a trip may go from one
+  country's into another's, then checks every leg against the current
   charts; what it cannot plan, the standard router does, saying why. Where
   two ways that differ in kind are close (round Skagen or through the
   Limfjord) it gives both: pick one in the route sheet, the others are drawn
@@ -24,8 +25,10 @@ own installed charts, avoiding what the chart says is unsafe.
   a per-chart-set navigation database, built in the background after a chart
   download or update, or by hand at the top of Settings → Routes → Auto-routing,
   stored under `data_root/routing/mivnav/` (Settings → Storage lists it as
-  "Routing graphs"). With the mesh router chosen the same build makes
-  `<chart set>.mesh.mivnav` instead, encrypted at rest the same way.
+  "Routing graphs"). With the mesh router chosen the same build keeps
+  the set's charts (`<chart set>.mesh.mivnav`) and then builds the squares of
+  the map they reach into (`map-<x>_<y>.square.mivnav`), each from the charts of
+  every set, the most detailed first. All encrypted at rest the same way.
 
 The search itself is mivnav's (`chartcore/src/routing`,
 `chartcore/src/mivnav`, exposed through chartcore's Python module), as are

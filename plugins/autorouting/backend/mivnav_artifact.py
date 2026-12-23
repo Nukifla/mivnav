@@ -72,10 +72,12 @@ ARTIFACT_SUFFIX = ".mivnav"
 #: container: sealed, versioned and named after its chart set the same way
 #: (``chartcore/src/routing/mesh/store.rs``). It ends in
 #: :data:`ARTIFACT_SUFFIX` on purpose — the sealer goes by that. No CATZOC
-#: mode in the name: the mesh holds the charted depths as they are.
+#: mode in the name: it holds the charted depths as they are. What it keeps is
+#: the set's charts; the squares of the map (:mod:`.chart_map`) are made of them.
 MESH_SUFFIX = ".mesh" + ARTIFACT_SUFFIX
+SQUARE_SUFFIX = ".square" + ARTIFACT_SUFFIX
 
-#: Beside a mesh, sealed the same way: this boat's water on it, worked out by
+#: Beside the squares, sealed the same way: this boat's water on some of them, worked out by
 #: the last ``/routing/prepare``. chartcore names, checks and reads it
 #: (``chartcore/src/routing/mesh/ready.rs``); it is only a cache.
 READY_SUFFIX = ".ready" + ARTIFACT_SUFFIX
@@ -140,6 +142,10 @@ def mesh_path(data_root: Path, chart_set_id: str) -> Path:
     :func:`artifact_path` does."""
     _check_id(chart_set_id)
     return artifact_dir(data_root) / f"{chart_set_id}{MESH_SUFFIX}"
+
+
+def square_path(directory: Path, square: tuple[int, int]) -> Path:
+    return directory / f"map-{square[0]}_{square[1]}{SQUARE_SUFFIX}"
 
 
 def engine_path(data_root: Path, chart_set_id: str, engine: str, mode: str) -> Path:
@@ -211,6 +217,13 @@ def artifact_status(
             status["engine"] = engine
             return status
     status = read_status(path, chart_set_id, sequence, key=key)
+    if engine == ENGINE_MESH and status["usable"] and ocharts is not None:
+        from .chart_map import current
+
+        if chart_set_id in current(ocharts, data_root, key).unfinished:
+            status.update(
+                usable=False, kind="unfinished", reason="not all of its map is built yet"
+            )
     status["chart_set_id"] = chart_set_id
     status["engine"] = engine
     status["catzoc_allowance_mode"] = catzoc_allowance_mode

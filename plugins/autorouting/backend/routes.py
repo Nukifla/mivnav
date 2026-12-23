@@ -112,10 +112,10 @@ from mivnav_plugin_autorouting.mesh_plan import (
     NoWayThere,
     Progress,
     depth_profile,
-    has_mesh,
     keep_prepared,
     plan_on_mesh,
     prepare_mesh,
+    Squares,
 )
 from mivnav_plugin_autorouting.mivnav_artifact import (
     ENGINE_MESH,
@@ -139,7 +139,7 @@ from mivnav_plugin_autorouting.runtime import (
     routing_guard,
     start_routing,
 )
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field
 
 from mivnav.api.charts import OchartsService, get_ocharts
 from mivnav.api.deps import Runtime, get_runtime, get_signalk
@@ -255,7 +255,7 @@ class PlanRequest(BaseModel):
 
 
 class PrepareRequest(BaseModel):
-    #: Where the route will probably be: the boat. Picks the chart set.
+    #: Where the route will probably be: the boat. Picks the part of the map.
     at: LatLon | None = None
 
 
@@ -346,7 +346,6 @@ class PlanResponse(BaseModel):
     #: it takes a full request to tell. The line is straight and unchecked.
     live_unavailable: bool = False
     #: The chart set `(id, sequence)` whose mesh this came from. Not sent.
-    _mesh_set: tuple[str, int] | None = PrivateAttr(default=None)
 
 
 class ProfileRequest(BaseModel):
@@ -1659,11 +1658,6 @@ def _plan_via_mivnav(
 _MESH_SNAP_NOTICE_M = 10.0
 
 
-def _by_detail(sets: list[tuple]) -> list[tuple]:
-    """Corridor chart sets, the one with most detailed cells first."""
-    return sorted(sets, key=lambda s: (-s[4], s[3], s[0]))
-
-
 def _plan_via_mesh(
     ocharts: OchartsService,
     a: Point,
@@ -1675,11 +1669,7 @@ def _plan_via_mesh(
     progress: Progress | None = None,
     live: bool = False,
 ) -> PlanResponse:
-    """The mesh router's answer, or :class:`MeshUnavailable`. Chart sets are
-    tried by how many detailed cells they have along the trip."""
-    sets = _sets_for(ocharts, a, b)
-    if not sets:
-        raise MeshUnavailable("no installed chart set covers both ends of this trip")
+    """The mesh router's answer, or :class:`MeshUnavailable`."""
     best, *others = plan_on_mesh(
         ocharts,
         a,
@@ -1688,20 +1678,16 @@ def _plan_via_mesh(
         draft_m,
         cfg,
         data_root,
-        [(set_id, sequence) for set_id, sequence, *_ in sets],
         timings,
         progress,
-        home=(_charted_best_by(ocharts, a), _charted_best_by(ocharts, b)),
         live=live,
     )
-    response = PlanResponse(
+    return PlanResponse(
         **_mesh_answer(a, b, best),
         alternatives=[PlanAlternative(**_mesh_answer(a, b, r)) for r in others],
         engine=ENGINE_MESH,
         no_way=_no_way_info(best.no_way, draft_m, cfg),
     )
-    response._mesh_set = next((s[0], s[1]) for s in sets if s[0] == best.chart_set_id)
-    return response
 
 
 def _no_way_info(why: NoWay | None, draft_m: float, cfg: RoutingConfig) -> NoWayInfo | None:
@@ -1753,37 +1739,6 @@ def _straight(
         no_way=_no_way_info(why, draft_m, cfg),
         live_unavailable=why is None,
     )
-
-
-#: Beside a chart's edge still counts as on it, degrees: more than an end is
-#: moved to reach water.
-_AT_PAD_DEG = 0.01
-
-
-def _sets_at(ocharts: OchartsService, p: Point) -> set[str]:
-    """The chart sets that chart ``p`` in detail; at sea, where none does, the
-    finest there is. A neighbour's overview reaches far into others' waters."""
-    pad = _AT_PAD_DEG
-    box = (p.lon - 2 * pad, p.lat - pad, p.lon + 2 * pad, p.lat + pad)
-    scales = [(cell.scale, cs.id) for cs, cell in _candidate_cells(ocharts, box)]
-    if not scales:
-        return set()
-    enough = max(min(scales)[0], _OVERVIEW_SCALE_MIN - 1)
-    return {set_id for scale, set_id in scales if scale <= enough}
-
-
-def _sets_for(ocharts: OchartsService, a: Point, b: Point) -> list[tuple]:
-    """The corridor's chart sets that chart both ends, best first. Another has
-    no way between them, and to open its mesh only to hear that can take more
-    memory than a Pi has."""
-    ends = _sets_at(ocharts, a) & _sets_at(ocharts, b)
-    return [s for s in _by_detail(_corridor_chart_sets(ocharts, a, b)) if s[0] in ends]
-
-
-def _charted_best_by(ocharts: OchartsService, p: Point) -> str | None:
-    """The chart set with most detail at ``p``."""
-    sets = _by_detail(_corridor_chart_sets(ocharts, p, p))
-    return sets[0][0] if sets else None
 
 
 def _mesh_answer(a: Point, b: Point, route: MeshRoute) -> dict:
@@ -2028,26 +1983,19 @@ def prepare(
     cfg = autorouting_config(runtime.config.get())
     if cfg.engine != ENGINE_MESH or cfg.artifact_catzoc_allowance_mode != "off":
         return PrepareResponse(ready=False)
-    data_root = runtime.config.get().data_root
-    if body.at is not None:
-        at = Point(body.at.lat, body.at.lon)
-        sets = [(s[0], s[1]) for s in _by_detail(_corridor_chart_sets(ocharts, at, at))]
-    else:
-        sets = [(cs.id, cs.sequence) for cs in ocharts.sets().values()]
-    sets = [s for s in sets if has_mesh(data_root, s[0])]
-    # Only one mesh is kept open. Without a position, do not guess which.
-    if not sets or (body.at is None and len(sets) > 1):
+    # Without a position, only a map that can be opened whole: do not guess.
+    around = [] if body.at is None else [Point(body.at.lat, body.at.lon)]
+    squares = _make_ready(ocharts, signalk, runtime, around)
+    if squares is None:
         return PrepareResponse(ready=False)
-    if not _make_ready(ocharts, signalk, runtime, sets[0]):
-        return PrepareResponse(ready=False)
-    after.add_task(keep_prepared, ocharts, data_root, *sets[0])
+    after.add_task(keep_prepared, squares)
     return PrepareResponse(ready=True)
 
 
 def _make_ready(
-    ocharts: OchartsService, signalk: SignalKService, runtime: Runtime, chart_set: tuple[str, int]
-) -> bool:
-    """Get this boat's water on a chart set's mesh ready for the next route."""
+    ocharts: OchartsService, signalk: SignalKService, runtime: Runtime, trip: list[Point]
+) -> Squares | None:
+    """Get this boat's water on the map round a trip ready for the next route."""
     config = runtime.config.get()
     cfg = autorouting_config(config)
     depth_m = _boat_draft(None, signalk, cfg) + cfg.under_keel_margin_m
@@ -2055,12 +2003,14 @@ def _make_ready(
     with autobuild.route_activity(ocharts), _PLAN_GATE.slot():
         t0 = time.monotonic()
         try:
-            prepare_mesh(ocharts, depth_m, cfg, config.data_root, *chart_set)
+            squares = prepare_mesh(ocharts, depth_m, cfg, config.data_root, trip)
         except MeshUnavailable as e:
             log.info("routing: mesh not made ready: %s", e)
-            return False
-        log.info("routing: %s ready in %.1fs", chart_set[0], time.monotonic() - t0)
-    return True
+            return None
+        log.info(
+            "routing: %d squares of the map ready in %.1fs", len(squares[0]), time.monotonic() - t0
+        )
+    return squares
 
 
 class _Lull:
@@ -2088,11 +2038,12 @@ _AFTER_PLANS = _Lull(quiet_s=5.0)
 
 
 def _keep_after_plan(
-    ocharts: OchartsService, signalk: SignalKService, runtime: Runtime, chart_set: tuple[str, int]
+    ocharts: OchartsService, signalk: SignalKService, runtime: Runtime, trip: list[Point]
 ) -> None:
     try:
-        if _make_ready(ocharts, signalk, runtime, chart_set):
-            keep_prepared(ocharts, runtime.config.get().data_root, *chart_set)
+        squares = _make_ready(ocharts, signalk, runtime, trip)
+        if squares is not None:
+            keep_prepared(squares)
     except HTTPException:  # the router is busy: the next route brings it up again
         pass
 
@@ -2230,14 +2181,15 @@ def _answer(
             if time.monotonic() - t_plan > _TRIM_AFTER_PLAN_S:
                 SERVER_RESERVE.note_route(rss_before, rss_bytes())
                 trim_heap("route plan")
-    chart_set = response._mesh_set
     if (
-        chart_set is not None
+        response.engine == ENGINE_MESH
+        and not response.live_unavailable
+        and response.no_way is None
         and not body.live
         and cfg == boats_own
         and draft_m == _boat_draft(None, signalk, cfg)
     ):
-        _AFTER_PLANS.then(lambda: _keep_after_plan(ocharts, signalk, runtime, chart_set))
+        _AFTER_PLANS.then(lambda: _keep_after_plan(ocharts, signalk, runtime, [a, b]))
     response.need_m = draft_m + cfg.under_keel_margin_m
     response.mast_m = cfg.air_draft_m
     _flag_previous_edition(response, timings)
@@ -2264,11 +2216,10 @@ def profile(
     cfg = autorouting_config(config)
     need_m = _boat_draft(body.draft_m, signalk, cfg) + cfg.under_keel_margin_m
     points = [Point(p.lat, p.lon) for p in body.points]
-    sets = [(s[0], s[1]) for s in _sets_for(ocharts, points[0], points[-1])]
     autobuild = cast(RoutingRuntime, runtime.feature("routing")).autobuild
     with autobuild.route_activity(ocharts):
         found = depth_profile(
-            ocharts, points, _APPROACH_M, need_m, cfg, config.data_root, sets, _PLAN_GATE.slot
+            ocharts, points, _APPROACH_M, need_m, cfg, config.data_root, _PLAN_GATE.slot
         )
     if found is None:
         return ProfileResponse(need_m=need_m)

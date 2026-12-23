@@ -17,11 +17,12 @@
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
 use super::layer::{Fence, Layer, LayerParams, Zone};
 use super::net::{Link, Links, Net};
+use super::store::Source;
 use super::{Mesh, NONE, P};
 use crate::mivnav::format::{
     write_artifact_atomically_sealed, ArtifactReader, ArtifactVersions, ChartSetIdentity,
@@ -48,20 +49,14 @@ static CODE: LazyLock<u64> = LazyLock::new(|| {
         include_str!("ready.rs"),
         include_str!("search.rs"),
     ];
-    // FNV-1a.
-    sources
-        .iter()
-        .flat_map(|s| s.bytes())
-        .fold(0xcbf2_9ce4_8422_2325, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        })
+    digest(&sources.concat())
 });
 
-/// `x.mesh.mivnav` keeps its prepared layers in `x.ready.mivnav`.
-fn beside(mesh: &Path) -> Option<PathBuf> {
-    let name = mesh.file_name()?.to_str()?;
-    let set = name.strip_suffix(".mesh.mivnav")?;
-    Some(mesh.with_file_name(format!("{set}.ready.mivnav")))
+/// FNV-1a.
+fn digest(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// Where one opened mesh keeps its prepared layers.
@@ -69,22 +64,30 @@ pub(super) struct ReadyFile {
     path: PathBuf,
     chart_set: ChartSetIdentity,
     key: Option<ArtifactKey>,
-    /// Tells this mesh file from any other at the same path.
+    /// Tells these very files from any others at the same places.
     mesh: String,
 }
 
 impl ReadyFile {
-    pub(super) fn new(
-        mesh: &Path,
-        chart_set: ChartSetIdentity,
-        key: Option<&ArtifactKey>,
-    ) -> Option<ReadyFile> {
-        let meta = std::fs::metadata(mesh).ok()?;
+    /// Beside the squares, named after which they are.
+    pub(super) fn new(squares: &[Source], key: Option<&ArtifactKey>) -> Option<ReadyFile> {
+        let (mut names, mut mesh) = (String::new(), String::new());
+        for s in squares {
+            let meta = std::fs::metadata(&s.path).ok()?;
+            let name = s.path.file_name()?.to_str()?;
+            let _ = write!(names, "{name} ");
+            let (len, at, nsec) = (meta.len(), meta.mtime(), meta.mtime_nsec());
+            let _ = write!(mesh, "{name} {len} {at}.{nsec:09} ");
+        }
+        let id = format!("{:016x}", digest(&names));
         Some(ReadyFile {
-            path: beside(mesh)?,
-            chart_set,
+            path: squares
+                .first()?
+                .path
+                .with_file_name(format!("map-{id}.ready.mivnav")),
+            chart_set: ChartSetIdentity::new(&id, 0),
             key: key.copied(),
-            mesh: format!("{} {}.{:09}", meta.len(), meta.mtime(), meta.mtime_nsec()),
+            mesh,
         })
     }
 
