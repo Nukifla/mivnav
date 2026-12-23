@@ -145,6 +145,21 @@ describe("the plan at rest", () => {
     r.asker.stop();
   });
 
+  test("a router that stays busy is given up on for a while", async () => {
+    const err = spyOn(console, "error").mockImplementation(() => {});
+    const r = router();
+    r.asker.rest([q(1)]);
+    for (let i = 0; i < 3; i++) {
+      expect(r.asker.failed(q(1))).toBe(false);
+      await r.calls[i]!.no(new PlanError(503, "busy"));
+      await tick(150);
+    }
+    expect(r.asker.failed(q(1))).toBe(true);
+    expect(r.calls.length).toBe(3);
+    err.mockRestore();
+    r.asker.stop();
+  });
+
   test("asks with the draught, not what the boat needs, and learns the boat's own", async () => {
     const learned: unknown[] = [];
     const r = router({ learned: (...a) => void learned.push(a) });

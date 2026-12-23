@@ -233,6 +233,8 @@ def plan_on_mesh(
     reasons: list[str] = []
     no_way: NoWay | None = None
     for set_id, sequence in chart_sets:
+        if progress.gone():
+            raise Gone
         try:
             look = _depths(ocharts, data_root, set_id, sequence)
             # No other water will do for a spot where the boat runs aground.
@@ -259,6 +261,8 @@ def plan_on_mesh(
             reasons.append(f"{set_id}: {e}")
             if isinstance(e, NoWayThere):
                 no_way = no_way or e.why
+                if home == (set_id, set_id):
+                    break  # it charts both ends best: no other knows better
     if no_way is not None:
         raise NoWayThere("; ".join(reasons), no_way)
     raise MeshUnavailable("; ".join(reasons))

@@ -1677,7 +1677,9 @@ def _plan_via_mesh(
 ) -> PlanResponse:
     """The mesh router's answer, or :class:`MeshUnavailable`. Chart sets are
     tried by how many detailed cells they have along the trip."""
-    sets = _by_detail(_corridor_chart_sets(ocharts, a, b))
+    sets = _sets_for(ocharts, a, b)
+    if not sets:
+        raise MeshUnavailable("no installed chart set covers both ends of this trip")
     best, *others = plan_on_mesh(
         ocharts,
         a,
@@ -1753,6 +1755,31 @@ def _straight(
     )
 
 
+#: Beside a chart's edge still counts as on it, degrees: more than an end is
+#: moved to reach water.
+_AT_PAD_DEG = 0.01
+
+
+def _sets_at(ocharts: OchartsService, p: Point) -> set[str]:
+    """The chart sets that chart ``p`` in detail; at sea, where none does, the
+    finest there is. A neighbour's overview reaches far into others' waters."""
+    pad = _AT_PAD_DEG
+    box = (p.lon - 2 * pad, p.lat - pad, p.lon + 2 * pad, p.lat + pad)
+    scales = [(cell.scale, cs.id) for cs, cell in _candidate_cells(ocharts, box)]
+    if not scales:
+        return set()
+    enough = max(min(scales)[0], _OVERVIEW_SCALE_MIN - 1)
+    return {set_id for scale, set_id in scales if scale <= enough}
+
+
+def _sets_for(ocharts: OchartsService, a: Point, b: Point) -> list[tuple]:
+    """The corridor's chart sets that chart both ends, best first. Another has
+    no way between them, and to open its mesh only to hear that can take more
+    memory than a Pi has."""
+    ends = _sets_at(ocharts, a) & _sets_at(ocharts, b)
+    return [s for s in _by_detail(_corridor_chart_sets(ocharts, a, b)) if s[0] in ends]
+
+
 def _charted_best_by(ocharts: OchartsService, p: Point) -> str | None:
     """The chart set with most detail at ``p``."""
     sets = _by_detail(_corridor_chart_sets(ocharts, p, p))
@@ -1826,9 +1853,10 @@ def _plan(
     mesh router cannot answer. Each has its own queue: the
     standard one may take a minute, and a mesh route need not wait for that."""
     refused = why = None
+    gone = progress.gone if progress is not None else None
     if cfg.engine == ENGINE_MESH:
         try:
-            with _turn(_PLAN_GATE, timings):
+            with _turn(_PLAN_GATE, timings, gone):
                 return _plan_via_mesh(ocharts, a, b, draft_m, cfg, data_root, timings, progress)
         except MeshUnavailable as e:
             refused = str(e)
@@ -1837,7 +1865,7 @@ def _plan(
                 # The boat would run aground: no router changes that.
                 return _straight(a, b, why, refused, draft_m, cfg)
             log.info("routing: the mesh router gave up, using the standard one: %s", refused)
-    with _turn(_STANDARD_GATE, timings):
+    with _turn(_STANDARD_GATE, timings, gone):
         response = _plan_via_mivnav(
             ocharts, a, b, draft_m, cfg, data_root, timings, collect_debug
         )
@@ -1883,11 +1911,13 @@ class _PlanGate:
         self.wait_s = wait_s
 
     @contextmanager
-    def slot(self, gone: Callable[[], bool] | None = None) -> Iterator[None]:
-        """A turn. ``gone``: for a live request, whether its client hung up;
-        it then leaves the line with :class:`Gone` (see :meth:`wake`), and
-        when too many of them wait, the oldest has to."""
-        me = _Waiting(live=gone is not None)
+    def slot(
+        self, gone: Callable[[], bool] | None = None, live: bool = False
+    ) -> Iterator[None]:
+        """A turn. ``gone``: whether the client hung up; the request then
+        leaves the line with :class:`Gone` (see :meth:`wake`). When too many
+        ``live`` ones wait, the oldest has to go."""
+        me = _Waiting(live=live)
         with self._turn:
             if not self._free or self._line:
                 alike = [w for w in self._line if w.live == me.live and not w.dropped]
@@ -1949,10 +1979,13 @@ _STANDARD_GATE = _PlanGate(slots=1, max_waiting=4, wait_s=600.0)
 
 @contextmanager
 def _turn(
-    gate: _PlanGate, timings: Timings, gone: Callable[[], bool] | None = None
+    gate: _PlanGate,
+    timings: Timings,
+    gone: Callable[[], bool] | None = None,
+    live: bool = False,
 ) -> Iterator[None]:
     t0 = time.monotonic()
-    with gate.slot(gone):
+    with gate.slot(gone, live):
         timings.record("plan_queue", t0, "waited for an earlier /plan to finish")
         yield
 
@@ -2070,16 +2103,15 @@ _EVENT_STREAM = "text/event-stream"
 
 
 class _Pieces(Progress):
-    """A plan's progress as server-sent events. A live plan stops when nobody
-    listens any more; any other runs to its end, like any request."""
+    """A plan's progress as server-sent events. It stops when nobody listens
+    any more, but for a search of the standard router, which runs to its end."""
 
-    def __init__(self, live: bool) -> None:
-        self._live = live
+    def __init__(self) -> None:
         self._hung_up = threading.Event()
         self._put: Callable[[dict | None], None] = lambda piece: None
 
     def gone(self) -> bool:
-        return self._live and self._hung_up.is_set()
+        return self._hung_up.is_set()
 
     def ways(self, ways: list[tuple[list[tuple[float, float]], bool]]) -> None:
         def wire(points, checked) -> dict:
@@ -2125,8 +2157,8 @@ class _Pieces(Progress):
             finally:
                 # Cancelled here when the client hangs up.
                 self._hung_up.set()
-                if self._live:
-                    _PLAN_GATE.wake()
+                _PLAN_GATE.wake()
+                _STANDARD_GATE.wake()
 
         return StreamingResponse(
             events(), media_type=_EVENT_STREAM, headers={"Cache-Control": "no-store"}
@@ -2152,7 +2184,7 @@ def plan_route(
     a = Point(body.from_.lat, body.from_.lon)
     b = Point(body.to.lat, body.to.lon)
     if _EVENT_STREAM in request.headers.get("accept", ""):
-        pieces = _Pieces(body.live)
+        pieces = _Pieces()
         return pieces.stream(lambda: _answer(body, a, b, ocharts, signalk, runtime, pieces))
     return _answer(body, a, b, ocharts, signalk, runtime, Progress())
 
@@ -2184,7 +2216,7 @@ def _answer(
             data_root = runtime.config.get().data_root
             trip = (ocharts, a, b, draft_m, cfg, data_root, timings)
             if body.live:
-                with _turn(_PLAN_GATE, timings, progress.gone):
+                with _turn(_PLAN_GATE, timings, progress.gone, live=True):
                     t_plan = time.monotonic()
                     response = _plan_live(*trip, progress)
             else:
@@ -2232,7 +2264,7 @@ def profile(
     cfg = autorouting_config(config)
     need_m = _boat_draft(body.draft_m, signalk, cfg) + cfg.under_keel_margin_m
     points = [Point(p.lat, p.lon) for p in body.points]
-    sets = [(s[0], s[1]) for s in _by_detail(_corridor_chart_sets(ocharts, points[0], points[-1]))]
+    sets = [(s[0], s[1]) for s in _sets_for(ocharts, points[0], points[-1])]
     autobuild = cast(RoutingRuntime, runtime.feature("routing")).autobuild
     with autobuild.route_activity(ocharts):
         found = depth_profile(

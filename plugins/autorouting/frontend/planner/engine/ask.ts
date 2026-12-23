@@ -119,6 +119,10 @@ const LIVE_TIMEOUT_MS = 8000;
 /** After a failure the finger does not hammer a router that is not there. */
 const DRAG_PAUSE_MS = 700;
 const CROWDED_PAUSE_MS = 120;
+/** A router that is busy with a long search. */
+const BUSY_RETRY_MS = 15_000;
+/** Turned away so often in a row, the router is stuck: say so, ask later. */
+const MAX_CROWDED = 3;
 
 export function createAsker(deps: AskerDeps): Asker {
   const retryMs = deps.retryMs ?? 4000;
@@ -131,6 +135,7 @@ export function createAsker(deps: AskerDeps): Asker {
   const failures = new Set<string>();
   // An older server does not know `live`.
   let liveKnown = true;
+  let turnedAway = 0;
 
   let wanted: readonly { q: Question; key: string }[] = [];
   let source: DragSource | null = null;
@@ -208,6 +213,7 @@ export function createAsker(deps: AskerDeps): Asker {
       deps.learned?.(job.q.needM === null ? r.needM : undefined, job.q.mastM === null ? r.mastM : undefined);
     }
     failures.delete(job.key);
+    turnedAway = 0;
     if (r.liveUnavailable && job.live) {
       noLive.add(job.key);
       if (job.prio === DRAG) source?.answer(job.q, null);
@@ -227,7 +233,9 @@ export function createAsker(deps: AskerDeps): Asker {
       return;
     }
     // Pushed out by newer ones: just ask again.
-    const crowded = job.live && e instanceof PlanError && e.status === 503;
+    const busy = e instanceof PlanError && e.status === 503;
+    turnedAway = busy ? turnedAway + 1 : 0;
+    const crowded = job.live && busy && turnedAway < MAX_CROWDED;
     if (!crowded) console.error("route: the router did not answer", e);
     if (job.prio === DRAG || crowded) {
       if (!crowded) source?.answer(job.q, null);
@@ -246,7 +254,7 @@ export function createAsker(deps: AskerDeps): Asker {
     retry = setTimeout(() => {
       failures.clear();
       pump();
-    }, retryMs);
+    }, busy ? BUSY_RETRY_MS : retryMs);
   };
 
   const run = async (picked: Job): Promise<void> => {
