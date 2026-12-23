@@ -132,6 +132,29 @@ class Route(Frozen):
             )
         return parsed
 
+    def steerable(self) -> list[bool]:
+        """Per waypoint: may the boat be steered to it? Not when every leg at
+        it is ``approximate`` — a place on land, joined to the nearest water by
+        an unchecked line. A route with no checked leg at all has nothing to
+        tell its points apart by: all of them may.
+        """
+        unchecked = [w.approximate for w in self.waypoints[1:]]
+        if all(unchecked):
+            return [True] * len(self.waypoints)
+        return [
+            not all(unchecked[max(0, i - 1) : i + 1]) for i in range(len(self.waypoints))
+        ]
+
+    def steer_target(self, waypoint_id: str) -> str:
+        """``waypoint_id``, or for one that is not :meth:`steerable` the next
+        that is — the last one, when none follows."""
+        ids = [w.id for w in self.waypoints]
+        if waypoint_id not in ids:
+            return waypoint_id
+        i = ids.index(waypoint_id)
+        good = [k for k, ok in enumerate(self.steerable()) if ok]
+        return ids[next((k for k in good if k >= i), good[-1])]
+
 
 class ActiveLeg(Frozen):
     """What the boat is following: a route, and the waypoint ``GO`` selected.

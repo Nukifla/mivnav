@@ -232,6 +232,31 @@ export function nearestLegTargetIndex(boat: GeoPoint, waypoints: readonly Waypoi
   return ins.index;
 }
 
+/** Per waypoint: may the boat be steered to it? Not when every leg at it is
+ * `approximate` — a place on land, joined to the nearest water by an unchecked
+ * line. A route with no checked leg at all: all may. The server holds the same
+ * rule (`Route.steerable`) and has the last word. */
+export function steerable(waypoints: readonly Waypoint[]): boolean[] {
+  const unchecked = waypoints.slice(1).map((w) => w.approximate ?? false);
+  if (unchecked.every(Boolean)) return waypoints.map(() => true);
+  return waypoints.map((_, i) => !unchecked.slice(Math.max(0, i - 1), i + 1).every(Boolean));
+}
+
+/** `index`, or for a point the boat cannot be steered to the next it can —
+ * the last one, when none follows. */
+export function steerIndex(waypoints: readonly Waypoint[], index: number): number {
+  const ok = steerable(waypoints);
+  const next = ok.indexOf(true, Math.max(0, index));
+  return index < 0 || ok[index] ? index : next >= 0 ? next : ok.lastIndexOf(true);
+}
+
+/** The route without an end on land: what is sailed while following it to
+ * `target`. All of it when another app steers to that end anyway. */
+export function sailedPart(waypoints: readonly Waypoint[], target: number): readonly Waypoint[] {
+  const end = steerable(waypoints).lastIndexOf(true) + 1;
+  return target < end && end < waypoints.length ? waypoints.slice(0, end) : waypoints;
+}
+
 /** Boat→destination metrics for a route being followed. DTW is boat→next; DTG
  * sums every leg still ahead to the LAST waypoint. Both TTGs floor at a
  * becalmed 0.2 kn (no ETA below that). */
@@ -338,7 +363,8 @@ export interface LegPos {
   routeId: string;
   /** The active waypoint's index — the destination the boat is steering to. */
   index: number;
-  /** Total waypoints on the route, so `index === count - 1` is the last leg. */
+  /** Waypoints up to where following ends, so `index === count - 1` is the
+   * last leg. */
   count: number;
   /** The boat's last known distance to the active waypoint, nm — the
    * evidence a final-leg end was an ARRIVAL. Absent/null: no fix seen. */
@@ -627,7 +653,7 @@ export function createRoutes(deps: {
     if (!l || !self) return null;
     const boat: GeoPoint = { lng: self.lng, lat: self.lat };
     const sogKn = knotsFromMs(self.sogMs ?? 0);
-    return { ...routeMetrics(boat, l.route.waypoints, l.index, sogKn), to: l.to, index: l.index };
+    return { ...routeMetrics(boat, sailedPart(l.route.waypoints, l.index), l.index, sogKn), to: l.to, index: l.index };
   });
 
   /** THE YELLOW STEERING CUE (#RF-NAVMODE, #wutpmypo): the ACTUAL SignalK
@@ -673,19 +699,24 @@ export function createRoutes(deps: {
     interface LegSnapshot extends LegPos {
       routeName: string;
       waypointName: string;
+      /** The point after the last one steered to, when there is one. */
+      beyond: string | null;
     }
+    const label = (name: string, index: number) => name || `WP ${index + 1}`;
     const snapshot = createMemo<LegSnapshot | null>(() => {
       const l = leg();
       if (!l) return null;
+      const wps = l.route.waypoints;
+      const stop = steerable(wps).indexOf(false, l.index + 1);
       return {
         routeId: l.route.id,
         index: l.index,
-        count: l.route.waypoints.length,
+        count: stop < 0 ? wps.length : stop,
+        beyond: stop < 0 ? null : label(wps[stop]!.name.trim(), stop),
         routeName: l.route.name.trim(),
         waypointName: l.to.name.trim(),
       };
     });
-    const label = (name: string, index: number) => name || `WP ${index + 1}`;
     // The boat's last seen distance to the target, kept per leg so the moment
     // the leg ends (and `metrics()` goes null) still knows how close it was.
     let lastDtw: { routeId: string; index: number; nm: number } | null = null;
@@ -714,8 +745,10 @@ export function createRoutes(deps: {
       } else if (ev.kind === "complete" && before) {
         onArrival({
           id: `arrival-complete:${before.routeId}`,
-          title: "Route complete",
-          detail: before.routeName || undefined,
+          title: before.beyond ? "End of the checked route" : "Route complete",
+          detail: before.beyond
+            ? `Stopped following. The way on to ${before.beyond} is not checked.`
+            : before.routeName || undefined,
         });
       }
     });

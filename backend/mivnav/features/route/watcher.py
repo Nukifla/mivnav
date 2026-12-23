@@ -246,8 +246,8 @@ class NavWatcher:
 
     def _on_arrived(self, from_leg: ActiveLeg) -> None:
         """React to a confirmed arrival: step the followed route on by one
-        point, or, at the last waypoint, stop following. Re-checks the store
-        since the world may have moved since the listener enqueued this."""
+        point, or, at the last waypoint the boat can be steered to, stop
+        following (:meth:`Route.steerable`). Re-checks the store since the world may have moved since the listener enqueued this."""
         try:
             current = self._runtime.routes.active()
             if current != from_leg:
@@ -261,7 +261,7 @@ class NavWatcher:
                 idx = ids.index(from_leg.waypoint_id)
             except ValueError:
                 return
-            if idx + 1 < len(route.waypoints):
+            if idx + 1 < len(route.waypoints) and route.steerable()[idx + 1]:
                 # Lightweight step: no position resolution, just the PUT.
                 advanced = advance_active_route(self._runtime)
                 next_wp = route.waypoints[idx + 1]
@@ -292,7 +292,8 @@ class NavWatcher:
                 self._runtime.routes.set_active(None)
                 cleared = publish_active_leg(self._runtime, None)
                 log.info(
-                    "route %s complete: arrived at the last waypoint %s; stopped following",
+                    "route %s complete: arrived at %s, nothing to steer to after it; "
+                    "stopped following",
                     from_leg.route_id,
                     from_leg.waypoint_id,
                 )

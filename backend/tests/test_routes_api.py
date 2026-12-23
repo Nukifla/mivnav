@@ -188,6 +188,39 @@ def test_go_picks_a_waypoint_outright_and_nothing_advances_it(client: TestClient
     assert stop.json()["active"] is None
 
 
+def _unchecked(*ids: str) -> dict:
+    """HOME with an unchecked leg to each of ``ids``."""
+    return {**HOME, "waypoints": [{**w, "approximate": w["id"] in ids} for w in HOME["waypoints"]]}
+
+
+@pytest.mark.parametrize(
+    ("unchecked", "asked", "steered"),
+    [
+        (["w3"], "w3", "w2"),  # ends on land
+        (["w2"], "w1", "w2"),  # starts on land
+        (["w3"], "w1", "w1"),
+        (["w2", "w3"], "w3", "w3"),  # nothing checked: nothing to go by
+    ],
+)
+def test_go_never_steers_to_a_point_on_land(
+    client: TestClient, box: FakeCourse, unchecked: list[str], asked: str, steered: str
+) -> None:
+    client.put("/routes/r1", json=_unchecked(*unchecked))
+    go = client.put("/routes/active", json={"route_id": "r1", "waypoint_id": asked})
+    assert go.json()["active"]["waypoint_id"] == steered
+    assert box.active_route["pointIndex"] == int(steered[1]) - 1
+
+
+def test_moving_the_followed_end_onto_land_steers_to_the_last_water(
+    client: TestClient, box: FakeCourse
+) -> None:
+    client.put("/routes/r1", json=HOME)
+    client.put("/routes/active", json={"route_id": "r1", "waypoint_id": "w3"})
+    client.put("/routes/r1", json=_unchecked("w3"))
+    assert client.get("/routes").json()["active"]["waypoint_id"] == "w2"
+    assert box.active_route["pointIndex"] == 1
+
+
 def test_an_active_leg_that_does_not_exist_is_404(client: TestClient) -> None:
     client.put("/routes/r1", json=HOME)
     assert client.put("/routes/active", json={"route_id": "r9", "waypoint_id": "w1"}).status_code == 404

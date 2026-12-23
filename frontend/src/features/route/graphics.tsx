@@ -5,6 +5,7 @@ import { deviation, progress } from "../../core/shell/values/draw";
 import type { FaceReading, InstrumentGraphics, Stat } from "../../core/shell/values/types";
 import { rangeNm } from "../../core/chrome/geo";
 import type { Route, Waypoint } from "../../core/routes";
+import { sailedPart } from "./index";
 import { formatWhen } from "../legTable/table";
 
 /** What the pictures need from the routes feature, all live. */
@@ -69,11 +70,13 @@ const text = (r: FaceReading | null) => (r ? `${r.value}${r.unit ? ` ${r.unit}` 
 
 export function routeGraphics(src: RouteSource): Record<RouteValueId, InstrumentGraphics> {
   const m = () => src.metrics();
-  let last: { of: readonly Waypoint[]; s: ReturnType<typeof shares> } | null = null;
+  let last: { of: readonly Waypoint[]; n: number; s: ReturnType<typeof shares> } | null = null;
   const measured = () => {
-    const w = src.leg()?.route.waypoints;
-    if (!w) return null;
-    if (last?.of !== w) last = { of: w, s: shares(w) };
+    const l = src.leg();
+    if (!l) return null;
+    const w = l.route.waypoints;
+    const sailed = sailedPart(w, l.index);
+    if (last?.of !== w || last.n !== sailed.length) last = { of: w, n: sailed.length, s: shares(sailed) };
     return last.s;
   };
   const bar = progress({

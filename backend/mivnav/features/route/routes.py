@@ -96,7 +96,14 @@ def put_active(
     Nothing here advances the leg, and nothing else may on its own say-so
     (invariant #8). See docs/architecture/routes-api-design.md for the
     single-publish-to-SignalK rationale (autopilot hands-off steering).
+
+    A waypoint the boat cannot be steered to (:meth:`Route.steerable`) is
+    answered with the nearest one along the route that it can.
     """
+    route = runtime.routes.get(active.route_id) if active else None
+    if active and route:
+        target = route.steer_target(active.waypoint_id)
+        active = ActiveLeg(route_id=route.id, waypoint_id=target)
     try:
         settled = runtime.routes.set_active(active)
     except RouteError as e:
@@ -169,6 +176,10 @@ def put_route(
         raise HTTPException(status_code=503, detail=str(e)) from e
     active = runtime.routes.active()
     if active is not None and active.route_id == route.id:
+        # The edit may have put the target on land.
+        target = ActiveLeg(route_id=route.id, waypoint_id=route.steer_target(active.waypoint_id))
+        if target != active and runtime.routes.replace_active(active, target):
+            active = target
         # Belt-and-braces over publish_active_leg's own swallowing (now total
         # as of #zsswlmpz) — kept as the guard that caught the
         # non-CourseError escape #zsswlmpz found.
