@@ -53,16 +53,16 @@ export function createPulls(t: Touch) {
     const H = untrack(t.ctx.size).h;
     const s = l.slots[untrack(t.shelf).indexOf(o.id)];
     if (l.phone) {
-      o.w = W - 20;
-      o.x = 10;
-      o.dx = (s?.x ?? 10) - 10;
+      o.w = l.panel.w;
+      o.x = l.panel.x;
+      o.dx = s?.x ?? 0;
     } else {
       o.w = Math.min(PULL_W, W - l.shelf - GAP - 10);
       o.x = W - l.shelf - GAP - o.w;
       o.dx = W - l.shelf - o.x;
     }
     if (o.t.value() < 0.02 || o.t.value() > 0.98) {
-      const top = l.phone ? H - l.shelf + (s?.y ?? 26) : (s?.y ?? 0) + (l.slot.h - o.h * TUCKED) / 2;
+      const top = l.phone ? H - l.shelf + (s?.y ?? 8) : (s?.y ?? 0) + (l.slot.h - o.h * TUCKED) / 2;
       o.dy = top - o.goalY;
     }
   };

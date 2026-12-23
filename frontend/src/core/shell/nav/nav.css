@@ -17,10 +17,6 @@
   position: absolute;
   top: 0;
   height: 0;
-  --round: 18px;
-}
-.nb[data-pc] .nb-wrap {
-  --round: 12px;
 }
 .nb-L,
 .nb-R {
@@ -134,8 +130,8 @@
   letter-spacing: -0.045em;
 }
 .nb-dist small {
-  margin-left: 0.14em;
-  font-size: 0.48em;
+  margin-left: var(--unit-gap);
+  font-size: var(--unit);
   font-weight: 500;
   color: var(--v-in2);
 }
@@ -340,7 +336,7 @@
 .nb-tabnote > b {
   display: inline-block;
   margin: 13px 0 0 38px;
-  font-size: 18px;
+  font-size: var(--tab-fs);
   line-height: 18px;
   font-weight: 600;
   letter-spacing: -0.045em;

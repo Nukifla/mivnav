@@ -8,15 +8,15 @@ import Menu from "lucide-solid/icons/menu";
 import Minus from "lucide-solid/icons/minus";
 import Plus from "lucide-solid/icons/plus";
 import Wifi from "lucide-solid/icons/wifi";
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Component } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Component } from "solid-js";
 import { prefersReducedMotion } from "../../media";
 import { addToRow, moveInRow, removeFromRow } from "../config";
 import { bindDrag, longPress } from "../motion";
-import { useValueEnv, ValueCard } from "../values";
-import { ageText } from "../values/face";
+import { ValueCard } from "../values";
 import { before, placed, slotAt } from "./layout";
 import { createPlacer } from "./placer";
 import type { Pulls } from "./pulls";
+import { BarValue, createHealth, type Bar } from "./shelfBar";
 import { buzz, LONG_PRESS_MS, ramp, same, type NumberSpot, type Touch } from "./touch";
 
 /** Reads a number's place from the styles the card wrote itself: no layout. */
@@ -33,8 +33,8 @@ interface Aim {
   k: number;
 }
 
-export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) => void }> = (p) => {
-  const { t, pulls } = p;
+export const Shelf: Component<{ t: Touch; pulls: Pulls; bar: Bar; ref: (el: HTMLElement) => void }> = (p) => {
+  const { t, pulls, bar } = p;
   const placer = createPlacer();
   onCleanup(placer.dispose);
   const roots = new Map<string, HTMLElement>();
@@ -60,6 +60,7 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
     }
   };
   t.onBegin(takeAim);
+  createEffect(on(bar.places, () => untrack(t.bent) && t.redo(), { defer: true }));
 
   let first = true;
   createEffect(
@@ -77,6 +78,12 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
     let inner!: HTMLDivElement;
     let go!: HTMLDivElement;
     let key!: HTMLButtonElement;
+    // On a phone each place has its own size; in the finger it keeps the last.
+    // A badge reaches over the next value, so while editing the first is on top.
+    const box = createMemo<{ w: number; h: number; badge?: number }>((prev) => {
+      if (!t.L().phone) return t.L().slot;
+      return held() === id && prev ? prev : { ...bar.slot(id), badge: badgeX(id) };
+    });
     onMount(() => {
       placer.add(id, outer, inner);
       roots.set(id, key);
@@ -129,7 +136,7 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
       outer.addEventListener("pointercancel", () => setTimeout(gone, 60));
     });
     return (
-      <div ref={outer} class="ts-val" classList={{ "ts-lift": held() === id }} style={{ width: `${t.L().slot.w}px`, height: `${t.L().slot.h}px` }}>
+      <div ref={outer} class="ts-val" classList={{ "ts-lift": held() === id }} style={{ width: `${box().w}px`, height: `${box().h}px`, "z-index": box().badge !== undefined && t.edit() === "shelf" && held() !== id ? 7 - bar.order().indexOf(id) : undefined }}>
         <div ref={inner}>
           <div ref={go} class="ts-go">
             <div class="ts-wig" classList={{ "vc-sel": pulls.isOut(id) }} style={{ "--ts-i": ids().indexOf(id) % 5 }}>
@@ -149,12 +156,15 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
                   queueMicrotask(() => key.focus());
                 }}
               >
-                <Show when={inst()}>
+                <Show when={t.L().phone}>
+                  <BarValue t={t} bar={bar} id={id} held={held() === id} />
+                </Show>
+                <Show when={!t.L().phone && inst()}>
                   {(i) => <ValueCard inst={i()} size="S" form="shelf" w={t.L().slot.w} h={t.L().slot.h} active={t.shelfLive} chrome={t.chrome} widgetReg={t.ctx.widgetReg} />}
                 </Show>
               </button>
               <Show when={t.edit() === "shelf"}>
-                <button type="button" class="ts-bdg ts-rm" aria-label={`Take ${t.nameOf(id)} off the shelf`} onClick={() => t.changeShelf((c) => removeFromRow(c, "shelf", id))}>
+                <button type="button" class="ts-bdg ts-rm" style={box().badge === undefined ? undefined : { left: `${box().badge}px` }} aria-label={`Take ${t.nameOf(id)} off the shelf`} onClick={() => t.changeShelf((c) => removeFromRow(c, "shelf", id))}>
                   <span><Minus size={15} /></span>
                 </button>
               </Show>
@@ -165,16 +175,26 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
     );
   };
 
+  /** The badge that takes it off stands at the end of its name. */
+  const badgeX = (id: string): number => {
+    const s = bar.stand(id);
+    return s ? Math.min(s.x + s.w + 2, t.L().panel.w - 18) - bar.slot(id).x - 22 : 0;
+  };
+
   /** Edit mode: carry a value to another place on the shelf. */
   const bindReorder = (el: HTMLElement, id: string): (() => void) => {
     let from = { x: 0, y: 0 };
     let order: string[] = [];
+    let mid = { x: 0, y: 0 };
     const finish = (vx: number, vy: number, keep: boolean): void => {
       const final = keep ? order : untrack(t.shelf);
       const goal = goals(final).get(id) ?? from;
       void placer.drop(id, goal, vx, vy);
       if (keep) t.changeShelf((c) => moveInRow(c, "shelf", id, before(final, id)));
-      setHeld(null);
+      batch(() => {
+        setHeld(null);
+        bar.setOrder(null);
+      });
       placer.place(goals(untrack(ids)), true);
     };
     return bindDrag(el, {
@@ -184,6 +204,11 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
       moving: () => t.edit() === "shelf" && placer.moving(id),
       onStart() {
         order = [...ids()];
+        const l = untrack(t.L);
+        const s = untrack(() => bar.stand(id));
+        const q = untrack(() => bar.slot(id));
+        // On a phone the values are narrower than their part of the shelf.
+        mid = l.phone && s ? { x: s.x + s.w / 2 - q.x, y: q.h / 2 } : { x: l.slot.w / 2, y: l.slot.h / 2 };
         setHeld(id);
         from = placer.lift(id);
       },
@@ -192,10 +217,11 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
         const x = from.x + d.dx;
         const y = from.y + d.dy;
         placer.drag(id, x, y);
-        const at = slotAt(l, x + l.slot.w / 2, y + l.slot.h / 2);
+        const at = slotAt(l, x + mid.x, y + mid.y);
         if (at === order.indexOf(id)) return;
         order = placed(order, id, at);
         placer.place(goals(order), true);
+        if (l.phone) bar.setOrder(order);
       },
       onEnd: (d) => finish(d.vx, d.vy, true),
       onCancel: () => finish(0, 0, false),
@@ -203,7 +229,7 @@ export const Shelf: Component<{ t: Touch; pulls: Pulls; ref: (el: HTMLElement) =
   };
 
   return (
-    <div ref={p.ref} class="ts-shelf" role="group" aria-label="Shelf" inert={t.ctx.isOpen()}>
+    <div ref={p.ref} class="ts-shelf" role="group" aria-label="Shelf" inert={t.ctx.isOpen() || t.ctx.tucked()}>
       <For each={ids()}>{(id) => <ShelfValue id={id} />}</For>
       <Show when={ids().length === 0}>
         <button ref={(el) => onCleanup(t.ctx.open.track(el, (v) => ({ opacity: 1 - ramp(0, 0.3, v) })))} type="button" class="ts-none" onClick={() => addToShelf(t)}>
@@ -230,21 +256,11 @@ export function toggleOnShelf(t: Touch, id: string): void {
   });
 }
 
-/** GPS and link: quiet when fine, plain words when not. */
+/** GPS and link on a side shelf. */
 const Health: Component<{ t: Touch }> = (p) => {
-  const env = useValueEnv();
-  const gps = createMemo<string | null>(() => {
-    const s = p.t.ctx.gps();
-    if (s === "fix") return null;
-    const age = env.fixAge();
-    return s === "stale" && age !== null ? ageText(age) : s === "stale" ? "Old" : s === "acquiring" ? "Wait" : "None";
-  });
-  const link = createMemo<string | null>(() => {
-    if (p.t.ctx.link() === "connected") return null;
-    const age = env.linkAge();
-    return age === null ? "None" : ageText(age);
-  });
-  // Without the link nothing is known about the GPS either.
+  const bad = createHealth(p.t);
+  const gps = (): string | null => (bad()?.kind === "gps" ? bad()!.text : null);
+  const link = (): string | null => (bad()?.kind === "link" ? bad()!.text : null);
   return (
     <div class="ts-health" role="status">
       <Show when={link() === null} fallback={<LinkBad text={link() ?? ""} />}>
@@ -268,19 +284,17 @@ const LinkBad: Component<{ text: string }> = (p) => (
   </span>
 );
 
-/** Everything on the shelf that is not a value. Fades as the panel opens. */
+/** Everything on a side shelf that is not a value. Fades as the panel opens. */
 export const ShelfEnds: Component<{ t: Touch; menuOpen: boolean; onMenu: () => void }> = (p) => {
   const { t } = p;
   let el!: HTMLDivElement;
   onMount(() => onCleanup(t.ctx.open.track(el, (v) => ({ opacity: 1 - ramp(0, 0.3, v) }))));
   return (
-    <div ref={el} class="ts-ends" style={{ width: t.L().phone ? "100%" : `${t.L().shelf}px` }} inert={t.ctx.isOpen()}>
+    <div ref={el} class="ts-ends" style={{ width: `${t.L().shelf}px` }} inert={t.ctx.isOpen()}>
       <Health t={t} />
-      <Show when={!t.L().phone}>
-        <div class="ts-foot">
-          <ShelfButtons t={t} menuOpen={p.menuOpen} onMenu={p.onMenu} />
-        </div>
-      </Show>
+      <div class="ts-foot">
+        <ShelfButtons t={t} menuOpen={p.menuOpen} onMenu={p.onMenu} />
+      </div>
     </div>
   );
 };

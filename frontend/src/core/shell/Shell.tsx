@@ -39,15 +39,20 @@ export function restingCovers(o: {
   insets: Insets;
   panelW: number;
   yielded: boolean;
-}): { phone: boolean; closed: Partial<Cover>; open: Partial<Cover> } {
+}): { phone: boolean; closed: Partial<Cover>; tucked: Partial<Cover>; open: Partial<Cover> } {
   const phone = isPhoneShape(o.size.w, o.size.h);
   if (!o.coarse && !phone) {
     const l = pcLayout(o.size, o.panelW);
     const strip = o.yielded ? 0 : l.strip.h;
-    return { phone, closed: { bottom: strip }, open: { bottom: strip, right: l.panel.w } };
+    return { phone, closed: { bottom: strip }, tucked: { bottom: strip }, open: { bottom: strip, right: l.panel.w } };
   }
   const l = touchLayout(o.size, o.shelf, o.insets);
-  return { phone, closed: o.yielded ? {} : touchCover(l, false), open: touchCover(l, true) };
+  return {
+    phone,
+    closed: o.yielded ? {} : touchCover(l, false),
+    tucked: o.yielded ? {} : touchCover(l, false, true),
+    open: touchCover(l, true),
+  };
 }
 
 export const Shell: Component<ShellProps> = (p) => {
@@ -81,16 +86,20 @@ export const Shell: Component<ShellProps> = (p) => {
     }),
   );
 
+  const shut = () => (ctx.tucked() ? covers().tucked : covers().closed);
   createEffect(() => {
     if (ctx.size().w === 0) return;
-    setCover("dashboard", ctx.isOpen() ? covers().open : covers().closed);
+    setCover("dashboard", ctx.isOpen() ? covers().open : shut());
   });
   onCleanup(() => setCover("dashboard", null));
   // The map's buttons slide in step with the panel.
   onCleanup(
     trackCover("dashboard", ctx.open, (v) => {
       const c = untrack(covers);
-      const mix = (e: keyof Cover) => (c.closed[e] ?? 0) + ((c.open[e] ?? 0) - (c.closed[e] ?? 0)) * v;
+      const low = untrack(ctx.low);
+      // Down to the tab the shelf gives less than the finger travels.
+      const [to, k] = v < 0 ? [c.tucked, low < 0 ? Math.min(1, v / low) : 0] : [c.open, v];
+      const mix = (e: keyof Cover) => (c.closed[e] ?? 0) + ((to[e] ?? 0) - (c.closed[e] ?? 0)) * k;
       return { right: mix("right"), bottom: mix("bottom") };
     }),
   );
@@ -99,7 +108,7 @@ export const Shell: Component<ShellProps> = (p) => {
   // was, on top, rather than being squeezed into it.
   const rect = createMemo((): ShellRect => {
     const { w, h } = ctx.size();
-    const c = ctx.isOpen() && !covers().phone ? covers().open : covers().closed;
+    const c = ctx.isOpen() && !covers().phone ? covers().open : shut();
     const i = insets();
     const left = Math.max(i.left, cover().left); // a list docked at the left
     return {

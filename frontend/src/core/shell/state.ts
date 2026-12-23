@@ -3,6 +3,7 @@
 
 import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
 import { owningTab } from "../chrome/config";
+import { deviceSetting } from "../persist";
 import type { ShellCtx } from "./ctx";
 import { createMotion, SPRING } from "./motion";
 
@@ -30,9 +31,13 @@ export function createShellState(d: ShellDeps): ShellState {
   const [isOpen, setIsOpen] = createSignal(false);
   const [request, setRequest] = createSignal<{ tab: string; n: number }>();
   const open = createMotion(0, SPRING.sheet);
+  const [stage, setStage] = deviceSetting<0 | 1>("shell.shelfStage", { coerce: (raw) => (raw === 0 ? 0 : 1) });
+  const [low, setLowTo] = createSignal(0);
+  const tucked = (): boolean => stage() === 0 && low() < 0;
+  const shut = (): number => (tucked() ? low() : 0);
   const setOpen = (yes: boolean, velocity?: number): void => {
     setIsOpen(yes);
-    void open.to(yes ? 1 : 0, velocity === undefined ? undefined : { velocity });
+    void open.to(yes ? 1 : untrack(shut), velocity === undefined ? undefined : { velocity });
   };
   return {
     setSize,
@@ -50,6 +55,15 @@ export function createShellState(d: ShellDeps): ShellState {
       open,
       isOpen,
       setOpen,
+      tucked,
+      setTucked: (yes) => void setStage(yes ? 0 : 1),
+      shut,
+      low,
+      setLow(v) {
+        if (v === untrack(low)) return;
+        setLowTo(v);
+        if (!untrack(isOpen) && open.target() !== untrack(shut)) open.set(untrack(shut));
+      },
       show(id) {
         if (d.openTool?.(id)) return;
         const tab = owningTab(untrack(d.chrome), id);

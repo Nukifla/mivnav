@@ -10,10 +10,26 @@
 
 import type { Stage } from "./types";
 
+/* What the bar shares with its twin at the bottom edge, a phone's shelf
+   (touch/bar.ts). Change it here and both follow. */
 /** Height and width of the tab. */
 export const TAB = 38;
 export const TAB_W = 180;
-const MORPH = 56;
+/** Size of a number in the tab, px. */
+export const TAB_FS = 18;
+/** The unit after a big number, em of the number, and the gap before it, em of
+ * the unit. The same in the tab, so it shrinks with its number. */
+export const UNIT_EM = 0.48;
+export const UNIT_GAP = 0.14;
+/** Left edge of the tab's two numbers. */
+export const TAB_X = [38, 110] as const;
+/** The least finger travel between tab and small. */
+export const MORPH = 56;
+export const ROUND = 18;
+/** The small bar on a phone: with one row and with two, and the line between. */
+export const ROW_H = 62;
+export const ROWS_H = 104;
+export const RULE_Y = 60;
 /** Above the top edge, its shadow too. */
 export const GONE = -36;
 /** Spare plate above the screen, for pulling further than there is content. */
@@ -57,9 +73,9 @@ export interface Geo {
   k0: number;
 }
 
-const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const smooth = (a: number, b: number, v: number) => {
+export const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+export const smooth = (a: number, b: number, v: number) => {
   const t = clamp((v - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
@@ -76,7 +92,7 @@ export function layout(o: { avail: number; height: number; pc: boolean; phone: b
   const w = barWidth(o.avail, pc, o.phone);
   const two = w < 540;
   const narrow = w < 335;
-  const head = two ? (pc ? 86 : 104) : pc ? 48 : 62;
+  const head = two ? (pc ? 86 : ROWS_H) : pc ? 48 : ROW_H;
   const small = Math.max(TAB + MORPH, head);
   const row = pc ? 27 : 44;
   const button = pc ? 32 : 56;
@@ -123,16 +139,25 @@ export function pulled(g: Geo, v: number, most: Stage): number {
 
 /** Px per second. From here on a throw goes at least one stage its own way,
  * however short it was. */
-const FLICK = 350;
-/** Where a pull let go at `v` with speed `vy` ends: the stage nearest to
- * `heading`, the place that speed carries it to. */
-export function landing(g: Geo, v: number, vy: number, heading: number, most: Stage): Stage {
-  const stages = ([0, 1, 2] as const).filter((s) => s <= most);
-  const near = stages.reduce((a, b) => (Math.abs(stopOf(g, b) - heading) < Math.abs(stopOf(g, a) - heading) ? b : a));
-  if (vy > FLICK) return stages.find((s) => s >= near && stopOf(g, s) > v) ?? most;
-  if (vy < -FLICK) return stages.reverse().find((s) => s <= near && stopOf(g, s) < v) ?? 0;
+export const FLICK = 350;
+/** Where a pull let go at `v` with speed `vy` ends, of these rising `stops`:
+ * the one nearest to `heading`, the place that speed carries it to. */
+export function landAt(stops: readonly number[], v: number, vy: number, heading: number): number {
+  const all = stops.map((_, i) => i);
+  const near = all.reduce((a, b) => (Math.abs(stops[b]! - heading) < Math.abs(stops[a]! - heading) ? b : a));
+  if (vy > FLICK) return all.find((i) => i >= near && stops[i]! > v) ?? all.length - 1;
+  if (vy < -FLICK) return all.reverse().find((i) => i <= near && stops[i]! < v) ?? 0;
   return near;
 }
+export const landing = (g: Geo, v: number, vy: number, heading: number, most: Stage): Stage =>
+  landAt(([0, 1, 2] as const).filter((s) => s <= most).map((s) => stopOf(g, s)), v, vy, heading) as Stage;
+
+/* How the parts come and go, over 0 tab … 1 small. */
+/** What only the bigger bar has. */
+export const showMore = (a: number): number => smooth(0.4, 0.95, a);
+/** What only the tab has. */
+export const showLess = (a: number): number => 1 - smooth(0.2, 0.7, a);
+export const showGrip = (a: number): number => smooth(0.6, 1, a);
 
 const n = (x: number) => String(Math.round(x * 1000) / 1000);
 const move = (x: number, y: number, more = "") => `translate3d(${n(x)}px,${n(y)}px,0)${more}`;
@@ -164,18 +189,16 @@ export const pose = {
   },
   distance: (g: Geo, v: number) => {
     const a = grown(g, v);
-    return { transform: move(lerp(g.k0 + 38, g.dx, a), lerp(13, g.cy - g.fs / 2, a), ` scale(${n(lerp(18 / g.fs, 1, a))})`) };
+    return { transform: move(lerp(g.k0 + TAB_X[0], g.dx, a), lerp(13, g.cy - g.fs / 2, a), ` scale(${n(lerp(TAB_FS / g.fs, 1, a))})`) };
   },
   /** `shift`: room for a word before it in the tab. */
   time: (g: Geo, v: number, shift: number) => {
     const a = grown(g, v);
-    return { transform: move(lerp(g.k0 + 110 + shift, g.tx, a), lerp(13, g.ty, a), ` scale(${n(lerp(15.5 / g.vf, 1, a))})`) };
+    return { transform: move(lerp(g.k0 + TAB_X[1] + shift, g.tx, a), lerp(13, g.ty, a), ` scale(${n(lerp(15.5 / g.vf, 1, a))})`) };
   },
-  /** What only the bigger bar has. */
-  more: (g: Geo, v: number) => ({ opacity: smooth(0.4, 0.95, grown(g, v)) }),
-  /** What only the tab has. */
-  less: (g: Geo, v: number) => ({ opacity: 1 - smooth(0.2, 0.7, grown(g, v)) }),
+  more: (g: Geo, v: number) => ({ opacity: showMore(grown(g, v)) }),
+  less: (g: Geo, v: number) => ({ opacity: showLess(grown(g, v)) }),
   /** Rides on the button at the edge. */
-  grip: (g: Geo, v: number) => ({ opacity: smooth(0.6, 1, grown(g, v)) }),
+  grip: (g: Geo, v: number) => ({ opacity: showGrip(grown(g, v)) }),
   line: (_g: Geo, v: number) => ({ opacity: clamp((v - GONE) / (TAB - GONE), 0, 1) }),
 };
