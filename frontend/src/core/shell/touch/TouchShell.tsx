@@ -7,6 +7,7 @@ import { createEffect, createRenderEffect, createSignal, on, onCleanup, onMount,
 import { useBackDismiss } from "../../chrome/backStack";
 import type { ShellCtx } from "../ctx";
 import { createMotion, SPRING } from "../motion";
+import { ROUND, showGrip } from "../nav/layout";
 import { BigCard } from "./Big";
 import { MenuList } from "./MenuList";
 import { Pages } from "./Pages";
@@ -14,6 +15,8 @@ import { createPulls } from "./pulls";
 import { PullCards } from "./Pulls";
 import { AskRemove, Sheets } from "./Sheets";
 import { Shelf, ShelfButtons, ShelfEnds } from "./Shelf";
+import { barEdge, barGrown, type Stop } from "./bar";
+import { BarEnds, BarShade, bindOutline, createBar, follow } from "./shelfBar";
 import { createTouch } from "./touch";
 import "./touch.css";
 
@@ -21,13 +24,17 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
   const ctx = props.ctx;
   const t = createTouch(ctx);
   const pulls = createPulls(t);
+  const bar = createBar(t);
   const [menu, setMenu] = createSignal(false);
   let root!: HTMLDivElement;
   let probe!: HTMLDivElement;
   let away!: HTMLDivElement;
   let mover!: HTMLDivElement;
   let grip!: HTMLButtonElement;
+  let handle!: HTMLElement;
+  let cut!: HTMLDivElement;
   let panel!: HTMLDivElement;
+  let body!: HTMLDivElement;
 
   t.onBegin(() => {
     setMenu(false);
@@ -37,7 +44,8 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
   // Opened by the app itself. Before the movement is made, so its values know
   // where to go.
   createRenderEffect(on(ctx.isOpen, () => t.begin(), { defer: true }));
-  onCleanup(ctx.open.onRest((v) => v < 0.002 && pulls.restorePins()));
+  const card = (): boolean => !untrack(ctx.isOpen) && !untrack(ctx.tucked);
+  onCleanup(ctx.open.onRest((v) => v < 0.002 && card() && pulls.restorePins()));
 
   // Lowest first: Back and Escape close the last one that opened.
   useBackDismiss(ctx.isOpen, () => t.open(false));
@@ -75,10 +83,13 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
     onCleanup(
       ctx.open.track(mover, (v) => {
         const l = untrack(t.L);
-        const at = ((1 - v) * l.span).toFixed(2);
+        const at = (l.phone ? l.panel.h - barEdge(l, v) : (1 - v) * l.span).toFixed(2);
         return { transform: l.phone ? `translate3d(0px, ${at}px, 0)` : `translate3d(${at}px, 0px, 0)` };
       }),
     );
+    bindOutline(t, bar, { left: cut, right: panel, body });
+    // Only the card has a handle, the tab has not.
+    follow(t, [[handle, (v) => ({ opacity: showGrip(barGrown(untrack(t.L), v)) })]]);
     onCleanup(
       slide.track(away, (v) => {
         const l = untrack(t.L);
@@ -96,7 +107,7 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
             if (untrack(ctx.isOpen)) t.open(false);
             t.setEdit("");
           }
-          void slide.to(y ? 1 : 0).then(() => !untrack(ctx.yielded) && !untrack(ctx.isOpen) && pulls.restorePins());
+          void slide.to(y ? 1 : 0).then(() => !untrack(ctx.yielded) && card() && pulls.restorePins());
         },
         { defer: true },
       ),
@@ -110,7 +121,7 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
           if (v > 0) t.begin();
           ctx.open.set(v);
           slide.set(slide.target());
-          void ctx.open.to(untrack(ctx.isOpen) ? 1 : 0);
+          void ctx.open.to(untrack(ctx.isOpen) ? 1 : untrack(ctx.shut));
           pulls.relay();
           setMenu(false);
         },
@@ -137,11 +148,21 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
     };
     window.addEventListener("pointerdown", outside, true);
     onCleanup(() => window.removeEventListener("pointerdown", outside, true));
-    if (!untrack(ctx.isOpen)) pulls.restorePins();
+    if (card()) pulls.restorePins();
   });
+  const tab = (): boolean => ctx.tucked() && !ctx.isOpen();
+  const press = (): void => (tab() ? t.go(1) : t.open(!ctx.isOpen()));
+  const onKey = (e: KeyboardEvent): void => {
+    if (t.L().low >= 0) return;
+    const now = ctx.isOpen() ? 2 : ctx.tucked() ? 0 : 1;
+    const to = e.key === "ArrowUp" ? now + 1 : e.key === "ArrowDown" ? now - 1 : -1;
+    if (to < 0 || to > 2) return;
+    e.preventDefault();
+    t.go(to as Stop);
+  };
 
   return (
-    <div ref={root} class="ts" data-phone={t.L().phone ? "" : undefined} data-edit={t.edit() || undefined} data-full={(ctx.chrome().shell?.shelf.length ?? 0) >= 7 ? "" : undefined}>
+    <div ref={root} class="ts" data-phone={t.L().phone ? "" : undefined} data-edit={t.edit() || undefined} data-bent={t.bent() ? "" : undefined} data-risen={t.risen() ? "" : undefined} data-full={(ctx.chrome().shell?.shelf.length ?? 0) >= 7 ? "" : undefined} style={{ "--ts-round": `${ROUND}px` }}>
       <div ref={probe} class="ts-probe" />
       <div ref={away} class="ts-fill" inert={ctx.yielded()}>
         <PullCards t={t} pulls={pulls} />
@@ -155,16 +176,35 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
           class="ts-mover"
           style={{ left: `${t.L().panel.x}px`, top: `${t.L().panel.y}px`, width: `${t.L().panel.w}px`, height: `${t.L().panel.h}px` }}
         >
-          <button ref={grip} type="button" class="ts-grip" aria-label={ctx.isOpen() ? "Close dashboard" : "Open dashboard"} aria-expanded={ctx.isOpen()} onClick={() => t.open(!ctx.isOpen())}>
-            <i />
+          <Show when={t.L().phone}>
+            <BarShade t={t} bar={bar} />
+          </Show>
+          <button
+            ref={grip}
+            type="button"
+            class="ts-grip"
+            classList={{ "ts-tab": tab() }}
+            style={tab() ? { width: `${Math.max(210, bar.tab().w + 30)}px` } : undefined}
+            aria-label={ctx.isOpen() ? "Close dashboard" : tab() ? "Show the shelf" : "Open dashboard"}
+            aria-expanded={ctx.isOpen()}
+            onClick={press}
+            onKeyDown={onKey}
+          >
+            <i ref={handle} />
           </button>
-          <div ref={panel} class="ts-panel" role="region" aria-label="Dashboard">
-            <Pages t={t} />
-            <Shelf t={t} pulls={pulls} ref={() => {}} />
-            <ShelfEnds t={t} menuOpen={menu()} onMenu={() => setMenu((m) => !m)} />
-            <BigCard t={t} />
-            <Sheets t={t} />
-            <AskRemove t={t} />
+          <div ref={cut} class="ts-cut">
+            <div ref={panel} class="ts-panel" role="region" aria-label="Dashboard">
+              <div ref={body} class="ts-body">
+                <Pages t={t} />
+                <Shelf t={t} pulls={pulls} bar={bar} ref={() => {}} />
+                <Show when={t.L().phone} fallback={<ShelfEnds t={t} menuOpen={menu()} onMenu={() => setMenu((m) => !m)} />}>
+                  <BarEnds t={t} bar={bar} />
+                </Show>
+                <BigCard t={t} />
+                <Sheets t={t} />
+                <AskRemove t={t} />
+              </div>
+            </div>
           </div>
         </div>
       </div>

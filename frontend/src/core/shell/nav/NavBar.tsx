@@ -13,7 +13,7 @@ import { emWidth, fitNumber } from "../values/fit";
 import { AnchorButtons, AnchorDetail } from "./AnchorDetail";
 import { headView, isNear, tabNote, type HeadView, type TabNote } from "./head";
 import { Glyph } from "./icons";
-import { edgeAt, GONE, landing, layout, pose, pulled, stopOf, type Geo } from "./layout";
+import { edgeAt, GONE, landing, layout, pose, pulled, ROUND, RULE_Y, stopOf, TAB_FS, TAB_X, UNIT_EM, UNIT_GAP, type Geo } from "./layout";
 import { NavLine } from "./NavLine";
 import { RouteButtons, RouteDetail } from "./RouteDetail";
 import type { NavBarApi, NavSource, ShellRect, Stage } from "./types";
@@ -37,7 +37,7 @@ export interface NavBarProps {
 }
 
 const SPRING = { stiffness: 380, damping: 37 };
-const UNIT = { em: 0.48, gapEm: 0.07 };
+const UNIT = { em: UNIT_EM, gapEm: UNIT_EM * UNIT_GAP };
 
 const asStage = (raw: unknown): Stage => (raw === 0 || raw === 2 ? raw : 1);
 
@@ -222,7 +222,7 @@ export const NavBar: Component<NavBarProps> = (p) => {
     const n = note();
     if (!n) return 14;
     // Value and note share 180 px less the icon.
-    const used = 38 + (emWidth(n.value, 600, -0.045) + emWidth(n.unit, 500) * 0.55) * 18 + 10;
+    const used = TAB_X[0] + (emWidth(n.value, 600, -0.045) + emWidth(n.unit, 500) * 0.55) * TAB_FS + 10;
     return Math.max(10.5, Math.min(14, Math.floor(((170 - used) / emWidth(n.note, 600)) * 2) / 2));
   });
   const near = createMemo(() => {
@@ -254,7 +254,7 @@ export const NavBar: Component<NavBarProps> = (p) => {
       <div
         ref={wrap}
         class="nb-wrap"
-        style={{ left: `${Math.round((p.rect.width - geo().w) / 2)}px`, width: `${geo().w}px`, "--plate": `${geo().plate}px` }}
+        style={{ left: `${Math.round((p.rect.width - geo().w) / 2)}px`, width: `${geo().w}px`, "--plate": `${geo().plate}px`, "--round": `${p.coarse ? ROUND : 12}px`, "--tab-fs": `${TAB_FS}px`, "--unit": `${UNIT_EM}em`, "--unit-gap": `${UNIT_GAP}em` }}
         onClick={onClick}
       >
         <div class="nb-shade" data-side="l"><i ref={(e) => (el.shadeL = e)} /></div>
@@ -316,7 +316,7 @@ export const NavBar: Component<NavBarProps> = (p) => {
                   class="nb-rule"
                   style={
                     geo().two
-                      ? { left: "14px", top: `${geo().pc ? 50 : 60}px`, width: `${geo().w - 28}px`, height: "1px" }
+                      ? { left: "14px", top: `${geo().pc ? 50 : RULE_Y}px`, width: `${geo().w - 28}px`, height: "1px" }
                       : { left: `${geo().tx - 14}px`, top: `${geo().cy - 14}px`, width: "1px", height: "28px" }
                   }
                 />

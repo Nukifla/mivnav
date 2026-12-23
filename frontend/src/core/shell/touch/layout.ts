@@ -2,6 +2,8 @@
 // means. Pure: px in, px out, no DOM.
 
 import { SHELF_MAX, type Size } from "../config";
+import { barWidth, TAB } from "../nav/layout";
+import { barHeight, barSlots, HOME, lowOf } from "./bar";
 
 export interface Insets {
   top: number;
@@ -25,13 +27,16 @@ export interface TouchLayout {
   gap: number;
   /** How much of the pane the closed shelf takes from its edge. */
   shelf: number;
+  /** The same tucked away to a tab (phone), and `open` there: see ./bar.ts. */
+  tab: number;
+  low: number;
   /** The whole panel, where it is when open. */
   panel: Box;
   /** How far the panel travels from closed to open. */
   span: number;
   /** One value on the shelf, and where each sits inside the panel. */
   slot: { w: number; h: number };
-  slots: { x: number; y: number }[];
+  slots: { x: number; y: number; w?: number; h?: number }[];
   /** The grid of a page. */
   cols: number;
   cw: number;
@@ -59,26 +64,32 @@ export function touchLayout(size: { w: number; h: number }, shelfCount: number, 
   const { w: W, h: H } = size;
   const n = Math.min(shelfMax(W, H), Math.max(0, Math.floor(shelfCount)));
   if (isPhoneShape(W, H)) {
-    const shelf = 100 + safe.bottom;
+    // The route bar's width and place (nav/layout.ts), so the two are twins.
+    const w = Math.min(barWidth(W - safe.left - safe.right, false, true), W);
+    const home = Math.max(HOME, safe.bottom);
+    const shelf = barHeight(n) + home;
     const top = Math.min(74 + safe.top, Math.max(0, H - shelf - 1));
-    const slot = { w: (W - safe.left - safe.right) / Math.max(1, n), h: 70 };
+    const span = H - top - shelf;
+    const slots = barSlots(n, w);
     const cols = 2;
-    const padX = 16;
+    const padX = 12;
     return {
       phone: true,
       gap: GAP,
       shelf,
-      panel: { x: 0, y: top, w: W, h: H - top },
-      span: H - top - shelf,
-      slot,
-      slots: Array.from({ length: n }, (_, i) => ({ x: safe.left + i * slot.w, y: 26 })),
+      tab: n ? TAB + home : shelf,
+      low: n ? lowOf(shelf, TAB + home, span) : 0,
+      panel: { x: safe.left + Math.round((W - safe.left - safe.right - w) / 2), y: top, w, h: H - top },
+      span,
+      slot: { w: Math.min(w, ...slots.map((s) => s.w)), h: 44 },
+      slots,
       cols,
-      cw: (W - padX * 2 - GAP * (cols - 1)) / cols,
+      cw: (w - padX * 2 - GAP * (cols - 1)) / cols,
       ch: 114,
       padX,
-      padTop: 84,
+      padTop: 70,
       padBottom: 12 + safe.bottom,
-      head: { top: 24, h: 52 },
+      head: { top: 13, h: 52 },
     };
   }
   const y0 = 44 + safe.top;
@@ -97,6 +108,8 @@ export function touchLayout(size: { w: number; h: number }, shelfCount: number, 
     phone: false,
     gap: GAP,
     shelf,
+    tab: shelf,
+    low: 0,
     panel: { x: W - dw, y: 0, w: dw, h: H },
     span: dw - shelf,
     slot,
@@ -112,8 +125,8 @@ export function touchLayout(size: { w: number; h: number }, shelfCount: number, 
 }
 
 /** What the dashboard hides of the chart at rest, for `setCover`. */
-export function touchCover(l: TouchLayout, open: boolean): { right: number } | { bottom: number } {
-  return l.phone ? { bottom: open ? l.panel.h : l.shelf } : { right: open ? l.panel.w : l.shelf };
+export function touchCover(l: TouchLayout, open: boolean, tucked = false): { right: number } | { bottom: number } {
+  return l.phone ? { bottom: open ? l.panel.h : tucked ? l.tab : l.shelf } : { right: open ? l.panel.w : l.shelf };
 }
 
 /** A card's size in px. */
@@ -179,12 +192,13 @@ export function landsOnPage(x: number, v: number, from: number, min: number, max
   return clamp(Math.round(x + v * 0.13), Math.max(min, o - 1), Math.min(max, o + 1));
 }
 
-/** The place on the shelf nearest to a value held with its middle at (x, y). */
-export function slotAt(l: Pick<TouchLayout, "slot" | "slots">, x: number, y: number): number {
+/** The place on the shelf nearest to a value held with its middle at (x, y).
+ * A phone's rows are low and wide, so there a step up counts double. */
+export function slotAt(l: Pick<TouchLayout, "slot" | "slots"> & { phone?: boolean }, x: number, y: number): number {
   let best = 0;
   let d = Infinity;
   l.slots.forEach((s, i) => {
-    const e = Math.hypot(s.x + l.slot.w / 2 - x, s.y + l.slot.h / 2 - y);
+    const e = Math.hypot(s.x + (s.w ?? l.slot.w) / 2 - x, (s.y + (s.h ?? l.slot.h) / 2 - y) * (l.phone ? 2 : 1));
     if (e < d) {
       d = e;
       best = i;

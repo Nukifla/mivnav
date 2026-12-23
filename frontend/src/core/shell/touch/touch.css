@@ -76,9 +76,57 @@
   box-shadow: var(--t-sh);
   pointer-events: auto;
 }
-[data-phone] .ts-panel {
+.ts-cut,
+.ts-body {
+  display: contents;
+}
+/* A phone's shelf is the route bar's twin: two nested boxes cut it to the
+   tab's width, and its shadow is two halves (nav.css). */
+[data-phone] .ts-cut {
+  position: absolute;
   inset: 0 0 -80px;
-  border-radius: 26px 26px 0 0;
+  display: block;
+  overflow: hidden;
+  overflow: clip;
+  border-top-left-radius: var(--ts-round);
+}
+[data-phone] .ts-panel {
+  inset: 0;
+  border-radius: 0 var(--ts-round) 0 0;
+  box-shadow: none;
+}
+[data-phone] .ts-body {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.ts-half {
+  position: absolute;
+  top: -40px;
+  bottom: -80px;
+  width: calc(50% + 40px);
+  overflow: hidden;
+  overflow: clip;
+}
+.ts-half > i {
+  position: absolute;
+  top: 40px;
+  bottom: 0;
+  width: calc(100% + 60px);
+  border-radius: var(--ts-round) var(--ts-round) 0 0;
+  box-shadow: var(--t-sh);
+}
+.ts-half[data-side="l"] {
+  left: -40px;
+}
+.ts-half[data-side="l"] > i {
+  left: 40px;
+}
+.ts-half[data-side="r"] {
+  right: -40px;
+}
+.ts-half[data-side="r"] > i {
+  right: 40px;
 }
 .ts-grip {
   position: absolute;
@@ -111,19 +159,27 @@
 }
 [data-phone] .ts-grip {
   z-index: 2;
-  left: calc(50% - 95px);
-  top: -22px;
-  width: 190px;
+  left: 50%;
+  top: -26px;
+  width: 140px;
   height: 46px;
+  translate: -50% 0;
+}
+/* All of the tab above the strip the phone keeps for itself. */
+[data-phone] .ts-tab {
+  top: -22px;
+  height: 60px;
 }
 [data-phone] .ts-grip::before {
   display: none;
 }
 [data-phone] .ts-grip > i {
-  left: 70px;
-  top: 29px;
-  width: 50px;
+  left: 50px;
+  top: 32px;
+  width: 40px;
   height: 4px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--color-fg-2) 55%, var(--color-chrome-2));
 }
 
 /* ---- the shelf ---- */
@@ -170,9 +226,103 @@
   pointer-events: auto;
 }
 [data-phone] .ts-none {
-  top: 26px;
+  top: 6px;
   width: 100%;
-  height: 70px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+[data-phone] :is(.ts-val > div, .ts-go, .ts-val .ts-wig, .ts-key) {
+  width: 100%;
+  height: 100%;
+}
+/* A value on a phone: its places are written by shelfBar.tsx. */
+.vc[data-form="bar"] {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  contain: size layout style;
+  background: none;
+}
+[data-form="bar"] > * {
+  transform-origin: 0 0;
+}
+.vc[data-form="bar"] .vc-nm > b {
+  display: inline-block;
+  line-height: var(--lh);
+}
+.vc[data-form="bar"] .vc-nm > small {
+  display: inline-block;
+  margin-left: 0.14em;
+  transform-origin: 0 80%;
+}
+.ts-pl {
+  pointer-events: none;
+  position: absolute;
+  inset: -24px;
+  background: var(--v-bg);
+  opacity: 0;
+  transition: opacity 0.16s;
+}
+[data-u] > .ts-pl {
+  opacity: 1;
+}
+:is(.vc-sel, .ts-key:active, .ts-lift) [data-form="bar"]:not([data-u]) > .ts-pl {
+  background: var(--t-cd);
+  opacity: 1;
+}
+.ts-nm,
+.ts-age {
+  position: absolute;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 1.3;
+  margin-top: -0.15em;
+  font-weight: 500;
+  color: var(--v-in2);
+}
+.ts-age {
+  overflow: visible;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--v-ntl);
+}
+.ts-rule {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  background: color-mix(in oklab, var(--color-fg-2) 14%, var(--color-chrome-2));
+  pointer-events: none;
+}
+.ts-marks {
+  pointer-events: none;
+}
+.ts-low {
+  opacity: 0;
+}
+/* On the way up a number leaves its name, and its plate closes round it. */
+.ts:not([data-bent]) :is(.ts-nm, .ts-age, .ts-rule, .ts-marks) {
+  transition: opacity 0.16s 0.1s;
+}
+.ts[data-risen] :is(.ts-nm, .ts-age, .ts-rule, .ts-marks) {
+  opacity: 0;
+  transition-delay: 0s;
+}
+.ts:not([data-bent]) [data-u] > .ts-pl {
+  transition: clip-path 0.16s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts :is(.ts-nm, .ts-age, .ts-rule, .ts-marks, .ts-pl) {
+    transition: none !important;
+  }
+}
+.ts-marks > div {
+  position: absolute;
+  height: 22px;
 }
 .ts-ends {
   position: absolute;
@@ -192,17 +342,19 @@
   white-space: nowrap;
   color: var(--t-in2);
 }
-[data-phone] .ts-health {
-  left: calc(12px + env(safe-area-inset-left));
-  right: auto;
-  top: 5px;
-}
+.ts-marks span,
 .ts-health > span {
   display: flex;
   align-items: center;
   gap: 4px;
 }
-.ts-health > .ts-bad {
+.ts-marks span {
+  height: 22px;
+  box-sizing: border-box;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ts-bad {
   padding: 3px 7px;
   border-radius: 9px;
   font-weight: 600;
@@ -616,9 +768,7 @@
   height: 44px;
 }
 [data-phone] .ts-val .ts-rm {
-  left: auto;
-  right: -10px;
-  top: -16px;
+  top: -14px;
 }
 .ts-val .ts-rm > span {
   width: 24px;
@@ -666,6 +816,9 @@
 }
 .ts-sheet-b {
   padding: 4px 16px 0;
+}
+[data-phone] .ts-sheet-b {
+  padding: 4px 12px 0;
 }
 .ts :is(input, select) {
   min-width: 0;

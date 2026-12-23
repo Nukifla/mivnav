@@ -1,13 +1,14 @@
 // What the parts of the touch dashboard share: which page, which state, what
 // is on the shelf. Signals change when something is decided, never per frame.
 
-import { createMemo, createSignal, untrack, type Accessor } from "solid-js";
+import { createMemo, createRenderEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { ChromeConfig, StoredWidget } from "../../chrome/config";
 import type { Instrument } from "../../chrome/registry";
 import type { ShellCtx } from "../ctx";
 import { bindDrag, type DragInfo } from "../motion";
 import { createAhead, type Ahead } from "./ahead";
 import { trimShelf } from "../config";
+import { barLands, barPulled, calm, type Stop } from "./bar";
 import { landsOpen, NO_INSETS, rubber, shelfMax, touchLayout, type Box, type Insets, type TouchLayout } from "./layout";
 
 export type Sheet =
@@ -104,10 +105,23 @@ export interface Touch {
   warm: Accessor<boolean>;
   /** The shelf can be seen. */
   shelfLive: Accessor<boolean>;
-  /** Call before anything moves the dashboard. */
-  begin(): void;
+  /** Call before anything moves the dashboard; `shallow` when only the shelf
+   * itself moves, between tab and card. */
+  begin(shallow?: boolean): void;
   onBegin(cb: () => void): void;
   open(yes: boolean, velocity?: number): void;
+  /** A phone's three places: 0 tab, 1 card, 2 dashboard. */
+  go(to: Stop, velocity?: number): void;
+  /** Px of the screen the closed shelf takes. */
+  shutPx(): number;
+  /** On its way to or from the tab, or there. Only then do the outline and the
+   * parts of each value follow `open`: a pull up from the card, by far the
+   * most common one, moves the panel and the numbers alone. */
+  bent: Accessor<boolean>;
+  /** On the way up from the card: names and hairline are gone. */
+  risen: Accessor<boolean>;
+  /** Places changed: write them again for where `open` is now. */
+  redo(): void;
   /** Dragging `el` moves the dashboard. */
   bindOpen(el: HTMLElement, opts?: { filter?: (e: PointerEvent) => boolean; canStart?: () => boolean; scrollEl?: () => HTMLElement | undefined; noCatch?: boolean }): () => void;
   ahead: Ahead;
@@ -134,6 +148,14 @@ export function createTouch(ctx: ShellCtx): Touch {
   };
   const tabs = createMemo(() => ctx.chrome().dashboard.tabs.map((t) => t.id), [], { equals: same });
   const L = createMemo(() => touchLayout(ctx.size(), shelf().length, insets()));
+  const [bent, setBent] = createSignal(false);
+  const [risen, setRisen] = createSignal(untrack(ctx.isOpen));
+  createRenderEffect(() => ctx.setLow(L().low));
+  createRenderEffect(() => {
+    if (ctx.tucked() && !ctx.isOpen()) setBent(true);
+    setRisen(ctx.isOpen());
+  });
+  onCleanup(() => ctx.setLow(0));
   const [picked, setPicked] = createSignal("");
   const page = createMemo(() => (tabs().includes(picked()) ? picked() : (tabs()[0] ?? "")));
   const [edit, setEditTo] = createSignal<"" | "board" | "shelf">("");
@@ -157,14 +179,16 @@ export function createTouch(ctx: ShellCtx): Touch {
     setBig(null);
     setPicked(id);
   };
-  const begin = (): void => {
+  const begin = (shallow = false): void => {
     setBig(null);
     for (const cb of onBegin) cb();
     setShelfLive(true);
+    if (shallow) return;
     setWarm(true);
     ahead.hurry(0);
   };
   ctx.open.onRest((v) => {
+    setBent(untrack(ctx.tucked) && !untrack(ctx.isOpen));
     if (v < 0.002) {
       setWarm(false);
       if (untrack(edit) === "board") setEdit("");
@@ -177,8 +201,19 @@ export function createTouch(ctx: ShellCtx): Touch {
     else if (!yes) setSheet(null);
     ctx.setOpen(yes, velocity);
     // Let go where it already was going: the shell may see nothing to change.
-    const goal = yes ? 1 : 0;
+    const goal = yes ? 1 : untrack(ctx.shut);
     if (ctx.open.target() !== goal) void ctx.open.to(goal, velocity === undefined ? undefined : { velocity });
+  };
+
+  const stop = (): Stop => (untrack(ctx.isOpen) ? 2 : untrack(ctx.tucked) ? 0 : 1);
+  const go = (to: Stop, velocity?: number): void => {
+    const l = untrack(L);
+    if (to === 2) return open(true, velocity);
+    ctx.setTucked(to === 0);
+    const v = velocity === undefined ? undefined : calm(l, ctx.open.value(), untrack(ctx.shut), velocity);
+    if (untrack(ctx.isOpen) || untrack(warm)) return open(false, v);
+    begin(true);
+    void ctx.open.to(untrack(ctx.shut), v === undefined ? undefined : { velocity: v });
   };
 
   return {
@@ -217,10 +252,20 @@ export function createTouch(ctx: ShellCtx): Touch {
     warm,
     shelfLive,
     begin,
+    go,
+    bent,
+    risen,
+    shutPx: () => (ctx.tucked() ? L().tab : L().shelf),
+    redo() {
+      const m = ctx.open;
+      const run = m.moving() ? { to: m.target(), velocity: m.velocity() } : null;
+      m.set(m.value());
+      if (run) void m.to(run.to, { velocity: run.velocity });
+    },
     onBegin: (cb) => void onBegin.push(cb),
     open,
     bindOpen(el, opts) {
-      let from = 0;
+      let from: Stop = 1;
       let at0 = 0;
       const along = (d: DragInfo, k: "d" | "v"): number =>
         -(untrack(L).phone ? (k === "d" ? d.dy : d.vy) : k === "d" ? d.dx : d.vx) / untrack(L).span;
@@ -232,13 +277,28 @@ export function createTouch(ctx: ShellCtx): Touch {
         moving: opts?.noCatch ? undefined : () => ctx.open.moving(),
         onStart() {
           at0 = ctx.open.grab();
-          from = untrack(ctx.isOpen) ? 1 : 0;
-          begin();
+          from = stop();
+          // The pages wake up when the finger gets to them.
+          begin(untrack(L).low < 0 && at0 <= 0);
         },
-        onMove: (d) => ctx.open.set(rubber(at0 + along(d, "d"))),
+        onMove(d) {
+          const l = untrack(L);
+          const v = at0 + along(d, "d");
+          if (v > 0 && !untrack(warm)) begin();
+          if (l.low < 0) {
+            setBent(v < 0);
+            setRisen(v > 0.03);
+          }
+          ctx.open.set(l.phone ? barPulled(l, v) : rubber(v));
+        },
         onEnd(d) {
+          const l = untrack(L);
           const v = along(d, "v");
-          open(landsOpen(ctx.open.value(), v, from), v);
+          const p = ctx.open.value();
+          if (l.phone) {
+            go(barLands(l, p, v, from, untrack(ctx.tucked) ? 0 : 1), v);
+            setRisen(untrack(ctx.isOpen));
+          } else open(landsOpen(p, v, from === 2 ? 1 : 0), v);
         },
       });
     },

@@ -49,7 +49,7 @@ function queueOf(env: ValueEnv): SlowQueue {
 }
 
 const tickers = new WeakMap<ValueEnv, (draw: () => void) => Tick>();
-function ticksOf(env: ValueEnv): (draw: () => void) => Tick {
+export function ticksOf(env: ValueEnv): (draw: () => void) => Tick {
   let t = tickers.get(env);
   if (!t) {
     t = createTicks({

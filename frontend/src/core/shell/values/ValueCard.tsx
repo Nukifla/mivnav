@@ -14,6 +14,14 @@ import "./values.css";
 
 const BUILT_IN = createWidgetRegistry(WIDGETS);
 
+/** What the card may do with this value: one the user added is never urgent,
+ * and one that draws itself only opens where there is no room for it. */
+export function kindOf(inst: Instrument, chrome: ChromeConfig, widgetReg: WidgetRegistry = BUILT_IN) {
+  const stored = chrome.dashboard.widgets[inst.id];
+  const kind = stored ? widgetReg.byKind(stored.kind) : widgetReg.staticById(inst.id);
+  return { kind, userAdded: !!stored || kind?.kind === "parameterized", own: inst.graphics ? undefined : kind?.render };
+}
+
 export interface ValueCardProps {
   inst: Instrument;
   size: Size;
@@ -30,16 +38,10 @@ export interface ValueCardProps {
 export function ValueCard(p: ValueCardProps): JSX.Element {
   const env = useValueEnv();
   const fine = createMemo(() => !p.chrome().pointerCoarse);
-  const stored = createMemo(() => p.chrome().dashboard.widgets[p.inst.id]);
-  const kind = createMemo(() => {
-    const reg = p.widgetReg ?? BUILT_IN;
-    const w = stored();
-    return w ? reg.byKind(w.kind) : reg.staticById(p.inst.id);
-  });
+  const kind = createMemo(() => kindOf(p.inst, p.chrome(), p.widgetReg), undefined, { equals: (a, b) => a.kind === b.kind && a.userAdded === b.userAdded && a.own === b.own });
   const view = createMemo(() => {
     const inst = p.inst;
-    const k = kind();
-    const own = inst.graphics ? undefined : k?.render;
+    const { own, userAdded } = kind();
     const narrow = p.form === "shelf" || p.form === "row";
     const render = narrow ? undefined : own;
     const o = {
@@ -51,7 +53,7 @@ export function ValueCard(p: ValueCardProps): JSX.Element {
       fine: fine(),
       env,
       active: () => p.active(),
-      userAdded: !!stored() || k?.kind === "parameterized",
+      userAdded,
       opens: !!own && narrow,
       // A widget that draws itself keeps its old cell, inside the card.
       host: render

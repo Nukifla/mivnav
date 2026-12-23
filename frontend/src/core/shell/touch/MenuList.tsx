@@ -42,7 +42,7 @@ export const MenuList: Component<{ t: Touch; onClose: (byPress?: boolean) => voi
       class="ts-menu"
       role="menu"
       aria-label="Menu"
-      style={t.L().phone ? { right: "12px", bottom: `${t.L().shelf + 72}px`, "max-height": `${t.ctx.size().h - t.L().shelf - 74 - clearTop(t.ctx.topUsed())}px` } : { right: `${t.L().shelf + 10}px`, bottom: "10px", "max-height": `${t.ctx.size().h - 10 - clearTop(t.ctx.topUsed())}px` }}
+      style={t.L().phone ? { right: "12px", bottom: `${t.shutPx() + 72}px`, "max-height": `${t.ctx.size().h - t.shutPx() - 74 - clearTop(t.ctx.topUsed())}px` } : { right: `${t.L().shelf + 10}px`, bottom: "10px", "max-height": `${t.ctx.size().h - 10 - clearTop(t.ctx.topUsed())}px` }}
       onKeyDown={(e) => {
         const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
         if (!step) return;

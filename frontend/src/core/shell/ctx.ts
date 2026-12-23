@@ -39,13 +39,22 @@ export interface ShellCtx {
   menu: Accessor<readonly MenuItem[]>;
   gps: Accessor<GpsFix>;
   link: Accessor<"off" | "connecting" | "connected">;
-  /** The dashboard, 0 closed .. 1 open. Shell.tsx owns it: the chart's
-   * buttons and the top bar ride on it too. */
+  /** The dashboard, 0 closed .. 1 open, on a phone a little under 0 while the
+   * shelf is tucked away. The chart's buttons ride on it too. */
   open: Motion;
   /** Where the dashboard is or is going; changes only when a movement ends or
    * is decided, never per frame. */
   isOpen: Accessor<boolean>;
   setOpen: (open: boolean, velocity?: number) => void;
+  /** The closed shelf is a tab (phone). Remembered on this screen, and what
+   * closing the dashboard goes back to. */
+  tucked: Accessor<boolean>;
+  setTucked: (yes: boolean) => void;
+  /** Where `open` rests with the dashboard closed. */
+  shut: Accessor<number>;
+  /** `open` at the tab, 0 where there is none. The touch layout sets it. */
+  low: Accessor<number>;
+  setLow: (low: number) => void;
   /** "Show me this value": opens its page, or its own tool (the anchor's). */
   show: (instrumentId: string) => void;
   /** Bumped by `show`: the page to turn to. */
