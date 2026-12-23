@@ -43,6 +43,7 @@ import {
   planIsUnreachable,
   planRoute,
   prepareRouting,
+  uncheckedTitle,
   type PlanFetch,
   type PlannedWay,
   type PlanProgress,
@@ -514,7 +515,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
       if (planIsUnreachable(p)) {
         deps.notify?.({
           id: "route-plan-hazard",
-          title: "Route may cross charted danger",
+          title: uncheckedTitle(p),
           detail: p.warnings[0],
         });
       }
@@ -1113,7 +1114,7 @@ export function createRouteEditor(deps: RouteEditorDeps): { mode: Mode; model: R
         // rather than sail on a silently-degraded route.
         deps.notify?.({
           id: "go-here-hazard",
-          title: "Route may cross charted danger",
+          title: uncheckedTitle(plan),
           detail: plan.warnings[0],
         });
       }

@@ -16,9 +16,9 @@ use rayon::prelude::*;
 
 use super::band::{self, Bend};
 use super::closer::{legs, look_closer};
-use super::layer::{Layer, LayerParams};
+use super::layer::LayerParams;
 use super::rivals::{beat_rivals, branch};
-use super::search::{nearest_on, strict_first, End, IdHasher, MeshRoute, NoRoute, Search};
+use super::search::{nearest_on, solve_near, End, IdHasher, MeshRoute, NoRoute, Reach, Search};
 use super::store::OpenMesh;
 use super::trip::{leaving, Tree, Trip, Trunk};
 use super::{dist, lerp, metres_per_unit, NONE, P};
@@ -83,7 +83,7 @@ impl Board<'_> {
 /// Up to `max` ways from `from` to `to` that differ in kind, not in detail:
 /// the best first, `Ok` never empty. `params.relaxed` is ignored: strict
 /// first, relaxed when strict finds nothing (or would move an end where
-/// relaxed need not). Ends move at most `snap_m`. `avoid`: points an earlier
+/// relaxed need not). Ends move no farther than `reach`. `avoid`: points an earlier
 /// answer was refused at; the triangles they lie in are closed. `sketch` is
 /// shown the ways as they take shape: roughly, pulled tight, chosen.
 #[allow(clippy::too_many_arguments)]
@@ -92,19 +92,12 @@ pub fn find_ways(
     params: &LayerParams,
     from: P,
     to: P,
-    snap_m: f64,
+    reach: Reach,
     avoid: &[P],
     max: usize,
     sketch: Sketch,
 ) -> Result<Vec<MeshRoute>, NoRoute> {
-    let banned = |layer: &Layer| {
-        let at = |p: &P| {
-            let mut near = layer.net().tris_near(*p, 0.0).into_iter();
-            near.find(|t| layer.mesh.contains(*t, *p))
-        };
-        avoid.iter().filter_map(at).collect()
-    };
-    strict_first(mesh, params, from, to, snap_m, banned, |search, ends| {
+    solve_near(mesh, params, [from, to], reach, avoid, |search, ends| {
         solve(search, ends, max, sketch)
     })
 }

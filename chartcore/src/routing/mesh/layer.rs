@@ -151,8 +151,6 @@ pub struct Layer {
     pub(super) params: LayerParams,
     /// Per triangle: 0 closed, 1 open, 2 open only because relaxed.
     pub(super) open: Vec<u8>,
-    /// Connected water: triangles with the same number reach each other.
-    pub(super) component: Vec<u32>,
     pub(super) origin: P,
     pub(super) nx: usize,
     pub(super) ny: usize,
@@ -207,7 +205,6 @@ fn offset(a: P, dir: P, k: f64) -> P {
 impl Layer {
     pub fn new(mesh: Arc<Mesh>, params: LayerParams) -> Layer {
         let mut layer = Layer::bare(mesh, params);
-        layer.component = components(&layer.mesh, &layer.open);
         if layer.marks_count() {
             let (zones, fences) = layer.place_marks();
             layer.set_marks(zones, fences);
@@ -216,20 +213,20 @@ impl Layer {
         layer
     }
 
-    /// From what was worked out before. `None` when it belongs to other water.
+    /// From what was worked out before. `None` when `patch_of` belongs to
+    /// other water.
     pub(super) fn kept(
         mesh: Arc<Mesh>,
         params: LayerParams,
-        component: Vec<u32>,
+        patch_of: &[u32],
         zones: Vec<Zone>,
         fences: Vec<Fence>,
     ) -> Option<Layer> {
         let mut layer = Layer::bare(mesh, params);
-        let both = layer.open.par_iter().zip(&component);
-        if !both.all(|(open, c)| (*open != 0) == (*c != NONE)) {
+        let both = layer.open.par_iter().zip(patch_of);
+        if !both.all(|(open, p)| (*open != 0) == (*p != NONE)) {
             return None;
         }
-        layer.component = component;
         if layer.marks_count() {
             layer.set_marks(zones, fences);
         }
@@ -273,7 +270,6 @@ impl Layer {
             mesh,
             params,
             open,
-            component: vec![],
             origin: lo,
             nx,
             ny,
@@ -291,6 +287,7 @@ impl Layer {
     }
 
     /// The network, if some search has asked for it already.
+    #[cfg(test)]
     pub(super) fn net_if_made(&self) -> Option<&super::net::Net> {
         self.net.get()
     }
@@ -933,27 +930,6 @@ fn keep_agreed_links(made: &mut [(Zone, Vec<Fence>)]) {
                 && seen.insert(if a < b { (a, b) } else { (b, a) })
         });
     }
-}
-
-fn components(mesh: &Mesh, open: &[u8]) -> Vec<u32> {
-    let mut of = vec![NONE; open.len()];
-    let mut stack = vec![];
-    for i in 0..open.len() {
-        if open[i] == 0 || of[i] != NONE {
-            continue;
-        }
-        of[i] = i as u32;
-        stack.push(i as u32);
-        while let Some(t) = stack.pop() {
-            for n in mesh.tris[t as usize].n {
-                if n != NONE && open[n as usize] != 0 && of[n as usize] == NONE {
-                    of[n as usize] = i as u32;
-                    stack.push(n);
-                }
-            }
-        }
-    }
-    of
 }
 
 /// Edges between open and closed triangles, bucketed into the grid.

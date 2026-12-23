@@ -58,6 +58,9 @@ pub struct Net {
     boxes: Vec<[P; 2]>,
     pub(super) anchors: Vec<(P, u32)>,
     pub(super) links: Links,
+    /// Per patch the water it is part of: with the same number there is a way
+    /// from one to the other.
+    water: Vec<u32>,
 }
 
 /// Links by patch, both ways: `all[from[p]..from[p + 1]]`.
@@ -97,6 +100,27 @@ impl Links {
     fn of(&self, p: u32) -> &[Link] {
         &self.all[self.from[p as usize] as usize..self.from[p as usize + 1] as usize]
     }
+
+    /// Patches that reach each other get the same number.
+    fn waters(&self) -> Vec<u32> {
+        let mut of = vec![NONE; self.from.len() - 1];
+        let mut stack = vec![];
+        for p in 0..of.len() as u32 {
+            if of[p as usize] == NONE {
+                of[p as usize] = p;
+                stack.push(p);
+            }
+            while let Some(q) = stack.pop() {
+                for l in self.of(q) {
+                    if of[l.to as usize] == NONE {
+                        of[l.to as usize] = p;
+                        stack.push(l.to);
+                    }
+                }
+            }
+        }
+        of
+    }
 }
 
 impl Net {
@@ -135,6 +159,7 @@ impl Net {
             tris,
             boxes,
             anchors,
+            water: links.waters(),
             links,
         }
     }
@@ -155,8 +180,17 @@ impl Net {
             tris,
             boxes,
             anchors,
+            water: links.waters(),
             links,
         }
+    }
+
+    /// The water a triangle is part of, [`NONE`] when it is closed. Two with
+    /// the same number are joined by some way: not merely by water, which can
+    /// be too narrow.
+    pub(super) fn water(&self, tri: u32) -> u32 {
+        let p = self.patch_of[tri as usize];
+        self.water.get(p as usize).copied().unwrap_or(NONE)
     }
 
     pub(super) fn links_of(&self, p: u32) -> &[Link] {

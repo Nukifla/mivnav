@@ -111,7 +111,9 @@ fn find_route(
     snap_m: f64,
     avoid: &[P],
 ) -> Result<MeshRoute, NoRoute> {
-    Ok(find_ways(mesh, p, from, to, snap_m, avoid, 1, &|_| ())?.swap_remove(0))
+    let far_m = [0.0; 2];
+    let reach = Reach { snap_m, far_m };
+    Ok(find_ways(mesh, p, from, to, reach, avoid, 1, &|_| ())?.swap_remove(0))
 }
 
 fn west_to_east(mesh: &OpenMesh, p: &LayerParams) -> Result<MeshRoute, NoRoute> {
@@ -406,7 +408,7 @@ fn contents(l: &Layer) -> impl PartialEq + std::fmt::Debug {
         .collect();
     let links: Vec<_> = net.links.all.iter().map(|l| (l.to, l.cost)).collect();
     (
-        (l.open.clone(), l.component.clone(), zones, fences, costs),
+        (l.open.clone(), zones, fences, costs),
         (net.patch_of.clone(), net.first.clone(), net.tris.clone()),
         (net.anchors.clone(), net.links.from.clone(), links),
     )
@@ -525,7 +527,9 @@ fn a_real_harbour_route_is_legal() {
 
 fn ways(mesh: &OpenMesh, avoid: &[P], max: usize) -> Result<Vec<MeshRoute>, NoRoute> {
     let (from, to) = (at(-2500.0, 0.0), at(2500.0, 0.0));
-    find_ways(mesh, &params(), from, to, 300.0, avoid, max, &|_| ())
+    let (snap_m, far_m) = (300.0, [0.0; 2]);
+    let reach = Reach { snap_m, far_m };
+    find_ways(mesh, &params(), from, to, reach, avoid, max, &|_| ())
 }
 
 #[test]
@@ -552,7 +556,9 @@ fn ways_agree_with_a_search_of_all_the_water() {
         let (layer, none) = (mesh.layer(&params()), Default::default());
         let search = search::Search::new(&layer, &none);
         let (from, to) = (found.points[0], found.points[found.points.len() - 1]);
-        let ends = search.ends(from, to, 100.0).expect("both in the water");
+        let ends = search
+            .ends(from, to, [(0.0, 100.0); 2])
+            .expect("both in the water");
         let chain = search.chain(ends.0, ends.1).expect("a chain");
         let last = (ends.1.at, ends.1.tri);
         let rough = trip::leaving(&chain).chain([last]).collect();
@@ -583,6 +589,87 @@ fn an_island_can_be_passed_on_either_side() {
     );
     let sea = meshed(&sea(vec![]));
     assert_eq!(ways(&sea, &[], 3).expect("a way").len(), 1);
+}
+
+#[test]
+fn an_end_on_land_moves_to_the_nearest_water_that_leads_there() {
+    // Land with a deep lake in it, nearer to the end than the sea is.
+    let cell = sea(vec![
+        area("LNDARE", 1500.0, 0.0, 1000.0, &[]),
+        depth(1500.0, 200.0, 10.0, 20.0),
+    ]);
+    let mesh = meshed(&cell);
+    let go = |to: P, far: f64| {
+        let reach = Reach {
+            snap_m: 150.0,
+            far_m: [0.0, far],
+        };
+        let from = at(-2500.0, 0.0);
+        find_ways(&mesh, &params(), from, to, reach, &[], 1, &|_| ())
+    };
+    // The lake is 350 m from here, the sea 450 m.
+    let end = at(1500.0, -550.0);
+    assert_eq!(go(end, 0.0).unwrap_err(), NoRoute::NotConnected);
+    assert_eq!(go(end, 400.0).unwrap_err(), NoRoute::NotConnected);
+    let r = go(end, 50_000.0)
+        .expect("as near as one can sail")
+        .remove(0);
+    assert!((445.0..465.0).contains(&r.end_moved_m), "{}", r.end_moved_m);
+    assert_eq!(r.start_moved_m, 0.0);
+    assert!(!blocked(&cell, &boat(2.8), &r));
+    let r = go(at(1500.0, 0.0), 50_000.0)
+        .expect("out of the lake")
+        .remove(0);
+    assert!(
+        (990.0..1030.0).contains(&r.end_moved_m),
+        "{}",
+        r.end_moved_m
+    );
+    // The nearest spot is refused: the next along the shore will do.
+    let reach = Reach {
+        snap_m: 150.0,
+        far_m: [0.0, 50_000.0],
+    };
+    let mut avoid = vec![];
+    for _ in 0..3 {
+        let from = at(-2500.0, 0.0);
+        let found = find_ways(&mesh, &params(), from, end, reach, &avoid, 1, &|_| ());
+        let r = found.expect("elsewhere").remove(0);
+        assert!(r.end_moved_m < 2000.0, "{}", r.end_moved_m);
+        avoid.push(r.points[r.points.len() - 1]);
+    }
+    // Off the chart nobody knows: other charts may have water there.
+    let off = go(at(9000.0, 0.0), 50_000.0);
+    assert_eq!(off.unwrap_err(), NoRoute::NotConnected);
+    // An end that can be sailed to stays where it was asked for.
+    let r = go(at(2800.0, 1500.0), 50_000.0).expect("a way").remove(0);
+    assert_eq!(r.end_moved_m, 0.0);
+}
+
+#[test]
+fn water_behind_too_narrow_a_gap_is_other_water() {
+    // West and east meet in an opening 3 m wide.
+    let cell = strait(vec![
+        depth(0.0, 1000.0, 10.0, 20.0),
+        area("LNDARE", 0.0, 501.5, 500.0, &[]),
+        area("LNDARE", 0.0, -501.5, 500.0, &[]),
+    ]);
+    let mesh = meshed(&cell);
+    let go = |far: f64| {
+        let reach = Reach {
+            snap_m: 150.0,
+            far_m: [0.0, far],
+        };
+        let (from, to) = (at(-2500.0, 0.0), at(2500.0, 0.0));
+        find_ways(&mesh, &params(), from, to, reach, &[], 1, &|_| ())
+    };
+    assert_eq!(go(0.0).unwrap_err(), NoRoute::NotConnected);
+    let r = go(50_000.0).expect("as far as the gap").remove(0);
+    assert!(
+        (1900.0..3100.0).contains(&r.end_moved_m),
+        "{}",
+        r.end_moved_m
+    );
 }
 
 #[test]
@@ -656,10 +743,12 @@ fn every_way_is_shown_while_it_takes_shape() {
     // An island nearly in the middle: round it either side.
     let mesh = meshed(&sea(vec![area("LNDARE", 0.0, 50.0, 1200.0, &[])]));
     let (from, to) = (at(-2500.0, 0.0), at(2500.0, 0.0));
+    let (snap_m, far_m) = (100.0, [0.0; 2]);
+    let reach = Reach { snap_m, far_m };
     let shown = |max| {
         let seen = std::sync::Mutex::new(vec![]);
         let show = |ways| seen.lock().unwrap().push(ways);
-        let ways = find_ways(&mesh, &params(), from, to, 100.0, &[], max, &show);
+        let ways = find_ways(&mesh, &params(), from, to, reach, &[], max, &show);
         (seen.into_inner().unwrap(), ways.expect("a way"))
     };
     let (seen, ways) = shown(3);

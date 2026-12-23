@@ -18,7 +18,7 @@ use crate::coords::{lat_lon_to_world, worldx_to_lon, worldy_to_lat};
 use crate::mivnav::{BuildProgress, ChartSetIdentity};
 use crate::model;
 use crate::routing::mesh::cells::{self, DEEPEST_M};
-use crate::routing::mesh::{self, store, LayerParams, NoRoute, RouteCheck, Weights, P};
+use crate::routing::mesh::{self, store, LayerParams, NoRoute, Reach, RouteCheck, Weights, P};
 use crate::routing::{CatzocMode, ConstraintParams};
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -143,6 +143,9 @@ fn mesh_status<'py>(
 /// `start_snap_m`, `end_snap_m` — or, without a route, `no_route`: `"not_connected"` or `"blocked"`. `ValueError` with
 /// the reason when the file cannot be used.
 ///
+/// An end moves to usable water at most `snap_m` away; `reach_m` (start, end)
+/// when there is no way otherwise and the charts say nobody can go there.
+///
 /// `max_ways=0` only gets the mesh ready for this boat, so the next route is
 /// found at once; the points are not looked at.
 ///
@@ -159,7 +162,7 @@ fn mesh_status<'py>(
     iala_region, avoid_depth_m, avoid_depth_weight, prefer_depth_m, prefer_depth_weight,
     shallow_avoidance_radius_m, shallow_avoidance_weight, buoyage_avoidance_radius_m,
     buoyage_avoidance_weight, tss_avoidance_weight, caution_area_avoidance_weight,
-    low_confidence_survey_avoidance_weight, turn_m, max_ways=1, sketch=None,
+    low_confidence_survey_avoidance_weight, turn_m, max_ways=1, sketch=None, reach_m=(0.0, 0.0),
 ))]
 #[allow(clippy::too_many_arguments)]
 fn mesh_route<'py>(
@@ -191,6 +194,7 @@ fn mesh_route<'py>(
     turn_m: f64,
     max_ways: usize,
     sketch: Option<Py<PyAny>>,
+    reach_m: (f64, f64),
 ) -> PyResult<Bound<'py, PyDict>> {
     let key = artifact_key_arg(key)?;
     let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
@@ -225,8 +229,10 @@ fn mesh_route<'py>(
             return PyResult::Ok(Ok(vec![]));
         }
         let (from, to) = (world(start), world(end));
+        let far_m = reach_m.into();
+        let reach = Reach { snap_m, far_m };
         let find = |show: mesh::Sketch| {
-            mesh::find_ways(&open, &params, from, to, snap_m, &avoid, max_ways, show)
+            mesh::find_ways(&open, &params, from, to, reach, &avoid, max_ways, show)
         };
         let Some(sketch) = sketch else {
             return Ok(find(&|_| ()));

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { describe, expect, test } from "bun:test";
-import { planIsUnreachable, planRoute, type PlanFetch, type PlanProgress } from "./routing";
+import { planIsUnreachable, planRoute, uncheckedTitle, type PlanFetch, type PlanProgress } from "./routing";
 
 const jsonFetch =
   (body: unknown): PlanFetch =>
@@ -21,6 +21,18 @@ describe("planIsUnreachable", () => {
   });
   test("false with no legs at all", () => {
     expect(planIsUnreachable({ approximateLegs: [] })).toBe(false);
+  });
+});
+
+describe("uncheckedTitle", () => {
+  const title = (...approximateLegs: boolean[]) => uncheckedTitle({ approximateLegs });
+  test("a route to the water nearest an end is a route", () => {
+    for (const t of [title(false, true), title(true, false), title(true, false, false, true)])
+      expect(t).toBe("Route isn’t checked all the way");
+  });
+  test("a guess is a guess", () => {
+    for (const t of [title(true), title(true, true), title(false, true, false)])
+      expect(t).toBe("Route may cross charted danger");
   });
 });
 
