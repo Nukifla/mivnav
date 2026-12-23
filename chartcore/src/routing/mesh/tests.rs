@@ -571,8 +571,7 @@ fn ways_agree_with_a_search_of_all_the_water() {
         let last = (ends.1.at, ends.1.tri);
         let rough = trip::leaving(&chain).chain([last]).collect();
         let line = band::pull_tight(&search, rough);
-        let long: f64 = line.windows(2).map(|l| dist(l[0].at, l[1].at)).sum();
-        let full = (long + band::cost(&search, &line)) / 2.0;
+        let full = ways::worth(&search, &line);
         assert!(
             found.worth_m < full * 1.005,
             "worth {}, a search of all the water {full}",
@@ -712,6 +711,27 @@ fn pleasant_water_does_not_buy_a_far_longer_way() {
         ..params()
     };
     let best = find_route(&mesh, &p, from, to, 100.0, &[]).expect("a way");
+    assert!(length(&best) < 5000.0, "{} m", length(&best));
+}
+
+#[test]
+fn a_shallow_channel_between_shoals_beats_a_far_longer_way() {
+    // 100 m wide and 3.5 m deep all along, or 2.5 times as far round the land
+    // north of it. The Limfjord, in short.
+    let shallow = [
+        ("drval1", AttrValue::Float(3.5)),
+        ("drval2", AttrValue::Float(4.0)),
+    ];
+    let mut f = vec![area("LNDARE", 0.0, 0.0, 2000.0, &[])];
+    for i in -4..=4 {
+        let east = f64::from(i) * 440.0;
+        f.push(area("LNDARE", east, -2225.0, 225.0, &[]));
+        f.push(area("LNDARE", east, -2775.0, 225.0, &[]));
+        f.push(area("DEPARE", east, -2500.0, 225.0, &shallow));
+    }
+    let mesh = meshed(&sea(f));
+    let (from, to) = (at(-2300.0, -2500.0), at(2300.0, -2500.0));
+    let best = find_route(&mesh, &params(), from, to, 100.0, &[]).expect("a way");
     assert!(length(&best) < 5000.0, "{} m", length(&best));
 }
 

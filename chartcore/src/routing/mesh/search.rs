@@ -23,8 +23,8 @@ const MAX_EDGE_POINTS: f64 = 5.0;
 #[derive(Clone, Debug)]
 pub struct MeshRoute {
     pub points: Vec<P>,
-    /// Its length and half of what makes the water unpleasant, in metres:
-    /// what ways are compared by.
+    /// Its length and some of what makes the water unpleasant, in metres:
+    /// what ways are compared by ([`Layer::tri_worth`]).
     pub worth_m: f64,
     /// Goes through water that only MAY be deep enough (or tried to).
     pub relaxed: bool,
@@ -493,7 +493,19 @@ impl<'a> Search<'a> {
     }
 
     /// [`Self::walk`] but for the cost of being near shoals and marks.
-    pub(super) fn glide(&self, a: P, mut t: u32, b: P, cap: f64) -> Option<(f64, u32)> {
+    pub(super) fn glide(&self, a: P, t: u32, b: P, cap: f64) -> Option<(f64, u32)> {
+        self.glide_by(a, t, b, cap, |t| self.layer.tri_cost(t))
+    }
+
+    /// [`Self::glide`] at other prices: `price` per metre in a triangle, never below 1.
+    pub(super) fn glide_by(
+        &self,
+        a: P,
+        mut t: u32,
+        b: P,
+        cap: f64,
+        price: impl Fn(u32) -> f64,
+    ) -> Option<(f64, u32)> {
         let len = dist(a, b);
         if len < 1e-6 {
             return Some((0.0, t));
@@ -503,7 +515,7 @@ impl<'a> Search<'a> {
         let mut from = NONE;
         // The bound only stops a walk that rounding sends in circles.
         for _ in 0..200_000 {
-            let per_m = layer.tri_cost(t);
+            let per_m = price(t);
             let (i, s) = match layer.mesh.exit(t, from, a, b) {
                 Exit::Ends => {
                     cost += per_m * (1.0 - done) * len;
