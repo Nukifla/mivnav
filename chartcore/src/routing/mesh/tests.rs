@@ -993,3 +993,114 @@ fn a_harbour_too_shallow_for_the_margin_has_a_gate() {
     assert_eq!(gates(&shallow_harbour(2.0, 5.0), 500.0), [None; 2]);
     assert_eq!(gates(&mesh, -1500.0), [None; 2]);
 }
+
+/// As [`meshed`], but square by square and joined.
+fn meshed_in_squares(cells: &[&Cell]) -> Mesh {
+    let (mut lo, mut hi) = ([i32::MAX; 2], [i32::MIN; 2]);
+    for c in cells {
+        lo = [lo[0].min(c.extent.xmin), lo[1].min(c.extent.ymin)];
+        hi = [hi[0].max(c.extent.xmax), hi[1].max(c.extent.ymax)];
+    }
+    let (a, z) = (squares::square_of(lo), squares::square_of(hi));
+    let all = (a[0]..=z[0]).flat_map(|x| (a[1]..=z[1]).map(move |y| [x, y]));
+    let part = |s| build_mesh(extract_square(cells, s), None).expect("meshes").0;
+    squares::join(all.map(part).collect())
+}
+
+/// Every side has the triangle across as its neighbour, and the other way
+/// round; sides without one are only on the outside of the whole.
+fn assert_whole(mesh: &Mesh) {
+    let (lo, hi) = mesh.bounds();
+    let mut area = 0.0;
+    for (i, t) in mesh.tris.iter().enumerate() {
+        let c = mesh.corners(i as u32);
+        area += cross(c[0], c[1], c[2]) / 2.0;
+        for k in 0..3 {
+            let (a, b) = (t.v[k], t.v[(k + 1) % 3]);
+            if t.n[k] == NONE {
+                let (p, q) = (mesh.p(a), mesh.p(b));
+                let outside = (0..2).any(|k| p[k] == q[k] && (p[k] == lo[k] || p[k] == hi[k]));
+                assert!(outside, "a gap at {p:?} {q:?}");
+                continue;
+            }
+            let o = &mesh.tris[t.n[k] as usize];
+            let back = (0..3).any(|j| o.n[j] == i as u32 && o.v[j] == b && o.v[(j + 1) % 3] == a);
+            assert!(back, "neighbours disagree");
+        }
+    }
+    let all = (hi[0] - lo[0]) * (hi[1] - lo[1]);
+    assert!((area / all - 1.0).abs() < 1e-9, "{area} of {all}");
+}
+
+/// A sea with its middle where four squares meet, 6 km across.
+fn sea_at_a_corner() -> (P, impl Fn(f64, f64) -> (f64, f64)) {
+    let here = at(0.0, 0.0);
+    let corner = here.map(|v| (v / f64::from(squares::SIDE)).round() * f64::from(squares::SIDE));
+    let lat = crate::coords::worldy_to_lat(corner[1] as i32);
+    let lon = crate::coords::worldx_to_lon(corner[0] as i32);
+    let place = move |east: f64, north: f64| {
+        (lat + north * DLAT, lon + east * DLAT / lat.to_radians().cos())
+    };
+    (corner, place)
+}
+
+#[test]
+fn squares_join_into_one_mesh_without_a_trace() {
+    let (_, place) = sea_at_a_corner();
+    let thing = |class, east, north, half, attrs: &[(&str, AttrValue)]| {
+        let (lat, lon) = place(east, north);
+        fixtures::attributed_area(class, lat, lon, half, attrs)
+    };
+    let deep = [("drval1", AttrValue::Float(10.0)), ("drval2", AttrValue::Float(20.0))];
+    let covered = [("CATCOV", AttrValue::Int(1))];
+    // Two countries' charts, the finer over the middle, an island and a shoal
+    // across the lines between the squares.
+    let coarse = fixtures::cell_of(
+        vec![
+            thing("M_COVR", 0.0, 0.0, 3000.0, &covered),
+            thing("DEPARE", 0.0, 0.0, 3000.0, &deep),
+            thing("LNDARE", 0.0, 0.0, 500.0, &[]),
+        ],
+        90_000,
+    );
+    let shoal = [("drval1", AttrValue::Float(1.0)), ("drval2", AttrValue::Float(2.0))];
+    let fine = fixtures::cell_of(
+        vec![
+            thing("M_COVR", 437.0, 100.0, 1000.0, &covered),
+            thing("DEPARE", 437.0, 100.0, 1000.0, &deep),
+            thing("LNDARE", 30.0, 45.0, 333.0, &[]),
+            thing("DEPARE", 700.0, 20.0, 201.0, &shoal),
+        ],
+        10_000,
+    );
+    let cells = [&coarse, &fine];
+    let joined = meshed_in_squares(&cells);
+    assert_whole(&joined);
+
+    let joined = OpenMesh::new(joined);
+    let whole = OpenMesh::new(build_mesh(extract(&cells), None).expect("meshes").0);
+    let ends = [
+        ((-2500.0, 40.0), (2500.0, -30.0)),
+        ((-2000.0, 2000.0), (1900.0, -2100.0)),
+        ((60.0, 2500.0), (-50.0, -2500.0)),
+        ((0.0, 2500.0), (0.0, -2500.0)),
+    ];
+    for (a, b) in ends {
+        let world = |(e, n): (f64, f64)| {
+            let (lat, lon) = place(e, n);
+            let w = lat_lon_to_world(lat, lon);
+            [f64::from(w.x), f64::from(w.y)]
+        };
+        let go = |m| find_route(m, &params(), world(a), world(b), 100.0, &[]).expect("a way");
+        let (one, other) = (go(&joined), go(&whole));
+        let legs = RouteCheck::new(&cells, &boat(2.8)).legs(&one.points);
+        assert!(legs.iter().all(|l| !l.blocked));
+        assert!(
+            (one.worth_m / other.worth_m - 1.0).abs() < 0.01,
+            "{a:?}: {} m in squares, {} m whole",
+            one.worth_m,
+            other.worth_m
+        );
+        assert!(one.points.len() <= other.points.len() + 1, "{:?} {:?}", one.points, other.points);
+    }
+}

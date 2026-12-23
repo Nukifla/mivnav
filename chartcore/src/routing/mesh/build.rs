@@ -12,7 +12,7 @@ use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 use super::extract::{MeshInput, Tagged};
 use super::index::{PolyIndex, Rings};
 use super::node::{node, open_water};
-use super::{metres_per_unit, Mesh, Tri, DEPTH_ANY, FLAG_CHARTED, NONE};
+use super::{metres_per_unit, squares, Mesh, Tri, DEPTH_ANY, FLAG_CHARTED, NONE};
 use crate::mivnav::BuildProgress;
 
 /// Spacing of the points added in open water, metres.
@@ -80,7 +80,11 @@ pub fn build_mesh(
             p.report(what, step, STEPS, None);
         }
     };
-    let MeshInput { mut polys, marks } = input;
+    let MeshInput {
+        mut polys,
+        marks,
+        square,
+    } = input;
     let mut stats = MeshStats {
         polygons: polys.len(),
         marks: marks.len(),
@@ -89,8 +93,9 @@ pub fn build_mesh(
 
     report(0, "joining chart outlines");
     drop_harmless_points(&mut polys);
-    let (pts, edges) = chart_edges(&polys);
-    if pts.len() < 3 {
+    let frame = square.map(|s| squares::frame(squares::corners(s)));
+    let (pts, edges) = chart_edges(&polys, frame.as_ref());
+    if polys.is_empty() || pts.len() < 3 {
         return Err("the charts hold no outline to build a mesh from".into());
     }
     let (mut pts, edges) = node(pts, edges);
@@ -165,9 +170,12 @@ fn drop_harmless_points(polys: &mut Vec<Tagged<Rings>>) {
     polys.retain(|_| k.next().unwrap_or(true));
 }
 
-fn chart_edges(polys: &[Tagged<Rings>]) -> (Vec<[i32; 2]>, Vec<[u32; 2]>) {
+fn chart_edges(
+    polys: &[Tagged<Rings>],
+    frame: Option<&Vec<[i32; 2]>>,
+) -> (Vec<[i32; 2]>, Vec<[u32; 2]>) {
     let (mut ids, mut pts, mut edges) = (HashMap::new(), vec![], vec![]);
-    for ring in polys.iter().flat_map(|p| &p.shape) {
+    for ring in polys.iter().flat_map(|p| &p.shape).chain(frame) {
         let v: Vec<u32> = ring
             .iter()
             .map(|c| {

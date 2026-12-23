@@ -25,6 +25,7 @@ use geo::{Buffer, Centroid, Intersects};
 use rayon::prelude::*;
 
 use super::index::Rings;
+use super::squares::{self, Square};
 use super::{
     Mark, DEPTH_ANY, DEPTH_NEVER, FLAG_ATBA, FLAG_CAUTION, FLAG_CHARTED, FLAG_OPENABLE,
     FLAG_RESTRICTED, FLAG_SURVEY, FLAG_TSS,
@@ -66,6 +67,8 @@ pub struct Tagged<G> {
 pub struct MeshInput {
     pub(crate) polys: Vec<Tagged<Rings>>,
     pub(crate) marks: Vec<([i32; 2], Mark)>,
+    /// Only this square of the world, to be [`squares::join`]ed to others.
+    pub(crate) square: Option<Square>,
 }
 
 impl MeshInput {
@@ -76,6 +79,17 @@ impl MeshInput {
 
 /// Everything the mesh needs from `cells`.
 pub fn extract(cells: &[&Cell]) -> MeshInput {
+    extract_within(cells, None)
+}
+
+/// The same for one square of the world. `cells`: all that reach into it, in
+/// an order that is the same for every square.
+pub fn extract_square(cells: &[&Cell], square: Square) -> MeshInput {
+    extract_within(cells, Some(square))
+}
+
+fn extract_within(cells: &[&Cell], square: Option<Square>) -> MeshInput {
+    let within = square.map(squares::corners);
     let rank = |i: usize| {
         let s = cells[i].meta.compilation_scale;
         (if s == 0 { u32::MAX } else { s }, i)
@@ -98,16 +112,20 @@ pub fn extract(cells: &[&Cell]) -> MeshInput {
             let finer: Vec<&geo::MultiPolygon<f64>> =
                 finer.iter().filter_map(|&j| regions[j].as_ref()).collect();
             let hidden = |p: &geo::Point<f64>| finer.iter().any(|r| r.intersects(p));
-            (cell_polygons(cells[i], &finer, &hidden), {
+            (cell_polygons(cells[i], &finer, &hidden, within), {
                 buoy_marks(cells[i])
                     .iter()
                     .filter(|m| !hidden(&geo::Point::new(m.at.x as f64, m.at.y as f64)))
                     .map(|m| ([m.at.x, m.at.y], mark(m.kind)))
+                    .filter(|(p, _)| square.is_none_or(|s| squares::square_of(*p) == s))
                     .collect()
             })
         })
         .collect();
-    let mut out = MeshInput::default();
+    let mut out = MeshInput {
+        square,
+        ..MeshInput::default()
+    };
     for (polys, marks) in per_cell {
         out.polys.extend(polys);
         out.marks.extend(marks);
@@ -134,17 +152,27 @@ fn cell_polygons(
     cell: &Cell,
     finer: &[&geo::MultiPolygon<f64>],
     hidden: &dyn Fn(&geo::Point<f64>) -> bool,
+    within: Option<[[i32; 2]; 2]>,
 ) -> Vec<Tagged<Rings>> {
     let mut out = Vec::new();
     for t in tagged_features(cell) {
         if t.point {
             // Whole or not at all: clipping thousands of tiny squares buys nothing.
             if t.shape.centroid().is_some_and(|c| !hidden(&c)) {
-                push_rings(&t, &t.shape, &mut out);
+                let mut pieces = vec![t.shape.clone()];
+                if let Some(square) = within {
+                    squares::clip(&mut pieces, square);
+                }
+                for p in &pieces {
+                    push_rings(&t, p, &mut out);
+                }
             }
             continue;
         }
         let mut pieces = vec![t.shape.clone()];
+        if let Some(square) = within {
+            squares::clip(&mut pieces, square);
+        }
         clip_polys(&mut pieces, finer);
         for p in &pieces {
             push_rings(&t, p, &mut out);
