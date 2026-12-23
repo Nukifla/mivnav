@@ -572,7 +572,7 @@ fn crop_polys(polys: &[geo::Polygon<f64>], crop: &geo::Rect<f64>) -> Vec<geo::Po
 /// independently can leave zero-width spurs along the crop edge; they
 /// carry no area, lie outside every search field, and the union that
 /// follows (`finish_union`) resolves them.
-fn crop_polygon(poly: &geo::Polygon<f64>, crop: &geo::Rect<f64>) -> Option<geo::Polygon<f64>> {
+pub(crate) fn crop_polygon(poly: &geo::Polygon<f64>, crop: &geo::Rect<f64>) -> Option<geo::Polygon<f64>> {
     let pbox = poly.bounding_rect()?;
     if !pbox.intersects(crop) {
         return None;

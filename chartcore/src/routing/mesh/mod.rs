@@ -55,13 +55,14 @@ pub mod profile;
 mod ready;
 mod rivals;
 pub mod search;
+pub mod squares;
 pub mod store;
 mod trip;
 pub mod ways;
 
 pub use build::{build_mesh, MeshStats};
 pub use check::{LegCheck, RouteCheck};
-pub use extract::{extract, MeshInput};
+pub use extract::{extract, extract_square, MeshInput};
 pub use layer::{Layer, LayerParams, Weights};
 pub use search::{MeshRoute, NoRoute, Reach};
 pub use ways::{find_ways, Sketch};
