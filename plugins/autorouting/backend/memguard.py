@@ -10,7 +10,9 @@ either.
 
 The child inherits the server's cgroup, so ``memory.current`` there
 counts the server AND the child: headroom is what both may still grow
-by. ``memory.high`` counts as a limit like ``memory.max``: above it the
+by. It counts page cache too, but the kernel gives that back before
+anything runs out, so here it is free, as in ``MemAvailable``.
+``memory.high`` counts as a limit like ``memory.max``: above it the
 kernel throttles the whole service, the server included.
 """
 
@@ -30,8 +32,9 @@ PROC = Path("/proc")
 class MemorySnapshot:
     #: ``MemAvailable`` from ``/proc/meminfo``, bytes. ``None`` if unreadable.
     mem_available: int | None
-    #: Smallest ``min(memory.max, memory.high) - memory.current`` over the
-    #: own cgroup and its ancestors that have a limit; ``None`` without one.
+    #: Smallest ``min(memory.max, memory.high) - memory.current``, plus what
+    #: can be reclaimed, over the own cgroup and its ancestors that have a
+    #: limit; ``None`` without one.
     cgroup_headroom: int | None
     #: Which cgroup the headroom came from, for messages.
     cgroup: str | None = None
@@ -97,6 +100,23 @@ def _read_limit(path: Path) -> int | None:
         return None
 
 
+def _reclaimable(cgroup: Path) -> int:
+    """Bytes of ``memory.current`` the kernel can drop at once: clean file
+    pages, and half of the reclaimable slab (some of it is in use)."""
+    try:
+        text = (cgroup / "memory.stat").read_text()
+    except OSError:
+        return 0
+    stat = {}
+    for line in text.splitlines():
+        name, _, value = line.partition(" ")
+        if value.isdigit():
+            stat[name] = int(value)
+    files = stat.get("inactive_file", 0) + stat.get("active_file", 0)
+    busy = stat.get("file_dirty", 0) + stat.get("file_writeback", 0)
+    return max(0, files - busy) + stat.get("slab_reclaimable", 0) // 2
+
+
 def cgroup_headroom(cgroup: Path | None, root: Path = CGROUP_ROOT) -> tuple[int | None, str | None]:
     """``(bytes, which cgroup)`` — the tightest limit's headroom over
     ``cgroup`` and every ancestor below ``root``."""
@@ -110,7 +130,7 @@ def cgroup_headroom(cgroup: Path | None, root: Path = CGROUP_ROOT) -> tuple[int 
         ]
         current = _read_limit(node / "memory.current")
         if limits and current is not None:
-            headroom = min(limits) - current
+            headroom = min(limits) - current + _reclaimable(node)
             if best is None or headroom < best[0]:
                 best = (headroom, str(node.relative_to(root)))
         node = node.parent
