@@ -131,7 +131,7 @@ from mivnav_plugin_autorouting.runtime import (
     routing_guard,
     start_routing,
 )
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from mivnav.api.charts import OchartsService, get_ocharts
 from mivnav.api.deps import Runtime, get_runtime, get_signalk
@@ -299,6 +299,8 @@ class PlanResponse(BaseModel):
     #: ``"mesh"``. The standard one also answers what the mesh router cannot
     #: (a warning then says why).
     engine: str = ENGINE_MIVNAV
+    #: The chart set `(id, sequence)` whose mesh this came from. Not sent.
+    _mesh_set: tuple[str, int] | None = PrivateAttr(default=None)
 
 
 class VerifyRequest(BaseModel):
@@ -1606,11 +1608,13 @@ def _plan_via_mesh(
         timings,
         progress,
     )
-    return PlanResponse(
+    response = PlanResponse(
         **_mesh_answer(a, b, best),
         alternatives=[PlanAlternative(**_mesh_answer(a, b, r)) for r in others],
         engine=ENGINE_MESH,
     )
+    response._mesh_set = next((s[0], s[1]) for s in sets if s[0] == best.chart_set_id)
+    return response
 
 
 def _mesh_answer(a: Point, b: Point, route: MeshRoute) -> dict:
@@ -1766,18 +1770,63 @@ def prepare(
     # Only one mesh is kept open. Without a position, do not guess which.
     if not sets or (body.at is None and len(sets) > 1):
         return PrepareResponse(ready=False)
+    if not _make_ready(ocharts, signalk, runtime, sets[0]):
+        return PrepareResponse(ready=False)
+    after.add_task(keep_prepared, ocharts, data_root, *sets[0])
+    return PrepareResponse(ready=True)
+
+
+def _make_ready(
+    ocharts: OchartsService, signalk: SignalKService, runtime: Runtime, chart_set: tuple[str, int]
+) -> bool:
+    """Get this boat's water on a chart set's mesh ready for the next route."""
+    config = runtime.config.get()
+    cfg = autorouting_config(config)
     depth_m = _boat_draft(None, signalk, cfg) + cfg.under_keel_margin_m
     autobuild = cast(RoutingRuntime, runtime.feature("routing")).autobuild
     with autobuild.route_activity(ocharts), _PLAN_GATE.slot():
+        t0 = time.monotonic()
         try:
-            t0 = time.monotonic()
-            prepare_mesh(ocharts, depth_m, cfg, data_root, *sets[0])
-            log.info("routing: %s ready in %.1fs", sets[0][0], time.monotonic() - t0)
+            prepare_mesh(ocharts, depth_m, cfg, config.data_root, *chart_set)
         except MeshUnavailable as e:
             log.info("routing: mesh not made ready: %s", e)
-            return PrepareResponse(ready=False)
-    after.add_task(keep_prepared, ocharts, data_root, *sets[0])
-    return PrepareResponse(ready=True)
+            return False
+        log.info("routing: %s ready in %.1fs", chart_set[0], time.monotonic() - t0)
+    return True
+
+
+class _Lull:
+    """Runs the last job it was given, once nobody has come with another for
+    ``quiet_s``: never in the way of someone moving a route about."""
+
+    def __init__(self, quiet_s: float) -> None:
+        self.quiet_s = quiet_s
+        self._lock = threading.Lock()
+        self._timer: threading.Timer | None = None
+
+    def then(self, job: Callable[[], None]) -> None:
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+            self._timer = threading.Timer(self.quiet_s, job)
+            self._timer.daemon = True
+            self._timer.start()
+
+
+#: An editor that was open already when the server started, or through a quiet
+#: spell, does not ask for `/prepare`. Its routes work the mesh out themselves;
+#: this keeps that for the next time.
+_AFTER_PLANS = _Lull(quiet_s=5.0)
+
+
+def _keep_after_plan(
+    ocharts: OchartsService, signalk: SignalKService, runtime: Runtime, chart_set: tuple[str, int]
+) -> None:
+    try:
+        if _make_ready(ocharts, signalk, runtime, chart_set):
+            keep_prepared(ocharts, runtime.config.get().data_root, *chart_set)
+    except HTTPException:  # the router is busy: the next route brings it up again
+        pass
 
 
 #: What `/plan` streams as. The server's compression leaves this type alone;
@@ -1889,6 +1938,9 @@ def _answer(
             if time.monotonic() - t_plan > _TRIM_AFTER_PLAN_S:
                 SERVER_RESERVE.note_route(rss_before, rss_bytes())
                 trim_heap("route plan")
+    chart_set = response._mesh_set
+    if chart_set is not None and draft_m == _boat_draft(None, signalk, cfg):
+        _AFTER_PLANS.then(lambda: _keep_after_plan(ocharts, signalk, runtime, chart_set))
     _flag_previous_edition(response, timings)
     timings.record("total", t_total, f"draft {draft_m:.1f}m")
     if body.debug:

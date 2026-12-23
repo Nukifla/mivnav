@@ -43,3 +43,10 @@ def _no_auto_build(isolated_runtime):  # noqa: F811 — the host fixture
     Its own tests drive :meth:`AutoBuilder.tick` directly."""
     isolated_runtime.config.patch({"plugins": {"autorouting": {"artifact_auto_build": False}}})
 
+
+@pytest.fixture(autouse=True)
+def _nothing_after_plans(monkeypatch):
+    """No work a few seconds after a route, when another test may be running."""
+    from mivnav_plugin_autorouting import routes
+
+    monkeypatch.setattr(routes._AFTER_PLANS, "then", lambda job: None)

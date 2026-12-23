@@ -368,6 +368,34 @@ def test_a_prepared_boat_is_kept_sealed_and_read_after_a_restart(
     assert kept.stat().st_mtime_ns == second
 
 
+def test_an_ordinary_route_is_followed_by_keeping_the_boat(
+    client: TestClient, settings, monkeypatch
+) -> None:
+    """The route editor was open before the server started: no `/prepare`."""
+    jobs = []
+    monkeypatch.setattr(routes._AFTER_PLANS, "then", jobs.append)
+    _build(client)
+    chartcore.mesh_cache_clear()
+    kept = _ready_file(client)
+    settings(default_draft_m=0.6)
+    _plan(client)  # another draft than the boat's
+    assert jobs == []
+    settings(default_draft_m=0.5)
+    plan = client.post("/routing/plan", json={"from": _NORTH, "to": _BASIN}).json()
+    assert "_mesh_set" not in plan and not kept.exists()
+    assert plan["engine"] == "mesh" and len(jobs) == 1
+    jobs[0]()
+    assert kept.read_bytes()[:8] == b"MIVNAVS1"
+
+
+def test_only_the_last_of_many_routes_is_followed_up() -> None:
+    lull, ran = routes._Lull(quiet_s=0.1), []
+    for i in range(5):
+        lull.then(lambda i=i: ran.append(i))
+    time.sleep(0.4)
+    assert ran == [4]
+
+
 def test_a_licensed_boat_is_not_kept_or_read_without_the_key(client: TestClient) -> None:
     _build(client)
     KEYRING.reset()
