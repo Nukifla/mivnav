@@ -211,7 +211,7 @@ export async function resolveIcon(
   return cached ?? res;
 }
 
-// Manual "hard reset" (Launcher.tsx's overflow-menu escape hatch) — a blunt
+// Manual "hard reset" (hardReset.ts, Settings → Advanced) — a blunt
 // tool for stale-update symptoms, not a fix for what causes them. Runs on
 // the MAIN thread: Cache Storage is a single per-origin store shared by both
 // contexts, so clearing it here reaches the exact same entries `sw.ts` would see.
@@ -231,7 +231,7 @@ export interface ClientResetDeps {
  * Delete EVERY Cache Storage entry (enumerated via `keys()`, so it also
  * catches workbox's own precache), unregister EVERY Service Worker
  * registration, and clear every device setting in localStorage. Reloading is
- * the CALLER's job (Launcher.tsx). Storage is cleared FIRST and
+ * the CALLER's job (hardReset.ts). Storage is cleared FIRST and
  * unconditionally — the one step with no secure-context gate, so it must not
  * be skipped just because `caches`/`serviceWorker` are unavailable.
  */

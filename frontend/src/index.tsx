@@ -7,6 +7,7 @@ import { disabledPlugins, lastDisabledPlugins } from "./core/pluginSwitch";
 import App from "./App";
 import { prefetchCatalog } from "./core/catalog";
 import { remember, remembered } from "./core/bootMemory";
+import { checkForNewVersion } from "./core/newVersion";
 import { hasStored } from "./core/persist";
 import { prefetchDefaultProfile } from "./core/profiles";
 import { recallChartDetail, seedChartDetail } from "./core/serverConfig";
@@ -66,9 +67,11 @@ if (knownOff) {
 
 // A boat plotter PWA stays OPEN for days, and vite-plugin-pwa only checks for
 // a new SW on page load, so without an explicit poll it never updates. Poll
-// hourly and on focus; autoUpdate then installs + reloads.
+// hourly and on focus. The new one installs by itself; the reload is the user's
+// to press (core/newVersion.ts), unless the app is still behind the splash.
 registerSW({
   immediate: true,
+  onNeedReload: () => (splashShowing() ? location.reload() : checkForNewVersion()),
   onRegisteredSW(_swUrl, registration) {
     if (!registration) return;
     const checkForUpdate = () => void registration.update();

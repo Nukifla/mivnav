@@ -62,9 +62,12 @@ const NoticeStrip: Component<{ notices: NoticesModel }> = (props) => {
             <button
               type="button"
               class={`${notice.action ? "" : "ml-auto "}flex shrink-0 items-center justify-center rounded border border-line px-2 py-1 font-mono text-[10px] font-bold tracking-[0.06em] text-fg-2 hover:bg-chrome-2 active:bg-chrome-2 pointer-coarse:min-h-11 pointer-coarse:px-4`}
-              onClick={() => props.notices.dismiss(notice.id)}
+              onClick={() => {
+                notice.dismiss?.run();
+                props.notices.dismiss(notice.id);
+              }}
             >
-              OK
+              {notice.dismiss?.label ?? "OK"}
             </button>
           </div>
         )}

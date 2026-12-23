@@ -2,16 +2,9 @@
 
 import { For, type JSX } from "solid-js";
 import X from "lucide-solid/icons/x";
-import { commandAvailable, commandKeybindings, type Command, type Keybinding } from "../../chrome/command";
+import { commandAvailable, commandKeybindings, type Command } from "../../chrome/command";
+import { keyText } from "../../chrome/shortcuts";
 import { isPageCommand } from "./state";
-
-const NAMES: Record<string, string> = { Escape: "Esc", " ": "Space", ArrowUp: "↑", ArrowDown: "↓" };
-const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
-
-export function keyText(kb: Keybinding): string {
-  const key = NAMES[kb.key] ?? (kb.key.length === 1 ? kb.key.toUpperCase() : kb.key);
-  return [kb.mod && (mac ? "⌘" : "Ctrl"), kb.alt && "Alt", kb.shift && "Shift", key].filter(Boolean).join(" ");
-}
 
 export function shortcutRows(commands: readonly Command[]): [string, string][] {
   const rows: [string, string][] = [];
@@ -48,7 +41,7 @@ export function Help(p: { commands: readonly Command[]; close: () => void }): JS
       <For each={shortcutRows(p.commands)}>{row}</For>
       <h5>While editing the dashboard</h5>
       <For each={EDITING}>{row}</For>
-      <p class="pc-note">No shortcut steers the boat.</p>
+      <p class="pc-note">Add or change them in Settings, under Shortcuts.</p>
     </div>
   );
 }

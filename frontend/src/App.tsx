@@ -28,7 +28,10 @@ import type { GeoPoint } from "./core/chrome/geo";
 import { createVesselInfoProvider, vesselInfoHit } from "./core/info/vesselProvider";
 import { createCpaModeControl, riskThresholds } from "./core/collisionSettings";
 import { POI_PROVIDER_ID } from "./features/poi/provider";
-import { createCommandRegistry, dispatchKey, paletteCommands } from "./core/chrome/command";
+import { commandKeybindings, createCommandRegistry, dispatchKey, paletteCommands, type PromptSpec } from "./core/chrome/command";
+import { applyShortcuts, coerceShortcuts, keyText, type Shortcuts } from "./core/chrome/shortcuts";
+import { shortcutsSettings } from "./core/settings/Shortcuts";
+import { watchForNewVersion } from "./core/newVersion";
 import { applyArrangement, owningTab, type ChromeConfig } from "./core/chrome/config";
 import AlarmStrip from "./core/chrome/AlarmStrip";
 import NoticeStrip from "./core/chrome/NoticeStrip";
@@ -320,6 +323,7 @@ const App: Component = () => {
   // Transient arrival notices (waypoint reached / route complete) — a quiet
   // NOTICE, not the alarm band's collision red. See chrome/notices.ts.
   const notices = createNotices();
+  watchForNewVersion(notices);
   // The MANUAL route editor: straight legs placed by hand, saved on Done.
   // Separate from the autorouting plugin's editor; shares only the store.
   const routeDraw = createRouteDraw({
@@ -708,13 +712,21 @@ const App: Component = () => {
   const widgetReg = createWidgetRegistry([...WIDGETS, ...featureWidgets(features)]);
   const dashboardReg = withWidgets(reg, widgetReg, chrome, { paths: signalk.paths });
 
+  // The user's own keys, over the commands' built-in ones.
+  const [shortcuts, setShortcuts] = deviceSetting<Shortcuts>("shortcuts", { coerce: coerceShortcuts });
+  const shortcutsPane = shortcutsSettings({
+    commands: () => commands().commands,
+    custom: shortcuts,
+    setCustom: (next) => setShortcuts(() => next),
+  });
+
   // ONE settings registry for the whole surface — used to be two (this one
   // plus a module-local `boatReg` nothing else could see), which is why the
   // boat group used to bypass the registry for four of its sections.
   const settingsReg = createSettingsRegistry(
     [...DEVICE_SETTINGS, ...BOAT_SETTINGS, ...COLLISION_SETTINGS, ...GNSS_SETTINGS, ...featureSettings(features)],
-    [...DEVICE_SECTIONS, ...BOAT_SECTIONS, ...featureSettingsSections(features)],
-    [...DEVICE_CATEGORIES, ...BOAT_CATEGORIES, ...featureSettingsCategories(features)],
+    [...DEVICE_SECTIONS, shortcutsPane.section, ...BOAT_SECTIONS, ...featureSettingsSections(features)],
+    [...DEVICE_CATEGORIES, shortcutsPane.category, ...BOAT_CATEGORIES, ...featureSettingsCategories(features)],
   );
 
   const datasetParamsReg = featureDatasetParams(features);
@@ -723,6 +735,8 @@ const App: Component = () => {
   // `gotoTarget` is the seam MapView subscribes to for camera moves; each
   // go-to writes a fresh object so the same coordinate twice still moves.
   const [paletteOpen, setPaletteOpen] = createSignal(false);
+  // What a command run by its key wants to know; the palette asks it.
+  const [paletteAsk, setPaletteAsk] = createSignal<PromptSpec<never> | null>(null);
   const [searchOpen, setSearchOpen] = createSignal(false);
   // A plugin's pick in progress (`PluginHost.openSearch` — the route editor
   // resolving a From/Stop/To slot): its pinned rows go ahead of the real
@@ -766,7 +780,6 @@ const App: Component = () => {
   const newUi = createMemo(() => shellOn(chrome));
   const menuItems = shellMenu({
     openPalette: () => setPaletteOpen(true),
-    openSearch: () => setSearchOpen(true),
     openRoutes,
     openNotices: noticesToMariners.list.show,
     openBuddies: buddies.list.show,
@@ -776,7 +789,11 @@ const App: Component = () => {
     setPalette: (palette) => setSettings((s) => ({ ...s, palette })),
     cpaMode: cpaMode.mode,
     setCpaMode: cpaMode.setMode,
-    keys: () => !chrome().pointerCoarse,
+    keyOf: (id) => {
+      const cmd = chrome().pointerCoarse ? undefined : commands().byId(id);
+      const key = cmd && commandKeybindings(cmd)[0];
+      return key ? keyText(key) : "";
+    },
   });
   const shell = createShellState({
     reg: dashboardReg,
@@ -828,11 +845,12 @@ const App: Component = () => {
       setDebugLayers,
       setCpaMode: cpaMode.setMode,
     };
-    return createCommandRegistry([
+    const builtIn = createCommandRegistry([
       ...buildCommands(deps),
       ...featureCommands(features, deps),
       ...(newUi() && !chrome().pointerCoarse && !isCompact() ? pcCommands(shell.ctx, () => true) : []),
     ]);
+    return createCommandRegistry(applyShortcuts(builtIn.commands, shortcuts()));
   });
 
   // ONE listener, dispatched through the command registry (dispatchKey): every
@@ -857,7 +875,13 @@ const App: Component = () => {
   // focused control (slider, list, menu, tabs, a scrolling panel) or a modal
   // surface is open. Its keyup/blur listeners only ever RELEASE a held arrow.
   onMount(() => {
-    const ctx = { close: () => setPaletteOpen(false), prompt: () => {} };
+    const ctx = {
+      close: () => setPaletteOpen(false),
+      prompt: (spec: PromptSpec<never>) => {
+        setPaletteAsk(() => spec);
+        setPaletteOpen(true);
+      },
+    };
     // A modal surface owns the keyboard wherever focus happens to sit: the
     // palette and search, the lightbox (`aria-modal`), and any Kobalte modal
     // dialog/menu — those mark everything outside themselves `aria-hidden`,
@@ -1197,7 +1221,11 @@ const App: Component = () => {
           (above) and the rail-foot launcher both open it. */}
       <CommandPalette
         open={paletteOpen()}
-        onOpenChange={setPaletteOpen}
+        onOpenChange={(open) => {
+          setPaletteOpen(open);
+          if (!open) setPaletteAsk(null);
+        }}
+        ask={paletteAsk()}
         commands={paletteCommands(commands().commands)}
         onCoordinate={setGotoTarget}
       />

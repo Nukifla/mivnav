@@ -15,7 +15,6 @@ import {
 import {
   commandKeybindings,
   filterCommands,
-  formatKeybinding,
   inlineCoordinateCommand,
   type Command,
   type CommandContext,
@@ -24,6 +23,7 @@ import {
 } from "./commands";
 import { prefersReducedMotion } from "../media";
 import { Kbd } from "../ui/Kbd";
+import { keyText } from "./shortcuts";
 import { createEnterExit } from "./useEnterExit";
 import { useBackDismiss } from "./backStack";
 
@@ -36,6 +36,9 @@ export interface CommandPaletteProps {
   onOpenChange: (open: boolean) => void;
   /** The registry (`buildCommands`), assembled in App.tsx and prop-drilled. */
   commands: readonly Command[];
+  /** Open on this question instead of the list: a shortcut ran a command that
+   * asks for something. */
+  ask?: PromptSpec<never> | null;
   /** The go-to seam, for the INLINE coordinate result: when the search text
    * parses as a fix, a "Go to …" command is surfaced on top of the list and this
    * moves the map on select (same seam the two-step command uses). */
@@ -74,7 +77,7 @@ const CommandPalette: Component<CommandPaletteProps> = (props) => {
   createEffect(() => {
     if (props.open) {
       setQuery("");
-      setPrompt(null);
+      setPrompt(() => props.ask ?? null);
     }
   });
 
@@ -224,7 +227,7 @@ const BrowseView: Component<{
           <Show when={commandKeybindings(p.item.rawValue)[0]}>
             {(kb) => (
               <Kbd class="ml-auto shrink-0 text-[10px] group-data-[highlighted]:text-accent-fg/80">
-                {formatKeybinding(kb())}
+                {keyText(kb())}
               </Kbd>
             )}
           </Show>

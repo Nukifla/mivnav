@@ -13,6 +13,10 @@ export interface Notice {
    * The strip renders it as a button; tapping runs it AND dismisses the card
    * (the notice has done its job once acted on). */
   action?: { label: string; run: () => void };
+  /** Stays until it is answered, instead of clearing itself. */
+  sticky?: boolean;
+  /** Replaces the plain "OK": its words, and what else closing it does. */
+  dismiss?: { label: string; run: () => void };
 }
 
 export interface NoticesModel {
@@ -47,7 +51,7 @@ export function createNotices(opts: { timeoutMs?: number } = {}): NoticesModel {
   const push = (notice: Notice) => {
     clearTimer(notice.id);
     setList((ns) => [...ns.filter((n) => n.id !== notice.id), notice]);
-    if (timeoutMs > 0 && typeof setTimeout !== "undefined") {
+    if (!notice.sticky && timeoutMs > 0 && typeof setTimeout !== "undefined") {
       timers.set(
         notice.id,
         setTimeout(() => dismiss(notice.id), timeoutMs),
