@@ -482,6 +482,12 @@ def test_memory_snapshot_reads_meminfo_and_the_tightest_cgroup_limit(tmp_path: P
     snap = memguard.snapshot(proc, root)
     assert snap.mem_available == 2000000 * 1024
     assert snap.cgroup_headroom == 2 << 30
+    # Page cache is given back when needed; what is still to be written is not.
+    (svc / "memory.stat").write_text(
+        f"anon {1 << 30}\ninactive_file {900 << 20}\nactive_file {100 << 20}\n"
+        f"file_dirty {60 << 20}\nfile_writeback {40 << 20}\nslab_reclaimable {200 << 20}\n"
+    )
+    assert memguard.snapshot(proc, root).cgroup_headroom == (2 << 30) + (1000 << 20)
     assert snap.cgroup == "system.slice/mivnav.service"
     assert snap.available == 2000000 * 1024  # the smaller of the two
 
