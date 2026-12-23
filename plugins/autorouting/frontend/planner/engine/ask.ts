@@ -32,17 +32,16 @@ export const keyOf = (q: Question): string => `${spot(q.from)}>${spot(q.to)}|${q
  * depth area says that of open water. Further, there is something between. */
 const START_GAP_NM = 0.5;
 
-/** Not every trouble leaves no way: one to a place on land goes to the water
- * nearest to it, and the boat is where it is, so only what follows the first
- * piece has to hold. */
+/** Not every trouble leaves no way: one to a place nobody gets to goes to the
+ * water nearest to it, with only the last piece not checked, and the boat is
+ * where it is, so only what follows the first piece has to hold. */
 function stillAWay(kind: NoWayKind, { points, approximate }: PlanWay): boolean {
   if (kind === "land" || kind === "start_shallow") return true;
-  return (
-    kind === "no_way" &&
-    approximate.length > 1 &&
-    approximate.every((a, i) => a === (i === 0)) &&
-    straightNm(points[0]!, points[1]!) < START_GAP_NM
-  );
+  if (kind !== "no_way" || !approximate.some(Boolean)) return false;
+  // Only the ends may be unchecked, with a real route between them.
+  const inner = approximate.slice(1, -1);
+  if (inner.some(Boolean) || approximate.every(Boolean)) return false;
+  return !approximate[0] || straightNm(points[0]!, points[1]!) < START_GAP_NM;
 }
 
 export function answerFrom(r: RouterAnswer): Answer {
@@ -100,6 +99,7 @@ export interface AskerDeps {
   /** What the router reckons the boat needs when not told. */
   learned?(needM: number | undefined, mastM: number | undefined): void;
   retryMs?: number;
+  liveTimeoutMs?: number;
 }
 
 const DRAG = 3;
@@ -114,7 +114,9 @@ interface Job {
   live: boolean;
 }
 
-/** A quick answer that takes longer than this is none. */
+/** Under a finger, a quick answer that takes longer than this is none. At rest
+ * it is waited for: in new waters the router first opens its map, and that
+ * can take half a minute on the boat. */
 const LIVE_TIMEOUT_MS = 8000;
 /** After a failure the finger does not hammer a router that is not there. */
 const DRAG_PAUSE_MS = 700;
@@ -126,6 +128,7 @@ const MAX_CROWDED = 3;
 
 export function createAsker(deps: AskerDeps): Asker {
   const retryMs = deps.retryMs ?? 4000;
+  const liveTimeoutMs = deps.liveTimeoutMs ?? LIVE_TIMEOUT_MS;
   const full = new Lru<Answer>(300);
   const quick = new Lru<Answer>(300);
   // Apart, so a long drag does not push out what undo wants back.
@@ -201,6 +204,8 @@ export function createAsker(deps: AskerDeps): Asker {
     return (pointed ? pickPreview() : null) ?? pickRest();
   };
 
+  const isWanted = (key: string): boolean => wanted.some((w) => w.key === key);
+
   const drop = (): void => {
     const f = flight;
     flight = null;
@@ -264,7 +269,8 @@ export function createAsker(deps: AskerDeps): Asker {
     const { from, to, needM, mastM } = job.q;
     let late: ReturnType<typeof setTimeout> | undefined;
     const tooLate = new Promise<never>((_, no) => {
-      if (job.live) late = setTimeout(() => no(new Error("too slow")), LIVE_TIMEOUT_MS);
+      // Let go meanwhile, it is one for the plan at rest.
+      if (job.prio === DRAG) late = setTimeout(() => job.prio === DRAG && no(new Error("too slow")), liveTimeoutMs);
     });
     const asked = deps.ask(
       {
@@ -280,9 +286,10 @@ export function createAsker(deps: AskerDeps): Asker {
           if (flight !== job || waypoints.length === 0) return;
           const points = [bare(from), ...waypoints, bare(to)];
           if (job.prio === DRAG) source?.rough(job.q, points);
-          else if (job.prio !== PREVIEW && !best(job.q)) {
+          else {
+            // Pointed at, it may be picked any moment: then it is there.
             sketch = { key: job.key, points };
-            deps.changed();
+            if (isWanted(job.key) && !best(job.q)) deps.changed();
           }
         },
       },
@@ -302,7 +309,7 @@ export function createAsker(deps: AskerDeps): Asker {
     sketch = null;
     if ("ok" in outcome) settle(job, outcome.ok);
     else fail(job, outcome.error);
-    if (job.prio === QUICK || job.prio === FULL) deps.changed();
+    if (job.prio !== DRAG && (job.prio !== PREVIEW || isWanted(job.key))) deps.changed();
     pump();
   };
 

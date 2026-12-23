@@ -54,7 +54,7 @@ export function stopLine(leg: PlanLeg, secs: number, stayMin: number, harbour = 
   if (leg.blockedAt) return { text: nm1(leg.nm), warn: "straight over land or a danger" };
   const shallow = leg.shallowEndM !== undefined;
   // Its number comes a moment later and takes the place of the words.
-  const check = !shallow && leg.checkManually.some(Boolean);
+  const check = !shallow && (leg.checkManually.some(Boolean) || (!straight && leg.approximate.some(Boolean)));
   const out = [nm1(leg.nm)];
   if (!((shallow || check) && (straight || stayMin > 0))) out.push(duration(secs));
   if (straight) out.push("straight");
