@@ -40,6 +40,18 @@ def test_a_square_is_made_of_every_set_that_reaches_into_it() -> None:
     assert away not in wanted([dk, no], _DIR, only="no") and shared in wanted([dk, no], _DIR, "no")
 
 
+def test_an_overview_chart_is_used_only_round_the_others() -> None:
+    coast, arctic = (8.0, 57.5, 11.0, 60.0), (-14.0, 48.0, 71.0, 83.0)
+    alone, both = wanted([_set("no", coast)], _DIR), wanted([_set("no", coast, arctic)], _DIR)
+    at = chartcore.mesh_squares
+    assert alone.keys() < both.keys() and len(both) < 3 * len(alone)
+    assert all(len(both[s].charts[0][1]) == 2 for s in alone), "it still fills their gaps"
+    assert at(8.0, 57.1, 8.0, 57.1)[0] in both and at(60.0, 75.0, 60.0, 75.0)[0] not in both
+    # The other sets do not matter to it, so none of them has to be built again.
+    with_dk = wanted([_set("dk", (9.0, 56.0, 11.0, 58.0)), _set("no", coast, arctic)], _DIR, "no")
+    assert with_dk.keys() == both.keys()
+
+
 def _map(size: int) -> ChartMap:
     squares = wanted([_set("all", (4.0, 54.0, 14.0, 62.0))], _DIR)
     return ChartMap({s: (w.file, size) for s, w in squares.items()})
