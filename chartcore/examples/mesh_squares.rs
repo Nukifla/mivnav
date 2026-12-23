@@ -39,7 +39,10 @@ fn main() {
                 continue;
             }
             match osenc::read_cell(std::fs::File::open(&p).expect("opens")) {
-                Ok(c) => cells.push((set, e.file_name().to_string_lossy().into(), c)),
+                Ok(mut c) => {
+                    chartcore::derive::apply(&mut c);
+                    cells.push((set, e.file_name().to_string_lossy().into(), c));
+                }
                 Err(e) => println!("skip {}: {e:?}", p.display()),
             }
         }
@@ -62,6 +65,11 @@ fn main() {
     }
     all.sort_unstable();
     all.dedup();
+    // ONLY=x,y: that square alone, just its size.
+    if let Ok(o) = std::env::var("ONLY") {
+        let v: Vec<i32> = o.split(',').filter_map(|n| n.parse().ok()).collect();
+        all.retain(|s| s[..] == v[..]);
+    }
     println!("{} squares, peak so far {} MB", all.len(), peak_mb());
     reset_peak();
     let (mut parts, mut sizes) = (vec![], vec![]);
@@ -104,6 +112,9 @@ fn main() {
     );
     gaps(&joined);
 
+    if std::env::var("ONLY").is_ok() {
+        return;
+    }
     let params = LayerParams {
         required_dm: 28, air_dm: Some(180), avoid_dm: 40, prefer_dm: 60, lateral_margin_m: 0.0,
         allow_restricted: false, relaxed: false, iala_region: IalaRegion::A,

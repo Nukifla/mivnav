@@ -12,6 +12,7 @@ use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 use super::extract::{MeshInput, Tagged};
 use super::index::{PolyIndex, Rings};
 use super::node::{node, open_water};
+use super::straighten::straighten;
 use super::{metres_per_unit, squares, Mesh, Tri, DEPTH_ANY, FLAG_CHARTED, NONE};
 use crate::mivnav::BuildProgress;
 
@@ -21,6 +22,9 @@ const OPEN_WATER_MAX_M: f64 = 3000.0;
 /// An uncharted region thinner than this is a seam between two charts, not
 /// unknown water.
 const SEAM_M: f64 = 3.0;
+
+/// Outlines are straightened by this much at most, metres.
+const STRAIGHTEN_M: f64 = 2.0;
 
 /// What a build saw and made.
 #[derive(Clone, Copy, Debug, Default)]
@@ -98,6 +102,11 @@ pub fn build_mesh(
     if polys.is_empty() || pts.len() < 3 {
         return Err("the charts hold no outline to build a mesh from".into());
     }
+    let (pts, edges) = node(pts, edges);
+    let tolerance = std::env::var("TOL").ok().and_then(|t| t.parse().ok()).unwrap_or(STRAIGHTEN_M);
+    let on_frame = |p: [i32; 2]| square.is_some() && squares::on_line(p);
+    let (pts, edges) = straighten(pts, edges, tolerance, on_frame);
+    // A line drawn straight may now cross its neighbour.
     let (mut pts, edges) = node(pts, edges);
 
     report(1, "filling open water");
