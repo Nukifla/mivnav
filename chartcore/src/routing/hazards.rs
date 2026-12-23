@@ -277,6 +277,15 @@ pub struct HazardIndex {
     pub extent: Extent,
 }
 
+/// Is water charted `depth_m` too shallow for a limit of `limit_m`? A limit
+/// means shallower than it: 2 m closes 0-2 m, not 2-4 m. Any margin is the
+/// skipper's to put into the limit. What dries is never water, not even for a
+/// limit of 0 (the `.mivnav` build's).
+pub(crate) fn too_shallow(depth_m: f64, limit_m: f64) -> bool {
+    // A limit may be a sum: 1.1 + 2.2 is a little more than 3.3.
+    depth_m <= limit_m.min(0.0) || depth_m < limit_m - 1e-6
+}
+
 /// Build the unsafe-water polygon for `cell`. `None` when nothing in the
 /// cell is unsafe at this depth/margin/air-draft — an empty union, not an
 /// error.
@@ -286,9 +295,8 @@ pub struct HazardIndex {
 /// no `BRIDGE`/`CBLOHD` feature is ever consulted, byte-identical to
 /// this function before air-draft checking existed. When positive, a
 /// `BRIDGE`/`CBLOHD` feature blocks (joins the union) whenever
-/// `air_draft_m >= VERCLR` — equal counts as unsafe, the same
-/// boundary-favours-caution convention `safety_depth_m` already uses for
-/// `DEPARE`/`DRGARE` (`drval1 <= safety_depth_m`) — or whenever `VERCLR`
+/// `air_draft_m >= VERCLR` — equal counts as unsafe, unlike a depth
+/// ([`too_shallow`]) — or whenever `VERCLR`
 /// is absent entirely (unknown clearance is treated as blocking, not
 /// passable; see the module docs for why this differs from the
 /// depth-gated classes' own "absent value = not a hazard" rule).
@@ -312,7 +320,7 @@ pub fn build_hazard_index(
         // coast) is unsafe the instant its shallow edge is, regardless of
         // how deep its far edge gets. See the module docs' `DEPARE` bullet.
         let drval1 = f.attr("drval1").and_then(AttrValue::as_float);
-        if drval1.is_some_and(|d| d <= safety_depth_m) {
+        if drval1.is_some_and(|d| too_shallow(d, safety_depth_m)) {
             push_areas(f, margin_m, &mut polys);
         }
     }
@@ -325,7 +333,7 @@ pub fn build_hazard_index(
             continue;
         }
         let depth = f.attr("depth_value").and_then(AttrValue::as_float);
-        if depth.is_some_and(|d| d <= safety_depth_m) {
+        if depth.is_some_and(|d| too_shallow(d, safety_depth_m)) {
             push_hazard_geometry(f, margin_m, &mut polys);
         }
     }
@@ -1759,11 +1767,15 @@ mod tests {
     }
 
     #[test]
-    fn depare_at_exactly_safety_depth_is_unsafe() {
-        // <= safety depth, not <: a shoal exactly at the safety contour is
-        // the boundary a router must stay outside of, not graze.
-        let c = cell(vec![depare(LAT, LON, 200.0, 3.0)]);
-        assert!(build_hazard_index(&c, 3.0, 0.0, 0.0).is_some());
+    fn a_limit_closes_what_is_shallower_not_what_begins_there() {
+        // User's rule (2026-12-23): "stay out of 2 m" is 0-2 m, not 2-4 m.
+        let c = cell(vec![wide_depare(LAT, LON, 200.0, 2.0, 4.0)]);
+        assert!(build_hazard_index(&c, 2.0, 0.0, 0.0).is_none());
+        assert!(build_hazard_index(&c, 2.1, 0.0, 0.0).is_some());
+        // A sum that comes out a hair above is the same limit.
+        assert!(!too_shallow(3.3, 1.1 + 2.2));
+        // What dries is no water for any boat.
+        assert!(too_shallow(0.0, 0.0));
     }
 
     #[test]
@@ -1860,9 +1872,8 @@ mod tests {
 
     #[test]
     fn a_mast_exactly_at_the_charted_clearance_is_blocked() {
-        // >= VERCLR, not >: the boundary favours caution, the same
-        // convention `depare_at_exactly_safety_depth_is_unsafe` already
-        // pins for the depth side.
+        // >= VERCLR, not >: a mast needs some air, unlike a limit on
+        // depth, which is the skipper's own number.
         let c = cell(vec![bridge(LAT, LON, Some(10.0))]);
         assert!(build_hazard_index(&c, 2.0, 0.0, 10.0).is_some());
     }

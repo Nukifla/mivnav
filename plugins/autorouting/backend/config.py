@@ -56,9 +56,9 @@ class RoutingConfig(Frozen):
     #: AND SignalK reports no draft (`routes._draft_from_signalk`). A
     #: conservative placeholder, not a real boat's draft.
     default_draft_m: float = Field(default=2.0, gt=0)
-    #: Metres added to draft to get the depth the route must not go below —
-    #: squat/tide/echo-sounder allowance.
-    under_keel_margin_m: float = Field(default=1.0, ge=0)
+    #: Metres added to draft to get the depth the route must not go below.
+    #: The skipper's to set: nothing is added unless they ask for it.
+    under_keel_margin_m: float = Field(default=0.0, ge=0)
     #: Metres. HARD clearance grown onto every hard hazard (land, too
     #: shallow, obstructions) for the fine search.
     lateral_margin_m: float = Field(default=0.0, ge=0)
@@ -92,10 +92,10 @@ class RoutingConfig(Frozen):
     turn_cost_weight: float = Field(default=2.0, ge=0, le=5.0)
 
     #: Charted-depth tiers above the hard floor (draft + under-keel
-    #: margin): depth up to `avoid_depth_below_m` costs `avoid_depth_weight`
-    #: (heavy — taken only when there is no way around); up to
+    #: margin): shallower than `avoid_depth_below_m` costs `avoid_depth_weight`
+    #: (heavy — taken only when there is no way around); than
     #: `soft_prefer_depth_below_m` costs `soft_prefer_depth_weight` (a light
-    #: "prefer deeper"); deeper is free. 0/0 turns a tier off.
+    #: "prefer deeper"); the rest is free, 6-10 m water at a limit of 6. 0/0 turns a tier off.
     avoid_depth_below_m: float = Field(default=4.0, ge=0)
     avoid_depth_weight: float = Field(default=3.0, ge=0, le=5.0)
     #: See `avoid_depth_below_m`; must be `>= avoid_depth_below_m` to have

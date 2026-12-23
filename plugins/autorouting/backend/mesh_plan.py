@@ -279,12 +279,20 @@ def _is_charted(look, p: Point) -> bool:
         return False
 
 
+def _too_shallow(ground, draft_m: float) -> bool:
+    """Not even the deep end of this charted depth floats the boat. Water charted
+    exactly as deep as the draft does."""
+    if isinstance(ground, str):
+        return False
+    return ground[0] < draft_m - 1e-6 and ground[1] <= draft_m
+
+
 def _aground(look, p: Point, draft_m: float) -> bool:
     try:
         ground = look([(p.lon, p.lat)])["end"]
     except ValueError:  # the search says what is wrong with the file
         return False
-    return not isinstance(ground, str) and ground[1] <= draft_m
+    return _too_shallow(ground, draft_m)
 
 
 def _why_not(
@@ -312,7 +320,7 @@ def _why_not(
     aground = [
         NoWay(shallow, at, *ground)
         for shallow, at, ground in grounds
-        if not isinstance(ground, str) and ground[1] <= draft_m
+        if _too_shallow(ground, draft_m)
     ]
     if route is not None and not refused:
         ends = [e for e in ends if e[3]]
@@ -327,7 +335,7 @@ def _why_not(
             continue
         # On the quay: the water beside it counts.
         ground = look([water])["end"]
-        if not isinstance(ground, str) and ground[1] <= draft_m:
+        if _too_shallow(ground, draft_m):
             return NoWay(shallow, water, *ground)
     # Good water that nothing leads to: from where the boat runs aground, or
     # name what lies before it.
@@ -336,7 +344,7 @@ def _why_not(
     for _, at, water, far in ends:
         if water is not None and far:
             least = look([water, at])["least"]
-            if least is not None and least[0] <= need_m:
+            if least is not None and least[0] < need_m - 1e-6:
                 return NoWay("no_way", least[1], least[0])
             return NoWay("no_way", at)
     return NoWay("no_way")

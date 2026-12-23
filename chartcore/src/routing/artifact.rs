@@ -30,9 +30,9 @@
 //!    feeds the optional `low_confidence_survey_avoidance_weight` and the
 //!    `check_manually` flag. See [`constraints`].
 //! 7. **§6 charted-depth SOFT tiers.** Beyond the `required_depth_m` hard
-//!    floor, water charted in `(required, avoid_depth_m]` costs a heavy
-//!    `avoid_depth_weight` and water in `(avoid_depth_m,
-//!    soft_prefer_depth_m]` a light `prefer_depth_weight` — a
+//!    floor, water charted in `[required, avoid_depth_m)` costs a heavy
+//!    `avoid_depth_weight` and water in `[avoid_depth_m,
+//!    soft_prefer_depth_m)` a light `prefer_depth_weight` — a
 //!    "prefer deeper" preference on charted depth VALUE, not on distance
 //!    from a hazard edge (`raster`'s `shallow_avoidance` is the latter).
 //!    `0.0` thresholds disable it, byte-identical to before.
@@ -413,9 +413,9 @@ pub struct ArtifactParams {
     /// the same convention `routing::hazards`' `safety_depth_m` uses.
     /// Water charted shallower than this is a HARD block.
     pub required_depth_m: f64,
-    /// §6 charted-depth SOFT tiers. Water in `(required_depth_m,
-    /// avoid_depth_m]` costs `ArtifactWeights::avoid_depth_weight` extra;
-    /// water in `(avoid_depth_m, soft_prefer_depth_m]` costs
+    /// §6 charted-depth SOFT tiers. Water in `[required_depth_m,
+    /// avoid_depth_m)` costs `ArtifactWeights::avoid_depth_weight` extra;
+    /// water in `[avoid_depth_m, soft_prefer_depth_m)` costs
     /// `prefer_depth_weight`. `0.0` (or `<= required_depth_m`) disables a
     /// tier — every pre-existing caller passes `0.0` and is unchanged.
     pub avoid_depth_m: f64,

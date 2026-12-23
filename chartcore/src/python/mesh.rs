@@ -299,11 +299,13 @@ fn mesh_route<'py>(
     let key = artifact_key_arg(key)?;
     let squares = sources(squares);
     let dm = |m: f64| (m * 10.0).round().clamp(-990.0, 9980.0) as i16;
+    // Up, so that no water is taken that the check then finds too shallow.
+    let limit = |m: f64| (m * 10.0 - 1e-5).ceil().clamp(-990.0, 9980.0) as i16;
     let params = LayerParams {
-        required_dm: dm(required_depth_m),
+        required_dm: limit(required_depth_m),
         air_dm: (required_air_draft_m > 0.0).then(|| dm(required_air_draft_m)),
-        avoid_dm: dm(avoid_depth_m),
-        prefer_dm: dm(prefer_depth_m),
+        avoid_dm: limit(avoid_depth_m),
+        prefer_dm: limit(prefer_depth_m),
         lateral_margin_m,
         allow_restricted: allow_restricted_entry,
         relaxed: false,
@@ -331,7 +333,7 @@ fn mesh_route<'py>(
         let (from, to) = (world(start), world(end));
         let far_m = reach_m.into();
         let reach = Reach { snap_m, far_m };
-        let bare_dm = bare_depth_m.map_or(params.required_dm, dm);
+        let bare_dm = bare_depth_m.map_or(params.required_dm, limit);
         if approaching {
             let way = approach(&open, &params, bare_dm, from, to, reach, &avoid);
             return Ok((way, [None; 2]));
