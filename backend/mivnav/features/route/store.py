@@ -21,6 +21,7 @@ MAX_NAME_LENGTH = 64
 MAX_ID_LENGTH = 64
 MAX_ROUTES = 200
 MAX_WAYPOINTS = 500
+MAX_STAY_MIN = 7 * 24 * 60
 
 # Boat-wide, persisted with the route (a fact about the passage, not the
 # device that drew it). Bounded because a value above the max is a typo.
@@ -103,6 +104,15 @@ class Waypoint(Frozen):
     #: whose every waypoint really was a router bend) reads as having no
     #: stops rather than raising or silently mis-tagging one.
     stop: bool = False
+    #: Minutes the boat stays here before it sails on.
+    stay_min: int = Field(default=0, ge=0, le=MAX_STAY_MIN)
+    #: The leg arriving here is a straight line on purpose: never routed.
+    straight: bool = False
+
+    @field_validator("stay_min", mode="before")
+    @classmethod
+    def _no_stay(cls, value: Any) -> Any:
+        return 0 if value is None else value
 
 
 class Route(Frozen):

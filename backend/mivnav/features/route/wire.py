@@ -19,6 +19,7 @@ from mivnav.features.route.store import (
     DEFAULT_PLAN_SPEED_KN,
     MAX_NAME_LENGTH,
     MAX_PLAN_SPEED_KN,
+    MAX_STAY_MIN,
     MAX_WAYPOINTS,
     Route,
     Waypoint,
@@ -70,9 +71,13 @@ def to_resource(route: Route) -> dict[str, Any]:
 
 def _waypoint_entry(w: Waypoint) -> dict[str, Any]:
     entry: dict[str, Any] = {"id": w.id, "name": w.name, "stop": w.stop}
-    # Written only when set: absent reads back as False, same as ``stop``.
+    # Written only when set: absent reads back as False (0), same as ``stop``.
     if w.approximate:
         entry["approximate"] = True
+    if w.stay_min:
+        entry["stay_min"] = w.stay_min
+    if w.straight:
+        entry["straight"] = True
     return entry
 
 
@@ -105,19 +110,10 @@ def from_resource(route_id: str, resource: Any) -> Route | None:
         coords = coords[:MAX_WAYPOINTS]
 
     props = _mivnav_properties(resource)
-    names, ids, stops, approx = _waypoint_identity(props, len(coords))
+    stored = _waypoint_entries(props, len(coords))
     waypoints = []
-    for idx, (lon, lat) in enumerate(coords):
-        waypoints.append(
-            Waypoint(
-                id=ids[idx],
-                name=names[idx],
-                lat=lat,
-                lon=lon,
-                stop=stops[idx],
-                approximate=approx[idx],
-            )
-        )
+    for (lon, lat), fields in zip(coords, stored):
+        waypoints.append(Waypoint(lat=lat, lon=lon, **fields))
 
     return Route(
         id=route_id,
@@ -164,38 +160,39 @@ def _mivnav_properties(resource: Any) -> dict[str, Any]:
     return props if isinstance(props, dict) else {}
 
 
-def _waypoint_identity(
-    props: dict[str, Any], count: int
-) -> tuple[list[str], list[str], list[bool], list[bool]]:
-    """``(names, ids, stops, approximate)`` for ``count`` waypoints. All come from
-    ``properties.mivnav.waypoints`` when that list describes exactly this
-    geometry; otherwise all-or-nothing fallback to synthesised positional
-    ids, empty names and no stop/approximate flags — see
-    docs/architecture/route-signalk-wire-format.md. A missing ``stop`` or
-    ``approximate`` (a route written before the key existed, or by another
-    program) is False.
+def _waypoint_entries(props: dict[str, Any], count: int) -> list[dict[str, Any]]:
+    """What :class:`Waypoint` needs besides the position, for ``count`` of
+    them. All of it comes from ``properties.mivnav.waypoints`` when that list
+    describes exactly this geometry; otherwise all-or-nothing fallback to
+    synthesised positional ids and nothing else — see
+    docs/architecture/route-signalk-wire-format.md. A missing or unusable
+    value (a route written before the key existed, or by another program) is
+    the default.
     """
-    synthetic = [f"p{i}" for i in range(count)]
-    fallback = ([""] * count, synthetic, [False] * count, [False] * count)
+    fallback: list[dict[str, Any]] = [{"id": f"p{i}"} for i in range(count)]
     stored = props.get("waypoints")
     if not isinstance(stored, list) or len(stored) != count:
         return fallback
-    ids: list[str] = []
-    names: list[str] = []
-    stops: list[bool] = []
-    approx: list[bool] = []
+    out: list[dict[str, Any]] = []
     for entry in stored:
         entry = entry if isinstance(entry, dict) else {}
         try:
-            ids.append(validate_id(str(entry.get("id", ""))))
+            waypoint_id = validate_id(str(entry.get("id", "")))
         except Exception:  # noqa: BLE001
             return fallback
-        names.append(_text(entry.get("name")))
-        stops.append(entry.get("stop") is True)
-        approx.append(entry.get("approximate") is True)
-    if len(set(ids)) != len(ids):
+        out.append(
+            {
+                "id": waypoint_id,
+                "name": _text(entry.get("name")),
+                "stop": entry.get("stop") is True,
+                "approximate": entry.get("approximate") is True,
+                "stay_min": min(_non_negative_int(entry.get("stay_min")), MAX_STAY_MIN),
+                "straight": entry.get("straight") is True,
+            }
+        )
+    if len({w["id"] for w in out}) != count:
         return fallback
-    return names, ids, stops, approx
+    return out
 
 
 def _text(value: Any) -> str:
