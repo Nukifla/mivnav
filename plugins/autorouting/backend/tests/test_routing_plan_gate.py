@@ -211,10 +211,12 @@ def _until(ready) -> None:
         time.sleep(0.005)
 
 
-def _line_up(gate, log: list, name: str, hung_up: threading.Event) -> threading.Thread:
+def _line_up(
+    gate, log: list, name: str, hung_up: threading.Event, live: bool = True
+) -> threading.Thread:
     def run() -> None:
         try:
-            with gate.slot(hung_up.is_set):
+            with gate.slot(hung_up.is_set, live):
                 log.append((name, "ran"))
         except routes.Gone:
             log.append((name, "gone"))
@@ -228,12 +230,13 @@ def _line_up(gate, log: list, name: str, hung_up: threading.Event) -> threading.
     return thread
 
 
-def test_a_live_request_leaves_the_line_when_its_client_hangs_up() -> None:
+@pytest.mark.parametrize("live", [True, False])
+def test_a_request_leaves_the_line_when_its_client_hangs_up(live: bool) -> None:
     gate = routes._PlanGate(slots=1, max_waiting=4, wait_s=30.0)
     log: list = []
     hung_up = threading.Event()
     with gate.slot():
-        thread = _line_up(gate, log, "a", hung_up)
+        thread = _line_up(gate, log, "a", hung_up, live)
         hung_up.set()
         gate.wake()
         thread.join(5)
@@ -321,6 +324,27 @@ def test_concurrent_plan_requests_run_one_at_a_time(monkeypatch, isolated_runtim
 
     assert statuses == [200, 200, 200]
     assert peak == 1
+
+
+def test_only_sets_that_chart_both_ends_are_asked(monkeypatch) -> None:
+    """Opening a neighbour's mesh for nothing filled a Pi's memory."""
+    a, b = Point(56.165, 10.221), Point(57.9, 7.0)
+    corridor = [("near", 1, 9, 8000, 9), ("far", 1, 5, 8000, 5), ("both", 1, 3, 8000, 3)]
+    at = {a: {"near", "both"}, b: {"far", "both"}}
+    monkeypatch.setattr(routes, "_corridor_chart_sets", lambda *_: corridor)
+    monkeypatch.setattr(routes, "_sets_at", lambda _, p: at[p])
+    assert [s[0] for s in routes._sets_for(None, a, b)] == ["both"]
+
+
+def test_an_overview_does_not_count_where_there_is_better(monkeypatch) -> None:
+    def cells(*scales):
+        found = [(SimpleNamespace(id=i), SimpleNamespace(scale=s)) for i, s in scales]
+        monkeypatch.setattr(routes, "_candidate_cells", lambda *_: found)
+        return routes._sets_at(None, Point(56.0, 10.0))
+
+    assert cells(("dk", 22000), ("de", 90000), ("no", 1500000)) == {"dk", "de"}
+    assert cells(("dk", 350000), ("no", 1500000)) == {"dk"}
+    assert cells() == set()
 
 
 def test_a_mesh_route_does_not_wait_for_the_standard_router(monkeypatch) -> None:
