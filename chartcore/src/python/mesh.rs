@@ -3,6 +3,7 @@
 
 //! Python bindings of the mesh router ([`crate::routing::mesh`]).
 
+use std::collections::HashMap;
 use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
@@ -186,18 +187,24 @@ fn mesh_square_sides(square: File, key: Option<Vec<u8>>) -> PyResult<Vec<(u8, u6
 
 /// The squares the shortest way by sea passes, from one `(lon, lat)` to
 /// another; none when water does not join them. `deep`: only by open water, 10
-/// m and more, else by any that is 2 m deep. Rough: what a boat can really do
-/// is [`mesh_route`]'s to say.
+/// m and more, else by any that is 2 m deep. With each square, how many times
+/// longer than it is to count it. Rough: what a boat can really do is
+/// [`mesh_route`]'s to say.
 #[pyfunction]
 fn mesh_sea_way(
     py: Python<'_>,
-    squares: Vec<((i32, i32), Vec<(u8, u64)>)>,
+    squares: Vec<((i32, i32), f64, Vec<(u8, u64)>)>,
     start: (f64, f64),
     end: (f64, f64),
     deep: bool,
 ) -> Vec<(i32, i32)> {
-    let map = squares.into_iter().map(|(s, w)| ([s.0, s.1], w)).collect();
-    py.detach(|| passage::way(&map, u8::from(deep), world(start), world(end)))
+    let weights: HashMap<_, _> = squares.iter().map(|(s, w, _)| ([s.0, s.1], *w)).collect();
+    let map = squares
+        .into_iter()
+        .map(|(s, _, w)| ([s.0, s.1], w))
+        .collect();
+    let weight = |s| weights.get(&s).map_or(1.0, |w| w.max(0.0));
+    py.detach(|| passage::way(&map, u8::from(deep), weight, world(start), world(end)))
         .into_iter()
         .flatten()
         .map(|s| (s[0], s[1]))
