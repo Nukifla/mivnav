@@ -45,6 +45,11 @@ OPEN_BYTES = 256 << 20
 #: part of the trip, and this much more (metres).
 ON_THE_WAY = 0.25
 ON_THE_WAY_M = 60_000.0
+#: A chart more squares wide or high than this is an overview: one Norwegian
+#: chart reaches from Greenland's side to Siberia, 15,840 squares. It is only
+#: used this many squares round the other charts of its set.
+WIDE = 16
+ROUND_THE_OTHERS = 2
 
 
 @dataclass(frozen=True)
@@ -63,9 +68,9 @@ def wanted(sets: Iterable, directory: Path, only: str | None = None) -> dict[Squ
     mine: set[Square] = set()
     for cs in sorted(sets, key=lambda cs: cs.id):
         kept = (mesh_path_in(directory, cs.id), cs.id, cs.sequence)
-        for cell in cs.cells:
+        for cell, squares in _reach(cs):
             name = kept_as(cell.path)
-            for square in chartcore.mesh_squares(*cell.extent):
+            for square in squares:
                 by.setdefault(square, {}).setdefault(cs.id, (kept, []))[1].append(name)
                 if cs.id == only:
                     mine.add(square)
@@ -81,6 +86,27 @@ def wanted(sets: Iterable, directory: Path, only: str | None = None) -> dict[Squ
         file = (square_path(directory, square), f"map {square[0]} {square[1]}", sequence)
         out[square] = Wanted(square, file, list(charts.values()))
     return out
+
+
+def _reach(cs) -> list[tuple[object, Iterable[Square]]]:
+    """The set's cells with the squares each is used in."""
+    all_of = [(cell, chartcore.mesh_squares(*cell.extent)) for cell in cs.cells]
+    wide = {i for i, (_, squares) in enumerate(all_of) if _is_wide(squares)}
+    if not wide or len(wide) == len(all_of):
+        return all_of
+    others = {s for i, (_, squares) in enumerate(all_of) if i not in wide for s in squares}
+    step = range(-ROUND_THE_OTHERS, ROUND_THE_OTHERS + 1)
+    near = {(x + dx, y + dy) for x, y in others for dx in step for dy in step}
+    return [
+        (cell, near.intersection(squares) if i in wide else squares)
+        for i, (cell, squares) in enumerate(all_of)
+    ]
+
+
+def _is_wide(squares: list[Square]) -> bool:
+    return any(
+        max(s[k] for s in squares) - min(s[k] for s in squares) >= WIDE for k in (0, 1) if squares
+    )
 
 
 def mesh_path_in(directory: Path, set_id: str) -> Path:
@@ -99,6 +125,11 @@ class ChartMap:
     squares: dict[Square, tuple[File, int]] = field(default_factory=dict)
     #: Kept charts whose squares are not all built.
     unfinished: set[str] = field(default_factory=set)
+    #: Every square the installed charts make, built or not.
+    charted: set[Square] = field(default_factory=set)
+
+    def is_charted(self, p: Point) -> bool:
+        return _at(p) in self.charted
 
     def for_trip(self, points: list[Point], open_now: Iterable[File] = ()) -> list[File]:
         """The files to open for a trip by ``points``, always in the same
@@ -161,8 +192,8 @@ def current(ocharts, data_root: Path, key: bytes | None) -> ChartMap:
     sets = ocharts.sets()
     try:
         changed = directory.stat().st_mtime_ns
-    except OSError:
-        return ChartMap()
+    except OSError:  # nothing built yet
+        changed = 0
     told = (
         str(directory),
         changed,
@@ -173,7 +204,7 @@ def current(ocharts, data_root: Path, key: bytes | None) -> ChartMap:
         if _last is not None and _last[0] == told:
             return _last[1]
     kept = [cs for cs in sets.values() if is_kept(cs, data_root, key)]
-    found = ChartMap()
+    found = ChartMap(charted=set(wanted(sets.values(), directory)))
     for square, want in wanted(kept, directory).items():
         if is_built(want, key):
             found.squares[square] = (want.file, want.file[0].stat().st_size)

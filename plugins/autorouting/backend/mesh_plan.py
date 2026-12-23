@@ -247,12 +247,11 @@ _open_now: list[chart_map.File] = []
 def _squares(ocharts, data_root: Path, points: list[Point]) -> Squares:
     """The part of the map for a trip by ``points``."""
     key = _key(ocharts, data_root)
-    files = chart_map.current(ocharts, data_root, key).for_trip(points, _open_now)
+    here = chart_map.current(ocharts, data_root, key)
+    files = here.for_trip(points, _open_now)
     if not files:
-        boxes = [c.extent for cs in ocharts.sets().values() for c in cs.cells]
-        for p in points:
-            if not any(w <= p.lon <= e and s <= p.lat <= n for w, s, e, n in boxes):
-                raise MeshUnavailable("no installed chart covers both ends of this trip")
+        if not all(here.is_charted(p) for p in points):
+            raise MeshUnavailable("no installed chart covers both ends of this trip")
         raise MeshUnavailable("its routing map is not built yet from the charts installed now")
     return files, key
 
