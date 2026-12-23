@@ -49,6 +49,8 @@ export interface DragConfig {
 const MOUSE_SLOP_PX = 4;
 /** A click belonging to the finished drag comes well within this. */
 const CLICK_GUARD_MS = 400;
+/** A finger in one place this long has stopped. */
+const REST_MS = 50;
 /** How often a drag checks that its element still exists. */
 const GONE_CHECK_MS = 200;
 
@@ -257,7 +259,10 @@ export function bindDrag(el: HTMLElement, cfg: DragConfig): () => void {
     const onUp = (e: PointerEvent): void => {
       if (e.pointerId !== id) return;
       if (live) {
-        sample(e);
+        // Lifting off repeats the last place: no movement of its own, and as a
+        // sample it would brake the throw. After a rest it does count.
+        const still = e.clientX === last.clientX && e.clientY === last.clientY;
+        if (!still || e.timeStamp - last.timeStamp > REST_MS) sample(e);
         finish(() => cfg.onEnd(info(e)));
       } else {
         const tap = !spent.has(id) && !claimed.has(id);

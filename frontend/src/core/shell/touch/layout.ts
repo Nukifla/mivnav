@@ -3,6 +3,7 @@
 
 import { SHELF_MAX, type Size } from "../config";
 import { barWidth, TAB } from "../nav/layout";
+import type { SpringSpec } from "../motion/spring";
 import { barHeight, barSlots, HOME, lowOf } from "./bar";
 
 export interface Insets {
@@ -179,17 +180,55 @@ export const landsOpen = (p: number, v: number, from: number): boolean => p + v 
 /** The same for a card pulled off the shelf. */
 export const pullLandsOpen = (t: number, v: number, wasOut: boolean): boolean => t + v * 0.15 > (wasOut ? 0.7 : 0.36);
 
-/** Less of a page than this is a brush, however fast. */
-const PAGE_MIN = 0.12;
-/** Pages per second. A harder throw would only make the turn a blink. */
-const PAGE_THROW = 4;
-export const pageThrow = (v: number): number => clamp(v, -PAGE_THROW, PAGE_THROW);
+/** A finger this fast when it lets go is a flick, px/s, however short its way. */
+const FLICK_SPEED = 250;
+/** But a touch that hardly moved is not, px. */
+const FLICK_TRAVEL = 8;
+/** Let go slowly, the page turns from this share of its width. */
+const PAGE_SHARE = 0.4;
 
-/** The page a swipe ends on: a neighbour of where it began at most. */
-export function landsOnPage(x: number, v: number, from: number, min: number, max: number): number {
-  const o = Math.round(from);
-  if (Math.abs(x - from) < PAGE_MIN) return clamp(o, min, max);
-  return clamp(Math.round(x + v * 0.13), Math.max(min, o - 1), Math.min(max, o + 1));
+export interface PageSwipe {
+  /** Where the pages are, in pages. */
+  x: number;
+  /** The page shown, or on its way in, when the finger came down. */
+  from: number;
+  /** The finger's own way and speed towards the next page, px and px/s. */
+  travel: number;
+  speed: number;
+  /** The last page. */
+  max: number;
+}
+
+/** The page a swipe ends on: a neighbour of `from` at most. A flick counts from
+ * where the pages were heading, so quick ones in a row each turn a page. */
+export function landsOnPage(s: PageSwipe): number {
+  const off = s.x - s.from;
+  let by = Math.abs(off) > PAGE_SHARE ? Math.sign(off) : 0;
+  if (Math.abs(s.speed) > FLICK_SPEED && Math.abs(s.travel) > FLICK_TRAVEL)
+    // Flicked back the way it came: the turn is called off.
+    by = Math.sign(s.speed) === Math.sign(s.travel) ? Math.sign(s.speed) : 0;
+  return clamp(s.from + by, 0, s.max);
+}
+
+/** The spring that takes the pages over from the finger without a change of
+ * speed: the harder the throw the stiffer, so it never shoots past the page.
+ * `way` in pages, `v` in pages per second. */
+export function pageSpring(way: number, v: number): { velocity: number; spring: SpringSpec } {
+  const need = way !== 0 && v / way > 0 ? v / way : 0;
+  const w = clamp(need, 16, 34);
+  return { velocity: need > w ? w * way : v, spring: { stiffness: w * w, damping: 2 * w } };
+}
+
+/** Pulled past the first or last page they follow less and less, in pages. */
+const PULL = 0.55;
+export function pageRubber(v: number, max: number): number {
+  const give = (d: number): number => (PULL * d) / (1 + PULL * d);
+  return v < 0 ? -give(-v) : v > max ? max + give(v - max) : v;
+}
+/** Where the finger would have to be for that, to take hold without a jump. */
+export function pageUnrubber(x: number, max: number): number {
+  const back = (g: number): number => g / (PULL * (1 - Math.min(g, 0.95)));
+  return x < 0 ? -back(-x) : x > max ? max + back(x - max) : x;
 }
 
 /** The place on the shelf nearest to a value held with its middle at (x, y).

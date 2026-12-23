@@ -158,6 +158,18 @@ describe("bindDrag", () => {
     expect(t.send("click", 0, 200).defaultPrevented).toBe(false);
   });
 
+  test("lifting off a little after the last move does not brake the throw", () => {
+    const t = setup();
+    t.down([t.el], 0, 0);
+    for (let y = 40; y <= 80; y += 40) {
+      t.tick(60);
+      t.send("pointermove", 0, y);
+    }
+    t.tick(35);
+    t.send("pointerup", 0, 80);
+    expect(t.infos.at(-1)!.vy).toBeGreaterThan(600);
+  });
+
   test("a finger that stops before letting go throws nothing", () => {
     const t = setup();
     t.down([t.el], 0, 0);

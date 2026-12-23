@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { before, bigBox, cellXY, edgeScroll, inCells, isPhoneShape, landsOnPage, landsOpen, placed, pullLandsOpen, pullLimit, rubber, sizePx, slotAt, stackAbove, stackBeside, touchCover, touchLayout } from "./layout";
+import { before, bigBox, cellXY, edgeScroll, inCells, isPhoneShape, landsOnPage, landsOpen, pageRubber, pageSpring, pageUnrubber, placed, pullLandsOpen, pullLimit, rubber, sizePx, slotAt, stackAbove, stackBeside, touchCover, touchLayout } from "./layout";
+import { springAt } from "../motion/spring";
 
 const SIZES = [[1180, 820], [820, 1180], [768, 1024], [390, 844], [360, 740], [320, 568], [844, 390], [667, 375]] as const;
 
@@ -104,13 +105,40 @@ describe("letting go", () => {
     expect(pullLandsOpen(0.1, 3, false)).toBe(true);
     expect(pullLandsOpen(0.9, -3, true)).toBe(false);
   });
-  test("pages: one at a time, never past the ends", () => {
-    expect(landsOnPage(0.2, 0, 0, 0, 3)).toBe(0);
-    expect(landsOnPage(0.2, 3, 0, 0, 3)).toBe(1);
-    expect(landsOnPage(0.08, 9, 0, 0, 3)).toBe(0);
-    expect(landsOnPage(0.9, 20, 0, 0, 3)).toBe(1);
-    expect(landsOnPage(-0.2, -9, 0, 0, 3)).toBe(0);
-    expect(landsOnPage(3.2, 9, 3, 0, 3)).toBe(3);
+  const swipe = (o: Partial<Parameters<typeof landsOnPage>[0]>) => landsOnPage({ x: 0, from: 0, travel: 0, speed: 0, max: 3, ...o });
+  test("pages: a flick turns one, however short", () => {
+    expect(swipe({ x: 0.08, travel: 30, speed: 500 })).toBe(1);
+    expect(swipe({ x: 0.9, travel: 350, speed: 8000 })).toBe(1);
+    expect(swipe({ x: 0.01, travel: 4, speed: 900 })).toBe(0);
+  });
+  test("pages: let go slowly, the distance decides", () => {
+    expect(swipe({ x: 0.3, travel: 117 })).toBe(0);
+    expect(swipe({ x: 0.45, travel: 175 })).toBe(1);
+    expect(swipe({ x: 1.55, from: 2, travel: -175 })).toBe(1);
+  });
+  test("pages: flicked back, the turn is called off", () => {
+    expect(swipe({ x: 0.45, travel: 175, speed: -600 })).toBe(0);
+  });
+  test("pages: the next flick counts from where they were heading", () => {
+    expect(swipe({ x: 0.7, from: 1, travel: 60, speed: 900 })).toBe(2);
+    expect(swipe({ x: 0.5, from: 1, travel: -60, speed: -900 })).toBe(0);
+  });
+  test("pages: never past the ends", () => {
+    expect(swipe({ x: -0.1, travel: -80, speed: -900 })).toBe(0);
+    expect(swipe({ x: 3.1, from: 3, travel: 80, speed: 900 })).toBe(3);
+  });
+  test("pages: a throw keeps its speed and does not overshoot", () => {
+    for (const [way, v] of [[0.6, 8], [0.9, 20], [0.1, 9], [-0.6, -12], [0.5, 1]] as const) {
+      const { velocity, spring } = pageSpring(way, v);
+      for (let t = 0; t < 1; t += 0.01) expect(springAt(0, way, velocity, spring, t).x / way).toBeLessThan(1.0001);
+    }
+    expect(pageSpring(0.6, 8).velocity).toBe(8);
+    expect(pageSpring(0.6, -2).velocity).toBe(-2);
+  });
+  test("pages: past an end they give less and less, and are caught where they are", () => {
+    expect(pageRubber(1.5, 3)).toBe(1.5);
+    expect(pageRubber(-0.4, 3)).toBeGreaterThan(-0.2);
+    for (const v of [-0.6, 0, 2, 3.7]) expect(pageUnrubber(pageRubber(v, 3), 3)).toBeCloseTo(v);
   });
   test("past an end it follows reluctantly, and without a jump", () => {
     expect(rubber(0.5)).toBe(0.5);
