@@ -45,7 +45,7 @@ function stillAWay(kind: NoWayKind, { points, approximate }: PlanWay): boolean {
 }
 
 export function answerFrom(r: RouterAnswer): Answer {
-  const [best, ...others] = r.ways.map((w) => wayOf(w.waypoints, w.approximateLegs, w.checkManuallyLegs));
+  const [best, ...others] = r.ways.map((w) => wayOf(w.waypoints, w.approximateLegs, w.checkManuallyLegs, w.checkReasons));
   const nothing = best!.approximate.length > 0 && best!.approximate.every(Boolean);
   if (nothing || (r.noWay && !stillAWay(r.noWay.kind, best!))) {
     return { state: "none", ways: [best!], noWay: r.noWay ?? { kind: "no_way" } };

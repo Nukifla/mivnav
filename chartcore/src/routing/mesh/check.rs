@@ -15,10 +15,10 @@ use rayon::prelude::*;
 use super::{cross, dist, lerp, P};
 use crate::coords::{Extent, WorldXy};
 use crate::coverage::{cell_coverage, signed_area2_world, Coverage};
-use crate::model::{Cell, Feature, Geometry};
+use crate::model::{AttrValue, Cell, Feature, Geometry, PointZ};
 use crate::routing::artifact::catzoc::allowance;
 use crate::routing::artifact::constraints::build_one_cell;
-use crate::routing::hazards::radius_world_units;
+use crate::routing::hazards::{is_openable_bridge, radius_world_units};
 use crate::routing::{CatzocMode, ConstraintParams};
 
 /// Spacing of the points reported inside an obstruction.
@@ -42,6 +42,32 @@ pub struct LegCheck {
     /// Crosses something needing a human's judgement (an opening bridge,
     /// unsurveyed water).
     pub check_manually: bool,
+}
+
+/// Why a leg needs a human's judgement: one thing on the chart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reason {
+    pub leg: usize,
+    pub what: What,
+    /// Charted depth, its shallow end; of a bridge the clearance when closed.
+    pub least_m: Option<f64>,
+    /// The deep end of a depth area charted as a range.
+    pub most_m: Option<f64>,
+    /// On the leg, in the middle of it.
+    pub at: P,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    /// A depth area that is too shallow, or may be.
+    Depth,
+    Sounding,
+    Wreck,
+    Rock,
+    Obstruction,
+    Unsurveyed,
+    /// One that opens.
+    Bridge,
 }
 
 /// Stretches of a leg, 0 its start and 1 its end: sorted, apart.
@@ -177,6 +203,54 @@ impl<'a> RouteCheck<'a> {
         (found.iter().map(verdict).collect(), points)
     }
 
+    /// What on the charts makes legs need a human's judgement, or refuses them
+    /// for want of depth: of each kind the shallowest per leg. The same rules
+    /// as [`Self::check`], asked of one feature at a time, so dearer: for the
+    /// few legs in question.
+    pub fn reasons(&self, route: &[P]) -> Vec<Reason> {
+        let legs: Vec<[P; 2]> = route.windows(2).map(|l| [l[0], l[1]]).collect();
+        let look = |(seen, (cell, _)): (Vec<(usize, Spans)>, &(&Cell, _))| {
+            let mut part = self.near(cell, &legs, &seen);
+            let mut out = vec![];
+            for f in std::mem::take(&mut part.features) {
+                let Some(what) = what(&f) else { continue };
+                for one in apart(f) {
+                    let (least_m, most_m) = numbers(what, &one);
+                    part.features = vec![one];
+                    for (leg, _, spans) in self.hits(&part, &legs, &seen) {
+                        let long = |s: &&(f64, f64)| s.1 - s.0;
+                        let Some(s) = spans.iter().max_by(|a, b| long(a).total_cmp(&long(b)))
+                        else {
+                            continue;
+                        };
+                        let at = lerp(legs[leg][0], legs[leg][1], (s.0 + s.1) / 2.0);
+                        out.push(Reason {
+                            leg,
+                            what,
+                            least_m,
+                            most_m,
+                            at,
+                        });
+                    }
+                }
+            }
+            out
+        };
+        let mut all: Vec<Reason> = self
+            .finest(&legs)
+            .into_par_iter()
+            .zip(&self.cells)
+            .flat_map_iter(look)
+            .collect();
+        let depth = |r: &Reason| r.least_m.unwrap_or(f64::NEG_INFINITY);
+        all.sort_by(|a, b| {
+            let kind = (a.leg, a.what as u8).cmp(&(b.leg, b.what as u8));
+            kind.then(depth(a).total_cmp(&depth(b)))
+        });
+        all.dedup_by_key(|r| (r.leg, r.what as u8));
+        all
+    }
+
     /// Is `p` on land, by the finest chart that covers it?
     pub fn on_land(&self, p: P) -> bool {
         let leg = [p, [p[0] + 0.5, p[1]]];
@@ -237,6 +311,15 @@ impl<'a> RouteCheck<'a> {
         legs: &[[P; 2]],
         seen: &[(usize, Spans)],
     ) -> Vec<(usize, Kind, Spans)> {
+        let part = self.near(cell, legs, seen);
+        if part.features.is_empty() {
+            return vec![];
+        }
+        self.hits(&part, legs, seen)
+    }
+
+    /// `cell` without what is not near those stretches.
+    fn near(&self, cell: &Cell, legs: &[[P; 2]], seen: &[(usize, Spans)]) -> Cell {
         let worst = allowance(None, self.params.catzoc_mode).horizontal_m;
         let centre = WorldXy::new(
             cell.extent.xmin,
@@ -257,18 +340,24 @@ impl<'a> RouteCheck<'a> {
             );
         }
         pieces.retain(|p| meets(p, &cell.extent, pad));
-        if pieces.is_empty() {
-            return vec![];
-        }
         let near = |e: &Extent| e.valid && pieces.iter().any(|p| meets(p, e, pad));
         let zones = self.params.catzoc_mode != CatzocMode::Off;
-        let features = cell.features.iter();
-        let part = Cell {
+        let features = cell.features.iter().filter(|_| !pieces.is_empty());
+        Cell {
             meta: cell.meta.clone(),
             features: features.filter_map(|f| cut_down(f, &near, zones)).collect(),
             extent: cell.extent,
-        };
-        let built = build_one_cell(&part, &self.params);
+        }
+    }
+
+    /// Where the legs are in what stops the boat in `part`.
+    fn hits(
+        &self,
+        part: &Cell,
+        legs: &[[P; 2]],
+        seen: &[(usize, Spans)],
+    ) -> Vec<(usize, Kind, Spans)> {
+        let built = build_one_cell(part, &self.params);
         let mut out = vec![];
         for (kind, polys) in [
             (Kind::Hard, &built.hard),
@@ -304,6 +393,51 @@ enum Kind {
     Hard,
     Band,
     Manual,
+}
+
+fn what(f: &Feature) -> Option<What> {
+    Some(match f.acronym.as_str() {
+        "DEPARE" | "DRGARE" => What::Depth,
+        "SOUNDG" => What::Sounding,
+        "WRECKS" => What::Wreck,
+        "UWTROC" => What::Rock,
+        "OBSTRN" => What::Obstruction,
+        "UNSARE" => What::Unsurveyed,
+        "BRIDGE" if is_openable_bridge(f) => What::Bridge,
+        _ => return None,
+    })
+}
+
+/// Soundings one by one: each has its own depth.
+fn apart(f: Feature) -> Vec<Feature> {
+    match &f.geometry {
+        Some(Geometry::MultiPoint(ps)) => {
+            let one = |p: &PointZ| Feature {
+                geometry: Some(Geometry::MultiPoint(vec![*p])),
+                ..f.clone()
+            };
+            ps.iter().map(one).collect()
+        }
+        _ => vec![f],
+    }
+}
+
+fn numbers(what: What, f: &Feature) -> (Option<f64>, Option<f64>) {
+    let num = |name: &str| f.attr(name).and_then(AttrValue::as_float);
+    match what {
+        What::Depth => {
+            // A dredged area's is the maintained depth, not a range.
+            let most = num("drval2").filter(|_| f.acronym == "DEPARE");
+            (num("drval1"), most)
+        }
+        What::Sounding => match &f.geometry {
+            Some(Geometry::MultiPoint(ps)) => (ps.first().map(|p| p.z), None),
+            _ => (None, None),
+        },
+        What::Wreck | What::Rock | What::Obstruction => (num("VALSOU"), None),
+        What::Unsurveyed => (None, None),
+        What::Bridge => (num("VERCLR").or_else(|| num("VERCCL")), None),
+    }
 }
 
 /// `f` if it is near, without the parts that are not.

@@ -240,6 +240,51 @@ fn a_depth_range_is_a_last_resort_and_says_so() {
 }
 
 #[test]
+fn a_leg_to_check_says_why() {
+    let bridge = area(
+        "BRIDGE",
+        500.0,
+        0.0,
+        20.0,
+        &[
+            ("CATBRG", AttrValue::StrList(vec!["5".into()])),
+            ("VERCLR", AttrValue::Float(4.0)),
+        ],
+    );
+    let cell = strait(vec![
+        depth(-500.0, 500.0, 2.0, 5.0),
+        depth(500.0, 500.0, 1.0, 1.5),
+        area("UNSARE", -2000.0, 0.0, 100.0, &[]),
+        bridge,
+    ]);
+    let boat = ConstraintParams {
+        required_air_draft_m: 14.0,
+        ..boat(2.8)
+    };
+    let route = [-2500.0, -1500.0, -500.0, 900.0, 2500.0].map(|e| at(e, 0.0));
+    let check = RouteCheck::new(&[&cell], &boat);
+    let found = check.reasons(&route);
+    let of = |leg: usize| {
+        let on = found.iter().filter(|r| r.leg == leg);
+        on.map(|r| (r.what, r.least_m, r.most_m))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of(0), [(What::Unsurveyed, None, None)]);
+    assert_eq!(of(1), [(What::Depth, Some(2.0), Some(5.0))]);
+    // The shallowest of a kind; too shallow for sure counts as well.
+    let shoal = (What::Depth, Some(1.0), Some(1.5));
+    assert_eq!(of(2), [shoal, (What::Bridge, Some(4.0), None)]);
+    assert!(dist(found[0].at, at(-2000.0, 0.0)) < dist(at(0.0, 0.0), at(5.0, 0.0)));
+    // Whatever the check marks has a reason.
+    for (i, l) in check.legs(&route).iter().enumerate() {
+        assert_eq!(
+            l.blocked || l.depth_band || l.check_manually,
+            !of(i).is_empty()
+        );
+    }
+}
+
+#[test]
 fn a_bridge_counts_only_with_an_air_draft() {
     let deep = depth(0.0, 1000.0, 10.0, 20.0);
     let bridge = |attrs: &[(&str, AttrValue)]| {

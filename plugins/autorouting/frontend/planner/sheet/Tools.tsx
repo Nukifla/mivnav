@@ -48,11 +48,11 @@ function Settings(p: { m: SheetModel }): JSX.Element {
           type="button"
           class="ps-cell ps-lab"
           classList={{ unknown: !m.least() || !!m.problem() }}
-          aria-pressed={ui.spot() !== null}
+          aria-pressed={!!m.least() && ui.spot()?.at === m.least()!.at}
           title="Show where"
           onClick={() => {
             const l = m.least();
-            if (l) ui.setSpot(ui.spot() ? null : { at: l.at, text: `${depthText(l.m)} m` });
+            if (l) ui.setSpot(ui.spot()?.at === l.at ? null : { at: l.at, text: `${depthText(l.m)} m` });
           }}
         >
           <b>

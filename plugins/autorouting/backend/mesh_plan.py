@@ -151,6 +151,12 @@ class _RouteChecker:
         self._timings.record("mesh_check", t0, f"{sum(result[0])} of {len(result[0])} legs fail")
         return result
 
+    def reasons(self, waypoints: list[tuple[float, float]]) -> list[tuple]:
+        """Why legs need a human's judgement: ``chartcore.MeshCheck.reasons``."""
+        candidates = candidates_along(self._ocharts, waypoints)
+        cells = _decode_cells(self._ocharts, candidates, None, self._loader(candidates))
+        return chartcore.MeshCheck(cells, **self._boat).reasons(waypoints)
+
     def on_land(self, at: tuple[float, float]) -> bool:
         candidates = candidates_along(self._ocharts, [at, at])
         cells = _decode_cells(self._ocharts, candidates, None, self._loader(candidates))
@@ -236,6 +242,47 @@ def plan_on_mesh(
             return None
 
     return _on_the_map(a, b, cfg, search, checker, afloat, timings, progress, why, live)
+
+
+@dataclass(frozen=True)
+class CheckReason:
+    """One thing on the charts that makes a leg one to check by eye."""
+
+    leg: int
+    #: ``depth``, ``sounding``, ``wreck``, ``rock``, ``obstruction``,
+    #: ``unsurveyed`` or ``bridge``.
+    what: str
+    #: Charted depth, metres; of a bridge the clearance when closed.
+    least_m: float | None
+    #: The deep end of a depth charted as a range.
+    most_m: float | None
+    #: ``(lon, lat)``.
+    at: tuple[float, float]
+
+
+def check_reasons(
+    ocharts,
+    points: list[tuple[float, float]],
+    flagged: list[bool],
+    required_depth_m: float,
+    cfg: RoutingConfig,
+    data_root: Path,
+    timings: Timings,
+) -> list[CheckReason]:
+    """What is charted on the ``flagged`` legs of a route, whichever router
+    made it. A leg with nothing here was flagged for want of a chart."""
+    checker = _RouteChecker(ocharts, _boat(cfg, required_depth_m), data_root, timings)
+    out: list[CheckReason] = []
+    first = 0
+    while first < len(flagged):
+        end = first
+        while end < len(flagged) and flagged[end]:
+            end += 1
+        if end > first:
+            found = checker.reasons(points[first : end + 1])
+            out += [CheckReason(first + leg, *rest) for leg, *rest in found]
+        first = end + 1
+    return out
 
 
 #: Files and the key to them.

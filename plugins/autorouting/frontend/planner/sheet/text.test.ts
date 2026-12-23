@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PlanLeg } from "../types";
-import { arrivalWord, daysAhead, leastOf, lineKind, nmFigure, noWayText, stayFigure, stopLine, timeFigure } from "./text";
+import { arrivalWord, daysAhead, leastOf, lineKind, nmFigure, noWayText, reasonText, stayFigure, stopLine, timeFigure, worstReasons } from "./text";
 
 const leg = (x: Partial<PlanLeg> = {}): PlanLeg => ({ mode: "auto", state: "ok", ways: [], chosen: 0, points: [], nm: 9.9, approximate: [], checkManually: [], ...x });
 const at = { lat: 54, lng: 11 };
@@ -67,4 +67,32 @@ test("least depth: only legs somebody checked", () => {
 });
 test("the line beside a leg", () => {
   expect([undefined, leg(), leg({ mode: "straight" }), leg({ state: "offline" }), leg({ state: "none" })].map(lineKind)).toEqual([undefined, undefined, "dash", "dash", "none"]);
+});
+
+describe("why a leg is one to check", () => {
+  const at = { lng: 11, lat: 54 };
+  const boat = { needM: 3, mastM: 16 };
+  const depth = { leg: 1, what: "depth", leastM: 2, mostM: 5, at } as const;
+  const reasons = [
+    { leg: 0, what: "unsurveyed", at },
+    { leg: 0, what: "bridge", leastM: 4.5, at },
+    { leg: 0, what: "depth", leastM: 2.5, mostM: 5, at },
+    depth,
+  ] as const;
+
+  test("one of each kind, the shallowest, depths first", () => {
+    expect(worstReasons({ reasons }).map((r) => r.what)).toEqual(["depth", "bridge", "unsurveyed"]);
+    expect(worstReasons({ reasons })[0]).toBe(depth);
+    expect(worstReasons(undefined)).toEqual([]);
+  });
+
+  test("in full", () => {
+    expect(worstReasons({ reasons }).map((r) => reasonText(r, boat))).toEqual([
+      "Charted 2.0 to 5.0 m, your boat needs 3.0 m",
+      "The bridge must open for you: 4.5 m when closed, your mast is 16 m",
+      "Unsurveyed water: charted depths may be wrong",
+    ]);
+    expect(reasonText({ leg: 0, what: "rock", leastM: 2.1, at }, boat)).toBe("Rock at 2.1 m, your boat needs 3.0 m");
+    expect(reasonText({ leg: 0, what: "sounding", leastM: 2.1, at }, boat)).toBe("Charted 2.1 m, your boat needs 3.0 m");
+  });
 });

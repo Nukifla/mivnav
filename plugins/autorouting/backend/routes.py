@@ -104,6 +104,7 @@ from mivnav_plugin_autorouting.hazards import (
 )
 from mivnav_plugin_autorouting.memguard import SERVER_RESERVE
 from mivnav_plugin_autorouting.mesh_plan import (
+    check_reasons,
     SHALLOW,
     Gone,
     MeshRoute,
@@ -264,6 +265,22 @@ class PrepareResponse(BaseModel):
     ready: bool
 
 
+class CheckReasonInfo(BaseModel):
+    """Why a leg is one to check by eye."""
+
+    leg: int
+    what: Literal[
+        "depth", "sounding", "wreck", "rock", "obstruction", "unsurveyed", "bridge"
+    ]
+    #: Charted depth, for an area its shallow end; of a bridge the clearance
+    #: when closed.
+    least_m: float | None = None
+    #: The deep end of a depth charted as a range.
+    most_m: float | None = None
+    #: On the leg.
+    at: LatLon
+
+
 class PlanAlternative(BaseModel):
     """Another way there, different in kind and close to the best. Its
     fields mean what :class:`PlanResponse`'s do."""
@@ -273,6 +290,7 @@ class PlanAlternative(BaseModel):
     warnings: list[str]
     approximate_legs: list[bool]
     check_manually_legs: list[bool]
+    check_reasons: list[CheckReasonInfo] = Field(default_factory=list)
 
 
 class NoWayInfo(BaseModel):
@@ -309,6 +327,9 @@ class PlanResponse(BaseModel):
     #: openable bridge this boat can't clear closed, a "may be deep
     #: enough" depth area, or endpoint grace through uncharted water.
     check_manually_legs: list[bool] = Field(default_factory=list)
+    #: What on the charts it is about, of each kind the worst per leg. Not
+    #: for a ``live`` request. A flagged leg with none lacks a chart.
+    check_reasons: list[CheckReasonInfo] = Field(default_factory=list)
     #: Other ways to choose from, the better ones first; the route itself is
     #: the recommended one. Only the mesh router gives any.
     alternatives: list[PlanAlternative] = Field(default_factory=list)
@@ -2198,6 +2219,8 @@ def _answer(
             if time.monotonic() - t_plan > _TRIM_AFTER_PLAN_S:
                 SERVER_RESERVE.note_route(rss_before, rss_bytes())
                 trim_heap("route plan")
+        if not body.live:
+            _say_why(response, ocharts, draft_m + cfg.under_keel_margin_m, cfg, data_root, timings)
     if (
         response.engine == ENGINE_MESH
         and not response.live_unavailable
@@ -2214,6 +2237,40 @@ def _answer(
     if body.debug:
         response.timings = timings.as_wire()
     return response
+
+
+def _say_why(
+    response: PlanResponse,
+    ocharts: OchartsService,
+    need_m: float,
+    cfg: RoutingConfig,
+    data_root: Path,
+    timings: Timings,
+) -> None:
+    """Fill in ``check_reasons``. The route is as good without them."""
+    t0 = time.monotonic()
+    for way in (response, *response.alternatives):
+        if not any(way.check_manually_legs):
+            continue
+        line = [(p.lon, p.lat) for p in way.waypoints]
+        try:
+            found = check_reasons(
+                ocharts, line, way.check_manually_legs, need_m, cfg, data_root, timings
+            )
+        except Exception:
+            log.warning("routing: cannot say why legs need checking", exc_info=True)
+            return
+        way.check_reasons = [
+            CheckReasonInfo(
+                leg=r.leg,
+                what=cast(Any, r.what),
+                least_m=r.least_m,
+                most_m=r.most_m,
+                at=LatLon(lat=r.at[1], lon=r.at[0]),
+            )
+            for r in found
+        ]
+        timings.record("check_reasons", t0, f"{len(found)} found")
 
 
 #: What a harbour approach is, metres: 0.3 nm.

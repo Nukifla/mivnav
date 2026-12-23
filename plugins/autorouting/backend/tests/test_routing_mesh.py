@@ -807,6 +807,32 @@ def test_the_last_way_in_makes_do_with_the_bare_draught(
     assert _plan(client, live=True)["live_unavailable"] is True
 
 
+def test_a_leg_to_check_says_why(client: TestClient) -> None:
+    _build(client)
+    said = []
+    for draft_m in (0.5, 2.0, 3.0, 4.0, 5.0):
+        plan = _plan(client, draft_m=draft_m)
+        flagged = plan["check_manually_legs"]
+        why = plan["check_reasons"]
+        assert {r["leg"] for r in why} <= {i for i, f in enumerate(flagged) if f}
+        if plan["engine"] == "mesh":
+            assert {r["leg"] for r in why} == {i for i, f in enumerate(flagged) if f}
+        said += [(draft_m, r) for r in why if r["what"] == "depth"]
+        assert _plan(client, draft_m=draft_m, live=True)["check_reasons"] == []
+    assert said
+    assert all(r["least_m"] < draft_m for draft_m, r in said)
+
+
+def test_no_reason_is_no_reason_to_fail(client: TestClient, monkeypatch) -> None:
+    def broken(*_args):
+        raise ValueError("no")
+
+    _build(client)
+    monkeypatch.setattr(routes, "check_reasons", broken)
+    for draft_m in (0.5, 4.0):
+        assert _plan(client, draft_m=draft_m)["check_reasons"] == []
+
+
 def test_a_spot_where_the_boat_runs_aground_gets_no_route(client: TestClient, monkeypatch) -> None:
     _build(client)
     monkeypatch.setattr(routes, "_plan_via_mivnav", _never)

@@ -2,6 +2,7 @@
 
 import { rangeNm, type GeoPoint } from "../../../../../frontend/src/core/chrome/geo";
 import { projectOntoLeg } from "../../../../../frontend/src/features/route";
+import type { CheckReason } from "../../routing";
 import type { PlanWay } from "../types";
 
 export const straightNm = rangeNm;
@@ -18,11 +19,13 @@ export const wayOf = (
   points: readonly GeoPoint[],
   approximate: readonly boolean[],
   checkManually: readonly boolean[] = [],
+  reasons: readonly CheckReason[] = [],
 ): PlanWay => ({
   points,
   nm: lineNm(points),
   approximate,
   checkManually,
+  ...(reasons.length ? { reasons } : {}),
 });
 
 export const reversedWay = (w: PlanWay): PlanWay => ({
@@ -30,6 +33,7 @@ export const reversedWay = (w: PlanWay): PlanWay => ({
   nm: w.nm,
   approximate: [...w.approximate].reverse(),
   checkManually: [...w.checkManually].reverse(),
+  ...(w.reasons ? { reasons: w.reasons.map((r) => ({ ...r, leg: w.points.length - 2 - r.leg })) } : {}),
 });
 
 /** Nobody checked it. */
@@ -54,7 +58,8 @@ export const distanceToLine = (line: readonly GeoPoint[], p: GeoPoint): number =
 export function restOfWay(way: PlanWay, p: GeoPoint, withinNm: number): PlanWay | undefined {
   const near = nearestOnLine(way.points, p);
   if (near.nm > withinNm) return undefined;
-  return wayOf([bare(p), ...way.points.slice(near.piece + 1)], way.approximate.slice(near.piece), way.checkManually.slice(near.piece));
+  const reasons = way.reasons?.filter((r) => r.leg >= near.piece).map((r) => ({ ...r, leg: r.leg - near.piece }));
+  return wayOf([bare(p), ...way.points.slice(near.piece + 1)], way.approximate.slice(near.piece), way.checkManually.slice(near.piece), reasons);
 }
 
 /** `points`, but from `a` to `b`: the shape of a line whose ends moved a bit. */
