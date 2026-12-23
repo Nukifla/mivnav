@@ -101,3 +101,20 @@ def test_tidying_keeps_what_installed_charts_are_in(tmp_path: Path) -> None:
     deleted = chart_map.tidy(ocharts, tmp_path)
     assert set(deleted) >= {p.name for p in drop} and len(deleted) == len(drop) + 1
     assert all(p.exists() for p in [*keep, other])
+
+
+def test_keeping_a_trip_does_not_close_the_next_ones_map(monkeypatch) -> None:
+    from mivnav_plugin_autorouting import mesh_plan
+
+    first, second = [(Path("/a"), "map 1 1", 1)], [(Path("/b"), "map 9 9", 1)]
+    searched = []
+    monkeypatch.setattr(mesh_plan, "_squares", lambda *a: (first, None))
+    monkeypatch.setattr(mesh_plan, "_boat", lambda *a: {})
+    monkeypatch.setattr(mesh_plan, "_searcher", lambda *a: lambda *b: searched.append(a))
+    monkeypatch.setattr(mesh_plan, "_open_now", second)
+    with pytest.raises(mesh_plan.MeshUnavailable):
+        mesh_plan.prepare_mesh(None, 2.0, None, _DIR, [], if_open=True)
+    assert not searched and mesh_plan._open_now == second
+    monkeypatch.setattr(mesh_plan, "_open_now", first)
+    assert mesh_plan.prepare_mesh(None, 2.0, None, _DIR, [], if_open=True) == (first, None)
+    assert len(searched) == 1

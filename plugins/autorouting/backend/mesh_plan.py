@@ -393,12 +393,19 @@ def depth_profile(
 
 
 def prepare_mesh(
-    ocharts, required_depth_m: float, cfg: RoutingConfig, data_root: Path, points: list[Point]
+    ocharts,
+    required_depth_m: float,
+    cfg: RoutingConfig,
+    data_root: Path,
+    points: list[Point],
+    if_open: bool = False,
 ) -> Squares:
     """Open the map round ``points`` and work out this boat's water on it, which
     the first route would otherwise wait for. :class:`MeshUnavailable` when it
-    cannot."""
+    cannot, or with ``if_open`` when a later trip has opened another part."""
     squares = _squares(ocharts, data_root, points)
+    if if_open and squares[0] != _open_now:
+        raise MeshUnavailable("a later trip opened another part of the map")
     search = _searcher(_boat(cfg, required_depth_m), cfg, squares)
     try:
         search((0.0, 0.0), (0.0, 0.0), [], 0)
