@@ -57,6 +57,7 @@ mod rivals;
 pub mod search;
 pub mod squares;
 pub mod store;
+mod straighten;
 mod trip;
 pub mod ways;
 

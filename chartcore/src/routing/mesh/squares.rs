@@ -31,6 +31,11 @@ pub fn square_of(p: [i32; 2]) -> Square {
     p.map(|v| v.div_euclid(SIDE))
 }
 
+/// Does it lie on a line between squares?
+pub(super) fn on_line(p: [i32; 2]) -> bool {
+    p.iter().any(|v| v.rem_euclid(SIDE) == 0)
+}
+
 /// Low and high corner.
 pub fn corners(s: Square) -> [[i32; 2]; 2] {
     let lo = s.map(|v| v * SIDE);
@@ -68,7 +73,6 @@ type Side = ([i32; 2], [i32; 2]);
 pub fn join(parts: Vec<Mesh>) -> Mesh {
     let mut out = Mesh::default();
     let mut ids: HashMap<[i32; 2], u32> = HashMap::new();
-    let on_line = |p: [i32; 2]| p.iter().any(|v| v.rem_euclid(SIDE) == 0);
     for part in parts {
         let first = out.tris.len() as u32;
         let v: Vec<u32> = part
