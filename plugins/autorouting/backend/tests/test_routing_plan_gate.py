@@ -14,6 +14,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from mivnav_plugin_autorouting import routes
+from mivnav_plugin_autorouting.config import RoutingConfig
 from mivnav_plugin_autorouting.geo import Point
 
 from mivnav.api.app import app
@@ -203,6 +204,73 @@ def test_gate_refuses_past_its_waiting_cap_and_after_its_timeout() -> None:
         pass
 
 
+def _until(ready) -> None:
+    deadline = time.monotonic() + 5
+    while not ready():
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+
+
+def _line_up(gate, log: list, name: str, hung_up: threading.Event) -> threading.Thread:
+    def run() -> None:
+        try:
+            with gate.slot(hung_up.is_set):
+                log.append((name, "ran"))
+        except routes.Gone:
+            log.append((name, "gone"))
+        except HTTPException as e:
+            log.append((name, e.status_code))
+
+    before = len(gate._line)
+    thread = threading.Thread(target=run)
+    thread.start()
+    _until(lambda: len(gate._line) > before or log)
+    return thread
+
+
+def test_a_live_request_leaves_the_line_when_its_client_hangs_up() -> None:
+    gate = routes._PlanGate(slots=1, max_waiting=4, wait_s=30.0)
+    log: list = []
+    hung_up = threading.Event()
+    with gate.slot():
+        thread = _line_up(gate, log, "a", hung_up)
+        hung_up.set()
+        gate.wake()
+        thread.join(5)
+        assert log == [("a", "gone")] and gate._line == []
+    with gate.slot():
+        pass
+
+
+def test_live_requests_never_pile_up_nor_push_out_others() -> None:
+    gate = routes._PlanGate(slots=1, max_waiting=1, wait_s=30.0)
+    log: list = []
+    never = threading.Event()
+    done: list = []
+
+    def full() -> None:
+        with gate.slot():
+            done.append("full")
+
+    with gate.slot():
+        waiting = threading.Thread(target=full)
+        waiting.start()
+        _until(lambda: gate._line)
+        live = []
+        for i in range(routes._MAX_LIVE_WAITING + 1):
+            count = len(log)
+            live.append(_line_up(gate, log, str(i), never) if i < routes._MAX_LIVE_WAITING else
+                        threading.Thread(target=lambda: _line_up(gate, [], "last", never)))
+            assert len(log) == count
+        live[-1].start()
+        _until(lambda: log)
+        assert log == [("0", 503)], "the oldest makes room"
+    for thread in [waiting, *live]:
+        thread.join(5)
+    assert done == ["full"]
+    assert [what for _, what in log[1:]] == ["ran"] * (routes._MAX_LIVE_WAITING - 1)
+
+
 def test_concurrent_plan_requests_run_one_at_a_time(monkeypatch, isolated_runtime) -> None:
     """Over HTTP: three simultaneous `/plan` requests all succeed, and no
     two computations ever overlap."""
@@ -226,7 +294,9 @@ def test_concurrent_plan_requests_run_one_at_a_time(monkeypatch, isolated_runtim
         )
 
     monkeypatch.setattr(routes, "_plan_via_mivnav", fake_plan)
-    monkeypatch.setattr(routes, "_PLAN_GATE", routes._PlanGate(slots=1, max_waiting=4, wait_s=10.0))
+    monkeypatch.setattr(
+        routes, "_STANDARD_GATE", routes._PlanGate(slots=1, max_waiting=4, wait_s=10.0)
+    )
     app.dependency_overrides[get_ocharts] = lambda: None
     app.dependency_overrides[get_signalk] = lambda: None
     try:
@@ -251,3 +321,36 @@ def test_concurrent_plan_requests_run_one_at_a_time(monkeypatch, isolated_runtim
 
     assert statuses == [200, 200, 200]
     assert peak == 1
+
+
+def test_a_mesh_route_does_not_wait_for_the_standard_router(monkeypatch) -> None:
+    started, finish = threading.Event(), threading.Event()
+
+    def standard(*_a, **_k):
+        started.set()
+        assert finish.wait(10)
+        return "standard"
+
+    monkeypatch.setattr(routes, "_plan_via_mivnav", lambda *a, **k: standard() and _answer())
+    monkeypatch.setattr(routes, "_plan_via_mesh", lambda *a, **k: _answer())
+
+    def _answer():
+        spot = routes.LatLon(lat=55.0, lon=11.0)
+        return routes.PlanResponse(
+            waypoints=[spot, spot], distance_nm=0.0, warnings=[], approximate_legs=[False]
+        )
+
+    def plan(engine: str):
+        cfg = RoutingConfig(engine=engine)
+        p = Point(55.0, 11.0)
+        return routes._plan(None, p, p, 2.0, cfg, None, routes.Timings(), False)
+
+    slow = threading.Thread(target=plan, args=("mivnav",))
+    slow.start()
+    try:
+        assert started.wait(10)
+        plan("mesh")  # would hang here
+        assert slow.is_alive()
+    finally:
+        finish.set()
+        slow.join(10)

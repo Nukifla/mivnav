@@ -177,6 +177,33 @@ impl<'a> RouteCheck<'a> {
         (found.iter().map(verdict).collect(), points)
     }
 
+    /// Is `p` on land, by the finest chart that covers it?
+    pub fn on_land(&self, p: P) -> bool {
+        let leg = [p, [p[0] + 0.5, p[1]]];
+        let land = |cell: &Cell| {
+            let areas = cell.features.iter().filter(|f| f.acronym == "LNDARE");
+            areas.filter(|f| meets(&leg, &f.extent, 1.0)).any(|f| {
+                let Some(Geometry::Areas(polys)) = &f.geometry else {
+                    return false;
+                };
+                let side = |r: &[WorldXy], i: usize| {
+                    let at = |i: usize| [f64::from(r[i].x), f64::from(r[i].y)];
+                    [at(i), at((i + 1) % r.len())]
+                };
+                polys.iter().any(|poly| {
+                    let rings = std::iter::once(&poly.outer).chain(&poly.holes);
+                    let sides = rings.flat_map(|r| (0..r.len()).map(move |i| side(r, i)));
+                    !inside(sides, &leg, 0.0).is_empty()
+                })
+            })
+        };
+        let covers = |c: &Option<Cover>| c.as_ref().is_some_and(|c| !c.along(&leg).is_empty());
+        match self.cells.iter().find(|(_, c)| covers(c)) {
+            Some((cell, _)) => land(cell),
+            None => self.cells.iter().any(|(cell, _)| land(cell)),
+        }
+    }
+
     /// For every cell, the stretches of the legs where no finer one covers:
     /// the leg and the stretch.
     fn finest(&self, legs: &[[P; 2]]) -> Vec<Vec<(usize, Spans)>> {

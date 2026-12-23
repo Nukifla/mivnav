@@ -24,14 +24,14 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import chartcore
 
 from .artifact_seal import ARTIFACT_LOCK, artifact_access
 from .config import RoutingConfig
-from .geo import Point
+from .geo import Point, haversine_m
 from .hazards import Timings, _decode_cells, candidates_along
 from .mivnav_artifact import UnusableChartSetId, artifact_dir, kept_as, mesh_path
 
@@ -43,6 +43,8 @@ MAX_ATTEMPTS = 9
 MAX_EXTRA_ATTEMPTS = 2
 #: Ways given at most.
 MAX_WAYS = 3
+#: Searches for a route that is still being dragged about.
+LIVE_ATTEMPTS = 2
 #: What a course change must save, in metres of pleasant water, per unit of
 #: ``turn_cost_weight``: at the default 2.0 about 40 % fewer bends than with
 #: next to nothing, for 0.5 % more of everything else (Danish set).
@@ -51,10 +53,49 @@ MIN_TURN_M = 15.0
 #: How far an end nobody can sail to may be from the water the route goes to
 #: instead, metres.
 FAR_M = 50_000.0
+#: The last way into (or out of) a harbour, metres: there, where nothing else
+#: leads in, water will do that is only maybe deep enough for the bare draught.
+APPROACH_M = 3704.0
+#: An approach takes over this far before what bars the boat's full demand.
+TAKE_OVER_M = 300.0
+#: Searches for one approach; once one will do, only one more for a better.
+APPROACH_ATTEMPTS = 4
+#: What counts as no nearer, metres.
+NEARER_M = 20.0
 
 
 class MeshUnavailable(Exception):
     """The mesh router cannot answer; the text says why."""
+
+
+@dataclass(frozen=True)
+class NoWay:
+    """What keeps the boat from an end."""
+
+    #: ``end_shallow``, ``start_shallow``, ``land`` (either end) or
+    #: ``no_way``: the end is fine but nothing leads there.
+    kind: str
+    #: The spot that is too shallow, or the end nobody gets to: ``(lon, lat)``.
+    at: tuple[float, float] | None = None
+    #: Charted depth there, metres: the shallow and the deep end.
+    depth_m: float | None = None
+    depth_max_m: float | None = None
+
+
+#: The kinds that no router can do anything about.
+SHALLOW = ("end_shallow", "start_shallow")
+
+
+class NoWayThere(MeshUnavailable):
+    """The mesh has both ends, and no way between them for this boat."""
+
+    def __init__(self, text: str, why: NoWay) -> None:
+        super().__init__(text)
+        self.why = why
+
+
+class Gone(Exception):
+    """Nobody waits for this route any more."""
 
 
 @dataclass(frozen=True)
@@ -73,6 +114,8 @@ class MeshRoute:
     #: asked to for that to count as the same place.
     start_far: bool = False
     end_far: bool = False
+    #: Why, when one is.
+    no_way: NoWay | None = None
 
 
 class Progress:
@@ -83,6 +126,10 @@ class Progress:
         points of each, and whether every leg of it passed the check against
         the charts. Until then it may cross anything. Empty: the last ones
         led nowhere."""
+
+    def gone(self) -> bool:
+        """Nobody listens any more: stop at the next chance."""
+        return False
 
 
 class _RouteChecker:
@@ -97,18 +144,26 @@ class _RouteChecker:
     def check(self, waypoints: list[tuple[float, float]]):
         t0 = time.monotonic()
         candidates = candidates_along(self._ocharts, waypoints)
+        cells = _decode_cells(self._ocharts, candidates, None, self._loader(candidates))
+        self._timings.record("mesh_check_cells", t0, f"{len(cells)} cells")
+        t0 = time.monotonic()
+        result = chartcore.MeshCheck(cells, **self._boat).check(waypoints)
+        self._timings.record("mesh_check", t0, f"{sum(result[0])} of {len(result[0])} legs fail")
+        return result
+
+    def on_land(self, at: tuple[float, float]) -> bool:
+        candidates = candidates_along(self._ocharts, [at, at])
+        cells = _decode_cells(self._ocharts, candidates, None, self._loader(candidates))
+        return chartcore.MeshCheck(cells, **self._boat).on_land(at)
+
+    def _loader(self, candidates: list[tuple]):
         kept = self._kept(candidates)
 
         def load(cs, cell):
             found = kept.get((cs.id, kept_as(cell.path)))
             return found if found is not None else self._ocharts.load_cell(cs, cell)
 
-        cells = _decode_cells(self._ocharts, candidates, None, load)
-        self._timings.record("mesh_check_cells", t0, f"{len(cells)} cells, {len(kept)} kept")
-        t0 = time.monotonic()
-        result = chartcore.MeshCheck(cells, **self._boat).check(waypoints)
-        self._timings.record("mesh_check", t0, f"{sum(result[0])} of {len(result[0])} legs fail")
-        return result
+        return load
 
     def _kept(self, candidates: list[tuple]) -> dict[tuple[str, str], object]:
         """Those of the cells that the mesh files hold: read in a moment,
@@ -142,12 +197,14 @@ def plan_on_mesh(
     a: Point,
     b: Point,
     required_depth_m: float,
+    draft_m: float,
     cfg: RoutingConfig,
     data_root: Path,
     chart_sets: list[tuple[str, int]],
     timings: Timings,
     progress: Progress | None = None,
     home: tuple[str | None, str | None] = (None, None),
+    live: bool = False,
 ) -> list[MeshRoute]:
     """Legal routes from ``a`` to ``b`` on the first of ``chart_sets``
     (``(id, sequence)``, best first) that has one, else
@@ -156,7 +213,10 @@ def plan_on_mesh(
 
     ``home``: the set that charts the start best, and the end. Its word is
     taken that a boat cannot go there: the route then keeps to the nearest
-    water that leads to the other end (``start_far``, ``end_far``)."""
+    water that leads to the other end (``start_far``, ``end_far``).
+
+    ``live``: the route is being dragged about. Only the best way, from one
+    set, and soon."""
     if cfg.artifact_catzoc_allowance_mode != "off":
         raise MeshUnavailable("it does not support a survey-quality (CATZOC) allowance")
     if not chart_sets:
@@ -164,16 +224,206 @@ def plan_on_mesh(
     progress = progress or Progress()
     boat = _boat(cfg, required_depth_m)
     checker = _RouteChecker(ocharts, boat, data_root, timings)
+    afloat = None
+    if draft_m < required_depth_m:
+        floats = {**boat, "required_depth_m": draft_m}
+        afloat = _RouteChecker(ocharts, floats, data_root, timings)
+    if live:
+        chart_sets = _for_live(chart_sets, home, data_root)
     reasons: list[str] = []
+    no_way: NoWay | None = None
     for set_id, sequence in chart_sets:
         try:
-            far_m = tuple(FAR_M if h == set_id else 0.0 for h in home)
-            search = _searcher(ocharts, boat, cfg, data_root, set_id, sequence, far_m)
-            return _on_one_set(a, b, cfg, set_id, search, checker, timings, progress)
+            look = _depths(ocharts, data_root, set_id, sequence)
+            # No other water will do for a spot where the boat runs aground.
+            far_m = tuple(
+                FAR_M if h == set_id and not _aground(look, p, draft_m) else 0.0
+                for h, p in zip(home, (a, b))
+            )
+            search = _searcher(ocharts, boat, cfg, data_root, set_id, sequence, far_m, draft_m)
+
+            def why(route: MeshRoute | None, refused: bool) -> NoWay | None:
+                try:
+                    return _why_not(
+                        a, b, route, refused, look, required_depth_m, draft_m, checker
+                    )
+                except ValueError:  # the file was replaced meanwhile
+                    return None
+
+            _remember_open(set_id)
+            return _on_one_set(
+                a, b, cfg, set_id, search, checker, afloat, timings, progress, why, live
+            )
         except MeshUnavailable as e:
             progress.ways([])
             reasons.append(f"{set_id}: {e}")
+            if isinstance(e, NoWayThere):
+                no_way = no_way or e.why
+    if no_way is not None:
+        raise NoWayThere("; ".join(reasons), no_way)
     raise MeshUnavailable("; ".join(reasons))
+
+
+#: The set whose mesh was searched last, so the one that is open.
+_open_set: str | None = None
+
+
+def _remember_open(set_id: str) -> None:
+    global _open_set
+    _open_set = set_id
+
+
+def _for_live(
+    chart_sets: list[tuple[str, int]], home: tuple[str | None, str | None], data_root: Path
+) -> list[tuple[str, int]]:
+    """The one set to search. The open mesh as long as it is home to an end:
+    changing over takes seconds, and near a border a finger does it often."""
+    built = [s for s in chart_sets if has_mesh(data_root, s[0])]
+    if not built:
+        raise MeshUnavailable("no chart set on this trip has a routing mesh")
+    still = [s for s in built if s[0] == _open_set and s[0] in home]
+    return (still or built)[:1]
+
+
+def _depths(ocharts, data_root: Path, set_id: str, sequence: int):
+    """``look(points, skip_m=0, if_open=False)``: ``chartcore.mesh_profile``
+    on a chart set's mesh."""
+    path, key = _mesh_file(ocharts, data_root, set_id)
+
+    def look(points, skip_m: float = 0.0, if_open: bool = False) -> dict | None:
+        return chartcore.mesh_profile(
+            path, set_id, sequence, points, key=key, skip_m=skip_m, if_open=if_open
+        )
+
+    return look
+
+
+def _aground(look, p: Point, draft_m: float) -> bool:
+    try:
+        ground = look([(p.lon, p.lat)])["end"]
+    except ValueError:  # the search says what is wrong with the file
+        return False
+    return not isinstance(ground, str) and ground[1] <= draft_m
+
+
+def _why_not(
+    a: Point,
+    b: Point,
+    route: MeshRoute | None,
+    refused: bool,
+    look,
+    need_m: float,
+    draft_m: float,
+    checker: _RouteChecker,
+) -> NoWay | None:
+    """What is wrong with the ends ``route`` does not get to; with either when
+    there is none, or the charts ``refused`` it. ``None``: an end is on no
+    chart of this mesh, so it has no say. An end is too shallow when not even
+    the deep end of its charted depth floats the boat."""
+    ends = [
+        # kind, where it was asked for, the water it was moved to, too far off
+        ("end_shallow", (b.lon, b.lat), route and route.waypoints[-1], route and route.end_far),
+        ("start_shallow", (a.lon, a.lat), route and route.waypoints[0], route and route.start_far),
+    ]
+    if route is None and "unknown" in (look([at])["end"] for _, at, _, _ in ends):
+        return None
+    grounds = [(shallow, at, look([at])["end"]) for shallow, at, _, _ in ends]
+    aground = [
+        NoWay(shallow, at, *ground)
+        for shallow, at, ground in grounds
+        if not isinstance(ground, str) and ground[1] <= draft_m
+    ]
+    if route is not None and not refused:
+        ends = [e for e in ends if e[3]]
+    elif aground:
+        return aground[0]
+    for shallow, at, water, far in ends:
+        if look([at])["end"] != "never":
+            continue
+        if water is None or far:
+            if checker.on_land(at):
+                return NoWay("land", at)
+            continue
+        # On the quay: the water beside it counts.
+        ground = look([water])["end"]
+        if not isinstance(ground, str) and ground[1] <= draft_m:
+            return NoWay(shallow, water, *ground)
+    # Good water that nothing leads to: from where the boat runs aground, or
+    # name what lies before it.
+    if aground:
+        return aground[0]
+    for _, at, water, far in ends:
+        if water is not None and far:
+            least = look([water, at])["least"]
+            if least is not None and least[0] <= need_m:
+                return NoWay("no_way", least[1], least[0])
+            return NoWay("no_way", at)
+    return NoWay("no_way")
+
+
+@dataclass(frozen=True)
+class DepthProfile:
+    #: Least charted depth, metres, and where ``(lon, lat)``.
+    least: tuple[float, tuple[float, float]] | None
+    #: The first spot on land, a structure or a danger of unknown depth.
+    blocked: tuple[float, float] | None
+    #: Part of the line has no charted depth.
+    unknown: bool
+    #: Charted depth at the last point: the shallow and the deep end.
+    end_depth_m: tuple[float, float] | None
+    end_on_land: bool
+
+
+def depth_profile(
+    ocharts,
+    points: list[Point],
+    skip_m: float,
+    required_depth_m: float,
+    cfg: RoutingConfig,
+    data_root: Path,
+    chart_sets: list[tuple[str, int]],
+    turn,
+) -> DepthProfile | None:
+    """What the charts say of the depth along ``points``, from the mesh that is
+    open if it knows, else from the first of ``chart_sets`` that has one, which
+    is opened inside ``turn()``. ``None``: no mesh here."""
+    line = [(p.lon, p.lat) for p in points]
+    looks = []
+    for set_id, sequence in chart_sets:
+        try:
+            looks.append((set_id, _depths(ocharts, data_root, set_id, sequence)))
+        except MeshUnavailable:
+            continue
+    found = None
+    for i, (_, look) in enumerate(looks):
+        try:
+            found = look(line, skip_m, if_open=True)
+        except ValueError:
+            continue
+        if found is not None:
+            looks.pop(i)
+            break
+    if found is None or found["start"] == found["end"] == "unknown":
+        for set_id, look in looks:
+            try:
+                with turn():
+                    found = look(line, skip_m)
+                    _remember_open(set_id)
+                break
+            except ValueError:
+                continue
+    if found is None:
+        return None
+    end = found["end"]
+    boat = _boat(cfg, required_depth_m)
+    checker = _RouteChecker(ocharts, boat, data_root, Timings())
+    return DepthProfile(
+        least=found["least"],
+        blocked=found["blocked"],
+        unknown=found["unknown"],
+        end_depth_m=None if isinstance(end, str) else end,
+        end_on_land=end == "never" and checker.on_land(line[-1]),
+    )
 
 
 def prepare_mesh(
@@ -245,12 +495,16 @@ def _searcher(
     set_id: str,
     sequence: int,
     far_m: tuple[float, float] = (0.0, 0.0),
+    draft_m: float | None = None,
 ):
-    """``search(start, end, avoid, max_ways, sketch)`` on a chart set's mesh, points
-    as ``(lon, lat)``: ``chartcore.mesh_route`` for this boat and settings."""
+    """``search(start, end, avoid, max_ways, sketch, approaching)`` on a chart
+    set's mesh, points as ``(lon, lat)``: ``chartcore.mesh_route`` for this boat
+    and settings."""
     path, key = _mesh_file(ocharts, data_root, set_id)
 
-    def search(start, end, avoid, max_ways, sketch=None) -> dict:
+    def search(start, end, avoid, max_ways, sketch=None, approaching=None) -> dict:
+        # An approach is always searched towards its end, 0 the route's start.
+        reach_m = far_m if approaching is None else (0.0, min(far_m[approaching], APPROACH_M))
         return chartcore.mesh_route(
             path,
             set_id,
@@ -260,7 +514,9 @@ def _searcher(
             key=key,
             avoid=avoid,
             snap_m=_snap_m(cfg),
-            reach_m=far_m,
+            reach_m=reach_m,
+            bare_depth_m=draft_m,
+            approaching=approaching is not None,
             **boat,
             iala_region=cfg.iala_region,
             avoid_depth_m=cfg.avoid_depth_below_m,
@@ -286,55 +542,225 @@ def _snap_m(cfg: RoutingConfig) -> float:
     return max(cfg.artifact_endpoint_grace_radius_m, 1.0)
 
 
-def _on_one_set(a, b, cfg, set_id, search, checker, timings, progress) -> list[MeshRoute]:
+@dataclass(frozen=True)
+class _Checked:
+    """A line and what the charts say of it, by leg."""
+
+    points: list[tuple[float, float]]
+    manual: list[bool]
+    band: list[bool]
+    blocked: list[bool]
+    #: Where.
+    hits: list[tuple[float, float]]
+
+    @property
+    def failing(self) -> int:
+        return sum(self.blocked)
+
+    def turned(self) -> _Checked:
+        return replace(
+            self,
+            points=self.points[::-1],
+            manual=self.manual[::-1],
+            band=self.band[::-1],
+            blocked=self.blocked[::-1],
+        )
+
+
+def _look_at(checker: _RouteChecker, points: list[tuple[float, float]]) -> _Checked:
+    blocked, band, manual, hits = checker.check(points)
+    return _Checked(points, [m or d for m, d in zip(manual, band)], band, blocked, hits)
+
+
+def _m(p: tuple[float, float], q: tuple[float, float]) -> float:
+    return haversine_m(Point(p[1], p[0]), Point(q[1], q[0]))
+
+
+def _way_to_go(points: list[tuple[float, float]], at: tuple[float, float]) -> float:
+    """Metres of way from ``at``, a spot on the line, to its last point."""
+    best, off_least = 0.0, float("inf")
+    left = 0.0
+    for p, q in zip(points[-2::-1], points[:0:-1]):
+        long = _m(p, q)
+        off = _m(p, at) + _m(at, q) - long
+        if off < off_least:
+            best, off_least = left + _m(at, q), off
+        left += long
+    return best
+
+
+def _cut(line: _Checked, left_m: float) -> _Checked:
+    """``line`` without its last ``left_m`` metres."""
+    points = list(line.points)
+    while len(points) > 1:
+        long = _m(points[-2], points[-1])
+        if long > left_m:
+            t = left_m / long
+            (x, y), (u, v) = points[-1], points[-2]
+            points[-1] = (x + (u - x) * t, y + (v - y) * t)
+            break
+        left_m -= long
+        points.pop()
+    legs = len(points) - 1
+    return _Checked(points, line.manual[:legs], line.band[:legs], line.blocked[:legs], line.hits)
+
+
+def _approach(search, checker, afloat, end: int, start, to) -> _Checked | None:
+    """From ``start``, deep enough, into ``to``, by water that may at least float
+    the boat. What the full demand forbids is gone round if it can be."""
+    avoid: list[tuple[float, float]] = []
+    best: tuple[int, _Checked] | None = None
+    for _ in range(APPROACH_ATTEMPTS):
+        had = best
+        found = search(start, to, avoid, 1, None, end)
+        if "ways" not in found:
+            break
+        way = found["ways"][0]
+        if best is not None and way["end_snap_m"] > _m(to, best[1].points[-1]) + NEARER_M:
+            break  # stopping short is no way round
+        points = way["waypoints"]
+        if _m(start, points[0]) > 1.0:
+            points = [start, *points]
+        full = _look_at(checker, points)
+        if not full.failing:
+            return full
+        bare = _look_at(afloat, points)
+        if bare.failing:
+            avoid.extend(bare.hits)
+            continue
+        if best is None or len(full.hits) < best[0]:
+            manual = [m or x for m, x in zip(full.manual, full.blocked)]
+            band = [d or x for d, x in zip(full.band, full.blocked)]
+            best = len(full.hits), _Checked(points, manual, band, bare.blocked, [])
+        if had is not None:
+            break
+        avoid.extend(full.hits)
+    return best and best[1]
+
+
+def _eased(line: _Checked, asked, gates, search, checker, afloat) -> _Checked:
+    """``line`` with a new last stretch where it stops at one of the ``gates``
+    (start, end) or the full demand is refused near an end; unchanged when that
+    does not make it good. ``asked``: the ends asked for."""
+    # Refused spots belong to the nearer end.
+    long = sum(_m(p, q) for p, q in zip(line.points, line.points[1:]))
+    togo = [_way_to_go(line.points, h) for h in line.hits]
+    near = [[long - m for m in togo if m > long / 2], [m for m in togo if m <= long / 2]]
+    if any(m > APPROACH_M for ms in near for m in ms):
+        return line
+    # Every refused spot is cut off below.
+    out = replace(line, blocked=[False] * len(line.blocked), hits=[])
+    for end in (1, 0):
+        if not near[end] and gates[end] is None:
+            continue
+        left = min(max(near[end]) + TAKE_OVER_M, APPROACH_M, long / 2) if near[end] else 0.0
+        way = out if end else out.turned()
+        way = _cut(way, left)
+        last = _approach(search, checker, afloat, end, way.points[-1], asked[end])
+        if last is None:
+            return line
+        seam = len(way.points) - 1
+        joined = _Checked(
+            way.points + last.points[1:],
+            way.manual + last.manual,
+            way.band + last.band,
+            way.blocked + last.blocked,
+            [],
+        )
+        if 0 < seam < len(joined.points) - 1:
+            # Where they meet is seldom a place to turn.
+            past = _look_at(checker, [joined.points[seam - 1], joined.points[seam + 1]])
+            if not past.failing and past.manual[0] <= joined.manual[seam]:
+                at = slice(seam - 1, seam + 1)
+                joined.points.pop(seam)
+                joined.manual[at] = past.manual
+                joined.band[at] = past.band
+                joined.blocked[at] = past.blocked
+        out = joined if end else joined.turned()
+    return out
+
+
+def _on_one_set(
+    a, b, cfg, set_id, search, checker, afloat, timings, progress, why, live
+) -> list[MeshRoute]:
+    """``checker``: for all the depth asked for; ``afloat``: for the bare
+    draught, if that is less. ``why(route, refused)``: :func:`_why_not`."""
+    asked = ((a.lon, a.lat), (b.lon, b.lat))
+    snap_m = _snap_m(cfg)
+
+    def explained(route: MeshRoute) -> MeshRoute:
+        if not (route.start_far or route.end_far):
+            return route
+        reason = why(route, False)
+        if reason is not None and reason.kind in SHALLOW:
+            raise NoWayThere("the boat would run aground at an end", reason)
+        return replace(route, no_way=reason)
+
+    def nowhere(text: str, route: MeshRoute | None = None) -> MeshUnavailable:
+        reason = why(route, True)
+        return MeshUnavailable(text) if reason is None else NoWayThere(text, reason)
 
     def checked(way: dict) -> tuple[MeshRoute, int, list]:
         """The route, how many of its legs fail, and where."""
-        blocked, band, manual, points = checker.check(way["waypoints"])
+        line = _look_at(checker, way["waypoints"])
+        start_m, end_m = way["start_snap_m"], way["end_snap_m"]
+        if afloat is not None and (line.failing or any(gates)):
+            t0 = time.monotonic()
+            line = _eased(line, asked, gates, search, checker, afloat)
+            if any(gates) or not line.failing:
+                start_m, end_m = _m(asked[0], line.points[0]), _m(asked[1], line.points[-1])
+            timings.record("mesh_approach", t0)
         route = MeshRoute(
             chart_set_id=set_id,
-            waypoints=way["waypoints"],
-            check_manually=[m or d for m, d in zip(manual, band)],
-            depth_band=band,
-            start_snap_m=way["start_snap_m"],
-            end_snap_m=way["end_snap_m"],
-            start_far=way["start_snap_m"] > _snap_m(cfg),
-            end_far=way["end_snap_m"] > _snap_m(cfg),
+            waypoints=line.points,
+            check_manually=line.manual,
+            depth_band=line.band,
+            start_snap_m=start_m,
+            end_snap_m=end_m,
+            start_far=start_m > snap_m,
+            end_far=end_m > snap_m,
         )
-        return route, sum(blocked), points
+        return route, line.failing, line.hits
 
+    gates = (None, None)
     avoid: list[tuple[float, float]] = []
     failing = extra = 0
+    refused_route: MeshRoute | None = None
+    dead_end = False
     legal: list[MeshRoute] = []
-    for attempt in range(MAX_ATTEMPTS):
+    for attempt in range(LIVE_ATTEMPTS if live else MAX_ATTEMPTS):
+        if progress.gone():
+            raise Gone
         t0 = time.monotonic()
         try:
             # Once a way has passed, nothing less is shown any more.
             sketch = None if legal else lambda ways: progress.ways([(w, False) for w in ways])
-            found = search((a.lon, a.lat), (b.lon, b.lat), avoid, MAX_WAYS, sketch)
+            found = search(*asked, avoid, 1 if live else MAX_WAYS, sketch)
         except ValueError as e:  # stale, foreign, damaged, …
             raise MeshUnavailable(f"its routing mesh cannot be used ({e})") from e
-        no_route = found.get("no_route")
+        no_route, gates = found.get("no_route"), found["gates"]
         ways = found.get("ways", [])
         detail = no_route or ", ".join(f"{len(w['waypoints']) - 1} legs" for w in ways)
         timings.record("mesh_search", t0, f"{set_id}, try {attempt + 1}: {detail}")
         if no_route is not None:
             if legal or failing:
+                dead_end = True
                 break
             if no_route == "not_connected":
-                raise MeshUnavailable(
+                raise nowhere(
                     "no water deep enough for this boat connects the start and the "
                     f"destination, or one of them is over {_snap_m(cfg):.0f} m from such water"
                 )
-            raise MeshUnavailable("no way through for this boat")
+            raise nowhere("no way through for this boat")
         best, failing, points = checked(ways[0])
         if failing:
             if legal:
                 break
             avoid.extend(points)
+            refused_route = best
             continue
         routes, refused = [best], []
-        shown = [(w["waypoints"], i == 0) for i, w in enumerate(ways)]
+        shown = [(best.waypoints, True), *((w["waypoints"], False) for w in ways[1:])]
         if not legal:
             progress.ways(shown)
         for i, way in enumerate(ways[1:], 1):
@@ -354,7 +780,8 @@ def _on_one_set(a, b, cfg, set_id, search, checker, timings, progress) -> list[M
         extra += 1
         avoid.extend(refused)
     if legal:
-        return legal
-    raise MeshUnavailable(
-        f"{failing} leg(s) of its route cross charted danger and could not be moved clear"
-    )
+        return [explained(r) for r in legal]
+    text = f"{failing} leg(s) of its route cross charted danger and could not be moved clear"
+    if not dead_end:
+        raise MeshUnavailable(text)
+    raise nowhere(text, refused_route)

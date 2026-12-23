@@ -269,11 +269,6 @@ def test_a_catzoc_allowance_goes_to_the_standard_router(client: TestClient, sett
     _fell_back(_plan(client), "CATZOC")
 
 
-def test_a_boat_too_deep_for_the_basin_gets_no_mesh_route(client: TestClient) -> None:
-    _build(client)
-    _fell_back(_plan(client, draft_m=15.0), "deep enough")
-
-
 def test_an_end_on_land_gets_a_route_to_the_nearest_water(
     client: TestClient, settings
 ) -> None:
@@ -354,9 +349,10 @@ def test_preparing_opens_the_mesh_for_the_plan_that_follows(
     # The same boat and settings as the plan's own, or it was for nothing.
     asked = []
     real = chartcore.mesh_route
+    not_the_boats = ("max_ways", "avoid", "sketch", "reach_m", "bare_depth_m")
 
     def spy(*args, **kw):
-        asked.append({k: v for k, v in kw.items() if k not in ("max_ways", "avoid", "sketch", "reach_m")})
+        asked.append({k: v for k, v in kw.items() if k not in not_the_boats})
         return real(*args, **kw)
 
     monkeypatch.setattr(mesh_plan.chartcore, "mesh_route", spy)
@@ -459,7 +455,7 @@ def _with_a_second_way(monkeypatch) -> list:
         way = found["ways"][0]
         (lon, lat), *rest = way["waypoints"]
         other = {**way, "waypoints": [(lon, lat), (lon, lat + 0.0005), *rest]}
-        return {"ways": [way, other]}
+        return {**found, "ways": [way, other]}
 
     monkeypatch.setattr(mesh_plan.chartcore, "mesh_route", search)
     return asked
@@ -651,3 +647,162 @@ def test_an_idle_boat_lets_go_of_the_opened_mesh(client: TestClient, isolated_ru
     now[0] = MESH_CACHE_IDLE_S + 1
     auto.tick()
     assert chartcore.mesh_cache_clear() is False  # nothing left to let go of
+
+
+# -- live, and why there is no way ---------------------------------------------
+
+
+def _never(*_a, **_k):
+    raise AssertionError("not for a live route")
+
+
+def test_a_live_route_is_the_best_way_and_nothing_else(client: TestClient, monkeypatch) -> None:
+    jobs = []
+    monkeypatch.setattr(routes._AFTER_PLANS, "then", jobs.append)
+    _build(client)
+    full = _plan(client)
+    assert full["need_m"] == 0.5 and full["mast_m"] == 0.0 and full["no_way"] is None
+    monkeypatch.setattr(routes, "_plan_via_mivnav", _never)
+    live = client.post("/routing/plan", json={"from": _NORTH, "to": _BASIN, "live": True}).json()
+    assert live["engine"] == "mesh" and live["live_unavailable"] is False
+    assert _plan(client, live=True)["waypoints"] == full["waypoints"]
+    assert live["alternatives"] == [] and jobs == []
+
+
+def test_a_live_route_says_at_once_that_it_cannot(
+    client: TestClient, settings, monkeypatch
+) -> None:
+    monkeypatch.setattr(routes, "_plan_via_mivnav", _never)
+
+    def straight(plan: dict) -> dict:
+        assert plan["approximate_legs"] == [True] and len(plan["waypoints"]) == 2
+        return plan
+
+    assert straight(_plan(client, live=True))["live_unavailable"] is True  # no mesh yet
+    _build(client)
+    off = straight(_plan(client, live=True, to={"lat": 53.9, "lon": 11.9}))
+    assert off["live_unavailable"] is True and off["no_way"] is None
+    deep = straight(_plan(client, live=True, draft_m=14.0))
+    why = deep["no_way"]
+    assert deep["live_unavailable"] is False and why["title_kind"] == "end_shallow"
+    assert why["need_m"] == 14.0 and why["depth_m"] <= 14.0 and why["at"] is not None
+    check = _Check(bad=10**6)
+    monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", check)
+    assert straight(_plan(client, live=True))["live_unavailable"] is True
+    assert check.calls == mesh_plan.LIVE_ATTEMPTS
+    settings(engine="mivnav")
+    assert straight(_plan(client, live=True))["live_unavailable"] is True
+
+
+def test_no_way_names_the_end_on_land(client: TestClient, settings) -> None:
+    _build(client)
+    settings(artifact_endpoint_grace_radius_m=5.0)
+    land = {"lat": 53.9930, "lon": 11.3766}
+    for live in (False, True):
+        plan = _plan(client, to=land, live=live)
+        assert plan["no_way"]["title_kind"] == "land" and plan["no_way"]["at"] == land
+        assert plan["no_way"]["depth_m"] is None
+
+
+def test_the_mast_of_one_request(client: TestClient, monkeypatch) -> None:
+    _build(client)
+    masts = []
+    real = chartcore.mesh_route
+
+    def spy(*args, **kw):
+        masts.append(kw["required_air_draft_m"])
+        return real(*args, **kw)
+
+    monkeypatch.setattr(mesh_plan.chartcore, "mesh_route", spy)
+    assert _plan(client, mast_m=17.5)["mast_m"] == 17.5
+    assert _plan(client)["mast_m"] == 0.0
+    assert masts == [17.5, 0.0]
+
+
+def test_a_profile_of_a_route_and_of_a_spot(client: TestClient) -> None:
+    def ask(*points) -> dict:
+        resp = client.post("/routing/profile", json={"points": list(points), "draft_m": 0.5})
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    nothing = ask(_NORTH)
+    assert nothing["least"] is None and nothing["end_depth_m"] is None and nothing["unknown"]
+    _build(client)
+    spot = ask(_NORTH)
+    assert spot["end_depth_m"] > 0.5 and spot["land"] is False and spot["need_m"] == 0.5
+    assert spot["least"] is None and spot["unknown"] is False
+    ashore = ask({"lat": 53.9930, "lon": 11.3766})
+    assert ashore["land"] is True and ashore["end_depth_m"] is None
+    # Shorter than its two harbour approaches: nothing at sea.
+    assert ask(*_plan(client)["waypoints"])["least"] is None
+    assert client.post("/routing/profile", json={"points": []}).status_code == 422
+
+
+def _refusing_shallow(monkeypatch, need_m: float) -> None:
+    """The charts refuse the last leg into the basin to a boat needing
+    ``need_m``, whatever way it takes, and nothing to one needing less."""
+
+    class Check:
+        def __init__(self, _cells, *, required_depth_m, **_boat) -> None:
+            self.refuses = required_depth_m >= need_m
+
+        def check(self, waypoints):
+            n = len(waypoints) - 1
+            into = abs(waypoints[-1][0] - _BASIN["lon"]) < 1e-3
+            hit = self.refuses and into
+            return [False] * (n - 1) + [hit], [False] * n, [False] * n, waypoints[-1:] * hit
+
+    monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", Check)
+
+
+def test_a_leg_cut_off_before_what_refuses_it_is_good() -> None:
+    """Also when it has to stay, for the straight way past its end is refused."""
+    start, bend, end = (11.0, 55.0), (11.0, 55.01), (11.0, 55.02)
+
+    class Asked:
+        def check(self, points):
+            hit = [q[1] > 55.0195 for q in points[1:]]
+            return hit, [False] * len(hit), [False] * len(hit), [end] * any(hit)
+
+    class Afloat:
+        def check(self, points):
+            return [[False] * (len(points) - 1)] * 3 + [[]]
+
+    def search(a, b, _avoid, _ways, _sketch, _end):
+        return {"ways": [{"waypoints": [a, b], "end_snap_m": 0.0}]}
+
+    line = mesh_plan._look_at(Asked(), [start, bend, end])
+    assert line.failing == 1
+    eased = mesh_plan._eased(line, (start, end), (None, None), search, Asked(), Afloat())
+    assert not eased.failing and eased.points[-1] == end
+    assert eased.manual == [False, False, True]
+
+
+def test_the_last_way_in_makes_do_with_the_bare_draught(
+    client: TestClient, settings, monkeypatch
+) -> None:
+    _build(client)
+    settings(under_keel_margin_m=0.3)
+    _refusing_shallow(monkeypatch, 0.8)
+    for live in (True, False):
+        plan = _plan(client, live=live)
+        assert plan["engine"] == "mesh" and plan["no_way"] is None
+        assert not any(plan["approximate_legs"])
+        manual = plan["check_manually_legs"]
+        assert manual[-1] is True and len(manual) == len(plan["waypoints"]) - 1
+        back = _plan(client, live=live, **{"from": _BASIN, "to": _NORTH})
+        assert back["engine"] == "mesh"
+    # Not without a margin to give up.
+    settings(under_keel_margin_m=0.0)
+    _refusing_shallow(monkeypatch, 0.5)
+    assert _plan(client, live=True)["live_unavailable"] is True
+
+
+def test_a_spot_where_the_boat_runs_aground_gets_no_route(client: TestClient, monkeypatch) -> None:
+    _build(client)
+    monkeypatch.setattr(routes, "_plan_via_mivnav", _never)
+    for live in (True, False):
+        plan = _plan(client, live=live, draft_m=14.0)
+        assert plan["approximate_legs"] == [True] and plan["live_unavailable"] is False
+        assert plan["no_way"]["title_kind"] == "end_shallow"
+        assert plan["no_way"]["depth_max_m"] <= 14.0

@@ -28,6 +28,10 @@
 //!    fails has its triangles banned and the search runs again; the caller
 //!    never returns a route that still fails.
 //!
+//! Into a harbour less deep than asked for: [`harbour`].
+//!
+//! What the chart says of the depth along a finished line: [`profile`].
+//!
 //! Step 4 is what makes the mesh safe to be approximate: it guides, the
 //! charts decide.
 //!
@@ -42,10 +46,12 @@ pub mod cells;
 pub mod check;
 mod closer;
 pub mod extract;
+pub mod harbour;
 mod index;
 pub mod layer;
 mod net;
 mod node;
+pub mod profile;
 mod ready;
 mod rivals;
 pub mod search;
@@ -127,6 +133,16 @@ impl Mark {
     }
 }
 
+/// See [`Mesh::exit`].
+pub(crate) enum Exit {
+    /// It ends inside.
+    Ends,
+    /// Through this side, this far along the whole line (0..1).
+    Through(usize, f64),
+    /// Rounding: no side fits.
+    Lost,
+}
+
 /// The precomputed mesh of one chart set.
 #[derive(Debug, Default, PartialEq)]
 pub struct Mesh {
@@ -206,11 +222,32 @@ impl Mesh {
         (0..3).all(|i| cross(v[i], v[(i + 1) % 3], q) >= 0.0)
     }
 
-    /// The triangle at `q`, whatever it is.
-    pub(crate) fn at(&self, q: P) -> Option<&Tri> {
-        let all = (0..self.tris.len() as u32).into_par_iter();
-        let t = all.find_any(|&t| self.contains(t, q))?;
-        Some(&self.tris[t as usize])
+    /// Where the line `a b` leaves triangle `t`, come into from `from`.
+    #[inline]
+    pub(crate) fn exit(&self, t: u32, from: u32, a: P, b: P) -> Exit {
+        let v = self.corners(t);
+        let (mut outside, mut exit) = (false, None::<(usize, f64)>);
+        for i in 0..3 {
+            let (u, w) = (v[i], v[(i + 1) % 3]);
+            let edge = (w[0] - u[0]).hypot(w[1] - u[1]);
+            if cross(u, w, b) >= -0.01 * edge {
+                continue;
+            }
+            outside = true;
+            let back = from != NONE && self.tris[t as usize].n[i] == from;
+            if back || cross(a, b, u) > 0.0 || cross(a, b, w) < 0.0 {
+                continue;
+            }
+            let s = cross(u, w, a) / (cross(u, w, a) - cross(u, w, b));
+            if exit.is_none_or(|(_, x)| s > x) {
+                exit = Some((i, s));
+            }
+        }
+        match exit {
+            _ if !outside => Exit::Ends,
+            None => Exit::Lost,
+            Some((side, s)) => Exit::Through(side, s),
+        }
     }
 
     /// `(min, max)` corner of every vertex.

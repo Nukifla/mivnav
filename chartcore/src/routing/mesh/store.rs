@@ -18,14 +18,15 @@ use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use rayon::prelude::*;
 
 use super::cells::{self, ChartCells};
+use super::harbour::{self, Piece};
 use super::layer::{Layer, LayerParams};
 use super::ready::ReadyFile;
-use super::{Mark, Mesh, Tri, NONE};
+use super::{Mark, Mesh, Tri, NONE, P};
 use crate::mivnav::format::{
     write_artifact_atomically_sealed, ArtifactReader, ArtifactVersions, ChartSetIdentity,
     FormatError, SectionKind,
@@ -47,6 +48,9 @@ pub const MESH_VERSIONS: ArtifactVersions = ArtifactVersions {
 const VERT_BYTES: usize = 8;
 const TRI_BYTES: usize = 32;
 const MARK_BYTES: usize = 12;
+
+/// Pieces round an end kept, a few MB each.
+const MAX_PIECES: usize = 4;
 
 /// Layers kept: strict and relaxed for one boat.
 const MAX_LAYERS: usize = 2;
@@ -153,10 +157,19 @@ pub fn read_mesh(r: &ArtifactReader<'_>) -> Result<Mesh, FormatError> {
     Ok(Mesh { verts, tris, marks })
 }
 
+/// So many triangles in a row share a box in [`OpenMesh::boxes`]: they lie
+/// close together ([`Mesh::sort_by_place`]).
+const BOXED: usize = 64;
+
 /// An opened mesh with the layers built from it so far.
 pub struct OpenMesh {
     pub mesh: Arc<Mesh>,
+    /// The box round every `BOXED` triangles: low corner, high corner. Made
+    /// when first asked for.
+    boxes: OnceLock<Vec<[i32; 4]>>,
     layers: Mutex<Vec<(LayerParams, Arc<Layer>)>>,
+    /// Cut out round the last ends that needed it ([`harbour`]), by square.
+    pieces: Mutex<Vec<([i64; 2], Arc<Piece>)>>,
     /// Where to keep prepared ones; `None` for a mesh without a file.
     ready: Option<ReadyFile>,
     /// Prepared, and not on disk yet.
@@ -167,10 +180,56 @@ impl OpenMesh {
     pub fn new(mesh: Mesh) -> OpenMesh {
         OpenMesh {
             mesh: Arc::new(mesh),
+            boxes: OnceLock::new(),
             layers: Mutex::new(vec![]),
+            pieces: Mutex::new(vec![]),
             ready: None,
             unsaved: Mutex::new(None),
         }
+    }
+
+    /// The triangle at `q`, whatever it is.
+    pub(super) fn find(&self, q: P) -> Option<u32> {
+        let n = self.mesh.tris.len();
+        let boxes = self.boxes.get_or_init(|| {
+            let around = |k: usize| {
+                let mut b = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+                for t in &self.mesh.tris[k * BOXED..((k + 1) * BOXED).min(n)] {
+                    for v in t.v {
+                        let [x, y] = self.mesh.verts[v as usize];
+                        b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+                    }
+                }
+                b
+            };
+            let all = (0..n.div_ceil(BOXED)).into_par_iter();
+            all.map(around).collect()
+        });
+        let [x, y] = q;
+        let holds = |b: &[i32; 4]| {
+            let b = b.map(f64::from);
+            b[0] <= x && x <= b[2] && b[1] <= y && y <= b[3]
+        };
+        let near = boxes.iter().enumerate().filter(|(_, b)| holds(b));
+        near.flat_map(|(k, _)| k * BOXED..((k + 1) * BOXED).min(n))
+            .map(|t| t as u32)
+            .find(|t| self.mesh.contains(*t, q))
+    }
+
+    /// The mesh round `p`, far enough for any approach to it.
+    pub(super) fn piece(&self, p: P) -> Arc<Piece> {
+        let (square, around) = harbour::square(p);
+        let mut pieces = lock(&self.pieces);
+        let kept = pieces.iter().position(|(s, _)| *s == square);
+        let piece = match kept {
+            Some(i) => pieces.remove(i),
+            None => (square, Arc::new(Piece::cut(&self.mesh, around))),
+        };
+        if pieces.len() >= MAX_PIECES {
+            pieces.remove(0);
+        }
+        pieces.push(piece.clone());
+        piece.1
     }
 
     /// Do now what the first route for this boat would wait for.
@@ -263,6 +322,19 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The mesh at `path` if it is the one open now: only one is, and routes
+/// wait for it when another takes its place.
+pub fn opened(
+    path: &Path,
+    chart_set: ChartSetIdentity,
+    key: Option<&ArtifactKey>,
+) -> Result<Option<Arc<OpenMesh>>, String> {
+    let cache_key = CacheKey::new(path, chart_set, key)?;
+    let cache = lock(&CACHE);
+    let hit = cache.as_ref().filter(|(k, _)| *k == cache_key);
+    Ok(hit.map(|(_, m)| m.clone()))
+}
+
 /// Open the mesh at `path` for these charts, from the cache when it is the
 /// one last opened. `Err` says why it cannot be used.
 pub fn open(
@@ -331,12 +403,8 @@ pub fn save_ready(
     chart_set: ChartSetIdentity,
     key: Option<&ArtifactKey>,
 ) -> Result<bool, String> {
-    let cache_key = CacheKey::new(path, chart_set, key)?;
-    let open = lock(&CACHE)
-        .as_ref()
-        .filter(|(k, _)| *k == cache_key)
-        .map(|(_, m)| m.clone());
-    open.map_or(Ok(false), |m| m.save_ready())
+    opened(path, chart_set, key)?
+        .map_or(Ok(false), |m| m.save_ready())
         .map_err(|e| e.to_string())
 }
 
