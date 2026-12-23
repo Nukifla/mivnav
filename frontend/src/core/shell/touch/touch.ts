@@ -4,6 +4,7 @@
 import { createMemo, createRenderEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { ChromeConfig, StoredWidget } from "../../chrome/config";
 import type { Instrument } from "../../chrome/registry";
+import { DRAG_SLOP_PX } from "../../gesture";
 import type { ShellCtx } from "../ctx";
 import { bindDrag, type DragInfo } from "../motion";
 import { createAhead, type Ahead } from "./ahead";
@@ -122,8 +123,9 @@ export interface Touch {
   risen: Accessor<boolean>;
   /** Places changed: write them again for where `open` is now. */
   redo(): void;
-  /** Dragging `el` moves the dashboard. */
-  bindOpen(el: HTMLElement, opts?: { filter?: (e: PointerEvent) => boolean; canStart?: () => boolean; scrollEl?: () => HTMLElement | undefined; noCatch?: boolean }): () => void;
+  /** Dragging `el` moves the dashboard. A press while it moves catches it;
+   * `tap` is told when that press was only a tap. */
+  bindOpen(el: HTMLElement, opts?: { filter?: (e: PointerEvent) => boolean; canStart?: () => boolean; scrollEl?: () => HTMLElement | undefined; noCatch?: boolean; tap?: () => void }): () => void;
   ahead: Ahead;
   pages: Map<string, PageApi>;
   tabBar: { current?: TabsApi };
@@ -267,6 +269,8 @@ export function createTouch(ctx: ShellCtx): Touch {
     bindOpen(el, opts) {
       let from: Stop = 1;
       let at0 = 0;
+      /** When it was caught in flight, while the finger has not moved since. */
+      let caught: number | null = null;
       const along = (d: DragInfo, k: "d" | "v"): number =>
         -(untrack(L).phone ? (k === "d" ? d.dy : d.vy) : k === "d" ? d.dx : d.vx) / untrack(L).span;
       return bindDrag(el, {
@@ -275,13 +279,16 @@ export function createTouch(ctx: ShellCtx): Touch {
         canStart: opts?.canStart,
         scrollEl: opts?.scrollEl,
         moving: opts?.noCatch ? undefined : () => ctx.open.moving(),
-        onStart() {
+        onStart(d) {
+          // Only a catch starts on the press itself.
+          caught = d.event.type === "pointerdown" ? d.event.timeStamp : null;
           at0 = ctx.open.grab();
           from = stop();
           // The pages wake up when the finger gets to them.
           begin(untrack(L).low < 0 && at0 <= 0);
         },
         onMove(d) {
+          if (Math.hypot(d.dx, d.dy) >= DRAG_SLOP_PX) caught = null;
           const l = untrack(L);
           const v = at0 + along(d, "d");
           if (v > 0 && !untrack(warm)) begin();
@@ -295,10 +302,12 @@ export function createTouch(ctx: ShellCtx): Touch {
           const l = untrack(L);
           const v = along(d, "v");
           const p = ctx.open.value();
-          if (l.phone) {
-            go(barLands(l, p, v, from, untrack(ctx.tucked) ? 0 : 1), v);
-            setRisen(untrack(ctx.isOpen));
-          } else open(landsOpen(p, v, from === 2 ? 1 : 0), v);
+          const tapped = caught !== null && d.event.type === "pointerup" && d.event.timeStamp - caught < LONG_PRESS_MS;
+          // A tap's own jitter is no throw.
+          if (l.phone) go(tapped ? from : barLands(l, p, v, from, untrack(ctx.tucked) ? 0 : 1), tapped ? 0 : v);
+          else open(tapped ? from === 2 : landsOpen(p, v, from === 2 ? 1 : 0), tapped ? 0 : v);
+          if (tapped) opts?.tap?.();
+          if (l.phone) setRisen(untrack(ctx.isOpen));
         },
       });
     },
