@@ -45,6 +45,8 @@ import {
 } from "./gesture";
 import { findSnap, snapPoint, snapWaypoint, type SnapMark } from "./snap";
 import { aimAnchor, aimLeg } from "./crosshair";
+import { registerRoutePlanner } from "../../core/routePlanner";
+import { isModeHidden } from "../../core/chrome/registry";
 import { createRouteDraw, ROUTE_DRAW_MODE_ID } from "./index";
 import { attachRouteDrawGestures, updateRouteDrawData } from "./overlay";
 
@@ -468,9 +470,12 @@ const ids = (r: Route | null) => r?.waypoints.map((w) => w.id) ?? [];
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe("routeDraw model", () => {
-  test("the mode is visible regardless of the route planner and is not solo", () => {
+  test("the mode has a button unless a route planner is there, and is not solo", () => {
     const h = harness();
-    expect(h.mode.hidden).toBeUndefined();
+    expect(isModeHidden(h.mode)).toBe(false);
+    const undo = registerRoutePlanner({ goTo: () => {}, editRoute: () => {}, newRoute: () => {} });
+    expect(isModeHidden(h.mode)).toBe(true);
+    undo();
     expect(h.mode.solo).toBeFalsy();
     expect(h.mode.label).toBe("New route");
     h.dispose();

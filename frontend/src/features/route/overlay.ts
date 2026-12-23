@@ -8,19 +8,19 @@
 // re-hoisted disappears UNDER the chart (same rule as the measure overlay).
 
 import type { FeatureCollection } from "geojson";
-import type { GeoJSONSource, Map as MLMap, MapMouseEvent, MapTouchEvent } from "maplibre-gl";
+import type { GeoJSONSource, Map as MLMap } from "maplibre-gl";
 import { ROUTE_LINE_LAYER, ROUTE_WAYPOINTS_LAYER } from "./layers";
 import type { RouteOverlay } from "./index";
-import { unwrappedLine, type GeoPoint } from "../../core/chrome/geo";
+import { unwrappedLine } from "../../core/chrome/geo";
 import { lerpDensity, type Density } from "../../core/chrome/registry";
 import { groupApproximateRuns } from "./runs";
 import { lazyImage } from "../../core/map/lazyImages";
-import { isMultiTouch } from "../../core/map/userGesture";
 import {
   PALETTES,
   ROUTE_OVERLAY_COLORS,
   ROUTE_WARNING,
   routeOverlayColors,
+  THEME_BY_ID,
   type Palette,
   type RouteOverlayColors,
 } from "../../core/style/colors";
@@ -38,13 +38,10 @@ const ACTIVE_LEG_LAYER = "route-active-leg";
 // where `ROUTE_LINE_LAYER` would have, so the mode's own line-layer hit
 // test already covers it.
 const ROUTE_WARN_LAYER = "route-warn-line";
-// Other ways the planner offers (`RouteOverlay.otherWays`): the route's own
-// colour, faint and thin, so they read as "or this way". Not hit-tested.
-const ROUTE_OTHER_LAYER = "route-other-ways";
-// Those not checked yet (`RouteOverlay.uncheckedWays`): as thin, and dashed in
-// the warning colour like an unchecked leg of the route. Less faint: orange
-// hardly shows on white.
-const ROUTE_UNCHECKED_LAYER = "route-unchecked-ways";
+// The route being followed while a planner changes a copy of it
+// (`RouteOverlay.faded`): dots in a quiet grey, all that is drawn of it, so
+// the new plan on top reads as the one that counts.
+const ROUTE_FADED_LAYER = "route-faded";
 
 // Boat → active waypoint, dashed/accent-coloured so it reads as steering
 // intent, not part of the route. Not hit-tested, so the mode never names it.
@@ -72,8 +69,7 @@ const ROUTE_BENDS_LAYER = "route-bends";
  * own bends under the stop handles, the active ring over both.
  */
 export const ROUTE_LAYER_IDS = [
-  ROUTE_OTHER_LAYER,
-  ROUTE_UNCHECKED_LAYER,
+  ROUTE_FADED_LAYER,
   ROUTE_LINE_LAYER,
   // Right after the real line — a stub reads as "part of this same
   // route", not a separate thing, so it belongs at the same tier.
@@ -217,8 +213,7 @@ const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
 
 const KIND = {
   line: "line",
-  other: "other",
-  unchecked: "unchecked",
+  faded: "faded",
   warn: "warn",
   activeLeg: "active-leg",
   steer: "steer",
@@ -256,20 +251,11 @@ export function ensureRouteLayers(map: MLMap, paint: RoutePaint): void {
   };
 
   layer({
-    id: ROUTE_OTHER_LAYER,
+    id: ROUTE_FADED_LAYER,
     type: "line",
     source: SOURCE,
-    filter: isKind(KIND.other),
+    filter: isKind(KIND.faded),
     layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-opacity": 0.5 },
-  });
-  layer({
-    id: ROUTE_UNCHECKED_LAYER,
-    type: "line",
-    source: SOURCE,
-    filter: isKind(KIND.unchecked),
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-opacity": 0.8 },
   });
 
   // Solid: a route is a plan for a thing that will be there, unlike the
@@ -380,11 +366,9 @@ export function applyRoutePaint(map: MLMap, { palette, density }: RoutePaint): v
   const setLayout = (id: string, prop: string, value: unknown) => {
     if (map.getLayer(id)) map.setLayoutProperty(id, prop, value);
   };
-  set(ROUTE_OTHER_LAYER, "line-color", c.route);
-  set(ROUTE_OTHER_LAYER, "line-width", s.line * 0.7);
-  set(ROUTE_UNCHECKED_LAYER, "line-color", ROUTE_WARNING);
-  set(ROUTE_UNCHECKED_LAYER, "line-width", s.line * 0.7);
-  set(ROUTE_UNCHECKED_LAYER, "line-dasharray", [3, 2.5]);
+  set(ROUTE_FADED_LAYER, "line-color", (THEME_BY_ID[palette] ?? THEME_BY_ID.day)!.chrome["fg-2"]!);
+  set(ROUTE_FADED_LAYER, "line-width", s.line * 1.2);
+  set(ROUTE_FADED_LAYER, "line-dasharray", [0.6, 3]);
   set(ROUTE_LINE_LAYER, "line-color", c.route);
   set(ROUTE_LINE_LAYER, "line-width", s.line);
   // The approximate stub(s): bare, not per-palette (see `ROUTE_WARNING`'s
@@ -449,45 +433,6 @@ export function updateRouteData(map: MLMap, model: RouteOverlay | undefined): vo
   // route, since SignalK's active course may come from another client. Dot
   // goes on `target.to` directly, not a local waypoint lookup by id — SignalK's
   // target may not correspond to any waypoint mivnav knows about.
-  // The From/To PIN PREVIEWS: read and drawn unconditionally, same reasoning
-  // as `target` below — they must show even with no real route/draft yet
-  // (a brand-new draft with nothing chosen still shows a From pin ON THE
-  // BOAT the moment a fix exists — `previewFrom`'s own "defaults to the
-  // boat" doc). Rendered with the SAME `KIND.wp` a real stop uses (the
-  // waypoints layer), so a preview pin looks exactly like the stop it is
-  // about to become — no separate layer/paint needed. `previewFrom`/
-  // `previewTo` already return `null` once a real route exists (their own
-  // doc), so this can never double-draw alongside the real waypoint loop
-  // below. `?.()`: older test fakes may not supply these.
-  const previewFrom = model.previewFrom?.();
-  if (previewFrom) {
-    features.push({
-      type: "Feature",
-      properties: { kind: KIND.wp, id: "preview-from" },
-      geometry: { type: "Point", coordinates: [previewFrom.point.lng, previewFrom.point.lat] },
-    });
-  }
-  const previewTo = model.previewTo?.();
-  if (previewTo) {
-    features.push({
-      type: "Feature",
-      properties: { kind: KIND.wp, id: "preview-to" },
-      geometry: { type: "Point", coordinates: [previewTo.point.lng, previewTo.point.lat] },
-    });
-  }
-
-  const drawWay = (way: readonly GeoPoint[], kind: string) =>
-    features.push({
-      type: "Feature",
-      properties: { kind },
-      geometry: {
-        type: "LineString",
-        coordinates: unwrappedLine(way.map((p) => ({ lat: p.lat, lon: p.lng }))),
-      },
-    });
-  for (const way of model.otherWays?.() ?? []) drawWay(way, KIND.other);
-  for (const way of model.uncheckedWays?.() ?? []) drawWay(way, KIND.unchecked);
-
   const target = model.targetLine?.();
   // Suppresses the LOCAL steering cues below: showing "you're steering this
   // leg" next to a yellow line pointing elsewhere would contradict it.
@@ -514,6 +459,16 @@ export function updateRouteData(map: MLMap, model: RouteOverlay | undefined): vo
   if (route) {
     const pts = route.waypoints;
     const coords = unwrappedLine(pts);
+    if (model.faded?.()) {
+      if (pts.length >= 2)
+        features.push({
+          type: "Feature",
+          properties: { kind: KIND.faded },
+          geometry: { type: "LineString", coordinates: coords },
+        });
+      source?.setData({ type: "FeatureCollection", features });
+      return;
+    }
 
     // Read straight off each WAYPOINT's own persisted `approximate` flag
     // (#owqqcdqe, 2026-08-10 — `routeFromPlan`, `core/routes.ts`), not
@@ -579,27 +534,11 @@ export function updateRouteData(map: MLMap, model: RouteOverlay | undefined): vo
       });
     }
 
-    // The FLASHED leg: the plan sheet tapped a leg row, so highlight the segment
-    // `seg`→`seg+1` for a moment. Reuses the active-leg highlight (same layer,
-    // same bright stroke) — a plan reading onto the chart, transiently. Same
-    // approximate-leg guard as the active leg above, for the same reason.
-    const flash = model.flashLeg?.() ?? null;
-    if (flash !== null && flash >= 0 && flash < coords.length - 1 && !legIsApproximate(flash)) {
-      features.push({
-        type: "Feature",
-        properties: { kind: KIND.activeLeg },
-        geometry: { type: "LineString", coordinates: [coords[flash], coords[flash + 1]] },
-      });
-    }
-
-    // Every waypoint: a STOP gets a grabbable handle (`kind: wp`, the layer
-    // the drag session hit-tests), a router-inserted BEND a small unlabeled
+    // Every waypoint: a STOP gets a ring (`kind: wp`), a router-inserted BEND a small unlabeled
     // dot (`kind: bend`). `id` in properties (not the feature id) so
     // MapLibre's numeric-id rule is a non-issue and hit-testing reads it back
     // plainly.
-    const sketching = model.sketching?.() ?? false;
     for (const w of pts) {
-      if (sketching && !w.stop) continue;
       features.push({
         type: "Feature",
         properties: { kind: w.stop ? KIND.wp : KIND.bend, id: w.id },
@@ -624,198 +563,6 @@ export function updateRouteData(map: MLMap, model: RouteOverlay | undefined): vo
 }
 
 /**
- * The route editor's map-native gesture layer — now down to exactly ONE
- * mutating path: press a STOP's handle, drag it past a small slop, drop it
- * (`beginWaypointDrag`/`moveWaypoint`/`endWaypointDrag`, index.ts re-plans the
- * leg(s) touching it at drop). Everything the pre-redesign recognizer
- * (`./gestures`, deleted with it) existed for is gone along with it: there is
- * no more hold-to-enter-the-editor-from-outside (the info panel's tap → "Edit
- * route" is the one entry, `provider.ts`), no more insert-on-tap, no more
- * hold-to-reveal-delete-×, no more insertion-cursor hover — a plain tap is the
- * MapLibre `click` the mode's own `onClick` handles (index.ts): inert unless a
- * "choose on map" pick is armed.
- *
- * A pinch (2nd finger) mid-drag cancels it (`abortDrag`, restoring the
- * pre-drag position) rather than fighting MapLibre's own pinch-zoom.
- *
- * Attached ONCE by MapView; the handlers survive a style reload, unlike the
- * layers, which `ensureRouteLayers` re-installs.
- */
-export function attachRouteDragging(
-  map: MLMap,
-  model: Pick<RouteOverlay, "editing" | "route" | "moveWaypoint" | "beginWaypointDrag" | "endWaypointDrag" | "abortDrag">,
-  tapRadius?: () => number,
-): () => void {
-  const DEFAULT_RADIUS = 8;
-  const DRAG_SLOP_PX = 8;
-
-  // MapLibre's own one-finger zoom (`TapDragZoomHandler`) is a tap, then a
-  // SECOND touchstart within MAX_TAP_INTERVAL/MAX_DIST of that tap's release,
-  // then a drag on that same finger. Without this guard, pressing a stop
-  // handle as that 2nd touch would arm OUR drag on the exact touch meant as a
-  // zoom (#zkqlvwxr) — these constants mirror MapLibre's own.
-  const MAPLIBRE_TAP_INTERVAL_MS = 500;
-  const MAPLIBRE_TAP_DIST_PX = 30;
-  let lastTouchUp: { time: number; x: number; y: number } | null = null;
-
-  // In-flight drag bookkeeping.
-  let dragId: string | null = null;
-  let dragOrigin: GeoPoint | null = null;
-  let downPoint: { x: number; y: number } | null = null;
-  let dragging = false;
-  // Touch/mouse de-dup: a touch device also fires emulated mouse events after
-  // a tap; swallow those on the mouse handlers so a press is armed once.
-  let touchActive = false;
-  let touchOffTimer: ReturnType<typeof setTimeout> | undefined;
-  const markTouch = () => {
-    touchActive = true;
-    if (touchOffTimer) clearTimeout(touchOffTimer);
-  };
-  const releaseTouch = () => {
-    if (touchOffTimer) clearTimeout(touchOffTimer);
-    touchOffTimer = setTimeout(() => (touchActive = false), 400);
-  };
-
-  /** Screen-space hit-test at the tap radius, STOPS only — a router-inserted
-   * bend has no handle. The tolerance box (grown for a gloved hand,
-   * §modes.ts) is what lets an imprecise grab still land on a target. */
-  const hitStop = (point: { x: number; y: number }): string | null => {
-    if (!map.getLayer(ROUTE_WAYPOINTS_LAYER)) return null;
-    const r = tapRadius?.() ?? DEFAULT_RADIUS;
-    const box: [[number, number], [number, number]] = [
-      [point.x - r, point.y - r],
-      [point.x + r, point.y + r],
-    ];
-    const f = map.queryRenderedFeatures(box, { layers: [ROUTE_WAYPOINTS_LAYER] })[0];
-    const id = f?.properties?.id;
-    return typeof id === "string" ? id : null;
-  };
-
-  const handlePos = (id: string): GeoPoint | null => {
-    const wp = model.route()?.waypoints.find((w) => w.id === id);
-    return wp ? { lng: wp.lon, lat: wp.lat } : null;
-  };
-
-  const endDrag = () => {
-    // Not armed → nothing of ours to undo. Unconditionally re-enabling dragPan
-    // and forcing the editor's crosshair on every pinch (the old path) touched
-    // map state this handler never claimed, outside the editor too.
-    if (!dragId) return;
-    dragId = null;
-    dragOrigin = null;
-    downPoint = null;
-    dragging = false;
-    map.dragPan.enable();
-    // A drag only ever begins in the editor (a solo mode), whose resting cursor
-    // is the crosshair MapView sets on mode entry — restore it, since that
-    // effect won't re-run just because we swapped to `grabbing` and back.
-    map.getCanvas().style.cursor = "crosshair";
-  };
-
-  const onDown = (point: { x: number; y: number }, touch: boolean) => {
-    if (!model.editing()) return;
-    const withinTapZoomWindow =
-      touch &&
-      lastTouchUp !== null &&
-      Date.now() - lastTouchUp.time < MAPLIBRE_TAP_INTERVAL_MS &&
-      Math.hypot(point.x - lastTouchUp.x, point.y - lastTouchUp.y) < MAPLIBRE_TAP_DIST_PX;
-    if (withinTapZoomWindow) return;
-    const id = hitStop(point);
-    if (!id) return;
-    dragId = id;
-    dragOrigin = handlePos(id);
-    downPoint = point;
-    dragging = false;
-    // Kill MapLibre's built-in dragPan the instant we press a handle. Its
-    // ~3px clickTolerance starts a pan EARLIER than our own slop, so without
-    // this the map would pan (pinning the handle at the press point) before
-    // we even decide drag-vs-tap (#RT-DRAG). `onUp` re-enables it on a
-    // pre-slop release (a plain tap).
-    map.dragPan.disable();
-  };
-
-  const onMove = (point: { x: number; y: number }, lngLat: GeoPoint) => {
-    if (!dragId || !downPoint) return;
-    if (!dragging) {
-      if (Math.hypot(point.x - downPoint.x, point.y - downPoint.y) < DRAG_SLOP_PX) return;
-      dragging = true;
-      model.beginWaypointDrag(dragId);
-      map.getCanvas().style.cursor = "grabbing";
-    }
-    model.moveWaypoint(dragId, lngLat);
-  };
-
-  const onUp = (point: { x: number; y: number }, touch: boolean) => {
-    if (dragging && dragId) {
-      model.endWaypointDrag();
-      endDrag();
-    } else if (dragId) {
-      // A pre-slop release: never became a real drag, so nothing to commit —
-      // just clear the arm and re-enable the pan `onDown` disabled.
-      endDrag();
-    }
-    if (touch) lastTouchUp = { time: Date.now(), x: point.x, y: point.y };
-  };
-
-  // A second finger mid-drag (or the browser cancelling the touch): cancel it
-  // cleanly — the stop snaps back to where it was, nothing is committed — and
-  // hand off to MapLibre's pinch-zoom. A no-op when nothing is armed.
-  const onSecondPointer = () => {
-    if (dragging && dragId && dragOrigin) model.abortDrag(dragId, dragOrigin);
-    endDrag();
-  };
-
-  const mdown = (e: MapMouseEvent) => {
-    if (!touchActive) onDown({ x: e.point.x, y: e.point.y }, false);
-  };
-  const mmove = (e: MapMouseEvent) => {
-    if (!touchActive) onMove({ x: e.point.x, y: e.point.y }, { lng: e.lngLat.lng, lat: e.lngLat.lat });
-  };
-  const mup = (e: MapMouseEvent) => {
-    if (!touchActive) onUp({ x: e.point.x, y: e.point.y }, false);
-  };
-  const tstart = (e: MapTouchEvent) => {
-    markTouch();
-    // 2+ fingers is ALWAYS MapLibre's pinch (core/map/userGesture.ts).
-    if (isMultiTouch(e)) return onSecondPointer();
-    onDown({ x: e.point.x, y: e.point.y }, true);
-  };
-  const tmove = (e: MapTouchEvent) => {
-    if (isMultiTouch(e)) return onSecondPointer();
-    onMove({ x: e.point.x, y: e.point.y }, { lng: e.lngLat.lng, lat: e.lngLat.lat });
-  };
-  const tend = (e: MapTouchEvent) => {
-    onUp({ x: e.point.x, y: e.point.y }, true);
-    releaseTouch();
-  };
-  // A cancelled touch (system gesture, palm rejection…) never sends touchend:
-  // without this the arm — and the dragPan it disabled — would stay stuck.
-  const tcancel = () => {
-    onSecondPointer();
-    releaseTouch();
-  };
-
-  map.on("mousedown", mdown);
-  map.on("mousemove", mmove);
-  map.on("mouseup", mup);
-  map.on("touchstart", tstart);
-  map.on("touchmove", tmove);
-  map.on("touchend", tend);
-  map.on("touchcancel", tcancel);
-
-  return () => {
-    if (touchOffTimer) clearTimeout(touchOffTimer);
-    map.off("mousedown", mdown);
-    map.off("mousemove", mmove);
-    map.off("mouseup", mup);
-    map.off("touchstart", tstart);
-    map.off("touchmove", tmove);
-    map.off("touchend", tend);
-    map.off("touchcancel", tcancel);
-  };
-}
-
-/**
  * The route overlay — the line, legs, stop/bend handles, and the active/steer/
  * flash highlights. A factory closing over the feature's `model` (the
  * POI/weather pattern), so the kernel `OverlayCtx` no longer carries a `route`
@@ -823,8 +570,6 @@ export function attachRouteDragging(
  *
  * `paint` recolours (palette) and resizes (density) — a second effect because a
  * density switch triggers no style reload — and still reads those from the ctx.
- * The waypoint DRAG gesture is NOT here: it needs the real map and is attached
- * separately (`attachRouteDragging`), like the info panel's click.
  *
  * `onMap` captures the live map for the sibling info provider (the POI pattern):
  * the overlay is the one surface handed the map (`ensure`), so it forwards it to
@@ -845,7 +590,7 @@ export function createRouteOverlay(
     update(map) {
       // updateRouteData reads every one of the model's accessors it needs, so
       // calling it in the update effect is what subscribes that effect to
-      // route/activeWaypoint/steerLine/targetLine/flashLeg — no explicit read
+      // route/activeWaypoint/steerLine/targetLine — no explicit read
       // list needed.
       updateRouteData(map, model);
     },

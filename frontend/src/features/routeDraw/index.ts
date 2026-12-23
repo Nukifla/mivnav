@@ -16,6 +16,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor, type Setter } from "solid-js";
 import type { Map as MLMap } from "maplibre-gl";
 import { DEFAULT_PLAN_SPEED_KN, RouteSaveError, type Route, type RoutesClient } from "../../core/routes";
+import { routePlanner } from "../../core/routePlanner";
 import type { Notice } from "../../core/chrome/notices";
 import type { GeoPoint } from "../../core/chrome/geo";
 import type { Mode } from "../../core/chrome/registry";
@@ -499,6 +500,9 @@ export function createRouteDraw(deps: RouteDrawDeps): { feature: AppFeature; mod
     get label() {
       return (draft()?.rev ?? 0) > 0 ? "Edit route" : "New route";
     },
+    // A route planner draws by hand too: one route button on the chart. This
+    // editor stays reachable from the routes list.
+    hidden: () => !!routePlanner(),
     enter: () => {
       const r = pendingOpen;
       const first = pendingFirst;

@@ -288,8 +288,6 @@ describe("Go to (straight line) and the overlay's data", () => {
     const fakeModel = {
       route: () => route,
       activeWaypoint: () => null,
-      editing: () => false,
-      preview: () => null,
     } as unknown as Parameters<typeof updateRouteData>[1];
 
     let pushed: { properties: { kind: string } }[] = [];
@@ -344,8 +342,6 @@ describe("Go to (straight line) and the overlay's data", () => {
       const fakeModel = {
         route,
         activeWaypoint: () => null,
-        editing: () => false,
-        preview: () => null,
       } as unknown as Parameters<typeof updateRouteData>[1];
 
       let runs = 0;
@@ -389,69 +385,24 @@ describe("Go to (straight line) and the overlay's data", () => {
     });
   });
 
-  test("updateRouteData draws a preview pin for previewFrom/previewTo before any real route exists", () => {
-    const fakeModel = {
-      route: () => null,
-      activeWaypoint: () => null,
-      previewFrom: () => ({ point: { lng: 1, lat: 2 }, label: "Boat" }),
-      previewTo: () => ({ point: { lng: 3, lat: 4 }, label: "Fuel dock" }),
-    } as unknown as Parameters<typeof updateRouteData>[1];
-    let pushed: { properties: { kind: string; id?: string } }[] = [];
-    const fakeMap = {
-      getSource: () => ({
-        setData: (fc: { features: typeof pushed }) => {
-          pushed = fc.features;
-        },
-      }),
-    };
-    updateRouteData(fakeMap as unknown as Parameters<typeof updateRouteData>[0], fakeModel);
-    const wpFeatures = pushed.filter((f) => f.properties.kind === "wp");
-    expect(wpFeatures.map((f) => f.properties.id).sort()).toEqual(["preview-from", "preview-to"]);
-  });
-
-  test("updateRouteData draws each other way as a line of its own kind", () => {
-    const fakeModel = {
-      route: () => null,
-      activeWaypoint: () => null,
-      otherWays: () => [[{ lng: 179, lat: 1 }, { lng: -179, lat: 2 }]],
-      uncheckedWays: () => [[{ lng: 1, lat: 1 }, { lng: 2, lat: 2 }]],
-    } as unknown as Parameters<typeof updateRouteData>[1];
-    let pushed: { properties: { kind: string }; geometry: { coordinates: unknown } }[] = [];
-    const fakeMap = {
-      getSource: () => ({
-        setData: (fc: { features: typeof pushed }) => {
-          pushed = fc.features;
-        },
-      }),
-    };
-    updateRouteData(fakeMap as unknown as Parameters<typeof updateRouteData>[0], fakeModel);
-    expect(pushed.map((f) => f.properties.kind)).toEqual(["other", "unchecked"]);
-    expect(pushed[0]!.geometry.coordinates).toEqual([[179, 1], [181, 2]]); // the short way round
-  });
-
-  test("updateRouteData draws a plan in the making without dots at its bends", () => {
-    const at = (id: string, lon: number, stop: boolean) => ({ id, name: id, lat: 0, lon, stop });
-    const kinds = (sketching: boolean) => {
-      let pushed: { properties: { kind: string } }[] = [];
-      updateRouteData(
-        {
-          getSource: () => ({
-            setData: (fc: { features: typeof pushed }) => {
-              pushed = fc.features;
-            },
-          }),
-        } as unknown as Parameters<typeof updateRouteData>[0],
-        {
-          route: () => ({ id: "R", waypoints: [at("a", 0, true), at("b", 1, false), at("c", 2, true)] }),
-          activeWaypoint: () => null,
-          sketching: () => sketching,
-        } as unknown as Parameters<typeof updateRouteData>[1],
-      );
-      return pushed.map((f) => f.properties.kind);
-    };
-    expect(kinds(false).filter((k) => k === "bend")).toHaveLength(1);
-    expect(kinds(true).filter((k) => k === "bend")).toHaveLength(0);
-    expect(kinds(true)).toHaveLength(3); // the line and both stops
+  test("while a planner is open the followed route is one dotted line and nothing else", () => {
+    const at = (id: string, lon: number) => ({ id, name: id, lat: 0, lon, stop: true });
+    let pushed: { properties: { kind: string } }[] = [];
+    updateRouteData(
+      {
+        getSource: () => ({
+          setData: (fc: { features: typeof pushed }) => {
+            pushed = fc.features;
+          },
+        }),
+      } as unknown as Parameters<typeof updateRouteData>[0],
+      {
+        route: () => ({ id: "R", waypoints: [at("a", 0), at("b", 1), at("c", 2)] }),
+        activeWaypoint: () => "b",
+        faded: () => true,
+      } as unknown as Parameters<typeof updateRouteData>[1],
+    );
+    expect(pushed.map((f) => f.properties.kind)).toEqual(["faded"]);
   });
 });
 
@@ -1158,43 +1109,27 @@ describe("id-minting works in a non-secure context (no crypto.randomUUID)", () =
     }));
 });
 
-// The two seams the autorouting plugin plugs into: the overlay's edit session
-// and the route planner registry.
-describe("attachEditor (the overlay's edit session)", () => {
-  test("the attached editor's draft is drawn instead of the followed route, until detached", async () => {
+// The two seams the autorouting plugin plugs into: stepping back while it is
+// open, and the route planner registry.
+describe("fadeWhile", () => {
+  test("a followed route stays and turns faint, a viewed one goes; undone, all is as before", async () => {
     await createRoot(async (dispose) => {
       const h = harness();
-      const followed: Route = { id: "F", name: "F", waypoints: [W("f1", 0, 0), W("f2", 1, 0)], plan_speed_kn: 5, rev: 0, updated: 0 };
-      await h.client.save(followed);
+      const route: Route = { id: "F", name: "F", waypoints: [W("f1", 0, 0), W("f2", 1, 0)], plan_speed_kn: 5, rev: 0, updated: 0 };
+      await h.client.save(route);
+      const [open, setOpen] = createSignal(false);
+      const undo = h.model.fadeWhile(open);
+      h.model.showRoute(route);
+      expect(h.model.route()?.id).toBe("F");
+      setOpen(true);
+      expect(h.model.route()).toBeNull();
+
       await h.client.setActive({ route_id: "F", waypoint_id: "f2" });
       expect(h.model.route()?.id).toBe("F");
-      expect(h.model.editing()).toBe(false);
-
-      const [draft, setDraft] = createSignal<Route | null>(null);
-      const moved: string[] = [];
-      const detach = h.model.attachEditor({
-        draft,
-        previewFrom: () => null,
-        previewTo: () => null,
-        flashLeg: () => 2,
-        moveWaypoint: (id) => moved.push(id),
-        beginWaypointDrag: () => {},
-        endWaypointDrag: () => {},
-        abortDrag: () => {},
-      });
-      // Attached but closed: still the followed route.
+      expect(h.model.faded!()).toBe(true);
+      undo();
+      expect(h.model.faded!()).toBe(false);
       expect(h.model.route()?.id).toBe("F");
-      setDraft({ ...followed, id: "D" });
-      expect(h.model.route()?.id).toBe("D");
-      expect(h.model.editing()).toBe(true);
-      expect(h.model.flashLeg()).toBe(2);
-      h.model.moveWaypoint("f1", { lng: 1, lat: 1 });
-      expect(moved).toEqual(["f1"]);
-
-      detach();
-      expect(h.model.route()?.id).toBe("F");
-      expect(h.model.editing()).toBe(false);
-      expect(h.model.flashLeg()).toBeNull();
       dispose();
     });
   });

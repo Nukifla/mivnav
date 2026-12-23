@@ -375,6 +375,7 @@ const App: Component = () => {
     signalk,
     notify: (notice) => notices.push(notice),
     density: () => chrome().density,
+    pointerCoarse: () => chrome().pointerCoarse,
     routes: { model: routes.model, client: routesClient, openList: () => openRoutes() },
     openSearch: (pick) => {
       setSearchPick(pick);
@@ -785,10 +786,12 @@ const App: Component = () => {
     menu: () => menuItems,
     gps: gpsStatus,
     link: signalk.status,
-    // Only a phone lacks the room for a tool and the shelf at once.
+    // A phone lacks the room for a tool and the shelf at once; on a tablet a
+    // tool with a bar of its own takes the shelf's place too.
     yielded: () => {
       const mode = reg.modes.get(modes.active() ?? "");
-      return isCompact() && !!(mode?.ownsBottomBar || mode?.solo);
+      if (mode?.ownsBottomBar) return isCompact() || chrome().pointerCoarse;
+      return isCompact() && !!mode?.solo;
     },
     openTool: (id) => {
       if (!id.startsWith("anchor.")) return false;
@@ -1003,7 +1006,6 @@ const App: Component = () => {
           measure={measure.model}
           regionDraw={regionDraw.model}
           cursor={cursor.model}
-          route={routes.model}
           pluginMaps={pluginInstances.flatMap((i) => (i.attachMap ? [i.attachMap] : []))}
           osmWorldMinZoom={osmWorld.catalog.minZoom}
           osmWorldMaxZoom={osmWorld.catalog.maxZoom}
@@ -1031,12 +1033,13 @@ const App: Component = () => {
             if (!catalogFailed()) setSplashStatus(text, detail);
           }}
           onBootFault={(text, detail) => setSplashFault(text, detail, () => location.reload())}
-          // "Go here" is the route planner's (the autorouting plugin); with no
-          // planner it is "Go to": a straight line from the boat, no router,
-          // no hazard check.
+          // "Go here" opens the route planner on that target; with no planner it
+          // is "Go to": a straight line from the boat, followed at once, no
+          // router, no hazard check.
           goHere={(to, label) => {
             const planner = routePlanner();
-            void (planner ? planner.goTo(to, label) : routes.model.goStraight(to, label));
+            if (planner) planner.goTo(to, label);
+            else void routes.model.goStraight(to, label);
           }}
           canGoHere={routes.model.hasFix}
           isFollowing={routes.model.following}
@@ -1122,6 +1125,9 @@ const App: Component = () => {
             commands={() => commands().commands}
           />
         </Show>
+        {/* Plugins' chrome over the chart and the dashboard; the alarms keep a
+            layer above it, and MOB steps aside for what it covers. */}
+        <For each={pluginInstances.filter((i) => i.PaneChrome)}>{(i) => <Dynamic component={i.PaneChrome} />}</For>
       </div>
       {/* Plugins' rail-side chrome (the route editor's sheet): a COLUMN
           SIBLING of the Rail (#RT-BARLAYOUT), not inside the map pane — a

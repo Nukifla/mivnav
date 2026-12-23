@@ -122,7 +122,7 @@ export const RouteButtons: Component<{ src: RouteNav; hide: () => void }> = (p) 
       .finally(() => setBusy(false));
   };
   return (
-    <div class="nb-buttons">
+    <div class="nb-buttons" classList={{ five: !!p.src.edit?.() }}>
       <button type="button" disabled={p.src.target() <= 0} aria-busy={busy()} onClick={run(p.src.previous)}>
         Previous
       </button>
@@ -132,6 +132,19 @@ export const RouteButtons: Component<{ src: RouteNav; hide: () => void }> = (p) 
       <button type="button" aria-busy={busy()} onClick={run(p.src.stop)}>
         Stop
       </button>
+      <Show when={p.src.edit?.()}>
+        {(edit) => (
+          <button
+            type="button"
+            onClick={() => {
+              p.hide();
+              edit()();
+            }}
+          >
+            Edit route
+          </button>
+        )}
+      </Show>
       <button type="button" class="end" onClick={() => p.hide()}>
         Hide
       </button>

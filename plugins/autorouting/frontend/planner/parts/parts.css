@@ -1,0 +1,542 @@
+/* The planner's search, sliders and menu. Colours only from the palette's own
+   tokens, made the same way as the dashboard's (core/shell/values/values.css). */
+.rp {
+  --rp-ink: var(--color-fg);
+  --rp-in2: var(--color-fg-2);
+  --rp-in3: color-mix(in oklab, var(--color-fg-2) 55%, var(--color-chrome-2));
+  --rp-sf: var(--color-chrome);
+  --rp-cd: var(--color-chrome-2);
+  --rp-cd2: color-mix(in oklab, var(--color-chrome-2) 90%, var(--color-fg));
+  --rp-soft: color-mix(in oklab, var(--color-fg-2) 18%, var(--color-chrome));
+  --rp-acc: var(--color-route);
+  --rp-ntl: var(--color-notice);
+  /* Daylight and dark on the sliders. */
+  --rp-lt: color-mix(in oklab, var(--color-notice) 38%, var(--color-chrome));
+  --rp-dk: color-mix(in oklab, var(--color-fg-2) 45%, var(--color-chrome-2));
+  --rp-px: 14px;
+
+  box-sizing: border-box;
+  color: var(--rp-ink);
+  font: 500 14px/1.2 ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+@supports (color: light-dark(red, oklch(from red l c h))) {
+  .rp {
+    --rp-ntl: light-dark(oklch(from var(--color-notice) 0.52 c h), var(--color-notice));
+    --rp-lt: light-dark(oklch(from var(--color-notice) 0.91 0.075 90), color-mix(in oklab, var(--color-notice) 40%, var(--color-chrome)));
+    --rp-dk: light-dark(
+      color-mix(in oklab, var(--color-fg-2) 40%, var(--color-chrome-2)),
+      color-mix(in oklab, var(--color-fg-2) 26%, var(--color-chrome))
+    );
+  }
+}
+.rp button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+.rp svg {
+  flex: none;
+  display: block;
+}
+.rp :is(button, input, [tabindex="0"]):focus-visible {
+  outline: 2.5px solid var(--rp-ink);
+  outline-offset: -2.5px;
+}
+.rp kbd {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 15px;
+  padding: 0 4px;
+  border: 1px solid var(--rp-soft);
+  border-radius: 4px;
+  color: var(--rp-in2);
+}
+
+/* ---- where to? ---- */
+.rp-find {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--rp-sf);
+  border-radius: inherit;
+}
+.rp-q {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px var(--rp-px) 8px 6px;
+}
+.rp-ib {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+}
+.rp .rp-ib {
+  color: var(--rp-in2);
+}
+.rp-qs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+/* The start stands above the target, whichever is being asked for. */
+.rp-q[data-kind="from"] .rp-other {
+  order: 1;
+}
+.rp-other {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  border-radius: 14px;
+  text-align: left;
+}
+.rp .rp-other {
+  padding: 0 16px;
+}
+.rp-other span {
+  flex: none;
+  width: 36px;
+  color: var(--rp-in2);
+}
+.rp-other b {
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp-in {
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--rp-cd);
+  color: inherit;
+  font: inherit;
+  font-size: 16px; /* smaller makes iOS zoom in */
+  user-select: text;
+  -webkit-user-select: text;
+}
+.rp-in::placeholder {
+  color: var(--rp-in2);
+  opacity: 1;
+}
+.rp-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  border-top: 1px solid var(--rp-soft);
+  contain: layout paint style;
+}
+.rp-rows {
+  padding-bottom: 6px;
+}
+.rp-hd {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--rp-in2);
+  padding: 9px 16px 3px;
+  white-space: nowrap;
+}
+.rp-hd span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp-r {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  cursor: pointer;
+  contain: strict; /* new text lays out its own line only */
+}
+.rp-r > .rp-ib {
+  margin-right: 8px;
+}
+.rp-o {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+}
+.rp-o > svg {
+  color: var(--rp-in2);
+}
+.rp-n {
+  flex: 1;
+  min-width: 0;
+}
+.rp-n > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp-n b {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+}
+.rp-n strong {
+  font-weight: 600;
+  color: var(--rp-acc);
+}
+.rp-n span {
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--rp-in2);
+}
+.rp-n span:empty,
+.rp-w > :empty {
+  display: none;
+}
+.rp-w {
+  flex: none;
+  text-align: right;
+  white-space: nowrap;
+}
+.rp-w > * {
+  display: block;
+}
+.rp-w b {
+  font-size: 13.5px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--rp-in2);
+}
+.rp-way1 b {
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--rp-ink);
+}
+.rp-w span {
+  font-size: 12.5px;
+  line-height: 15px;
+  color: var(--rp-in2);
+}
+.rp-lit,
+.rp-r:active {
+  background: var(--rp-cd);
+}
+.rp-ft {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 8px var(--rp-px) calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--rp-soft);
+}
+.rp :is(.rp-ft, .rp-hd, .rp-r)[hidden] {
+  display: none;
+}
+.rp-b {
+  flex: 1;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rp .rp-b {
+  background: var(--rp-cd);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* ---- the sliders ---- */
+.rp-day {
+  position: relative;
+  height: 36px;
+  cursor: pointer;
+}
+.rp .rp-day:focus-visible,
+.rp-day.rp:focus-visible {
+  outline: none;
+}
+.rp-day::before {
+  content: "";
+  position: absolute;
+  inset: -6px -14px 0;
+}
+.rp-trk {
+  position: absolute;
+  inset: 7px 0 auto;
+  height: 8px;
+  pointer-events: none;
+}
+.rp-bed {
+  position: absolute;
+  inset: 0 -6px;
+  border-radius: 4px;
+}
+/* A trip longer than the day runs out of it. */
+.rp-clip {
+  position: absolute;
+  inset: -2px -6px;
+  padding: 4px 6px;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.rp-trip {
+  display: block;
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--rp-acc);
+}
+.rp-trip i {
+  position: absolute;
+  right: -4px;
+  top: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--rp-acc);
+  box-shadow: 0 0 0 1.5px var(--rp-sf);
+}
+.rp-trip i.rp-late {
+  background: var(--rp-ntl);
+}
+.rp-thumb {
+  position: absolute;
+  left: -11px;
+  top: -7px;
+  width: 22px;
+  height: 22px;
+}
+/* Its own layer inside, so that growing never fights with moving. */
+.rp-thumb::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--rp-acc);
+  box-shadow: 0 0 0 3px var(--rp-sf), 0 1px 5px var(--color-shadow);
+  transition: transform 0.12s;
+}
+.rp-sliding .rp-thumb::before {
+  transform: scale(1.18);
+}
+.rp-day:focus-visible .rp-thumb::before {
+  outline: 2.5px solid var(--rp-ink);
+  outline-offset: 3px;
+}
+.rp-suns span {
+  position: absolute;
+  top: 22px;
+  transform: translateX(-50%);
+  font-size: 12px;
+  line-height: 14px;
+  color: var(--rp-in2);
+  white-space: nowrap;
+}
+.rp-suns .rp-all {
+  left: 50%;
+}
+.rp-way {
+  contain: layout style;
+  height: 48px;
+  padding-top: 7px;
+}
+.rp-way .rp-day {
+  height: 24px;
+  margin: 0 24px;
+}
+.rp-way .rp-trk {
+  top: 8px;
+}
+.rp-way .rp-trk u {
+  position: absolute;
+  top: 0;
+  height: 8px;
+  min-width: 3px;
+  margin-left: -1.5px;
+  background: var(--rp-acc);
+}
+.rp-way .rp-thumb {
+  left: -8px;
+  top: -4px;
+  width: 16px;
+  height: 16px;
+}
+.rp-way .rp-thumb::before {
+  background: var(--rp-ink);
+}
+.rp-wl {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  contain: strict;
+  height: 17px;
+  padding: 0 var(--rp-px) 0 16px;
+  font-size: 13px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.rp-wl span {
+  flex: 1 0 auto;
+  color: var(--rp-in2);
+}
+.rp-wl b {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp-wl em {
+  font-style: normal;
+  font-weight: 600;
+  min-width: 36px;
+  text-align: right;
+}
+.rp-wl .rp-dark {
+  color: var(--rp-ntl);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp-thumb::before {
+    transition: none;
+  }
+}
+
+/* ---- PC: mouse density ---- */
+.rp[data-device="pc"] {
+  --rp-px: 10px;
+}
+[data-device="pc"].rp-find .rp-q {
+  padding: 7px 10px 7px 5px;
+}
+[data-device="pc"].rp-find .rp-ib {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+[data-device="pc"].rp-find .rp-other {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+}
+[data-device="pc"] .rp-other span {
+  width: 30px;
+  font-size: 12.5px;
+}
+[data-device="pc"] .rp-other b {
+  font-size: 14px;
+}
+[data-device="pc"] .rp-in {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+[data-device="pc"] .rp-in:focus-visible {
+  outline-width: 1.5px;
+  outline-offset: -1.5px;
+}
+[data-device="pc"] .rp-hd {
+  font-size: 12px;
+  padding: 7px 12px 2px;
+}
+[data-device="pc"] .rp-r {
+  height: 36px;
+}
+[data-device="pc"] .rp-o {
+  padding: 0 12px;
+  gap: 10px;
+}
+[data-device="pc"] .rp-n b {
+  font-size: 14px;
+  line-height: 19px;
+}
+[data-device="pc"] .rp-n span,
+[data-device="pc"] .rp-w span {
+  font-size: 12px;
+  line-height: 14px;
+}
+[data-device="pc"] .rp-w b {
+  font-size: 13px;
+  line-height: 16px;
+}
+[data-device="pc"] .rp-list {
+  scrollbar-width: thin;
+  scrollbar-color: var(--rp-in3) transparent;
+}
+[data-device="pc"].rp-find :is(.rp-ib, .rp-other, .rp-b):hover {
+  background: var(--rp-cd2);
+}
+[data-device="pc"].rp-find .rp-b {
+  height: 30px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+[data-device="pc"] .rp-ft {
+  padding: 7px 10px 8px;
+}
+.rp-day[data-device="pc"] {
+  height: 32px;
+}
+[data-device="pc"].rp-day .rp-thumb {
+  left: -7px;
+  top: -3px;
+  width: 14px;
+  height: 14px;
+}
+[data-device="pc"] .rp-suns span {
+  top: 19px;
+}
+[data-device="pc"].rp-way {
+  height: 44px;
+}
+[data-device="pc"].rp-way .rp-wl {
+  font-size: 12.5px;
+  padding-left: 12px;
+}
+[data-device="pc"].rp-way .rp-day {
+  margin: 0 20px;
+}
+[data-device="pc"].rp-way .rp-thumb {
+  left: -6px;
+  top: -2px;
+  width: 12px;
+  height: 12px;
+}
+
+/* ---- right click ---- */
+.pc-shell.rp-menu {
+  z-index: 30;
+}
+.rp-mt {
+  max-width: 260px;
+  margin: 0;
+  padding: 4px 10px 5px;
+  font-size: 12px;
+  color: var(--color-fg-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

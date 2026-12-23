@@ -50,8 +50,6 @@ import { createInitialView, DEFAULT_ZOOM, lastBoatView } from "./core/initialVie
 import { isCompact, prefersReducedMotion } from "./core/media";
 import { ScaleBadgeControl } from "./core/map/scaleBadge";
 import { FpsCounter } from "./core/map/FpsCounter"; // TEMPORARY dev perf tool — remove me
-import { attachRouteDragging } from "./features/route/overlay";
-import type { RouteOverlay } from "./features/route";
 import { HELM, isModeHidden, type Density, type Registry } from "./core/chrome/registry";
 import {
   SectorLightLayer,
@@ -239,9 +237,6 @@ interface MapViewProps {
   regionDraw?: RegionDrawModel;
   /** Where the pointer is. This file is the only thing that knows. */
   cursor?: CursorModel;
-  /** Route overlay's data — line, stop handles, bends. Layers install
-   * regardless; drag wiring attaches only when a model is given. */
-  route?: RouteOverlay;
   /** Tap tolerance in screen px, live. `chrome/modes.ts` `tapRadius(pointerCoarse)`. */
   tapRadius?: Accessor<number>;
   /** Display density (a SETTING, not a breakpoint) — sizes drawn route
@@ -274,13 +269,13 @@ interface MapViewProps {
   /** Boot failed rather than slowed: tiles came back failed, or none came.
    * Fired instead of `onReady`, which can still follow if tiles turn up. */
   onBootFault?: (text: string, detail: string) => void;
-  /** "Go here": route the boat to a point and follow it — the route
-   * planner's `goTo` when one is registered (core/routePlanner.ts), else the
-   * straight-line `goStraight`; `canGoHere` gates it on a fix. */
+  /** "Go here": the route planner opens with this target when one is
+   * registered (core/routePlanner.ts), else the straight-line `goStraight`
+   * follows at once; `canGoHere` gates it on a fix. */
   goHere?: (to: InfoPoint, label?: string) => void;
   canGoHere?: Accessor<boolean>;
-  /** Is a route currently FOLLOWED? So "Go here" confirms (two-tap) before
-   * replacing the followed passage. */
+  /** Is a route currently FOLLOWED? So a "Go to" that follows at once (no
+   * planner) confirms (two-tap) before replacing the followed passage. */
   isFollowing?: Accessor<boolean>;
   /** Keyboard chart navigation (arrows pan, +/- zoom): App owns the key
    * routing, this component binds the map to it. core/map/keyNav.ts. */
@@ -1224,6 +1219,8 @@ const MapView: Component<MapViewProps> = (props) => {
     };
     const follow = () => {
       if (!followActive() || ownMove !== undefined) return;
+      // A route is being planned: the chart holds still under the hands.
+      if (props.modes?.current()?.holdsChart) return;
       const frame = projectBoat();
       // Stands down for a crew move in flight (pan / zoom / go-to), for
       // fingers on the glass or a held mouse button (an easeTo would CANCEL
@@ -1301,7 +1298,7 @@ const MapView: Component<MapViewProps> = (props) => {
       const before = projectBoat();
       endOwnMove();
       setPadding();
-      if (!followActive() || !before) return;
+      if (!followActive() || !before || props.modes?.current()?.holdsChart) return;
       const now = projectBoat()!;
       const step = coverStep({
         shownBefore: before.inFrame,
@@ -1552,13 +1549,6 @@ const MapView: Component<MapViewProps> = (props) => {
       addMark: props.addMark,
       newRouteFrom: props.newRouteFrom,
     }));
-    // Stop-pin dragging is map-native pointer work (§2.2), so it lives here
-    // with the real map, not in `wireMap` (container-less test double).
-    if (props.route) {
-      const detach = attachRouteDragging(map, props.route, props.tapRadius);
-      onCleanup(detach);
-    }
-
     // Programmatic go-to. The camera move is DELIBERATELY not tagged AUTO:
     // `initialView.ts`'s `onMoveEnd` then reads it as the crew claiming the
     // camera, so a later GPS fix won't snatch the chart back — and follow-boat

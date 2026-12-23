@@ -30,6 +30,8 @@ import type { AnchorFeature } from "./features/anchor";
 import { createAnchorLook, createAnchorNav } from "./features/anchor/navSource";
 import type { RoutesModel } from "./features/route";
 import { createRouteNav } from "./features/route/navSource";
+import { routePlanner } from "./core/routePlanner";
+import type { RouteNav } from "./core/shell/nav/types";
 
 const ICON = 18;
 
@@ -113,7 +115,14 @@ export const NewDashboard: Component<NewDashboardProps> = (p) => {
     env,
     now,
   });
-  const routeNav = createRouteNav({ signalk, model: p.routes, env, now });
+  const routeNav: RouteNav = {
+    ...createRouteNav({ signalk, model: p.routes, env, now }),
+    edit: () => {
+      const planner = routePlanner();
+      const route = p.routes.followLeg()?.route;
+      return planner && route ? () => planner.editRoute(route) : null;
+    },
+  };
   return (
     <Shell
       state={p.state}

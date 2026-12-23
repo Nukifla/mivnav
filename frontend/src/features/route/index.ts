@@ -3,10 +3,9 @@
 // and the pure tap-onto-leg geometry — maplibre-free. See
 // docs/architecture/route-model.md for the three-way split and why.
 //
-// The auto-routing editor (From/Stop/To, `route-edit`) and the auto-routed
-// "Go here" are the `autorouting` plugin's: it attaches to this feature as
-// the overlay's edit session (`attachEditor`) and registers itself as the
-// route planner (core/routePlanner.ts). Without it, routes are made in the
+// The route planner (`route-edit`) is the `autorouting` plugin's: it draws its
+// own plan, registers itself (core/routePlanner.ts), and only asks this feature
+// to step back meanwhile (`fadeWhile`). Without it, routes are made in the
 // manual editor (features/routeDraw) and "Go to" is a straight line.
 
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
@@ -434,12 +433,10 @@ export function mintUuid(): string {
 
 /** The overlay's whole input: what to draw, what is being edited, what is active. */
 export interface RouteOverlay {
-  /** The route the chart draws: the draft while editing, else the followed one. */
+  /** The route the chart draws: the followed one, else the one being viewed. */
   route: Accessor<Route | null>;
-  /** True while the mode is open — the layer draws the stop pins as draggable
-   * handles (a router-inserted bend renders too, but as a small unlabeled dot,
-   * not a handle — see `overlay.ts`'s `KIND.wp` / `KIND.bend` split). */
-  editing: Accessor<boolean>;
+  /** A planner is open: draw the followed route as a quiet dotted line only. */
+  faded?: Accessor<boolean>;
   /** The active leg's destination waypoint id, highlighted as the target. */
   activeWaypoint: Accessor<string | null>;
   /** The steer-to (rejoin) line for the LOCAL followed leg, or null when
@@ -451,73 +448,6 @@ export interface RouteOverlay {
   /** THE YELLOW STEERING CUE (#RF-NAVMODE): boat position → SignalK's reported
    * course, not mivnav's local leg state. See docs/architecture/route-model.md. */
   targetLine: Accessor<{ from: GeoPoint; to: GeoPoint } | null>;
-  /** The leg the plan sheet asked to FLASH, or null; set for ~1.4s. */
-  flashLeg: Accessor<number | null>;
-  /** Drag committed by the layer: move a STOP to a new position. Called many
-   * times across a drag (the rubber-band visual); bracket a real drag with
-   * `beginWaypointDrag`/`endWaypointDrag` so the leg(s) touching it are
-   * re-routed through the planner exactly once, at drag-end — not "move the
-   * dot, leave a straight line". Only ever called with a `stop: true`
-   * waypoint's id; a router-inserted bend has no handle to grab. */
-  moveWaypoint(id: string, at: GeoPoint): void;
-  /** Open a drag SESSION on a stop (the overlay calls this the moment a press on
-   * its handle moves past the slop): suppresses per-move auto-saves so the
-   * followed route only reaches the boat once, at drag-end. A no-op if `id`
-   * is not a stop. */
-  beginWaypointDrag(id: string): void;
-  /** Close the drag session: re-plan the leg(s) touching the dragged stop at its
-   * dropped position, then flush the save (immediate for the followed route,
-   * debounced otherwise). */
-  endWaypointDrag(): void;
-  /** Abort an in-flight drag (a pinch cancelled it): restore the handle to `at`
-   * (its pre-drag position), re-plan nothing, save nothing. */
-  abortDrag(id: string, at: GeoPoint): void;
-  /** A live PIN to draw for the From end before any real route exists — so
-   * picking (or even just opening the editor with a fix) shows something on
-   * the chart immediately, not only once both ends are known and the first
-   * leg has been planned. The staged point (a search pick or "Choose on
-   * map"), or — the "defaults to the boat" behaviour — the boat's own live
-   * position when nothing is staged and a fix exists. `null` once a real
-   * route exists (its own first waypoint IS the pin by then) or when there
-   * is genuinely nothing to show yet. */
-  previewFrom: Accessor<{ point: GeoPoint; label: string } | null>;
-  /** The same, for the To end — never falls back to anything (there is no
-   * sensible default destination), so `null` until something is staged. */
-  previewTo: Accessor<{ point: GeoPoint; label: string } | null>;
-  /** Other ways the planner offers, each a line to draw faintly under the
-   * route. Empty when there is no choice to make. */
-  otherWays?: Accessor<readonly (readonly GeoPoint[])[]>;
-  /** Of a plan being made, the other ways not yet known to be clear. */
-  uncheckedWays?: Accessor<readonly (readonly GeoPoint[])[]>;
-  /** `route` is a plan still being made (`RouteEditSession.sketch`): its
-   * bends are passing thoughts and get no dots. */
-  sketching?: Accessor<boolean>;
-}
-
-/** What a route EDITOR lends the overlay while it is open — the autorouting
- * plugin's From/Stop/To editor (`RoutesModel.attachEditor`). Its draft is
- * drawn instead of the followed route, with the stops as drag handles; the
- * drag verbs are its own (it re-plans the legs on drop). */
-export interface RouteEditSession {
-  /** The route being edited, or null while the editor is closed. */
-  draft: Accessor<Route | null>;
-  /** A route still being PLANNED outside the editor ("Go here"), drawn as
-   * its provisional dashed line until the real one is saved and followed.
-   * Not an edit: `editing` stays false. Optional for older sessions. */
-  pending?: Accessor<Route | null>;
-  /** The draft (or `pending`) as far as it is planned, while it is: drawn in
-   * its place, never saved or followed. Its unchecked legs are `approximate`.
-   * Null when there is nothing better to show than the route itself. */
-  sketch?: Accessor<Route | null>;
-  previewFrom: RouteOverlay["previewFrom"];
-  previewTo: RouteOverlay["previewTo"];
-  otherWays?: RouteOverlay["otherWays"];
-  uncheckedWays?: RouteOverlay["uncheckedWays"];
-  flashLeg: RouteOverlay["flashLeg"];
-  moveWaypoint: RouteOverlay["moveWaypoint"];
-  beginWaypointDrag: RouteOverlay["beginWaypointDrag"];
-  endWaypointDrag: RouteOverlay["endWaypointDrag"];
-  abortDrag: RouteOverlay["abortDrag"];
 }
 
 export interface RoutesModel extends RouteOverlay {
@@ -564,9 +494,9 @@ export interface RoutesModel extends RouteOverlay {
   showRoute(route: Route | null, opts?: { fit?: boolean }): void;
   /** The route `showRoute` put up, or null. */
   viewedRouteId: Accessor<string | null>;
-  /** Draw `session`'s draft instead of the followed route while it has one
-   * (the autorouting plugin's editor). One at a time; returns the detach. */
-  attachEditor(session: RouteEditSession): () => void;
+  /** While `when()` is true (a route planner is open) the followed route is
+   * drawn faint and a viewed one not at all. Returns the undo. */
+  fadeWhile(when: Accessor<boolean>): () => void;
 }
 
 /** A transient arrival notice, ready for the notice strip. */
@@ -605,17 +535,15 @@ export function createRoutes(deps: {
   const { signalk, client } = deps;
   const mintId = deps.mintId ?? mintUuid;
 
-  // The attached editor (the autorouting plugin), or null. Its draft, while
-  // it has one, is what the overlay draws and drags.
-  const [session, setSession] = createSignal<RouteEditSession | null>(null);
-  const draft = (): Route | null => session()?.draft() ?? null;
-  const attachEditor = (s: RouteEditSession): (() => void) => {
-    setSession(() => s);
+  // A route planner's "I am open", or null.
+  const [fading, setFading] = createSignal<Accessor<boolean> | null>(null);
+  const faded = (): boolean => fading()?.() ?? false;
+  const fadeWhile = (when: Accessor<boolean>): (() => void) => {
+    setFading(() => when);
     return () => {
-      if (session() === s) setSession(null);
+      if (fading() === when) setFading(null);
     };
   };
-
 
   // ── The followed leg — read from the PERSISTED active leg, never inferred ──
   const active = () => client.active();
@@ -908,12 +836,10 @@ export function createRoutes(deps: {
   });
 
   const shownRoute = createMemo<Route | null>(() => {
-    const d = session()?.sketch?.() ?? draft() ?? session()?.pending?.() ?? null;
-    if (d) return d;
     const hidden = deps.hiddenRouteId?.();
     const a = activeRoute();
     if (a) return a.id === hidden ? null : a;
-    const v = viewedRoute();
+    const v = faded() ? null : viewedRoute();
     return v && v.id !== hidden ? v : null;
   });
 
@@ -1060,26 +986,13 @@ export function createRoutes(deps: {
     ],
   });
 
-  const noop = () => {};
   const model: RoutesModel = {
     route: shownRoute,
-    editing: () => !!draft(),
+    faded,
     activeWaypoint,
     steerLine,
     activeMode,
     targetLine,
-    // The edit session's, while one is attached; inert otherwise (no editor,
-    // nothing to flash, preview or drag).
-    flashLeg: () => session()?.flashLeg() ?? null,
-    moveWaypoint: (id, at) => session()?.moveWaypoint(id, at),
-    beginWaypointDrag: (id) => session()?.beginWaypointDrag(id),
-    endWaypointDrag: () => (session()?.endWaypointDrag ?? noop)(),
-    abortDrag: (id, at) => session()?.abortDrag(id, at),
-    previewFrom: () => session()?.previewFrom() ?? null,
-    previewTo: () => session()?.previewTo() ?? null,
-    otherWays: () => session()?.otherWays?.() ?? [],
-    uncheckedWays: () => session()?.uncheckedWays?.() ?? [],
-    sketching: () => !!session()?.sketch?.(),
     following,
     hasFix,
     goStraight,
@@ -1096,7 +1009,7 @@ export function createRoutes(deps: {
     stopFollowing: stop,
     showRoute,
     viewedRouteId: () => viewedRoute()?.id ?? null,
-    attachEditor,
+    fadeWhile,
   };
 
   // The overlay closes over `model`, so it's attached now that model exists.
@@ -1109,7 +1022,7 @@ export function createRoutes(deps: {
   feature.provider = createRouteProvider({
     map: () => routeMap() as QueryableMap | undefined,
     route: shownRoute,
-    editing: () => !!draft(),
+    editing: faded,
     following,
     metrics: () => metrics(),
     planner: routePlanner,

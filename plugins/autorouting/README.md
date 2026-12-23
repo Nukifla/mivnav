@@ -65,7 +65,8 @@ off (`plugins_switched_on` records it, so switching it off again sticks).
   hazard/preference index plumbing over chartcore (`hazards.py`), the
   `.mivnav` build runner (`artifact_build.py`, `mivnav_artifact.py`) and
   the settings (`config.py`).
-- `frontend/` — the route editor and its settings.
+- `frontend/` — the route planner (`planner/`: engine, chart, sheet, parts) and
+  its settings.
 - `docs/` — working notes for the `mivnav` engine and its artifact.
 
 ## Tests
