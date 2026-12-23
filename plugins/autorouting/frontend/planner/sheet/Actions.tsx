@@ -9,7 +9,7 @@ import type { PlanStop } from "../types";
 import type { Selection } from "../ui";
 import { IconButton, Stepper } from "./bits";
 import type { SheetModel } from "./model";
-import { hasChoice, placeName, reasonShort, reasonText, stayFigure, worstReasons } from "./text";
+import { hasChoice, placeName, reasonWord, stayFigure, worstReasons } from "./text";
 
 const STAY_STEP_MIN = 15;
 const STAY_MOST_MIN = 7 * 24 * 60;
@@ -25,8 +25,8 @@ function Reasons(p: { m: SheetModel; leg: number }): JSX.Element {
           {(r) => {
             const on = (): boolean => ui.spot()?.at === r.at;
             return (
-              <button type="button" aria-pressed={on()} title="Show where" onClick={() => ui.setSpot(on() ? null : { at: r.at, text: reasonShort(r) })}>
-                {reasonText(r, p.m.needs()).replace(/(\d) m\b/g, "$1\u00a0m")}
+              <button type="button" aria-pressed={on()} title="Show where" onClick={() => ui.setSpot(on() ? null : { at: r.at, text: reasonWord(r) })}>
+                {reasonWord(r)}
               </button>
             );
           }}

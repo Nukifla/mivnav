@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PlanLeg } from "../types";
-import { arrivalWord, daysAhead, leastOf, lineKind, nmFigure, noWayText, reasonText, stayFigure, stopLine, timeFigure, worstReasons } from "./text";
+import { arrivalWord, daysAhead, leastOf, lineKind, nmFigure, noWayText, reasonWord, stayFigure, stopLine, timeFigure, worstReasons } from "./text";
 
 const leg = (x: Partial<PlanLeg> = {}): PlanLeg => ({ mode: "auto", state: "ok", ways: [], chosen: 0, points: [], nm: 9.9, approximate: [], checkManually: [], ...x });
 const at = { lat: 54, lng: 11 };
@@ -52,7 +52,7 @@ describe("under a stop's name", () => {
   });
   test("no way, and nobody asked", () => {
     expect(stopLine(leg({ state: "none", noWay: { title: "Orth is too shallow" } }), 0, 0).warn).toBe("Orth is too shallow");
-    expect(stopLine(leg({ mode: "straight", blockedAt: at }), 60, 0).warn).toBe("straight over land or a danger");
+    expect(stopLine(leg({ mode: "straight", blockedAt: at }), 60, 0).warn).toBe("land or danger");
     expect(stopLine(leg({ state: "offline" }), 60, 0).warn).toBe("Not checked: no answer from the router");
   });
   test("the numbers of a refusal", () => {
@@ -71,7 +71,6 @@ test("the line beside a leg", () => {
 
 describe("why a leg is one to check", () => {
   const at = { lng: 11, lat: 54 };
-  const boat = { needM: 3, mastM: 16 };
   const depth = { leg: 1, what: "depth", leastM: 2, mostM: 5, at } as const;
   const reasons = [
     { leg: 0, what: "unsurveyed", at },
@@ -86,13 +85,9 @@ describe("why a leg is one to check", () => {
     expect(worstReasons(undefined)).toEqual([]);
   });
 
-  test("in full", () => {
-    expect(worstReasons({ reasons }).map((r) => reasonText(r, boat))).toEqual([
-      "Charted 2.0 to 5.0 m, your boat needs 3.0 m",
-      "The bridge must open for you: 4.5 m when closed, your mast is 16 m",
-      "Unsurveyed water: charted depths may be wrong",
-    ]);
-    expect(reasonText({ leg: 0, what: "rock", leastM: 2.1, at }, boat)).toBe("Rock at 2.1 m, your boat needs 3.0 m");
-    expect(reasonText({ leg: 0, what: "sounding", leastM: 2.1, at }, boat)).toBe("Charted 2.1 m, your boat needs 3.0 m");
+  test("in a word", () => {
+    expect(worstReasons({ reasons }).map(reasonWord)).toEqual(["shallow", "bridge", "unsurveyed"]);
+    expect(worstReasons({ reasons: [depth, { ...depth, what: "sounding", leastM: 1 }] }).map((r) => r.leastM)).toEqual([1]);
+    expect(stopLine(leg({ checkManually: [true], reasons }), 6480, 0).warn).toBe("shallow, bridge, unsurveyed");
   });
 });
