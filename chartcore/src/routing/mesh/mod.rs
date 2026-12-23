@@ -65,7 +65,7 @@ mod trip;
 pub mod ways;
 
 pub use build::{build_mesh, MeshStats};
-pub use check::{LegCheck, RouteCheck};
+pub use check::{LegCheck, Reason, RouteCheck, What};
 pub use extract::{extract, extract_square, MeshInput};
 pub use layer::{Layer, LayerParams, Weights};
 pub use search::{MeshRoute, NoRoute, Reach};

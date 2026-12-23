@@ -23,7 +23,8 @@ use crate::routing::mesh::harbour::{approach, gates};
 use crate::routing::mesh::profile::Ground;
 use crate::routing::mesh::store::Source;
 use crate::routing::mesh::{
-    self, passage, squares, store, LayerParams, NoRoute, Reach, RouteCheck, Weights, P,
+    self, passage, squares, store, LayerParams, NoRoute, Reach, Reason, RouteCheck, Weights, What,
+    P,
 };
 use crate::routing::{CatzocMode, ConstraintParams};
 
@@ -494,6 +495,30 @@ impl MeshCheck {
             legs.iter().map(|l| l.check_manually).collect(),
             points.into_iter().map(lonlat).collect(),
         )
+    }
+
+    /// Why legs of a `(lon, lat)` route need a human's judgement:
+    /// `(leg, what, least_m, most_m, (lon, lat))`, see `RouteCheck::reasons`.
+    #[allow(clippy::type_complexity)]
+    fn reasons(
+        &self,
+        py: Python<'_>,
+        waypoints: Vec<(f64, f64)>,
+    ) -> Vec<(usize, &'static str, Option<f64>, Option<f64>, (f64, f64))> {
+        let route: Vec<P> = waypoints.into_iter().map(world).collect();
+        let cells = self.models();
+        let found = py.detach(|| RouteCheck::new(&cells, &self.params).reasons(&route));
+        let word = |w: What| match w {
+            What::Depth => "depth",
+            What::Sounding => "sounding",
+            What::Wreck => "wreck",
+            What::Rock => "rock",
+            What::Obstruction => "obstruction",
+            What::Unsurveyed => "unsurveyed",
+            What::Bridge => "bridge",
+        };
+        let wire = |r: Reason| (r.leg, word(r.what), r.least_m, r.most_m, lonlat(r.at));
+        found.into_iter().map(wire).collect()
     }
 
     /// Is this `(lon, lat)` on land, by the finest of the charts there?

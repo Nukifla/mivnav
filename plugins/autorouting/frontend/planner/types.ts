@@ -5,6 +5,7 @@
 import type { Accessor } from "solid-js";
 import type { GeoPoint } from "../../../../frontend/src/core/chrome/geo";
 import type { Route } from "../../../../frontend/src/core/routes";
+import type { CheckReason } from "../routing";
 
 /** A place as picked from the list, the chart or a saved route. */
 export interface Place extends GeoPoint {
@@ -36,6 +37,9 @@ export interface PlanWay {
   /** Per piece: true where the charted depth may or may not do for the boat.
    * A missing entry is false. */
   readonly checkManually: readonly boolean[];
+  /** What the chart says there; `leg` is the piece. Comes a moment after
+   * `checkManually`, and may stay away. */
+  readonly reasons?: readonly CheckReason[];
 }
 
 /** Why there is no way, in words, with the numbers and the spot when known. */
@@ -64,6 +68,7 @@ export interface PlanLeg {
   readonly approximate: readonly boolean[];
   /** As in `PlanWay` (drawn solid, in the warning colour). */
   readonly checkManually: readonly boolean[];
+  readonly reasons?: readonly CheckReason[];
   readonly noWay?: NoWay;
   /** Least charted depth at sea on this leg, once known. */
   readonly least?: { readonly m: number; readonly at: GeoPoint };

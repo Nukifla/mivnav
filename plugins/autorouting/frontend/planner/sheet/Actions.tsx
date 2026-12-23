@@ -2,17 +2,39 @@
 // sheet offers it under the numbers; open, inside the row it belongs to.
 
 import Trash from "lucide-solid/icons/trash-2";
-import { createMemo, Match, Show, Switch, type JSX } from "solid-js";
+import { createMemo, For, Match, Show, Switch, type JSX } from "solid-js";
 import { clock, nm1 } from "../parts/format";
 import { boatPlace, openSearch, takePoint } from "../parts/pick";
 import type { PlanStop } from "../types";
 import type { Selection } from "../ui";
 import { IconButton, Stepper } from "./bits";
 import type { SheetModel } from "./model";
-import { hasChoice, placeName, stayFigure } from "./text";
+import { hasChoice, placeName, reasonShort, reasonText, stayFigure, worstReasons } from "./text";
 
 const STAY_STEP_MIN = 15;
 const STAY_MOST_MIN = 7 * 24 * 60;
+
+/** Why a leg is marked as one to check. A tap shows where. */
+function Reasons(p: { m: SheetModel; leg: number }): JSX.Element {
+  const { ui } = p.m;
+  const reasons = createMemo(() => worstReasons(p.m.legs()[p.leg]));
+  return (
+    <Show when={reasons().length > 0}>
+      <div class="ps-why" role="group" aria-label="To check on the chart">
+        <For each={reasons()}>
+          {(r) => {
+            const on = (): boolean => ui.spot()?.at === r.at;
+            return (
+              <button type="button" aria-pressed={on()} title="Show where" onClick={() => ui.setSpot(on() ? null : { at: r.at, text: reasonShort(r) })}>
+                {reasonText(r, p.m.needs()).replace(/(\d) m\b/g, "$1\u00a0m")}
+              </button>
+            );
+          }}
+        </For>
+      </div>
+    </Show>
+  );
+}
 
 export function LegActions(p: { m: SheetModel; leg: number }): JSX.Element {
   const m = p.m;
@@ -25,6 +47,8 @@ export function LegActions(p: { m: SheetModel; leg: number }): JSX.Element {
   const choice = createMemo(() => hasChoice(leg()));
   const other = (): number => (leg()?.chosen === 0 ? 1 : 0);
   return (
+    <>
+    <Reasons m={m} leg={p.leg} />
     <div class="ps-acts" classList={{ wrap: !!at() && choice() }}>
       <div class="ps-seg" role="group" aria-label="This leg">
         <button type="button" aria-pressed={leg()?.mode === "auto"} onClick={() => leg()?.mode !== "auto" && planner.setMode(p.leg, "auto")}>
@@ -66,6 +90,7 @@ export function LegActions(p: { m: SheetModel; leg: number }): JSX.Element {
         </button>
       </Show>
     </div>
+    </>
   );
 }
 

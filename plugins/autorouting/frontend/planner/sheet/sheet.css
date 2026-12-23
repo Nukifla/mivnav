@@ -450,6 +450,23 @@
   flex: none;
   color: var(--p-in2);
 }
+.ps-why {
+  padding-bottom: 6px;
+}
+.ps-why button {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 2px;
+  font-size: 13.5px;
+  line-height: 17px;
+  text-align: left;
+  color: var(--p-ntl);
+}
+.ps-why button[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .ps-acts {
   display: flex;
   gap: 8px;

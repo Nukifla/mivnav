@@ -1,7 +1,8 @@
 // The sheet's words and numbers. Pure.
 
 import { formatCoordinate } from "../../../../../frontend/src/core/coordinate";
-import type { NoWay, PlanLeg, PlanStop } from "../types";
+import type { CheckKind, CheckReason } from "../../routing";
+import type { Boat, NoWay, PlanLeg, PlanStop } from "../types";
 import { duration, nm1 } from "../parts/format";
 
 /** A number and its small unit, in one or two pairs ("5 h 50"). */
@@ -42,6 +43,44 @@ export function noWayText(n: NoWay, needM: number): string {
   return n.depthM === undefined ? `Your ${needs}` : `${depthText(n.depthM)} m, your ${needs}`;
 }
 
+const THING: Partial<Record<CheckKind, string>> = { wreck: "Wreck", rock: "Rock", obstruction: "Obstruction" };
+const inside = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
+
+/** Why a leg is one to check: of each kind the worst, the shallowest first. */
+export function worstReasons(leg: Pick<PlanLeg, "reasons"> | undefined): CheckReason[] {
+  const worst = new Map<CheckKind, CheckReason>();
+  const least = (r: CheckReason): number => r.leastM ?? -Infinity;
+  for (const r of leg?.reasons ?? []) {
+    const had = worst.get(r.what);
+    if (!had || least(r) < least(had)) worst.set(r.what, r);
+  }
+  const rank = (r: CheckReason): number => (r.what === "unsurveyed" ? 2 : r.what === "bridge" ? 1 : 0);
+  return [...worst.values()].sort((a, b) => rank(a) - rank(b) || (rank(a) ? 0 : least(a) - least(b)));
+}
+
+/** A few words, for the timetable and the mark on the chart. */
+export function reasonShort(r: CheckReason): string {
+  const least = r.leastM === undefined ? "" : depthText(r.leastM);
+  if (r.what === "unsurveyed") return "unsurveyed water";
+  if (r.what === "bridge") return "bridge must open";
+  const thing = THING[r.what];
+  if (thing) return least ? `${inside(thing)} at ${least} m` : `${inside(thing)}, depth unknown`;
+  return r.mostM !== undefined && r.mostM > (r.leastM ?? 0) ? `charted ${least} to ${depthText(r.mostM)} m` : `charted ${least} m`;
+}
+
+/** In full: what the chart says, and what the boat needs. */
+export function reasonText(r: CheckReason, boat: Boat): string {
+  const needs = `your boat needs ${depthText(boat.needM)} m`;
+  if (r.what === "unsurveyed") return "Unsurveyed water: charted depths may be wrong";
+  if (r.what === "bridge") {
+    return r.leastM === undefined
+      ? "The bridge must open for you: clearance not charted"
+      : `The bridge must open for you: ${depthText(r.leastM)} m when closed, your mast is ${+boat.mastM.toFixed(1)} m`;
+  }
+  const said = reasonShort(r);
+  return `${said.charAt(0).toUpperCase()}${said.slice(1)}, ${needs}`;
+}
+
 export const stayFigure = (min: number): readonly [string, string] =>
   min < 60 ? [`${min}`, "min"] : [`${Math.floor(min / 60)}:${`${min % 60}`.padStart(2, "0")}`, "h"];
 
@@ -55,11 +94,12 @@ export function stopLine(leg: PlanLeg, secs: number, stayMin: number, harbour = 
   const shallow = leg.shallowEndM !== undefined;
   // Its number comes a moment later and takes the place of the words.
   const check = !shallow && (leg.checkManually.some(Boolean) || (!straight && leg.approximate.some(Boolean)));
+  const why = worstReasons(leg)[0];
   const out = [nm1(leg.nm)];
   if (!((shallow || check) && (straight || stayMin > 0))) out.push(duration(secs));
   if (straight) out.push("straight");
   if (stayMin > 0) out.push(`stay ${duration(stayMin * 60)}`);
-  return { text: out.join(", "), warn: shallow ? `${harbour ? "harbour" : "only"} ${depthText(leg.shallowEndM!)} m` : check ? "check the chart" : "" };
+  return { text: out.join(", "), warn: shallow ? `${harbour ? "harbour" : "only"} ${depthText(leg.shallowEndM!)} m` : check ? (why ? reasonShort(why) : "check the chart") : "" };
 }
 
 export const lineKind = (l: PlanLeg | undefined): "none" | "dash" | undefined =>

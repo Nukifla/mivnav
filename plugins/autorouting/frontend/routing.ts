@@ -10,6 +10,21 @@
 
 import type { GeoPoint } from "../../../frontend/src/core/chrome/geo";
 
+export type CheckKind = "depth" | "sounding" | "wreck" | "rock" | "obstruction" | "unsurveyed" | "bridge";
+
+/** One thing on the chart that makes a leg one to check by eye. */
+export interface CheckReason {
+  /** Index of the leg, as in `checkManuallyLegs`. */
+  leg: number;
+  what: CheckKind;
+  /** Charted depth, metres; of a bridge the clearance when closed. */
+  leastM?: number;
+  /** The deep end of a depth charted as a range. */
+  mostM?: number;
+  /** On the leg. */
+  at: GeoPoint;
+}
+
 export interface PlannedWay {
   waypoints: GeoPoint[];
   distanceNm: number;
@@ -17,6 +32,8 @@ export interface PlannedWay {
   approximateLegs: boolean[];
   /** As `PlanResult.checkManuallyLegs`. */
   checkManuallyLegs: boolean[];
+  /** Why, of each kind the worst per leg. Not in a `live` answer. */
+  checkReasons: CheckReason[];
 }
 
 export interface PlanResult {
@@ -49,6 +66,8 @@ export interface PlanResult {
    * "check this stretch manually" flag, not a warning of danger. `[]`
    * (never `undefined`) when the backend sent none. */
   checkManuallyLegs: boolean[];
+  /** As in `PlannedWay`. */
+  checkReasons: CheckReason[];
   /** Other ways there, different in kind and close to this one (round an
    * island the other side), the better ones first. `[]` without any. */
   alternatives: PlannedWay[];
@@ -278,11 +297,12 @@ export async function askRouter(
   const plan = planFromWire(body);
   const no = body.no_way;
   return {
-    ways: [plan, ...plan.alternatives].map(({ waypoints, distanceNm, approximateLegs, checkManuallyLegs }) => ({
+    ways: [plan, ...plan.alternatives].map(({ waypoints, distanceNm, approximateLegs, checkManuallyLegs, checkReasons }) => ({
       waypoints,
       distanceNm,
       approximateLegs,
       checkManuallyLegs,
+      checkReasons,
     })),
     warnings: plan.warnings,
     noWay: no
@@ -343,12 +363,21 @@ export async function depthProfile(
 
 type WirePoint = { lat: number; lon: number };
 
+interface WireReason {
+  leg: number;
+  what: CheckKind;
+  least_m?: number | null;
+  most_m?: number | null;
+  at: WirePoint;
+}
+
 interface WirePlan {
   waypoints: WirePoint[];
   distance_nm: number;
   warnings: string[];
   approximate_legs: boolean[];
   check_manually_legs: boolean[];
+  check_reasons?: WireReason[];
   no_way?: { title_kind: NoWayKind; at?: WirePoint | null; depth_m?: number | null; need_m?: number | null } | null;
   live_unavailable?: boolean | null;
   need_m?: number | null;
@@ -358,6 +387,7 @@ interface WirePlan {
     distance_nm: number;
     approximate_legs: boolean[];
     check_manually_legs?: boolean[];
+    check_reasons?: WireReason[];
   }[];
   debug_legs:
     | {
@@ -390,6 +420,16 @@ type WirePiece =
 
 const toPoints = (points: readonly WirePoint[]): GeoPoint[] =>
   points.map((w) => ({ lng: w.lon, lat: w.lat }));
+
+/** An older server gives none. */
+const toReasons = (reasons: readonly WireReason[] = []): CheckReason[] =>
+  reasons.map((r) => ({
+    leg: r.leg,
+    what: r.what,
+    leastM: r.least_m ?? undefined,
+    mostM: r.most_m ?? undefined,
+    at: { lng: r.at.lon, lat: r.at.lat },
+  }));
 
 /** Read a streamed plan (the backend's `plan_route`) to its end. */
 async function watchPlan(
@@ -429,11 +469,13 @@ function planFromWire(body: WirePlan): PlanResult {
     // (`groupApproximateRuns`-shaped indexing, `.some()`) expects a real
     // array, never `undefined`.
     checkManuallyLegs: body.check_manually_legs ?? [],
+    checkReasons: toReasons(body.check_reasons),
     alternatives: (body.alternatives ?? []).map((way) => ({
       waypoints: toPoints(way.waypoints),
       distanceNm: way.distance_nm,
       approximateLegs: way.approximate_legs,
       checkManuallyLegs: way.check_manually_legs ?? [],
+      checkReasons: toReasons(way.check_reasons),
     })),
     debugLegs: body.debug_legs?.map((leg) => ({
       bbox: leg.bbox,
