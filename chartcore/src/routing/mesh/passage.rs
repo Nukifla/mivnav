@@ -91,12 +91,14 @@ fn bits(joined: Joined) -> impl Iterator<Item = i32> {
     (0..64).filter(move |b| joined >> b & 1 == 1)
 }
 
-/// The squares the shortest way by water of a level passes, ends included.
+/// The squares the shortest way by water of a level passes, ends included;
+/// `weight` says how many times longer than it is a square is to count.
 /// Which water in its square an end lies at is not looked at, nor how deep it
 /// is there: a harbour may be shallower.
 pub fn way(
     map: &HashMap<Square, Vec<(u8, Joined)>>,
     level: u8,
+    weight: impl Fn(Square) -> f64,
     from: P,
     to: P,
 ) -> Option<Vec<Square>> {
@@ -115,7 +117,7 @@ pub fn way(
     // World units stretch towards the poles.
     let far = |s: Square, a: P, b: P| {
         let lat = worldy_to_lat(corners(s)[0][1] + SIDE / 2);
-        ((a[0] - b[0]).hypot(a[1] - b[1]) * lat.to_radians().cos()) as u64
+        ((a[0] - b[0]).hypot(a[1] - b[1]) * lat.to_radians().cos() * weight(s)) as u64
     };
     // Leaving a square at a place; how far it was, and from where.
     type At = (Square, i32);

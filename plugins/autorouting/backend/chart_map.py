@@ -50,6 +50,8 @@ ON_THE_WAY_M = 60_000.0
 #: used this many squares round the other charts of its set.
 WIDE = 16
 ROUND_THE_OTHERS = 2
+#: So much in a square counts as its length once more.
+HEAVY_BYTES = 4 << 20
 #: Rough ways remembered, by the squares they are between.
 WAYS_KNOWN = 64
 
@@ -175,18 +177,31 @@ class ChartMap:
 
 
     def _off_the_way(self, points: list[Point]) -> dict[Square, int]:
-        """How many squares each is off the rough way by sea: the shortest one,
-        and the one by open water should that have a bridge or a bar across.
-        Nothing when no water known to the map leads there."""
+        """How many squares each is off the rough way by sea. That is one by
+        open water, where no bridge or bar is across, and by light squares:
+        off the Norwegian coast they are a hundredth of those among the
+        skerries. With it the shortest one, if all of both fits. Nothing when
+        no water known to the map leads there."""
         stops = tuple(_at(p) for p in points)
         known = self._ways.get(stops)
         if known is not None:
             return known
-        table = list(self.sides.items())
-        way: set[Square] = set()
-        for a, b in zip(points, points[1:]):
-            for deep in (False, True):
-                way.update(chartcore.mesh_sea_way(table, (a.lon, a.lat), (b.lon, b.lat), deep))
+        size = {s: bytes_ for s, (_, bytes_) in self.squares.items()}
+
+        def by_sea(deep: bool) -> set[Square]:
+            table = [
+                (s, 1.0 + size[s] / HEAVY_BYTES if deep else 1.0, sides)
+                for s, sides in self.sides.items()
+            ]
+            ways = [
+                chartcore.mesh_sea_way(table, (a.lon, a.lat), (b.lon, b.lat), deep)
+                for a, b in zip(points, points[1:])
+            ]
+            return {s for way in ways for s in way} if all(ways) else set()
+
+        way, short = by_sea(True), by_sea(False)
+        if not way or sum(size[s] for s in way | short) <= OPEN_BYTES:
+            way = way | short
         off = {}
         if way:
             off = {s: min(max(abs(s[0] - x), abs(s[1] - y)) for x, y in way) for s in self.squares}

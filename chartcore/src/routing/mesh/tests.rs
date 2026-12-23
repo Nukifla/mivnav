@@ -1200,7 +1200,7 @@ fn the_rough_way_goes_round_land() {
         map.insert([x, y], vec![(0, u64::MAX), (1, u64::MAX)]);
     }
     map.insert([1, 1], vec![(0, 1 << 8 | 1 << 24)]);
-    let go = |level, a, b| way(&map, level, a, b).expect("a way");
+    let go = |level, a, b| way(&map, level, |_| 1.0, a, b).expect("a way");
     let across = go(0, mid(0, 1), mid(2, 1));
     assert_eq!(across, [[0, 1], [1, 1], [2, 1]]);
     let round = go(1, mid(0, 1), mid(2, 1));
@@ -1208,7 +1208,10 @@ fn the_rough_way_goes_round_land() {
     // Nothing joins the north side to it.
     assert!(!go(0, mid(1, 0), mid(1, 2)).contains(&[1, 1]));
     assert_eq!(go(0, mid(1, 0), mid(1, 0)), [[1, 0]]);
-    assert!(way(&map, 0, mid(0, 0), mid(5, 5)).is_none());
+    assert!(way(&map, 0, |_| 1.0, mid(0, 0), mid(5, 5)).is_none());
+    let heavy = |s| if s == [1, 1] { 9.0 } else { 1.0 };
+    let light = way(&map, 0, heavy, mid(0, 1), mid(2, 1)).expect("a way");
+    assert!(!light.contains(&[1, 1]));
 }
 
 #[test]

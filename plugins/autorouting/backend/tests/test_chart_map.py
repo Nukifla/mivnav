@@ -98,6 +98,28 @@ def test_a_trip_round_a_peninsula_opens_the_way_round_it() -> None:
     assert big.for_trip([west, Point(56.05, 12.4)], open_now=files) == files
 
 
+def test_a_long_way_among_heavy_squares_goes_outside_them() -> None:
+    coast = _map(chart_map.OPEN_BYTES // 500)
+    south, north = Point(54.3, 9.0), Point(61.7, 9.0)
+    ends = {chart_map._at(south), chart_map._at(north)}
+    column = chart_map._at(south)[0]
+    for s, (file, size) in coast.squares.items():
+        coast.sides[s] = [(0, (1 << 64) - 1), (1, (1 << 64) - 1)]
+        if abs(s[0] - column) <= 1:
+            coast.squares[s] = (file, chart_map.OPEN_BYTES // 8)
+    opened = set(coast.for_trip([south, north]))
+    squares = {s for s, (file, _) in coast.squares.items() if file in opened}
+    # All the way there, square by square.
+    todo, seen = [min(ends)], set()
+    while todo:
+        x, y = todo.pop()
+        if (x, y) in squares and (x, y) not in seen:
+            seen.add((x, y))
+            todo += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+    assert ends <= seen
+    assert sum(coast.squares[s][1] for s in squares) <= 1.5 * chart_map.OPEN_BYTES
+
+
 def test_what_is_open_is_left_for_a_trip_it_does_not_hold() -> None:
     big = _map(chart_map.OPEN_BYTES // 40)
     here = Point(56.1, 10.3)
