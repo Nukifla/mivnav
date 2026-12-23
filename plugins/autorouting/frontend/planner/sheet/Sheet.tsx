@@ -145,10 +145,9 @@ export default function Sheet(p: { ctx: PlannerCtx }): JSX.Element {
     onCleanup(fade.track(root, (v) => ({ opacity: v })));
     onCleanup(trackCover("planner", vis, (v) => (untrack(shown) ? coverAt(v) : {})));
 
-    const ro = new ResizeObserver(() => {
-      if (hand) return;
-      measure();
-    });
+    // Under a finger too: nothing moves for it then, and a size missed here
+    // (the keyboard on its way out) would stay wrong.
+    const ro = new ResizeObserver(measure);
     for (const el of [root, head, inner]) ro.observe(el);
     onCleanup(() => ro.disconnect());
 
@@ -205,7 +204,7 @@ export default function Sheet(p: { ctx: PlannerCtx }): JSX.Element {
       let most = 0;
       let raw = 0;
       let last = 0;
-      let top = 0;
+      const top = (): number => untrack(() => (ui.view() === "search" ? searchTall() : openH()));
       let frame = 0;
       let turned = false;
       const throwList = (el: HTMLElement, speed: number): void => {
@@ -225,13 +224,15 @@ export default function Sheet(p: { ctx: PlannerCtx }): JSX.Element {
       const done = (speed: number): void => {
         hand = false;
         const v = vis.value();
-        if (list && v >= top - 1 && scroll > 0) {
+        if (list && v >= top() - 1 && scroll > 0) {
+          // Caught on its way down and pulled up again.
+          if (ui.view() === "route" && ui.sheet() === "closed") m.setOpen(true);
           settle(0);
           return throwList(list, -speed);
         }
-        if (ui.view() === "search") return leavesSearch(v, speed, top) ? back() : settle(speed);
+        if (ui.view() === "search") return leavesSearch(v, speed, top()) ? back() : settle(speed);
         const was = ui.sheet();
-        const to = planner.stops().length < 2 ? "closed" : landing({ was, v, speed, open: top, closed: untrack(() => restSize({ ...sizes(), open: false })) });
+        const to = planner.stops().length < 2 ? "closed" : landing({ was, v, speed, open: top(), closed: untrack(() => restSize({ ...sizes(), open: false })) });
         turned = false;
         if (to !== was) m.setOpen(to === "open");
         settle(speed);
@@ -246,8 +247,8 @@ export default function Sheet(p: { ctx: PlannerCtx }): JSX.Element {
         },
         onStart(d) {
           hand = true;
-          top = untrack(() => (ui.view() === "search" ? searchTall() : openH()));
-          list = phone ? (d.event.target as Element).closest<HTMLElement>(".ps-body, .pl-scroll") : null;
+          // Not the search's list while that is still fading out over the route.
+          list = phone ? (d.event.target as Element).closest<HTMLElement>(ui.view() === "search" ? ".pl-scroll" : ".ps-body") : null;
           scroll = list?.scrollTop ?? 0;
           most = list ? list.scrollHeight - list.clientHeight : 0;
           last = 0;
@@ -259,12 +260,12 @@ export default function Sheet(p: { ctx: PlannerCtx }): JSX.Element {
           const step = now - last;
           last = now;
           if (list) {
-            const next = share({ d: step, scroll, most, v: raw, top });
+            const next = share({ d: step, scroll, most, v: raw, top: top() });
             if (next.scroll !== scroll) list.scrollTop = scroll = next.scroll;
             // The list has an end; the sheet does not stretch for it.
-            raw = Math.min(next.v, top);
+            raw = Math.min(next.v, top());
           } else raw -= step;
-          vis.set(pulledPast(raw, top));
+          vis.set(pulledPast(raw, top()));
         },
         onEnd: (d) => done(-(phone ? d.vy : d.vx)),
         onCancel: () => turned && done(0),
