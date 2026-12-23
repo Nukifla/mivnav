@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { barWidth, edgeAt, layout, pose, ROUND, stopOf, TAB, TAB_FS, TAB_W, TAB_X, UNIT_EM } from "../nav/layout";
+import { barWidth, layout, pose, ROUND, TAB, TAB_FS, TAB_W, TAB_X, UNIT_EM } from "../nav/layout";
 import { barEdge, barGrown, barHeight, barInset, barLands, barPulled, barSlots, calm, HOME, stands, tabOf, type BarText } from "./bar";
 import { NO_INSETS, touchCover, touchLayout } from "./layout";
 
@@ -16,17 +16,14 @@ const HARD = [
 ];
 
 describe("twins", () => {
-  test("card and tab have the route bar's width, height and corners", () => {
+  test("card and tab have the route bar's width and corners, the tab its height", () => {
     for (const [w, h] of SIZES) {
       const l = touchLayout({ w, h }, 5);
       const g = layout({ avail: w, height: h, pc: false, phone: true, content: { kind: "route", rows: 3 } });
       expect(l.panel.w).toBe(g.w);
       expect(l.panel.w).toBe(barWidth(w, false, true));
-      expect(l.shelf - HOME).toBe(g.head);
       expect(l.tab - HOME).toBe(TAB);
       expect(barInset(l.panel.w, TAB_W, 0)).toBe(g.k0);
-      expect(-l.low * l.span).toBeCloseTo(stopOf(g, 1) - stopOf(g, 0), 5);
-      expect(edgeAt(g, stopOf(g, 1))).toBe(barHeight(5));
     }
     expect(ROUND).toBe(18);
   });
@@ -58,19 +55,22 @@ describe("the card", () => {
             expect(s.length).toBe(n);
             s.forEach((o, i) => {
               const at = `${w} ${n} ${chip} ${list[i]!.id}`;
-              expect([at, o.x >= 13.9, o.x + o.w <= cw - 13.5, o.fs >= 8]).toEqual([at, true, true, true]);
-              expect(o.y).toBeGreaterThanOrEqual(o.big ? 8 : 60);
+              expect([at, o.x >= 13.9, o.x + o.w <= cw - 13.5, o.fs >= 7]).toEqual([at, true, true, true]);
+              expect(o.y).toBeGreaterThanOrEqual(8);
               if (list === USUAL) expect([at, o.nw >= 20]).toEqual([at, true]);
+              if (n > 2) expect([at, o.y + o.fs <= 78]).toEqual([at, true]);
               if (list[i]!.kind !== "t") expect(o.text).toBe(list[i]!.value);
-              for (const q of s.slice(i + 1)) if (q.big === o.big) expect(q.x).toBeGreaterThan(o.x + o.w + 5);
+              for (const q of s.slice(i + 1)) expect(q.x).toBeGreaterThan(o.x + o.w + 5);
               // The mark stands in the upper right corner, beside the numbers.
-              if (chip && i === Math.min(n, 2) - 1) expect(o.x + o.v).toBeLessThanOrEqual(cw - 14 - chip - 5.9);
+              if (chip && n < 3 && i === n - 1) expect(o.x + o.v).toBeLessThanOrEqual(cw - 14 - chip - 5.9);
+              if (n > 2) expect(o.ny).toBeGreaterThanOrEqual(25);
             });
           }
   });
-  test("the usual ones keep their full size, and their names on a common phone", () => {
+  test("five usual ones: one size, whole names or short ones", () => {
     const s = stands(USUAL, barWidth(390, false, true), 0);
-    expect(s.map((o) => o.fs)).toEqual([32, 32, 21, 21, 21]);
+    expect(new Set(s.map((o) => o.fs)).size).toBe(1);
+    expect(s[0]!.fs).toBeGreaterThanOrEqual(20);
     expect(s.slice(0, 2).map((o) => o.name)).toEqual(["Speed", "Depth"]);
   });
   test("a number that was longer a moment ago leaves its name where it was", () => {
@@ -83,7 +83,7 @@ describe("the card", () => {
       const l = barSlots(n, 304);
       expect(l.length).toBe(n);
       for (const s of l) expect(Math.min(s.w, s.h)).toBeGreaterThanOrEqual(44);
-      expect(Math.max(...l.map((s) => s.y + s.h))).toBeLessThanOrEqual(barHeight(n) + 2);
+      expect(Math.max(...l.map((s) => s.y + s.h))).toBeLessThanOrEqual(barHeight(n));
     }
   });
 });

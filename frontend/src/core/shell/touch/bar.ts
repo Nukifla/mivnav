@@ -1,5 +1,5 @@
 // A phone's shelf: the route bar's twin on the bottom edge. Tucked away it is
-// a tab, at rest a card with up to five values, pulled up it is the dashboard.
+// a tab, at rest a card with up to five values in one row, pulled up it is the dashboard.
 // Where everything in it stands, and what a let-go finger means. No DOM.
 //
 // One number drives it all, the dashboard's own `open`: 1 dashboard, 0 card,
@@ -7,8 +7,8 @@
 // exactly; down to the tab it takes at least MORPH px, as on the route bar.
 
 import { project } from "../motion/drag";
-import { clamp, FLICK, landAt, lerp, MORPH, ROW_H, ROWS_H, TAB_FS, TAB_W, TAB_X, UNIT_EM, UNIT_GAP } from "../nav/layout";
-import { emWidth, SNUG, TIGHT } from "../values/fit";
+import { clamp, FLICK, landAt, lerp, MORPH, ROW_H, TAB_FS, TAB_W, TAB_X, UNIT_EM, UNIT_GAP } from "../nav/layout";
+import { emWidth, fitText, SNUG, TIGHT } from "../values/fit";
 
 /** The least kept under the values for the phone's own swipe up. */
 export const HOME = 16;
@@ -74,18 +74,21 @@ export function calm(l: Rise, v: number, to: number, speed: number): number {
 /** Left edge of the values, and of the second one in a row of two. */
 const PAD = 14;
 const second = (w: number): number => Math.round(w * 0.52);
-/** The part of the card each value has: two big ones, up to three under them. */
+/** From three values on they stand in equal columns, this far apart. */
+const COL_GAP = 10;
+const COLS_H = 78;
+const colW = (n: number, w: number): number => (w - PAD * 2 + COL_GAP) / n;
+/** The part of the card each value has. Always one row. */
 export function barSlots(n: number, w: number): Slot[] {
-  const row = (count: number, y: number, h: number): Slot[] => {
-    if (count === 2) {
-      const mid = second(w) - 10;
-      return [{ x: 0, y, w: mid, h }, { x: mid, y, w: w - mid, h }];
-    }
-    return Array.from({ length: count }, (_, i) => ({ x: (i * w) / count, y, w: w / count, h }));
-  };
-  return n <= 2 ? row(n, 8, 48) : [...row(2, 11, 48), ...row(n - 2, 60, 44)];
+  if (n > 2) {
+    const c = colW(n, w);
+    const edge = (i: number): number => (i === 0 ? 0 : i === n ? w : PAD - COL_GAP / 2 + i * c);
+    return Array.from({ length: n }, (_, i) => ({ x: edge(i), y: 18, w: edge(i + 1) - edge(i), h: COLS_H - 18 }));
+  }
+  const mid = n === 2 ? second(w) - 10 : w;
+  return [{ x: 0, y: 8, w: mid, h: 48 }, { x: mid, y: 8, w: w - mid, h: 48 }].slice(0, n);
 }
-export const barHeight = (n: number): number => (n > 2 ? ROWS_H : ROW_H);
+export const barHeight = (n: number): number => (n > 2 ? COLS_H : ROW_H);
 
 /** What a value shows, as far as its place depends on it. */
 export interface BarText {
@@ -108,7 +111,10 @@ export interface BarText {
 
 /** Its place in the card, px from the card's corner. */
 export interface Stand {
-  big: boolean;
+  /** Middle of its number, and how far its plate reaches above and below. */
+  mid: number;
+  up: number;
+  down: number;
   x: number;
   y: number;
   fs: number;
@@ -136,7 +142,9 @@ const LINES_FS = 11.5;
 /** Where a font has its baseline in a line of its own height. */
 const BASE = 0.855;
 export const LINE_H = { n: 1, t: 1.12, l: 1.4 } as const;
-export const MID = { big: 33, small: 80.5 };
+const MID = 33;
+/** In a column: the name's top, the number's middle and its largest size. */
+const COL = { name: 25, mid: 56, fs: 28, least: 20 };
 export const TAB_MID = 19;
 
 function valueWidth(p: BarText, text: string, fs: number, unit: number): number {
@@ -148,11 +156,11 @@ const nameWidth = (t: string): number => (t ? emWidth(t, 500) * NAME_FS + 1 : 0)
 
 /** One value in `room` px; its number no wider than `most`. The name gets
  * shorter first, then the number smaller. Only words are ever cut. */
-function stand(p: BarText, big: boolean, room: number, most = Infinity): Stand {
-  const top = p.kind === "n" ? (big ? 32 : 21) : p.kind === "t" ? (big ? 24 : 17) : big ? 15 : 12;
-  const low = p.kind === "n" ? (big ? 22 : 16) : p.kind === "t" ? (big ? 15 : 13) : big ? 11 : 10;
-  const unit = big ? UNIT_EM : 0.62;
-  const gap = big ? 8 : 6;
+function stand(p: BarText, room: number, most = Infinity): Stand {
+  const top = p.kind === "n" ? 32 : p.kind === "t" ? 24 : 15;
+  const low = p.kind === "n" ? 22 : p.kind === "t" ? 15 : 11;
+  const unit = UNIT_EM;
+  const gap = 8;
   const age = p.age ? emWidth(p.age, 600) * NAME_FS + 5 : 0;
   const names = p.code ? [p.name, p.code] : [p.name];
   let text = p.value;
@@ -180,55 +188,69 @@ function stand(p: BarText, big: boolean, room: number, most = Infinity): Stand {
   const width = v();
   let nw = Math.min(nameWidth(name), room - width - gap - age);
   if (nw < (p.kind === "n" ? 20 : nameWidth(name) - 0.5)) nw = 0;
-  const mid = big ? MID.big : MID.small;
   const box = fs * LINE_H[p.kind] * text.split("\n").length;
-  const y = mid - box / 2;
-  const ny = p.kind === "l" ? mid - NAME_FS / 2 : y + ((LINE_H[p.kind] - 1) / 2 + BASE) * fs - BASE * NAME_FS;
-  return { big, x: 0, y, fs, unit, text, v: width, name, nx: width + gap, ny, nw, ax: width + gap + nw + 5, w: width + gap + nw + age };
+  const y = MID - box / 2;
+  const ny = p.kind === "l" ? MID - NAME_FS / 2 : y + ((LINE_H[p.kind] - 1) / 2 + BASE) * fs - BASE * NAME_FS;
+  return { mid: MID, up: 20, down: 20, x: 0, y, fs, unit, text, v: width, name, nx: width + gap, ny, nw, ax: width + gap + nw + 5, w: width + gap + nw + age };
 }
 
 /** Moves it to `x`. */
 const put = (s: Stand, x: number): Stand => ({ ...s, x, nx: s.nx + x, ax: s.ax + x });
 
-/** Shares `room` so that nobody gets more than they need. */
-function share(needs: readonly number[], room: number): number[] {
-  const out = [...needs];
-  let left = room;
-  [...needs.keys()].sort((a, b) => needs[a]! - needs[b]!).forEach((i, k) => {
-    out[i] = Math.min(needs[i]!, left / (needs.length - k));
-    left -= out[i]!;
+/** Words in a column: up to two lines, never broken inside a word nor too
+ * small to read; what does not fit ends in "…". */
+function wordsIn(text: string, room: number): { size: number; lines: string[] } {
+  const least = 12;
+  const wide = (t: string): boolean => emWidth(t, 600, SNUG) * least > room * 0.985;
+  if (!text.split(/\s+/).some(wide)) return fitText(text, room, 32, 17, least, 2);
+  let t = text;
+  while (t.length > 2 && wide(`${t}…`)) t = t.slice(0, -1).trimEnd();
+  return { size: least, lines: [`${t}…`] };
+}
+
+/** Values in columns of `room` px: the name on top, the number under it, all
+ * numbers of one size unless one is very long. */
+function columns(list: readonly BarText[], room: number): Stand[] {
+  const words = list.map((p) => (p.kind === "t" ? wordsIn(p.value, room) : undefined));
+  const sizes = list.map((p, i) => {
+    if (words[i]) return words[i]!.size;
+    let fs = p.kind === "n" ? COL.fs : 12;
+    while (fs > 7 && valueWidth(p, p.value, fs, UNIT_EM) > room) fs -= 0.5;
+    return fs;
   });
-  return out;
+  const one = Math.min(COL.fs, ...sizes.filter((fs, i) => list[i]!.kind === "n" && fs >= COL.least));
+  return list.map((p, i) => {
+    const fs = p.kind === "n" ? Math.min(one, sizes[i]!) : sizes[i]!;
+    const text = words[i]?.lines.join("\n") ?? p.value;
+    const v = valueWidth(p, text, fs, UNIT_EM);
+    const age = p.age ? emWidth(p.age, 600) * NAME_FS + 5 : 0;
+    const names = p.code ? [p.name, p.code] : [p.name];
+    const name = names.find((n) => nameWidth(n) + age <= room) ?? names.at(-1)!;
+    let nw = Math.min(nameWidth(name), room - age);
+    if (nw < Math.min(20, nameWidth(name))) nw = 0;
+    const y = COL.mid - (fs * LINE_H[p.kind] * text.split("\n").length) / 2;
+    return { mid: COL.mid, up: COL.mid - 21, down: 19, x: 0, y, fs, unit: UNIT_EM, text, v, name, nx: 0, ny: COL.name, nw, ax: nw ? nw + 5 : 0, w: Math.max(v, nw ? nw + age : age - 5) };
+  });
 }
 
 /** The values in the card. `chip`: width of the mark in its upper right corner
- * (GPS or link), 0 = none. */
+ * (GPS or link), 0 = none; columns stand below it. */
 export function stands(list: readonly BarText[], w: number, chip: number): Stand[] {
+  if (list.length > 2) {
+    const c = colW(list.length, w);
+    return columns(list, c - COL_GAP).map((s, i) => put(s, PAD + i * c));
+  }
   const x2 = second(w);
   const end = w - PAD;
   /** Numbers end before the mark; names stand under it. */
   const mark = chip ? end - chip - 6 : Infinity;
-  const [one, two, ...low] = list;
+  const [one, two] = list;
   if (!one) return [];
   if (!two) {
-    const s = stand(one, true, w - PAD * 2, mark - PAD);
+    const s = stand(one, w - PAD * 2, mark - PAD);
     return [put(s, Math.max(PAD, Math.min((w - s.w) / 2, mark - s.v)))];
   }
-  const out = [put(stand(one, true, x2 - PAD * 2), PAD), put(stand(two, true, end - x2, mark - x2), x2)];
-  if (low.length === 1) out.push(put(stand(low[0]!, false, w - PAD * 2), PAD));
-  if (low.length === 2) out.push(put(stand(low[0]!, false, x2 - PAD * 2), PAD), put(stand(low[1]!, false, end - x2), x2));
-  if (low.length > 2) {
-    const room = w - PAD * 2 - 14 * (low.length - 1);
-    const rooms = share(low.map((p) => stand(p, false, Infinity).w), room);
-    const got = low.map((p, i) => stand(p, false, rooms[i]! + 0.01));
-    const gap = (w - PAD * 2 - got.reduce((a, s) => a + s.w, 0)) / (low.length - 1);
-    let x = PAD;
-    for (const s of got) {
-      out.push(put(s, x));
-      x += s.w + gap;
-    }
-  }
-  return out;
+  return [put(stand(one, x2 - PAD * 2), PAD), put(stand(two, end - x2, mark - x2), x2)];
 }
 
 /** The tab: its width, the mark's place, and who is in it. */

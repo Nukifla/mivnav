@@ -7,11 +7,11 @@ import Wifi from "lucide-solid/icons/wifi";
 import { createEffect, createMemo, createSignal, mapArray, on, onCleanup, onMount, Show, untrack, type Accessor, type Component } from "solid-js";
 import { prefersReducedMotion } from "../../media";
 import type { TrackStyle } from "../motion";
-import { lerp, RULE_Y, showMore, UNIT_EM } from "../nav/layout";
+import { lerp, showMore, UNIT_EM } from "../nav/layout";
 import { kindOf, liveFace, useValueEnv } from "../values";
 import { ageText, spoken, type Face } from "../values/face";
 import { emWidth, isNumeric, shapeOf } from "../values/fit";
-import { barGrown, barInset, LINE_H, MID, stands, tabOf, TAB_AGE_FS, TAB_MID, type BarText, type Stand, type Tab } from "./bar";
+import { barGrown, barInset, LINE_H, stands, tabOf, TAB_AGE_FS, TAB_MID, type BarText, type Stand, type Tab } from "./bar";
 import { ramp, same, type Touch } from "./touch";
 
 /** GPS or link, when something is wrong with it. */
@@ -174,7 +174,7 @@ interface At {
 }
 
 /** A number is centred on the middle of its row. */
-const heightOf = (s: Stand): number => 2 * ((s.big ? MID.big : MID.small) - s.y);
+const heightOf = (s: Stand): number => 2 * (s.mid - s.y);
 /** A value that is not in the tab shrinks with the outline, whole rows alike. */
 const shrink = (p: Places, a: number): number => 1 - (2 * barInset(p.w, p.tab.w, a)) / p.w;
 const inward = (p: Places, x: number, y: number, half: number, a: number): At => {
@@ -207,7 +207,7 @@ const BLEED = 24;
  * along with the number, and is cut to what it should cover. */
 const plateAt = (p: Places, id: string, a: number): At => {
   const at = numberAt(p, id, a);
-  return { x: at.x - p.s.x, y: at.y + (heightOf(p.s) * at.k) / 2 - (p.s.big ? MID.big : MID.small), k: 1 };
+  return { x: at.x - p.s.x, y: at.y + (heightOf(p.s) * at.k) / 2 - p.s.mid, k: 1 };
 };
 function plateClip(p: Places, id: string, a: number, up: boolean): string {
   const { s, slot, tab } = p;
@@ -216,11 +216,12 @@ function plateClip(p: Places, id: string, a: number, up: boolean): string {
   const full = up ? s.v : s.w;
   const by = plateAt(p, id, a);
   const right = at.x + (o ? lerp(o.v + 6, full + 8, a) : full * at.k + 8);
-  const mid = s.big ? MID.big : MID.small;
-  const half = lerp(o ? 13 : s.big ? 20 : 15, s.big ? 20 : 15, a);
+  // Nothing but the number goes up to the dashboard.
+  const above = lerp(o ? 13 : s.up, up ? s.down : s.up, a);
+  const below = lerp(o ? 13 : s.down, s.down, a);
   const left = at.x - lerp(6, 8, a) - by.x;
   const px = (v: number): string => `${n2(Math.max(0, v))}px`;
-  return `inset(${px(mid - half - slot.y + BLEED)} ${px(slot.x + slot.w + BLEED - Math.min(right, p.w - 4) + by.x)} ${px(slot.y + slot.h + BLEED - mid - half)} ${px(left - slot.x + BLEED)} round ${n2(lerp(8, s.big ? 11 : 9, a))}px)`;
+  return `inset(${px(s.mid - above - slot.y + BLEED)} ${px(slot.x + slot.w + BLEED - Math.min(right, p.w - 4) + by.x)} ${px(slot.y + slot.h + BLEED - s.mid - below)} ${px(left - slot.x + BLEED)} round ${n2(lerp(8, 11, a))}px)`;
 }
 
 /** Follows `open` while the shelf is on its way to or from the tab, or there
@@ -278,7 +279,7 @@ export const BarValue: Component<{ t: Touch; bar: Bar; id: string; held: boolean
       if (q) plate.style.clipPath = plateClip(q, id, 1, t.risen());
     };
     follow(t, [
-      [root, (v) => ({ opacity: now()?.tab.at.has(id) ? 1 : showMore(a(v)) })],
+      [root, (v) => ({ opacity: now()?.tab.at.has(id) ? 1 : ramp(0.5, 1, a(v)) })], // gone before the others cross its place
       [num, (v) => {
         const q = now();
         return q ? from(numberAt(q, id, a(v)), q.s.x, q.s.y) : none;
@@ -311,7 +312,7 @@ export const BarValue: Component<{ t: Touch; bar: Bar; id: string; held: boolean
         glide(num, rel(numberAt(old, id, k), old, old.s.fs), rel(numberAt(q, id, k), q, q.s.fs));
         const mid = (o: Places): At => {
           const at = plateAt(o, id, k);
-          return { x: at.x + o.s.x - o.slot.x, y: at.y + (o.s.big ? MID.big : MID.small) - o.slot.y, k: 1 };
+          return { x: at.x + o.s.x - o.slot.x, y: at.y + o.s.mid - o.slot.y, k: 1 };
         };
         glide(plate, mid(old), mid(q));
         glide(name, rel(nameAt(old, id, k), old, 1), rel(nameAt(q, id, k), q, 1));
@@ -363,34 +364,27 @@ const Mark: Component<{ h: Health }> = (p) => (
   </span>
 );
 
-/** The hairline, and the mark for GPS and link: one in the tab, one in the
+/** The mark for GPS and link: one in the tab, one in the
  * card, so it never has to cross a number. */
 export const BarEnds: Component<{ t: Touch; bar: Bar }> = (p) => {
   const { t, bar } = p;
-  let rule!: HTMLElement;
   let low!: HTMLDivElement;
   let high!: HTMLDivElement;
   const w = (): number => t.L().panel.w;
   onMount(() => {
     const a = (v: number): number => barGrown(untrack(t.L), v);
     follow(t, [
-      [rule, (v) => {
-        const all = untrack(w);
-        const inset = barInset(all, untrack(bar.tab).w, a(v));
-        return { transform: `scaleX(${((all - 2 * inset - 28) / (all - 28)).toFixed(4)})`, opacity: showMore(a(v)) };
-      }],
       [low, (v) => ({ opacity: 1 - ramp(0, 0.2, a(v)) })],
       [high, (v) => ({ opacity: ramp(0.7, 1, a(v)) })],
     ]);
   });
   return (
     <>
-      <i ref={rule} class="ts-rule" style={{ top: `${RULE_Y}px` }} hidden={bar.order().length < 3} />
       <div class="ts-marks" role="status">
         <div ref={low} class="ts-low" aria-hidden={!t.ctx.tucked() || t.ctx.isOpen()} style={{ left: `${barInset(w(), bar.tab().w, 0) + bar.tab().chip}px`, top: `${TAB_MID - 11}px` }}>
           <Show when={bar.health()}>{(h) => <Mark h={h()} />}</Show>
         </div>
-        <div ref={high} aria-hidden={t.ctx.tucked() || t.ctx.isOpen()} style={{ right: "14px", top: "5px" }}>
+        <div ref={high} aria-hidden={t.ctx.tucked() || t.ctx.isOpen()} style={{ right: "14px", top: bar.order().length > 2 ? "2px" : "5px" }}>
           <Show when={bar.health()}>{(h) => <Mark h={h()} />}</Show>
         </div>
       </div>
