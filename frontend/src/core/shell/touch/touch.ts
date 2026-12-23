@@ -8,7 +8,7 @@ import type { ShellCtx } from "../ctx";
 import { bindDrag, type DragInfo } from "../motion";
 import { createAhead, type Ahead } from "./ahead";
 import { trimShelf } from "../config";
-import { landsOpen, NO_INSETS, rubber, shelfMax, touchLayout, type Insets, type TouchLayout } from "./layout";
+import { landsOpen, NO_INSETS, rubber, shelfMax, touchLayout, type Box, type Insets, type TouchLayout } from "./layout";
 
 export type Sheet =
   | { kind: "add"; tab: string }
@@ -21,6 +21,11 @@ export interface NumberSpot {
   x: number;
   y: number;
   fs: number;
+}
+/** A card shown large, and the place in the panel it came from. */
+export interface Big extends Box {
+  id: string;
+  el: HTMLElement;
 }
 export interface PageApi {
   /** `twin`: also take another card that shows the same thing by name (the
@@ -93,6 +98,8 @@ export interface Touch {
   /** A user-made value somebody wants to remove. */
   ask: Accessor<{ id: string; tab: string } | null>;
   setAsk(a: { id: string; tab: string } | null): void;
+  big: Accessor<Big | null>;
+  setBig(b: Big | null): void;
   /** The dashboard is open or moving: its cards are live. */
   warm: Accessor<boolean>;
   /** The shelf can be seen. */
@@ -127,11 +134,12 @@ export function createTouch(ctx: ShellCtx): Touch {
   };
   const tabs = createMemo(() => ctx.chrome().dashboard.tabs.map((t) => t.id), [], { equals: same });
   const L = createMemo(() => touchLayout(ctx.size(), shelf().length, insets()));
-  const [picked, setPage] = createSignal("");
+  const [picked, setPicked] = createSignal("");
   const page = createMemo(() => (tabs().includes(picked()) ? picked() : (tabs()[0] ?? "")));
   const [edit, setEditTo] = createSignal<"" | "board" | "shelf">("");
   const [sheet, setSheet] = createSignal<Sheet | null>(null);
   const [ask, setAsk] = createSignal<{ id: string; tab: string } | null>(null);
+  const [big, setBig] = createSignal<Big | null>(null);
   const [warm, setWarm] = createSignal(untrack(ctx.isOpen));
   const [shelfLive, setShelfLive] = createSignal(true);
   const onBegin: (() => void)[] = [];
@@ -139,12 +147,18 @@ export function createTouch(ctx: ShellCtx): Touch {
 
   const setEdit = (e: "" | "board" | "shelf"): void => {
     setEditTo(e);
+    setBig(null);
     if (!e) {
       setSheet(null);
       setAsk(null);
     }
   };
+  const setPage = (id: string): void => {
+    setBig(null);
+    setPicked(id);
+  };
   const begin = (): void => {
+    setBig(null);
     for (const cb of onBegin) cb();
     setShelfLive(true);
     setWarm(true);
@@ -198,6 +212,8 @@ export function createTouch(ctx: ShellCtx): Touch {
     setSheet,
     ask,
     setAsk,
+    big,
+    setBig,
     warm,
     shelfLive,
     begin,

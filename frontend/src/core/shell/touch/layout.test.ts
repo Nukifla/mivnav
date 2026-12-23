@@ -1,7 +1,29 @@
 import { describe, expect, test } from "bun:test";
-import { before, cellXY, edgeScroll, inCells, isPhoneShape, landsOnPage, landsOpen, placed, pullLandsOpen, pullLimit, rubber, sizePx, slotAt, stackAbove, stackBeside, touchCover, touchLayout } from "./layout";
+import { before, bigBox, cellXY, edgeScroll, inCells, isPhoneShape, landsOnPage, landsOpen, placed, pullLandsOpen, pullLimit, rubber, sizePx, slotAt, stackAbove, stackBeside, touchCover, touchLayout } from "./layout";
 
 const SIZES = [[1180, 820], [820, 1180], [768, 1024], [390, 844], [360, 740], [320, 568], [844, 390], [667, 375]] as const;
+
+describe("bigBox", () => {
+  test("covers the card it came from and stays on the page", () => {
+    for (const [w, h] of SIZES)
+      for (const safe of [undefined, { top: 47, right: 0, bottom: 34, left: 0 }]) {
+        const l = touchLayout({ w, h }, 5, safe);
+        for (let col = 0; col < l.cols; col++)
+          for (let row = 0; row < 5; row++)
+            for (const controls of [false, true]) {
+              const from = { ...cellXY(l, { col, row }), ...sizePx(l, "S") };
+              const b = bigBox(l, from, controls);
+              expect(b.w).toBeGreaterThan(from.w);
+              expect(b.x).toBeGreaterThanOrEqual(0);
+              expect(b.x + b.w).toBeLessThanOrEqual(l.panel.w);
+              expect(b.y).toBeGreaterThanOrEqual(l.padTop);
+              expect(b.x).toBeLessThanOrEqual(from.x);
+              expect(b.x + b.w).toBeGreaterThanOrEqual(from.x + from.w - 0.01);
+              if (l.panel.h - l.padTop - l.padBottom >= b.h) expect(b.y + b.h).toBeLessThanOrEqual(l.panel.h - l.padBottom + 0.01);
+            }
+      }
+  });
+});
 
 describe("touchLayout", () => {
   test("every value on the shelf is inside it, big enough and clear of the others", () => {

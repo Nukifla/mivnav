@@ -4,7 +4,7 @@
 import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
 import { deviceSetting, coerceStringArray } from "../../persist";
 import { createMotion, type Motion } from "../motion";
-import { clearTop, pullLandsOpen, pullLimit, rubber, stackAbove, stackBeside } from "./layout";
+import { clearTop, PULL_W, pullH, pullLandsOpen, pullLimit, rubber, stackAbove, stackBeside } from "./layout";
 import type { Touch } from "./touch";
 
 const GAP = 20;
@@ -57,7 +57,7 @@ export function createPulls(t: Touch) {
       o.x = 10;
       o.dx = (s?.x ?? 10) - 10;
     } else {
-      o.w = Math.min(330, W - l.shelf - GAP - 10);
+      o.w = Math.min(PULL_W, W - l.shelf - GAP - 10);
       o.x = W - l.shelf - GAP - o.w;
       o.dx = W - l.shelf - o.x;
     }
@@ -102,7 +102,7 @@ export function createPulls(t: Touch) {
     const [want, setWant] = createSignal(false);
     const [pin, setPin] = createSignal(false);
     const o: Pull = {
-      id, w: 0, h: inst?.graphics?.body ? 246 : 218, x: 0, dx: 0, dy: 0, goalY: 0,
+      id, w: 0, h: pullH(!!inst?.graphics?.body), x: 0, dx: 0, dy: 0, goalY: 0,
       t: createMotion(0, { stiffness: 340, damping: 35 }),
       y: createMotion(0, { stiffness: 300, damping: 34 }),
       want, setWant, pin, setPin, fresh: true, at: performance.now(),

@@ -7,6 +7,7 @@ import { createEffect, createRenderEffect, createSignal, on, onCleanup, onMount,
 import { useBackDismiss } from "../../chrome/backStack";
 import type { ShellCtx } from "../ctx";
 import { createMotion, SPRING } from "../motion";
+import { BigCard } from "./Big";
 import { MenuList } from "./MenuList";
 import { Pages } from "./Pages";
 import { createPulls } from "./pulls";
@@ -40,6 +41,7 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
 
   // Lowest first: Back and Escape close the last one that opened.
   useBackDismiss(ctx.isOpen, () => t.open(false));
+  useBackDismiss(() => t.big() !== null, () => t.setBig(null));
   useBackDismiss(pulls.loose, () => pulls.closeAll(false));
   useBackDismiss(() => t.edit() !== "", () => t.setEdit(""));
   useBackDismiss(() => t.sheet() !== null, () => {
@@ -160,6 +162,7 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
             <Pages t={t} />
             <Shelf t={t} pulls={pulls} ref={() => {}} />
             <ShelfEnds t={t} menuOpen={menu()} onMenu={() => setMenu((m) => !m)} />
+            <BigCard t={t} />
             <Sheets t={t} />
             <AskRemove t={t} />
           </div>

@@ -248,7 +248,7 @@ export const Pages: Component<{ t: Touch }> = (p) => {
       <div ref={late} class="ts-late" classList={{ "ts-up": lifted() }} inert={!t.ctx.isOpen()}>
         <div ref={strip} class="ts-strip">
           <For each={t.tabs()}>
-            {(id, i) => <Page t={t} tab={id} left={() => seatOf(i()) * t.L().panel.w} live={() => live(id)} rank={() => rank(id)} onLift={setLifted} />}
+            {(id, i) => <Page t={t} tab={id} left={() => seatOf(i()) * t.L().panel.w} live={() => live(id)} rank={() => rank(id)} still={() => !X_.moving() && !t.ctx.open.moving()} onLift={setLifted} />}
           </For>
         </div>
       </div>

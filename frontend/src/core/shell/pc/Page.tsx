@@ -11,6 +11,7 @@ import type { PackItem } from "../board/pack";
 import { sizeFor } from "../board/pack";
 import { addToRow, moveCard, moveCardToTab, rowFull, setSize, sizeOf, type Size } from "../config";
 import { createMotion, SPRING, type DragInfo, type Motion } from "../motion";
+import { bindPress } from "../press";
 import { ValueCard } from "../values";
 import { ValueSettings } from "./AddMenu";
 import { removeFrom, wouldDelete } from "./edit";
@@ -70,6 +71,7 @@ const VISIBLE_PX = 24;
 const SAME_PX = 1.5;
 /** What the keyboard could reach inside a card. */
 const REACHABLE = "button, a[href], input, select, textarea, [tabindex]";
+const FIELDS = "button, a[href], input, select, textarea";
 const NEXT: Record<Size, Size> = { S: "M", M: "L", L: "L" };
 const PREV: Record<Size, Size> = { S: "S", M: "S", L: "M" };
 
@@ -677,6 +679,11 @@ export function Page(p: PageProps): JSX.Element {
         glider.forget(host);
         cards.delete(q.id);
       });
+      // The same card a click in the row opens, and it stays when the
+      // dashboard closes.
+      onCleanup(bindPress(host, () => !edit() && p.live(), () => ui.pin(q.id, host)));
+      // Such a click must not take the keys away from the chart.
+      host.addEventListener("mousedown", (e) => !edit() && !(e.target as Element).closest(FIELDS) && e.preventDefault());
       host.addEventListener("contextmenu", (e) => menu(c, q.inst, e));
       host.addEventListener("keydown", (e) => onKey(c, q.inst, e));
     };
@@ -684,10 +691,10 @@ export function Page(p: PageProps): JSX.Element {
       <div
         ref={host}
         class="pc-card"
-        classList={{ "pc-asleep": p.live() && !awake(), "pc-off": edit() && hiddenNow(q.inst) }}
-        tabindex={edit() ? 0 : undefined}
-        role={edit() ? "group" : undefined}
-        aria-label={edit() ? `${nameOf(q.inst)}. Arrows move it, plus and minus size it.` : undefined}
+        classList={{ "pc-asleep": p.live() && !awake(), "pc-off": edit() && hiddenNow(q.inst), "pc-out": ui.pinned(q.id) }}
+        tabindex={0}
+        role="group"
+        aria-label={edit() ? `${nameOf(q.inst)}. Arrows move it, plus and minus size it.` : `${nameOf(q.inst)}. Enter opens its card.`}
         title={edit() && hiddenNow(q.inst) ? "Only shown while it has something to say" : undefined}
       >
         <div ref={face} class="pc-face">
