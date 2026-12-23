@@ -7,6 +7,8 @@
 //! and a bend whose neighbours have not moved since it came to rest is left
 //! alone, so all but the first rounds are cheap.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use rayon::prelude::*;
 
 use super::search::Search;
@@ -18,46 +20,58 @@ const REACH: usize = 40;
 const MISSES: usize = 8;
 const ROUNDS: usize = 14;
 /// Times the line's points are halved first, at most.
-const THINNINGS: usize = 2;
-/// Nudges start at most this far out and end below `STEP_MIN_M`.
+const THINNINGS: usize = 8;
+/// Nudges start at most this far out, or this far when only a neighbour has
+/// moved since the last ones.
 const STEP_MAX_M: f64 = 1500.0;
-const STEP_MIN_M: f64 = 4.0;
-/// A nudge must save this many metres.
-const WORTH_M: f64 = 0.3;
+const STEP_AGAIN_M: f64 = 100.0;
+/// They end below this, for a line that is worked on again later or for good.
+const STEP_ROUGH_M: f64 = 40.0;
+const STEP_MIN_M: f64 = 12.0;
+/// A nudge must save this many metres, and a round of them that many.
+const WORTH_M: f64 = 2.0;
+const DONE_M: f64 = 10.0;
+/// Shortest pace for pricing a nudge roughly.
+const PACE_M: f64 = 24.0;
 /// Cost of a leg that cannot be walked.
 pub(super) const BROKEN: f64 = 1e9;
 
+#[derive(Clone)]
 pub(super) struct Bend {
-    /// Changes whenever the bend moves.
-    id: u32,
+    /// Another one whenever the bend moves; no two bends ever share one.
+    pub(super) id: u64,
     pub(super) at: P,
     /// The triangle the leg leaving it starts in.
     pub(super) tri: u32,
     /// Cost of the leg to the next bend, once the line is tight.
     leg: f64,
     /// Legs already priced: to which id, and its cost or the cap it broke.
-    legs: Vec<(u32, Result<f64, f64>)>,
+    legs: Vec<(u64, Result<f64, f64>)>,
     /// Neighbours' ids when no nudge helped.
-    rest: Option<(u32, u32)>,
+    rest: Option<(u64, u64)>,
     /// First step to try next time, metres.
     step: f64,
+    /// The shortest step tried when it came to rest.
+    least: f64,
 }
 
 impl Bend {
-    fn new(id: u32, at: P, tri: u32) -> Bend {
+    pub(super) fn new((at, tri): (P, u32)) -> Bend {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Bend {
-            id,
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             at,
             tri,
             leg: 0.0,
             legs: vec![],
             rest: None,
             step: STEP_MAX_M,
+            least: f64::MAX,
         }
     }
 
     /// The leg from here to `b`, unless it costs more than `cap`.
-    fn leg(&mut self, search: &Search, b: (u32, P), cap: f64) -> Option<f64> {
+    fn leg(&mut self, search: &Search, b: (u64, P), cap: f64) -> Option<f64> {
         let known = self.legs.iter().position(|l| l.0 == b.0);
         match known.map(|i| self.legs[i].1) {
             Some(Ok(c)) => return (c <= cap).then_some(c),
@@ -83,16 +97,20 @@ pub(super) fn cost(search: &Search, line: &[Bend]) -> f64 {
 
 /// `rough`: points, each with the triangle the leg LEAVING it starts in.
 pub(super) fn pull_tight(search: &Search, rough: Vec<(P, u32)>) -> Vec<Bend> {
-    let mut next_id = rough.len() as u32;
-    let mut w: Vec<Bend> = (0..)
-        .zip(rough)
-        .map(|(i, (at, tri))| Bend::new(i, at, tri))
-        .collect();
+    let mut w: Vec<Bend> = rough.into_iter().map(Bend::new).collect();
     for _ in 0..THINNINGS {
         if !thin(search, &mut w) {
             break;
         }
     }
+    settle(search, w, false)
+}
+
+/// Tighten a line put together from tight ones: where nothing changed this
+/// costs next to nothing. `fine`: to the last metres, for a line that is
+/// finished otherwise.
+pub(super) fn settle(search: &Search, mut w: Vec<Bend>, fine: bool) -> Vec<Bend> {
+    let least = if fine { STEP_MIN_M } else { STEP_ROUGH_M };
     for round in 0..ROUNDS {
         let n = w.len();
         cheapest_bends(search, &mut w);
@@ -102,23 +120,27 @@ pub(super) fn pull_tight(search: &Search, rough: Vec<(P, u32)>) -> Vec<Bend> {
             let bends: Vec<usize> = (first..w.len().saturating_sub(1)).step_by(2).collect();
             let moves: Vec<_> = bends
                 .into_par_iter()
-                .map(|i| (i, nudge(search, &w, i)))
+                .map(|i| (i, nudge(search, &w, i, least)))
                 .collect();
             for (i, to) in moves {
                 let ids = (w[i - 1].id, w[i + 1].id);
                 match to {
                     Some((at, tri, gain, step)) => {
-                        w[i] = Bend::new(next_id, at, tri);
+                        w[i] = Bend::new((at, tri));
                         w[i].step = step;
+                        w[i].least = least;
                         w[i].rest = Some(ids);
-                        next_id += 1;
                         gained = gained.max(gain);
                     }
-                    None => w[i].rest = Some(ids),
+                    None => {
+                        w[i].rest = Some(ids);
+                        w[i].step = w[i].step.min(STEP_AGAIN_M);
+                        w[i].least = least;
+                    }
                 }
             }
         }
-        if w.len() == n && gained < 2.0 && round > 0 {
+        if w.len() == n && gained < DONE_M && round > 0 {
             break;
         }
     }
@@ -134,7 +156,7 @@ pub(super) fn pull_tight(search: &Search, rough: Vec<(P, u32)>) -> Vec<Bend> {
 /// `REACH` others. `false` when little was dropped.
 fn thin(search: &Search, w: &mut Vec<Bend>) -> bool {
     let (n, turn) = (w.len(), search.turn_m());
-    let spots: Vec<(u32, P)> = w.iter().map(|b| (b.id, b.at)).collect();
+    let spots: Vec<(u64, P)> = w.iter().map(|b| (b.id, b.at)).collect();
     let legs: Vec<f64> = w[..n - 1]
         .par_iter_mut()
         .enumerate()
@@ -160,7 +182,7 @@ fn thin(search: &Search, w: &mut Vec<Bend>) -> bool {
 
 fn cheapest_bends(search: &Search, w: &mut Vec<Bend>) {
     let (n, turn) = (w.len(), search.turn_m());
-    let spots: Vec<(u32, P)> = w.iter().map(|b| (b.id, b.at)).collect();
+    let spots: Vec<(u64, P)> = w.iter().map(|b| (b.id, b.at)).collect();
     // The line as it stands: a longer leg must beat it. A leg that cannot be
     // walked still stands, as a last resort.
     let next: Vec<f64> = w[..n - 1]
@@ -215,31 +237,42 @@ fn cheapest_bends(search: &Search, w: &mut Vec<Bend>) {
 
 /// The cheapest spot near bend `i`: where, in which triangle, what it saves
 /// and how far to look next time. `None` when it is best where it is.
-fn nudge(search: &Search, w: &[Bend], i: usize) -> Option<(P, u32, f64, f64)> {
+fn nudge(search: &Search, w: &[Bend], i: usize, least: f64) -> Option<(P, u32, f64, f64)> {
     let (a, here, b) = (&w[i - 1], &w[i], &w[i + 1]);
-    if here.rest == Some((a.id, b.id)) {
+    if here.rest == Some((a.id, b.id)) && here.least <= least {
         return None;
     }
-    let cost = |p: P, cap: f64| {
-        let (x, t) = search.walk(a.at, a.tri, p, cap)?;
-        let (y, _) = search.walk(p, t, b.at, cap - x)?;
-        Some((x + y, t))
+    let cost = |search: &Search, p: P, cap: f64| {
+        // No metre costs less than a metre.
+        let (long, on) = (dist(a.at, p), dist(p, b.at));
+        if long + on > cap {
+            return None;
+        }
+        let (x, t) = search.glide(a.at, a.tri, p, cap - on)?;
+        let (y, _) = search.glide(p, t, b.at, cap - x)?;
+        let x = search.near_things(a.at, p, x, cap - y)?;
+        Some((x + search.near_things(p, b.at, y, cap - x)?, t))
     };
     let mut p = here.at;
-    let (before, mut t) = cost(p, f64::MAX)?;
+    let (before, mut t) = cost(search, p, f64::MAX)?;
     let mut best = before;
     let reach = dist(a.at, p).min(dist(p, b.at)) / 3.0;
     let mut r = reach.min(here.step).clamp(10.0, STEP_MAX_M);
     let mut far = 0.0f64;
-    while r > STEP_MIN_M {
+    let mut last = 0u32;
+    while r > least {
         let u = r / metres_per_unit(p[1]);
-        let step = (0..8).find_map(|d| {
+        // A long step need not be priced to the metre to be seen not to pay.
+        let quick = search.paced((r / 2.0).clamp(PACE_M, 100.0));
+        let step = (0..8).map(|i| (last + i) % 8).find_map(|d| {
             let (s, c) = (f64::from(d) * std::f64::consts::FRAC_PI_4).sin_cos();
             let q = [p[0] + u * c, p[1] + u * s];
-            cost(q, best - WORTH_M).map(|(x, t)| (q, x, t))
+            cost(&quick, q, best - WORTH_M)?;
+            cost(search, q, best - WORTH_M).map(|(x, t)| (q, x, t, d))
         });
         match step {
-            Some((q, x, tri)) => {
+            Some((q, x, tri, d)) => {
+                last = d;
                 (p, best, t) = (q, x, tri);
                 far = far.max(r);
             }

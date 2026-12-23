@@ -21,6 +21,7 @@ import logging
 import logging.handlers
 import math
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -328,8 +329,18 @@ def candidates_along(ocharts, waypoints: list[tuple[float, float]]) -> list[tupl
     """Every installed `(set, cell)` that charts the water under the route
     `waypoints` (`(lon, lat)`) — unlike `cells_for_line`, not the whole box
     around it. Header data only."""
-    boxes = []
+
+    def around(boxes):
+        return (
+            min(b[0] for b in boxes),
+            min(b[1] for b in boxes),
+            max(b[2] for b in boxes),
+            max(b[3] for b in boxes),
+        )
+
+    legs = []
     for (x0, y0), (x1, y1) in zip(waypoints, waypoints[1:]):
+        boxes = []
         n = max(1, math.ceil(max(abs(x1 - x0) / 2, abs(y1 - y0)) / _ALONG_STEP_DEG))
         for i in range(n):
             xs = sorted(x0 + (x1 - x0) * t / n for t in (i, i + 1))
@@ -342,37 +353,39 @@ def candidates_along(ocharts, waypoints: list[tuple[float, float]]) -> list[tupl
                     ys[1] + _ALONG_PAD_DEG,
                 )
             )
-    if not boxes:
+        legs.append((around(boxes), boxes))
+    if not legs:
         return []
-    whole = (
-        min(b[0] for b in boxes),
-        min(b[1] for b in boxes),
-        max(b[2] for b in boxes),
-        max(b[3] for b in boxes),
-    )
-    return [
-        (cs, cell)
-        for cs, cell in _candidate_cells(ocharts, whole)
-        if any(_extents_intersect(cell.extent, b) for b in boxes)
-    ]
+
+    def charts(extent) -> bool:
+        near = (boxes for box, boxes in legs if _extents_intersect(extent, box))
+        return any(_extents_intersect(extent, b) for boxes in near for b in boxes)
+
+    whole = around([box for box, _ in legs])
+    return [(cs, c) for cs, c in _candidate_cells(ocharts, whole) if charts(c.extent)]
 
 
-def _decode_cells(ocharts, candidates: list[tuple], timings: Timings | None) -> list:
+def _decode_cells(ocharts, candidates: list[tuple], timings: Timings | None, load=None) -> list:
     """`candidates` decoded, finest scale first, a cell that will not decode
-    logged and skipped — see `cells_for_line`."""
+    logged and skipped — see `cells_for_line`. `load(set, cell)`: in place of
+    `ocharts.load_cell`."""
+    load = load or ocharts.load_cell
+    names = Counter(cell.path.name for _, cell in candidates)
     cells = []
     seen: set[tuple[str, str]] = set()
     for cs, cell in sorted(candidates, key=lambda pair: (pair[1].scale, pair[1].path.name)):
         # The same cell shipped in two chart sets (OC-47-0003A1, a 9 MB
         # overview in both Norwegian sets) is read once: the second copy
         # adds nothing but costs ~0.6 s of clipping on the Pi, every call.
-        key = (cell.path.name, _file_digest(cell.path) or str(cell.path))
+        # Only a name met twice is worth reading the file for.
+        name = cell.path.name
+        key = (name, (_file_digest(cell.path) or str(cell.path)) if names[name] > 1 else "")
         if key in seen:
             continue
         seen.add(key)
         t1 = time.monotonic()
         try:
-            decoded = ocharts.load_cell(cs, cell)
+            decoded = load(cs, cell)
         except Exception:
             log.warning("routing: cell %s unusable for an artifact route", cell.path.name, exc_info=True)
             continue

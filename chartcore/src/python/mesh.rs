@@ -6,21 +6,26 @@
 use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use rayon::prelude::*;
 
 use super::{artifact_key_arg, artifact_status_dict, parse_iala_region, Cell, PyProgress};
 use crate::coords::{lat_lon_to_world, worldx_to_lon, worldy_to_lat};
 use crate::mivnav::{BuildProgress, ChartSetIdentity};
+use crate::model;
+use crate::routing::mesh::cells::{self, DEEPEST_M};
 use crate::routing::mesh::{self, store, LayerParams, NoRoute, RouteCheck, Weights, P};
 use crate::routing::{CatzocMode, ConstraintParams};
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<MeshInput>()?;
+    m.add_class::<MeshCell>()?;
     m.add_class::<MeshCheck>()?;
+    m.add_function(wrap_pyfunction!(mesh_cells, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_build, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_status, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_route, m)?)?;
@@ -43,7 +48,7 @@ fn lonlat(p: P) -> (f64, f64) {
 /// was read from: drop those before [`mesh_build`], which wants the memory.
 #[pyclass(module = "chartcore", frozen)]
 struct MeshInput {
-    inner: Mutex<Option<mesh::MeshInput>>,
+    inner: Mutex<Option<(mesh::MeshInput, Vec<(String, Vec<u8>)>)>>,
     #[pyo3(get)]
     polygons: usize,
 }
@@ -51,13 +56,22 @@ struct MeshInput {
 #[pymethods]
 impl MeshInput {
     #[new]
-    fn new(py: Python<'_>, cells: Vec<PyRef<'_, Cell>>) -> MeshInput {
-        let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
-        let input = py.detach(|| mesh::extract(&models));
-        MeshInput {
-            polygons: input.polygons(),
-            inner: Mutex::new(Some(input)),
+    /// `names`: what [`mesh_cells`] will call each of the cells.
+    fn new(py: Python<'_>, cells: Vec<PyRef<'_, Cell>>, names: Vec<String>) -> PyResult<MeshInput> {
+        if names.len() != cells.len() {
+            return Err(PyValueError::new_err("as many names as cells"));
         }
+        let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
+        let (input, charts) = py.detach(|| {
+            let slim =
+                |(name, cell): (String, &&model::Cell)| (name, cells::encode(&cells::slim(cell)));
+            let charts = names.into_par_iter().zip(&models).map(slim).collect();
+            (mesh::extract(&models), charts)
+        });
+        Ok(MeshInput {
+            polygons: input.polygons(),
+            inner: Mutex::new(Some((input, charts))),
+        })
     }
 }
 
@@ -79,7 +93,7 @@ fn mesh_build<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let key = artifact_key_arg(key)?;
     let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
-    let input = input
+    let (input, charts) = input
         .inner
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -89,7 +103,7 @@ fn mesh_build<'py>(
     let stats = py.detach(|| {
         let progress = sink.as_ref().map(|p| p as &dyn BuildProgress);
         let (built, stats) = mesh::build_mesh(input, progress).map_err(PyValueError::new_err)?;
-        store::write_mesh(&path, identity, key.as_ref(), &built)?;
+        store::write_mesh(&path, identity, key.as_ref(), &built, &charts)?;
         PyResult::Ok(stats)
     })?;
     let d = PyDict::new(py);
@@ -262,11 +276,60 @@ fn mesh_route<'py>(
     Ok(d)
 }
 
-/// The current charts' constraints for one boat, over the cells given —
-/// the same ones the standard router obeys — to check a mesh route with.
+/// A chart cell as the check reads it, out of a mesh file ([`mesh_cells`]).
+#[pyclass(module = "chartcore", frozen)]
+struct MeshCell {
+    cell: Arc<model::Cell>,
+}
+
+/// The cells called `names` out of the mesh at `path`: a list as long, `None`
+/// for one it was not made with. No chart is decoded for it. `ValueError`
+/// with the reason when the file cannot be used, or not for a boat needing
+/// `required_depth_m`.
+#[pyfunction]
+#[pyo3(signature = (path, chart_set_id, chart_set_sequence, names, *, key=None, required_depth_m))]
+fn mesh_cells(
+    py: Python<'_>,
+    path: PathBuf,
+    chart_set_id: &str,
+    chart_set_sequence: u64,
+    names: Vec<String>,
+    key: Option<Vec<u8>>,
+    required_depth_m: f64,
+) -> PyResult<Vec<Option<MeshCell>>> {
+    if required_depth_m > DEEPEST_M {
+        return Err(PyValueError::new_err(
+            "it has no charts for a boat this deep",
+        ));
+    }
+    let key = artifact_key_arg(key)?;
+    let identity = ChartSetIdentity::new(chart_set_id, chart_set_sequence);
+    let read = || {
+        let charts = store::open_charts(&path, identity, key.as_ref())?;
+        let one = |n: &String| charts.get(n).map_err(|e| e.to_string());
+        names
+            .par_iter()
+            .map(one)
+            .collect::<Result<Vec<_>, String>>()
+    };
+    let cells = py.detach(read).map_err(PyValueError::new_err)?;
+    let wrap = |c: Option<Arc<model::Cell>>| c.map(|cell| MeshCell { cell });
+    Ok(cells.into_iter().map(wrap).collect())
+}
+
+#[derive(FromPyObject)]
+enum AnyCell {
+    Slim(Py<MeshCell>),
+    Whole(Py<Cell>),
+}
+
+/// The current charts for one boat, by the rules the standard router obeys,
+/// to check mesh routes with. `cells`: finest first, each a `Cell` or a
+/// `MeshCell`, all that chart the water under the route.
 #[pyclass(module = "chartcore", frozen)]
 struct MeshCheck {
-    inner: RouteCheck,
+    cells: Vec<AnyCell>,
+    params: ConstraintParams,
 }
 
 #[pymethods]
@@ -276,14 +339,12 @@ impl MeshCheck {
         cells, *, required_depth_m, required_air_draft_m, lateral_margin_m, allow_restricted_entry,
     ))]
     fn new(
-        py: Python<'_>,
-        cells: Vec<PyRef<'_, Cell>>,
+        cells: Vec<AnyCell>,
         required_depth_m: f64,
         required_air_draft_m: f64,
         lateral_margin_m: f64,
         allow_restricted_entry: bool,
     ) -> MeshCheck {
-        let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
         let params = ConstraintParams {
             required_depth_m,
             avoid_depth_m: 0.0,
@@ -295,9 +356,7 @@ impl MeshCheck {
             build_charted_depth: false,
             split_depth_band: true,
         };
-        MeshCheck {
-            inner: py.detach(|| RouteCheck::new(&models, &params)),
-        }
+        MeshCheck { cells, params }
     }
 
     /// Check a `(lon, lat)` route. Returns `(blocked, depth_band,
@@ -310,8 +369,15 @@ impl MeshCheck {
         waypoints: Vec<(f64, f64)>,
     ) -> (Vec<bool>, Vec<bool>, Vec<bool>, Vec<(f64, f64)>) {
         let route: Vec<P> = waypoints.into_iter().map(world).collect();
-        let (legs, points) =
-            py.detach(|| (self.inner.legs(&route), self.inner.blocked_points(&route)));
+        let cells: Vec<&model::Cell> = self
+            .cells
+            .iter()
+            .map(|c| match c {
+                AnyCell::Slim(c) => &*c.get().cell,
+                AnyCell::Whole(c) => c.get().tiler.cell(),
+            })
+            .collect();
+        let (legs, points) = py.detach(|| RouteCheck::new(&cells, &self.params).check(&route));
         (
             legs.iter().map(|l| l.blocked).collect(),
             legs.iter().map(|l| l.depth_band).collect(),

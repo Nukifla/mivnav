@@ -1,7 +1,6 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use super::store::{self, OpenMesh};
@@ -309,12 +308,12 @@ fn the_check_says_where_a_leg_is_blocked() {
     let check = RouteCheck::new(&[&cell], &boat(2.8));
     let through = [at(-2500.0, 0.0), at(2500.0, 0.0)];
     assert!(check.legs(&through)[0].blocked);
-    let points = check.blocked_points(&through);
+    let points = check.check(&through).1;
     assert!(!points.is_empty());
     assert!(points.iter().all(|p| dist(*p, at(0.0, 0.0)) < 505.0));
     let clear = [at(-2500.0, 900.0), at(2500.0, 900.0)];
     assert_eq!(check.legs(&clear), [LegCheck::default()]);
-    assert!(check.blocked_points(&clear).is_empty());
+    assert!(check.check(&clear).1.is_empty());
 }
 
 #[test]
@@ -353,7 +352,7 @@ fn a_mesh_is_sealed_on_disk_and_opens_only_for_its_charts_and_key() {
         .0;
     let charts = ChartSetIdentity::new("set", 7);
     let key = [9u8; 32];
-    store::write_mesh(&path, charts, Some(&key), &mesh).expect("writes");
+    store::write_mesh(&path, charts, Some(&key), &mesh, &[]).expect("writes");
 
     let raw = std::fs::read(&path).expect("reads");
     assert_eq!(&raw[..8], b"MIVNAVS1");
@@ -389,7 +388,7 @@ fn a_plaintext_mesh_is_refused_once_there_is_a_key() {
         .expect("meshes")
         .0;
     let charts = ChartSetIdentity::new("free", 1);
-    store::write_mesh(&path, charts, None, &mesh).expect("writes");
+    store::write_mesh(&path, charts, None, &mesh, &[]).expect("writes");
     assert!(store::open(&path, charts, None).is_ok());
     assert!(store::open(&path, charts, Some(&[9; 32])).is_err());
 }
@@ -454,7 +453,7 @@ fn ways_agree_with_a_search_of_all_the_water() {
         let mesh = meshed(&cell);
         let found = &ways(&mesh, &[], 1).expect("a way")[0];
         assert!(!found.relaxed);
-        let (layer, none) = (mesh.layer(&params()), HashSet::new());
+        let (layer, none) = (mesh.layer(&params()), Default::default());
         let search = search::Search::new(&layer, &none);
         let (from, to) = (found.points[0], found.points[found.points.len() - 1]);
         let ends = search.ends(from, to, 100.0).expect("both in the water");
@@ -584,4 +583,147 @@ fn every_way_is_shown_while_it_takes_shape() {
     }
     // Never more than asked for.
     assert!(shown(1).0.iter().all(|s| s.len() == 1));
+}
+
+/// One leg's verdict, for a 2.8 m boat.
+fn verdict(cells: &[&Cell], margin: f64, from: P, to: P) -> LegCheck {
+    let params = ConstraintParams {
+        lateral_margin_m: margin,
+        ..boat(2.8)
+    };
+    RouteCheck::new(cells, &params).legs(&[from, to])[0]
+}
+
+/// A chart of 1:`scale` covering `half` metres round `east`.
+fn chart(scale: u32, east: f64, half: f64, things: Vec<Feature>) -> Cell {
+    let covered = [("CATCOV", AttrValue::Int(1))];
+    let mut f = vec![area("M_COVR", east, 0.0, half, &covered)];
+    f.extend(things);
+    fixtures::cell_of(f, scale)
+}
+
+#[test]
+fn the_finest_chart_decides() {
+    // The coarse one draws land everywhere, the fine one water in the middle.
+    let coarse = chart(
+        90_000,
+        0.0,
+        3000.0,
+        vec![area("LNDARE", 0.0, 0.0, 3000.0, &[])],
+    );
+    let fine = chart(12_000, 0.0, 1000.0, vec![depth(0.0, 1000.0, 10.0, 20.0)]);
+    let both = [&coarse, &fine];
+    let hit = |from, to| verdict(&both, 0.0, at(from, 0.0), at(to, 0.0)).blocked;
+    assert!(!hit(-900.0, 900.0));
+    // A leg that only just leaves the fine chart is on the coarse one's land.
+    assert!(hit(-900.0, 1001.0));
+    assert!(!hit(-900.0, 999.0));
+    // Where the land begins is the fine chart's edge, not an outline.
+    let route = [at(0.0, 0.0), at(1500.0, 0.0)];
+    let (_, points) = RouteCheck::new(&both, &boat(2.8)).check(&route);
+    assert!((dist(points[0], at(1000.0, 0.0))) < 3.0, "{points:?}");
+}
+
+#[test]
+fn no_crack_between_two_fine_charts() {
+    let coarse = chart(
+        90_000,
+        0.0,
+        3000.0,
+        vec![area("LNDARE", 0.0, 0.0, 3000.0, &[])],
+    );
+    let side = |east: f64| chart(12_000, east, 1000.0, vec![depth(east, 1000.0, 10.0, 20.0)]);
+    let (west, near, far) = (side(-1000.0), side(1000.02), side(1001.0));
+    let leg = (at(-900.0, -300.0), at(900.0, 200.0));
+    assert!(!verdict(&[&coarse, &west, &near], 0.0, leg.0, leg.1).blocked);
+    // A metre between them is no crack: nobody but the coarse one knows it.
+    assert!(verdict(&[&coarse, &west, &far], 0.0, leg.0, leg.1).blocked);
+}
+
+#[test]
+fn a_margin_grows_what_blocks() {
+    let rock = [("VALSOU", AttrValue::Float(1.0))];
+    let (lat, lon) = (LAT + 20.0 * DLAT, LON);
+    let long = fixtures::line("SLCONS", LAT - 40.0 * DLAT, LON, &[]);
+    let cell = sea(vec![fixtures::point("UWTROC", lat, lon, &rock), long]);
+    let hit = |margin| verdict(&[&cell], margin, at(-2000.0, 0.0), at(2000.0, 0.0)).blocked;
+    // The rock is 20 m off the leg, the quay 40 m.
+    assert!(!hit(0.0) && !hit(18.0) && hit(22.0));
+    let south = |margin| verdict(&[&cell], margin, at(-2000.0, -10.0), at(50.0, -10.0)).blocked;
+    assert!(!south(28.0) && south(32.0));
+}
+
+#[test]
+fn a_kept_chart_says_what_the_whole_one_does() {
+    let mut whole = strait(vec![depth(0.0, 1000.0, 2.0, 5.0)]);
+    let soundings = fixtures::soundg(LAT, LON - 2000.0 * dlon(), &[1.0, 9.0, 40.0]);
+    whole.features.push(soundings);
+    let name = ("OBJNAM", AttrValue::Str("Somewhere".into()));
+    let entry = ("RESTRN", AttrValue::StrList(vec!["7".into()]));
+    whole
+        .features
+        .push(area("RESARE", 2000.0, 500.0, 300.0, &[name, entry]));
+    whole.features.push(depth(2000.0, 900.0, 16.0, 20.0));
+    let slim = cells::slim(&whole);
+    // The deepest water, the deep sounding and the name are gone.
+    assert_eq!(slim.features.len(), whole.features.len() - 1);
+    assert!(slim.features.iter().all(|f| f.attr("OBJNAM").is_none()));
+
+    let dir = std::env::temp_dir().join(format!("mesh-cells-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let (path, charts, key) = (dir.join("x.mesh"), ChartSetIdentity::new("x", 1), [7u8; 32]);
+    let mesh = build_mesh(extract(&[&whole]), None).expect("meshes").0;
+    let kept = [
+        ("a".to_string(), vec![]),
+        ("b".to_string(), cells::encode(&slim)),
+    ];
+    store::write_mesh(&path, charts, Some(&key), &mesh, &kept).expect("writes");
+    let file = store::open_charts(&path, charts, Some(&key)).expect("opens");
+    assert!(file.get("c").expect("reads").is_none());
+    assert!(file.get("a").is_err(), "damaged");
+    let back = file.get("b").expect("reads").expect("is there");
+    assert_eq!(*back, slim);
+    assert!(store::open_charts(&path, ChartSetIdentity::new("x", 2), Some(&key)).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    for draft in [0.5, 2.8, 9.0, 14.0] {
+        let legs = |cell: &Cell| {
+            let ring: Vec<P> = (0..200)
+                .map(|i| {
+                    at(
+                        f64::from(i * 37 % 60 - 30) * 95.0,
+                        f64::from(i * 53 % 60 - 30) * 40.0,
+                    )
+                })
+                .collect();
+            RouteCheck::new(&[cell], &boat(draft)).check(&ring)
+        };
+        assert_eq!(legs(&whole), legs(&back), "{draft}");
+    }
+}
+
+#[test]
+fn the_shore_is_as_near_as_it_is() {
+    // Many small islands, so bundles and cells are skipped and cut across.
+    let isles = (0..60).map(|i| {
+        let (x, y) = (f64::from(i * 37 % 60) * 40.0, f64::from(i * 23 % 60) * 40.0);
+        area("LNDARE", x - 1200.0, y - 1200.0, 8.0, &[])
+    });
+    let mesh = meshed(&sea(isles.collect()));
+    let layer = mesh.layer(&params());
+    let to = |s: &[i32; 4], p: P| {
+        let v = s.map(f64::from);
+        dist(super::search::nearest_on([v[0], v[1]], [v[2], v[3]], p), p)
+    };
+    for i in 0..400 {
+        let p = at(
+            f64::from(i * 71 % 400) * 6.0 - 1200.0,
+            f64::from(i * 193 % 400) * 6.0 - 1200.0,
+        );
+        let nearest = layer.shore.iter().map(|s| to(s, p)).fold(300.0, f64::min);
+        assert!((layer.clearance(p, 300.0) - nearest).abs() < 0.1);
+        // Knowing how near it is at most changes nothing.
+        let near = layer.point_cost_within(p, nearest + 1.0);
+        assert!((near.0 - layer.point_cost(p).0).abs() < 1e-3);
+    }
 }

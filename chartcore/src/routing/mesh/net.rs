@@ -12,13 +12,12 @@
 //! water does, so however coarse they are, no passage is ever lost: that is
 //! what a plain zoomed-out map cannot promise.
 
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use rayon::prelude::*;
 
 use super::layer::{Layer, CELL};
-use super::search::{End, Search};
+use super::search::{End, Ids, Search};
 use super::{dist, NONE, P};
 
 /// The smallest patch fills one of the layer's grid cells ([`CELL`]), the
@@ -120,7 +119,7 @@ impl Net {
             .map(|p| anchor(layer, members(p)))
             .collect();
 
-        let none = HashSet::new();
+        let none = Ids::default();
         let search = Search::new(layer, &none).paced(PACE_M);
         let mut half: Vec<Vec<Link>> = (0..n as u32)
             .into_par_iter()
@@ -200,9 +199,9 @@ fn steps(
         // of a mark, perhaps for nothing.
         let dear = leg.is_none_or(|c| c > dist(at, to) * DEAR * least);
         let chain = || {
-            let only = HashSet::from([p, q]);
+            let only = Ids::from_iter([p, q]);
             let kept = search.within(patch_of, &only);
-            Some(kept.chain_cost(end(at, tri), end(to, to_tri))?.0)
+            Some(kept.chain_cost(end(at, tri), end(to, to_tri), f64::MAX)?.0)
         };
         let cost = match (leg, dear.then(chain).flatten()) {
             (Some(a), Some(b)) => a.min(b),
@@ -231,7 +230,7 @@ fn strides(search: &Search, step: &Links, anchors: &[(P, u32)], p: u32) -> Vec<L
         .collect();
     let spread = rim.iter().map(|r| r.1).sum::<f64>() / rim.len().max(1) as f64;
     let rings = if spread > WIDE_M { WIDE_RINGS } else { 1 };
-    let mut seen: HashSet<u32> = rim.iter().map(|r| r.0).chain([p]).collect();
+    let mut seen: Ids = rim.iter().map(|r| r.0).chain([p]).collect();
     let mut out = vec![];
     for _ in 0..rings {
         let mut next: Vec<(u32, f64, f64)> = vec![];

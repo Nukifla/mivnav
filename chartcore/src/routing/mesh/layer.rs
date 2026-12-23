@@ -21,6 +21,8 @@ use crate::routing::buoyage::{IalaRegion, LateralSide};
 
 /// Lookup grid cell, world units (~350 m at 56°N).
 pub(super) const CELL: f64 = 8192.0;
+/// Pieces of shore that are looked at or skipped together.
+const BUNDLE: usize = 8;
 /// Extra cost per metre right at a shoal's edge, fading over this distance,
 /// whatever the configured preference: a route never hugs an edge for free.
 const EDGE_COST: f64 = 10.0;
@@ -124,6 +126,8 @@ pub struct Layer {
     /// (`shore[start[c]..start[c + 1]]`).
     pub(super) start: Vec<u32>,
     pub(super) shore: Vec<[i32; 4]>,
+    /// The box round every `BUNDLE` of them in a row: low corner, high corner.
+    shore_box: Vec<[i32; 4]>,
     pub(super) zones: Vec<Zone>,
     pub(super) fences: Vec<Fence>,
     /// Per grid cell, which of `near_marks` it uses (0: none). Empty when
@@ -195,6 +199,7 @@ impl Layer {
             nx,
             ny,
             start,
+            shore_box: shore.par_chunks(BUNDLE).map(around).collect(),
             shore,
             zones: vec![],
             fences: vec![],
@@ -235,15 +240,15 @@ impl Layer {
     }
 
     /// Metres to the nearest water this boat cannot use, at most `max`.
-    fn clearance(&self, p: P, max: f64) -> f64 {
+    pub(super) fn clearance(&self, p: P, max: f64) -> f64 {
         let m = metres_per_unit(p[1]);
         let u = max / m;
         let mut best = u * u;
+        let (nx, ny) = (self.nx as i64, self.ny as i64);
         let (a, b) = (
             self.cell(offset(p, [-1.0, -1.0], u)),
             self.cell(offset(p, [1.0, 1.0], u)),
         );
-        let (nx, ny) = (self.nx as i64, self.ny as i64);
         let (x0, x1) = (a.0.max(0), b.0.min(nx - 1));
         for y in a.1.max(0)..=b.1.min(ny - 1) {
             if x0 > x1 {
@@ -252,13 +257,23 @@ impl Layer {
             // Cells of a row lie side by side in `shore`.
             let from = self.start[(y * nx + x0) as usize] as usize;
             let to = self.start[(y * nx + x1) as usize + 1] as usize;
-            for s in &self.shore[from..to] {
-                let (cx, cy) = (s[0] as f64, s[1] as f64);
-                let (dx, dy) = ((s[2] - s[0]) as f64, (s[3] - s[1]) as f64);
-                let t = ((p[0] - cx) * dx + (p[1] - cy) * dy) / (dx * dx + dy * dy).max(1e-9);
-                let t = t.clamp(0.0, 1.0);
-                let d = (p[0] - cx - t * dx).powi(2) + (p[1] - cy - t * dy).powi(2);
-                best = best.min(d);
+            for k in from / BUNDLE..to.div_ceil(BUNDLE) {
+                let b = &self.shore_box[k];
+                let off = |i: usize| {
+                    let (lo, hi) = (f64::from(b[i]) - p[i], p[i] - f64::from(b[i + 2]));
+                    lo.max(hi).max(0.0)
+                };
+                if off(0).powi(2) + off(1).powi(2) >= best {
+                    continue;
+                }
+                for s in &self.shore[from.max(k * BUNDLE)..to.min((k + 1) * BUNDLE)] {
+                    let (cx, cy) = (s[0] as f64, s[1] as f64);
+                    let (dx, dy) = ((s[2] - s[0]) as f64, (s[3] - s[1]) as f64);
+                    let t = ((p[0] - cx) * dx + (p[1] - cy) * dy) / (dx * dx + dy * dy).max(1e-9);
+                    let t = t.clamp(0.0, 1.0);
+                    let d = (p[0] - cx - t * dx).powi(2) + (p[1] - cy - t * dy).powi(2);
+                    best = best.min(d);
+                }
             }
         }
         best.sqrt() * m
@@ -293,13 +308,19 @@ impl Layer {
     /// `(extra cost per metre, clearance in metres)` at a point: nearness
     /// to shoals and the wrong side of marks.
     pub(super) fn point_cost(&self, p: P) -> (f64, f64) {
+        self.point_cost_within(p, f64::MAX)
+    }
+
+    /// The same where the nearest shoal is known to be `reach` off at most
+    /// (or too far off to matter): there is no need to look farther.
+    pub(super) fn point_cost_within(&self, p: P, reach: f64) -> (f64, f64) {
         let w = &self.params.weights;
         let margin = self.params.lateral_margin_m;
         let far = w.shoal_radius_m.max(margin).max(20.0);
         if self.quiet_at(p) {
             return (0.0, far);
         }
-        let d = self.clearance(p, far);
+        let d = self.clearance(p, far.min(reach));
         let mut c = EDGE_COST * (1.0 - d / EDGE_M).max(0.0);
         if w.shoal_radius_m > 0.0 {
             c += w.shoal * (1.0 - d / w.shoal_radius_m).max(0.0);
@@ -911,5 +932,40 @@ fn shoreline(
             next[i] += 1;
         }
     }
+    // Within a cell what lies together comes together (Z-order), for the
+    // bundles' boxes to be small.
+    let mut rest = &mut sorted[..];
+    let mut cells = vec![];
+    for i in 0..nx * ny {
+        let (cell, after) = rest.split_at_mut((start[i + 1] - start[i]) as usize);
+        if cell.len() > BUNDLE {
+            cells.push(cell);
+        }
+        rest = after;
+    }
+    cells.into_par_iter().for_each(|cell| {
+        cell.sort_by_cached_key(|s| {
+            let bit = |k: usize| {
+                let mid = (f64::from(s[k]) + f64::from(s[k + 2])) / 2.0 - origin[k];
+                (mid.rem_euclid(CELL) / CELL * 256.0) as u32
+            };
+            let (x, y) = (bit(0), bit(1));
+            (0..8).fold(0, |z, i| {
+                z | (x >> i & 1) << (2 * i) | (y >> i & 1) << (2 * i + 1)
+            })
+        });
+    });
     (start, sorted)
+}
+
+/// The box round some edges.
+fn around(edges: &[[i32; 4]]) -> [i32; 4] {
+    let mut b = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+    for s in edges {
+        for k in 0..2 {
+            b[k] = b[k].min(s[k]).min(s[k + 2]);
+            b[k + 2] = b[k + 2].max(s[k]).max(s[k + 2]);
+        }
+    }
+    b
 }
