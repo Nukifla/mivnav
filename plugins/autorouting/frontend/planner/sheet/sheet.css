@@ -293,6 +293,10 @@
   text-align: left;
   border-radius: 10px;
 }
+/* Nothing stands before it on a phone: in line with the numbers. */
+[data-device="phone"] .ps-title {
+  padding-left: calc(var(--px) - 6px);
+}
 .ps-title b {
   font-size: 17px;
   font-weight: 600;

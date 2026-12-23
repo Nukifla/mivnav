@@ -16,14 +16,14 @@ const icon = (m: SheetModel): number => (m.pc() ? 18 : 21);
 export function CloseButton(p: { m: SheetModel }): JSX.Element {
   return (
     <Show
-      when={!p.m.sailing()}
+      when={p.m.phone() || !p.m.sailing()}
       fallback={
         <button type="button" class="ps-txt" onClick={() => p.m.leave()}>
           Cancel
         </button>
       }
     >
-      <IconButton label="Close" hint="Esc" onClick={() => p.m.leave()}>
+      <IconButton label={p.m.sailing() ? "Cancel" : "Close"} hint="Esc" onClick={() => p.m.leave()}>
         <X size={icon(p.m)} />
       </IconButton>
     </Show>
@@ -121,7 +121,9 @@ export function Head(p: { m: SheetModel }): JSX.Element {
   return (
     <>
       <div class="ps-top">
-        <CloseButton m={m} />
+        <Show when={!m.phone()}>
+          <CloseButton m={m} />
+        </Show>
         <button
           type="button"
           class="ps-title"
@@ -147,6 +149,10 @@ export function Head(p: { m: SheetModel }): JSX.Element {
           <IconButton label="Redo" hint="Ctrl Shift Z" onClick={() => m.planner.redo()}>
             <Redo size={18} />
           </IconButton>
+        </Show>
+        {/* A phone's thumb is on the right. */}
+        <Show when={m.phone()}>
+          <CloseButton m={m} />
         </Show>
       </div>
       <Numbers m={m} />
