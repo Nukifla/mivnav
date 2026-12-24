@@ -16,11 +16,14 @@ import { obscuredFromRects, SHEET_MAX_FRACTION, type ObscuredEdges } from "../ch
  * fraction of the sheet's height showing when it opens. */
 export const INFO_SHEET_PEEK = 0.5;
 
+/** It opens at least this far, px: down to and including the button row. */
+export const INFO_SHEET_MIN_PX = 280;
+
 /** The desktop info card's horizontal box, container px: InfoPanel's
- * `left-3.5 w-[258px]`. Stated twice (Tailwind needs the literals); pinned by
+ * `left-3.5 w-[300px]`. Stated twice (Tailwind needs the literals); pinned by
  * surface.test.ts. */
 export const INFO_CARD_LEFT_PX = 14;
-export const INFO_CARD_WIDTH_PX = 258;
+export const INFO_CARD_WIDTH_PX = 300;
 
 /** The smallest box (px per axis) a fit is left to frame. MapLibre refuses a
  * fit outright (warns, camera doesn't move) when padding eats the whole
@@ -55,7 +58,7 @@ export function predictInfoCover(args: {
   navBand?: { bottom: number };
 }): Cover {
   if (!args.compact) return { top: 0, bottom: 0, left: INFO_CARD_LEFT_PX + INFO_CARD_WIDTH_PX };
-  const sheetTop = args.viewportHeight * (1 - SHEET_MAX_FRACTION * INFO_SHEET_PEEK);
+  const sheetTop = args.viewportHeight - Math.max(INFO_SHEET_MIN_PX, args.viewportHeight * SHEET_MAX_FRACTION * INFO_SHEET_PEEK);
   return { ...obscuredFromRects({ ...args, sheet: { top: sheetTop } }), left: 0 };
 }
 

@@ -170,6 +170,14 @@ describe("sheetSnaps — the detent declaration → offsets", () => {
     );
   });
 
+  test("minShown keeps the lowest detent from cutting off what it must show", () => {
+    const at = (sheetHeight: number) =>
+      sheetSnaps({ detents: [0.5, 1], sheetHeight, peekHeight: 0, hasPeek: false, minShown: 280 });
+    expect(at(800)).toEqual([0, 400]);
+    expect(at(400)).toEqual([0, 120]);
+    expect(at(250)).toEqual([0]);
+  });
+
   test("a peek slot with no explicit detents derives a measured [full, peek]", () => {
     // Weather: the peek offset is how much sheet sits BELOW the peek region.
     expect(sheetSnaps({ sheetHeight: 500, peekHeight: 120, hasPeek: true })).toEqual([0, 380]);
