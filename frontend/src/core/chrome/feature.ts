@@ -18,41 +18,28 @@ import type { ChartSettings } from "../style/settings";
 import type { DatasetParamsRegistry } from "../settings/datasetParams";
 
 /**
- * One descriptor per controllable map LAYER, so the Layers panel renders
- * every one uniformly. Deliberately NOT the chart's imperative {@link Overlay}
- * — see docs/architecture/app-feature-registry.md.
+ * A map layer a plugin puts in the fixed order (`layerOrder`, ../style/look.ts).
+ * The app reads only `id`: nothing switches or fades a layer from outside, the
+ * rest is what plugins already pass.
  */
-export interface MapLayer {
+export interface OverlayControl {
   id: string;
   label: string;
-  /** Is the layer currently shown. */
   visible: () => boolean;
-  /** Show/hide it — the ONLY thing the panel toggle does (never a mode change). */
   setVisible: (v: boolean) => void;
-  /** Present only for layers that support an opacity blend (the ENC groups, the
-   * weather wash, satellite imagery). Absent ⇒ the panel draws a toggle alone. */
   opacity?: () => number;
   setOpacity?: (v: number) => void;
-  /** Optional availability/cascade gate — false greys the row out (nothing
-   * today uses it, but a future "needs a baked set" layer would). */
   enabled?: () => boolean;
-  /** PINNED topmost, never reordered — own-ship. Absent/false ⇒ freely
-   * reorderable. See docs/architecture/app-feature-registry.md. */
-  pinned?: boolean;
 }
 
-/** @deprecated Old name for {@link MapLayer}; kept for source compat. */
-export type OverlayControl = MapLayer;
-
 /**
- * The live app-state an overlay's descriptor builder closes over — same
+ * The live app-state an `overlayControls` builder closes over — same
  * shape-of-deps pattern as `commands: (deps: CommandDeps) => Command[]`.
  */
 export interface OverlayControlDeps {
   settings: Accessor<ChartSettings>;
   setSettings: (patch: Partial<ChartSettings>) => void;
-  /** Weather's wash is visible while its mode is open even before
-   * `keepVisible` is set. Matches `modes.active`. */
+  /** Matches `modes.active`. */
   activeMode: () => string | null;
 }
 
@@ -86,8 +73,8 @@ export interface AppFeatureSpec {
   /** Dashboard widget KINDS this feature adds (beyond the built-in `WIDGETS`). */
   widgets?: readonly Widget[];
   settings?: FeatureSettings;
-  /** The Layers-panel OVERLAY controls this feature contributes — a builder,
-   * like `commands`, so a descriptor can close over live app state. */
+  /** The layers this feature adds to the fixed order. For plugins: the app's
+   * own are named in `LAYER_ORDER`. */
   overlayControls?: (deps: OverlayControlDeps) => OverlayControl[];
 }
 
@@ -175,8 +162,7 @@ export const featureDatasetParams = (features: readonly AppFeature[]): DatasetPa
     {},
   );
 
-/** The Layers-panel OVERLAY controls features contribute, concatenated with
- * App's base list and handed straight to `LayersPanel`. */
+/** The layers plugins add to the fixed order. */
 export const featureOverlayControls = (
   features: readonly AppFeature[],
   deps: OverlayControlDeps,

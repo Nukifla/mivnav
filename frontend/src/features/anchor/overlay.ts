@@ -122,8 +122,8 @@ export function anchorFeatures(scene: AnchorScene): FeatureCollection {
 const RATIO = 2;
 const ICON_PX = 22;
 const PAD = 2;
-/** Lucide's `anchor` (ISC), the same glyph the Layers panel and POI
- * anchorage use, so an anchor reads as one thing across the app. */
+/** Lucide's `anchor` (ISC), the same glyph POI
+ * anchorages use, so an anchor reads as one thing across the app. */
 const ANCHOR_PATHS = ["M12 6v16", "m19 13 2-1a9 9 0 0 1-18 0l2 1", "M9 11h6"];
 
 const iconId = (tone: WatchTone) => `anchor-glyph-${tone}`;

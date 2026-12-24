@@ -61,11 +61,9 @@ import { dismissTopBackLayer, startBackStack, useBackDismiss } from "./core/chro
 import { dismissOnEscape, isFreeEscape } from "./core/chrome/escape";
 import { createChartKeyNav, domScrolls } from "./core/map/keyNav";
 import Rail from "./core/chrome/Rail";
-import LayersPanel from "./core/chrome/LayersPanel";
 import { createRegistry } from "./core/chrome/registry";
 import {
   type AppFeature,
-  type MapLayer,
   coreFeatures,
   featureCommands,
   featureDatasetParams,
@@ -112,8 +110,7 @@ import { adoptDefaultProfile, settingsFromProfile, takeBootDefaultProfile } from
 import Sidebar from "./core/settings/Sidebar";
 import { createSignalK } from "./core/signalk";
 import { applyPalette } from "./core/style/palette";
-import { ENC_GROUPS, encGroupLayerId, type EncGroupId } from "./core/style/encGroups";
-import { orderMapLayers } from "./core/layers/mapLayerOrder";
+import { layerOrder, themeOf, themePatch, withFixedLayers, type ThemeId } from "./core/style/look";
 import type { ChartSettings } from "./core/style/settings";
 
 /**
@@ -156,9 +153,10 @@ const App: Component = () => {
   // settingsFromProfile is the coercer: a stored settings blob and a profile
   // blob are the same opaque document, so the field-by-field robustness the
   // profile path always had now guards the device key too. See profiles.ts.
-  const [settings, setSettings] = deviceSetting<ChartSettings>("settings", {
+  const [stored, setSettings] = deviceSetting<ChartSettings>("settings", {
     coerce: settingsFromProfile,
   });
+  const settings = createMemo(() => withFixedLayers(stored()));
   // First boot, once: a device that has run before never re-asks, so an admin
   // changing the default later can't stomp a device that has sailed with its
   // own settings. Resolves even offline — see adoptDefaultProfile. Normally
@@ -210,11 +208,6 @@ const App: Component = () => {
     coerce: (raw) => coerceBoolean(raw, false),
   });
   const [fpsDebug, setFpsDebug] = deviceSetting<boolean>("fpsDebug", {
-    coerce: (raw) => coerceBoolean(raw, false),
-  });
-  // Lat/long graticule — a navigation aid, not debug; spacing adapts to zoom
-  // (core/graticule.ts). Off by default.
-  const [showGrid, setShowGrid] = deviceSetting<boolean>("showGrid", {
     coerce: (raw) => coerceBoolean(raw, false),
   });
   // Closed on every load — a permanent sidebar ate too much chart for what's
@@ -397,8 +390,8 @@ const App: Component = () => {
   // tracks what was actually baked, not a static guess.
   const osmWorld = createOsmWorld();
   // Ship track, from SignalK's History API (nothing recorded locally). Takes
-  // `settings` because both gates (poll at all, and the window) are settings;
-  // off by default so a boat with no history plugin never requests. `self`
+  // `settings` for the window; a boat with no history plugin answers once and
+  // is not asked again. `self`
   // draws the newest stretch on live, between polls.
   const track = createTrack({
     settings,
@@ -406,8 +399,7 @@ const App: Component = () => {
     routes: { client: routesClient, notify: (n) => notices.push(n), edit: routeDraw.model.edit },
   });
   // Notices to Mariners (Danish EfS/NW from the backend's Niord snapshot):
-  // overlay + Layers row + per-family filters. Inert while `showNotices` is
-  // off (no poll, no source). `noticesToMariners.client` is the shared store the info
+  // overlay + per-family filters. `noticesToMariners.client` is the shared store the info
   // provider / list panel read. Not `notices`: that is the arrival strip.
   // `showHits`/`beforeOpenList` close over signals declared further down —
   // only ever called after mount, by which time they exist.
@@ -510,8 +502,6 @@ const App: Component = () => {
     ...pluginFeatures(pluginInstances),
     satellite.feature,
     osmWorld.feature,
-    // Past track sits at the end: only contributes an overlay/Layers row/one
-    // setting, so its position affects nothing but the order of those two.
     noticesToMariners.feature,
     buddies.feature,
     marks.feature,
@@ -579,7 +569,6 @@ const App: Component = () => {
   );
   // Saved-route manager, opened from the rail's Tools menu.
   const [routesOpen, setRoutesOpen] = createSignal(false);
-  const [layersOpen, setLayersOpen] = createSignal(false);
   // Settings, Routes and the Notices list all dock left on desktop (shrink
   // the map) — two at once would eat the chart, so opening one closes the
   // others (the notices list's own opener does the same via
@@ -626,68 +615,12 @@ const App: Component = () => {
     run: (r: { id: string }) => void followSaved(r),
   };
 
-  // THE GENERIC MAP-LAYER REGISTRY — one `MapLayer` per controllable layer,
-  // default bottom→top: ENC groups, wash overlays, own-ship pinned topmost.
-  // Own-ship is never reordered and never in persisted `layerOrder` — never
-  // lose your own boat (layers/overlay.ts).
-  const overlayControlDeps = {
-    settings,
-    setSettings: (patch: Partial<ChartSettings>) => setSettings((s) => ({ ...s, ...patch })),
-    activeMode: modes.active,
-  };
-  const patchGroup = (group: EncGroupId, patch: { visible?: boolean; opacity?: number }) =>
-    setSettings((s) => ({
-      ...s,
-      encGroups: { ...s.encGroups, [group]: { ...s.encGroups[group], ...patch } },
-    }));
-  const encGroupLayers: MapLayer[] = ENC_GROUPS.map((g) => ({
-    id: encGroupLayerId(g.id),
-    label: g.label,
-    visible: () => settings().encGroups[g.id].visible,
-    setVisible: (v) => patchGroup(g.id, { visible: v }),
-    opacity: () => settings().encGroups[g.id].opacity,
-    setOpacity: (v) => patchGroup(g.id, { opacity: v }),
-  }));
-  // Base OSM layer: a themed vector basemap baked server-side and served
-  // from /api/osm_world/tiles — needs no boat internet, only a prior bake
-  // (CLAUDE.md: no cellular link). `id` stays "osm" — a stable layer-list
-  // identity saved orderings key on, not a MapLibre layer id.
-  const osmBaseLayer: MapLayer = {
-    id: "osm",
-    label: "OpenStreetMap basemap",
-    visible: () => settings().showOsmBase,
-    setVisible: (v) => setSettings((s) => ({ ...s, showOsmBase: v })),
-  };
-  const openSeaMapLayer: MapLayer = {
-    id: "openseamap",
-    label: "OpenSeaMap seamarks",
-    visible: () => settings().showOpenSeaMap,
-    setVisible: (v) => setSettings((s) => ({ ...s, showOpenSeaMap: v })),
-  };
-  const ownShipLayer: MapLayer = {
-    id: "own-ship",
-    label: "Own ship",
-    pinned: true,
-    visible: () => true,
-    setVisible: () => {},
-  };
-  const mapLayers: MapLayer[] = [
-    osmBaseLayer,
-    ...encGroupLayers,
-    openSeaMapLayer,
-    ...featureOverlayControls(features, overlayControlDeps),
-    ownShipLayer,
-  ];
-  const orderedLayers = createMemo(() => orderMapLayers(mapLayers, settings().layerOrder));
-  const setLayerOrder = (ids: string[]) => setSettings((s) => ({ ...s, layerOrder: ids }));
-  // null while layerOrder is empty (default), so the reorder pass is skipped
-  // and the stack stays byte-identical to today.
-  const bandOrder = createMemo<string[] | null>(() =>
-    settings().layerOrder.length === 0
-      ? null
-      : orderedLayers()
-          .filter((l) => !l.pinned)
-          .map((l) => l.id),
+  const bandOrder = layerOrder(
+    featureOverlayControls(features, {
+      settings,
+      setSettings: (patch) => setSettings((s) => ({ ...s, ...patch })),
+      activeMode: modes.active,
+    }).map((l) => l.id),
   );
 
   // Coercer runs every boot; seedDefaults is only a first-run guess (density
@@ -778,6 +711,8 @@ const App: Component = () => {
   // The new dashboard (core/shell), or the old rail and board: a switch in
   // Settings → Dashboard until the old one goes.
   const newUi = createMemo(() => shellOn(chrome));
+  const theme = () => themeOf(settings());
+  const setTheme = (id: ThemeId) => setSettings((s) => ({ ...s, ...themePatch(id) }));
   const menuItems = shellMenu({
     openPalette: () => setPaletteOpen(true),
     openRoutes,
@@ -785,8 +720,8 @@ const App: Component = () => {
     openBuddies: buddies.list.show,
     openMarks: marks.list.show,
     openSettings,
-    palette: () => settings().palette,
-    setPalette: (palette) => setSettings((s) => ({ ...s, palette })),
+    theme,
+    setTheme,
     cpaMode: cpaMode.mode,
     setCpaMode: cpaMode.setMode,
     keyOf: (id) => {
@@ -945,8 +880,6 @@ const App: Component = () => {
         onDebugCells={setDebugCells}
         fpsDebug={fpsDebug()}
         onFpsDebug={setFpsDebug}
-        showGrid={showGrid()}
-        onShowGrid={setShowGrid}
         sets={allSets()}
         disabledSets={disabledSets()}
         onToggleSet={toggleSet}
@@ -1025,7 +958,6 @@ const App: Component = () => {
           debugTiles={debugTiles}
           debugCells={debugCells}
           fpsDebug={fpsDebug}
-          showGrid={showGrid}
           modes={modes}
           measure={measure.model}
           regionDraw={regionDraw.model}
@@ -1039,8 +971,6 @@ const App: Component = () => {
           vesselActions={buddies.vesselActions}
           onToggleWindUnit={toggleWindUnit}
           reg={reg}
-          onLayers={() => setLayersOpen(true)}
-          layersOpen={layersOpen}
           onSearch={() => setSearchOpen(true)}
           onMenu={() => (newUi() && !shell.ctx.yielded() ? shell.openMenu : null)}
           onCenterChange={setMapCenter}
@@ -1195,27 +1125,12 @@ const App: Component = () => {
           onMarks={marks.list.show}
           activeMode={modes.active}
           onMode={modes.toggle}
-          onLayers={() => setLayersOpen(true)}
-          layersOpen={layersOpen}
           cpaMode={cpaMode.mode}
           onCpaMode={cpaMode.setMode}
-          palette={() => settings().palette}
-          onPalette={(palette) => setSettings((s) => ({ ...s, palette }))}
+          theme={theme}
+          onTheme={setTheme}
         />
       </Show>
-
-      <LayersPanel
-        open={layersOpen()}
-        onOpenChange={setLayersOpen}
-        reg={settingsReg}
-        settings={settings}
-        onSettings={(patch) => setSettings((s) => ({ ...s, ...patch }))}
-        layers={orderedLayers()}
-        onReorder={setLayerOrder}
-        onMoreSettings={openSettings}
-        showGrid={showGrid()}
-        onShowGrid={setShowGrid}
-      />
 
       {/* The command palette — over everything, its own dimmed overlay. Ctrl/Cmd-K
           (above) and the rail-foot launcher both open it. */}

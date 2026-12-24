@@ -4,7 +4,7 @@
 
 import { batch, createSignal, type Accessor } from "solid-js";
 import { PALETTES, type Palette } from "./style/colors";
-import { coerceEncGroups } from "./style/encGroups";
+import { FIXED_LAYERS } from "./style/look";
 import { DEFAULT_SETTINGS, normalizedContours, type ChartSettings } from "./style/settings";
 import { coercePluginSettings } from "./pluginSettings";
 
@@ -92,6 +92,7 @@ export async function saveProfile(
   layoutName?: string | null,
 ): Promise<Profile> {
   const body: Record<string, unknown> = { ...settings };
+  for (const field of Object.keys(FIXED_LAYERS)) delete body[field];
   if (layoutName) body.layoutName = layoutName;
   return request<Profile>(`${BASE}/${encodeURIComponent(name.trim())}`, {
     method: "PUT",
@@ -125,16 +126,6 @@ function pickBoolean(raw: Record<string, unknown>, key: keyof ChartSettings, fal
   return typeof value === "boolean" ? value : fallback;
 }
 
-/** `{layer id: visible}`, non-boolean entries dropped. */
-function coercePluginLayers(raw: unknown): Record<string, boolean> {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, boolean> = {};
-  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === "boolean") out[id] = v;
-  }
-  return out;
-}
-
 /** An opaque stored blob, coerced into usable settings. A missing/wrong-typed
  * field falls back to `DEFAULT_SETTINGS` — NOT live settings — and
  * `normalizedContours` runs here so a bad contour order never reaches the renderer. */
@@ -145,6 +136,7 @@ export function settingsFromProfile(blob: unknown): ChartSettings {
       : {};
   const palette = raw.palette;
   const merged: ChartSettings = {
+    ...FIXED_LAYERS, // whatever an old blob says about them
     // Validated: an unknown palette would key `S52_PALETTES` to undefined.
     palette: PALETTES.includes(palette as Palette)
       ? (palette as Palette)
@@ -155,28 +147,12 @@ export function settingsFromProfile(blob: unknown): ChartSettings {
     deepDepth: pickNumber(raw, "deepDepth", DEFAULT_SETTINGS.deepDepth),
     atonIconScale: pickNumber(raw, "atonIconScale", DEFAULT_SETTINGS.atonIconScale),
     ownShipScale: pickNumber(raw, "ownShipScale", DEFAULT_SETTINGS.ownShipScale),
-    showText: pickBoolean(raw, "showText", DEFAULT_SETTINGS.showText),
-    showAtonText: pickBoolean(raw, "showAtonText", DEFAULT_SETTINGS.showAtonText),
-    showLights: pickBoolean(raw, "showLights", DEFAULT_SETTINGS.showLights),
-    showLightDescriptions: pickBoolean(
-      raw,
-      "showLightDescriptions",
-      DEFAULT_SETTINGS.showLightDescriptions,
-    ),
-    showOsmBase: pickBoolean(raw, "showOsmBase", DEFAULT_SETTINGS.showOsmBase),
-    showOpenSeaMap: pickBoolean(raw, "showOpenSeaMap", DEFAULT_SETTINGS.showOpenSeaMap),
-    showPois: pickBoolean(raw, "showPois", DEFAULT_SETTINGS.showPois),
-    pluginLayers: coercePluginLayers(raw.pluginLayers),
-    showOsmOnLand: pickBoolean(raw, "showOsmOnLand", DEFAULT_SETTINGS.showOsmOnLand),
     showSatellite: pickBoolean(raw, "showSatellite", DEFAULT_SETTINGS.showSatellite),
     satelliteSource:
       typeof raw.satelliteSource === "string"
         ? raw.satelliteSource
         : DEFAULT_SETTINGS.satelliteSource,
-    satelliteOpacity: pickNumber(raw, "satelliteOpacity", DEFAULT_SETTINGS.satelliteOpacity),
-    showTrack: pickBoolean(raw, "showTrack", DEFAULT_SETTINGS.showTrack),
     trackHours: pickNumber(raw, "trackHours", DEFAULT_SETTINGS.trackHours),
-    showNotices: pickBoolean(raw, "showNotices", DEFAULT_SETTINGS.showNotices),
     noticesWarnings: pickBoolean(raw, "noticesWarnings", DEFAULT_SETTINGS.noticesWarnings),
     noticesTemporary: pickBoolean(raw, "noticesTemporary", DEFAULT_SETTINGS.noticesTemporary),
     noticesPreliminary: pickBoolean(raw, "noticesPreliminary", DEFAULT_SETTINGS.noticesPreliminary),
@@ -185,17 +161,7 @@ export function settingsFromProfile(blob: unknown): ChartSettings {
     noticesShowEnded: pickBoolean(raw, "noticesShowEnded", DEFAULT_SETTINGS.noticesShowEnded),
     // A plugin's slice via its own coercer; an unregistered one verbatim.
     pluginSettings: coercePluginSettings(raw),
-    // `layerOrder`'s members are validated to strings; a bad entry is dropped,
-    // the surviving ids still order their layers.
-    encGroups: coerceEncGroups(raw.encGroups),
-    layerOrder: Array.isArray(raw.layerOrder)
-      ? raw.layerOrder.filter((x): x is string => typeof x === "string")
-      : DEFAULT_SETTINGS.layerOrder,
-    showAisTargets: pickBoolean(raw, "showAisTargets", DEFAULT_SETTINGS.showAisTargets),
     predictorMinutes: pickNumber(raw, "predictorMinutes", DEFAULT_SETTINGS.predictorMinutes),
-    showHeadingLine: pickBoolean(raw, "showHeadingLine", DEFAULT_SETTINGS.showHeadingLine),
-    showAisGhost: pickBoolean(raw, "showAisGhost", DEFAULT_SETTINGS.showAisGhost),
-    showAisRisk: pickBoolean(raw, "showAisRisk", DEFAULT_SETTINGS.showAisRisk),
     // An old profile's cpaMode/cpaDangerNm/…/alarmSound are ignored: the
     // collision settings are the boat's now (core/collisionSettings.ts).
     windUnit: raw.windUnit === "ms" || raw.windUnit === "kn" ? raw.windUnit : DEFAULT_SETTINGS.windUnit,

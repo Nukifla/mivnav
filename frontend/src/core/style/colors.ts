@@ -184,12 +184,6 @@ export const ROUTE_WARNING_HALO = "#000000";
  *  must read as the same red as the alarm band on day or night alike. */
 export const ANCHOR_ALARM = "#dc2626";
 
-/** Lat/long graticule: a translucent grey (not a token) so it sits visually
- * *under* the chart's own linework — a reference lattice, not chart data. */
-export const GRID_LINE = "rgba(70,70,70,0.55)";
-export const GRID_LABEL = "rgba(40,40,40,0.9)";
-export const GRID_HALO = "rgba(255,255,255,0.85)";
-
 /** Wind-flow canvas trail fade colour, painted at low alpha under
  * `destination-in` — only alpha matters, hue is irrelevant. */
 export const CANVAS_FADE_MASK = "#000";

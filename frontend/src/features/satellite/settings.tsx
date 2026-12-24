@@ -1,5 +1,5 @@
-// Imagery-source picker only — visibility/opacity are now the Layers panel's
-// overlay control (features/satellite/index.ts). Filed in "Data on this
+// The imagery-source picker (the Satellite theme, core/style/look.ts, turns
+// the imagery on). Always usable, so it can be set before. Filed in "Data on this
 // chart" beside Chart sets (task woqknwzy), as its own section so a build
 // without this feature just omits it instead of showing an empty heading.
 
@@ -44,7 +44,7 @@ const SatelliteSourcePicker: Component<CustomControlProps<SettingsCtx>> = (props
 
   return (
     <label class="block space-y-1">
-      <span class="text-xs text-fg-2">Imagery source</span>
+      <span class="text-xs text-fg-2">Pictures for the Satellite theme</span>
       <select
         class="w-full rounded border border-line px-2 py-1 focus:border-accent focus:outline-none disabled:opacity-40"
         disabled={props.disabled}
@@ -93,9 +93,6 @@ export const satelliteSourceSection: SettingsSection<SettingsCtx> =
     order: 65,
   });
 
-/** Greyed via `disabledWhen`, not `dependsOn` — its master toggle
- * (`showSatellite`) lives in the Layers-panel overlay control, not this
- * section, so there's no local setting to cascade from. */
 export const satelliteSettings: readonly Setting<SettingsCtx>[] = [
   defineSetting<SettingsCtx>({
     id: "satelliteSource",
@@ -104,6 +101,5 @@ export const satelliteSettings: readonly Setting<SettingsCtx>[] = [
     label: "Imagery source",
     group: SOURCE_SECTION,
     order: 10,
-    disabledWhen: (c) => !c.settings.showSatellite,
   }),
 ];

@@ -8,7 +8,7 @@ import Settings from "lucide-solid/icons/settings";
 import TriangleAlert from "lucide-solid/icons/triangle-alert";
 import { createSignal, For, Show, type Accessor, type Component, type JSX } from "solid-js";
 import { Kbd } from "../ui/Kbd";
-import type { Palette } from "../style/colors";
+import { THEMES, type ThemeId } from "../style/look";
 import type { CpaMode } from "../collisionSettings";
 import { railDensity } from "./rail-density";
 import type { Density } from "./registry";
@@ -23,24 +23,9 @@ export const CPA_MODES: readonly { id: CpaMode; label: string; title: string }[]
   { id: "tell", label: "Tell", title: "Draw CPA lines and alarm — for the whole boat" },
 ];
 
-// THEME IDS (the persistence key), not labels: `paper2`/`graphite2` are the
-// day/dusk themes now (uqolozkr); old S-52 tables stay reachable as
-// "S52-Day"/"S52-Dusk" in Settings. Same three ids in `commands.ts`'s Palette
-// command group — keep the two lists in step.
-//
-// Since 2026-09-27 (user's ask) the three roles are the Modern Paper II
-// family: the day theme, Night A (dim blue) for dusk and Night B (red,
-// dark-adapted) for night. paper2/graphite2/night stay in the Settings
-// dropdown under their own ids.
-export const PALETTE_MODES: readonly { id: Palette; label: string; title: string }[] = [
-  { id: "modern-paper-2", label: "Day", title: "Modern Paper II — full-brightness colours" },
-  { id: "modern-paper-2-night-dim", label: "Dusk", title: "Modern Paper II Night A — dimmed blue for twilight" },
-  { id: "modern-paper-2-night-red", label: "Night", title: "Modern Paper II Night B — red, preserves dark adaptation" },
-];
-
 // Chart MODES no longer live here — each is a dedicated rail button now
 // (Rail.tsx `RailToolButton`). The launcher keeps what has no better home:
-// command palette, the CPA/palette "reach in the dark" toggles, routes, the
+// command palette, the CPA/theme "reach in the dark" toggles, routes, the
 // notices list, settings.
 export const Launcher: Component<{
   density: Density;
@@ -52,8 +37,8 @@ export const Launcher: Component<{
   onMarks?: () => void;
   cpaMode?: Accessor<CpaMode>;
   onCpaMode?: (mode: CpaMode) => void;
-  palette?: Accessor<Palette>;
-  onPalette?: (palette: Palette) => void;
+  theme?: Accessor<ThemeId | "">;
+  onTheme?: (theme: ThemeId) => void;
   class: string;
   /** The trigger's height, at the rail's foot — a `rail-density.ts` scaled px
    * value the Tailwind scanner cannot see written down, so it rides `style`
@@ -127,28 +112,28 @@ export const Launcher: Component<{
               </For>
             </div>
           </Show>
-          <Show when={props.onPalette}>
+          <Show when={props.onTheme}>
             {/* Same "reach in the dark" toggle pattern as CPA above, not
                 Kobalte's SegmentedControl, so the two read as one family. */}
             <div
               class="px-2.5 pb-[5px] pt-1 font-mono text-[8px] font-bold tracking-[0.08em] text-fg-3"
-              id="palette-label"
+              id="theme-label"
             >
-              PALETTE
+              THEMES
             </div>
-            <div class="flex gap-1 px-2 pb-1.5" role="group" aria-labelledby="palette-label">
-              <For each={PALETTE_MODES}>
+            <div class="grid grid-cols-2 gap-1 px-2 pb-1.5" role="group" aria-labelledby="theme-label">
+              <For each={THEMES}>
                 {(m) => (
                   <button
                     type="button"
                     title={m.title}
-                    aria-pressed={props.palette?.() === m.id}
+                    aria-pressed={props.theme?.() === m.id}
                     class="flex-1 rounded border border-line px-1.5 py-1 text-center text-[11px]"
                     classList={{
-                      "bg-accent! text-accent-fg! border-accent!": props.palette?.() === m.id,
-                      "text-fg-2 hover:bg-chrome-2 hover:text-fg": props.palette?.() !== m.id,
+                      "bg-accent! text-accent-fg! border-accent!": props.theme?.() === m.id,
+                      "text-fg-2 hover:bg-chrome-2 hover:text-fg": props.theme?.() !== m.id,
                     }}
-                    onClick={() => props.onPalette?.(m.id)}
+                    onClick={() => props.onTheme?.(m.id)}
                   >
                     {m.label}
                   </button>
@@ -156,7 +141,7 @@ export const Launcher: Component<{
               </For>
             </div>
           </Show>
-          <Show when={props.onCpaMode || props.onPalette}>
+          <Show when={props.onCpaMode || props.onTheme}>
             <hr class="mx-0.5 my-1 border-line-2" />
           </Show>
           <Show when={props.onRoutes}>

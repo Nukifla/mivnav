@@ -131,7 +131,7 @@ describe("applySatelliteSource — inert when off", () => {
 });
 
 describe("applySatelliteSource — the add path", () => {
-  test("adds an online source ABOVE the chart + seamarks band", () => {
+  test("adds an online source", () => {
     const map = new FakeMap(withChart());
     const state: SatelliteState = { key: "" };
     applySatelliteSource(asMap(map), online(), 0.9, DAY, state);
@@ -147,27 +147,7 @@ describe("applySatelliteSource — the add path", () => {
     expect(add.layer.id).toBe("satellite");
     expect(add.layer.type).toBe("raster");
     expect(add.layer.paint["raster-opacity"]).toBe(0.9);
-    // Over the chart: openseamap is the topmost chart-style layer and nothing is
-    // above it here, so the imagery appends to the top (undefined) — directly
-    // above the chart/seamarks band. See insertBeforeId.
-    expect(add.beforeId).toBeUndefined();
     expect(state.key).toBe("online:esri");
-  });
-
-  test("inserts BELOW an existing overlay that sits above the seamarks", () => {
-    // A style with an overlay layer (a POI marker) already above openseamap: the
-    // imagery must land above the chart/seamarks band but below that overlay.
-    const withOverlay = new FakeMap({
-      styleLayers: [
-        { id: "world-earth", source: "osm-world" },
-        { id: "chart-US5-depare", source: "chart-US5" },
-        { id: "openseamap", source: "openseamap" },
-        { id: "poi-marker-dk", source: "poi-dk" },
-      ],
-      layers: ["world-earth", "chart-US5-depare", "openseamap", "poi-marker-dk"],
-    });
-    applySatelliteSource(asMap(withOverlay), online(), 1, DAY, { key: "" });
-    expect(withOverlay.addLayerCalls[0].beforeId).toBe("poi-marker-dk");
   });
 
   test("adds a baked offline source with its coverage bounds", () => {
@@ -177,21 +157,6 @@ describe("applySatelliteSource — the add path", () => {
     expect(map.addSourceCalls[0].spec.tiles).toEqual(["/api/satellite/tiles/oresund/{z}/{x}/{y}"]);
     expect(map.addSourceCalls[0].spec.bounds).toEqual([12, 55, 13, 56]);
     expect(state.key).toBe("offline:oresund:7");
-  });
-
-  test("appends to the top when the seamarks are the topmost layer, or the style is bare", () => {
-    // openseamap topmost, nothing above it → append to top (just above seamarks).
-    const osmOnly = new FakeMap({
-      styleLayers: [{ id: "world-earth", source: "osm-world" }, { id: "openseamap", source: "openseamap" }],
-      layers: ["world-earth", "openseamap"],
-    });
-    applySatelliteSource(asMap(osmOnly), online(), 1, DAY, { key: "" });
-    expect(osmOnly.addLayerCalls[0].beforeId).toBeUndefined();
-
-    // No chart layer at all → append to the top.
-    const bare = new FakeMap({ styleLayers: [{ id: "world-earth", source: "osm-world" }], layers: ["world-earth"] });
-    applySatelliteSource(asMap(bare), online(), 1, DAY, { key: "" });
-    expect(bare.addLayerCalls[0].beforeId).toBeUndefined();
   });
 });
 

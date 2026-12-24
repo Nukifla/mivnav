@@ -1,6 +1,6 @@
 // Notices to Mariners (Danish EfS / NW, from the backend's Niord snapshot —
 // efs.md). Named `…ToMariners` to stay distinct from the chrome's transient
-// arrival notices (`core/chrome/notices.ts`, `createNotices`). One AppFeature: the map overlay, its Layers-panel row, the
+// arrival notices (`core/chrome/notices.ts`, `createNotices`). One AppFeature: the map overlay, the
 // per-family filters, the info provider (tap → panel) and the palette's
 // "Notices to Mariners" command, which opens the list panel this feature
 // owns (`list`, rendered by App as <NoticesList>). Everything reads the SAME
@@ -247,16 +247,6 @@ export function createNoticesToMariners(deps: NoticesDeps): NoticesToMariners {
         sections: [noticesSection],
         datasetParams: { notices: NoticesDatasetParams },
       },
-      // Plain toggle, no opacity: the overlay carries its own time-state
-      // opacities, and a half-faded warning is worse than on or off.
-      overlayControls: (d) => [
-        {
-          id: NOTICES_OVERLAY_ID,
-          label: "Notices to Mariners",
-          visible: () => d.settings().showNotices,
-          setVisible: (v) => d.setSettings({ showNotices: v }),
-        },
-      ],
     }),
   };
 }

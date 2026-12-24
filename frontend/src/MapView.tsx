@@ -15,7 +15,6 @@ import {
 import { Dynamic } from "solid-js/web";
 import maplibregl from "maplibre-gl";
 import LocateFixed from "lucide-solid/icons/locate-fixed";
-import Layers from "lucide-solid/icons/layers";
 import SearchIcon from "lucide-solid/icons/search";
 import Maximize from "lucide-solid/icons/maximize";
 import MenuIcon from "lucide-solid/icons/menu";
@@ -83,20 +82,8 @@ import { installAtonIconLoader } from "./core/style/atonIcons";
 import { ensureNodataPattern, NODATA_PATTERN_ID } from "./core/style/nodataPattern";
 import { TEXT_FONT } from "./core/style/expr";
 import {
-  boundsContain,
-  graticuleLabels,
-  graticuleLines,
-  gridStep,
-  gridValues,
-  padBounds,
-  type GridBounds,
-} from "./core/graticule";
-import {
   DEBUG_CELL,
   DEBUG_CELL_HALO,
-  GRID_HALO,
-  GRID_LABEL,
-  GRID_LINE,
   iconRoleColors,
   markerMagenta,
   overlayColors,
@@ -223,8 +210,6 @@ interface MapViewProps {
   debugCells: Accessor<boolean>;
   /** "FPS counter" device toggle. See FpsCounter.tsx. */
   fpsDebug: Accessor<boolean>;
-  /** "Lat/long grid" overlay toggle (core/graticule.ts). */
-  showGrid: Accessor<boolean>;
   /** Chart modes (`chrome/modes.ts`). With one set, a click hits the active
    * mode before the info probe — invariant #9. Omitted, every click probes. */
   modes?: ModeState;
@@ -294,10 +279,9 @@ interface MapViewProps {
    * z-order comes from each overlay's own `z` (layers/overlay.ts), not array
    * position. */
   overlays?: readonly Overlay[];
-  /** Persisted MAP-LAYER STACK ORDER (`layers/mapLayerOrder.ts`) — reorderable
-   * band ids bottom→top, or `null` for default. Applied below the safety
-   * z-hoist so AIS/route/measure/own-ship stay on top — a reorder can never bury a vessel. */
-  bandOrder?: Accessor<string[] | null>;
+  /** The fixed layer order, bottom→top (`layerOrder`, core/style/look.ts).
+   * Applied below the safety z-hoist, so AIS/route/measure/own-ship stay on top. */
+  bandOrder?: readonly string[];
   /** FEATURE info-at-point providers (C4, `chrome/feature.ts`). Passed to
    * `attachInfoPanel` as `opts.providers`, slotting between the built-in
    * chart/point sources (which stay inside `info/attach.tsx`). */
@@ -311,10 +295,6 @@ interface MapViewProps {
    * for the PHONE tool stack. Absent → no tool stack. Toggling routes through
    * `props.modes`, so this is read-only enumeration. */
   reg?: Registry;
-  /** Open the Layers quick-panel. App owns the open state; this only asks. */
-  onLayers?: () => void;
-  /** Whether the Layers quick-panel is open — lights its tool-stack button. */
-  layersOpen?: Accessor<boolean>;
   /** Open the search overlay — same path Ctrl/Cmd-F and the command palette
    * use. Absent → no Search button. */
   onSearch?: () => void;
@@ -509,12 +489,12 @@ export function wireMap(
     "track",
   ]);
   const fixedOverlays = () => {
-    const band = new Set([...BAND_OVERLAY_IDS, ...(props.bandOrder?.() ?? [])]);
+    const band = new Set([...BAND_OVERLAY_IDS, ...(props.bandOrder ?? [])]);
     return overlays.filter((o) => !band.has(o.id));
   };
   // A band id → its live maplibre layer ids. "enc:aids" also carries the
   // sector-lights custom layer, and a plugin's overlay whatever extra layers
-  // it names (`bandLayerIds`) — appended last so a drag moves them together.
+  // it names (`bandLayerIds`) — appended last so they move together.
   const resolveLayerIds = (id: string): string[] => {
     if (id.startsWith("enc:")) {
       const ids = encGroupLayerIds(map, id.slice(4) as EncGroupId);
@@ -541,7 +521,7 @@ export function wireMap(
   };
   const applyBandOrder = () =>
     untrack(() => {
-      const order = props.bandOrder?.();
+      const order = props.bandOrder;
       if (!order || !loaded()) return;
       applyMapLayerOrder(map, order, resolveLayerIds, anchorId());
     });
@@ -557,13 +537,16 @@ export function wireMap(
       else map.moveLayer(SECTOR_LIGHTS_LAYER_ID);
     });
 
+  // The band goes below the hoisted fixed overlays, then the sector arcs back
+  // onto their ENC group.
+  const seatBand = () => {
+    applyBandOrder();
+    seatSectorLights();
+  };
   const ensureOverlays = () =>
     untrack(() => {
       ensureOverlayLayers(map, overlays, overlayCtx);
-      // Re-apply the band order below the re-seated fixed overlays (a no-op in
-      // default order), then drop the sector arcs back onto their ENC group.
-      applyBandOrder();
-      seatSectorLights();
+      seatBand();
     });
   map.on("style.load", () => {
     if (loaded()) ensureOverlays();
@@ -583,15 +566,6 @@ export function wireMap(
     if (!loaded()) map.on("render", start);
   });
   map.on("load", start);
-
-  // Re-apply when the persisted order changes (the panel's drag).
-  createEffect(() => {
-    props.bandOrder?.();
-    if (loaded()) {
-      applyBandOrder();
-      seatSectorLights();
-    }
-  });
 
   // Opening view: the boat if it has a fix, the catalog otherwise (initialView.ts).
   // A memo, not a bare accessor: a plain accessor would hand `createInitialView`
@@ -685,114 +659,10 @@ export function wireMap(
     if (loaded() && props.debugCells()) void addCellOverlay();
   });
 
-  // Lat/long graticule (core/graticule.ts). TWO SOURCES ON TWO CLOCKS: LINES
-  // are built for a PADDED envelope, refreshed on every `move` (cheap guard,
-  // no leading-edge gap); LABELS ride the view's edges, refreshed on `moveend`.
-  const GRID_SRC = "graticule";
-  const GRID_LABEL_SRC = "graticule-labels";
-  const GRID_LINE_LAYER = `${GRID_SRC}-line`;
-  const GRID_LABEL_LAYER = `${GRID_SRC}-label`;
-  /** View-spans of slack around the built line set. Bigger = rarer rebuilds,
-   * more off-screen lines. */
-  const GRID_PAD = 1;
-  /** What the line source currently holds, for the change-detection guard. */
-  let gridBuilt: { step: number; envelope: GridBounds } | undefined;
-  const removeGrid = (): void => {
-    if (typeof map.getLayer !== "function") return;
-    for (const id of [GRID_LABEL_LAYER, GRID_LINE_LAYER]) if (map.getLayer(id)) map.removeLayer(id);
-    for (const id of [GRID_LABEL_SRC, GRID_SRC]) if (map.getSource(id)) map.removeSource(id);
-    gridBuilt = undefined;
-  };
-  const gridView = (): GridBounds => {
-    const b = map.getBounds();
-    return { west: b.getWest(), east: b.getEast(), south: b.getSouth(), north: b.getNorth() };
-  };
-  /** The line geometry for a view, and the envelope it stays valid over. */
-  const gridLineData = (view: GridBounds, step: number) => {
-    const envelope = padBounds(view, GRID_PAD);
-    gridBuilt = { step, envelope };
-    return graticuleLines(gridValues(envelope, step));
-  };
-  const gridLabelData = (view: GridBounds, step: number) => graticuleLabels(view, step);
-  /** `move`: push new lines only when the view has left the envelope they were
-   * built for, or the zoom has crossed into a different step. */
-  const refreshGridLines = (): void => {
-    if (!props.showGrid() || !loaded()) return;
-    const src = map.getSource(GRID_SRC) as maplibregl.GeoJSONSource | undefined;
-    if (!src) return;
-    const view = gridView();
-    const step = gridStep(Math.abs(view.east - view.west));
-    if (gridBuilt && gridBuilt.step === step && boundsContain(gridBuilt.envelope, view)) return;
-    src.setData(gridLineData(view, step) as GeoJSON.FeatureCollection);
-  };
-  /** `moveend`: the labels ride the view's edges, so they follow the bounds. */
-  const refreshGridLabels = (): void => {
-    if (!props.showGrid() || !loaded()) return;
-    const src = map.getSource(GRID_LABEL_SRC) as maplibregl.GeoJSONSource | undefined;
-    if (!src) return;
-    const view = gridView();
-    src.setData(gridLabelData(view, gridStep(Math.abs(view.east - view.west))) as GeoJSON.FeatureCollection);
-  };
-  const addGrid = (): void => {
-    if (typeof map.getBounds !== "function" || typeof map.addSource !== "function") return;
-    if (map.getSource(GRID_SRC)) return;
-    const view = gridView();
-    const step = gridStep(Math.abs(view.east - view.west));
-    map.addSource(GRID_SRC, {
-      type: "geojson",
-      data: gridLineData(view, step),
-    } as maplibregl.GeoJSONSourceSpecification);
-    map.addSource(GRID_LABEL_SRC, {
-      type: "geojson",
-      data: gridLabelData(view, step),
-    } as maplibregl.GeoJSONSourceSpecification);
-    map.addLayer({
-      id: GRID_LINE_LAYER,
-      type: "line",
-      source: GRID_SRC,
-      paint: { "line-color": GRID_LINE, "line-width": 0.75 },
-    });
-    map.addLayer({
-      id: GRID_LABEL_LAYER,
-      type: "symbol",
-      source: GRID_LABEL_SRC,
-      layout: {
-        "text-field": ["get", "label"],
-        "text-font": TEXT_FONT,
-        "text-size": 10,
-        // Meridian labels hang below the north edge; parallel labels sit inboard
-        // of the west edge — so each rides its own line without stacking.
-        "text-anchor": ["match", ["get", "kind"], "meridian", "top", "left"],
-        "text-offset": ["match", ["get", "kind"], "meridian", ["literal", [0, 0.3]], ["literal", [0.3, 0]]],
-        "text-allow-overlap": false,
-        "text-ignore-placement": false,
-      },
-      paint: { "text-color": GRID_LABEL, "text-halo-color": GRID_HALO, "text-halo-width": 1.5 },
-    });
-  };
-  createEffect(() => {
-    if (props.showGrid() && loaded()) addGrid();
-    else removeGrid();
-  });
-  const onGridMove = () => refreshGridLines();
-  const onGridMoveEnd = () => {
-    refreshGridLines();
-    refreshGridLabels();
-  };
-  map.on("move", onGridMove);
-  map.on("moveend", onGridMoveEnd);
-  map.on("style.load", () => {
-    if (loaded() && props.showGrid()) addGrid();
-  });
-  onCleanup(() => {
-    map.off("move", onGridMove);
-    map.off("moveend", onGridMoveEnd);
-  });
-
   // Every overlay's live upkeep: one `update` effect per overlay, scoped to
   // its own tracked reads (layers/overlay.ts). Always data through setData,
   // never a style rebuild — the rule the flash bug this file exists for depends on.
-  wireOverlays(map, overlays, overlayCtx, loaded);
+  wireOverlays(map, overlays, overlayCtx, loaded, seatBand);
 
   // Hover: unconditional, not gated on the readout being configured on — a
   // signal write per mousemove is nothing, and gating it here would mean
@@ -880,7 +750,7 @@ const MAP_CTRL_BASE =
 const MAP_CTRL_HALO =
   "drop-shadow(0 0 1.5px var(--color-chrome)) drop-shadow(0 0 3px var(--color-chrome))";
 
-/** One phone map-control tool button — a chart-mode tool, or Layers. Circular,
+/** One phone map-control tool button — a chart-mode tool, or Search. Circular,
  * FAB-sized, transparent with the shared halo; accent-tinted when active. */
 const MapToolButton: Component<{
   icon: LucideIcon;
@@ -1715,7 +1585,7 @@ const MapView: Component<MapViewProps> = (props) => {
             )}
           </Show>
           {followButton()}
-          {/* Chart-mode tools + Layers, registry-driven so a feature's mode
+          {/* Chart-mode tools, registry-driven so a feature's mode
               gets a button for free — same wiring the rail used. */}
           <For each={modeList()}>
             {(mode) => (
@@ -1727,14 +1597,6 @@ const MapView: Component<MapViewProps> = (props) => {
               />
             )}
           </For>
-          <Show when={props.onLayers}>
-            <MapToolButton
-              icon={Layers}
-              label="Layers"
-              active={!!props.layersOpen?.()}
-              onClick={() => props.onLayers?.()}
-            />
-          </Show>
           {/* Same overlay Ctrl/Cmd-F and the command palette's Search entry open. */}
           <Show when={props.onSearch}>
             <MapToolButton
@@ -1775,14 +1637,6 @@ const MapView: Component<MapViewProps> = (props) => {
               />
             )}
           </For>
-          <Show when={props.onLayers}>
-            <MapToolButton
-              icon={Layers}
-              label="Layers"
-              active={!!props.layersOpen?.()}
-              onClick={() => props.onLayers?.()}
-            />
-          </Show>
           <Show when={props.onSearch}>
             <MapToolButton
               icon={SearchIcon}

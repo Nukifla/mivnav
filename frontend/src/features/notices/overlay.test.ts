@@ -282,34 +282,13 @@ describe("layer filters pick the right features", () => {
 });
 
 describe("the feature", () => {
-  test("sits between POI and the track, in the reorderable band", () => {
+  test("sits between POI and the track, in the layer band", () => {
     const ov = createNoticesOverlay({ enabled: () => true, features: () => PREPARED });
     expect(ov.z).toBe(Z.notices);
     expect(Z.notices).toBeGreaterThan(Z.poi);
     expect(Z.notices).toBeLessThan(Z.track);
     expect(Z.notices).toBeLessThan(Z.route);
     expect(ov.layerIds).toEqual([...NOTICES_LAYER_IDS, ...NOTICES_HIGHLIGHT_LAYER_IDS]);
-  });
-
-  test("one Layers-panel row drives showNotices; toggles drive the prepared data", () => {
-    createRoot((dispose) => {
-      const [settings, setSettings] = createSignal<ChartSettings>({ ...DEFAULT_SETTINGS });
-      const nm = createNoticesToMariners({
-        settings,
-        fetchStatus: async () => undefined,
-        schedule: () => () => {},
-      });
-      const rows = featureOverlayControls([nm.feature], {
-        settings,
-        setSettings: (p) => setSettings((s) => ({ ...s, ...p })),
-        activeMode: () => null,
-      });
-      expect(rows.map((r) => r.id)).toEqual(["notices"]);
-      expect(rows[0]!.visible()).toBe(true);
-      rows[0]!.setVisible(false);
-      expect(settings().showNotices).toBe(false);
-      dispose();
-    });
   });
 });
 

@@ -53,8 +53,7 @@ export {
 } from "./override";
 
 /** Settings-dropdown order (backend pre-orders). Day/dusk/night ROLES first,
- * matching Rail's hardcoded 3-way (`chrome/Launcher.tsx` `PALETTE_MODES`) —
- * those are `paper2`/`graphite2`/`night` ids, not `day`/`dusk` (task uqolozkr). */
+ * matching the menu's (`THEMES` in ../look.ts). */
 export const THEMES: readonly ThemeDef[] = [];
 
 /** Index by id — every derived map in ../colors.ts is one line with this. */

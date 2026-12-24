@@ -69,8 +69,7 @@ describe("the bundled fallback matches the backend's theme JSON", () => {
   test("same themes, same order", () => {
     expect(BUNDLED_THEMES.map((t) => t.id)).toEqual(json.map((t) => t.id as string));
     // Order is a contract, not an accident: it is the order the Settings
-    // dropdown offers palettes in, the day/dusk/night roles first for the
-    // Rail's hardcoded 3-way (`chrome/Launcher.tsx` `PALETTE_MODES`).
+    // dropdown offers palettes in, the day/dusk/night roles first.
     expect(BUNDLED_THEMES.map((t) => t.id)).toEqual(EXPECTED_IDS);
   });
 

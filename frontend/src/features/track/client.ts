@@ -78,9 +78,7 @@ export interface TrackClientDeps extends TrackClientOptions {
 
 export interface TrackClient {
   track: Accessor<Track>;
-  /** False once the server has said 501. Drives the Layers row's `enabled`,
-   * so the control greys out instead of lying about a track that cannot
-   * exist on this boat. */
+  /** False once the server has said 501: this boat keeps no track. */
   supported: Accessor<boolean>;
   refetch: () => void;
 }

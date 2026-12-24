@@ -29,8 +29,6 @@ interface SidebarProps {
   onDebugCells: (value: boolean) => void;
   fpsDebug: boolean;
   onFpsDebug: (value: boolean) => void;
-  showGrid: boolean;
-  onShowGrid: (value: boolean) => void;
   sets: ChartSet[];
   disabledSets: string[];
   onToggleSet: (id: string, enabled: boolean) => void;
@@ -99,10 +97,6 @@ const Sidebar: Component<SidebarProps> = (props) => {
         return props.fpsDebug;
       },
       onFpsDebug: (v) => props.onFpsDebug(v),
-      get showGrid() {
-        return props.showGrid;
-      },
-      onShowGrid: (v) => props.onShowGrid(v),
       get sets() {
         return props.sets;
       },
