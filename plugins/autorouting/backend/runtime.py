@@ -31,6 +31,7 @@ import threading
 from mivnav_plugin_autorouting.artifact_build import MivnavBuildRunner
 from mivnav_plugin_autorouting.autobuild import AutoBuilder
 from mivnav_plugin_autorouting.config import autorouting_config
+from mivnav_plugin_autorouting.ready import ReadyMaker
 
 from mivnav.config.model import Config
 from mivnav.feature import FeatureCtx
@@ -46,6 +47,16 @@ class RoutingRuntime:
             self._config.get,
             service=ctx.ocharts,
             installing=ctx.charts_installing,
+        )
+        #: The map kept ready for this boat.
+        self.ready = ReadyMaker(
+            self._config.get,
+            service=ctx.ocharts or (lambda: None),
+            signalk=ctx.signalk,
+            wait=lambda: (
+                self.build_busy()
+                or (ctx.charts_installing is not None and ctx.charts_installing())
+            ),
         )
 
     def artifact_build_runner(self) -> MivnavBuildRunner:
@@ -85,6 +96,7 @@ class RoutingRuntime:
         lock keeps a successor runtime's fresh runner from racing this
         one's tail."""
         self.autobuild.close()
+        self.ready.close()
         with self._build_lock:
             build, self._build = self._build, None
         if build is not None:
@@ -121,5 +133,7 @@ def build_routing_runtime(ctx: FeatureCtx) -> RoutingRuntime:
 
 def start_routing(runtime: RoutingRuntime) -> None:
     """The feature's ``startup`` hook: run the auto-build scheduler from
-    server start, not from the first routing request."""
+    server start, not from the first routing request, and get the map ready
+    for this boat."""
     runtime.autobuild.start()
+    runtime.ready.start()

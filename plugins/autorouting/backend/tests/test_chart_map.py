@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import chartcore
 import pytest
-from mivnav_plugin_autorouting import chart_map
+from mivnav_plugin_autorouting import chart_map, ready
 from mivnav_plugin_autorouting.chart_map import ChartMap, wanted
 from mivnav_plugin_autorouting.geo import Point
 from mivnav_plugin_autorouting.mivnav_artifact import READY_SUFFIX
@@ -57,12 +57,26 @@ def _map(size: int) -> ChartMap:
     return ChartMap({s: (w.file, size) for s, w in squares.items()})
 
 
-def test_all_of_a_small_map_is_opened_and_stays_open() -> None:
+def test_only_what_a_trip_may_use_is_opened() -> None:
     small = _map(1000)
-    here, there = Point(56.1, 10.3), Point(59.0, 10.6)
+    here, there = Point(56.1, 10.3), Point(57.0, 10.6)
     files = small.for_trip([here, there])
-    assert len(files) == len(small.squares) and files == small.for_trip([there, here])
-    assert small.for_trip([]) == files
+    assert files == small.for_trip([there, here]) and 9 < len(files) < len(small.squares) / 2
+    assert small.squares[chart_map._at(there)][0] in files
+    everything = small.for_trip([here, there], wide=True)
+    assert len(everything) == len(small.squares) and small.for_trip([]) == everything
+
+
+def test_with_the_whole_map_open_there_is_nothing_to_choose(monkeypatch) -> None:
+    whole = _map(1000)
+    here, there = Point(56.1, 10.3), Point(57.0, 10.6)
+    everything = whole.for_trip([])
+    monkeypatch.setattr(ChartMap, "_worth_opening", None)
+    monkeypatch.setattr(ChartMap, "_off_the_way", None)
+    assert whole.for_trip([here, there], home=everything) == everything
+    assert whole.for_trip([here, there], home=everything, wide=True) == everything
+    assert not whole.shorter_outside([here, there], 1e9, everything)
+    assert whole.for_trip([here, Point(0.0, 0.0)], home=everything) == [], "off the charts"
 
 
 @pytest.mark.parametrize("end", [Point(57.0, 10.7), Point(59.0, 10.6), Point(61.5, 4.6)])
@@ -91,6 +105,7 @@ def test_a_trip_round_a_peninsula_opens_the_way_round_it() -> None:
         land = w < 9.0 < e and south < tip
         big.sides[s] = [] if land else [(0, all_water), (1, all_water)]
     big._ways.clear()
+    big._worth.clear()
     files = big.for_trip([west, east])
     over = big.squares[chart_map._at(Point(tip + 0.3, 9.0))][0]
     assert over in files and over not in straight
@@ -133,28 +148,71 @@ def test_tidying_keeps_what_installed_charts_are_in(tmp_path: Path) -> None:
     dk, gone = _set("dk", (9.0, 56.0, 9.1, 56.1)), _set("de", (14.0, 54.0, 14.1, 54.1))
     keep = [w.file[0] for w in wanted([dk], tmp_path).values()]
     drop = [w.file[0] for w in wanted([gone], tmp_path).values()]
-    ready = [tmp_path / f"map-{i}{READY_SUFFIX}" for i in range(chart_map.READY_KEPT + 1)]
-    other = tmp_path / "dk.mesh.mivnav"
-    for path in [*keep, *drop, *ready, other]:
+    chart_map.ready_dir(tmp_path).mkdir()
+
+    def ready(squares: list[Path]) -> list[Path]:
+        names = [p.name.replace(chart_map.SQUARE_SUFFIX, READY_SUFFIX) for p in squares]
+        return [chart_map.ready_dir(tmp_path) / name for name in names]
+
+    keep, drop = [*keep, *ready(keep), tmp_path / "dk.mesh.mivnav"], [*drop, *ready(drop)]
+    drop.append(tmp_path / f"map-1{READY_SUFFIX}")  # from when it was kept by trip
+    for path in [*keep, *drop]:
         path.write_bytes(b"")
     ocharts = SimpleNamespace(sets=lambda: {"dk": dk})
-    deleted = chart_map.tidy(ocharts, tmp_path)
-    assert set(deleted) >= {p.name for p in drop} and len(deleted) == len(drop) + 1
-    assert all(p.exists() for p in [*keep, other])
+    assert sorted(chart_map.tidy(ocharts, tmp_path)) == sorted(p.name for p in drop)
+    assert all(p.exists() for p in keep) and not any(p.exists() for p in drop)
 
 
-def test_keeping_a_trip_does_not_close_the_next_ones_map(monkeypatch) -> None:
-    from mivnav_plugin_autorouting import mesh_plan
+def test_a_trip_within_what_is_open_round_the_boat_opens_nothing() -> None:
+    big = _map(chart_map.OPEN_BYTES // 40)
+    here, there = Point(56.1, 10.3), Point(57.0, 10.7)
+    home = big.round_boat(chart_map._at(here), 100 * chart_map.OPEN_BYTES // 40)
+    assert len(home) == 100
+    files = big.for_trip([here, there], home=home)
+    assert files and set(files) <= set(home)
+    far = Point(61.5, 4.6)
+    assert not set(big.for_trip([here, far], home=home)) <= set(home)
 
-    first, second = [(Path("/a"), "map 1 1", 1)], [(Path("/b"), "map 9 9", 1)]
-    searched = []
-    monkeypatch.setattr(mesh_plan, "_squares", lambda *a: (first, None))
-    monkeypatch.setattr(mesh_plan, "_boat", lambda *a: {})
-    monkeypatch.setattr(mesh_plan, "_searcher", lambda *a: lambda *b: searched.append(a))
-    monkeypatch.setattr(mesh_plan, "_open_now", second)
-    with pytest.raises(mesh_plan.MeshUnavailable):
-        mesh_plan.prepare_mesh(None, 2.0, None, _DIR, [], if_open=True)
-    assert not searched and mesh_plan._open_now == second
-    monkeypatch.setattr(mesh_plan, "_open_now", first)
-    assert mesh_plan.prepare_mesh(None, 2.0, None, _DIR, [], if_open=True) == (first, None)
-    assert len(searched) == 1
+
+def test_squares_are_made_ready_from_the_boat_outwards() -> None:
+    size = ready.BLOCK_BYTES // 20
+    big = _map(size)
+    at = chart_map._at(Point(57.0, 10.7))
+    missing, last = set(big.squares), -1
+    while missing:
+        squares, opened = ready.next_block(big, missing, at)
+        assert squares and len(opened) * size <= ready.BLOCK_BYTES
+        for x, y in squares:
+            beside = {(x + i % 3 - 1, y + i // 3 - 1) for i in range(9)}
+            assert beside & big.squares.keys() <= opened
+        nearest = min(chart_map.apart(s, at) for s in missing)
+        assert nearest >= last and min(chart_map.apart(s, at) for s in squares) == nearest
+        last = nearest
+        missing -= squares
+
+
+def test_more_of_the_map_is_opened_once_there_is_room(monkeypatch) -> None:
+    here = _map(1 << 20)
+    now, free, opened = [0.0], [3 << 30], []
+    monkeypatch.setattr(ready.memguard, "snapshot", lambda: SimpleNamespace(available=free[0]))
+    monkeypatch.setattr(ready.SERVER_RESERVE.__class__, "bytes", lambda self: 0)
+    monkeypatch.setattr(ready, "keep_home", lambda squares, *_: not opened.append(len(squares[0])))
+    monkeypatch.setattr(ready.chartcore, "mesh_has_home", lambda: bool(opened))
+    maker = ready.ReadyMaker(None, None, None, lambda: False, lambda: now[0])
+    at, told = chart_map._at(Point(56.1, 10.3)), (here, "boat")
+
+    def look(todo=frozenset()) -> bool:
+        return maker._keep_open(here, {}, None, at, told, set(todo))
+
+    whole = len(here.squares)
+    room = ready.HOME_SHARE / ready.HOME_MEMORY_PER_BYTE / (1 << 20)
+    free[0] = int(whole / 2 / room)
+    assert look() and opened[-1] < whole * 0.6
+    free[0] = int(whole / 2 / room)  # as much again, with all that is open
+    far = max(here.squares, key=lambda s: chart_map.apart(s, at))
+    assert not look({far}), "not while squares are still being made ready"
+    assert look() and opened[-1] > whole * 0.6
+    count = len(opened)
+    free[0] = int(whole / room)
+    assert not look() or opened[-1] == whole
+    assert not look() and len(opened) <= count + 1, "and no more often than it helps"

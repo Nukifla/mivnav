@@ -372,6 +372,9 @@ def test_planning_rests_so_it_cannot_hold_the_gil_for_minutes(monkeypatch) -> No
             rests.append(timeout)
             return False
 
+        def is_set(self) -> bool:
+            return False
+
     w._stop = Stop()
     monkeypatch.setattr(warm, "PLAN_SLICE_S", 0.0)
     # The Python planner; real cells plan in chartcore without the GIL.
@@ -418,3 +421,25 @@ def test_an_oversized_plan_still_reaches_the_pre_render(svc) -> None:
         assert _until(lambda: w.pretile["state"] != "not started"), w.pretile
     finally:
         w.stop()
+
+
+def test_looking_for_tiles_already_there_waits_for_a_running_request() -> None:
+    from types import SimpleNamespace
+
+    from mivnav.features.ocharts import warm
+
+    looked: list[tuple] = []
+    disk = SimpleNamespace(has=lambda *tile: bool(looked.append(tile)) or True)
+    w = warm.CellWarmer(SimpleNamespace(disk_tiles=disk, disk_version=lambda: "v"), **FAST)
+    tiles = [(12, x, 0) for x in range(100)]
+    w.note_request()
+    sweep = threading.Thread(target=warm._PretileRun(w, "v", tiles).go, args=(2,), daemon=True)
+    planning = threading.Thread(target=w._rest, args=([0.0],), daemon=True)
+    sweep.start()
+    planning.start()
+    time.sleep(0.2)
+    assert not looked and planning.is_alive()
+    w.note_done()
+    sweep.join(5.0)
+    planning.join(5.0)
+    assert len(looked) == 100 and not planning.is_alive()

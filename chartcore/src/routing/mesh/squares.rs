@@ -13,6 +13,8 @@
 
 use std::collections::HashMap;
 
+use rayon::prelude::*;
+
 use super::{Mesh, Tri, NONE};
 use crate::routing::artifact::constraints::crop_polygon;
 
@@ -69,9 +71,33 @@ pub(super) fn frame([lo, hi]: [[i32; 2]; 2]) -> Vec<[i32; 2]> {
 /// A side of a triangle on the line between two squares: lower end first.
 type Side = ([i32; 2], [i32; 2]);
 
+/// The vertices of a square's mesh that lie on lines between squares.
+pub(super) fn on_lines(mesh: &Mesh) -> Vec<[i32; 2]> {
+    mesh.verts.iter().copied().filter(|p| on_line(*p)).collect()
+}
+
+/// Is it on the outline of the square?
+pub(super) fn on_outline(s: Square, p: [i32; 2]) -> bool {
+    let [lo, hi] = corners(s);
+    let within = |k: usize| (lo[k]..=hi[k]).contains(&p[k]);
+    let edge = |k: usize| p[k] == lo[k] || p[k] == hi[k];
+    within(0) && within(1) && (edge(0) || edge(1))
+}
+
 /// One mesh of squares that lie anywhere beside each other.
 pub fn join(parts: Vec<Mesh>) -> Mesh {
+    let lines: Vec<[i32; 2]> = parts.iter().flat_map(on_lines).collect();
+    let fit = |p: Mesh| fit(p, &lines);
+    join_fitted(parts.into_par_iter().map(fit).collect()).0
+}
+
+/// One mesh of squares cut to [`fit`], and where each one's triangles begin
+/// (and the last one's end). They stay in the order they had in the square.
+pub(super) fn join_fitted(parts: Vec<Mesh>) -> (Mesh, Vec<u32>) {
     let mut out = Mesh::default();
+    out.verts.reserve(parts.iter().map(|p| p.verts.len()).sum());
+    out.tris.reserve(parts.iter().map(|p| p.tris.len()).sum());
+    let mut starts = vec![0];
     let mut ids: HashMap<[i32; 2], u32> = HashMap::new();
     for part in parts {
         let first = out.tris.len() as u32;
@@ -96,30 +122,44 @@ pub fn join(parts: Vec<Mesh>) -> Mesh {
             ..*t
         }));
         out.marks.extend(part.marks);
+        starts.push(out.tris.len() as u32);
     }
     out.marks.sort_unstable();
     out.marks.dedup();
-    share_vertices(&mut out, &ids);
     link(&mut out);
-    out
+
+    (out, starts)
 }
 
 /// Per line between squares (axis, where), the places of vertices along it.
-fn lines(ids: &HashMap<[i32; 2], u32>) -> HashMap<(usize, i32), Vec<(i32, u32)>> {
-    let mut lines: HashMap<(usize, i32), Vec<(i32, u32)>> = HashMap::new();
-    for (p, id) in ids {
-        for k in (0..2).filter(|k| p[*k].rem_euclid(SIDE) == 0) {
-            lines.entry((k, p[k])).or_default().push((p[1 - k], *id));
-        }
-    }
-    lines.values_mut().for_each(|l| l.sort_unstable());
-    lines
-}
+type Lines = HashMap<(usize, i32), Vec<i32>>;
 
 /// Cut every triangle at the edge of its square where the one across has a
-/// vertex and it has none.
-fn share_vertices(mesh: &mut Mesh, ids: &HashMap<[i32; 2], u32>) {
-    let lines = lines(ids);
+/// vertex and it has none. `beside`: vertices on lines, those of the squares
+/// beside this one among them. With all of those the outcome is always the
+/// same, down to the numbers, whatever else is open: the prepared water of a
+/// square ([`super::ready`]) counts on it. New triangles come last.
+pub(super) fn fit(mut mesh: Mesh, beside: &[[i32; 2]]) -> Mesh {
+    let Some(square) = square_in(&mesh) else {
+        return mesh;
+    };
+    let mut lines: Lines = HashMap::new();
+    let mut ids: HashMap<[i32; 2], u32> = HashMap::new();
+    for (p, id) in mesh.verts.iter().zip(0..) {
+        if on_line(*p) {
+            ids.insert(*p, id);
+        }
+    }
+    let near = beside.iter().filter(|p| on_outline(square, **p));
+    for p in ids.keys().chain(near) {
+        for k in (0..2).filter(|k| p[*k].rem_euclid(SIDE) == 0) {
+            lines.entry((k, p[k])).or_default().push(p[1 - k]);
+        }
+    }
+    for l in lines.values_mut() {
+        l.sort_unstable();
+        l.dedup();
+    }
     let mut todo: Vec<u32> = (0..mesh.tris.len() as u32)
         .filter(|t| mesh.tris[*t as usize].n.contains(&NONE))
         .collect();
@@ -130,11 +170,17 @@ fn share_vertices(mesh: &mut Mesh, ids: &HashMap<[i32; 2], u32>) {
             let k = (0..2).find(|k| a[*k] == b[*k] && a[*k].rem_euclid(SIDE) == 0)?;
             let line = lines.get(&(k, a[k]))?;
             let (lo, hi) = (a[1 - k].min(b[1 - k]), a[1 - k].max(b[1 - k]));
-            let from = line.partition_point(|x| x.0 <= lo);
-            let to = line.partition_point(|x| x.0 < hi);
-            (from < to).then(|| (i, line[(from + to) / 2].1))
+            let from = line.partition_point(|x| *x <= lo);
+            let to = line.partition_point(|x| *x < hi);
+            let mut at = a;
+            at[1 - k] = *line.get((from + to) / 2)?;
+            (from < to).then_some((i, at))
         });
-        let Some((i, new)) = missing else { continue };
+        let Some((i, at)) = missing else { continue };
+        let new = *ids.entry(at).or_insert_with(|| {
+            mesh.verts.push(at);
+            mesh.verts.len() as u32 - 1
+        });
         // a b c, cut from c to a spot on a b.
         let (b, c) = (tri.v[(i + 1) % 3], tri.v[(i + 2) % 3]);
         let (over_bc, other) = (tri.n[(i + 1) % 3], mesh.tris.len() as u32);
@@ -155,24 +201,33 @@ fn share_vertices(mesh: &mut Mesh, ids: &HashMap<[i32; 2], u32>) {
         old.n[(i + 1) % 3] = other;
         todo.extend([t, other]);
     }
+    mesh
+}
+
+/// The square a mesh of one lies in.
+pub(super) fn square_in(mesh: &Mesh) -> Option<Square> {
+    let v = mesh.tris.first()?.v.map(|v| mesh.verts[v as usize]);
+    let mid = [0, 1].map(|k| (v.iter().map(|p| i64::from(p[k])).sum::<i64>().div_euclid(3)) as i32);
+    Some(square_of(mid))
 }
 
 /// Make neighbours of the triangles that now share a side.
 fn link(mesh: &mut Mesh) {
-    let mut open: HashMap<Side, (u32, usize)> = HashMap::new();
-    for t in 0..mesh.tris.len() {
-        for i in 0..3 {
-            let tri = mesh.tris[t];
-            if tri.n[i] != NONE {
-                continue;
-            }
-            let [a, b] = [tri.v[i], tri.v[(i + 1) % 3]].map(|v| mesh.verts[v as usize]);
-            if let Some((o, j)) = open.remove(&(a.min(b), a.max(b))) {
-                mesh.tris[t].n[i] = o;
-                mesh.tris[o as usize].n[j] = t as u32;
-            } else {
-                open.insert((a.min(b), a.max(b)), (t as u32, i));
-            }
+    let open: Vec<(u32, usize)> = (mesh.tris.par_iter().enumerate())
+        .flat_map_iter(|(t, tri)| {
+            let none = (0..3).filter(|i| tri.n[*i] == NONE);
+            none.map(move |i| (t as u32, i))
+        })
+        .collect();
+    let mut waiting: HashMap<Side, (u32, usize)> = HashMap::with_capacity(open.len());
+    for (t, i) in open {
+        let tri = mesh.tris[t as usize];
+        let [a, b] = [tri.v[i], tri.v[(i + 1) % 3]].map(|v| mesh.verts[v as usize]);
+        if let Some((o, j)) = waiting.remove(&(a.min(b), a.max(b))) {
+            mesh.tris[t as usize].n[i] = o;
+            mesh.tris[o as usize].n[j] = t;
+        } else {
+            waiting.insert((a.min(b), a.max(b)), (t, i));
         }
     }
 }

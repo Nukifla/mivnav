@@ -38,7 +38,7 @@ fn main() {
             ),
         }
     }
-    let m = open(&files, None).expect("opens").mesh.clone();
+    let m = open(&files, None, None).expect("opens").mesh.clone();
     let w = 1500usize;
     let u = (hi[0] - lo[0]) / w as f64;
     let h = ((hi[1] - lo[1]) / u) as usize;

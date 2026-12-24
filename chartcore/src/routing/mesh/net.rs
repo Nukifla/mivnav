@@ -18,6 +18,7 @@ use rayon::prelude::*;
 
 use super::layer::{Layer, CELL};
 use super::search::{End, Ids, Search};
+use super::squares::on_line;
 use super::{dist, NONE, P};
 
 /// The smallest patch fills one of the layer's grid cells ([`CELL`]), the
@@ -69,14 +70,16 @@ pub(super) struct Links {
     pub(super) all: Vec<Link>,
 }
 
+/// Two patches and what the link between them costs.
+pub(super) type Pair = (u32, u32, f32);
+
 impl Links {
-    /// From lists that name every link at one end only.
-    fn new(half: &[Vec<Link>]) -> Links {
-        let n = half.len();
+    /// Between `n` patches, from a list that names every link once.
+    pub(super) fn new(n: usize, pairs: Vec<Pair>) -> Links {
         let mut from = vec![0u32; n + 1];
-        for (p, ls) in half.iter().enumerate() {
-            from[p + 1] += ls.len() as u32;
-            ls.iter().for_each(|l| from[l.to as usize + 1] += 1);
+        for (p, q, _) in &pairs {
+            from[*p as usize + 1] += 1;
+            from[*q as usize + 1] += 1;
         }
         for p in 0..n {
             from[p + 1] += from[p];
@@ -84,16 +87,24 @@ impl Links {
         let mut next = from.clone();
         let blank = Link { to: 0, cost: 0.0 };
         let mut all = vec![blank; from[n] as usize];
-        let mut put = |p: usize, l: Link| {
-            all[next[p] as usize] = l;
-            next[p] += 1;
+        let mut put = |p: u32, l: Link| {
+            all[next[p as usize] as usize] = l;
+            next[p as usize] += 1;
         };
-        for (p, ls) in half.iter().enumerate() {
-            for l in ls {
-                put(p, *l);
-                put(l.to as usize, Link { to: p as u32, ..*l });
-            }
+        for (p, q, cost) in pairs {
+            put(p, Link { to: q, cost });
+            put(q, Link { to: p, cost });
         }
+        // The same whatever order they came in.
+        let mut rest = &mut all[..];
+        let mut rows = Vec::with_capacity(n);
+        for w in from.windows(2) {
+            let (row, after) = rest.split_at_mut((w[1] - w[0]) as usize);
+            rows.push(row);
+            rest = after;
+        }
+        rows.into_par_iter()
+            .for_each(|r| r.sort_unstable_by_key(|l| l.to));
         Links { from, all }
     }
 
@@ -142,17 +153,28 @@ impl Net {
 
         let none = Ids::default();
         let search = Search::new(layer, &none).paced(PACE_M);
-        let mut half: Vec<Vec<Link>> = (0..n as u32)
+        let steps: Vec<Vec<Link>> = (0..n as u32)
             .into_par_iter()
             .map(|p| steps(&search, &patch_of, &near[p as usize], &anchors, p))
             .collect();
         drop(near);
-        let step = Links::new(&half);
-        half.par_iter_mut()
-            .enumerate()
-            .for_each(|(p, out)| out.extend(strides(&search, &step, &anchors, p as u32)));
+        let pairs = |half: &[Vec<Link>]| -> Vec<Pair> {
+            let of = |(p, ls): (u32, &Vec<Link>)| -> Vec<Pair> {
+                ls.iter().map(|l| (p, l.to, l.cost)).collect()
+            };
+            (0..).zip(half).flat_map(of).collect()
+        };
+        let mut all = pairs(&steps);
+        drop(steps);
+        let step = Links::new(n, all.clone());
+        let far: Vec<Vec<Link>> = (0..n as u32)
+            .into_par_iter()
+            .map(|p| strides(&search, &step, &anchors, p))
+            .collect();
         drop(step);
-        let links = Links::new(&half);
+        all.extend(pairs(&far));
+        drop(far);
+        let links = Links::new(n, all);
         Net {
             patch_of,
             first,
@@ -183,6 +205,26 @@ impl Net {
             water: links.waters(),
             links,
         }
+    }
+
+    /// Waters that go on where the squares opened end.
+    pub(super) fn cut_off(&self, layer: &Layer) -> Ids {
+        let mesh = &layer.mesh;
+        let at_edge = |t: u32| {
+            let tri = &mesh.tris[t as usize];
+            (0..3).any(|i| {
+                let ends = [tri.v[i], tri.v[(i + 1) % 3]].map(|v| mesh.verts[v as usize]);
+                tri.n[i] == NONE && ends.into_iter().all(on_line)
+            })
+        };
+        let open = (0..mesh.tris.len() as u32)
+            .into_par_iter()
+            .filter(|t| self.patch_of[*t as usize] != NONE);
+        open.filter(|t| at_edge(*t))
+            .map(|t| self.water(t))
+            .collect::<Vec<u32>>()
+            .into_iter()
+            .collect()
     }
 
     /// The water a triangle is part of, [`NONE`] when it is closed. Two with

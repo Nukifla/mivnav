@@ -77,9 +77,8 @@ describe("editing the plan", () => {
     expect(d.setStay(x, "q", 90).stops[1]).toMatchObject({ quiet: false, stayMin: 90 });
     expect(d.setStay(x, "q", 0)).toBe(x);
     const given = { ...x, legs: x.legs.map((l) => ({ ...l, given: straightWay(at(0), at(1)) })) };
-    const y = d.setBoat(given, { needM: 4 });
+    const y = d.otherBoat(given);
     expect(y.legs.map((l) => !!l.given)).toEqual([false, false, true]);
-    expect(d.setBoat(y, { needM: 4 })).toBe(y);
   });
 
   test("a stop goes where the line passes nearest, not past either end", () => {

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -300,7 +301,7 @@ def test_concurrent_plan_requests_run_one_at_a_time(monkeypatch, isolated_runtim
     monkeypatch.setattr(
         routes, "_STANDARD_GATE", routes._PlanGate(slots=1, max_waiting=4, wait_s=10.0)
     )
-    app.dependency_overrides[get_ocharts] = lambda: None
+    app.dependency_overrides[get_ocharts] = lambda: SimpleNamespace(foreground=nullcontext)
     app.dependency_overrides[get_signalk] = lambda: None
     try:
         statuses: list[int] = []

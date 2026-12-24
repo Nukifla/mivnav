@@ -77,9 +77,9 @@ ARTIFACT_SUFFIX = ".mivnav"
 MESH_SUFFIX = ".mesh" + ARTIFACT_SUFFIX
 SQUARE_SUFFIX = ".square" + ARTIFACT_SUFFIX
 
-#: Beside the squares, sealed the same way: this boat's water on some of them, worked out by
-#: the last ``/routing/prepare``. chartcore names, checks and reads it
-#: (``chartcore/src/routing/mesh/ready.rs``); it is only a cache.
+#: In a directory beside the squares, sealed the same way: one boat's water on
+#: each, worked out ahead of any route (:mod:`.ready`). chartcore names, checks
+#: and reads it (``chartcore/src/routing/mesh/ready.rs``); it is only a cache.
 READY_SUFFIX = ".ready" + ARTIFACT_SUFFIX
 
 #: ``RoutingConfig.engine`` values.

@@ -714,6 +714,18 @@ class OchartsService:
         finally:
             self._warmer.note_done()
 
+    @contextmanager
+    def foreground(self) -> Iterator[None]:
+        """Around work someone waits for: the warmer sits it out."""
+        if self._warmer is None:
+            yield
+            return
+        self._warmer.note_request()
+        try:
+            yield
+        finally:
+            self._warmer.note_done()
+
     @property
     def scamin_bias_key(self) -> tuple[float, float, float]:
         """The three SCAMIN-bias numbers, as one cache/ETag component.

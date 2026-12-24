@@ -13,9 +13,9 @@ import { Lru } from "./lru";
 export interface Question {
   readonly from: GeoPoint;
   readonly to: GeoPoint;
-  /** null: the boat's own. */
-  readonly needM: number | null;
-  readonly mastM: number | null;
+  /** Counts up when the boat's needs change in Settings: what was answered
+   * before no longer holds. */
+  readonly boat: number;
 }
 
 export interface Answer {
@@ -26,7 +26,7 @@ export interface Answer {
 }
 
 const spot = (p: GeoPoint): string => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
-export const keyOf = (q: Question): string => `${spot(q.from)}>${spot(q.to)}|${q.needM ?? ""}|${q.mastM ?? ""}`;
+export const keyOf = (q: Question): string => `${spot(q.from)}>${spot(q.to)}|${q.boat}`;
 
 /** So far off the water it needs a boat may start: a chart with one wide
  * depth area says that of open water. Further, there is something between. */
@@ -92,11 +92,9 @@ export interface AskerDeps {
     q: RouterQuestion,
     opts: { signal: AbortSignal; onRough: (way: WaySoFar) => void },
   ): Promise<RouterAnswer>;
-  /** Water under the keel, part of what the boat needs, metres. */
-  marginM(): number;
   /** An answer, a rough line or a failure for the plan at rest came in. */
   changed(): void;
-  /** What the router reckons the boat needs when not told. */
+  /** What the router reckons the boat needs. */
   learned?(needM: number | undefined, mastM: number | undefined): void;
   retryMs?: number;
   liveTimeoutMs?: number;
@@ -214,9 +212,7 @@ export function createAsker(deps: AskerDeps): Asker {
   };
 
   const settle = (job: Job, r: RouterAnswer): void => {
-    if (job.q.needM === null || job.q.mastM === null) {
-      deps.learned?.(job.q.needM === null ? r.needM : undefined, job.q.mastM === null ? r.mastM : undefined);
-    }
+    deps.learned?.(r.needM, r.mastM);
     failures.delete(job.key);
     turnedAway = 0;
     if (r.liveUnavailable && job.live) {
@@ -266,7 +262,7 @@ export function createAsker(deps: AskerDeps): Asker {
     const abort = new AbortController();
     const job = { ...picked, abort };
     flight = job;
-    const { from, to, needM, mastM } = job.q;
+    const { from, to } = job.q;
     let late: ReturnType<typeof setTimeout> | undefined;
     const tooLate = new Promise<never>((_, no) => {
       // Let go meanwhile, it is one for the plan at rest.
@@ -276,8 +272,6 @@ export function createAsker(deps: AskerDeps): Asker {
       {
         from,
         to,
-        draftM: needM === null ? undefined : Math.max(0.1, needM - deps.marginM()),
-        mastM: mastM ?? undefined,
         live: job.live || undefined,
       },
       {

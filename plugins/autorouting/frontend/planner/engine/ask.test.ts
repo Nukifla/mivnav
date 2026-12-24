@@ -3,7 +3,7 @@ import type { GeoPoint } from "../../../../../frontend/src/core/chrome/geo";
 import { PlanError, type NoWayKind, type RouterAnswer, type RouterQuestion, type WaySoFar } from "../../routing";
 import { answerFrom, createAsker, type Answer, type AskerDeps, type DragSource, type Question } from "./ask";
 
-const q = (n: number): Question => ({ from: { lng: 0, lat: 0 }, to: { lng: n, lat: 0 }, needM: null, mastM: null });
+const q = (n: number): Question => ({ from: { lng: 0, lat: 0 }, to: { lng: n, lat: 0 }, boat: 0 });
 const answer = (to: GeoPoint, extra: Partial<RouterAnswer> = {}): RouterAnswer => ({
   ways: [{ waypoints: [{ lng: 0, lat: 0 }, to], distanceNm: 1, approximateLegs: [false] }],
   warnings: [],
@@ -186,14 +186,15 @@ describe("the plan at rest", () => {
     r.asker.stop();
   });
 
-  test("asks with the draught, not what the boat needs, and learns the boat's own", async () => {
+  test("leaves the boat to the server, learns what it needs, and asks again when that changed", async () => {
     const learned: unknown[] = [];
     const r = router({ learned: (...a) => void learned.push(a) });
-    r.asker.rest([{ ...q(1), needM: 3 }]);
-    expect(r.calls[0]!.q.draftM).toBe(2);
+    r.asker.rest([q(1)]);
+    expect(Object.keys(r.calls[0]!.q).sort()).toEqual(["from", "live", "to"]);
     await r.calls[0]!.ok({ needM: 3, mastM: 14 });
-    expect(learned).toEqual([[undefined, 14]]);
+    expect(learned).toEqual([[3, 14]]);
     r.asker.stop();
+    expect(r.asker.best({ ...q(1), boat: 1 })).toBeUndefined();
   });
 });
 

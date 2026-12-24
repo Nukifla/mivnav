@@ -21,7 +21,7 @@ use super::rivals::{beat_rivals, branch};
 use super::search::{nearest_on, solve_near, End, IdHasher, MeshRoute, NoRoute, Reach, Search};
 use super::store::OpenMesh;
 use super::trip::{leaving, Tree, Trip, Trunk};
-use super::{dist, lerp, metres_per_unit, NONE, P};
+use super::{dist, length, lerp, metres_per_unit, NONE, P};
 
 /// Another way may cost this many times the best …
 const DEARER: f64 = 2.0;
@@ -40,6 +40,8 @@ const DIVIDED: f64 = 0.3;
 const LOOKED_AT: usize = 200;
 const KNOWN: usize = 12;
 const LAID_OUT: usize = 4;
+/// So many places between two ways are looked at together.
+const LOOKED_AT_ONCE: usize = 8;
 /// Ways are compared by about this many points each.
 const SPOTS: f64 = 120.0;
 /// How far off the network's idea of a way may be: more in a narrow channel.
@@ -187,11 +189,13 @@ fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<
         };
         board.put(0, rough(&path));
         let trunk = Trunk::new(&out, &back, path);
+
         // The best way is finished first: the others share stretches of it,
         // where nothing is left to do then. When a rival round the other side
         // of something big won, both are ways worth giving.
         let best = || {
             let first = Laid::new(search, trip.line(ends, &trunk.path)?)?;
+
             board.put(0, first.points());
             let better = beat_rivals(&trip, &out, &back, &trunk, &first.line);
             let closer = |l: &Vec<Bend>| look_closer(&trip, l.clone(), &HashSet::new());
@@ -201,6 +205,7 @@ fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<
         };
         let rest = || {
             let paths = others(&trip, &out, &back, &trunk);
+
             board.change(|ways| ways.extend(paths.iter().map(rough)));
             paths
         };
@@ -288,6 +293,7 @@ fn others(trip: &Trip, out: &Tree, back: &Tree, trunk: &Trunk) -> Vec<Vec<u32>> 
         anchors.collect()
     };
     let mut beaten = Beaten::new(&points(path));
+    let mut shares = [0; 2].map(|_| Shares::new(trip.net.len()));
     let mut looked_at = 0;
     for (_, p) in found {
         // Through water a way looked at before runs by.
@@ -297,14 +303,17 @@ fn others(trip: &Trip, out: &Tree, back: &Tree, trunk: &Trunk) -> Vec<Vec<u32>> 
         if ways.len() > KNOWN || looked_at > LOOKED_AT {
             break;
         }
+        let (off_out, long_out) = shares[0].of(out, p, &beaten, trip);
+        let (off_back, long_back) = shares[1].of(back, p, &beaten, trip);
+        if (off_out + off_back) / f64::max(long_out + long_back, 1.0) < OWN {
+            continue;
+        }
         let mut way = out.path(p);
         way.extend(back.path(p).into_iter().rev().skip(1));
         let at = points(&way);
-        if beaten.share_off(&at) < OWN {
-            continue;
-        }
         looked_at += 1;
         beaten.add(&at);
+        shares.iter_mut().for_each(Shares::forget);
         let new = line(&way);
         if known.par_iter().all(|k| differs(trip.search, &new, k)) {
             ways.push((size(&new, through(p)), way));
@@ -347,7 +356,7 @@ impl Beaten {
     fn steps<'a>(&'a self, way: &'a [P]) -> impl Iterator<Item = (P, f64)> + 'a {
         way.windows(2).flat_map(|l| {
             let (a, b) = (l[0], l[1]);
-            let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / self.cell)
+            let n = (length(b[0] - a[0], b[1] - a[1]) / self.cell)
                 .ceil()
                 .max(1.0) as usize;
             let step = dist(a, b) / n as f64;
@@ -371,14 +380,62 @@ impl Beaten {
         self.cells.contains(&packed(self.cell(p)))
     }
 
-    /// The part of `way` that runs through other water.
-    fn share_off(&self, way: &[P]) -> f64 {
+    /// Metres from `a` to `b` through other water, and in all.
+    fn off(&self, a: P, b: P) -> (f64, f64) {
         let (mut off, mut all) = (0.0, 0.0);
-        for (p, m) in self.steps(way) {
+        for (p, m) in self.steps(&[a, b]) {
             all += m;
             off += if self.has(p) { 0.0 } else { m };
         }
-        off / f64::max(all, 1.0)
+        (off, all)
+    }
+}
+
+/// For patches of a tree, how much of the way to them from its root runs
+/// through water no way looked at before does ([`Beaten::off`]). Thousands of
+/// ways share most of theirs, so each link is measured once.
+struct Shares {
+    known: Vec<[f64; 2]>,
+    /// In which round each was measured.
+    when: Vec<u32>,
+    round: u32,
+    chain: Vec<u32>,
+}
+
+impl Shares {
+    fn new(n: usize) -> Shares {
+        Shares {
+            // All zeros costs nothing until it is used.
+            known: vec![[0.0; 2]; n],
+            when: vec![0; n],
+            round: 1,
+            chain: vec![],
+        }
+    }
+
+    /// Another way has been looked at.
+    fn forget(&mut self) {
+        self.round += 1;
+    }
+
+    fn of(&mut self, tree: &Tree, mut p: u32, beaten: &Beaten, trip: &Trip) -> (f64, f64) {
+        while self.when[p as usize] != self.round && tree.via[p as usize] != NONE {
+            self.chain.push(p);
+            p = tree.via[p as usize];
+        }
+        let [mut off, mut all] = match self.when[p as usize] == self.round {
+            true => self.known[p as usize],
+            false => [0.0; 2],
+        };
+        let at = |p: u32| trip.net.anchors[p as usize].0;
+        while let Some(q) = self.chain.pop() {
+            let link = beaten.off(at(p), at(q));
+            (off, all) = (off + link.0, all + link.1);
+            self.known[q as usize] = [off, all];
+            self.when[q as usize] = self.round;
+            p = q;
+        }
+        (off, all)
     }
 }
 
@@ -472,27 +529,44 @@ fn differs(search: &Search, a: &[(P, u32)], b: &[(P, u32)]) -> bool {
             ((along - so_far[i - 1]) / leg).clamp(0.0, 1.0),
         )
     };
-    let mut divided = 0.0;
+    // Sailed side by side, from where they part to where they meet: is there
+    // anything between the two? The places to look, and the metres each says
+    // something about.
+    let mut places: Vec<(usize, P, f64)> = vec![];
     let mut i = 0;
     while i < a.len() {
         let from = i;
         while i < a.len() && off(i) {
             i += 1;
         }
-        // Sailed side by side, from where they part to where they meet: is
-        // there anything between the two?
         let (part, meet) = (near[from.saturating_sub(1)].1, near[i.min(a.len() - 1)].1);
         for k in from.max(1)..i {
             let t = (k + 1 - from) as f64 / (i + 1 - from) as f64;
             let beside = spot(part + (meet - part) * t);
-            if search.glide(a[k].0, a[k].1, beside, f64::MAX).is_none() {
-                divided += dist(a[k - 1].0, a[k].0);
-                if divided >= own * DIVIDED {
-                    return true;
-                }
-            }
+            places.push((k, beside, dist(a[k - 1].0, a[k].0)));
         }
         i += 1;
+    }
+    // Far apart that is a long way to look: no more than settles it.
+    let (mut divided, mut left) = (0.0, places.iter().map(|p| p.2).sum::<f64>());
+    for some in places.chunks(LOOKED_AT_ONCE) {
+        let between: Vec<bool> = some
+            .par_iter()
+            .map(|(k, beside, _)| {
+                let glide = search.glide(a[*k].0, a[*k].1, *beside, f64::MAX);
+                glide.is_none()
+            })
+            .collect();
+        for ((_, _, long), between) in some.iter().zip(between) {
+            left -= long;
+            divided += if between { *long } else { 0.0 };
+        }
+        if divided >= own * DIVIDED {
+            return true;
+        }
+        if divided + left < own * DIVIDED * 0.999 {
+            return false;
+        }
     }
     false
 }

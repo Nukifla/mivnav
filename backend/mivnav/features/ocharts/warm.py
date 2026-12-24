@@ -15,6 +15,7 @@ import math
 import os
 import threading
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import chartcore
@@ -142,7 +143,7 @@ class CellWarmer:
         self.state = "stopped"
 
     def note_request(self) -> None:
-        """A tile request has started. Pair with :meth:`note_done`."""
+        """A tile request, or a route, has started. Pair with :meth:`note_done`."""
         with self._busy_lock:
             self._in_flight += 1
 
@@ -216,12 +217,13 @@ class CellWarmer:
         return False
 
     def _rest(self, deadline: list[float]) -> bool:
-        """Rest once the current slice has run out; True when stopping.
+        """Rest once the current slice has run out, and for as long as
+        someone waits for a request; True when stopping.
         ``deadline`` is a one-element box so callers share the slice."""
         if time.monotonic() < deadline[0]:
             return False
         # Blocks without the GIL, and a shutdown needn't wait for the work.
-        if self._stop.wait(PLAN_REST_S):
+        if self._stop.wait(PLAN_REST_S) or not self._await_idle(0):
             return True
         deadline[0] = time.monotonic() + PLAN_SLICE_S
         return False
@@ -346,7 +348,8 @@ class CellWarmer:
                     moved, source, compared - started, time.monotonic() - compared,
                 )
             disk.write_manifest(version, manifest)
-        disk.prune(version, retain=True)
+        deadline = [time.monotonic() + PLAN_SLICE_S]
+        disk.prune(version, retain=True, pause=lambda: self._rest(deadline))
         self._pruned_version = version
 
     def _pretile_sweep(self) -> None:
@@ -369,7 +372,8 @@ class CellWarmer:
             self.pretile.update(state="planning", total=0, done=0, rendered=0, failed=0)
             self.pretile.pop("finished_at", None)
             started = time.monotonic()
-            tiles = _near_each_other(self._pretile_tiles())
+            deadline = [time.monotonic() + PLAN_SLICE_S]
+            tiles = _near_each_other(self._pretile_tiles(), lambda: self._rest(deadline))
             if self._stop.is_set():
                 return
             self._pretile_plan = (version, tiles)
@@ -400,7 +404,9 @@ class CellWarmer:
             if release is not None and self.pretile["rendered"]:
                 release()
         self.pretile.update(state="complete", finished_at=time.time())
-        disk.prune(version)  # the superseded versions have nothing left to give
+        deadline = [time.monotonic() + PLAN_SLICE_S]
+        # the superseded versions have nothing left to give
+        disk.prune(version, pause=lambda: self._rest(deadline))
         took = self.pretile["finished_at"] - self.pretile.get("started_at", self.pretile["finished_at"])
         log.info(
             "o-charts pre-render complete: %d tiles, %d rendered, %d failed, in %.1f h",
@@ -501,7 +507,9 @@ class _PretileRun:
             except (OSError, AttributeError):
                 pass
         try:
-            while batch := self._take():
+            # Looking for a million tiles that are there already costs the
+            # interpreter too, so that also waits for a running request.
+            while self._w._await_idle(0) and (batch := self._take()):
                 for tile in batch:
                     if self._abort or not self._one(*tile):
                         return
@@ -543,12 +551,28 @@ class _PretileRun:
         return True
 
 
-def _near_each_other(tiles: list[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
+def _near_each_other(
+    tiles: list[tuple[int, int, int]], pause: Callable[[], bool] = lambda: False
+) -> list[tuple[int, int, int]]:
     """The plan reordered, zoom by zoom, along a Z-order curve: successive
     tiles are neighbours and share their decoded cells. Column by column, the
     boat's plan runs from the Netherlands to Norway and back for every column,
-    and the cell cache evicts what the next one needs."""
-    return sorted(tiles, key=lambda t: (t[0], _spread(t[1]) | _spread(t[2]) << 1))
+    and the cell cache evicts what the next one needs.
+
+    By blocks of 32 x 32 tiles: sorting a million at once held up every request
+    for seconds on the Pi. ``pause`` is called between pieces of work, and ends
+    it when it returns true."""
+    blocks: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
+    for i, (z, x, y) in enumerate(tiles):
+        if i % 256 == 0 and pause():
+            return []
+        blocks.setdefault((z, _spread(x >> 5) | _spread(y >> 5) << 1), []).append((z, x, y))
+    out: list[tuple[int, int, int]] = []
+    for at in sorted(blocks):
+        if pause():
+            return []
+        out += sorted(blocks[at], key=lambda t: _spread(t[1]) | _spread(t[2]) << 1)
+    return out
 
 
 def _spread(v: int) -> int:

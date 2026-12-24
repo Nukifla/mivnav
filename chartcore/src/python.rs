@@ -3459,7 +3459,7 @@ fn mivnav_seal_artifact(py: Python<'_>, path: PathBuf, key: Vec<u8>) -> PyResult
 #[pyfunction]
 fn mivnav_artifact_cache_clear() {
     crate::mivnav::artifact_cache::clear();
-    crate::routing::mesh::store::clear_cache();
+    crate::routing::mesh::store::clear_cache(true);
 }
 
 /// `(hits, misses)` for the process-global opened-`.mivnav` cache

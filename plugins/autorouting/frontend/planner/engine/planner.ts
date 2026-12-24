@@ -2,7 +2,7 @@
 // a drag (drag.ts), times (timeline.ts) and saving (sail.ts) together behind
 // the contract in ../types.ts.
 
-import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 import { formatCoordinate } from "../../../../../frontend/src/core/coordinate";
 import type { GeoPoint } from "../../../../../frontend/src/core/chrome/geo";
 import type { Notice } from "../../../../../frontend/src/core/chrome/notices";
@@ -11,7 +11,7 @@ import { DEFAULT_PLAN_SPEED_KN, type Route, type RoutesClient } from "../../../.
 import type { ServerConfig } from "../../../../../frontend/src/core/serverConfig";
 import type { SignalKState } from "../../../../../frontend/src/core/signalk";
 import { GO_HERE_ROUTE_ID, mintUuid, type RoutesModel } from "../../../../../frontend/src/features/route";
-import { AUTOROUTING_DEFAULTS, autoroutingConfig } from "../../config";
+import { AUTOROUTING_DEFAULTS, autoroutingConfig, settingsSaved } from "../../config";
 import { askRouter, depthProfile, prepareRouting, PlanError, type DepthProfile, type PlanFetch } from "../../routing";
 import type {
   DragHandle,
@@ -115,7 +115,7 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       return s ? { lng: s.lng, lat: s.lat } : null;
     });
 
-  // ── What the boat needs: asked for, told by the router, or reckoned ───────
+  // ── What the boat needs: set in Settings, told by the router or reckoned ──
   const [config, setConfig] = createSignal(AUTOROUTING_DEFAULTS);
   const [told, setTold] = createSignal<{ needM?: number; mastM?: number }>({});
   const boatNeeds = createMemo(
@@ -125,26 +125,47 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       const draft = own?.draftM ?? c.default_draft_m;
       const round = (m: number): number => Math.round(m * 100) / 100;
       return {
-        needM: round(doc().needM ?? told().needM ?? draft + c.under_keel_margin_m),
-        mastM: round(doc().mastM ?? told().mastM ?? c.air_draft_m),
+        needM: round(told().needM ?? (c.safety_depth_m > 0 ? Math.max(c.safety_depth_m, draft) : draft + c.under_keel_margin_m)),
+        mastM: round(told().mastM ?? c.air_draft_m),
       };
     },
     { needM: 0, mastM: 0 },
     { equals: (a, b) => a.needM === b.needM && a.mastM === b.mastM },
   );
+  /** Counts up when a route planned before may be another now. */
+  const [boatRev, setBoatRev] = createSignal(0);
+  const planAnew = (): void => {
+    setBoatRev((n) => n + 1);
+    const h = untrack(hist);
+    if (h.now.legs.some((l) => l.mode === "auto")) {
+      cancelDrag?.();
+      put({ ...h, now: edit.otherBoat(h.now) });
+    }
+  };
+  let known: string | null = null;
   const loadConfig = async (): Promise<void> => {
     try {
       const res = await request("/api/config");
-      if (res.ok) setConfig(autoroutingConfig(((await res.json()) as { config: ServerConfig }).config));
+      if (!res.ok) return;
+      const c = autoroutingConfig(((await res.json()) as { config: ServerConfig }).config);
+      const now = JSON.stringify(c);
+      const changed = known !== null && known !== now;
+      known = now;
+      batch(() => {
+        setConfig(c);
+        if (changed) setTold({});
+      });
+      if (changed) planAnew();
     } catch {
       // The router says what it reckons with the first answer.
     }
   };
 
+  createEffect(on(settingsSaved, () => void loadConfig(), { defer: true }));
+
   // ── The router ───────────────────────────────────────────────────────────
   const asker = createAsker({
     ask: (q, o) => askRouter(q, { ...o, fetch: request }),
-    marginM: () => untrack(config).under_keel_margin_m,
     changed: () => {
       bumpAnswers((n) => n + 1);
       settled();
@@ -153,16 +174,17 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       const t = untrack(told);
       if ((needM ?? t.needM) === t.needM && (mastM ?? t.mastM) === t.mastM) return;
       setTold({ needM: needM ?? t.needM, mastM: mastM ?? t.mastM });
+      // Changed on another screen, or the boat reports another draught.
+      if (t.needM !== undefined) queueMicrotask(planAnew);
     },
   });
-  const question = (from: GeoPoint, to: GeoPoint, d: Doc = untrack(doc)): Question => ({
+  const question = (from: GeoPoint, to: GeoPoint): Question => ({
     from: bare(from),
     to: bare(to),
-    needM: d.needM,
-    mastM: d.mastM,
+    boat: untrack(boatRev),
   });
   const questions = (d: Doc): Question[] =>
-    d.legs.flatMap((l, i) => (l.mode === "auto" && !l.given ? [question(d.stops[i]!, d.stops[i + 1]!, d)] : []));
+    d.legs.flatMap((l, i) => (l.mode === "auto" && !l.given ? [question(d.stops[i]!, d.stops[i + 1]!)] : []));
 
   // ── The plan as it is shown ──────────────────────────────────────────────
   const shownStops = new WeakMap<PlanStop, PlanStop>();
@@ -201,12 +223,13 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       const d = doc();
       const at = stops();
       const { needM } = boatNeeds();
+      boatRev();
       const next = new Map<string, Built>();
       const out = d.legs.map((leg, i) => {
         const [from, to] = [at[i]!, at[i + 1]!];
         const key = pairKey(from, to);
         const asks = leg.mode === "auto" && !leg.given;
-        const q = question(from, to, d);
+        const q = question(from, to);
         const answer = asks ? asker.best(q) : undefined;
         const failed = asks && !answer && asker.failed(q);
         const rough = asks && !answer ? asker.rough(q) : undefined;
@@ -285,8 +308,7 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     measuring = true;
     let d: DepthProfile = { least: null, endDepthM: null, blocked: null, land: false };
     try {
-      const draftM = Math.max(0.1, needM - untrack(config).under_keel_margin_m);
-      d = await depthProfile(leg.points, draftM, { fetch: request });
+      d = await depthProfile(leg.points, undefined, { fetch: request });
     } catch (e) {
       // An older server has no such thing.
       if (e instanceof PlanError && (e.status === 404 || e.status === 405)) canMeasure = false;
@@ -368,7 +390,6 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
 
   const beginDrag = (target: DragTarget): DragHandle => {
     cancelDrag?.();
-    const d = untrack(doc);
     const at = untrack(stops);
     const rest = untrack(legs);
     const pulled = "leg" in target;
@@ -385,7 +406,7 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       index,
       legs: pulled ? [...rest.slice(0, index), rest[target.leg]!, ...rest.slice(index)] : rest,
       pulled,
-      ask: (from, to) => question(from, to, d),
+      ask: (from, to) => question(from, to),
       emit,
       show: setDragView,
       now,
@@ -464,7 +485,7 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     ];
     if (parts.length === 0 || drag) return null;
     const asked = parts.filter((x) => x.mode === "auto");
-    const got = await asker.preview(asked.map((x) => question(x.a, x.b, d)));
+    const got = await asker.preview(asked.map((x) => question(x.a, x.b)));
     if (!got) return null;
     const found = new Map(asked.map((x, i) => [x, got[i] ?? null] as const));
     const ways = parts.map((x): Answer | null =>
@@ -800,7 +821,7 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       untrack(legs).forEach((l, i) => {
         if (l.state !== "ok" || l.mode !== "auto" || d.legs[i]!.given) return;
         const back = l.ways.map(reversedWay);
-        asker.remember(question(d.stops[i + 1]!, d.stops[i]!, d), { state: "ok", ways: back });
+        asker.remember(question(d.stops[i + 1]!, d.stops[i]!), { state: "ok", ways: back });
       });
       change(edit.reverse);
     },
@@ -816,7 +837,6 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       change((d) => edit.setDepart(d, ms), ms === null ? null : edit.SLIDE);
     },
     endStep: () => setHist(edit.endStep),
-    setBoatNeeds: (b) => change((d) => edit.setBoat(d, b), "boat"),
     undo() {
       cancelDrag?.();
       put(edit.undo(untrack(hist)));

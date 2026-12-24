@@ -323,6 +323,11 @@ def test_the_pre_render_walks_neighbouring_tiles() -> None:
     for i in range(0, 1024, 64):
         xs, ys = {t[1] for t in got[i : i + 64]}, {t[2] for t in got[i : i + 64]}
         assert len(xs) == len(ys) == 8
+    # Done block by block, that is still one sort of them all.
+    tiles = [(z, x * 7 % 4096, x * 13 % 2900) for z in (11, 12) for x in range(3000)]
+    curve = lambda t: (t[0], warm._spread(t[1]) | warm._spread(t[2]) << 1)  # noqa: E731
+    assert warm._near_each_other(tiles) == sorted(tiles, key=curve)
+    assert warm._near_each_other(tiles, lambda: True) == [], "stopping"
 
 
 def test_pretile_skips_tiles_no_cell_charts(tmp_path: Path, monkeypatch) -> None:

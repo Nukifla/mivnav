@@ -72,11 +72,12 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import chartcore
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from mivnav_plugin_autorouting.artifact_build import MivnavBuildError, MivnavBuildRunner
 from mivnav_plugin_autorouting.artifact_editions import previous_edition_artifact
 from mivnav_plugin_autorouting.artifact_seal import KEYRING, artifact_access
+from mivnav_plugin_autorouting.boat import boat_draft, for_draft
 from mivnav_plugin_autorouting.config import (
     RoutingConfig,
     autorouting_config,
@@ -113,10 +114,8 @@ from mivnav_plugin_autorouting.mesh_plan import (
     NoWayThere,
     Progress,
     depth_profile,
-    keep_prepared,
     plan_on_mesh,
     prepare_mesh,
-    Squares,
 )
 from mivnav_plugin_autorouting.mivnav_artifact import (
     ENGINE_MESH,
@@ -447,18 +446,6 @@ class VerifyResponse(BaseModel):
     #: here either (this endpoint builds no TSS/fairway/buoyage index at
     #: all, only the hard hazard union).
     warnings: list[str]
-
-
-def _draft_from_signalk(signalk: SignalKService) -> float | None:
-    """The boat's own draft, if SignalK has a fix and a reported value —
-    ``design.draft.current``/``design.draft.maximum`` collapsed to one
-    ``draftM`` on the wire (``mivnav.signalk.model``). ``None`` on no fix,
-    SignalK disabled, or no draft ever reported — a caller falls back to
-    ``RoutingConfig.default_draft_m``, never treats this as "shallow
-    enough"."""
-    own = signalk.snapshot().get("self") or {}
-    draft = own.get("draftM")
-    return float(draft) if isinstance(draft, (int, float)) else None
 
 
 def _verify_reason(
@@ -1981,7 +1968,7 @@ def _turn(
 
 #: A plan that took longer than this gets its heap trimmed afterwards (the
 #: trim walks every arena: tens of ms on a big heap, noise next to it).
-_TRIM_AFTER_PLAN_S = 1.0
+_TRIM_AFTER_PLAN_S = 3.0
 
 
 def _flag_previous_edition(response: PlanResponse, timings: Timings) -> None:
@@ -1998,15 +1985,9 @@ def _flag_previous_edition(response: PlanResponse, timings: Timings) -> None:
             return
 
 
-def _boat_draft(asked: float | None, signalk: SignalKService, cfg: RoutingConfig) -> float:
-    draft_m = asked if asked is not None else _draft_from_signalk(signalk)
-    return cfg.default_draft_m if draft_m is None else draft_m
-
-
 @router.post("/prepare")
 def prepare(
     body: PrepareRequest,
-    after: BackgroundTasks,
     ocharts: OchartsService = Depends(get_ocharts),
     signalk: SignalKService = Depends(get_signalk),
     runtime: Runtime = Depends(get_runtime),
@@ -2019,71 +2000,20 @@ def prepare(
         return PrepareResponse(ready=False)
     # Without a position, only a map that can be opened whole: do not guess.
     around = [] if body.at is None else [Point(body.at.lat, body.at.lon)]
-    squares = _make_ready(ocharts, signalk, runtime, around)
-    if squares is None:
-        return PrepareResponse(ready=False)
-    after.add_task(keep_prepared, squares)
-    return PrepareResponse(ready=True)
-
-
-def _make_ready(
-    ocharts: OchartsService,
-    signalk: SignalKService,
-    runtime: Runtime,
-    trip: list[Point],
-    if_open: bool = False,
-) -> Squares | None:
-    """Get this boat's water on the map round a trip ready for the next route."""
     config = runtime.config.get()
-    cfg = autorouting_config(config)
-    depth_m = _boat_draft(None, signalk, cfg) + cfg.under_keel_margin_m
+    draft_m = boat_draft(None, signalk, cfg)
+    cfg = for_draft(cfg, draft_m)
     autobuild = cast(RoutingRuntime, runtime.feature("routing")).autobuild
     with autobuild.route_activity(ocharts), _PLAN_GATE.slot():
         t0 = time.monotonic()
         try:
-            squares = prepare_mesh(ocharts, depth_m, cfg, config.data_root, trip, if_open)
+            depth_m = draft_m + cfg.under_keel_margin_m
+            squares = prepare_mesh(ocharts, depth_m, cfg, config.data_root, around)
         except MeshUnavailable as e:
             log.info("routing: mesh not made ready: %s", e)
-            return None
-        log.info(
-            "routing: %d squares of the map ready in %.1fs", len(squares[0]), time.monotonic() - t0
-        )
-    return squares
-
-
-class _Lull:
-    """Runs the last job it was given, once nobody has come with another for
-    ``quiet_s``: never in the way of someone moving a route about."""
-
-    def __init__(self, quiet_s: float) -> None:
-        self.quiet_s = quiet_s
-        self._lock = threading.Lock()
-        self._timer: threading.Timer | None = None
-
-    def then(self, job: Callable[[], None]) -> None:
-        with self._lock:
-            if self._timer is not None:
-                self._timer.cancel()
-            self._timer = threading.Timer(self.quiet_s, job)
-            self._timer.daemon = True
-            self._timer.start()
-
-
-#: An editor that was open already when the server started, or through a quiet
-#: spell, does not ask for `/prepare`. Its routes work the mesh out themselves;
-#: this keeps that for the next time.
-_AFTER_PLANS = _Lull(quiet_s=5.0)
-
-
-def _keep_after_plan(
-    ocharts: OchartsService, signalk: SignalKService, runtime: Runtime, trip: list[Point]
-) -> None:
-    try:
-        squares = _make_ready(ocharts, signalk, runtime, trip, if_open=True)
-        if squares is not None:
-            keep_prepared(squares)
-    except HTTPException:  # the router is busy: the next route brings it up again
-        pass
+            return PrepareResponse(ready=False)
+        log.info("routing: %d squares ready in %.2fs", len(squares[0]), time.monotonic() - t0)
+    return PrepareResponse(ready=True)
 
 
 #: What `/plan` streams as. The server's compression leaves this type alone;
@@ -2188,11 +2118,12 @@ def _answer(
     progress: Progress,
 ) -> PlanResponse:
     """One `/plan`, when its turn comes."""
-    boats_own = cfg = autorouting_config(runtime.config.get())
+    cfg = autorouting_config(runtime.config.get())
     if body.mast_m is not None:
         cfg = cfg.model_copy(update={"air_draft_m": body.mast_m})
 
-    draft_m = _boat_draft(body.draft_m, signalk, cfg)
+    draft_m = boat_draft(body.draft_m, signalk, cfg)
+    cfg = for_draft(cfg, draft_m)
 
     # Several live ones a second would drown the journal.
     timings = Timings(logging.DEBUG if body.live else logging.INFO)
@@ -2221,15 +2152,6 @@ def _answer(
                 trim_heap("route plan")
         if not body.live:
             _say_why(response, ocharts, draft_m + cfg.under_keel_margin_m, cfg, data_root, timings)
-    if (
-        response.engine == ENGINE_MESH
-        and not response.live_unavailable
-        and response.no_way is None
-        and not body.live
-        and cfg == boats_own
-        and draft_m == _boat_draft(None, signalk, cfg)
-    ):
-        _AFTER_PLANS.then(lambda: _keep_after_plan(ocharts, signalk, runtime, [a, b]))
     response.need_m = draft_m + cfg.under_keel_margin_m
     response.mast_m = cfg.air_draft_m
     _flag_previous_edition(response, timings)
@@ -2288,7 +2210,9 @@ def profile(
     people to read, not a check (that is `/verify`)."""
     config = runtime.config.get()
     cfg = autorouting_config(config)
-    need_m = _boat_draft(body.draft_m, signalk, cfg) + cfg.under_keel_margin_m
+    draft_m = boat_draft(body.draft_m, signalk, cfg)
+    cfg = for_draft(cfg, draft_m)
+    need_m = draft_m + cfg.under_keel_margin_m
     points = [Point(p.lat, p.lon) for p in body.points]
     autobuild = cast(RoutingRuntime, runtime.feature("routing")).autobuild
     with autobuild.route_activity(ocharts):
@@ -2341,7 +2265,8 @@ def verify_route(
     """
     cfg = autorouting_config(runtime.config.get())
 
-    draft_m = _boat_draft(body.draft_m, signalk, cfg)
+    draft_m = boat_draft(body.draft_m, signalk, cfg)
+    cfg = for_draft(cfg, draft_m)
     safety_depth_m = draft_m + cfg.under_keel_margin_m
 
     waypoints = [(p.lon, p.lat) for p in body.waypoints]

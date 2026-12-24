@@ -746,7 +746,7 @@
   margin: -4px calc(var(--px) + 8px) 0 calc(var(--in) + 6px);
 }
 
-/* ---- speed, boat, least depth; then what to do with the whole route ---- */
+/* ---- speed, least depth; then what to do with the whole route ---- */
 .ps-way {
   border-top: 1px solid var(--p-soft);
 }

@@ -1,4 +1,4 @@
-// Under the timetable: along the way, speed and boat, and what to do with the
+// Under the timetable: along the way, speed, and what to do with the
 // whole route.
 
 import Swap from "lucide-solid/icons/arrow-up-down";
@@ -9,13 +9,11 @@ import Star from "lucide-solid/icons/star";
 import { createEffect, on, Show, type JSX } from "solid-js";
 import { openSearch } from "../parts/pick";
 import { WaySlider } from "../parts/WaySlider";
-import { Fold, IconButton, Stepper } from "./bits";
+import { IconButton, Stepper } from "./bits";
 import type { SheetModel } from "./model";
 import { depthText } from "./text";
 
 const SPEED = { step: 0.5, least: 0.5, most: 40 };
-const WATER = { least: 0.6, most: 8 };
-const MAST = { least: 4, most: 60 };
 
 const clamp = (v: number, r: { least: number; most: number }): number => Math.min(r.most, Math.max(r.least, v));
 const toBottom = (el: HTMLElement): void => void requestAnimationFrame(() => el.scrollIntoView({ block: "nearest" }));
@@ -33,16 +31,6 @@ function Settings(p: { m: SheetModel }): JSX.Element {
           unit="kn"
           step={(by) => planner.setSpeed(clamp((Math.round(planner.speedKn() / SPEED.step) + by) * SPEED.step, SPEED))}
         />
-        <button type="button" class="ps-cell ps-lab" aria-expanded={m.box() === "boat"} onClick={() => m.toggleBox("boat")}>
-          <b>
-            {depthText(m.needs().needM)}
-            <small>m</small>
-          </b>
-          <span>
-            Boat needs
-            <Fold up={m.box() === "boat"} size={13} />
-          </span>
-        </button>
         {/* Keeps its place while it is not known yet. */}
         <button
           type="button"
@@ -62,22 +50,6 @@ function Settings(p: { m: SheetModel }): JSX.Element {
           <span>Least depth</span>
         </button>
       </div>
-      <Show when={m.box() === "boat"}>
-        <div class="ps-box" ref={toBottom}>
-          <Stepper
-            label="Water it needs"
-            value={m.needs().needM.toFixed(1)}
-            unit="m"
-            step={(by) => planner.setBoatNeeds({ needM: clamp((Math.round(planner.boatNeeds().needM * 10) + by) / 10, WATER) })}
-          />
-          <Stepper
-            label="Mast height"
-            value={`${m.needs().mastM}`}
-            unit="m"
-            step={(by) => planner.setBoatNeeds({ mastM: clamp(Math.round(planner.boatNeeds().mastM) + by, MAST) })}
-          />
-        </div>
-      </Show>
     </>
   );
 }

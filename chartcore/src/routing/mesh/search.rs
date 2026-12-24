@@ -164,6 +164,22 @@ pub(super) fn solve_near(
     found
 }
 
+/// When there is no way: does water near both ends go on into squares that are
+/// not open, so that there may be one by those?
+pub fn may_lead_out(mesh: &OpenMesh, params: &LayerParams, ends: [P; 2], reach: Reach) -> bool {
+    let loose = mesh.layer(&LayerParams {
+        relaxed: true,
+        ..*params
+    });
+    let out = loose.net().cut_off(&loose);
+    let shut = Ids::default();
+    let search = Search::new(&loose, &shut);
+    [0, 1].into_iter().all(|i| {
+        let near = search.spots(ends[i], (0.0, reach.snap_m.max(reach.far_m[i])));
+        near.iter().any(|e| out.contains(&loose.net().water(e.tri)))
+    })
+}
+
 /// Solve on the strict layer, or on the relaxed one when strict finds nothing
 /// or would move an end where relaxed need not. `solve` gives the lines it
 /// finds, best first. Never `Ok` and empty.
