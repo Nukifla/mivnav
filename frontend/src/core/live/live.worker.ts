@@ -8,6 +8,7 @@ export type ToWorker =
   | { t: "start"; run: number; url: string; state: LiveState; down: number | null }
   | { t: "stop" }
   | { t: "ack" }
+  | { t: "wake" }
   | { t: "ping" };
 
 export type FromWorker = { t: "hello" } | { t: "pong" } | ({ t: "live"; run: number } & LiveMessage);
@@ -20,6 +21,7 @@ addEventListener("message", (e: MessageEvent<ToWorker>) => {
   const m = e.data;
   if (m.t === "ping") post({ t: "pong" });
   else if (m.t === "ack") engine?.ack();
+  else if (m.t === "wake") engine?.wake();
   else {
     engine?.dispose();
     engine = null;

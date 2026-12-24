@@ -372,7 +372,7 @@ test("shaders of earlier sessions are kept for a while, this session's first", (
 // just without any of the above — which nobody would notice until underway.
 test("MapLibre still has the internals these hook into", () => {
   const code = readFileSync(new URL("../../../node_modules/maplibre-gl/dist/maplibre-gl.js", import.meta.url), "utf8");
-  for (const name of ["_updateRetainedTiles(", "_inViewTiles", "_outOfViewCache", "getTileById(", "_addTile(", "_updatePlacement(", "stillRecent(", "commitTime", "hasTile(", "tileManagers", "getRenderableIds(", "_tileLoaded(", "getAllTiles(", "imageAtlasTexture", "glyphAtlasImage", "uploadPending(", "receive(", "dispatcher", "actors", "_order", "isHidden(", "latestFeatureIndex"]) {
+  for (const name of ["_updateRetainedTiles(", "_removeTile(", "getAllIds(", "_inViewTiles", "_outOfViewCache", "getTileById(", "_addTile(", "_updatePlacement(", "stillRecent(", "commitTime", "hasTile(", "tileManagers", "getRenderableIds(", "_tileLoaded(", "getAllTiles(", "imageAtlasTexture", "glyphAtlasImage", "uploadPending(", "receive(", "dispatcher", "actors", "_order", "isHidden(", "latestFeatureIndex"]) {
     expect(code.includes(name) ? name : `${name} is gone`).toBe(name);
   }
 });
