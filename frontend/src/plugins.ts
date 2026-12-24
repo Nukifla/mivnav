@@ -71,8 +71,7 @@ export interface PluginHost {
 /** What a plugin's map wiring gives back to MapView. */
 export interface PluginMapAttachment {
   /** Extra live map layer ids that move with one of the plugin's band
-   * overlays in a Layers-panel reorder (a custom layer the overlay itself
-   * does not list). */
+   * overlays (a custom layer the overlay itself does not list). */
   bandLayerIds?: (overlayId: string) => readonly string[];
   /** Drawn over the map (a marker, a badge) — MapView's own layer. */
   view?: () => JSX.Element;
@@ -113,7 +112,7 @@ export interface MivnavPlugin {
   settings?: readonly PluginSettingsSpec<unknown>[];
   /** Icons for the chart modes its features register, by mode id. */
   modeIcons?: Readonly<Record<string, LucideIcon>>;
-  /** Overlay ids that join the reorderable layer band (MapView). */
+  /** Overlay ids that join the layer band under the route and ships (MapView). */
   bandOverlayIds?: readonly string[];
 }
 

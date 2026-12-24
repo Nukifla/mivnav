@@ -18,7 +18,7 @@ export const THEMES: readonly { id: ThemeId; label: string; title: string; palet
   { id: "satellite", label: "Satellite", title: "Aerial pictures under the depths and marks", palette: DAY },
 ];
 
-/** Bottom to top. A layer not named here (a plugin's) keeps its own place. */
+/** Bottom to top. */
 export const LAYER_ORDER: readonly string[] = [
   "osm",
   "enc:fills",
@@ -32,26 +32,41 @@ export const LAYER_ORDER: readonly string[] = [
   "poi",
 ];
 
-const FIXED = {
+/** Where a plugin's layer goes: over the chart, under what is drawn on it. */
+const PLUGINS_UNDER = "openseamap";
+
+/** The whole order, with the plugins' layers in it. */
+export const layerOrder = (plugins: readonly string[]): string[] =>
+  LAYER_ORDER.flatMap((id) =>
+    id === PLUGINS_UNDER ? [...plugins.filter((p) => !LAYER_ORDER.includes(p)), id] : [id],
+  );
+
+const NO_CHOICES: ChartSettings["pluginLayers"] = {};
+
+export const FIXED_LAYERS = {
   showOsmBase: true,
   showOpenSeaMap: false,
   showPois: true,
   showNotices: true,
   showTrack: true,
+  showOsmOnLand: true,
   showAisTargets: true,
+  showAisRisk: true,
+  showHeadingLine: true,
+  showAisGhost: true,
   showText: true,
   showAtonText: true,
   showLights: true,
   showLightDescriptions: true,
   satelliteOpacity: 0.75,
   encGroups: DEFAULT_ENC_GROUPS,
-  layerOrder: [...LAYER_ORDER],
+  pluginLayers: NO_CHOICES,
 } satisfies Partial<ChartSettings>;
 
 /** What the app draws from: the stored settings with the layers fixed. */
 export const withFixedLayers = (s: ChartSettings): ChartSettings => ({
   ...s,
-  ...FIXED,
+  ...FIXED_LAYERS,
   showSatellite: s.showSatellite && s.palette === DAY,
 });
 

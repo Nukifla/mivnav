@@ -10,7 +10,6 @@ import Gauge from "lucide-solid/icons/gauge";
 import Map from "lucide-solid/icons/map";
 import PaletteIcon from "lucide-solid/icons/palette";
 import Ship from "lucide-solid/icons/ship";
-import Type from "lucide-solid/icons/type";
 import AisSection from "./AisSection";
 import ChartSetsSection from "./ChartSetsSection";
 import ChromeSection from "../chrome/ChromeSection";
@@ -19,16 +18,15 @@ import ThemeEditorSection from "./ThemeEditorSection";
 import { coerceBoolean, coerceFiniteNumber } from "../persist";
 import { wakeLockSupported } from "../wakeLock";
 import { PALETTE_LABELS, PALETTES, type Palette } from "../style/colors";
+import { THEMES, themeOf, themePatch } from "../style/look";
 import { DEFAULT_SETTINGS, type ChartSettings } from "../style/settings";
 import type { DeviceCtx, SettingsCtx } from "./ctx";
 import {
   defineSetting,
   defineSettingsCategory,
   defineSettingsSection,
-  type DependsOn,
   type Setting,
   type SettingsCategory,
-  type SettingsRegistry,
   type SettingsSection,
 } from "./registry";
 
@@ -42,10 +40,9 @@ export type { DeviceCtx, SettingsCtx };
 
 const DEPTH = "depth";
 const DISPLAY = "display";
-const TEXT = "text";
 export const DIAGNOSTICS = "diagnostics";
-/** The "Appearance" CATEGORY (task xpstmort) — Depth/Display/Text & Lights/
- * Display density all answer "how does this screen draw": one pane, four
+/** The "Appearance" CATEGORY (task xpstmort) — Depth/Display/Dashboard
+ * all answer "how does this screen draw": one pane, three
  * subsections rendered flat and always open, never a collapsed accordion. */
 export const APPEARANCE = "appearance";
 /** The "Data on this chart" CATEGORY — two sections (Chart sets here, and the
@@ -60,7 +57,7 @@ type NumField = { [K in keyof ChartSettings]: ChartSettings[K] extends number ? 
 /** A boolean ChartSettings field as a generated toggle. */
 function chartToggle(
   field: BoolField,
-  opts: { label: string; help?: string; group: string; order: number; dependsOn?: DependsOn },
+  opts: { label: string; help?: string; group: string; order: number },
 ): Setting<SettingsCtx> {
   return defineSetting<SettingsCtx>({
     id: field,
@@ -70,7 +67,6 @@ function chartToggle(
     help: opts.help,
     group: opts.group,
     order: opts.order,
-    dependsOn: opts.dependsOn,
     default: DEFAULT_SETTINGS[field],
     coerce: (raw) => coerceBoolean(raw, DEFAULT_SETTINGS[field]),
     read: (c) => c.settings[field],
@@ -105,6 +101,11 @@ function chartSlider(
     write: (c, v) => c.onSettings({ [field]: v } as Partial<ChartSettings>),
   });
 }
+
+const DAY = THEMES.find((t) => t.id === "day")!.palette;
+
+/** The theme files, with Satellite after its day theme. */
+const themeOptions = (): string[] => PALETTES.flatMap((p) => (p === DAY ? [p, "satellite"] : [p]));
 
 const metres = (v: number) => `${v} m`;
 
@@ -164,9 +165,9 @@ export const DEVICE_CATEGORIES: readonly SettingsCategory[] = [
   defineSettingsCategory({ id: "profiles", title: "Profiles", icon: Bookmark, group: "device", order: 5,
     blurb: "Save this screen's look under a name — optionally with a dashboard layout — and switch back to it in one tap." }),
   defineSettingsCategory({ id: APPEARANCE, title: "Appearance", icon: Eye, group: "device", order: 10,
-    blurb: "Depth shading, theme, symbol sizes, labels and control size — how this screen draws." }),
+    blurb: "How this screen draws: depth shading, theme, symbol sizes and control size." }),
   defineSettingsCategory({ id: CHART_DATA, title: "Data on this chart", icon: Map, group: "device", order: 20,
-    blurb: "Which charts and data this screen draws. Turn whole layers on and off in the Layers panel." }),
+    blurb: "Which charts and data this screen draws." }),
   // Display only — the collision alarm itself is boat-wide (Server settings → Alarms).
   defineSettingsCategory({ id: "ais", title: "Vessels", icon: Ship, group: "device", order: 30,
     blurb: "How other vessels draw on this screen." }),
@@ -177,10 +178,9 @@ export const DEVICE_CATEGORIES: readonly SettingsCategory[] = [
 ];
 
 export const DEVICE_SECTIONS: readonly SettingsSection<SettingsCtx>[] = [
-  // Appearance's four subsections, in reading order — all render "headed".
+  // Appearance's three subsections, in reading order — all render "headed".
   defineSettingsSection<SettingsCtx>({ id: DEPTH, title: "Depth", icon: Waves, group: "device", category: APPEARANCE, order: 10 }),
   defineSettingsSection<SettingsCtx>({ id: DISPLAY, title: "Display", icon: Eye, group: "device", category: APPEARANCE, order: 20 }),
-  defineSettingsSection<SettingsCtx>({ id: TEXT, title: "Text & Lights", icon: Type, group: "device", category: APPEARANCE, order: 30 }),
   defineSettingsSection<SettingsCtx>({ id: "chrome", title: "Dashboard", icon: Gauge, group: "device", category: APPEARANCE, order: 40, render: renderChrome }),
   defineSettingsSection<SettingsCtx>({ id: "ais", title: "Vessels", icon: Ship, group: "device", category: "ais", order: 50, render: renderAis }),
   defineSettingsSection<SettingsCtx>({ id: "sets", title: "Chart sets", icon: Map, group: "device", category: CHART_DATA, order: 60, render: renderChartSets }),
@@ -209,9 +209,6 @@ export const DEVICE_SETTINGS: readonly Setting<SettingsCtx>[] = [
     write: (c, v) => c.onSettings({ safetyContour: v as number, safetyDepth: v as number }),
   },
   chartSlider("deepDepth", { label: "Level 3 up to (m)", group: DEPTH, order: 30, min: 0, max: 100, step: 0.1, format: metres, as: "field" }),
-  // Sounding VISIBILITY is the "Soundings" ENC layer group in the Layers
-  // panel (`enc:soundings`), the SOLE control for it — `showSoundings` was
-  // excised entirely (no settings toggle, no command-palette toggle).
   defineSetting<SettingsCtx>({
     id: "depthNote",
     scope: "device",
@@ -221,20 +218,20 @@ export const DEVICE_SETTINGS: readonly Setting<SettingsCtx>[] = [
     order: 40,
   }),
 
-  // Full theme list; the mariner-in-the-dark 3-way (day/dusk/night only,
-  // `chrome/Launcher.tsx` PALETTE_MODES) is a separate Rail control — this
-  // is the desk reach, and the only place newer themes are chosen from.
+  // Every theme file, plus Satellite, which is not one: it is Day with the
+  // imagery on. The menu has only the four of `THEMES` (../style/look.ts).
   defineSetting<SettingsCtx>({
     id: "palette",
     scope: "device",
-    control: { kind: "enum", options: PALETTES, as: "select", labels: PALETTE_LABELS },
+    control: { kind: "enum", get options() { return themeOptions(); }, as: "select", get labels() { return { ...PALETTE_LABELS, satellite: "Satellite" }; } },
     label: "Theme",
     group: DISPLAY,
     order: 10,
     default: DEFAULT_SETTINGS.palette,
-    coerce: (raw) => (typeof raw === "string" && (PALETTES as readonly string[]).includes(raw) ? raw : DEFAULT_SETTINGS.palette),
-    read: (c) => c.settings.palette,
-    write: (c, v) => c.onSettings({ palette: v as Palette }),
+    coerce: (raw) => (typeof raw === "string" && themeOptions().includes(raw) ? raw : DEFAULT_SETTINGS.palette),
+    read: (c) => (themeOf(c.settings) === "satellite" ? "satellite" : c.settings.palette),
+    write: (c, v) =>
+      c.onSettings(v === "satellite" ? themePatch(v) : { palette: v as Palette, showSatellite: false }),
   }),
   // Icon size for buoys/beacons/topmarks/daymarks/lights (aidsHazards.ts'
   // `atonIconScale`) — MapLibre's `icon-size` default is 1, so the slider's
@@ -276,20 +273,6 @@ export const DEVICE_SETTINGS: readonly Setting<SettingsCtx>[] = [
     label: "Attribution",
     group: DISPLAY,
     order: 50,
-  }),
-
-  // Text & Lights — both sub-toggles are ANDed with their master in the style
-  // code (aidsHazards.ts); the cascade indents and disables them to say so.
-  chartToggle("showText", { label: "Text labels", group: TEXT, order: 10 }),
-  chartToggle("showAtonText", { label: "Buoy & beacon names", group: TEXT, order: 20, dependsOn: { setting: "showText" } }),
-  chartToggle("showLights", { label: "Lights", group: TEXT, order: 30 }),
-  chartToggle("showLightDescriptions", {
-    label: "Light descriptions",
-    group: TEXT,
-    order: 40,
-    // Two masters: descriptions need text ON and lights ON, matching the former
-    // `disabled={!showText || !showLights}`.
-    dependsOn: { setting: ["showText", "showLights"] },
   }),
 
   defineSetting<SettingsCtx>({
@@ -349,70 +332,3 @@ export const DEVICE_SETTINGS: readonly Setting<SettingsCtx>[] = [
 // Not a module-const registry (C4): App.tsx builds it from these plus other
 // features' contributions via `createSettingsRegistry` — a singleton
 // couldn't gather other features' settings or escape import-order.
-
-// The Layers quick-panel: curated subset of display/overlay LAYERS for the
-// rail's one-tap Layers button. GENERATED, and FIXED IN ORDER — on-chart
-// z-order is safety-critical (`layers/overlay.ts` `Z`).
-
-/** Chart-detail toggles that live ONLY in the quick panel, no deep-Settings
- * twin — declared directly since they're not in `DEVICE_SETTINGS`.
- * Persistence: docs/architecture/device-settings.md. */
-export const CHART_DETAIL_ONLY_LAYERS: readonly Setting<SettingsCtx>[] = [
-  chartToggle("showOsmOnLand", {
-    label: "OpenStreetMap on land",
-    help: "Roads and towns show through the chart's land. Needs internet; without it land just draws plain.",
-    group: "layers", // inert — never enters a SettingsRegistry, see VESSEL_LAYERS
-    order: 10,
-  }),
-  defineSetting<SettingsCtx>({
-    id: "showGrid",
-    scope: "device",
-    control: { kind: "toggle" },
-    label: "Lat/long grid",
-    help: "Overlay a latitude/longitude graticule with edge labels; the spacing adapts to the zoom.",
-    group: "layers",
-    order: 20,
-    default: false,
-    coerce: (raw) => coerceBoolean(raw, false),
-    read: (c) => c.showGrid,
-    write: (c, v) => c.onShowGrid(v as boolean),
-  }),
-];
-
-/** Vessels-group layers the quick panel exposes that are NOT generated
- * settings — bespoke in `AisSection.tsx`, ride the same fields, defined HERE
- * so they don't double that UI. See docs/architecture/device-settings.md. */
-export const VESSEL_LAYERS: readonly Setting<SettingsCtx>[] = [
-  // Other vessels only; own ship (`ownShipOverlay`) is a separate always-on
-  // overlay. Not in AisSection's deep settings — would double this control.
-  chartToggle("showAisTargets", { label: "AIS targets", group: "vessels", order: 5 }),
-  chartToggle("showAisRisk", { label: "Collision colouring", group: "vessels", order: 10 }),
-  chartToggle("showHeadingLine", { label: "Heading line", group: "vessels", order: 20 }),
-  chartToggle("showAisGhost", { label: "Ghost targets", group: "vessels", order: 30 }),
-];
-
-/** One group of layer toggles in the quick panel — a heading and its switches. */
-export interface LayerGroup {
-  title: string;
-  settings: readonly Setting<SettingsCtx>[];
-}
-
-/** The curated Layers quick-panel content, grouped — CHART-DETAIL half only
- * (the real map OVERLAYS live in the generic OVERLAY REGISTRY instead). Ids
- * are LOOKED UP in the registry, so a missing feature just drops that toggle. */
-export function layerQuickPanel(reg: SettingsRegistry<SettingsCtx>): LayerGroup[] {
-  const pick = (ids: readonly string[]): Setting<SettingsCtx>[] =>
-    ids.map((id) => reg.byId(id)).filter((s): s is Setting<SettingsCtx> => s != null);
-  return [
-    {
-      title: "Chart detail",
-      // Sounding VISIBILITY is NOT here: it's the "Soundings" ENC layer
-      // group in Map-layers (toggle + opacity) — this would double it.
-      settings: [
-        ...pick(["showText", "showAtonText", "showLights", "showLightDescriptions"]),
-        ...CHART_DETAIL_ONLY_LAYERS,
-      ],
-    },
-    { title: "Vessels", settings: VESSEL_LAYERS },
-  ];
-}

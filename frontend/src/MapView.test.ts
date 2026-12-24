@@ -216,8 +216,7 @@ class FakeMap {
   //
   // A REAL REGISTRY, keyed by id, not a single always-truthy stub. It used to be
   // the stub, and that silently disarmed every `if (map.getSource(X)) return;`
-  // add-once guard in `wireMap` — including the graticule's, so a test could set
-  // `showGrid: () => true` and watch precisely nothing happen while passing.
+  // add-once guard in `wireMap`.
   // With the registry an id is absent until added and gone again once removed,
   // which is what makes an add/remove effect testable at all.
   private sources = new Map<string, { setData: (data: unknown) => void }>();
@@ -248,17 +247,6 @@ class FakeMap {
   removeSource(id: string) {
     this.sources.delete(id);
     return this;
-  }
-  // The view the graticule builds its lines and edge labels from. A real span,
-  // not a point: `gridStep` picks the spacing off `east - west`, and a zero-width
-  // view would pick the finest step and build nothing useful.
-  getBounds() {
-    return {
-      getWest: () => 12.0,
-      getEast: () => 13.2,
-      getSouth: () => 55.5,
-      getNorth: () => 56.3,
-    };
   }
   // Camera surface for createInitialView. Its behaviour is pinned in
   // initialView.test.ts against a double that models MapLibre properly; here
@@ -320,8 +308,7 @@ function harness(
   opts: {
     sets?: Accessor<ChartSet[]>;
     disabledSets?: Accessor<string[]>;
-    bandOrder?: Accessor<string[] | null>;
-    showGrid?: Accessor<boolean>;
+    bandOrder?: readonly string[];
     debugCells?: Accessor<boolean>;
     ochartsUnion?: Accessor<"all" | "free">;
     /** The FEATURE overlays App drills in (C4). Defaults to route + measure,
@@ -351,7 +338,6 @@ function harness(
       debugCells: opts.debugCells ?? (() => false),
       ochartsUnion: opts.ochartsUnion,
       fpsDebug: () => false,
-      showGrid: opts.showGrid ?? (() => false),
       modes,
       measure: measure.model,
       cursor: cursor.model,
@@ -373,60 +359,6 @@ function harness(
  * bearing can never leave 0 (the Map is also constructed with `bearing: 0`).
  * There is no toggle and no compass button — the chart cannot be turned.
  */
-/**
- * The lat/long graticule. Filed as "the toggle stays off AND the grid never
- * shows" (qomnktpy) — two symptoms that could have been two faults, so this
- * pins the DRAW half independently of the toggle half: given `showGrid` true,
- * `wireMap` really does build both sources and both layers, and drops them again
- * when it goes false. It does, which is what makes the dead toggle in
- * `LayersPanel` (the panel is the grid's ONLY surface) the whole story.
- */
-describe("the lat/long graticule follows showGrid", () => {
-  test("showGrid on builds both sources and both layers", () => {
-    const { map, dispose } = harness({ showGrid: () => true });
-    expect(map.getSource("graticule")).toBeDefined();
-    expect(map.getSource("graticule-labels")).toBeDefined();
-    expect(map.addedLayerIds).toContain("graticule-line");
-    expect(map.addedLayerIds).toContain("graticule-label");
-    dispose();
-  });
-
-  test("off by default — nothing is built", () => {
-    const { map, dispose } = harness();
-    expect(map.getSource("graticule")).toBeUndefined();
-    expect(map.addedLayerIds).not.toContain("graticule-line");
-    dispose();
-  });
-
-  test("flipping the toggle adds it, and flipping back removes it", () => {
-    const [showGrid, setShowGrid] = createSignal(false);
-    const { map, dispose } = harness({ showGrid });
-    expect(map.getSource("graticule")).toBeUndefined();
-    setShowGrid(true);
-    expect(map.getSource("graticule")).toBeDefined();
-    setShowGrid(false);
-    expect(map.getSource("graticule")).toBeUndefined();
-    expect(map.getSource("graticule-labels")).toBeUndefined();
-    dispose();
-  });
-
-  test("a pan past the built envelope pushes new line geometry", () => {
-    const { map, dispose } = harness({ showGrid: () => true });
-    const before = (map.sourceData.get("graticule") ?? []).length;
-    // The lines are built for a padded envelope, so a move inside it is meant to
-    // be a no-op; only leaving it rebuilds. Jump the view a long way east.
-    map.getBounds = () => ({
-      getWest: () => 40.0,
-      getEast: () => 41.2,
-      getSouth: () => 55.5,
-      getNorth: () => 56.3,
-    });
-    map.fire("move");
-    expect((map.sourceData.get("graticule") ?? []).length).toBeGreaterThan(before);
-    dispose();
-  });
-});
-
 /**
  * The "Cell coverage" debug overlay follows the o-charts union (plan W12): the
  * licensed sets' outlines are o-charts data, so a lost device slot or a lost
@@ -720,13 +652,13 @@ describe("overlay z-order (the safety-critical stack)", () => {
 
 /**
  * The generic REORDER (C). `bandOrder` moves the reorderable band (ENC groups +
- * washes) into the persisted order, but only ever BELOW the fixed safety
- * overlays — so own-ship stays topmost and the reorder can never bury the boat.
- * Skipped entirely when the order is the default (null).
+ * washes) into the fixed order, but only ever BELOW the fixed safety
+ * overlays — so own-ship stays topmost and the order can never bury the boat.
+ * Skipped entirely without one.
  */
 describe("the generic reorder pass", () => {
-  test("null (default) order moves no chart-group layers", () => {
-    const { map, dispose } = harness({ bandOrder: () => null });
+  test("no order moves no chart-group layers", () => {
+    const { map, dispose } = harness({});
     expect(map.moved).not.toContain("chart-dk-depare");
     expect(map.moved).not.toContain("chart-dk-soundg");
     // the safety hoist still ran — own-ship is on top as ever
@@ -734,8 +666,8 @@ describe("the generic reorder pass", () => {
     dispose();
   });
 
-  test("a non-default order applies the band and keeps own-ship hoisted", () => {
-    const { map, dispose } = harness({ bandOrder: () => ["enc:soundings", "enc:fills"] });
+  test("an order applies the band and keeps own-ship hoisted", () => {
+    const { map, dispose } = harness({ bandOrder: ["enc:soundings", "enc:fills"] });
     // Both ENC groups were re-seated (their metadata-tagged layers moved)...
     expect(map.moved).toContain("chart-dk-soundg");
     expect(map.moved).toContain("chart-dk-depare");
@@ -748,17 +680,17 @@ describe("the generic reorder pass", () => {
   // its visibility and opacity (USER DECISION 2026-07-29, overriding wxpkzqqq).
   // They are a custom WebGL layer, so nothing about the group reaches them
   // implicitly: `seatSectorLights` moves them onto the group explicitly, and it
-  // must do so in the DEFAULT order too, where `applyBandOrder` returns early.
-  test("the sector arcs are seated on the aids group even in the default order", () => {
-    const { map, dispose } = harness({ bandOrder: () => null });
+  // must do so without an order too, where `applyBandOrder` returns early.
+  test("the sector arcs are seated on the aids group even without an order", () => {
+    const { map, dispose } = harness({});
     // The double's stack is [fills, soundings, aids, openseamap] — the arcs go
     // directly above the aids block, i.e. before `openseamap`.
     expect(map.movedBefore).toContainEqual(["sector-lights", "openseamap"]);
     dispose();
   });
 
-  test("and re-seated when a panel drag moves the group", () => {
-    const { map, dispose } = harness({ bandOrder: () => ["enc:aids", "enc:fills"] });
+  test("and re-seated when the order moves the group", () => {
+    const { map, dispose } = harness({ bandOrder: ["enc:aids", "enc:fills"] });
     expect(map.movedBefore.some(([id]) => id === "sector-lights")).toBe(true);
     dispose();
   });
@@ -767,9 +699,8 @@ describe("the generic reorder pass", () => {
 /**
  * sonqwmry — the past track is a BAND layer, not the band's anchor.
  *
- * "Ship track" is a Layers-panel row (`features/track`'s `overlayControls`), so
- * App lists it in `bandOrder` and the panel gives it a drag grip. Its overlay
- * was nevertheless absent from `BAND_OVERLAY_IDS`, which made it the lowest
+ * The fixed order names the track, so it is in `bandOrder`. Its overlay
+ * was once nevertheless absent from `BAND_OVERLAY_IDS`, which made it the lowest
  * FIXED overlay once sector-lights went negative — i.e. the anchor the whole
  * band is seated beneath. The band pass then found its own anchor in the order
  * and moved the track against itself: `moveLayer("track-casing","track-casing")`
@@ -787,18 +718,17 @@ describe("the past track rides the band, not the anchor (sonqwmry)", () => {
   // "track" at all, and route is what should be the anchor once it is.
   const withTrack = (order: string[]) =>
     harness({
-      bandOrder: () => order,
+      bandOrder: order,
       overlays: [createRouteOverlay(undefined), createTrackOverlay({ lines: () => [] })],
     });
 
-  test("a drag never makes a track layer the anchor the band is buried under", () => {
+  test("the order never makes a track layer the anchor the band is buried under", () => {
     const { map, dispose } = withTrack(["enc:fills", "enc:soundings", "track"]);
     expect(map.movedBefore.some(([, before]) => isTrack(before))).toBe(false);
     dispose();
   });
 
-  // The band pass runs more than once (the `ensureOverlays` hook and the
-  // `bandOrder` effect both call it), so these assert on the moves made against
+  // The band pass can run more than once, so these assert on the moves made against
   // the ANCHOR rather than on a single sequence — the anchor's identity and the
   // relative order within it are what the stack actually depends on.
   test("both track layers are seated below the ROUTE anchor, casing still under line", () => {
@@ -814,7 +744,7 @@ describe("the past track rides the band, not the anchor (sonqwmry)", () => {
     dispose();
   });
 
-  test("the track sits at the TOP of the band when the panel puts it there", () => {
+  test("the track sits at the TOP of the band when the order puts it there", () => {
     const { map, dispose } = withTrack(["enc:fills", "enc:soundings", "track"]);
     const againstAnchor = map.movedBefore.filter(([, before]) => before === ROUTE_LAYER_IDS[0]);
     // Last in the order ⇒ last seated under the anchor ⇒ topmost of the band:
@@ -824,13 +754,13 @@ describe("the past track rides the band, not the anchor (sonqwmry)", () => {
   });
 
   // The GENERAL invariant, so this cannot recur one overlay at a time: whatever
-  // the panel can drag is a band member, and a band member is never the anchor.
+  // the order names is a band member, and a band member is never the anchor.
   // Deriving the anchor from the live `bandOrder` — not only from the hardcoded
   // BAND_OVERLAY_IDS — is what makes that true by construction, so this uses an
   // overlay that is deliberately NOT in that set. Route is the case that proves
-  // it: it is the lowest FIXED overlay and thus today's anchor, so if a future
-  // release gave it a Layers-panel row it would be the next #sonqwmry.
-  test("an overlay the panel can drag is never the anchor, listed in the set or not", () => {
+  // it: it is the lowest FIXED overlay and thus today's anchor, so naming it
+  // in the order would be the next #sonqwmry.
+  test("an overlay in the order is never the anchor, listed in the set or not", () => {
     const { map, dispose } = withTrack(["enc:fills", "route", "track"]);
     expect(map.movedBefore.some(([, before]) => ROUTE_LAYER_IDS.includes(before!))).toBe(false);
     // …and it is actually carried by the band rather than merely skipped.

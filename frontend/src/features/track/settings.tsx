@@ -1,6 +1,5 @@
-// VISIBILITY toggle lives in the Layers panel instead (`./index.ts`), like
-// satellite's split. An ENUM, not a free number: fixed choices work with a
-// gloved thumb and avoid a slider spamming SignalK with a query per drag.
+// An ENUM, not a free number: fixed choices work with a gloved thumb and
+// avoid a slider spamming SignalK with a query per drag.
 
 import History from "lucide-solid/icons/history";
 import { CHART_DATA } from "../../core/settings/device";
@@ -63,8 +62,5 @@ export const trackSettings: readonly Setting<SettingsCtx>[] = [
         : String(DEFAULT_SETTINGS.trackHours),
     read: (c) => String(c.settings.trackHours),
     write: (c, v) => c.onSettings({ trackHours: Number(v) } as Partial<ChartSettings>),
-    // Always enabled, even while the track is off (Layers panel): picking
-    // a window fetches nothing until the track is shown, so there is no cost
-    // to guard — and a greyed select read as "broken", not "turn it on".
   }),
 ];

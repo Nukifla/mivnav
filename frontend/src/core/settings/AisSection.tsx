@@ -3,7 +3,7 @@ import ShieldAlert from "lucide-solid/icons/shield-alert";
 import Ship from "lucide-solid/icons/ship";
 import type { Component } from "solid-js";
 import { AccordionSection } from "../ui/Accordion";
-import { Slider, Toggle } from "../ui/Controls";
+import { Slider } from "../ui/Controls";
 import type { ChartSettings } from "../style/settings";
 import { openSettingsCategory } from "./SettingsBrowser";
 
@@ -38,36 +38,9 @@ const AisSection: Component<AisSectionProps> = (props) => (
     <p class="text-xs text-fg-2">
       How far ahead each vessel's course line reaches, at its current speed.
     </p>
-    {/* Separate control, because it is a separate thing: the stick points where
-        the bow points and has no length to configure. The gap between it and
-        the predictor is leeway and tide. */}
-    <Toggle
-      label="Heading line"
-      checked={props.settings.showHeadingLine}
-      onChange={(value) => props.onSettings({ showHeadingLine: value })}
-    />
-    {/* Secondary by design; off by default. */}
-    <Toggle
-      label="Ghost target"
-      checked={props.settings.showAisGhost}
-      onChange={(value) => props.onSettings({ showAisGhost: value })}
-    />
     <p class="text-xs text-fg-2">
-      Draw a faded copy of each moving target where it should be now, given how long ago it last
-      reported.
-    </p>
-
-    {/* Only the colouring's on/off is per device. The thresholds it colours
-        by, Off/Show/Tell and sound are the boat's (settings/collision.tsx). */}
-    <Toggle
-      label="Collision colouring"
-      checked={props.settings.showAisRisk}
-      onChange={(value) => props.onSettings({ showAisRisk: value })}
-    />
-    <p class="text-xs text-fg-2">
-      Colour each target red or yellow by how close it will pass, using the boat's collision
-      alarm thresholds — red means the alarm fires. Grey means it can't be told: the target has
-      sent no course, or this boat's own course or speed is unknown.
+      Red and yellow vessels will pass close, and red sets off the collision alarm. Grey: can't
+      be told, as the vessel or this boat has no course.
     </p>
     <button
       type="button"

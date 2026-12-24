@@ -1,6 +1,6 @@
 // Ship track: NOTHING is recorded locally — it comes from SignalK's History
 // API (`/api/track`, backend `mivnav/features/track/`), which exists only if
-// the boat runs a history plugin. Off by default; a 501 latches it disabled.
+// the boat runs a history plugin; a 501 latches it disabled.
 // Between polls the recent line is drawn on from the live position (`./live`).
 
 import { defineFeature, type AppFeature } from "../../core/chrome/feature";
@@ -114,18 +114,6 @@ export function createTrack(deps: TrackDeps): TrackFeature {
         live,
       }),
       settings: { settings: trackSettings, sections: [trackSection] },
-      // Plain toggle, no opacity: a track is a thin line, not a wash — a
-      // half-faded record is worse than showing it or not. `enabled` greys
-      // out the row once the server says this boat keeps no history.
-      overlayControls: (d) => [
-        {
-          id: "track",
-          label: "Ship track",
-          visible: () => d.settings().showTrack,
-          setVisible: (v) => d.setSettings({ showTrack: v }),
-          enabled: () => client.supported(),
-        },
-      ],
     }),
   };
 }

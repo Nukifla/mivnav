@@ -31,13 +31,17 @@ import {
   type Layout,
   type Profile,
 } from "./profiles";
+import { FIXED_LAYERS, themeOf, themePatch } from "./style/look";
 import { DEFAULT_SETTINGS, normalizedContours, type ChartSettings } from "./style/settings";
 import { registerPluginSettings } from "./pluginSettings";
 
-/** Every field non-default, so a round trip that drops or defaults one is
+/** What an empty or new profile loads as. */
+const FRESH: ChartSettings = { ...DEFAULT_SETTINGS, ...FIXED_LAYERS };
+
+/** Every field a profile holds, non-default, so a round trip that drops or defaults one is
  * visible — including shallowDepth/deepDepth, which have no UI and would
  * otherwise be exactly the fields a round trip could quietly lose. */
-const NIGHT: ChartSettings = {
+const NIGHT_CHOICES = {
   palette: "night",
   safetyContour: 5,
   safetyDepth: 3,
@@ -45,21 +49,9 @@ const NIGHT: ChartSettings = {
   deepDepth: 15,
   atonIconScale: 1.5, // non-default (default is 1)
   ownShipScale: 1.8, // non-default (default is 1)
-  showText: false,
-  showAtonText: false,
-  showLights: false,
-  showLightDescriptions: false,
-  showOsmBase: false, // non-default (default is true)
-  showOpenSeaMap: true,
-  showPois: true,
-  pluginLayers: { "some-plugin-layer": false }, // non-default (default is {})
-  showOsmOnLand: false,
   showSatellite: true, // non-default (default is false)
   satelliteSource: "eox-sentinel2-cloudless", // non-default (default is "")
-  satelliteOpacity: 0.8, // non-default (default is 0.75)
-  showTrack: true, // non-default (default is false)
   trackHours: 12, // non-default (default is 6)
-  showNotices: false, // non-default (default is true)
   noticesWarnings: false, // non-default (default is true)
   noticesTemporary: false, // non-default (default is true)
   noticesPreliminary: false, // non-default (default is true)
@@ -69,22 +61,32 @@ const NIGHT: ChartSettings = {
   // non-default plugin settings (default is {}): a slice no plugin here
   // registered, which must round-trip verbatim.
   pluginSettings: { absent_plugin: { level: 3 } },
-  // non-default ENC groups (default is all shown / opaque) and a non-default
-  // stack order (default is []) — every group object differs from its default.
-  encGroups: {
-    fills: { visible: false, opacity: 0.5 },
-    lines: { visible: true, opacity: 0.7 },
-    soundings: { visible: false, opacity: 1 },
-    aids: { visible: true, opacity: 0.3 },
-  },
-  layerOrder: ["enc:aids", "openseamap", "enc:fills", "enc:lines", "enc:soundings"],
-  showAisTargets: false, // non-default (default is true)
   predictorMinutes: 60,
-  showHeadingLine: false,
-  showAisGhost: false, // non-default (default is now true)
-  showAisRisk: false,
   windUnit: "kn", // non-default (default is "ms")
   keepScreenOn: false, // non-default (default is true)
+} satisfies Partial<ChartSettings>;
+const NIGHT: ChartSettings = { ...FRESH, ...NIGHT_CHOICES };
+
+/** The layers as a profile from when they had switches could hold them. */
+const OLD_LAYERS = {
+  showText: false,
+  showAtonText: false,
+  showLights: false,
+  showLightDescriptions: false,
+  showOsmBase: false,
+  showOpenSeaMap: true,
+  showPois: false,
+  pluginLayers: { "some-plugin-layer": false },
+  showOsmOnLand: false,
+  satelliteOpacity: 0.2,
+  showTrack: false,
+  showNotices: false,
+  encGroups: { fills: { visible: false, opacity: 0.5 }, aids: "nonsense" },
+  layerOrder: ["enc:aids", "enc:fills"],
+  showAisTargets: false,
+  showHeadingLine: false,
+  showAisGhost: false,
+  showAisRisk: false,
 };
 
 const realFetch = globalThis.fetch;
@@ -242,9 +244,21 @@ describe("settingsFromProfile", () => {
     const blob = JSON.parse(JSON.stringify(NIGHT)) as unknown;
     expect(settingsFromProfile(blob)).toEqual(NIGHT);
     // guard the guard: the fixture must not be the defaults
-    for (const key of Object.keys(NIGHT) as (keyof ChartSettings)[]) {
+    for (const key of Object.keys(NIGHT_CHOICES) as (keyof ChartSettings)[]) {
       expect(NIGHT[key]).not.toEqual(DEFAULT_SETTINGS[key]);
     }
+    // …and must leave out nothing but the fixed layers.
+    expect(Object.keys({ ...NIGHT_CHOICES, ...FIXED_LAYERS }).sort()).toEqual(Object.keys(DEFAULT_SETTINGS).sort());
+  });
+
+  test("an old profile's layer choices are ignored, the rest is loaded", () => {
+    expect(Object.keys(OLD_LAYERS)).toEqual(expect.arrayContaining(Object.keys(FIXED_LAYERS)));
+    expect(settingsFromProfile({ ...NIGHT_CHOICES, ...OLD_LAYERS })).toEqual(NIGHT);
+  });
+
+  test("a profile brings Satellite back as a theme", () => {
+    const loaded = settingsFromProfile({ ...FRESH, ...themePatch("satellite") });
+    expect(themeOf(loaded)).toBe("satellite");
   });
 
   test("a profile violating shallow <= safety <= deep is normalized on load", () => {
@@ -259,9 +273,9 @@ describe("settingsFromProfile", () => {
   });
 
   test("a field added since the profile was saved takes its default, not the live value", () => {
-    const { showOpenSeaMap: _dropped, ...older } = NIGHT;
+    const { trackHours: _dropped, ...older } = NIGHT;
     const loaded = settingsFromProfile(older);
-    expect(loaded.showOpenSeaMap).toBe(DEFAULT_SETTINGS.showOpenSeaMap);
+    expect(loaded.trackHours).toBe(DEFAULT_SETTINGS.trackHours);
     expect(loaded.windUnit).toBe("kn"); // the rest survives
   });
 
@@ -269,7 +283,7 @@ describe("settingsFromProfile", () => {
     const loaded = settingsFromProfile({
       ...NIGHT,
       safetyContour: "shallow-ish",
-      showLights: "yes",
+      noticesFiring: "yes",
       windUnit: "furlongs",
       // An unknown palette is the one bad value here that would not merely
       // look wrong: it keys S52_PALETTES to undefined, and every colour
@@ -281,7 +295,7 @@ describe("settingsFromProfile", () => {
       extraKeyFromANewerClient: 1,
     });
     expect(loaded.safetyContour).toBe(DEFAULT_SETTINGS.safetyContour);
-    expect(loaded.showLights).toBe(DEFAULT_SETTINGS.showLights);
+    expect(loaded.noticesFiring).toBe(DEFAULT_SETTINGS.noticesFiring);
     expect(loaded.windUnit).toBe(DEFAULT_SETTINGS.windUnit);
     expect(loaded.palette).toBe(DEFAULT_SETTINGS.palette);
     expect("cpaMode" in loaded).toBe(false);
@@ -312,7 +326,7 @@ describe("settingsFromProfile", () => {
 
   test("garbage in place of an object is the defaults, not a crash", () => {
     for (const blob of [null, undefined, 42, "night", ["night"]]) {
-      expect(settingsFromProfile(blob)).toEqual(DEFAULT_SETTINGS);
+      expect(settingsFromProfile(blob)).toEqual(FRESH);
     }
   });
 });

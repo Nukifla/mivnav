@@ -5,6 +5,8 @@
 import type { Palette } from "./colors";
 import { DEFAULT_ENC_GROUPS, type EncGroupsState } from "./encGroups";
 
+// The layer fields (`FIXED_LAYERS` in ./look.ts) are fixed for the whole app;
+// the defaults here are only what a style built without them gets.
 export interface ChartSettings {
   /** Day/dusk/night — which S-52 colour table the chart draws from. ONE
    * field: it picks the table *and* the chrome tokens via `data-palette`,
@@ -100,10 +102,6 @@ export interface ChartSettings {
    * MULTIPLIES into the generated style; a group at opacity 1 + visible is
    * byte-identical to a style with no group machinery. */
   encGroups: EncGroupsState;
-  /** Persisted STACK ORDER of generic map layers, bottom->top. Own-ship is
-   * NEVER in it — pinned topmost (`layers/overlay.ts`, never lose your own
-   * boat). Empty = default order, reorder pass skipped entirely. */
-  layerOrder: string[];
 
   /** Master on/off for other vessels' AIS/SignalK targets — own ship
    * (`ownShipOverlay`) is a separate always-on overlay, untouched. On by
@@ -135,7 +133,7 @@ export interface ChartSettings {
 
   // The collision settings — thresholds, off/show/tell, sound — are not here:
   // they are boat-wide server config (`collision.*`, core/collisionSettings.ts),
-  // the same on every screen. Only the colouring's on/off is per device.
+  // the same on every screen.
 }
 
 /** Sailing-boat-sensible defaults (S-52's own 30m safety default is tuned
@@ -178,7 +176,6 @@ export const DEFAULT_SETTINGS: ChartSettings = {
   noticesShowEnded: false, // Q5: ended-but-published notices hidden
   pluginSettings: {},
   encGroups: DEFAULT_ENC_GROUPS, // all groups shown, opaque — byte-identical style
-  layerOrder: [], // default stack order — the reorder pass is a no-op while empty
 
   showAisTargets: true, // preserves the previous always-on behaviour
   predictorMinutes: 30,

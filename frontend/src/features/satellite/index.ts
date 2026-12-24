@@ -34,16 +34,6 @@ export function createSatellite(deps: SatelliteDeps = {}): Satellite {
         sections: [satelliteSourceSection],
         datasetParams: { satellite: SatelliteDatasetParams },
       },
-      overlayControls: (deps) => [
-        {
-          id: "satellite",
-          label: "Satellite imagery",
-          visible: () => deps.settings().showSatellite,
-          setVisible: (v) => deps.setSettings({ showSatellite: v }),
-          opacity: () => deps.settings().satelliteOpacity,
-          setOpacity: (v) => deps.setSettings({ satelliteOpacity: v }),
-        },
-      ],
     }),
   };
 }

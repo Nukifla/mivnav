@@ -1,8 +1,4 @@
-// The per-family filters of the Notices to Mariners overlay. The overlay's
-// own on/off is its Layers-panel row (`./index.ts`), like the track's; these
-// are the sub-toggles of efs.md §2.6. One section, not sub-rows in the
-// Layers panel: every Layers row is a draggable stack member, and six rows
-// that all move the same layer would be six grips for one thing.
+// The per-family filters of the Notices to Mariners overlay (efs.md §2.6).
 
 import TriangleAlert from "lucide-solid/icons/triangle-alert";
 import { coerceBoolean } from "../../core/persist";
@@ -49,8 +45,6 @@ function toggle(field: NoticesToggle, order: number, label: string, help?: strin
     coerce: (raw) => coerceBoolean(raw, DEFAULT_SETTINGS[field]),
     read: (c) => c.settings[field],
     write: (c, v) => c.onSettings({ [field]: v } as Partial<ChartSettings>),
-    // Always enabled, even with the overlay off (Layers panel): choosing what
-    // to show costs nothing until it is shown — the trackHours rationale.
   });
 }
 

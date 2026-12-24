@@ -3,6 +3,7 @@
 // never a second copy of logic. Exception: the INLINE go-to (`inlineCoordinateCommand`), built live when the search text itself parses as a coordinate.
 
 import { formatCoordinate, parseCoordinate } from "../coordinate";
+import { THEMES, themePatch, type ThemeId } from "../style/look";
 import type { ChartSettings } from "../style/settings";
 import type { CpaMode } from "../collisionSettings";
 import { defineCommand, type Command, type ParseResult, type PromptSpec } from "./command";
@@ -121,30 +122,12 @@ export interface CommandDeps {
   setCpaMode?: (mode: CpaMode) => void;
 }
 
-/** A boolean-setting command that labels itself from the current value and flips
- * it on run. `label(on)` gets the state so it can say "Hide soundings" when on
- * and "Show soundings" when off; the run is unconditional — read, negate, set. */
-function toggleCommand(opts: {
-  id: string;
-  group: string;
-  label: (on: boolean) => string;
-  hint?: string;
-  keywords?: readonly string[];
-  get: () => boolean;
-  set: (v: boolean) => void;
-}): Command {
-  return defineCommand({
-    id: opts.id,
-    label: opts.label(opts.get()),
-    group: opts.group,
-    hint: opts.hint,
-    keywords: opts.keywords,
-    run: (ctx) => {
-      opts.set(!opts.get());
-      ctx.close();
-    },
-  });
-}
+const THEME_WORDS: Record<ThemeId, readonly string[]> = {
+  day: ["light", "bright"],
+  dusk: ["twilight", "dim"],
+  night: ["dark", "red"],
+  satellite: ["aerial", "imagery", "photo"],
+};
 
 /** The rail's Off/Show/Tell as palette commands. */
 function cpaCommands(setMode: (mode: CpaMode) => void): Command[] {
@@ -219,85 +202,20 @@ export function buildCommands(deps: CommandDeps): Command[] {
       run: () => deps.leaveMode(),
     }),
 
-    // Day/dusk/night roles are the Modern Paper II family now; theme ids are
-    // the persistence key and were deliberately not renamed. Keep these three
-    // ids equal to `chrome/Launcher.tsx`'s `PALETTE_MODES` — same switch, two
-    // surfaces.
-    defineCommand({
-      id: "palette-day",
-      label: "Day palette",
-      group: "Palette",
-      hint: "Bright colours for daylight",
-      keywords: ["light", "bright", "colour", "color", "theme"],
-      run: (ctx) => {
-        set({ palette: "modern-paper-2" });
-        ctx.close();
-      },
-    }),
-    defineCommand({
-      id: "palette-dusk",
-      label: "Dusk palette",
-      group: "Palette",
-      hint: "Dimmed colours for twilight",
-      keywords: ["twilight", "dim", "colour", "color", "theme"],
-      run: (ctx) => {
-        set({ palette: "modern-paper-2-night-dim" });
-        ctx.close();
-      },
-    }),
-    defineCommand({
-      id: "palette-night",
-      label: "Night palette",
-      group: "Palette",
-      hint: "Red-on-black for dark adaptation",
-      keywords: ["dark", "red", "colour", "color", "theme"],
-      run: (ctx) => {
-        set({ palette: "modern-paper-2-night-red" });
-        ctx.close();
-      },
-    }),
+    ...THEMES.map((t) =>
+      defineCommand({
+        id: `palette-${t.id}`,
+        label: `${t.label} theme`,
+        group: "Themes",
+        hint: t.title,
+        keywords: ["palette", "colour", "color", "mode", ...THEME_WORDS[t.id]],
+        run: (ctx) => {
+          set(themePatch(t.id));
+          ctx.close();
+        },
+      }),
+    ),
 
-    // Soundings visibility is controlled solely by the `enc:soundings` ENC
-    // layer group (Layers panel eye) — no palette toggle, to avoid a second
-    // gate that could skew against the panel.
-    toggleCommand({
-      id: "toggle-text",
-      group: "Display",
-      label: (on) => `${on ? "Hide" : "Show"} text labels`,
-      hint: "Chart place & feature names",
-      keywords: ["names", "labels", "annotation"],
-      get: () => s().showText,
-      set: (v) => set({ showText: v }),
-    }),
-    toggleCommand({
-      id: "toggle-aton-text",
-      group: "Display",
-      label: (on) => `${on ? "Hide" : "Show"} buoy & beacon names`,
-      hint: "Names labelled next to aids to navigation",
-      keywords: ["aton", "buoy", "beacon", "labels"],
-      get: () => s().showAtonText,
-      set: (v) => set({ showAtonText: v }),
-    }),
-    toggleCommand({
-      id: "toggle-lights",
-      group: "Display",
-      label: (on) => `${on ? "Hide" : "Show"} lights`,
-      hint: "Light sectors and beacons",
-      keywords: ["light", "sector", "beacon"],
-      get: () => s().showLights,
-      set: (v) => set({ showLights: v }),
-    }),
-    toggleCommand({
-      id: "toggle-light-descriptions",
-      group: "Display",
-      label: (on) => `${on ? "Hide" : "Show"} light descriptions`,
-      hint: "Light characteristic text (LITDSN)",
-      keywords: ["litdsn", "light", "characteristic"],
-      get: () => s().showLightDescriptions,
-      set: (v) => set({ showLightDescriptions: v }),
-    }),
-    // Not a `toggleCommand`: the field is `"ms" | "kn"`, and the flip
-    // (`toggleWindUnit`) reads the current value rather than taking a `set`.
     defineCommand({
       id: "toggle-wind-unit",
       label: `Show wind speed in ${s().windUnit === "ms" ? "knots" : "m/s"}`,
@@ -310,63 +228,19 @@ export function buildCommands(deps: CommandDeps): Command[] {
       },
     }),
 
-    toggleCommand({
-      id: "toggle-openseamap",
-      group: "Overlays",
-      label: (on) => `${on ? "Hide" : "Show"} OpenSeaMap overlay`,
-      hint: "Community seamark layer",
-      keywords: ["seamark", "osm", "overlay"],
-      get: () => s().showOpenSeaMap,
-      set: (v) => set({ showOpenSeaMap: v }),
-    }),
-    toggleCommand({
-      id: "toggle-osm-on-land",
-      group: "Overlays",
-      label: (on) => `${on ? "Hide" : "Show"} OpenStreetMap on land`,
-      hint: "Roads & towns on the land basemap",
-      keywords: ["osm", "roads", "towns", "basemap", "land"],
-      get: () => s().showOsmOnLand,
-      set: (v) => set({ showOsmOnLand: v }),
-    }),
-    toggleCommand({
-      id: "toggle-ais-risk",
-      group: "Overlays",
-      label: (on) => `${on ? "Hide" : "Show"} AIS collision risk`,
-      hint: "CPA/TCPA colouring on AIS targets",
-      keywords: ["ais", "cpa", "risk", "traffic", "collision"],
-      get: () => s().showAisRisk,
-      set: (v) => set({ showAisRisk: v }),
-    }),
-    toggleCommand({
-      id: "toggle-heading-line",
-      group: "Overlays",
-      label: (on) => `${on ? "Hide" : "Show"} heading line`,
-      hint: "Vector off the ship's own bow",
-      keywords: ["heading", "hdg", "vector", "ship"],
-      get: () => s().showHeadingLine,
-      set: (v) => set({ showHeadingLine: v }),
-    }),
-    toggleCommand({
-      id: "toggle-ais-ghost",
-      group: "Overlays",
-      label: (on) => `${on ? "Hide" : "Show"} AIS ghost targets`,
-      hint: "Faded dead-reckoned position of each moving target",
-      keywords: ["ais", "ghost", "dead reckon", "extrapolate", "target", "avnav"],
-      get: () => s().showAisGhost,
-      set: (v) => set({ showAisGhost: v }),
-    }),
-    toggleCommand({
+    defineCommand({
       id: "toggle-debug-layers",
+      label: `${deps.debugLayers() ? "Hide" : "Show"} debug layers`,
       group: "Overlays",
-      label: (on) => `${on ? "Hide" : "Show"} debug layers`,
       hint: "Developer tile-boundary overlay",
       keywords: ["debug", "developer", "tiles"],
-      get: deps.debugLayers,
-      set: deps.setDebugLayers,
+      run: (ctx) => {
+        deps.setDebugLayers(!deps.debugLayers());
+        ctx.close();
+      },
     }),
 
-    // CPA ALARM loudness, distinct from the CPA line COLOUR (`toggle-ais-risk` /
-    // `showAisRisk`). Mirrors the rail's Off/Show/Tell segment (Launcher.tsx).
+    // Mirrors the rail's Off/Show/Tell segment (Launcher.tsx).
     // Boat-wide: sets it for every screen and SignalK.
     ...(deps.setCpaMode ? cpaCommands(deps.setCpaMode) : []),
 

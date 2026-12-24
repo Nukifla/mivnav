@@ -25,6 +25,7 @@ import {
   type DeviceSettingOptions,
 } from "./persist";
 import { settingsFromProfile } from "./profiles";
+import { FIXED_LAYERS } from "./style/look";
 import { DEFAULT_SETTINGS } from "./style/settings";
 import { bootChrome, seedDefaults } from "./chrome/boot";
 import { BAND_IDS } from "./chrome/bands";
@@ -190,17 +191,17 @@ describe("device key coercion: settings", () => {
   test("a hand-edited wrong-typed field cannot poison the rest", () => {
     storage.setItem(
       "mivnav.settings",
-      JSON.stringify({ windUnit: "LOUD", showText: "yes", safetyContour: 4 }),
+      JSON.stringify({ windUnit: "LOUD", keepScreenOn: "yes", safetyContour: 4 }),
     );
     const s = load("settings", { coerce: settingsFromProfile });
     expect(s.windUnit).toBe(DEFAULT_SETTINGS.windUnit); // unknown enum → default
-    expect(s.showText).toBe(DEFAULT_SETTINGS.showText); // string → default
+    expect(s.keepScreenOn).toBe(DEFAULT_SETTINGS.keepScreenOn); // string → default
     expect(s.safetyContour).toBe(4); // the good field survives
   });
 
   test("outright garbage is the full defaults, not a crash", () => {
     storage.setItem("mivnav.settings", '"not an object"');
-    expect(load("settings", { coerce: settingsFromProfile })).toEqual(DEFAULT_SETTINGS);
+    expect(load("settings", { coerce: settingsFromProfile })).toEqual({ ...DEFAULT_SETTINGS, ...FIXED_LAYERS });
   });
 });
 
