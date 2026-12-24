@@ -43,6 +43,8 @@ export interface EnterExit {
    *  must paint the closing frame synchronously, not wait a tick for the
    *  `open`-prop round-trip. */
   beginClose: () => void;
+  /** The exit is over, for a surface that moves without CSS transitions. */
+  endClose: () => void;
   /** Wire onto the animating element's `onTransitionEnd`. */
   handleTransitionEnd: (e: {
     target: EventTarget | null;
@@ -119,5 +121,9 @@ export function createEnterExit(opts: EnterExitOptions): EnterExit {
     if (stage() === "closing") finishClose();
   };
 
-  return { rendered, stage, beginClose, handleTransitionEnd };
+  const endClose = (): void => {
+    if (stage() === "closing") finishClose();
+  };
+
+  return { rendered, stage, beginClose, endClose, handleTransitionEnd };
 }

@@ -419,12 +419,9 @@ export function chartInteriorOnlyArea(
 }
 
 export interface ChartProviderOptions {
-  /** `queryRenderedFeatures` answers taps; `hasImage` tells the panel the map
-   * really carries a symbol before offering to draw it (`icon`). `hasImage` is
-   * optional so an omitting test double just yields no chart icon. */
+  /** `queryRenderedFeatures` answers taps. */
   map: {
     queryRenderedFeatures(geometry?: PointLike | [PointLike, PointLike]): MapGeoJSONFeature[];
-    hasImage?(id: string): boolean;
     /** Re-query a grouped aid's own anchor when a tap landed on a light's
      * offset flare alone (`augmentLightOnlyAids`). Optional so a
      * `queryRenderedFeatures`-only double just skips that re-query. */
@@ -520,20 +517,19 @@ function lightRotateDeg(sourceLayer: string, props: Props): number | undefined {
 }
 
 /** The stacked symbol layers of a composite aid icon: the primary structure as
- * `base`, then each folded-in component the map really carries. `undefined`
- * when even the base symbol isn't carried (the icon then falls to the chip). */
+ * `base`, then each folded-in component that names a symbol. `undefined`
+ * when the base names none. */
 export function aidIconLayers(
   payload: ChartHitPayload,
-  onSheet: (id: string | undefined) => id is string,
 ): AidLayerSprite[] | undefined {
   const baseId = chartSpriteId(payload);
-  if (!onSheet(baseId)) return undefined;
+  if (!baseId) return undefined;
   const layers: AidLayerSprite[] = [
     { spriteId: baseId, role: "base", rotateDeg: lightRotateDeg(payload.sourceLayer, payload.props) },
   ];
   for (const comp of payload.components ?? []) {
     const compId = chartSpriteId(comp);
-    if (onSheet(compId)) {
+    if (compId) {
       layers.push({
         spriteId: compId,
         role: aidLayerRole(comp.sourceLayer),
@@ -686,18 +682,12 @@ export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvide
       }
       const classIcon = CLASS_ICONS[payload.sourceLayer];
       if (classIcon) return classIcon;
-      const onSheet = (id: string | undefined): id is string =>
-        !!id && !!opts.map.hasImage?.(id);
-      // A composite aid: the base structure plus each component symbol the map
-      // carries, stacked over it (see `aidIconLayers`).
-      const layers = aidIconLayers(payload, onSheet);
+      // Asked of the server, not of the map: what the map has loaded right now
+      // varies with the tiles in view, and a tapped buoy then lost its symbol.
+      const layers = aidIconLayers(payload);
       // Icons fetch palette-neutral (`?roles=1`) and colour client-side, exactly
       // as the map's own loader does; ./HitIcon.tsx re-derives on settings change.
-      if (layers) return createChartIconStack(layers, iconRoleColors(settings.palette));
-      // An object that NAMES a symbol (`chartSpriteId` defined) just isn't drawn
-      // on THIS map — decline and let the caller fall back. One that names none
-      // never had a symbol, so it takes the generic icon (#INFO-ICONS-COMPLETE).
-      return chartSpriteId(payload) === undefined ? GENERIC_ICON : undefined;
+      return layers ? createChartIconStack(layers, iconRoleColors(settings.palette), GENERIC_ICON) : GENERIC_ICON;
     },
   };
 }

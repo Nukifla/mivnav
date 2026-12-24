@@ -11,6 +11,7 @@ import {
   Index,
   indexArray,
   onCleanup,
+  on,
   onMount,
   Show,
   type Accessor,
@@ -22,10 +23,11 @@ import MapPinPlus from "lucide-solid/icons/map-pin-plus";
 import Navigation from "lucide-solid/icons/navigation";
 import Ruler from "lucide-solid/icons/ruler";
 import RouteIcon from "lucide-solid/icons/route";
+import X from "lucide-solid/icons/x";
 import { copyText } from "../clipboard";
 import { formatCoordinate } from "../coordinate";
 import { createPagerDrag, createScrubSelect, useSheetDrag } from "../gesture";
-import { isCompact } from "../media";
+import { beginMotion, createMotion, SPRING, whenCalm } from "../shell/motion";
 import { routePlanner } from "../routePlanner";
 import { SectionLabel } from "../ui/Text";
 import { createHitDetail, hitKey } from "./detail";
@@ -344,11 +346,6 @@ export function goHereGate(following: boolean, armed: boolean, planner: boolean)
  * then its record (HitDetailBody). Owns the resolve (createHitDetail) so a
  * carousel slide stays live on *its own* hit while neighbours sit idle.
  */
-// A border, not a ring: a ring is a shadow outside the box, and the panel's
-// scroll edge clips it (seen on a phone, with the footer buttons cut off).
-const ACTION_BUTTON =
-  "flex h-8 items-center gap-1.5 rounded border px-2.5 text-[12px] font-semibold hover:bg-line-2 active:brightness-95 pointer-coarse:h-11 focus-ring";
-
 /** One action. Takes an accessor, not a value: `detail` re-resolves at least
  * once a second on a live vessel with new action objects, so anything keyed on
  * the object rebuilds the button mid-press. The mouse-up then lands on a new
@@ -390,15 +387,13 @@ const ActionButton: Component<{ action: Accessor<InfoAction>; onClose: () => voi
     action.run();
     if (!action.keepOpen) props.onClose();
   };
-  const fieldClass =
-    "w-full rounded-md border border-line bg-chrome-2 px-2.5 py-1.5 text-xs text-fg placeholder:text-fg-3 focus-ring";
   return (
     <Show
       when={!draft()}
       fallback={
         <form
           ref={formEl}
-          class="flex w-full flex-col gap-1.5"
+          class="flex w-full flex-col gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             const values = draft();
@@ -409,7 +404,7 @@ const ActionButton: Component<{ action: Accessor<InfoAction>; onClose: () => voi
           <Index each={props.action().form?.fields}>
             {(field) => {
               const common = () => ({
-                class: fieldClass,
+                class: "hi-field",
                 "aria-label": field().label,
                 placeholder: field().label,
                 maxLength: field().maxLength,
@@ -423,7 +418,7 @@ const ActionButton: Component<{ action: Accessor<InfoAction>; onClose: () => voi
               if (options) {
                 return (
                   <select
-                    class={fieldClass}
+                    class="hi-field"
                     aria-label={field().label}
                     value={draft()?.[field().key] ?? ""}
                     onChange={(e) => {
@@ -451,14 +446,14 @@ const ActionButton: Component<{ action: Accessor<InfoAction>; onClose: () => voi
           <div class="flex justify-end gap-2">
             <button
               type="button"
-              class={`${ACTION_BUTTON} border-line text-fg-2`}
+              class="hi-b"
               onClick={() => {
                 if (cancel()) props.onClose();
               }}
             >
               Cancel
             </button>
-            <button type="submit" class={`${ACTION_BUTTON} border-accent/40 text-accent`}>
+            <button type="submit" class="hi-b hi-ink">
               {props.action().form?.submitLabel ?? "Save"}
             </button>
           </div>
@@ -470,13 +465,13 @@ const ActionButton: Component<{ action: Accessor<InfoAction>; onClose: () => voi
       fallback={
         <button
           type="button"
-          class={`${ACTION_BUTTON} border-accent/40 text-accent`}
+          class="hi-b"
           onClick={open}
         >
           <Show when={props.action().icon}>
             {(icon) => {
               const Icon = icon();
-              return <Icon class="size-3.5 shrink-0" />;
+              return <Icon class="size-4 shrink-0" />;
             }}
           </Show>
           {props.action().label}
@@ -484,14 +479,14 @@ const ActionButton: Component<{ action: Accessor<InfoAction>; onClose: () => voi
       }
     >
       {(confirm) => (
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-[12px] font-semibold text-fg">{confirm().question}</span>
-          <button type="button" class={`${ACTION_BUTTON} border-alarm/40 text-alarm`} onClick={perform}>
+        <div class="hi-btns">
+          <span class="font-semibold">{confirm().question}</span>
+          <button type="button" class="hi-b hi-red" onClick={perform}>
             {confirm().label}
           </button>
           <button
             type="button"
-            class={`${ACTION_BUTTON} border-line text-fg-2`}
+            class="hi-b"
             onClick={() => setAsking(false)}
           >
             Cancel
@@ -509,13 +504,41 @@ const ActionButtons: Component<{
   onClose: () => void;
 }> = (props) => (
   <Show when={props.actions?.length}>
-    <div class="flex flex-wrap gap-2 pb-1">
+    <div class="hi-btns">
       <Index each={props.actions}>
         {(action) => <ActionButton action={action} onClose={props.onClose} />}
       </Index>
     </div>
   </Show>
 );
+
+/** A subtitle that is nothing but a measure ("6.5 m", "5–10 m"): its number and
+ * its unit, for showing it large. */
+export function measureParts(subtitle: string | undefined): { value: string; unit: string } | undefined {
+  const m = /^([<>≥≤~]?\s?[-−]?\d[\d.,]*(?:\s?[–-]\s?\d[\d.,]*)?)\s?(m|ft|fm|kn)$/.exec(subtitle?.trim() ?? "");
+  return m ? { value: m[1]!, unit: m[2]! } : undefined;
+}
+
+const HitName: Component<{ title: string; subtitle?: string }> = (props) => {
+  const measure = createMemo(() => measureParts(props.subtitle));
+  return (
+    <div class="hi-name" classList={{ "hi-num": !!measure() }}>
+      <h3>{props.title}</h3>
+      <Show when={props.subtitle}>
+        <p>
+          <Show when={measure()} fallback={props.subtitle}>
+            {(m) => (
+              <>
+                {m().value}
+                <small>{m().unit}</small>
+              </>
+            )}
+          </Show>
+        </p>
+      </Show>
+    </div>
+  );
+};
 
 export const HitSlide: Component<{
   providers: readonly InfoProvider[];
@@ -530,6 +553,10 @@ export const HitSlide: Component<{
   addMark?: (at: InfoPoint) => void;
   /** Start the manual route editor with this (open-water) point as point 1. */
   newRouteFrom?: (at: InfoPoint) => void;
+  /** The icon is already shown above (the phone's strip). */
+  noIcon?: boolean;
+  /** Show a close button: the PC and tablet card, which can't be swiped away. */
+  closeButton?: boolean;
   onClose: () => void;
 }> = (props) => {
   // Resolved for this hit and kept current for as long as its source says it
@@ -584,27 +611,31 @@ export const HitSlide: Component<{
   };
 
   return (
-    <div class="space-y-3">
-      {/* On a phone the sheet has no per-slide title bar and the carousel shows
-          a different hit per slide, so each slide names its own subject. */}
+    <div class="hi-slide">
       <Show when={detail()?.title ?? props.hit()?.title}>
         {(t) => (
-          <div class="flex items-center gap-2.5">
-            <Show when={props.hit()}>
+          <div class="hi-head">
+            <Show when={!props.noIcon && props.hit()}>
               {(hit) => (
-                <HitIcon
-                  hit={hit()}
-                  providers={props.providers}
-                  class={isCompact() ? "size-[34px] shrink-0" : "size-[26px] shrink-0"}
-                />
+                <div class="hi-tile">
+                  <HitIcon hit={hit()} providers={props.providers} class="size-6" chipClass="size-6 text-[13px]" />
+                </div>
               )}
             </Show>
-            <div class="min-w-0">
-              <h3 class="text-sm font-semibold leading-tight text-fg">{t()}</h3>
-              <Show when={detail()?.subtitle ?? props.hit()?.subtitle}>
-                {(s) => <div class="text-xs leading-snug text-fg-2">{s()}</div>}
-              </Show>
-            </div>
+            <HitName title={t()} subtitle={detail()?.subtitle ?? props.hit()?.subtitle} />
+            {/* A bare spot on the chart is named by its position already. */}
+            <Show when={props.hit()?.providerId !== POINT_PROVIDER_ID && target()}>
+              {(pt) => (
+                <div class="hi-at">
+                  <span>{formatCoordinate(pt().lat, pt().lng)}</span>
+                </div>
+              )}
+            </Show>
+            <Show when={props.closeButton}>
+              <button type="button" class="hi-x" aria-label="Close" title="Close" onClick={() => props.onClose()}>
+                <X size={16} />
+              </button>
+            </Show>
           </div>
         )}
       </Show>
@@ -614,104 +645,67 @@ export const HitSlide: Component<{
       {/* Hidden when the subject has no point to aim at (a live vessel has no
           coordinate to name); each button appears only when its handler is wired. */}
       <Show when={target()}>
-        {(pt) => (
-          <div class="space-y-1">
-            <div class="flex items-center justify-between gap-2">
-              <div class="font-mono text-[11px] leading-tight text-fg-2">
-                {formatCoordinate(pt().lat, pt().lng)}
-              </div>
-              <div class="flex shrink-0 items-center gap-1">
+          <div>
+            {/* Armed: gives way to an explicit Keep / Replace pair, so a stray
+                tap can't silently discard the passage being sailed. */}
+            <Show
+              when={!armed()}
+              fallback={
+                <div class="hi-tools">
+                  <button type="button" class="hi-b" onClick={() => setArmed(false)}>
+                    Keep
+                  </button>
+                  <button type="button" class="hi-b hi-ink" onClick={goHere}>
+                    Replace route?
+                  </button>
+                </div>
+              }
+            >
+              <div class="hi-tools">
                 <Show when={props.goHere}>
-                  {/* Armed: swaps for an explicit Keep / Replace route? pair so a
-                      stray tap can't silently discard the passage being sailed. */}
-                  <Show
-                    when={armed()}
-                    fallback={
-                      <button
-                        type="button"
-                        aria-label={routePlanner() ? "Go here" : "Go to"}
-                        title={goTitle()}
-                        disabled={!canGo()}
-                        class="flex size-7 items-center justify-center rounded text-accent hover:bg-line-2 active:bg-line-2 active:brightness-95 disabled:opacity-50 pointer-coarse:size-11 focus-ring"
-                        onClick={goHere}
-                      >
-                        <Navigation size={15} />
-                      </button>
-                    }
-                  >
-                    <button
-                      type="button"
-                      class="flex h-7 items-center rounded px-2 text-[11px] text-fg-2 hover:bg-line-2 hover:text-fg active:brightness-95 pointer-coarse:h-11 focus-ring"
-                      onClick={() => setArmed(false)}
-                    >
-                      Keep
-                    </button>
-                    <button
-                      type="button"
-                      class="flex h-7 items-center gap-1 rounded px-2 text-[11px] font-semibold text-accent ring-1 ring-accent/40 hover:bg-line-2 active:brightness-95 pointer-coarse:h-11 focus-ring"
-                      onClick={goHere}
-                    >
-                      <Navigation size={13} />
-                      Replace route?
-                    </button>
-                  </Show>
-                </Show>
-                <Show when={canAddMark() && !armed()}>
-                  <button
-                    type="button"
-                    aria-label="Add mark"
-                    title="Add a mark here"
-                    class="flex size-7 items-center justify-center rounded text-fg-2 hover:bg-line-2 hover:text-accent active:bg-line-2 active:text-accent pointer-coarse:size-11 focus-ring"
-                    onClick={addMark}
-                  >
-                    <MapPinPlus size={15} />
+                  <button type="button" class="hi-t hi-ink" title={goTitle()} disabled={!canGo()} onClick={goHere}>
+                    <Navigation size={15} aria-hidden="true" />
+                    {routePlanner() ? "Go here" : "Go to"}
                   </button>
                 </Show>
-                <Show when={canNewRoute() && !armed()}>
-                  <button
-                    type="button"
-                    aria-label="New route from here"
-                    title="New route from here"
-                    class="flex size-7 items-center justify-center rounded text-fg-2 hover:bg-line-2 hover:text-accent active:bg-line-2 active:text-accent pointer-coarse:size-11 focus-ring"
-                    onClick={newRoute}
-                  >
-                    <RouteIcon size={15} />
+                <Show when={canAddMark()}>
+                  <button type="button" class="hi-t" title="Add a mark here" onClick={addMark}>
+                    <MapPinPlus size={15} aria-hidden="true" />
+                    Mark
                   </button>
                 </Show>
-                <Show when={props.measureFrom && !armed()}>
-                  <button
-                    type="button"
-                    aria-label="Measure"
-                    title="Measure from here"
-                    class="flex size-7 items-center justify-center rounded text-fg-2 hover:bg-line-2 hover:text-accent active:bg-line-2 active:text-accent pointer-coarse:size-11 focus-ring"
-                    onClick={measure}
-                  >
-                    <Ruler size={15} />
+                <Show when={canNewRoute()}>
+                  <button type="button" class="hi-t" title="New route from here" onClick={newRoute}>
+                    <RouteIcon size={15} aria-hidden="true" />
+                    Route
+                  </button>
+                </Show>
+                <Show when={props.measureFrom}>
+                  <button type="button" class="hi-t" title="Measure from here" onClick={measure}>
+                    <Ruler size={15} aria-hidden="true" />
+                    Measure
                   </button>
                 </Show>
               </div>
-            </div>
+            </Show>
             <Show when={props.goHere && !canGo()}>
-              <p class="text-[10px] leading-snug text-fg-2">
-                No position fix — can’t route from the boat.
-              </p>
+              <p class="hi-note">No position fix — can’t route from the boat.</p>
             </Show>
             <Show when={armed()}>
-              <p class="text-[10px] leading-snug text-fg-2">
-                Replaces the route you’re following — tap “Replace route?” to confirm.
-              </p>
+              <p class="hi-note">Replaces the route you’re following.</p>
             </Show>
           </div>
-        )}
       </Show>
-      <HitDetailBody detail={detail()} notes={notes()} />
+      <div class="hi-body">
+        <HitDetailBody detail={detail()} notes={notes()} />
+      </div>
       <ActionButtons actions={detail()?.footerActions} onClose={props.onClose} />
     </div>
   );
 };
 
-/** The carousel position readout: per-hit icons in a row, current one lit,
- * rest dimmed. Tap jumps; a drag scrubs live ({@link createScrubSelect}). The
+/** The carousel position readout: per-hit icons in a row, current one on a
+ * plate, rest dimmed. Tap jumps; a drag scrubs live ({@link createScrubSelect}). The
  * strip scrolls rather than squashing icons; the selected one stays in view. */
 const CarouselIndicator: Component<{
   state: InfoState;
@@ -735,40 +729,29 @@ const CarouselIndicator: Component<{
   });
 
   return (
-    <div class="flex items-center justify-center gap-2 pb-2">
-      <div
-        ref={(el) => {
-          rowEl = el;
-          scrub.bindRow(el);
+    <div
+      ref={(el) => {
+        rowEl = el;
+        scrub.bindRow(el);
+      }}
+      class="hi-strip"
+    >
+      <For each={props.state.hits()}>
+        {(hit, i) => {
+          const selected = () => i() === props.state.index();
+          return (
+            <button
+              type="button"
+              data-scrub-item={i()}
+              aria-label={`Show ${i() + 1} of ${count()}`}
+              aria-current={selected() ? "true" : undefined}
+              onClick={() => props.state.select(i())}
+            >
+              <HitIcon hit={hit} providers={props.providers} class="size-5" chipClass="size-5 text-[11px]" />
+            </button>
+          );
         }}
-        // touch-none: the scrub owns every touch on the strip, so the browser
-        // must start no competing pan.
-        class="flex min-w-0 items-center gap-0.5 overflow-x-auto touch-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        <For each={props.state.hits()}>
-          {(hit, i) => {
-            const selected = () => i() === props.state.index();
-            return (
-              <button
-                type="button"
-                data-scrub-item={i()}
-                aria-label={`Show ${i() + 1} of ${count()}`}
-                aria-current={selected() ? "true" : undefined}
-                class="flex shrink-0 items-center justify-center rounded p-0.5 transition-opacity focus-ring"
-                classList={{ "opacity-40 active:opacity-70": !selected() }}
-                onClick={() => props.state.select(i())}
-              >
-                <HitIcon
-                  hit={hit}
-                  providers={props.providers}
-                  class={`shrink-0 transition-[width,height] ${selected() ? "size-7" : "size-5"}`}
-                  chipClass={`shrink-0 transition-[width,height,font-size] ${selected() ? "size-7 text-[15px]" : "size-5 text-[11px]"}`}
-                />
-              </button>
-            );
-          }}
-        </For>
-      </div>
+      </For>
     </div>
   );
 };
@@ -795,6 +778,8 @@ export const HitCarousel: Component<{
 
   // Slide PITCH = gap between adjacent slide starts, measured off two
   // rendered slides; a lone slide falls back to the viewport width.
+  const track = createMotion(0, SPRING.snap);
+  onCleanup(() => track.dispose());
   const measure = (): void => {
     const kids = trackEl?.children;
     if (kids && kids.length >= 2) {
@@ -812,7 +797,27 @@ export const HitCarousel: Component<{
     // Non-null on this phone-only path; the ref guard below skips binding if
     // ever mounted outside a sheet.
     sheet: sheet!,
+    position: () => track.value(),
   });
+
+  // The dashboard's movement (shell/motion): follows the finger, keeps its
+  // speed on release, and has the chart hold still meanwhile.
+  createEffect(() => {
+    if (!pager.dragging()) return;
+    const release = beginMotion();
+    onCleanup(() => setTimeout(release, 0));
+  });
+  createEffect(
+    on(pager.offset, (x) => {
+      if (pager.dragging() || !pager.animate()) track.set(x);
+      else void track.to(x, { velocity: pager.velocity() * 1000 || undefined });
+    }),
+  );
+  // Only the slide shown and its neighbours are painted. A step further is
+  // prepared once the movement is over.
+  const [near, setNear] = createSignal(props.state.index());
+  createEffect(on(props.state.index, (i) => onCleanup(whenCalm(() => setNear(i)))));
+  const painted = (i: number) => Math.abs(i - near()) <= 1 || i === props.state.index();
 
   onMount(measure);
   const observe = (el: HTMLElement): void => {
@@ -834,20 +839,17 @@ export const HitCarousel: Component<{
         class="touch-none overflow-hidden"
       >
         {/* Gutter is the flex `gap`, off-screen between settled slides, shown
-            only mid-swipe. Transition off while the finger drives it 1:1. */}
+            only mid-swipe. */}
         <div
-          ref={(el) => (trackEl = el)}
-          class="flex gap-4 will-change-transform"
-          style={{
-            transform: `translateX(${pager.offset()}px)`,
-            transition: pager.animate()
-              ? "transform var(--duration-fast) var(--ease-sheet)"
-              : "none",
+          ref={(el) => {
+            trackEl = el;
+            onCleanup(track.track(el, (x) => ({ transform: `translate3d(${x.toFixed(2)}px,0,0)` })));
           }}
+          class="flex gap-4"
         >
           <For each={props.state.hits()}>
-            {(listed) => (
-              <div class="w-full min-w-0 shrink-0">
+            {(listed, i) => (
+              <div class="w-full min-w-0 shrink-0" style={{ visibility: painted(i()) ? undefined : "hidden" }}>
                 <HitSlide
                   providers={props.providers}
                   hit={() => listed}
@@ -857,6 +859,7 @@ export const HitCarousel: Component<{
                   measureFrom={props.measureFrom}
                   addMark={props.addMark}
                   newRouteFrom={props.newRouteFrom}
+                  noIcon
                   onClose={() => props.state.close()}
                 />
               </div>

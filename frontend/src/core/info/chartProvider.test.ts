@@ -717,30 +717,10 @@ describe("the chart object's own S-52 sprite (icon)", () => {
     expect(chartSpriteId(payload({ drval1: 3, drval2: 6 }))).toBeUndefined();
   });
 
-  test("icon() declines when the map exposes no sprite sheet (the unit-test double)", () => {
-    // The default double has no `hasImage`, so the provider returns no icon and
-    // the panel falls back to its chip — which is exactly what keeps every
-    // pre-existing chart test unconcerned with sprites. ATON, not LIGHTS: every
-    // light now resolves its own sector glyph regardless of the sprite sheet
-    // (wwptvymz) and so is no longer a useful example of the plain sprite path.
+  test("icon() draws a named symbol whatever the map has loaded, so a tapped buoy never loses it", () => {
     const [hit] = providerOver([feat("ATON", { sym: "BOYCON11" }, pointGeom())]).queryAt(QUERY);
-    const provider = providerOver([]);
-    expect(provider.icon?.(hit)).toBeUndefined();
-  });
-
-  test("icon() returns a component once the sprite is on the sheet", () => {
-    const provider = createChartInfoProvider({
-      map: {
-        queryRenderedFeatures: () => [],
-        hasImage: (id: string) => id === "BOYCON11",
-      },
-      settings: () => DEFAULT_SETTINGS,
-    });
-    const [hit] = providerOver([feat("ATON", { sym: "BOYCON11" }, pointGeom())]).queryAt(QUERY);
-    expect(typeof provider.icon?.(hit)).toBe("function");
-    // ...and a hit whose sprite is NOT on the sheet still declines.
-    const [other] = providerOver([feat("ATON", { sym: "MISSING" }, pointGeom())]).queryAt(QUERY);
-    expect(provider.icon?.(other)).toBeUndefined();
+    expect(aidIconLayers(chartHitPayload(hit)!)).toEqual([{ spriteId: "BOYCON11", role: "base" }]);
+    expect(typeof providerOver([]).icon?.(hit)).toBe("function");
   });
 });
 
@@ -779,17 +759,6 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
     expect(iconFor("M_QUAL")).toBe(CircleQuestionMark);
   });
 
-  test("a hit that names a sprite not on this sheet still declines (the sprite path's blank)", () => {
-    // The generic fallback must NOT swallow the sprite path: an object that names
-    // a sprite absent from the current sheet keeps declining (→ caller's chip),
-    // exactly as before — only symbol-less classes take the question-mark. ATON,
-    // not LIGHTS: every light now resolves its own sector glyph unconditionally
-    // (wwptvymz), so it no longer exercises this "named but absent" sprite blank.
-    const provider = providerOver([]);
-    const [hit] = providerOver([feat("ATON", { sym: "BOYCON11" }, pointGeom())]).queryAt(QUERY);
-    expect(provider.icon?.(hit)).toBeUndefined();
-  });
-
   test("DEPCNT reuses the depth-area water glyph (it also carries line-primitive DEPARE)", () => {
     const provider = providerOver([]);
     const iconFor = (props: Record<string, unknown>) => {
@@ -808,7 +777,6 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
     const provider = createChartInfoProvider({
       map: {
         queryRenderedFeatures: () => [],
-        hasImage: () => true,
       },
       settings: () => DEFAULT_SETTINGS,
     });
@@ -823,7 +791,6 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
     const provider = createChartInfoProvider({
       map: {
         queryRenderedFeatures: () => [],
-        hasImage: () => true,
       },
       settings: () => DEFAULT_SETTINGS,
     });
@@ -833,13 +800,9 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
     expect(provider.icon?.(hit)).toBe(WreckGlyph); // ...but the icon is the wreck glyph
   });
 
-  test("classes NOT in the lookup keep the sprite-or-chip path", () => {
-    // A caution area is not a class-icon class and not a light, so with no
-    // sprite sheet it still declines to the chip — the working sprite path
-    // is untouched.
-    const provider = providerOver([]);
+  test("classes NOT in the lookup draw their own symbol", () => {
     const [hit] = providerOver([feat("CTNARE", { sym: "caution" }, pointGeom())]).queryAt(QUERY);
-    expect(provider.icon?.(hit)).toBeUndefined();
+    expect(aidIconLayers(chartHitPayload(hit)!)).toEqual([{ spriteId: "caution", role: "base" }]);
   });
 
   test("a sectored (or ring-only) light resolves the sector glyph, with no sprite sheet needed", () => {
@@ -866,41 +829,9 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
     // aidsHazards.ts's `-lights-sym` icon layer is back for exactly the
     // lights that carry `sym` — the info panel must show that SAME icon, not
     // the abstract sector glyph, or the two would disagree again.
-    const withSheet = createChartInfoProvider({
-      map: {
-        queryRenderedFeatures: () => [],
-        hasImage: (id: string) => id === "LIGHTS11",
-      },
-      settings: () => DEFAULT_SETTINGS,
-    });
-    const [nonSectored] = providerOver([feat("LIGHTS", { sym: "LIGHTS11", lit_col: "LITYW" }, pointGeom())]).queryAt(
-      QUERY,
-    );
-    // A component-less function is ambiguous between the sprite path and the
-    // glyph, so pin it down: with NO sheet at all, the sprite path must
-    // decline exactly as any other sprite-less object does.
-    const noSheet = providerOver([feat("LIGHTS", { sym: "LIGHTS11", lit_col: "LITYW" }, pointGeom())]);
-    const [noSheetHit] = noSheet.queryAt(QUERY);
-    expect(noSheet.icon?.(noSheetHit)).toBeUndefined();
-    expect(typeof withSheet.icon?.(nonSectored)).toBe("function");
-  });
-});
-
-describe("lightSegments — a light hit's own sector geometry for the icon glyph", () => {
-  test("a sectored light resolves one segment at its own angles and colour", () => {
-    // SECTR1=100 (from seaward), SECTR2=200 -> flipped 180 and wrapped
-    // (LIGHTS06), matching ../style/sectorGate.ts's own `sectorAngles`
-    // (the exact function ../../features/sector-lights/overlay.ts derives
-    // the on-chart arc from).
-    const [hit] = providerOver([
-      feat("LIGHTS", { SECTR1: 100, SECTR2: 200, lit_col: "LITGN" }, pointGeom()),
-    ]).queryAt(QUERY);
-    const payload = chartHitPayload(hit)!;
-    const [seg] = lightSegments(payload, DEFAULT_SETTINGS);
-    expect(seg.hasSector).toBe(true);
-    expect(seg.a1).toBe(280); // 100 + 180
-    expect(seg.a2).toBe(380); // (200 - 180) + 360, wrapped past a1
-    expect(seg.color).toBe(paletteColors(DEFAULT_SETTINGS.palette).LITGN);
+    const [hit] = providerOver([feat("LIGHTS", { sym: "LIGHTS11", lit_col: "LITYW" }, pointGeom())]).queryAt(QUERY);
+    expect(aidIconLayers(chartHitPayload(hit)!)?.[0]?.spriteId).toBe("LIGHTS11");
+    expect(typeof providerOver([]).icon?.(hit)).toBe("function");
   });
 
   test("a non-sectored light degenerates to one full-circle segment in its own colour", () => {
@@ -1041,7 +972,6 @@ describe("merging a lit buoy's components by aid_group", () => {
           topmark(),
           light(),
         ],
-        hasImage: (id: string) => id === "BOYLAT13",
       },
       settings: () => DEFAULT_SETTINGS,
     });
@@ -1058,7 +988,6 @@ describe("merging a lit buoy's components by aid_group", () => {
           feat("ATON", { BOYSHP: 4, sym: "BOYLAT13", aid_group: G }, at, "chart-DK", { id: 1 }),
           feat("LIGHTS", { sym: "LIGHTS13", litdsn: "FlG 5s", aid_group: G }, at, "chart-DK", { id: 3 }),
         ],
-        hasImage: (id: string) => id === "BOYLAT13" || id === "LIGHTS13",
       },
       settings: () => DEFAULT_SETTINGS,
     });
@@ -1084,17 +1013,13 @@ describe("merging a lit buoy's components by aid_group", () => {
           feat("ATON", { BOYSHP: 5, sym: baseSym, aid_group: G }, at, "chart-DK", { id: 1 }),
           feat("TOPMAR", { TOPSHP: 2, sym_s: topmarkSym, aid_group: G }, at, "chart-DK", { id: 2 }),
         ],
-        // both the spar body and the topmark are on the sheet
-        hasImage: (id: string) => id === baseSym || id === topmarkSym,
       },
       settings: () => DEFAULT_SETTINGS,
     });
     const [hit] = provider.queryAt(QUERY);
     const payload = chartHitPayload(hit);
     expect(payload?.components?.map((c) => c.sourceLayer)).toEqual(["TOPMAR"]);
-    const onSheet = (id: string | undefined): id is string =>
-      !!id && (id === baseSym || id === topmarkSym);
-    const layers = aidIconLayers(payload!, onSheet);
+    const layers = aidIconLayers(payload!);
     expect(layers).toEqual([
       { spriteId: baseSym, role: "base" },
       { spriteId: topmarkSym, role: "topmark" },

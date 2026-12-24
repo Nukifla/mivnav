@@ -7,6 +7,7 @@
 // See docs/architecture/info-highlight.md; read the `untrack` note on
 // `install` before touching this.
 
+import { whenCalm } from "../shell/motion/busy";
 import { createEffect, on, onCleanup, untrack, type Accessor } from "solid-js";
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification } from "maplibre-gl";
 import { chartHitPayload, INFO_HIGHLIGHT_LAYER_PREFIX, type ChartHitPayload } from "./chartProvider";
@@ -281,7 +282,9 @@ export function createInfoHighlight(opts: InfoHighlightOptions): void {
   // Theme is a dependency here, not a read inside `install` (where `untrack`
   // would swallow it) — `on`'s dependency function runs in the effect's own
   // scope, so this doesn't reintroduce the trap the `untrack` exists for.
-  createEffect(on(() => [state.current(), opts.palette()] as const, install));
+  // Not in the middle of a swipe or a sheet going away: changing layers has the
+  // map draw everything anew.
+  createEffect(on(() => [state.current(), opts.palette()] as const, () => onCleanup(whenCalm(install))));
 
   map.on("style.load", install);
   onCleanup(() => {

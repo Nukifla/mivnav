@@ -4,10 +4,11 @@
 // enter/exit stage machine: ./useEnterExit.ts (shared with CommandPalette).
 
 import { Dialog } from "@kobalte/core/dialog";
-import { Show, createSignal, onCleanup, untrack, type Component, type JSX } from "solid-js";
+import { Show, createEffect, createSignal, on, onCleanup, untrack, type Component, type JSX } from "solid-js";
 import { isCompact, prefersReducedMotion } from "../media";
 import { createSheetDrag, SheetDragContext, snapOffsets } from "../gesture";
 import { createEnterExit } from "./useEnterExit";
+import { beginMotion, createMotion, SPRING } from "../shell/motion";
 import { chartCover, cover, NO_COVER, sameCover, type Cover } from "../shell/geometry";
 
 /** The edge a sheet hangs off. `bottom` is the phone presentation. */
@@ -185,8 +186,13 @@ export function sheetSnaps(args: {
   sheetHeight: number;
   peekHeight: number;
   hasPeek: boolean;
+  /** With `detents`: never rest showing less than this many px. */
+  minShown?: number;
 }): number[] {
-  if (args.detents) return snapOffsets(args.detents, args.sheetHeight);
+  if (args.detents) {
+    const most = Math.max(0, args.sheetHeight - (args.minShown ?? 0));
+    return [...new Set(snapOffsets(args.detents, args.sheetHeight).map((o) => Math.min(o, most)))];
+  }
   if (args.hasPeek) {
     const p = Math.max(0, args.sheetHeight - args.peekHeight);
     return p > 0 ? [0, p] : [0];
@@ -236,6 +242,11 @@ const SheetHeader: Component<{ title: string }> = (props) => (
     </Dialog.CloseButton>
   </div>
 );
+
+/** How far a sheet's shadow reaches above it. */
+const SHADOW_PX = 60;
+/** Only a backstop: a gliding sheet says itself when it has gone. */
+const GLIDE_FALLBACK_MS = 1200;
 
 /** The grab pill — the same handle every sheet wears. */
 const GrabPill: Component = () => (
@@ -312,6 +323,9 @@ interface PhoneSheetProps {
   bottomInset: number;
   z: number;
   bodyClass: string;
+  phoneClass: string;
+  minShown?: number;
+  glide: boolean;
   children: JSX.Element;
 }
 
@@ -322,6 +336,7 @@ interface PhoneSheetProps {
  */
 const PhoneSheet: Component<PhoneSheetProps> = (props) => {
   const reduce = prefersReducedMotion;
+  const glide = untrack(() => props.glide) ? createMotion(0, SPRING.sheet) : undefined;
   // Where the sheet rests when not dragged (px, 0 = fully open, larger = lower).
   const [resting, setResting] = createSignal(0);
   // Measured peek height, a signal so a late layout (a slider) re-derives the
@@ -343,6 +358,7 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
       sheetHeight: sheetHeight(),
       peekHeight: peekH(),
       hasPeek: hasPeek(props.peek),
+      minShown: props.minShown,
     });
   const lowestOffset = (): number => lowestSnap(snaps());
 
@@ -353,6 +369,7 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
       if (measuredPeek()) measure();
       setResting(lowestOffset());
     },
+    fallbackMs: props.glide ? GLIDE_FALLBACK_MS : undefined,
     onFinishClose: () => setResting(0),
   });
 
@@ -374,10 +391,19 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
 
   const drag = createSheetDrag({
     scrollEl: () => bodyEl,
-    restingOffset: resting,
+    // Caught under way, it is dragged from where it is.
+    restingOffset: () => (glide ? glide.value() : resting()),
     snapOffsets: snaps,
-    onSnap: setResting,
-    onDismiss: () => {
+    onSnap: (to, v = 0) => {
+      if (!glide) return void setResting(to);
+      thrown = v * 1000;
+      // A cancelled drag hands back the place it was caught at, not a detent.
+      const near = snaps().reduce((a, b) => (Math.abs(b - to) < Math.abs(a - to) ? b : a));
+      setResting(near);
+      settle();
+    },
+    onDismiss: (v = 0) => {
+      thrown = v * 1000;
       if (props.dismissable) {
         // beginClose sets `closing` so `translate` reads 100% this same tick —
         // no jump back.
@@ -390,6 +416,65 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
     },
     overdragAbove: props.overdragAbove,
   });
+
+  // The gliding sheet: one motion owns its transform, nothing else writes it.
+  let thrown = 0;
+  const offscreen = (): number => sheetHeight() + SHADOW_PX;
+  const settle = (): void => {
+    const velocity = thrown || undefined;
+    thrown = 0;
+    void glide?.to(resting(), { velocity });
+  };
+  if (glide) {
+    onCleanup(() => glide.dispose());
+    createEffect(
+      on(ee.stage, (stage) => {
+        if (stage === "open") settle();
+        else if (stage === "closing") {
+          const velocity = Math.max(thrown, glide.velocity()) || undefined;
+          thrown = 0;
+          void glide.to(offscreen(), { velocity }).then(() => glide.target() >= sheetHeight() && ee.endClose());
+        }
+      }),
+    );
+    createEffect(() => {
+      if (!drag.dragging()) return;
+      const release = beginMotion();
+      // Until the throw has started, or the chart would draw in between.
+      onCleanup(() => setTimeout(release, 0));
+      createEffect(() => glide.set(drag.offset()));
+    });
+  }
+  /** Follow the finger's sheet from its first frame, and what loads into it: a
+   * sheet that grows does so upward, from the edge it had. */
+  const bindGlide = (el: HTMLElement): void => {
+    if (!glide) return;
+    el.style.transform = "translateY(100%)";
+    let height = 0;
+    let untrackEl: (() => void) | undefined;
+    const ro = new ResizeObserver(() => {
+      const next = el.offsetHeight;
+      const grown = next - height;
+      if (!grown) return;
+      const first = height === 0;
+      height = next;
+      if (first) {
+        glide.set(offscreen());
+        untrackEl = glide.track(el, (y) => ({ transform: `translate3d(0,${y.toFixed(2)}px,0)` }));
+        return;
+      }
+      if (ee.stage() !== "open" || drag.dragging()) return;
+      const low = resting() > 0;
+      glide.set(Math.max(0, glide.value() + grown));
+      setResting(low ? lowestOffset() : 0);
+      settle();
+    });
+    ro.observe(el);
+    onCleanup(() => {
+      ro.disconnect();
+      untrackEl?.();
+    });
+  };
 
   const translate = (): string => {
     if (ee.stage() === "closing") return "100%";
@@ -442,11 +527,11 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
           [props.fill ? "height" : "max-height"]: `calc(${props.fill ? 88 : 85}dvh - ${props.bottomInset}px)`,
         }
       : {}),
-    transform: `translateY(${translate()})`,
+    ...(glide ? {} : { transform: `translateY(${translate()})` }),
     // Inset off the floor, the part a detent lowers below the inset line is
     // clipped — it would otherwise cover what the inset keeps clear.
     ...(!props.modal && props.bottomInset > 0 ? { "clip-path": `inset(0 0 ${clipBelow()} 0)` } : {}),
-    transition: settling()
+    transition: settling() || glide
       ? "none"
       : `transform var(--duration-sheet) var(--ease-sheet)${!props.modal && props.bottomInset > 0 ? ", clip-path var(--duration-sheet) var(--ease-sheet)" : ""}`,
   });
@@ -500,8 +585,9 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
             ref={(el) => {
               contentEl = el;
               observe(el);
+              bindGlide(el);
             }}
-            class={containerClass()}
+            class={`${containerClass()} ${props.phoneClass}`}
             style={contentStyle()}
             onTransitionEnd={ee.handleTransitionEnd}
           >
@@ -665,6 +751,15 @@ export interface SheetProps {
   z?: number;
   /** Scroll-body class override — a couple of surfaces pad differently. */
   bodyClass?: string;
+  /** Non-modal phone sheet only: classes added to the sheet itself. */
+  phoneClass?: string;
+  /** With `detents`: the lowest one still shows this many px, or all of a
+   *  shorter sheet. */
+  minShown?: number;
+  /** Non-modal phone sheet on the floor (no `bottomInset`) only: move like the
+   *  dashboard (shell/motion): keeps the finger's speed, and the chart holds
+   *  still meanwhile. */
+  glide?: boolean;
   children: JSX.Element;
 }
 
@@ -729,6 +824,9 @@ const Sheet: Component<SheetProps> = (props) => {
         bottomInset={props.bottomInset ?? 0}
         z={props.z ?? SHEET_Z.mode}
         bodyClass={props.bodyClass ?? DEFAULT_BODY_CLASS}
+        phoneClass={props.phoneClass ?? ""}
+        minShown={props.minShown}
+        glide={props.glide ?? false}
       >
         {props.children}
       </PhoneSheet>

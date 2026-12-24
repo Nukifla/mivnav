@@ -9,13 +9,21 @@ import { advance, diff, type LiveState, type Patch, type Snapshot } from "./stat
 // on the same host, so a failure is a restart or wifi dropout, both
 // resolving in seconds.
 const RETRY_MIN_MS = 1_000;
-const RETRY_MAX_MS = 15_000;
+const RETRY_MAX_MS = 5_000;
 /** How often an open socket is probed ("ping" → the backend's "pong"). The
  * boat publishes only on change, so an idle boat says nothing for minutes —
  * and a half-open socket (wifi gone) fires no `close` for as long. */
 export const PING_INTERVAL_MS = 2_000;
 /** An unanswered ping older than this is a dead link: dropped and re-dialled. */
 export const PING_DEAD_MS = 10_000;
+/** The same right after waking, when a dead link is likely and someone is looking. */
+export const WAKE_DEAD_MS = 3_000;
+/** A dial with no answer by now is given up for a fresh one; doubles up to the
+ * max, for a link that is just slow. The browser itself waits for minutes. */
+export const DIAL_DEAD_MS = 4_000;
+const DIAL_DEAD_MAX_MS = 10_000;
+/** A wake leaves a dial younger than this alone. */
+const DIAL_FRESH_MS = 1_000;
 
 /** One step of the picture: apply it whole, then `ack`. */
 export interface LiveMessage {
@@ -41,6 +49,9 @@ export interface Engine {
    * sent: a busy screen gets ONE step to the latest picture afterwards, not a
    * queue of old ones to work through. */
   ack(): void;
+  /** The screen is looked at again, or the network is back (core/wake.ts):
+   * find out now whether the link still works, and re-dial at once if not. */
+  wake(): void;
   dispose(): void;
 }
 
@@ -66,6 +77,9 @@ export function createEngine(o: EngineOptions): Engine {
   let retries = 0;
   let generation = 0; // invalidates handlers of torn-down sockets
   let dialledAt = 0;
+  let hungDials = 0;
+  let heardAt = 0; // when the server last said anything
+  let deadMs = PING_DEAD_MS;
   // A ping is outstanding from here until anything arrives. Down counts from
   // the FIRST unanswered ping, so a dead server alarms on the same delay as a
   // closed socket.
@@ -113,9 +127,12 @@ export function createEngine(o: EngineOptions): Engine {
     }
     ws = socket;
     awaitingSince = null;
+    deadMs = PING_DEAD_MS;
     socket.onopen = () => {
       if (gen !== generation) return;
       retries = 0;
+      hungDials = 0;
+      heardAt = o.now();
       down = null;
       flush();
     };
@@ -123,6 +140,8 @@ export function createEngine(o: EngineOptions): Engine {
       if (gen !== generation) return;
       // Anything at all is the server answering — a snapshot or a pong.
       awaitingSince = null;
+      deadMs = PING_DEAD_MS;
+      heardAt = o.now();
       down = null;
       if (typeof e.data === "string" && e.data !== "pong") {
         try {
@@ -145,6 +164,20 @@ export function createEngine(o: EngineOptions): Engine {
     socket.onerror = () => {};
   };
 
+  const redial = () => {
+    teardown();
+    connect();
+  };
+
+  const ping = (socket: WebSocket) => {
+    awaitingSince = o.now();
+    try {
+      socket.send("ping");
+    } catch {
+      /* onclose follows */
+    }
+  };
+
   const probe = () => {
     const now = o.now();
     // A frozen/background tab's timers stall; its first tick back must not
@@ -156,25 +189,26 @@ export function createEngine(o: EngineOptions): Engine {
       // Taking over a live link (host.ts) starts out "up": a dial that hangs
       // must still count as down.
       if (!resumed && now - dialledAt >= PING_INTERVAL_MS) markDown(dialledAt);
+      // Dialled into a network that was not there: no answer is coming, and
+      // the browser would not say so for minutes. (No socket: a retry is due.)
+      if (socket && now - dialledAt >= Math.min(DIAL_DEAD_MAX_MS, DIAL_DEAD_MS * 2 ** hungDials)) {
+        hungDials++;
+        statusUnknown();
+        redial();
+      }
       flush();
       return;
     }
     if (resumed) awaitingSince = null;
     if (awaitingSince === null) {
-      awaitingSince = now;
-      try {
-        socket.send("ping");
-      } catch {
-        /* onclose follows */
-      }
+      ping(socket);
       return;
     }
     if (now - awaitingSince >= PING_INTERVAL_MS) markDown(awaitingSince);
-    if (now - awaitingSince >= PING_DEAD_MS) {
+    if (now - awaitingSince >= deadMs) {
       // Half-open: no close is coming. Drop it and dial again.
-      teardown();
       statusUnknown();
-      connect();
+      redial();
     }
     flush();
   };
@@ -185,6 +219,18 @@ export function createEngine(o: EngineOptions): Engine {
     ack() {
       waiting = false;
       flush();
+    },
+    wake() {
+      const now = o.now();
+      if (ws?.readyState === 0 /* CONNECTING */ && now - dialledAt < DIAL_FRESH_MS) return;
+      retries = 0;
+      hungDials = 0;
+      // Heard just now: most likely fine, so ask, and don't wait long for the
+      // answer. Else the page was frozen and the server has long hung up.
+      if (ws?.readyState === 1 /* OPEN */ && now - heardAt <= 2 * PING_INTERVAL_MS) {
+        deadMs = WAKE_DEAD_MS;
+        ping(ws);
+      } else redial();
     },
     dispose() {
       o.clearInterval(timer);

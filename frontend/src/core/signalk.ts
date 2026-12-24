@@ -14,6 +14,7 @@ import { DEFAULT_GNSS_SETTINGS, type GnssSettings } from "./gnssSettings";
 import { DEFAULT_SHALLOW_SETTINGS, type Shallow, type ShallowNotice, type ShallowSettings } from "./shallow";
 import { createFields, type Fields } from "./live/fields";
 import { createLiveHost, type WorkerLike } from "./live/host";
+import { onWake } from "./wake";
 import { applyPatch, EMPTY, same, type AnchorWatch, type LiveState, type Row } from "./live/state";
 
 export interface Vessel {
@@ -486,6 +487,8 @@ export interface SignalKOptions {
   now?: () => number;
   setInterval?: (fn: () => void, ms: number) => unknown;
   clearInterval?: (handle: unknown) => void;
+  /** When to check the link at once (core/wake.ts); a seam too. */
+  onWake?: (fn: () => void) => () => void;
 }
 
 const liveWorker = (): WorkerLike =>
@@ -629,6 +632,7 @@ export function createSignalK(options: SignalKOptions = {}): SignalKState {
     },
   });
   onCleanup(() => host.dispose());
+  onCleanup((options.onWake ?? onWake)(() => host.wake()));
 
   fine.set(self, { self: selfFields, paths: pathFields, hasSelf: selfThere, anchorWatch: watch });
 

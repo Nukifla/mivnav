@@ -1,0 +1,366 @@
+/* The card for what was tapped on the chart, in the dashboard's look
+   (core/shell/pc/pc.css, touch/touch.css). Colours only from the palette's
+   tokens. Outside Tailwind's layers on purpose: the last part gives the bodies
+   that providers and plugins draw themselves the same type. */
+
+.hi {
+  --i-in3: color-mix(in oklab, var(--color-fg-2) 55%, var(--color-chrome-2));
+  --i-cd2: color-mix(in oklab, var(--color-chrome-2) 94%, var(--color-fg));
+  --i-soft: color-mix(in oklab, var(--color-fg-2) 18%, var(--color-chrome));
+  --i-sh: 0 8px 26px var(--color-shadow), 0 1px 3px var(--color-shadow);
+  --i-pad: 14px;
+  --i-hit: 30px;
+  --i-r: 8px;
+  --i-fs: 13.5px;
+
+  font: 500 var(--i-fs) / 1.35 ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (pointer: coarse) {
+  .hi {
+    --i-pad: 16px;
+    --i-hit: 38px;
+    --i-r: 11px;
+    --i-fs: 14.5px;
+  }
+}
+.hi.hi-card {
+  border-radius: 14px;
+}
+.hi.hi-sheet {
+  border: 0;
+  border-radius: 26px 26px 0 0;
+}
+@media (pointer: coarse) {
+  .hi.hi-card {
+    border-radius: 20px;
+  }
+}
+.hi :is(button, input, textarea, select, a):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.hi-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--i-in3) transparent;
+}
+.hi-scroll.hi-shared {
+  max-height: 67dvh;
+}
+
+/* ---- one thing ---- */
+.hi-slide {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.hi-card .hi-slide {
+  padding: 0 var(--i-pad) var(--i-pad);
+}
+.hi-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* The way out stays in view while the rest scrolls. */
+.hi-card .hi-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 calc(-1 * var(--i-pad)) -4px;
+  padding: 8px 6px 7px var(--i-pad);
+  background: var(--color-chrome);
+}
+.hi-tile {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--color-chrome-2);
+}
+.hi-name {
+  flex: 1;
+  min-width: 0;
+}
+.hi-name h3 {
+  font-size: 16px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.hi-name p {
+  margin-top: 1px;
+  line-height: 1.25;
+  color: var(--color-fg-2);
+}
+/* A thing that is one number: named small, the number large, like a value. */
+.hi-num h3 {
+  font-size: var(--i-fs);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--color-fg-2);
+}
+.hi-num p {
+  margin-top: 0;
+  font-size: 24px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  color: var(--color-fg);
+}
+.hi-num small {
+  margin-left: 0.2em;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--color-fg-2);
+}
+.hi-x {
+  flex: none;
+  align-self: flex-start;
+  width: var(--i-hit);
+  height: var(--i-hit);
+  display: grid;
+  place-items: center;
+  border-radius: var(--i-r);
+  color: var(--color-fg-2);
+}
+.hi-x:hover {
+  background: var(--color-chrome-2);
+  color: var(--color-fg);
+}
+
+/* ---- buttons ---- */
+.hi-b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: var(--i-hit);
+  padding: 0 14px;
+  border-radius: var(--i-r);
+  background: var(--color-chrome-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.hi :is(.hi-b, .hi-t):hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--i-in3);
+}
+.hi :is(.hi-b, .hi-t):active:not(:disabled) {
+  background: var(--i-cd2);
+}
+.hi .hi-ink,
+.hi .hi-ink:active:not(:disabled) {
+  background: var(--color-fg);
+  color: var(--color-chrome);
+}
+.hi .hi-red,
+.hi .hi-red:active:not(:disabled) {
+  background: var(--color-alarm);
+  color: var(--color-chrome);
+}
+.hi-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.hi-tools {
+  display: flex;
+  gap: 6px;
+}
+.hi-tools > button {
+  flex: 1 1 auto;
+}
+/* Fingers get more than is drawn. */
+@media (pointer: coarse) {
+  .hi :is(.hi-t, .hi-x, .hi-b, .hi-strip > button) {
+    position: relative;
+  }
+  .hi :is(.hi-t, .hi-x, .hi-b, .hi-strip > button)::after {
+    content: "";
+    position: absolute;
+    inset: -4px -3px;
+  }
+}
+.hi-t {
+  height: var(--i-hit);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 6px;
+  border-radius: var(--i-r);
+  background: var(--color-chrome-2);
+  font-size: 12.5px;
+  line-height: 1.2;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.hi-t:disabled {
+  opacity: 0.45;
+}
+.hi-at {
+  flex: none;
+  width: min-content; /* two lines: north over east */
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--color-fg-2);
+}
+.hi-at > span {
+  display: block;
+  white-space: normal;
+}
+.hi-note {
+  margin-top: 7px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--color-fg-2);
+}
+.hi-field {
+  width: 100%;
+  min-height: var(--i-hit);
+  padding: 6px 11px;
+  border-radius: var(--i-r);
+  background: var(--color-chrome-2);
+}
+
+/* ---- the other things at the same spot: PC and tablet ---- */
+.hi-list {
+  flex: none;
+  min-height: 0;
+  max-height: 33dvh;
+  padding: 7px;
+  border-top: 1px solid var(--i-soft);
+}
+.hi-row {
+  width: 100%;
+  min-height: calc(var(--i-hit) + 6px);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 3px calc(var(--i-pad) - 7px);
+  border-radius: var(--i-r);
+  text-align: left;
+  line-height: 1.25;
+}
+.hi-row:hover,
+.hi-row[aria-current="true"] {
+  background: var(--color-chrome-2);
+}
+.hi-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.hi-row b {
+  display: block;
+  font-weight: 600;
+}
+.hi-row span {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--color-fg-2);
+}
+.hi-row i {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+  background: var(--color-alarm);
+  color: var(--color-chrome);
+}
+
+/* Too low for two scrolling parts (a phone on its side): one. */
+@media (max-height: 560px) {
+  .hi-stack {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  .hi-stack > .hi-scroll {
+    flex: none;
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+/* ---- the same on a phone ---- */
+.hi-strip {
+  display: flex;
+  gap: 4px;
+  margin: 0 -6px 7px;
+  padding: 1px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  touch-action: none; /* the scrub owns every touch on it */
+}
+.hi-strip::-webkit-scrollbar {
+  display: none;
+}
+.hi-strip > button {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+}
+.hi-strip > button:not([aria-current="true"]) > * {
+  opacity: 0.5;
+}
+.hi-strip > button[aria-current="true"] {
+  background: var(--color-chrome-2);
+}
+
+/* ---- what is known about it ---- */
+.hi-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.hi-body:empty {
+  display: none;
+}
+/* Bodies drawn elsewhere (harbours, notices, plugins) bring small print and
+   capital headings of their own. */
+.hi-body .text-xs {
+  font-size: var(--i-fs);
+  line-height: 1.4;
+}
+.hi-body :is(.text-\[11px\], .text-\[11\.5px\]) {
+  font-size: 12.5px;
+}
+.hi-body .text-\[10px\] {
+  font-size: 11.5px;
+}
+.hi-body .uppercase {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.hi-body h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-fg-2);
+}
+.hi-body .font-mono {
+  font-family: inherit;
+}
+.hi-body dl > div {
+  padding: 1.5px 0;
+}
+.hi-body dd {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
