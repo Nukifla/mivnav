@@ -3,7 +3,7 @@
 // phone: swipe carousel). Reuses ../Panel.tsx, not a MapLibre popup — see
 // docs/architecture/info-panel.md for the full layout/placement rationale.
 
-import { For, Show, type Accessor, type Component, type JSX } from "solid-js";
+import { createMemo, For, mergeProps, Show, type Accessor, type Component, type JSX } from "solid-js";
 import { isCompact } from "../media";
 import Sheet, { SHEET_Z } from "../chrome/Sheet";
 import { createHitDetail } from "./detail";
@@ -83,14 +83,24 @@ const HitList: Component<{ state: InfoState; providers: readonly InfoProvider[] 
   </For>
 );
 
-const InfoPanel: Component<InfoPanelProps> = (props) => {
+/** `state`, still holding what it showed after it has closed: the card slides
+ * away with its contents rather than emptying first. */
+function lingering(state: InfoState): InfoState {
+  const last = createMemo<{ hits: InfoHit[]; index: number }>(
+    (prev) => (state.open() || !prev ? { hits: state.hits(), index: state.index() } : prev),
+  );
+  const hits = createMemo(() => last().hits);
+  const index = createMemo(() => last().index);
+  return { ...state, hits, index, current: createMemo(() => hits()[index()]) };
+}
+
+const InfoPanel: Component<InfoPanelProps> = (given) => {
+  const props = mergeProps(given, { state: lingering(given.state) });
   const current = () => props.state.current();
   const multi = () => props.state.hits().length > 1;
 
-  // Header title only — the body's own resolve lives in HitSlide. Refines an
-  // MMSI-titled AIS hit to the vessel's name once its record lands.
-  const currentDetail = createHitDetail(props.providers, current);
-  const title = () => currentDetail()?.title ?? current()?.title ?? "Info";
+  // Not shown here: every slide names its own subject.
+  const title = () => current()?.title ?? "Info";
 
   // The single detail every surface shares; desktop/phone differ only in the
   // CONTAINER around it.
@@ -123,7 +133,9 @@ const InfoPanel: Component<InfoPanelProps> = (props) => {
       // Above co-existing mode sheets, below modal read drawers — see SHEET_Z.
       z={SHEET_Z.info}
       minShown={INFO_SHEET_MIN_PX}
+      glide
       phoneClass="hi hi-sheet"
+      bodyClass="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
       desktop={{ kind: "floating-card", class: DESKTOP_CLASS }}
     >
       <Show
