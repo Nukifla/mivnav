@@ -207,5 +207,6 @@ FEATURE: Feature[PoiRuntime] = Feature(
     id="poi",
     routers=(router,),
     build_runtime=build_poi_runtime,
+    startup=PoiRuntime.start,
     data_provider=poi_data_provider,
 )

@@ -167,9 +167,9 @@ def sync_places(store: OsmWorldStore, index: SearchIndex, budget: int) -> SyncRe
     """Bring the search index's place rows in line with the basemap sets on
     disk. Idempotent, and cheap when there is nothing to do: a set is
     rescanned only when the index's slice is missing or older than the
-    archive's mtime. Deleted sets' rows are not swept here (same orphan POI
-    has — see docs/architecture/osm-world-place-index.md).
+    archive's mtime. Rows of sets no longer on disk are dropped.
     """
+    index.prune(PLACE_SOURCE, store.root)
     indexed: dict[str, int] = {}
     skipped: list[str] = []
     for set_id, os_set in store.sets().items():

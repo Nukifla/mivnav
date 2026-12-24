@@ -9,11 +9,16 @@ details.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from mivnav.rescan import pmtiles_candidates
+
+log = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS records (
@@ -116,27 +121,7 @@ class SearchIndex:
         region and a dropped-upstream record leaves no orphan row."""
         rows = list(records)
         with self._lock, self._conn:
-            old_rowids = [
-                r[0]
-                for r in self._conn.execute(
-                    "SELECT rowid FROM records WHERE source = ? AND region = ?",
-                    (source, region),
-                )
-            ]
-            if old_rowids:
-                placeholders = ",".join("?" * len(old_rowids))
-                self._conn.execute(
-                    f"DELETE FROM records_fts WHERE rowid IN ({placeholders})",
-                    old_rowids,
-                )
-                self._conn.execute(
-                    f"DELETE FROM records_rtree WHERE id IN ({placeholders})",
-                    old_rowids,
-                )
-                self._conn.execute(
-                    "DELETE FROM records WHERE source = ? AND region = ?",
-                    (source, region),
-                )
+            self._delete_slice(source, region)
             for rec in rows:
                 full_id = f"{source}:{region}:{rec.id}"
                 cur = self._conn.execute(
@@ -169,6 +154,39 @@ class SearchIndex:
                         (rowid, rec.lon, rec.lon, rec.lat, rec.lat),
                     )
         return len(rows)
+
+    def _delete_slice(self, source: str, region: str) -> int:
+        """Drop every row of ``(source, region)``; the caller holds the lock
+        and the transaction. Subselects, not a ``?`` per row: a big set has
+        more rows than SQLite allows variables."""
+        for table, key in (("records_fts", "rowid"), ("records_rtree", "id")):
+            self._conn.execute(
+                f"DELETE FROM {table} WHERE {key} IN"
+                " (SELECT rowid FROM records WHERE source = ? AND region = ?)",
+                (source, region),
+            )
+        return self._conn.execute(
+            "DELETE FROM records WHERE source = ? AND region = ?", (source, region)
+        ).rowcount
+
+    def prune(self, source: str, root: Path) -> list[str]:
+        """Drop the slices of ``source`` whose archive is no longer under
+        ``root`` — a deleted set must not stay searchable. A set that is only
+        switched off keeps its rows (its file is still there). Does nothing
+        when ``root`` itself is missing (a disk that is not mounted). Returns
+        the regions dropped."""
+        # Regions first, files second: a bake writes its archive before its
+        # rows, so one finishing in between is never mistaken for a leftover.
+        regions = self.regions(source)
+        if not root.is_dir():
+            return []
+        on_disk = {p.stem for p in pmtiles_candidates(root)}
+        gone = [r for r in regions if r not in on_disk]
+        for region in gone:
+            with self._lock, self._conn:
+                count = self._delete_slice(source, region)
+            log.info("search index: dropped %d rows of deleted %s set %s", count, source, region)
+        return gone
 
     def record_count(self, source: str | None = None, region: str | None = None) -> int:
         """Row count, optionally scoped. Used to attribute the shared

@@ -486,6 +486,7 @@ def delete_dataset(
             poi_store = cast(PoiRuntime, runtime.feature("poi")).store()
             if poi_store.get(dataset_id) is not None:
                 poi_store.delete(dataset_id)
+                _invalidate(runtime, "poi")
                 return {"deleted": dataset_id}
         if provider in (None, "satellite"):
             satellite_store = cast(SatelliteRuntime, runtime.feature("satellite")).store()
@@ -528,7 +529,9 @@ def _invalidate(runtime: Runtime, provider: str) -> None:
     already rescans on demand, so a failure costs latency, never correctness."""
     try:
         if provider == "poi":
-            cast(PoiRuntime, runtime.feature("poi")).store().invalidate()
+            poi = cast(PoiRuntime, runtime.feature("poi"))
+            poi.store().invalidate()
+            poi.prune_search_index()
         elif provider == "satellite":
             cast(SatelliteRuntime, runtime.feature("satellite")).store().invalidate()
         elif provider == "osm_world":
