@@ -119,6 +119,19 @@ describe("dispatchKey — the ONE key→action site", () => {
     expect(typed.prevented()).toBe(false);
   });
 
+  test("a held-down key does not run a `noRepeat` command again, nor anything else", () => {
+    let ran = 0;
+    const cmds = [
+      defineCommand({ id: "once", label: "Once", group: "g", keybinding: { key: "o" }, noRepeat: true, run: () => ran++ }),
+    ];
+    dispatchKey(cmds, key("o").e, GUARD, NOOP_CTX);
+    const held = key("o");
+    Object.assign(held.e, { repeat: true });
+    expect(dispatchKey(cmds, held.e, GUARD, NOOP_CTX)?.id).toBe("once");
+    expect(held.prevented()).toBe(true);
+    expect(ran).toBe(1);
+  });
+
   test("a modifier CHORD fires even while typing / with the palette open", () => {
     let ran = 0;
     const cmds = [

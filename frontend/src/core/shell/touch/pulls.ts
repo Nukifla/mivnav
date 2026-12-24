@@ -1,8 +1,9 @@
 // The cards pulled off the shelf: which are out, where they stand, and how
 // they come and go. One transform per card for the pull, one for its place.
 
-import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
+import { createSignal, onCleanup, untrack, type Accessor, type Setter } from "solid-js";
 import { deviceSetting, coerceStringArray } from "../../persist";
+import { setCover } from "../geometry";
 import { createMotion, type Motion } from "../motion";
 import { clearTop, PULL_W, pullH, pullLandsOpen, pullLimit, rubber, stackAbove, stackBeside } from "./layout";
 import type { Touch } from "./touch";
@@ -86,7 +87,15 @@ export function createPulls(t: Touch) {
       else if (o.y.target() !== y) void o.y.to(y);
       measure(o);
     });
+    // The buttons on the chart make way, the chart itself stays where it is.
+    const up = out.filter((o) => untrack(o.want));
+    setCover(
+      "pulls",
+      !up.length ? null : l.phone ? { bottom: H - Math.min(...up.map((o) => o.goalY)) } : { right: l.shelf + GAP + Math.max(...up.map((o) => o.w)) },
+      {},
+    );
   };
+  onCleanup(() => setCover("pulls", null));
 
   const drop = (o: Pull): void => {
     setList((l) => l.filter((x) => x !== o));

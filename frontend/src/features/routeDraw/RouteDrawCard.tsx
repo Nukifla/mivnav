@@ -14,6 +14,7 @@ import { overlayColors, routeOverlayColors, type Palette } from "../../core/styl
 import { CrosshairMarker } from "../../core/map/CrosshairMarker";
 import { MAX_NAME_LENGTH } from "./draft";
 import type { RouteDrawModel } from "./index";
+import { chartRoom } from "../../core/shell/geometry";
 import { mobClearBottom } from "../mob/MobControl";
 
 // The manual route editor's one card, floating above the mode pill (which
@@ -251,8 +252,8 @@ const RouteDrawCard: Component<RouteDrawCardProps> = (props) => {
         <div
           class="pointer-events-none absolute left-2 z-20 flex justify-center pl-[env(safe-area-inset-left)]"
           style={{
-            bottom: `${mobClearBottom(props.pointerCoarse())}px`,
-            right: `${mapToolsClearRight(props.pointerCoarse())}px`,
+            bottom: `${chartRoom()?.bottom ?? mobClearBottom(props.pointerCoarse())}px`,
+            right: `${chartRoom()?.right ?? mapToolsClearRight(props.pointerCoarse())}px`,
           }}
         >
           <div

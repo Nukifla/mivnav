@@ -3,7 +3,8 @@
 // the chart treats the rest as the whole chart (MapView.tsx gives the map this
 // cover as camera padding). See docs/architecture/chart-cover.md.
 
-import { batch, createSignal, type Accessor } from "solid-js";
+import { batch, createSignal, untrack, type Accessor } from "solid-js";
+import { prefersReducedMotion } from "../media";
 import { motionBusy, whenCalm } from "./motion/busy";
 import type { Motion } from "./motion/motion";
 
@@ -83,6 +84,20 @@ const [chartCoverNow, setChartCoverNow] = createSignal<Cover>(NO_COVER, { equals
 /** What the shell hides at rest, all parts together. */
 export const cover: Accessor<Cover> = coverNow;
 
+/** `cover` without one part's own: for a part that is placed by the others. */
+export function coverBut(part: string): Cover {
+  coverNow();
+  return mergeCovers([...parts].filter(([id]) => id !== part).map(([, c]) => c));
+}
+
+/** Room the chart's corner buttons (./corner) need, px of the visible chart:
+ * a card along the bottom stays `bottom` up or `right` in, a sheet leaves
+ * `top` of the pane free. Null in the old dashboard: sheets go over the
+ * buttons there instead of pushing them up. */
+export const [chartRoom, setChartRoom] = createSignal<{ top: number; bottom: number; right: number } | null>(null, {
+  equals: (a, b) => a === b || (!!a && !!b && a.top === b.top && a.bottom === b.bottom && a.right === b.right),
+});
+
 /** `cover` as the CAMERA uses it (`usableCover`). */
 export const chartCover: Accessor<Cover> = chartCoverNow;
 
@@ -158,6 +173,8 @@ export function riderStyle(
 
 interface Rider extends RiderBox {
   el: HTMLElement;
+  /** Set by hand instead of measured. */
+  fixedReach?: number;
   corner: Corner;
 }
 
@@ -176,18 +193,28 @@ function measure(r: Rider): void {
   const parent = r.el.offsetParent as HTMLElement | null;
   if (!parent) return; // not laid out: keep what we had
   // offset* ignores transforms, so this is the uncovered place.
-  r.reach = r.corner.startsWith("bottom")
+  r.reach = r.fixedReach ?? (r.corner.startsWith("bottom")
     ? parent.clientHeight - r.el.offsetTop
-    : r.el.offsetTop + r.el.offsetHeight;
+    : r.el.offsetTop + r.el.offsetHeight);
   const s = getComputedStyle(r.el);
   const [v, h] = r.corner.split("-");
   r.insetY = parseFloat(v === "bottom" ? s.paddingBottom : s.paddingTop) || 0;
   r.insetX = parseFloat(h === "left" ? s.paddingLeft : s.paddingRight) || 0;
 }
 
+/** A cover that comes or goes without a motion of its own (a sheet) slides in
+ * by CSS; the buttons move with it. After a tracked motion they stand there
+ * already. */
+function glide(el: HTMLElement, to: string): void {
+  if (!untrack(chartRoom) || el.style.transform === to || !el.animate || untrack(prefersReducedMotion)) return;
+  const from = getComputedStyle(el).transform;
+  el.animate([{ transform: from }, { transform: to || "none" }], { duration: 300, easing: "cubic-bezier(0.32, 0.72, 0, 1)" });
+}
+
 function place(r: Rider): void {
   const c = coverNow();
   const s = r.el.style;
+  glide(r.el, sameCover(c, NO_COVER) ? "" : riderStyle(r.corner, r, c, pane?.height).transform);
   if (sameCover(c, NO_COVER)) {
     s.transform = "";
     s.opacity = "";
@@ -229,9 +256,10 @@ function attach(run: Run, r: Rider): void {
   );
 }
 
-/** Keep `el` (pinned to `corner` of the chart pane) inside the visible part. */
-export function rideCover(el: HTMLElement, corner: Corner): () => void {
-  const r: Rider = { el, corner, reach: 0, insetX: 0, insetY: 0 };
+/** Keep `el` (pinned to `corner` of the chart pane) inside the visible part.
+ * `reach`: count only this much of it when the room gets too small. */
+export function rideCover(el: HTMLElement, corner: Corner, reach?: number): () => void {
+  const r: Rider = { el, corner, fixedReach: reach, reach: reach ?? 0, insetX: 0, insetY: 0 };
   riders.add(r);
   measure(r);
   const ro =

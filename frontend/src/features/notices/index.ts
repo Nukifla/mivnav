@@ -62,6 +62,8 @@ export interface NoticesToMariners {
   map: Accessor<MLMap | undefined>;
   provider: NoticesProvider;
   list: NoticesListState;
+  /** How many there are now, 0 while not known. */
+  count: Accessor<number>;
   /** Open a notice by uuid or shortId: fit the map to it, then show it on
    * the info panel. `hint` is what the caller already knows (a list row). */
   openNotice: (id: string, hint?: NoticeListItem) => Promise<void>;
@@ -96,6 +98,7 @@ export function createNoticesToMariners(deps: NoticesDeps): NoticesToMariners {
   // re-derive below only restamps time state.
   const shaped = createMemo(() => shapeNotices(client.data()));
   const features = createMemo(() => prepareNotices(shaped(), filter(), client.now()));
+  const count = createMemo(() => new Set(shaped()?.features.map((f) => f.properties.msg)).size);
   const [map, setMap] = createSignal<MLMap>();
 
   // The notice open on the info panel (`InfoProvider.selected`) and its
@@ -221,6 +224,7 @@ export function createNoticesToMariners(deps: NoticesDeps): NoticesToMariners {
     map,
     provider,
     list,
+    count,
     openNotice: (id, hint) => openNotice(id, hint),
     feature: defineFeature({
       id: NOTICES_OVERLAY_ID,

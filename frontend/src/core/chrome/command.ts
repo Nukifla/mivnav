@@ -83,6 +83,8 @@ export interface Command {
    * `false` = keybinding-only (Escape, the palette toggle) — still in the
    * registry for the shortcuts editor, just not offered as a searchable action. */
   palette?: boolean;
+  /** A held key does not run it again and again: the second press must be one. */
+  noRepeat?: boolean;
   /** Do it. Either finishes and calls `ctx.close()`, or calls `ctx.prompt(...)`. */
   run: (ctx: CommandContext) => void;
 }
@@ -182,8 +184,12 @@ export function filterCommands(commands: readonly Command[], query: string): Com
   return scored.map((s) => s.cmd);
 }
 
+/** From here on a match is a word the user can see or meant, not letters that
+ * happen to come in that order. */
+export const GOOD_MATCH = 40;
+
 /** Higher is better; 0 means no match at all. */
-function scoreCommand(cmd: Command, q: string): number {
+export function scoreCommand(cmd: Command, q: string): number {
   const label = cmd.label.toLowerCase();
   if (label === q) return 100;
   if (label.startsWith(q)) return 80;
@@ -266,7 +272,7 @@ export function dispatchKey(
       if (!matchesKeybinding(kb, e)) continue;
       if (!isChord(kb) && (guard.typing || guard.paletteOpen)) continue;
       e.preventDefault();
-      cmd.run(ctx);
+      if (!(cmd.noRepeat && e.repeat)) cmd.run(ctx);
       return cmd;
     }
   }

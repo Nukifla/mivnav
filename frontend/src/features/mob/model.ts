@@ -14,11 +14,15 @@ import { formatRange, padDeg } from "../../core/format";
  * because a hold is easy to misjudge with wet hands on a pitching boat, and
  * mobile browsers turn a long-press into text selection or a context menu.
  */
-export const ARM_MS = 5_000;
+export const ARM_MS = 3_000;
+
+/** A second tap sooner than this is the same finger bouncing. */
+export const BOUNCE_MS = 250;
 
 export interface ArmGuard {
-  /** One press at `nowMs`: `"armed"` (first, or the window lapsed) or `"fire"`. */
-  press(nowMs: number): "armed" | "fire";
+  /** One press at `nowMs`: `"armed"` (first, or the window lapsed), `"fire"`,
+   * or `"bounce"`, which changes nothing. A key does not bounce. */
+  press(nowMs: number, byKey?: boolean): "armed" | "fire" | "bounce";
   /** When the armed state lapses, or `null` while not armed. */
   armedUntil(nowMs: number): number | null;
   disarm(): void;
@@ -27,8 +31,9 @@ export interface ArmGuard {
 export function createArmGuard(windowMs: number = ARM_MS): ArmGuard {
   let until: number | null = null;
   return {
-    press(nowMs) {
+    press(nowMs, byKey = false) {
       if (until !== null && nowMs < until) {
+        if (!byKey && nowMs - (until - windowMs) < BOUNCE_MS) return "bounce";
         until = null;
         return "fire";
       }

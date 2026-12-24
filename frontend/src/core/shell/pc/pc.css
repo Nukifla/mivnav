@@ -605,35 +605,6 @@
   font-weight: 600;
   color: var(--color-fg-2);
 }
-.pc-pick {
-  padding: 5px 5px 6px 10px;
-}
-.pc-pick-l {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 22px;
-  margin-bottom: 4px;
-}
-.pc-seg {
-  display: flex;
-  gap: 4px;
-}
-.pc-seg button {
-  flex: 1;
-  height: 28px;
-  padding: 0 8px;
-  text-align: center;
-  font-weight: 600;
-  background: var(--p-cd);
-}
-.pc-seg button:hover {
-  box-shadow: inset 0 0 0 1px var(--p-in3);
-}
-.pc-seg button[aria-checked="true"] {
-  background: var(--color-fg);
-  color: var(--color-chrome);
-}
 .pc-note {
   margin: 0;
   padding: 6px 10px;

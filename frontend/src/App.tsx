@@ -28,8 +28,8 @@ import type { GeoPoint } from "./core/chrome/geo";
 import { createVesselInfoProvider, vesselInfoHit } from "./core/info/vesselProvider";
 import { createCpaModeControl, riskThresholds } from "./core/collisionSettings";
 import { POI_PROVIDER_ID } from "./features/poi/provider";
-import { commandKeybindings, createCommandRegistry, dispatchKey, paletteCommands, type PromptSpec } from "./core/chrome/command";
-import { applyShortcuts, coerceShortcuts, keyText, type Shortcuts } from "./core/chrome/shortcuts";
+import { createCommandRegistry, dispatchKey, paletteCommands, type PromptSpec } from "./core/chrome/command";
+import { applyShortcuts, coerceShortcuts, type Shortcuts } from "./core/chrome/shortcuts";
 import { shortcutsSettings } from "./core/settings/Shortcuts";
 import { watchForNewVersion } from "./core/newVersion";
 import { applyArrangement, owningTab, type ChromeConfig } from "./core/chrome/config";
@@ -90,6 +90,9 @@ import TopBand from "./core/chrome/TopBand";
 import { createRoutesClient } from "./core/routes";
 import AnchorSheet from "./features/anchor/sheet";
 import { createMob } from "./features/mob";
+import { CornerButtons } from "./core/shell/corner/Buttons";
+import { CornerMenu } from "./core/shell/corner/Menu";
+import { themeOf, themePatch } from "./core/style/look";
 import MobControl from "./features/mob/MobControl";
 import { createPoi } from "./features/poi";
 import { pluginFeatures, setupPlugins, type SearchPick } from "./plugins";
@@ -361,7 +364,13 @@ const App: Component = () => {
   const anchor = createAnchor({ signalk });
   // Man overboard: the button (reserved chrome, below), the O key, the
   // alarm and the mark. Raised on the server, so every screen and the MFD agree.
-  const mob = createMob({ signalk });
+  const mob = createMob({
+    signalk,
+    show: ([a, also = a]) => {
+      shell.corner.showChart();
+      if (a) setGotoTarget({ ...a, also });
+    },
+  });
   const toggleWindUnit = () =>
     setSettings((s) => ({ ...s, windUnit: s.windUnit === "ms" ? "kn" : "ms" }));
   // Plugins (src/plugins.ts), set up once against the app. `modes` is built
@@ -767,6 +776,22 @@ const App: Component = () => {
   // nearest-first. `undefined` until the map's first frame reports one.
   const [mapCenter, setMapCenter] = createSignal<GeoPoint>();
 
+  const showFound = (r: SearchResult) => {
+    const hit = searchResultToHit(r);
+    if (hit) {
+      // Selecting into the info panel already moves the camera to
+      // reveal the hit (core/info/marker.ts `createInfoMarker`'s warp
+      // effect fires on every selection, search included) — a second
+      // `gotoTarget` move here would race it and drop a redundant pin
+      // on top of the info marker.
+      setInfoHitRequest([hit]);
+    } else if (r.lat !== null && r.lon !== null) {
+      // No info provider for this source yet — the plain go-to pin is
+      // the only thing that can show where it is.
+      setGotoTarget({ lng: r.lon, lat: r.lat });
+    }
+  };
+
   // Owning tab = first config tab whose `order` includes the id. Found →
   // open the board AND request that tab; not found → just open the board.
   const openInstrumentTab = (instrumentId: string): void => {
@@ -779,20 +804,20 @@ const App: Component = () => {
   // Settings → Dashboard until the old one goes.
   const newUi = createMemo(() => shellOn(chrome));
   const menuItems = shellMenu({
-    openPalette: () => setPaletteOpen(true),
     openRoutes,
     openNotices: noticesToMariners.list.show,
     openBuddies: buddies.list.show,
     openMarks: marks.list.show,
     openSettings,
-    palette: () => settings().palette,
-    setPalette: (palette) => setSettings((s) => ({ ...s, palette })),
+    theme: () => themeOf(settings()),
+    setTheme: (id) => setSettings((s) => ({ ...s, ...themePatch(id) })),
     cpaMode: cpaMode.mode,
     setCpaMode: cpaMode.setMode,
-    keyOf: (id) => {
-      const cmd = chrome().pointerCoarse ? undefined : commands().byId(id);
-      const key = cmd && commandKeybindings(cmd)[0];
-      return key ? keyText(key) : "";
+    counts: {
+      routes: () => routesClient.routes().length,
+      marks: () => marks.marks().length,
+      buddies: () => buddies.data()?.buddies.length ?? 0,
+      notices: noticesToMariners.count,
     },
   });
   const shell = createShellState({
@@ -803,6 +828,7 @@ const App: Component = () => {
     menu: () => menuItems,
     gps: gpsStatus,
     link: signalk.status,
+    modes,
     // A phone lacks the room for a tool and the shelf at once; on a tablet a
     // tool with a bar of its own takes the shelf's place too.
     yielded: () => {
@@ -828,7 +854,7 @@ const App: Component = () => {
       setSettings: (patch: Partial<ChartSettings>) => setSettings((s) => ({ ...s, ...patch })),
       toggleWindUnit,
       openSettings,
-      openSearch: () => setSearchOpen(true),
+      openSearch: () => (newUi() ? shell.corner.openMenu(true) : setSearchOpen(true)),
       openRoutes,
       centreBoat: () => setCentreRequest((n) => n + 1),
       hasFix: routes.model.hasFix,
@@ -840,7 +866,7 @@ const App: Component = () => {
       toggleMode: modes.toggle,
       leaveMode: modes.leave,
       activeMode: modes.active,
-      togglePalette: () => setPaletteOpen((o) => !o),
+      togglePalette: () => (newUi() ? shell.corner.openMenu(true) : setPaletteOpen((o) => !o)),
       debugLayers,
       setDebugLayers,
       setCpaMode: cpaMode.setMode,
@@ -852,6 +878,14 @@ const App: Component = () => {
     ]);
     return createCommandRegistry(applyShortcuts(builtIn.commands, shortcuts()));
   });
+
+  const commandCtx = {
+    close: () => setPaletteOpen(false),
+    prompt: (spec: PromptSpec<never>) => {
+      setPaletteAsk(() => spec);
+      setPaletteOpen(true);
+    },
+  };
 
   // ONE listener, dispatched through the command registry (dispatchKey): every
   // keystroke is a command's `keybinding`, no key→action map here. A bare key
@@ -875,13 +909,7 @@ const App: Component = () => {
   // focused control (slider, list, menu, tabs, a scrolling panel) or a modal
   // surface is open. Its keyup/blur listeners only ever RELEASE a held arrow.
   onMount(() => {
-    const ctx = {
-      close: () => setPaletteOpen(false),
-      prompt: (spec: PromptSpec<never>) => {
-        setPaletteAsk(() => spec);
-        setPaletteOpen(true);
-      },
-    };
+    const ctx = commandCtx;
     // A modal surface owns the keyboard wherever focus happens to sit: the
     // palette and search, the lightbox (`aria-modal`), and any Kobalte modal
     // dialog/menu — those mark everything outside themselves `aria-hidden`,
@@ -1039,10 +1067,8 @@ const App: Component = () => {
           vesselActions={buddies.vesselActions}
           onToggleWindUnit={toggleWindUnit}
           reg={reg}
-          onLayers={() => setLayersOpen(true)}
-          layersOpen={layersOpen}
           onSearch={() => setSearchOpen(true)}
-          onMenu={() => (newUi() && !shell.ctx.yielded() ? shell.openMenu : null)}
+          buttons={() => (newUi() ? (chart) => <CornerButtons state={shell} chart={chart} /> : null)}
           onCenterChange={setMapCenter}
           tapRadius={() => tapRadius(chrome().pointerCoarse)}
           density={() => chrome().density}
@@ -1101,11 +1127,13 @@ const App: Component = () => {
               }}
             />
           </Show>
-          <ModePill
-            modes={modes}
-            density={() => chrome().density}
-            pointerCoarse={() => chrome().pointerCoarse}
-          />
+          <Show when={!newUi()}>
+            <ModePill
+              modes={modes}
+              density={() => chrome().density}
+              pointerCoarse={() => chrome().pointerCoarse}
+            />
+          </Show>
           <RouteDrawCard
             model={routeDraw.model}
             density={() => chrome().density}
@@ -1132,7 +1160,7 @@ const App: Component = () => {
           </div>
         </VisibleChart>
         {/* MOB: reserved like the alarm strip — every mode, every layout. */}
-        <MobControl model={mob.model} />
+        <MobControl model={mob.model} corner={newUi() ? shell.corner : undefined} coarse={chrome().pointerCoarse} />
         {/* Alarms come last so nothing covers them (docs/architecture/alarm-strip-placement.md). */}
         <Show when={newUi()} fallback={<AlarmStrip reg={reg} />}>
           <Show when={isCompact()}>
@@ -1152,6 +1180,19 @@ const App: Component = () => {
         {/* Plugins' chrome over the chart and the dashboard; the alarms keep a
             layer above it, and MOB steps aside for what it covers. */}
         <For each={pluginInstances.filter((i) => i.PaneChrome)}>{(i) => <Dynamic component={i.PaneChrome} />}</For>
+        <Show when={newUi()}>
+          <CornerMenu
+            state={shell}
+            find={{
+              commands: () => commands().commands,
+              run: (cmd) => cmd.run(commandCtx),
+              providers: searchProviders,
+              toInfoHit: searchResultToHit,
+              center: mapCenter,
+              pick: showFound,
+            }}
+          />
+        </Show>
       </div>
       {/* Plugins' rail-side chrome (the route editor's sheet): a COLUMN
           SIBLING of the Rail (#RT-BARLAYOUT), not inside the map pane — a
@@ -1252,19 +1293,7 @@ const App: Component = () => {
             pick.onSelect(r);
             return;
           }
-          const hit = searchResultToHit(r);
-          if (hit) {
-            // Selecting into the info panel already moves the camera to
-            // reveal the hit (core/info/marker.ts `createInfoMarker`'s warp
-            // effect fires on every selection, search included) — a second
-            // `gotoTarget` move here would race it and drop a redundant pin
-            // on top of the info marker.
-            setInfoHitRequest([hit]);
-          } else if (r.lat !== null && r.lon !== null) {
-            // No info provider for this source yet — the plain go-to pin is
-            // the only thing that can show where it is.
-            setGotoTarget({ lng: r.lon, lat: r.lat });
-          }
+          showFound(r);
         }}
       />
     </div>

@@ -177,6 +177,9 @@ export interface Mode {
    * silently dropping a draft) — the mode must eventually let a leave
    * through itself. */
   requestLeave?: () => boolean;
+  /** The command that switches it, where that is not `mode-<id>`: the menu
+   * shows its key. */
+  command?: string;
   /** What to do next, in one line, floating over the pill. Reactive. */
   hint?: () => string;
   /** The pill's status and options — NOT a panel (see ./modes.ts header,
