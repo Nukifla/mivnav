@@ -256,3 +256,26 @@ def test_record_count_filters_by_source_and_region(index: SearchIndex):
     assert index.record_count(region="solent") == 4
     assert index.record_count(source="poi", region="solent") == 3
     assert index.record_count(source="poi", region="denmark") == 0
+
+
+def test_prune_drops_only_sets_gone_from_disk(tmp_path):
+    index = SearchIndex(tmp_path / "search.sqlite3")
+    rec = SearchRecord(
+        id="1", category="marina", title="Tunø", text="Tunø", lat=55.9, lon=10.4, data={}
+    )
+    for source, region in (("poi", "old"), ("poi", "flat"), ("poi", "nested"), ("place", "old")):
+        index.rebake(source, region, [rec], updated_at=1.0)
+    root = tmp_path / "poi"
+
+    # No folder at all (disk not mounted): nothing is touched.
+    assert index.prune("poi", root) == []
+
+    (root / "nested").mkdir(parents=True)
+    (root / "nested" / "nested.pmtiles").touch()
+    (root / "flat.pmtiles").touch()
+    assert index.prune("poi", root) == ["old"]
+    hits = index.search("Tunø", bbox=(10, 55, 11, 56))
+    assert {(r["source"], r["region"]) for r in hits} == {
+        ("poi", "flat"), ("poi", "nested"), ("place", "old"),
+    }
+    index.close()

@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from mivnav.search import SearchRecord
 from mivnav.api.app import app
 from mivnav.api.deps import get_runtime
 from tests.conftest import isolated_runtime_at
@@ -807,6 +808,25 @@ def test_delete_orphan_set_works_without_the_provider_hint_too(runtime, dc):
     r = dc.delete("/datasets/legacy")
     assert r.status_code == 200
     assert dc.get("/datasets").json()["datasets"] == []
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_delete_removes_the_sets_search_rows(runtime, dc, declared):
+    _write_poi_set(runtime, "a")
+    _write_poi_set(runtime, "b")
+    if declared:
+        _set_datasets(runtime, [_poi_dataset("a"), _poi_dataset("b")])
+    index = runtime.search_index()
+    for region in ("a", "b"):
+        index.rebake(
+            "poi",
+            region,
+            [SearchRecord(id="1", category="marina", title="Tunø", text="Tunø", lat=1, lon=1)],
+            updated_at=1.0,
+        )
+
+    assert dc.delete("/datasets/a").status_code == 200
+    assert index.regions("poi") == ["b"]
 
 
 def test_delete_with_provider_disambiguates_an_id_collision(runtime, dc):

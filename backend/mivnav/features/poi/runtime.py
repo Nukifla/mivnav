@@ -62,6 +62,23 @@ class PoiRuntime:
     def search_index(self) -> SearchIndex:
         return self._search_index()
 
+    def prune_search_index(self) -> None:
+        """Drop the search rows of POI sets no longer on disk. Never raises:
+        search is a side index."""
+        try:
+            # No database yet: nothing to clear, and opening would create one.
+            if self._config.get().search.db_path.exists():
+                self._search_index().prune("poi", self.store().root)
+        except Exception:  # noqa: BLE001
+            log.warning("POI search-index cleanup failed", exc_info=True)
+
+    def start(self) -> None:
+        """Server start: clear leftovers in the background (thousands of rows
+        take a while on the Pi)."""
+        threading.Thread(
+            target=self.prune_search_index, name="poi-search-prune", daemon=True
+        ).start()
+
     def ingest_runner(self) -> PoiIngestRunner:
         """The ingest-bake runner, keyed on the current store's identity —
         see module docstring for the deadlock-avoidance ordering and the
