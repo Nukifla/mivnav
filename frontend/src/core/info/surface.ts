@@ -16,7 +16,7 @@ import { obscuredFromRects, SHEET_MAX_FRACTION, type ObscuredEdges } from "../ch
  * fraction of the sheet's height showing when it opens. */
 export const INFO_SHEET_PEEK = 0.5;
 
-/** It opens at least this far, px: down to and including the button row. */
+/** It opens at least this far, px: the button row and a few rows of details. */
 export const INFO_SHEET_MIN_PX = 280;
 
 /** The desktop info card's horizontal box, container px: InfoPanel's
