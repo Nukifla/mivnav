@@ -6,12 +6,11 @@ import {
   createSignal,
   onCleanup,
   onMount,
-  untrack,
   Show,
   type Component,
 } from "solid-js";
-import { search as runSearch, type SearchResult } from "./client";
-import { formatCoordinate, parseCoordinate } from "../coordinate";
+import type { SearchResult } from "./client";
+import { createSearch, prettyCategory } from "./createSearch";
 import { prefersReducedMotion } from "../media";
 import { createEnterExit } from "../chrome/useEnterExit";
 import { useBackDismiss } from "../chrome/backStack";
@@ -22,8 +21,6 @@ import type { GeoPoint } from "../chrome/geo";
 // See docs/architecture/search-panel.md: overlay reached from both the
 // command palette and Ctrl/Cmd-F; results are server-sorted nearest-first
 // and `center` is read untracked so panning doesn't retrigger the search.
-
-const DEBOUNCE_MS = 250;
 
 export interface SearchPanelProps {
   open: boolean;
@@ -49,13 +46,6 @@ export interface SearchPanelProps {
   pinned?: SearchResult[];
 }
 
-/** "harbourmaster" → "Harbourmaster". Display formatting only — `category` is
- * whatever raw string the source wrote (e.g. `mivnav.ingest.tags.POI_CATEGORIES`). */
-function prettyCategory(category: string): string {
-  const words = category.replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
 /** A result with a guaranteed-string label — Kobalte's `optionLabel` needs one,
  * but `title` is nullable. */
 interface DisplayResult extends SearchResult {
@@ -64,68 +54,12 @@ interface DisplayResult extends SearchResult {
 
 const SearchPanel: Component<SearchPanelProps> = (props) => {
   const [query, setQuery] = createSignal("");
-  const [results, setResults] = createSignal<SearchResult[]>([]);
-  const [loading, setLoading] = createSignal(false);
-  const [failed, setFailed] = createSignal(false);
   // Last-picked result id, restored to the listbox highlight on reopen (see
   // ResultsView's mount effect). Doesn't reset on close: it's a remote-index
   // query, not a fixed list, so clearing it would force a needless re-query.
   const [highlightId, setHighlightId] = createSignal<string | undefined>();
 
-  // A query parsing as a coordinate (../coordinate.ts) gets a synthetic
-  // "Go to <fix>" result prepended, live and un-debounced — mirrors the
-  // command palette's inlineCoordinateCommand but as a plain SearchResult.
-  const coordinateResult = createMemo<SearchResult | null>(() => {
-    const r = parseCoordinate(query());
-    if (!r.ok) return null;
-    return {
-      id: `coordinate:${r.value.lat},${r.value.lng}`,
-      source: "coordinate",
-      region: "",
-      category: null,
-      title: formatCoordinate(r.value.lat, r.value.lng),
-      text: null,
-      lat: r.value.lat,
-      lon: r.value.lng,
-      data: {},
-      updated_at: 0,
-    };
-  });
-
-  // Timer + AbortController, both torn down in onCleanup (same idiom as
-  // the weather plugin's mode.ts) so a fast retype can't land a stale response.
-  createEffect(() => {
-    const q = query();
-    if (!q.trim()) {
-      setResults([]);
-      setLoading(false);
-      setFailed(false);
-      return;
-    }
-    setLoading(true);
-    setFailed(false);
-    const ac = new AbortController();
-    const timer = setTimeout(() => {
-      // untrack: reading center reactively would retrigger this effect (and
-      // refire the search) on every map pan tick.
-      const center = untrack(() => props.center);
-      runSearch(q, ac.signal, center)
-        .then((r) => {
-          setResults(r);
-          setLoading(false);
-        })
-        .catch((err) => {
-          if ((err as { name?: string })?.name !== "AbortError") {
-            setFailed(true);
-            setLoading(false);
-          }
-        });
-    }, DEBOUNCE_MS);
-    onCleanup(() => {
-      clearTimeout(timer);
-      ac.abort();
-    });
-  });
+  const { coordinate, results, loading, failed } = createSearch(query, () => props.center);
 
   const close = () => props.onOpenChange(false);
   useBackDismiss(() => props.open, close);
@@ -183,7 +117,7 @@ const SearchPanel: Component<SearchPanelProps> = (props) => {
           <ResultsView
             results={[
               ...(props.pinned ?? []),
-              ...(coordinateResult() ? [coordinateResult()!] : []),
+              ...(coordinate() ? [coordinate()!] : []),
               ...results(),
             ]}
             query={query()}

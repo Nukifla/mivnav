@@ -1,7 +1,6 @@
 // The new dashboard with this app's own parts plugged in: the menu, the route
 // and anchor bars, the alarms' looks. Core knows none of the features.
 
-import Command from "lucide-solid/icons/command";
 import MapPinned from "lucide-solid/icons/map-pinned";
 import Moon from "lucide-solid/icons/moon";
 import RouteIcon from "lucide-solid/icons/route";
@@ -13,7 +12,7 @@ import { onCleanup, onMount, type Accessor, type Component, type ParentComponent
 import type { Command as AppCommand } from "./core/chrome/command";
 import type { GeoPoint } from "./core/chrome/geo";
 import { createClock, createFixAge } from "./core/chrome/core";
-import { CPA_MODES, PALETTE_MODES } from "./core/chrome/Launcher";
+import { CPA_MODES } from "./core/chrome/Launcher";
 import type { CpaMode } from "./core/collisionSettings";
 import { createLooks } from "./core/shell/alarm";
 import type { MenuItem } from "./core/shell/ctx";
@@ -23,7 +22,7 @@ import { Shell } from "./core/shell/Shell";
 import type { ShellState } from "./core/shell/state";
 import { createValueEnv } from "./core/shell/values";
 import type { SignalKState } from "./core/signalk";
-import type { Palette } from "./core/style/colors";
+import { THEMES, type ThemeId } from "./core/style/look";
 import type { AnchorFeature } from "./features/anchor";
 import { createAnchorLook, createAnchorNav } from "./features/anchor/navSource";
 import type { RoutesModel } from "./features/route";
@@ -34,36 +33,36 @@ import type { RouteNav } from "./core/shell/nav/types";
 const ICON = 18;
 
 export interface MenuDeps {
-  openPalette: () => void;
   openRoutes: () => void;
   openNotices: () => void;
   openBuddies: () => void;
   openMarks: () => void;
   openSettings: () => void;
-  palette: Accessor<Palette>;
-  setPalette: (p: Palette) => void;
+  theme: Accessor<ThemeId | "">;
+  setTheme: (id: ThemeId) => void;
   cpaMode: Accessor<CpaMode>;
   setCpaMode: (m: CpaMode) => void;
-  /** The key of a command, "" with none or no keyboard to press it on. */
-  keyOf: (commandId: string) => string;
+  /** How many there are; 0 or not known yet shows nothing. */
+  counts: { routes: () => number; marks: () => number; buddies: () => number; notices: () => number };
 }
+
+const many = (n: () => number) => () => (n() > 0 ? String(n()) : "");
 
 /** Static: what changes is read inside. */
 export const shellMenu = (d: MenuDeps): readonly MenuItem[] => [
-  { id: "commands", group: "chart", label: "All commands", icon: () => <Command size={ICON} />, run: d.openPalette, detail: () => d.keyOf("toggle-palette") },
-  { id: "routes", group: "lists", label: "Routes", icon: () => <RouteIcon size={ICON} />, run: d.openRoutes },
-  { id: "marks", group: "lists", label: "Marks", icon: () => <MapPinned size={ICON} />, run: d.openMarks },
-  { id: "buddies", group: "lists", label: "Buddies", icon: () => <Sailboat size={ICON} />, run: d.openBuddies },
-  { id: "notices", group: "lists", label: "Notices to Mariners", icon: () => <TriangleAlert size={ICON} />, run: d.openNotices },
+  { id: "routes", group: "lists", label: "Routes", icon: () => <RouteIcon size={ICON} />, run: d.openRoutes, detail: many(d.counts.routes) },
+  { id: "marks", group: "lists", label: "Marks", icon: () => <MapPinned size={ICON} />, run: d.openMarks, detail: many(d.counts.marks) },
+  { id: "buddies", group: "lists", label: "Buddies", icon: () => <Sailboat size={ICON} />, run: d.openBuddies, detail: many(d.counts.buddies) },
+  { id: "notices", group: "lists", label: "Notices", icon: () => <TriangleAlert size={ICON} />, run: d.openNotices, detail: many(d.counts.notices) },
   {
-    id: "palette",
+    id: "theme",
     group: "screen",
-    label: "Colours",
+    label: "Themes",
     icon: () => <Moon size={ICON} />,
     run: () => {},
-    choices: PALETTE_MODES,
-    chosen: d.palette,
-    choose: (id) => d.setPalette(id as Palette),
+    choices: THEMES,
+    chosen: d.theme,
+    choose: (id) => d.setTheme(id as ThemeId),
   },
   {
     id: "cpa",

@@ -4,11 +4,11 @@
 // enter/exit stage machine: ./useEnterExit.ts (shared with CommandPalette).
 
 import { Dialog } from "@kobalte/core/dialog";
-import { Show, createSignal, onCleanup, untrack, type Component, type JSX } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup, untrack, type Component, type JSX } from "solid-js";
 import { isCompact, prefersReducedMotion } from "../media";
 import { createSheetDrag, SheetDragContext, snapOffsets } from "../gesture";
 import { createEnterExit } from "./useEnterExit";
-import { chartCover, cover, NO_COVER, sameCover, type Cover } from "../shell/geometry";
+import { chartCover, chartRoom, coverBut, NO_COVER, sameCover, setCover, type Cover } from "../shell/geometry";
 
 /** The edge a sheet hangs off. `bottom` is the phone presentation. */
 export type SheetSide = "bottom" | "left" | "right";
@@ -315,6 +315,9 @@ interface PhoneSheetProps {
   children: JSX.Element;
 }
 
+/** Each open sheet is its own part of the cover (../shell/geometry.ts). */
+let sheets = 0;
+
 /**
  * The phone bottom sheet — a drawer that follows the thumb. Modal or not; one,
  * two or three detents; dismissable or floor-at-peek, all from props. Transform
@@ -391,6 +394,21 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
     overdragAbove: props.overdragAbove,
   });
 
+  // The chart's buttons stand on the sheet; the camera stays where it is.
+  const [height, setHeight] = createSignal(0);
+  const watchHeight = (el: HTMLElement): void => {
+    if (props.modal || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setHeight(el.offsetHeight));
+    ro.observe(el);
+    onCleanup(() => ro.disconnect());
+  };
+  const part = `sheet:${++sheets}`;
+  createEffect(() => {
+    const up = !props.modal && props.bottomInset === 0 && !!chartRoom() && ee.stage() === "open";
+    setCover(part, up ? { bottom: Math.max(0, height() - resting()) } : null, {});
+  });
+  onCleanup(() => setCover(part, null));
+
   const translate = (): string => {
     if (ee.stage() === "closing") return "100%";
     if (drag.dragging()) return `${drag.offset()}px`;
@@ -441,7 +459,9 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
           bottom: `${props.bottomInset}px`,
           [props.fill ? "height" : "max-height"]: `calc(${props.fill ? 88 : 85}dvh - ${props.bottomInset}px)`,
         }
-      : {}),
+      : !props.modal && chartRoom()
+        ? { "max-height": `min(${props.fill ? 88 : 85}dvh, 100dvh - ${chartRoom()!.top}px)` }
+        : {}),
     transform: `translateY(${translate()})`,
     // Inset off the floor, the part a detent lowers below the inset line is
     // clipped — it would otherwise cover what the inset keeps clear.
@@ -500,6 +520,7 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
             ref={(el) => {
               contentEl = el;
               observe(el);
+              watchHeight(el);
             }}
             class={containerClass()}
             style={contentStyle()}
@@ -586,13 +607,26 @@ const FloatingCard: Component<{ open: boolean; class?: string; children: JSX.Ele
 const BottomBar: Component<{ open: boolean; content: JSX.Element }> = (props) => {
   const reduce = prefersReducedMotion;
   const ee = createEnterExit({ open: () => props.open, closeProperty: "transform" });
+  const part = `sheet:${++sheets}`;
+  const [height, setHeight] = createSignal(0);
+  createEffect(() => {
+    const up = !!chartRoom() && ee.stage() === "open" && height() > 0;
+    setCover(part, up ? { bottom: coverBut(part).bottom + 12 + height() } : null, {});
+  });
+  onCleanup(() => setCover(part, null));
   return (
     <Show when={ee.rendered()}>
       <div
         class="pointer-events-none fixed left-3 z-40"
+        ref={(el) => {
+          if (typeof ResizeObserver === "undefined") return;
+          const ro = new ResizeObserver(() => setHeight(el.offsetHeight));
+          ro.observe(el);
+          onCleanup(() => ro.disconnect());
+        }}
         style={{
-          bottom: `${12 + cover().bottom}px`,
-          right: `${12 + cover().right}px`,
+          bottom: `${12 + coverBut(part).bottom}px`,
+          right: `${12 + coverBut(part).right}px`,
           transform: `translateY(${ee.stage() === "open" ? "0" : "100%"})`,
           opacity: ee.stage() === "open" ? 1 : 0,
           transition: reduce()

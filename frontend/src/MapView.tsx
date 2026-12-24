@@ -15,10 +15,8 @@ import {
 import { Dynamic } from "solid-js/web";
 import maplibregl from "maplibre-gl";
 import LocateFixed from "lucide-solid/icons/locate-fixed";
-import Layers from "lucide-solid/icons/layers";
 import SearchIcon from "lucide-solid/icons/search";
 import Maximize from "lucide-solid/icons/maximize";
-import MenuIcon from "lucide-solid/icons/menu";
 import Minimize from "lucide-solid/icons/minimize";
 import type { LucideIcon } from "lucide-solid";
 import { createFullscreen } from "./core/fullscreen";
@@ -49,6 +47,9 @@ import { skipStyleValidation } from "./core/layers/addLayer";
 import { createInitialView, DEFAULT_ZOOM, lastBoatView } from "./core/initialView";
 import { isCompact, prefersReducedMotion } from "./core/media";
 import { ScaleBadgeControl } from "./core/map/scaleBadge";
+import { scaleOf } from "./core/map/scaleLine";
+import { fitBoth } from "./core/map/fitBoth";
+import type { ChartControls } from "./core/shell/corner/controls";
 import { FpsCounter } from "./core/map/FpsCounter"; // TEMPORARY dev perf tool — remove me
 import { HELM, isModeHidden, type Density, type Registry } from "./core/chrome/registry";
 import {
@@ -126,21 +127,7 @@ import { trackUserGestures, userGestureActive } from "./core/map/userGesture";
 import type { ChartKeyNav } from "./core/map/keyNav";
 import { pluginBandOverlayIds, type PluginMapAttachment } from "./plugins";
 
-const METERS_PER_NM = 1852;
 const SCALE_MAX_WIDTH = 100; // px, matching MapLibre's ScaleControl default
-
-/** Largest "pretty" value <= num (1/2/3/5/10 × 10^n), as MapLibre rounds scales. */
-function roundScale(num: number): number {
-  const pow10 = Math.pow(10, `${Math.floor(num)}`.length - 1);
-  const d = num / pow10;
-  if (d >= 10) return pow10 * 10;
-  if (d >= 5) return pow10 * 5;
-  if (d >= 3) return pow10 * 3;
-  if (d >= 2) return pow10 * 2;
-  if (d >= 1) return pow10;
-  const decimals = Math.pow(10, Math.ceil(-Math.log(d) / Math.LN10));
-  return (pow10 * Math.round(d * decimals)) / decimals;
-}
 
 /**
  * Scale bar reading nautical miles, or metres below 1 nm — MapLibre's
@@ -179,16 +166,9 @@ class NauticalScaleControl implements maplibregl.IControl {
     const key = `${this.map.getZoom().toFixed(4)}/${at.lat.toFixed(3)}`;
     if (key === this.drawn) return; // a pan frame: no layout work
     this.drawn = key;
-    const { x, y } = this.map.project(at);
-    const meters = this.map
-      .unproject([x - SCALE_MAX_WIDTH / 2, y])
-      .distanceTo(this.map.unproject([x + SCALE_MAX_WIDTH / 2, y]));
-    const nm = meters / METERS_PER_NM;
-    const [span, unit] = nm >= 1 ? [nm, "nm"] : [meters, "m"];
-    const value = roundScale(span);
     // The bar shows a rounded distance, so it shrinks to keep px ∝ distance.
-    const width = `${(SCALE_MAX_WIDTH * (value / span)).toFixed(1)}px`;
-    const text = `${value} ${unit}`;
+    const { px, text } = scaleOf(this.map, SCALE_MAX_WIDTH);
+    const width = `${px.toFixed(1)}px`;
     // Written only when it says something else: this runs every frame of a
     // pan, and each write makes the browser lay out and paint the page again.
     if (width !== this.shown.width) this.container.style.width = width;
@@ -311,15 +291,12 @@ interface MapViewProps {
    * for the PHONE tool stack. Absent → no tool stack. Toggling routes through
    * `props.modes`, so this is read-only enumeration. */
   reg?: Registry;
-  /** Open the Layers quick-panel. App owns the open state; this only asks. */
-  onLayers?: () => void;
-  /** Whether the Layers quick-panel is open — lights its tool-stack button. */
-  layersOpen?: Accessor<boolean>;
   /** Open the search overlay — same path Ctrl/Cmd-F and the command palette
    * use. Absent → no Search button. */
   onSearch?: () => void;
-  /** Phone, new dashboard: opens its menu. Null or absent → no button. */
-  onMenu?: Accessor<(() => void) | null>;
+  /** The new dashboard's own buttons (core/shell/corner), instead of the
+   * column here, the zoom control and the scale bar. */
+  buttons?: Accessor<((c: ChartControls) => JSX.Element) | null>;
   /** Px the route bar and alarms take at the top: the buttons stay below. */
   topUsed?: Accessor<number>;
   /** Chart's current view centre, reported on every move — App forwards it to
@@ -880,7 +857,7 @@ const MAP_CTRL_BASE =
 const MAP_CTRL_HALO =
   "drop-shadow(0 0 1.5px var(--color-chrome)) drop-shadow(0 0 3px var(--color-chrome))";
 
-/** One phone map-control tool button — a chart-mode tool, or Layers. Circular,
+/** One phone map-control tool button — a chart-mode tool. Circular,
  * FAB-sized, transparent with the shared halo; accent-tinted when active. */
 const MapToolButton: Component<{
   icon: LucideIcon;
@@ -946,6 +923,8 @@ const MapView: Component<MapViewProps> = (props) => {
   // without moving the picture, and keep follow off a camera move of our own.
   let matchCover = () => {};
   let holdFollowFor = (_ms: number) => {};
+  const ownButtons = createMemo(() => props.buttons?.() ?? null);
+  const [badge, setBadge] = createSignal<HTMLElement>();
   // The same map as a SIGNAL, so JSX pinned markers can render the moment the
   // map exists. Kept apart from `mapRef` because reading that from JSX isn't reactive.
   const [readyMap, setReadyMap] = createSignal<maplibregl.Map>();
@@ -1114,14 +1093,29 @@ const MapView: Component<MapViewProps> = (props) => {
     // No compass control: the chart is permanently north-up. OSM/OpenSeaMap
     // attribution deliberately NOT shown on-map (private on-board deployment;
     // credit lives in Settings > Overlays instead).
-    map.addControl(new NauticalScaleControl(), "bottom-left");
     // Overscale — a line of text stacked above the
     // scale bar (core/map/scaleBadge.ts); nothing drawn over the chart.
     const scaleBadge = new ScaleBadgeControl({
       disabledSets: () => props.disabledSets(),
       union: () => props.ochartsUnion?.() ?? "all",
     });
-    map.addControl(scaleBadge, "bottom-left");
+    createEffect(() => {
+      if (ownButtons()) {
+        setBadge(scaleBadge.onAdd(map));
+        onCleanup(() => {
+          scaleBadge.onRemove();
+          setBadge(undefined);
+        });
+        return;
+      }
+      const scale = new NauticalScaleControl();
+      map.addControl(scale, "bottom-left");
+      map.addControl(scaleBadge, "bottom-left");
+      onCleanup(() => {
+        map.removeControl(scaleBadge);
+        map.removeControl(scale);
+      });
+    });
     // MapLibre's corners hold the zoom buttons and the scale; they stay put in
     // the DOM and move with the shell by transform.
     for (const corner of ["bottom-left", "bottom-right"] as const) {
@@ -1141,7 +1135,7 @@ const MapView: Component<MapViewProps> = (props) => {
     // false` — nothing to reset, the chart is permanently north-up.
     const zoom = new maplibregl.NavigationControl({ showCompass: false });
     createEffect(() => {
-      const want = !isCompact();
+      const want = !isCompact() && !ownButtons();
       if (want && !map.hasControl(zoom)) map.addControl(zoom, "bottom-right");
       else if (!want && map.hasControl(zoom)) map.removeControl(zoom);
     });
@@ -1565,6 +1559,11 @@ const MapView: Component<MapViewProps> = (props) => {
       const center: [number, number] = [target.lng, target.lat];
       // Into the middle of what the shell leaves visible now.
       untrack(() => matchCover());
+      if (target.also) {
+        const both = fitBoth(map, target, target.also, untrack(() => props.topUsed?.() ?? 0));
+        map.easeTo({ ...both, duration: prefersReducedMotion() ? 0 : 500 });
+        return;
+      }
       // Keep the crew's working zoom (same rule as initialView.ts/info/marker.ts).
       map.easeTo({ center, duration: prefersReducedMotion() ? 0 : 500 });
       clearGotoTimer();
@@ -1604,6 +1603,44 @@ const MapView: Component<MapViewProps> = (props) => {
     return `calc(100% - ${top + c.bottom + foot + 8}px)`;
   };
 
+  const followTitle = () =>
+    !hasFix()
+      ? "No position fix, nothing to follow"
+      : followActive()
+        ? "Following: tap to recentre, hold to stop"
+        : "Follow boat";
+  // Tap vs hold on release: still-holding on pointerup is a TAP
+  // (activate+centre); already-fired needs nothing; leaving/
+  // cancelling aborts the hold entirely.
+  const followPress = {
+    onPointerDown: () => releaseHold.start(),
+    onPointerUp: () => {
+      if (releaseHold.holding()) {
+        releaseHold.cancel();
+        followTap();
+      }
+    },
+    onPointerLeave: () => releaseHold.cancel(),
+    onPointerCancel: () => releaseHold.cancel(),
+    // Keyboard (Enter/Space) fires no pointer events: a click with
+    // `detail === 0` is that path — treat it as a tap.
+    onClick: (e: MouseEvent) => {
+      if (e.detail === 0) followTap();
+    },
+  };
+  const controls: ChartControls = {
+    map: readyMap,
+    badge,
+    follow: {
+      active: followActive,
+      hasFix,
+      holding: releaseHold.holding,
+      progress: releaseHold.progress,
+      title: followTitle,
+      press: followPress,
+    },
+  };
+
   // The single follow-boat button, shared by the phone and desktop stacks.
   const followButton = () => (
     <button
@@ -1611,30 +1648,8 @@ const MapView: Component<MapViewProps> = (props) => {
       aria-label="Follow boat"
       aria-pressed={followActive()}
       disabled={!hasFix()}
-      title={
-        !hasFix()
-          ? "No position fix — nothing to follow"
-          : followActive()
-            ? "Following — tap to recentre, hold to stop"
-            : "Follow boat"
-      }
-      // Tap vs hold on release: still-holding on pointerup is a TAP
-      // (activate+centre); already-fired needs nothing; leaving/
-      // cancelling aborts the hold entirely.
-      onPointerDown={() => releaseHold.start()}
-      onPointerUp={() => {
-        if (releaseHold.holding()) {
-          releaseHold.cancel();
-          followTap();
-        }
-      }}
-      onPointerLeave={() => releaseHold.cancel()}
-      onPointerCancel={() => releaseHold.cancel()}
-      // Keyboard (Enter/Space) fires no pointer events: a click with
-      // `detail === 0` is that path — treat it as a tap.
-      onClick={(e) => {
-        if (e.detail === 0) followTap();
-      }}
+      title={followTitle()}
+      {...followPress}
       class={`focus-ring pointer-events-auto grid size-10 select-none touch-none place-items-center overflow-hidden rounded-full bg-transparent transition-colors disabled:opacity-50 pointer-coarse:size-11 ${
         followActive() ? "text-accent" : "text-fg hover:text-accent"
       }`}
@@ -1695,113 +1710,90 @@ const MapView: Component<MapViewProps> = (props) => {
           hand-pan to chase a moving boat). MOUNTED-but-DISABLED with no fix
           (HitCarousel's "Go here" idiom), not hidden. ONE button on both
           (`followButton`): tap=follow+centre, hold=deactivate. */}
-      <Show
-        when={!isCompact()}
-        fallback={
-          // PHONE: bottom-aligned vertical stack, `flex-col-reverse` puts the
-          // FAB at the bottom with tools ascending above it. Container is
-          // pointer-transparent; only the buttons take taps.
+      <Show when={!ownButtons()} fallback={ownButtons()?.(controls)}>
+        <Show
+          when={!isCompact()}
+          fallback={
+            // PHONE: bottom-aligned vertical stack, `flex-col-reverse` puts the
+            // FAB at the bottom with tools ascending above it. Container is
+            // pointer-transparent; only the buttons take taps.
+            <div
+              ref={(el) => onMount(() => onCleanup(rideCover(el, "bottom-right")))}
+              class="pointer-events-none absolute bottom-4 right-2.5 z-10 flex flex-col-reverse flex-wrap-reverse content-start items-center gap-2"
+              style={{ "max-height": stackRoom(16) }}
+            >
+            {followButton()}
+            {/* Chart-mode tools, registry-driven so a feature's mode
+                gets a button for free — same wiring the rail used. */}
+            <For each={modeList()}>
+              {(mode) => (
+                <MapToolButton
+                  icon={modeIcon(mode.id)}
+                  label={mode.label}
+                  active={props.modes?.active() === mode.id}
+                  onClick={() => props.modes?.toggle(mode.id)}
+                />
+              )}
+            </For>
+            {/* Same overlay Ctrl/Cmd-F and the command palette's Search entry open. */}
+            <Show when={props.onSearch}>
+              <MapToolButton
+                icon={SearchIcon}
+                label="Search"
+                active={false}
+                onClick={() => props.onSearch?.()}
+              />
+            </Show>
+            {/* Hidden on iOS (no Fullscreen API) and installed Android PWA
+                (manifest already forces fullscreen). */}
+            <Show when={fullscreen.buttonVisible()}>
+              <MapToolButton
+                icon={fullscreen.isFullscreen() ? Minimize : Maximize}
+                label={fullscreen.isFullscreen() ? "Exit fullscreen" : "Enter fullscreen"}
+                active={fullscreen.isFullscreen()}
+                onClick={() => fullscreen.toggle()}
+              />
+            </Show>
+            </div>
+          }
+        >
+          {/* DESKTOP: same transparent ghost stack as phone. Anchored
+              `bottom-[84px]` to clear the maplibre zoom control in this corner. */}
           <div
             ref={(el) => onMount(() => onCleanup(rideCover(el, "bottom-right")))}
-            class="pointer-events-none absolute bottom-4 right-2.5 z-10 flex flex-col-reverse flex-wrap-reverse content-start items-center gap-2"
-            style={{ "max-height": stackRoom(16) }}
+            class="pointer-events-none absolute bottom-[84px] right-2.5 pointer-coarse:right-6 pointer-coarse:bottom-[108px] z-10 flex flex-col-reverse flex-wrap-reverse content-start items-center gap-2"
+            style={{ "max-height": stackRoom(108) }}
           >
-          <Show when={props.onMenu?.()}>
-            {(open) => (
-              // A tool's pill lies here; keep the place so the rest stay put.
-              <div classList={{ invisible: !!props.modes?.current()?.pill }}>
-                <MapToolButton icon={MenuIcon} label="Menu" active={false} onClick={() => open()()} />
-              </div>
-            )}
-          </Show>
-          {followButton()}
-          {/* Chart-mode tools + Layers, registry-driven so a feature's mode
-              gets a button for free — same wiring the rail used. */}
-          <For each={modeList()}>
-            {(mode) => (
+            {followButton()}
+            <For each={modeList()}>
+              {(mode) => (
+                <MapToolButton
+                  icon={modeIcon(mode.id)}
+                  label={mode.label}
+                  active={props.modes?.active() === mode.id}
+                  onClick={() => props.modes?.toggle(mode.id)}
+                />
+              )}
+            </For>
+            <Show when={props.onSearch}>
               <MapToolButton
-                icon={modeIcon(mode.id)}
-                label={mode.label}
-                active={props.modes?.active() === mode.id}
-                onClick={() => props.modes?.toggle(mode.id)}
+                icon={SearchIcon}
+                label="Search"
+                active={false}
+                onClick={() => props.onSearch?.()}
               />
-            )}
-          </For>
-          <Show when={props.onLayers}>
-            <MapToolButton
-              icon={Layers}
-              label="Layers"
-              active={!!props.layersOpen?.()}
-              onClick={() => props.onLayers?.()}
-            />
-          </Show>
-          {/* Same overlay Ctrl/Cmd-F and the command palette's Search entry open. */}
-          <Show when={props.onSearch}>
-            <MapToolButton
-              icon={SearchIcon}
-              label="Search"
-              active={false}
-              onClick={() => props.onSearch?.()}
-            />
-          </Show>
-          {/* Hidden on iOS (no Fullscreen API) and installed Android PWA
-              (manifest already forces fullscreen). */}
-          <Show when={fullscreen.buttonVisible()}>
-            <MapToolButton
-              icon={fullscreen.isFullscreen() ? Minimize : Maximize}
-              label={fullscreen.isFullscreen() ? "Exit fullscreen" : "Enter fullscreen"}
-              active={fullscreen.isFullscreen()}
-              onClick={() => fullscreen.toggle()}
-            />
-          </Show>
+            </Show>
+            <Show when={fullscreen.buttonVisible()}>
+              <MapToolButton
+                icon={fullscreen.isFullscreen() ? Minimize : Maximize}
+                label={fullscreen.isFullscreen() ? "Exit fullscreen" : "Enter fullscreen"}
+                active={fullscreen.isFullscreen()}
+                onClick={() => fullscreen.toggle()}
+              />
+            </Show>
           </div>
-        }
-      >
-        {/* DESKTOP: same transparent ghost stack as phone. Anchored
-            `bottom-[84px]` to clear the maplibre zoom control in this corner. */}
-        <div
-          ref={(el) => onMount(() => onCleanup(rideCover(el, "bottom-right")))}
-          class="pointer-events-none absolute bottom-[84px] right-2.5 pointer-coarse:right-6 pointer-coarse:bottom-[108px] z-10 flex flex-col-reverse flex-wrap-reverse content-start items-center gap-2"
-          style={{ "max-height": stackRoom(108) }}
-        >
-          {followButton()}
-          <For each={modeList()}>
-            {(mode) => (
-              <MapToolButton
-                icon={modeIcon(mode.id)}
-                label={mode.label}
-                active={props.modes?.active() === mode.id}
-                onClick={() => props.modes?.toggle(mode.id)}
-              />
-            )}
-          </For>
-          <Show when={props.onLayers}>
-            <MapToolButton
-              icon={Layers}
-              label="Layers"
-              active={!!props.layersOpen?.()}
-              onClick={() => props.onLayers?.()}
-            />
-          </Show>
-          <Show when={props.onSearch}>
-            <MapToolButton
-              icon={SearchIcon}
-              label="Search"
-              active={false}
-              onClick={() => props.onSearch?.()}
-            />
-          </Show>
-          <Show when={fullscreen.buttonVisible()}>
-            <MapToolButton
-              icon={fullscreen.isFullscreen() ? Minimize : Maximize}
-              label={fullscreen.isFullscreen() ? "Exit fullscreen" : "Enter fullscreen"}
-              active={fullscreen.isFullscreen()}
-              onClick={() => fullscreen.toggle()}
-            />
-          </Show>
-        </div>
+        </Show>
       </Show>
-
     </div>
   );
 };

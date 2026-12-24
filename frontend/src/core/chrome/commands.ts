@@ -28,6 +28,8 @@ export {
 export interface GotoTarget {
   lng: number;
   lat: number;
+  /** Show this one too: no pin, and zoomed out as far as both need. */
+  also?: { lng: number; lat: number };
 }
 
 /** The go-to-coordinate command. Owns nothing but the glue: parsing is

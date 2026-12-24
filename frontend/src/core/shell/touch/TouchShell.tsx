@@ -3,13 +3,12 @@
 // pane, inside ValuesProvider. Only `transform`, `opacity` and `clip-path`
 // change while something moves, so the chart below never notices.
 
-import { createEffect, createRenderEffect, createSignal, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import { createEffect, createRenderEffect, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { useBackDismiss } from "../../chrome/backStack";
 import type { ShellCtx } from "../ctx";
 import { createMotion, SPRING } from "../motion";
 import { ROUND, showGrip } from "../nav/layout";
 import { BigCard } from "./Big";
-import { MenuList } from "./MenuList";
 import { Pages } from "./Pages";
 import { createPulls } from "./pulls";
 import { PullCards } from "./Pulls";
@@ -25,7 +24,6 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
   const t = createTouch(ctx);
   const pulls = createPulls(t);
   const bar = createBar(t);
-  const [menu, setMenu] = createSignal(false);
   let root!: HTMLDivElement;
   let probe!: HTMLDivElement;
   let away!: HTMLDivElement;
@@ -37,7 +35,7 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
   let body!: HTMLDivElement;
 
   t.onBegin(() => {
-    setMenu(false);
+    if (untrack(ctx.isOpen)) ctx.corner.closeMenu();
     if (untrack(pulls.anyOut)) pulls.closeAll(true);
     if (untrack(t.edit) === "shelf") t.setEdit("");
   });
@@ -58,16 +56,8 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
     if (s?.kind === "shelf") t.open(false);
   });
   useBackDismiss(() => t.ask() !== null, () => t.setAsk(null));
-  useBackDismiss(menu, () => setMenu(false));
 
-  // A press on the button that opened the menu closes it as any press outside
-  // does; the click that follows must not open it again.
-  let closedByPress = false;
-  const newPress = (): void => void (closedByPress = false);
-  window.addEventListener("pointerdown", newPress, true);
-  onCleanup(() => window.removeEventListener("pointerdown", newPress, true));
   createEffect(on(ctx.topUsed, () => pulls.restack(), { defer: true }));
-  createEffect(on(ctx.menuAsked, () => !closedByPress && !untrack(ctx.yielded) && setMenu(true), { defer: true }));
 
   const slide = createMotion(untrack(ctx.yielded) ? 1 : 0, SPRING.sheet);
   onCleanup(() => slide.dispose());
@@ -102,7 +92,6 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
         ctx.yielded,
         (y) => {
           if (y) {
-            setMenu(false);
             pulls.closeAll(true);
             if (untrack(ctx.isOpen)) t.open(false);
             t.setEdit("");
@@ -123,7 +112,6 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
           slide.set(slide.target());
           void ctx.open.to(untrack(ctx.isOpen) ? 1 : untrack(ctx.shut));
           pulls.relay();
-          setMenu(false);
         },
         { defer: true },
       ),
@@ -168,9 +156,9 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
       <div ref={probe} class="ts-probe" />
       <div ref={away} class="ts-fill" inert={ctx.yielded()}>
         <PullCards t={t} pulls={pulls} />
-        <Show when={t.L().phone && t.edit() === "shelf"}>
-          <div class="ts-fab" style={{ bottom: `${t.L().shelf + 12}px` }}>
-            <ShelfButtons t={t} menuOpen={false} onMenu={() => {}} />
+        <Show when={t.edit() === "shelf"}>
+          <div class="ts-fab" style={t.L().phone ? { bottom: `${t.L().shelf + 12}px` } : { bottom: "12px", left: "auto", right: `${t.L().shelf + 70}px` }}>
+            <ShelfButtons t={t} />
           </div>
         </Show>
         <div
@@ -199,7 +187,7 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
               <div ref={body} class="ts-body">
                 <Pages t={t} />
                 <Shelf t={t} pulls={pulls} bar={bar} ref={() => {}} />
-                <Show when={t.L().phone} fallback={<ShelfEnds t={t} menuOpen={menu()} onMenu={() => setMenu((m) => !m)} />}>
+                <Show when={t.L().phone} fallback={<ShelfEnds t={t} />}>
                   <BarEnds t={t} bar={bar} />
                 </Show>
                 <BigCard t={t} />
@@ -210,15 +198,6 @@ export function TouchShell(props: { ctx: ShellCtx }): JSX.Element {
           </div>
         </div>
       </div>
-      <Show when={menu()}>
-        <MenuList
-          t={t}
-          onClose={(byPress) => {
-            closedByPress = !!byPress;
-            setMenu(false);
-          }}
-        />
-      </Show>
     </div>
   );
 }
