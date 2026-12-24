@@ -2,9 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { createEffect, createRoot, createSignal } from "solid-js";
 import type { ActiveLeg, Route, RoutesClient } from "../../core/routes";
 import type { Vessel } from "../../core/signalk";
-import { createRegistry } from "../../core/chrome/registry";
-import { createModeState } from "../../core/chrome/modes";
-import { createRouteDraw, ROUTE_DRAW_MODE_ID } from "../routeDraw";
 import { createLegTable } from "./index";
 import { previewData } from "./overlay";
 
@@ -34,11 +31,8 @@ function harness() {
       remove: async () => {},
       setActive: async (l) => void setActive(l),
     };
-    const draw = createRouteDraw({ client, crosshairSetting: createSignal(false), mintId: () => "x" });
-    const modes = createModeState(createRegistry([draw.feature.core]));
-    draw.model.bindMode({ enter: () => modes.enter(ROUTE_DRAW_MODE_ID), leave: () => modes.leave() });
-    const lt = createLegTable({ client, routeDraw: draw.model, self, clock: () => 0 });
-    return { lt, draw, setRoutes, setActive, setSelf, dispose };
+    const lt = createLegTable({ client, self, clock: () => 0 });
+    return { lt, setRoutes, setActive, setSelf, dispose };
   });
 }
 
@@ -54,17 +48,13 @@ describe("leg table model", () => {
     h.dispose();
   });
 
-  test("a saved route: read-only, a row bands its leg in the preview", () => {
+  test("a row bands its leg in the preview", () => {
     const h = harness();
     h.lt.model.openRoute(saved);
     expect(h.lt.model.open()).toBe(true);
-    expect(h.lt.model.editable()).toBe(false);
     expect(h.lt.model.table()!.rows.length).toBe(2);
     h.lt.model.pick(1);
     expect(h.lt.model.selectedLeg()).toBe(1);
-    // Speed edits are the editor's only.
-    h.lt.model.setPlanSpeed(9);
-    expect(h.lt.model.route()!.plan_speed_kn).toBe(6);
     h.lt.model.close();
     expect(h.lt.model.open()).toBe(false);
     h.dispose();
@@ -74,25 +64,6 @@ describe("leg table model", () => {
     const h = harness();
     h.lt.model.openRoute(saved);
     h.setRoutes([]);
-    expect(h.lt.model.open()).toBe(false);
-    h.dispose();
-  });
-
-  test("the editor's draft: editable, a row selects the leg, closing the editor closes the table", () => {
-    const h = harness();
-    h.lt.model.openDraft(); // editor closed: nothing
-    expect(h.lt.model.open()).toBe(false);
-    h.draw.model.edit(saved);
-    h.lt.model.openDraft();
-    expect(h.lt.model.editable()).toBe(true);
-    h.lt.model.pick(0);
-    expect(h.draw.model.selection()).toEqual({ kind: "leg", leg: 0, at: { lng: 10, lat: 55.5 } });
-    expect(h.lt.model.selectedLeg()).toBe(0);
-    h.lt.model.setPlanSpeed(7.5);
-    h.lt.model.setDepartAt("2026-11-06T09:30:00Z");
-    expect(h.draw.model.draft()).toMatchObject({ plan_speed_kn: 7.5, depart_at: "2026-11-06T09:30:00Z" });
-    expect(h.lt.model.table()!.departMs).toBe(Date.parse("2026-11-06T09:30:00Z"));
-    h.draw.model.discard();
     expect(h.lt.model.open()).toBe(false);
     h.dispose();
   });

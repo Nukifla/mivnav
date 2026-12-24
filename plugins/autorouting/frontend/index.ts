@@ -4,10 +4,10 @@
 // Diagnostics), and the auto-router's server settings (Settings → Routes;
 // `config.plugins.autorouting`, ./config.ts).
 //
-// The host's routes feature keeps the route store, following, the manual
-// editor, the leg table, GPX and the straight-line "Go to"; this plugin
+// The host's routes feature keeps the route store, following, the leg table,
+// GPX and the straight-line "Go to"; this plugin
 // registers the route planner (core/routePlanner.ts), which is what turns the
-// host's "Go to" into "Go here" and the route list's open/New into this
+// host's "Go to" into "Go here" and the route list's Edit/New into this
 // planner. Switched off in Settings → Plugins, none of that is registered and
 // the host is exactly the core.
 

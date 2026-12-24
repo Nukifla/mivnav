@@ -179,6 +179,15 @@
 .hi-tools > button {
   flex: 1 1 auto;
 }
+/* A question or a form opened by one of them takes a line of its own. */
+.hi-even {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.hi-even > .hi-t {
+  padding: 0 4px;
+  gap: 5px;
+}
 /* Fingers get more than is drawn. */
 @media (pointer: coarse) {
   .hi :is(.hi-t, .hi-x, .hi-b, .hi-strip > button) {

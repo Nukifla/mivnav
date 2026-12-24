@@ -1,5 +1,5 @@
 // The planner's keys. The app's registry cannot hold them all: Enter, Delete
-// and Ctrl+Z there belong to the manual route editor. So the planner has its
+// and Ctrl+Z there would be heard with the planner shut. So the planner has its
 // own list of the same `Command`s, heard before the app's while it is open.
 // Esc is the sheet's (it closes layers through the app's back stack).
 

@@ -61,7 +61,7 @@ function stopsOf(wps: readonly Waypoint[]): { at: number[]; drawn: boolean } {
   const last = wps.length - 1;
   const marked = wps.some((w) => w.stop);
   const all = !marked || wps.every((w) => w.stop);
-  // Every point chosen, none by the router: made in the manual editor, or
+  // Every point chosen, none by the router: drawn by hand, or
   // imported. Its lines are the user's own.
   if (all && last > 1) {
     return last < MAX_DRAWN_STOPS

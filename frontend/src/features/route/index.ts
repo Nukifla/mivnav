@@ -5,8 +5,8 @@
 //
 // The route planner (`route-edit`) is the `autorouting` plugin's: it draws its
 // own plan, registers itself (core/routePlanner.ts), and only asks this feature
-// to step back meanwhile (`fadeWhile`). Without it, routes are made in the
-// manual editor (features/routeDraw) and "Go to" is a straight line.
+// to step back meanwhile (`fadeWhile`). Without it, routes can be imported and
+// followed but not edited, and "Go to" is a straight line.
 
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
 import type { Map as MLMap } from "maplibre-gl";
@@ -481,8 +481,10 @@ export interface RoutesModel extends RouteOverlay {
   removeRoute(route: Route): Promise<void>;
   /** Save the return passage as a NEW route (`reversedCopy`), leaving the
    * original — and any follow of it — untouched. Notifies, offering to open
-   * the copy in the manual editor. Resolves to the saved copy, or null. */
+   * the copy in the route planner. Resolves to the saved copy, or null. */
   reverseRoute(route: Route): Promise<Route | null>;
+  /** Give a saved route another name; nothing else about it changes. */
+  renameRoute(route: Route, name: string): Promise<void>;
   /** Import a GPX file's routes (and tracks, simplified) as new routes
    * (`./gpx.ts`), then notify what happened. Resolves to the routes saved. */
   importGpx(text: string, fileName?: string): Promise<Route[]>;
@@ -520,12 +522,6 @@ export function createRoutes(deps: {
   /** Push a transient notice to the SAME strip `onArrival` feeds — surfacing a
    * save failure / cross-device conflict rather than a silent `console.error`. */
   notify?: (notice: Notice) => void;
-  /** The route the MANUAL editor (features/routeDraw) is drawing a draft of,
-   * or null. Its saved copy is not drawn meanwhile, so the two never
-   * double-draw; the boat's own course cue (`targetLine`) still is. */
-  hiddenRouteId?: Accessor<string | null>;
-  /** Open the manual editor on a route — the route card's "Edit points". */
-  editPoints?: (route: Route) => void;
   /** Open the leg table on a route — the route card's "Legs". */
   showLegs?: (route: Route) => void;
   /** XML parser for GPX import; defaults to `DOMParser` (`./gpx.ts`). Tests
@@ -763,7 +759,19 @@ export function createRoutes(deps: {
 
   /** "Open it in the editor" as a notice action, when there is one. */
   const editAction = (r: Route): Notice["action"] =>
-    deps.editPoints ? { label: "Edit", run: () => deps.editPoints!(r) } : undefined;
+    routePlanner() ? { label: "Edit", run: () => routePlanner()?.editRoute(r) } : undefined;
+
+  const renameRoute = async (route: Route, name: string): Promise<void> => {
+    const now = client.routes().find((r) => r.id === route.id);
+    const next = clampName(name.trim());
+    if (!now || !next || next === now.name) return;
+    try {
+      await client.save({ ...now, name: next });
+    } catch (e) {
+      console.error("route: rename failed", e);
+      deps.notify?.({ id: "route-rename-failed", title: `Couldn’t rename ${followName(now)}`, detail: errText(e) });
+    }
+  };
 
   const reverseRoute = async (route: Route): Promise<Route | null> => {
     try {
@@ -836,11 +844,7 @@ export function createRoutes(deps: {
   });
 
   const shownRoute = createMemo<Route | null>(() => {
-    const hidden = deps.hiddenRouteId?.();
-    const a = activeRoute();
-    if (a) return a.id === hidden ? null : a;
-    const v = faded() ? null : viewedRoute();
-    return v && v.id !== hidden ? v : null;
+    return activeRoute() ?? (faded() ? null : viewedRoute());
   });
 
   const [routeMap, setRouteMap] = createSignal<MLMap>();
@@ -1005,6 +1009,7 @@ export function createRoutes(deps: {
     activeRouteId: () => active()?.route_id ?? null,
     removeRoute,
     reverseRoute,
+    renameRoute,
     importGpx: importGpxAction,
     stopFollowing: stop,
     showRoute,
@@ -1022,8 +1027,8 @@ export function createRoutes(deps: {
   feature.provider = createRouteProvider({
     map: () => routeMap() as QueryableMap | undefined,
     route: shownRoute,
+    routes: client.routes,
     editing: faded,
-    following,
     metrics: () => metrics(),
     planner: routePlanner,
     activeRouteId: () => active()?.route_id ?? null,
@@ -1032,7 +1037,7 @@ export function createRoutes(deps: {
     follow: (r) => void followCtl.follow(r, { confirmed: true }),
     skipWaypoint: (d) => void followCtl.skip(d),
     startAt: (routeId, wpId) => void followCtl.startAt(routeId, wpId),
-    editPoints: deps.editPoints,
+    rename: (r, name) => void renameRoute(r, name),
     exportGpx: downloadGpx,
     showLegs: deps.showLegs,
     viewedRouteId: () => viewedRoute()?.id ?? null,

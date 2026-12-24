@@ -32,9 +32,6 @@ interface InfoPanelProps {
   measureFrom?: (from: InfoPoint) => void;
   /** "Add mark": drop a new mark at this point. Absent → no button. */
   addMark?: (at: InfoPoint) => void;
-  /** "New route from here" (open water): start the manual route editor
-   * with this point as point 1. Absent → no button. */
-  newRouteFrom?: (at: InfoPoint) => void;
 }
 
 /**
@@ -113,7 +110,6 @@ const InfoPanel: Component<InfoPanelProps> = (given) => {
       isFollowing={props.isFollowing}
       measureFrom={props.measureFrom}
       addMark={props.addMark}
-      newRouteFrom={props.newRouteFrom}
       closeButton={!isCompact()}
       onClose={() => props.state.close()}
     />
@@ -167,7 +163,6 @@ const InfoPanel: Component<InfoPanelProps> = (given) => {
             isFollowing={props.isFollowing}
             measureFrom={props.measureFrom}
             addMark={props.addMark}
-            newRouteFrom={props.newRouteFrom}
           />
         </Show>
       </Show>

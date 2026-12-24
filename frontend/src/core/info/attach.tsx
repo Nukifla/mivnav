@@ -74,9 +74,6 @@ export interface InfoAttachOptions {
   /** "Add mark" — drop a new mark at a point. Given one, the panel shows an
    * Add mark button on any placed hit except a mark itself. */
   addMark?: (at: InfoPoint) => void;
-  /** "New route from here" — start the manual route editor at a point. Given
-   * one, the panel shows the button on an open-water hit. */
-  newRouteFrom?: (at: InfoPoint) => void;
   /** Extra buttons on a vessel's panel: `VesselProviderOptions.actions`. */
   vesselActions?: (v: AisVessel) => readonly InfoAction[];
 }
@@ -236,7 +233,6 @@ export function attachInfoPanel(map: maplibregl.Map, opts: InfoAttachOptions): I
             isFollowing={opts.isFollowing}
             measureFrom={opts.measureFrom}
             addMark={opts.addMark}
-            newRouteFrom={opts.newRouteFrom}
           />
         </div>
       </>

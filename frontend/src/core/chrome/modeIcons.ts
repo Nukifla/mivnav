@@ -1,6 +1,5 @@
 import AnchorIcon from "lucide-solid/icons/anchor";
 import Ruler from "lucide-solid/icons/ruler";
-import Spline from "lucide-solid/icons/spline";
 import Wrench from "lucide-solid/icons/wrench";
 import type { LucideIcon } from "lucide-solid";
 
@@ -10,7 +9,6 @@ import type { LucideIcon } from "lucide-solid";
 const MODE_ICON: Record<string, LucideIcon> = {
   anchor: AnchorIcon,
   measure: Ruler,
-  "route-draw": Spline,
 };
 
 export function registerModeIcon(id: string, icon: LucideIcon): void {

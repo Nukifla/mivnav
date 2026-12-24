@@ -93,8 +93,6 @@ export const Z = {
   // — just under the route display, which may already draw the same line.
   route: 20, // planned route — below AIS targets (traffic must never hide
   // under planning UI); hit-testing is scoped to its own layer ids.
-  routeDraw: 21, // the manual route editor's draft (features/routeDraw) —
-  // just above the route it may be replacing, still below AIS targets.
   marks: 22, // standalone user marks (features/marks) — small stroked glyphs,
   // no fills. Above the route, below anchor/AIS: traffic stays on top.
   anchor: 25, // anchor watch (features/anchor) — circle, rode, swing track.

@@ -73,13 +73,6 @@ export function departMsOf(route: Pick<Route, "depart_at">): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-/** Epoch ms as the wire's `depart_at` — UTC, whole seconds, `Z` (the form the
- * backend stores, so a saved route compares equal to its draft). */
-export function departIso(ms: number | null): string | null {
-  if (ms === null || !Number.isFinite(ms)) return null;
-  return new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
 const etaAt = (startMs: number, sec: number): number | null =>
   Number.isFinite(sec) && sec >= 0 ? startMs + sec * 1000 : null;
 
@@ -168,18 +161,3 @@ export function formatWhen(ms: number | null, nowMs: number): string {
 
 /** A point as the table names it: `3 Fairway`, or just `3` when unnamed. */
 export const pointLabel = (index: number, name: string): string => (name ? `${index + 1} ${name}` : `${index + 1}`);
-
-/** The midpoint of leg `leg` (plane average, antimeridian-safe) — where the
- * editor's "Insert here" lands for a leg selected from the table. */
-export function legMidpoint(route: Pick<Route, "waypoints">, leg: number): GeoPoint | null {
-  const a = route.waypoints[leg];
-  const b = route.waypoints[leg + 1];
-  if (!a || !b) return null;
-  let dLon = b.lon - a.lon;
-  if (dLon > 180) dLon -= 360;
-  if (dLon < -180) dLon += 360;
-  let lng = a.lon + dLon / 2;
-  if (lng > 180) lng -= 360;
-  if (lng < -180) lng += 360;
-  return { lng, lat: (a.lat + b.lat) / 2 };
-}

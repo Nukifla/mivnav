@@ -644,7 +644,7 @@ describe("route management (the list)", () => {
     });
   });
 
-  test("reverseRoute offers to open the copy in the manual editor", async () => {
+  test("reverseRoute offers to open the copy in the route planner", async () => {
     await createRoot(async (dispose) => {
       const notices: Notice[] = [];
       const opened: Route[] = [];
@@ -656,11 +656,29 @@ describe("route management (the list)", () => {
           return () => `m${i++}`;
         })(),
         notify: (n) => notices.push(n),
-        editPoints: (r) => opened.push(r),
       });
+      await built.model.reverseRoute(route("R", 4));
+      expect(notices.at(-1)!.action).toBeUndefined(); // no planner: nothing to open it in
+      const undo = registerRoutePlanner({ goTo: () => {}, newRoute: () => {}, editRoute: (r) => void opened.push(r) });
       const saved = await built.model.reverseRoute(route("R", 4));
       notices.at(-1)!.action!.run();
       expect(opened).toEqual([saved!]);
+      undo();
+      dispose();
+    });
+  });
+
+  test("renameRoute saves the latest copy under the new name, and nothing for a blank one", async () => {
+    await createRoot(async (dispose) => {
+      const client = fakeClient();
+      const built = createRoutes({ signalk: fakeSignalK({ lng: 0, lat: 0, sogMs: 3 }), client });
+      const saved = await client.save(route("R", 4));
+      await built.model.renameRoute(saved, "  Home   again ");
+      const now = client.routes().find((r) => r.id === saved.id)!;
+      expect(now.name).toBe("Home again");
+      expect(now.waypoints).toEqual(saved.waypoints);
+      await built.model.renameRoute(now, "   ");
+      expect(client.routes().find((r) => r.id === saved.id)!.name).toBe("Home again");
       dispose();
     });
   });
@@ -1149,7 +1167,7 @@ describe("the route planner registry", () => {
     expect(routePlanner()).toBeNull();
   });
 
-  test("the route card's Edit route goes to the planner while one is registered", async () => {
+  test("the route card's Edit goes to the planner while one is registered", async () => {
     await createRoot(async (dispose) => {
       const edited: Route[] = [];
       const h = harness();
@@ -1157,10 +1175,10 @@ describe("the route planner registry", () => {
       const hit = { providerId: "routes", id: "R", priority: "regulated", precision: "line", title: "R", payload: r } as const;
       const labels = () =>
         (h.feature.provider!.detail!(hit as never) as { actions: { label: string; run: () => void }[] }).actions;
-      expect(labels().some((a) => a.label === "Edit route")).toBe(false);
+      expect(labels().some((a) => a.label === "Edit")).toBe(false);
       const off = registerRoutePlanner({ goTo: async () => true, editRoute: (x) => edited.push(x), newRoute: () => {} });
       try {
-        labels().find((a) => a.label === "Edit route")!.run();
+        labels().find((a) => a.label === "Edit")!.run();
         expect(edited).toEqual([r]);
       } finally {
         off();

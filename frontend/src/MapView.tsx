@@ -253,8 +253,6 @@ interface MapViewProps {
   measureFrom?: (from: InfoPoint) => void;
   /** Drop a new mark at a pressed point (it opens its own panel). */
   addMark?: (at: InfoPoint) => void;
-  /** Start the manual route editor with a pressed (open-water) point as point 1. */
-  newRouteFrom?: (at: InfoPoint) => void;
   /** Plugins' map wiring (`PluginInstance.attachMap`, src/plugins.ts), run
    * once the map exists. */
   pluginMaps?: readonly ((map: maplibregl.Map) => PluginMapAttachment | void)[];
@@ -1432,7 +1430,6 @@ const MapView: Component<MapViewProps> = (props) => {
       isFollowing: props.isFollowing,
       measureFrom: props.measureFrom,
       addMark: props.addMark,
-      newRouteFrom: props.newRouteFrom,
     }));
     // Programmatic go-to. The camera move is DELIBERATELY not tagged AUTO:
     // `initialView.ts`'s `onMoveEnd` then reads it as the crew claiming the
