@@ -261,6 +261,9 @@ export interface ServerConfig {
    * (mivnav.config.model.Config.plugins) — opaque to the core: a plugin reads
    * and coerces its own slice. Absent from a server that has none stored. */
   plugins?: Record<string, unknown>;
+  /** The auto-router's section — opaque here; features/routing/config.ts types
+   * and coerces it. Absent from a server where autorouting was a plugin. */
+  routing?: unknown;
 }
 
 /** Read-only facts the UI needs and must never send back — kept out of
@@ -318,6 +321,8 @@ export interface ConfigPatch {
   /** A plugin's own settings, deep-merged by the server: send
    * `{plugins: {<id>: {<field>: value}}}` with only the fields changed. */
   plugins?: Record<string, Record<string, unknown>>;
+  /** The auto-router's fields to change (features/routing/config.ts). */
+  routing?: object;
 }
 
 const BASE = "/api/config";

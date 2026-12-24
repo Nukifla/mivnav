@@ -102,6 +102,10 @@ def isolated_runtime_at(root: Path, features=None):
             # unrelated test runs and (worse) real dev-session usage.
             "search": {"db_path": str(root / "search" / "index.sqlite3")},
             "signalk": {"enabled": False},
+            # No idle-time `.mivnav` builds: a scheduler left running by one
+            # test must never build into another's directories. Its own tests
+            # drive `AutoBuilder.tick` directly.
+            "routing": {"artifact_auto_build": False},
             # Same reasoning as SignalK: a fresh config SEEDS a notices
             # dataset (first_start_datasets), and the first `/notices/status`
             # request would pull the real Niord feed for it. Notice tests
@@ -156,6 +160,24 @@ def isolated_runtime(tmp_path_factory: pytest.TempPathFactory):
     app.dependency_overrides.pop(get_runtime, None)
     deps_module._runtime = None
     runtime.close()
+
+
+#: The machine key every test seals `.mivnav` artifacts with — the real one
+#: comes from `oexserverd -g`, which a test must never run (and, on a dev box
+#: without the binary, would download).
+TEST_ARTIFACT_KEY = bytes(range(32))
+
+
+@pytest.fixture(autouse=True)
+def _artifact_key():
+    from mivnav.features.routing.artifact_seal import KEYRING, SEALER
+
+    KEYRING.reset()
+    KEYRING.source = lambda _ocharts: TEST_ARTIFACT_KEY
+    yield
+    SEALER.wait(60)
+    KEYRING.reset()
+    KEYRING.source = None
 
 
 class MemoryRouteResources:

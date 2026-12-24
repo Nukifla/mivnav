@@ -234,7 +234,6 @@ Questions, ideas, bug reports or just a chat about sailing: join us on
 | `chartcore/` | Chart decoding, S-52 rules, vector tiling, route search | Rust, pyo3 |
 | `backend/` | API, downloads, Signal K bridge, tile server | Python, uv, FastAPI |
 | `frontend/` | Web UI | SolidJS, Tailwind, MapLibre GL, bun |
-| `plugins/autorouting/` | [Autorouting](plugins/autorouting/README.md) (beta) | Python, SolidJS |
 | `deploy/` | [Installer, updater and releases](deploy/README.md) | Bash, systemd |
 
 You need [just](https://just.systems), Rust, [uv](https://docs.astral.sh/uv/)

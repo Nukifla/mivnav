@@ -17,7 +17,7 @@ EXPECTED_IDS = {
     "autopilot",
     # Commanding the anchoralarm plugin — the autopilot's shape exactly.
     "anchor",
-    "route",
+    "route", "routing",
     # The one `kind="static-asset"` entry: files served whole (package data
     # plus a ~/.config shadow), not tiles/ranges/a stream — see
     # mivnav.features.themes.provider on why the vocabulary gained a fifth
@@ -189,7 +189,7 @@ def test_ingest_spec_defaults_and_serialises():
 def test_ocharts_stats_wire_to_the_real_lru(client):
     o = {p["id"]: p for p in client.get("/providers").json()["providers"]}["ocharts"]
     # wired straight to SingleFlightLRU.stats() for all three caches (cells,
-    # tiles, the HazardIndex cache the autorouting plugin builds through).
+    # tiles, the HazardIndex cache the routing feature builds through).
     for cache in ("cell_cache", "tile_cache", "hazard_cache"):
         assert cache in o["stats"]
         assert {"entries", "bytes", "budget", "hits", "loads"} <= set(o["stats"][cache])

@@ -31,7 +31,7 @@ const SOURCE = "route";
 const ACTIVE_LEG_LAYER = "route-active-leg";
 // The APPROXIMATE run(s) of a "Go here" plan — one or more straight-line
 // stretches the router couldn't actually verify (`RouteOverlay.
-// approximateLegs`, the autorouting plugin's `PlanResult`), not only at the
+// approximateLegs`, the routing feature's `PlanResult`), not only at the
 // two ends: a run can land anywhere along the route. Dashed and
 // warning-coloured, its own layer so it never inherits `ROUTE_LINE_
 // LAYER`'s solid route-pink paint. Not hit-tested — it draws exactly

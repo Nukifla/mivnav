@@ -21,6 +21,7 @@ import { join } from "node:path";
 
 const MODEL_PY = join(import.meta.dir, "../../../backend/mivnav/config/model.py");
 const SERVER_CONFIG_TS = join(import.meta.dir, "serverConfig.ts");
+const ROUTING_CONFIG_TS = join(import.meta.dir, "../features/routing/config.ts");
 
 // Every per-feature config SLICE class used to live in model.py; the Feature
 // restructuring is moving each one out to its own feature package (see
@@ -31,6 +32,7 @@ const SERVER_CONFIG_TS = join(import.meta.dir, "serverConfig.ts");
 const CLASS_FILE: Record<string, string> = {
   OchartsConfig: join(import.meta.dir, "../../../backend/mivnav/features/ocharts/config.py"),
   NavConfig: join(import.meta.dir, "../../../backend/mivnav/features/route/config.py"),
+  RoutingConfig: join(import.meta.dir, "../../../backend/mivnav/features/routing/config.py"),
   TrackConfig: join(import.meta.dir, "../../../backend/mivnav/features/track/config.py"),
   MivportConfig: join(import.meta.dir, "../../../backend/mivnav/features/poi/mivport/config.py"),
   PoiConfig: join(import.meta.dir, "../../../backend/mivnav/features/poi/config.py"),
@@ -91,8 +93,9 @@ const BACKEND_ONLY: Record<string, string> = {
   // Read and written through /plugins (Settings → Plugins), not the config
   // document — the switch also has to list what is installed.
   "Config.plugins_disabled": "switched via /plugins (Settings → Plugins)",
-  // Load-time bookkeeping for the one-off switch-on of default-on plugins.
-  "Config.plugins_switched_on": "migration bookkeeping, never edited",
+  "RoutingConfig.mivnav_leg_m": "auto-router tuning, no panel edits it",
+  "RoutingConfig.artifact_auto_build_idle_min": "auto-router tuning, no panel edits it",
+  "RoutingConfig.artifact_previous_edition_fallback": "auto-router tuning, no panel edits it",
   "Config.migrations_done": "migration bookkeeping, never edited",
   // The device's stable SignalK identity, minted once by the access-request
   // handshake and never edited by a human. The backend owns it end to end
@@ -171,6 +174,7 @@ const SECTIONS: { py: string; fields: string[] }[] = [
   { py: "NetworkConfig", fields: tsInterfaceFields(tsSrc, "NetworkServerConfig") },
   { py: "MivportConfig", fields: tsInterfaceFields(tsSrc, "MivportServerConfig") },
   { py: "PoiConfig", fields: tsInterfaceFields(tsSrc, "PoiServerConfig") },
+  { py: "RoutingConfig", fields: tsInterfaceFields(readFileSync(ROUTING_CONFIG_TS, "utf8"), "AutoroutingConfig") },
   { py: "Config", fields: tsInterfaceFields(tsSrc, "ServerConfig") },
   { py: "OchartsCredentials", fields: tsInterfaceFields(tsSrc, "OchartsCredentialsView") },
   { py: "CredentialsConfig", fields: tsInlineObjectKeys(tsSrc, "ServerConfig", "credentials") },

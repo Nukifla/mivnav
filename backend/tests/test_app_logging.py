@@ -23,7 +23,7 @@ def _passes(name: str, level: int) -> bool:
 
 def test_plugin_info_lines_reach_the_handler() -> None:
     # plugins load as mivnav_plugin_<name>, outside the `mivnav` tree
-    assert _passes("mivnav_plugin_autorouting.routes", logging.INFO)
+    assert _passes("mivnav_plugin_example.routes", logging.INFO)
     assert _passes("mivnav.features.ocharts.warm", logging.INFO)
 
 

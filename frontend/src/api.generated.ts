@@ -2342,6 +2342,227 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/routing/mivnav/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Mivnav Artifacts
+         * @description One entry per installed chart set: whether the chosen router's file
+         *     (``engine``: the ``.mivnav`` artifact, or the routing mesh) exists, whether it may be USED right now, and if not, precisely why.
+         *
+         *     This is the surface that makes the route path's fallback checkable
+         *     rather than merely honest — `_plan_via_mivnav` names its reason on
+         *     every request it serves, but only here can you ask the question
+         *     without planning a route first. ``reason`` is
+         *     ``chartcore::mivnav::Staleness``' own text, which NAMES the stale
+         *     component (schema/derivation/authority/band-ladder/resolution-policy,
+         *     or the chart-set/sequence mismatch); ``kind`` is the same fact
+         *     machine-readable (``missing``/``unreadable``/``chart_set``/
+         *     ``sequence``/``versions``, or ``null`` when usable).
+         *
+         *     Reported against the CURRENT
+         *     ``RoutingConfig.artifact_catzoc_allowance_mode``, because that is what
+         *     a route request would look for — an artifact built under a different
+         *     mode reads as ``missing`` here, which is the honest answer to "is
+         *     there one this boat can use", not a claim that no file exists.
+         */
+        get: operations["list_mivnav_artifacts_routing_mivnav_artifacts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routing/mivnav/build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mivnav Build Status
+         * @description The current (or most recent) ``.mivnav`` build's status — the same
+         *     blob ``POST /routing/mivnav/build`` returns, polled.
+         *
+         *     ``state`` is ``idle`` before the first build of this process,
+         *     ``fetch``/``bake`` while running, ``done``, or ``error`` (with
+         *     ``error`` text; ``"cancelled"`` for a cancelled one). Everything the
+         *     build measured rides on the same blob — see
+         *     :class:`mivnav.features.routing.artifact_build.JobStatus`.
+         */
+        get: operations["mivnav_build_status_routing_mivnav_build_get"];
+        put?: never;
+        /**
+         * Build Mivnav Artifact
+         * @description Start a background build of one chart set's precomputed ``.mivnav``
+         *     routing artifact, and return the job status immediately. With the mesh
+         *     router chosen (``RoutingConfig.engine``) it builds the set's routing
+         *     mesh instead, about a minute of CPU; the rest is about the graph.
+         *
+         *     The build runs every rung of the band ladder over the WHOLE chart set
+         *     (§6 forbids it knowing any vessel's draft, so it precomputes all bands
+         *     or none) — minutes of CPU, which is exactly why it is a background job
+         *     and never part of a route request. Poll ``GET /routing/mivnav/build``;
+         *     the finished status carries §20's record per run (tile counts, tiles
+         *     per resolution rung, blocked/no-coverage/charted-depth cells), which
+         *     is the only evidence that the build saw the charts it should have.
+         *
+         *     The CATZOC allowance mode is taken from
+         *     ``RoutingConfig.artifact_catzoc_allowance_mode`` at the moment the job
+         *     starts and is part of the artifact's file name — a route request
+         *     running under a different mode will not find this artifact and will
+         *     say so rather than silently use one built under a laxer policy (see
+         *     :mod:`mivnav.features.routing.mivnav_artifact`).
+         *
+         *     409 for an unknown/ambiguous chart set, a set with no readable cells,
+         *     or a build already running; 422 for a chart-set id that cannot be
+         *     turned into a path at all.
+         */
+        post: operations["build_mivnav_artifact_routing_mivnav_build_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routing/mivnav/build/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Mivnav Build
+         * @description Ask a running build to stop. 409 when none is running.
+         *
+         *     The build runs in a child process, which a cancel kills: it stops
+         *     at once, at any stage, and nothing is published. The job settles
+         *     to ``state: "error"``/``error: "cancelled"``.
+         */
+        post: operations["cancel_mivnav_build_routing_mivnav_build_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routing/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plan Route
+         * @description A hazard-avoiding route from ``body.from_`` to ``body.to`` — see the
+         *     module docstring. Always returns something to draw.
+         *
+         *     Asked for as ``text/event-stream`` (``Accept``) it tells how it gets on,
+         *     one JSON object per event: ``{"kind": "ways", "ways": [{"waypoints",
+         *     "checked"}]}`` (the ways so far, the likely best first; one not checked
+         *     may cross anything; none: forget the last ones), and last ``{"kind":
+         *     "done", "plan"}`` or ``{"kind": "error", "status", "detail"}``.
+         */
+        post: operations["plan_route_routing_plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routing/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare
+         * @description The route editor opened. The first mesh route after a start, a change
+         *     of settings or a quiet spell waits for the mesh to be opened and the
+         *     boat's water to be worked out on it (seconds on a Pi); do that now.
+         */
+        post: operations["prepare_routing_prepare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routing/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Profile
+         * @description The least charted depth along a line, and the depth at its end: for
+         *     people to read, not a check (that is `/verify`).
+         */
+        post: operations["profile_routing_profile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routing/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Route
+         * @description Exact per-leg hazard check for a route this app never searched —
+         *     a user-drawn or otherwise already-fixed waypoint chain.
+         *
+         *     Unlike `/plan`, nothing here is routed, simplified, or approximated:
+         *     every leg of `body.waypoints`, EXACTLY as given, is checked against
+         *     the same hard hazard union `/plan` itself builds (same depth/margin/
+         *     air-draft rules — `hazard_indexes_for_bbox`, `_HARD_LATERAL_FLOOR_M`,
+         *     `cfg.air_draft_m`), via chartcore's own exact `verify_route` (no
+         *     `simplify_path` shortcutting, unlike `chartcore.resimplify_route` —
+         *     see that function's own docs for why this endpoint needed its own
+         *     entry point rather than reusing it: renumbering the caller's own legs
+         *     would silently break `flagged_legs`' own "same order as the request"
+         *     contract).
+         *
+         *     Only the HARD hazard union is checked — no TSS/fairway/buoyage/
+         *     caution/survey preference layer (those are soft cost terms for a
+         *     SEARCH to weigh, meaningless for a plain "does this exact line cross
+         *     charted danger" check) — `VerifyResponse.warnings` says so.
+         */
+        post: operations["verify_route_routing_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/satellite/catalog": {
         parameters: {
             query?: never;
@@ -2986,6 +3207,24 @@ export interface components {
             /** Cells */
             cells: components["schemas"]["CellAt"][];
         };
+        /**
+         * CheckReasonInfo
+         * @description Why a leg is one to check by eye.
+         */
+        CheckReasonInfo: {
+            at: components["schemas"]["LatLon"];
+            /** Least M */
+            least_m?: number | null;
+            /** Leg */
+            leg: number;
+            /** Most M */
+            most_m?: number | null;
+            /**
+             * What
+             * @enum {string}
+             */
+            what: "depth" | "sounding" | "wreck" | "rock" | "obstruction" | "unsurveyed" | "bridge";
+        };
         /** CollisionAckBody */
         CollisionAckBody: {
             /** Ids */
@@ -3181,6 +3420,13 @@ export interface components {
             /** System Name */
             system_name: string;
         };
+        /** LatLon */
+        LatLon: {
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+        };
         /**
          * LatestRelease
          * @description The newest release GitHub has that this server would offer.
@@ -3214,6 +3460,14 @@ export interface components {
         LicencesOut: {
             /** Sets */
             sets: components["schemas"]["LicenceOut"][];
+        };
+        /** MivnavBuildRequest */
+        MivnavBuildRequest: {
+            /**
+             * Chart Set Id
+             * @description Which installed o-charts set to build the artifact for. May be omitted only when exactly one set is installed; with several, naming one is required — building the wrong one costs minutes of Pi CPU and leaves the one you wanted still unbuilt.
+             */
+            chart_set_id?: string | null;
         };
         /** MivportAccount */
         MivportAccount: {
@@ -3473,6 +3727,159 @@ export interface components {
             /** Radiusm */
             radiusM: number | null;
         };
+        /**
+         * NoWayInfo
+         * @description Why the boat cannot get to an end.
+         */
+        NoWayInfo: {
+            at?: components["schemas"]["LatLon"] | null;
+            /** Depth M */
+            depth_m?: number | null;
+            /** Depth Max M */
+            depth_max_m?: number | null;
+            /** Need M */
+            need_m: number;
+            /**
+             * Title Kind
+             * @enum {string}
+             */
+            title_kind: "end_shallow" | "start_shallow" | "land" | "no_way";
+        };
+        /**
+         * PlanAlternative
+         * @description Another way there, different in kind and close to the best. Its
+         *     fields mean what :class:`PlanResponse`'s do.
+         */
+        PlanAlternative: {
+            /** Approximate Legs */
+            approximate_legs: boolean[];
+            /** Check Manually Legs */
+            check_manually_legs: boolean[];
+            /** Check Reasons */
+            check_reasons?: components["schemas"]["CheckReasonInfo"][];
+            /** Distance Nm */
+            distance_nm: number;
+            /** Warnings */
+            warnings: string[];
+            /** Waypoints */
+            waypoints: components["schemas"]["LatLon"][];
+        };
+        /** PlanRequest */
+        PlanRequest: {
+            /**
+             * Debug
+             * @default false
+             */
+            debug: boolean;
+            /** Draft M */
+            draft_m?: number | null;
+            from: components["schemas"]["LatLon"];
+            /**
+             * Live
+             * @default false
+             */
+            live: boolean;
+            /** Mast M */
+            mast_m?: number | null;
+            to: components["schemas"]["LatLon"];
+        };
+        /** PlanResponse */
+        PlanResponse: {
+            /** Alternatives */
+            alternatives?: components["schemas"]["PlanAlternative"][];
+            /** Approximate Legs */
+            approximate_legs?: boolean[];
+            /** Check Manually Legs */
+            check_manually_legs?: boolean[];
+            /** Check Reasons */
+            check_reasons?: components["schemas"]["CheckReasonInfo"][];
+            /** Debug Coarse Waypoints */
+            debug_coarse_waypoints?: number[][] | null;
+            /** Debug Legs */
+            debug_legs?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Distance Nm */
+            distance_nm: number;
+            /**
+             * Engine
+             * @default mivnav
+             */
+            engine: string;
+            /**
+             * Live Unavailable
+             * @default false
+             */
+            live_unavailable: boolean;
+            /**
+             * Mast M
+             * @default 0
+             */
+            mast_m: number;
+            /**
+             * Need M
+             * @default 0
+             */
+            need_m: number;
+            no_way?: components["schemas"]["NoWayInfo"] | null;
+            /** Previous Edition Topology */
+            previous_edition_topology?: string | null;
+            /** Timings */
+            timings?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Warnings */
+            warnings: string[];
+            /** Waypoints */
+            waypoints: components["schemas"]["LatLon"][];
+        };
+        /** PrepareRequest */
+        PrepareRequest: {
+            at?: components["schemas"]["LatLon"] | null;
+        };
+        /** PrepareResponse */
+        PrepareResponse: {
+            /** Ready */
+            ready: boolean;
+        };
+        /** ProfileDepth */
+        ProfileDepth: {
+            at: components["schemas"]["LatLon"];
+            /** Depth M */
+            depth_m: number;
+        };
+        /** ProfileRequest */
+        ProfileRequest: {
+            /** Draft M */
+            draft_m?: number | null;
+            /** Points */
+            points: components["schemas"]["LatLon"][];
+        };
+        /**
+         * ProfileResponse
+         * @description Charted depths, the shallow end of a depth area each. Below zero it
+         *     dries. All null when no chart with a routing mesh covers the line.
+         */
+        ProfileResponse: {
+            blocked?: components["schemas"]["LatLon"] | null;
+            /** End Depth M */
+            end_depth_m?: number | null;
+            /** End Depth Max M */
+            end_depth_max_m?: number | null;
+            /**
+             * Land
+             * @default false
+             */
+            land: boolean;
+            least?: components["schemas"]["ProfileDepth"] | null;
+            /** Need M */
+            need_m: number;
+            /**
+             * Unknown
+             * @default true
+             */
+            unknown: boolean;
+        };
         /** RadiusBody */
         RadiusBody: {
             /** Radiusm */
@@ -3591,6 +3998,26 @@ export interface components {
             step_s: number;
             /** To */
             to: string;
+        };
+        /** VerifyRequest */
+        VerifyRequest: {
+            /** Draft M */
+            draft_m?: number | null;
+            /** Waypoints */
+            waypoints: components["schemas"]["LatLon"][];
+        };
+        /** VerifyResponse */
+        VerifyResponse: {
+            /** Check Manually Legs */
+            check_manually_legs: boolean[];
+            /** Flagged Legs */
+            flagged_legs: boolean[];
+            /** Reasons */
+            reasons: string[];
+            /** Safe */
+            safe: boolean;
+            /** Warnings */
+            warnings: string[];
         };
     };
     responses: never;
@@ -7318,6 +7745,239 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_mivnav_artifacts_routing_mivnav_artifacts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    mivnav_build_status_routing_mivnav_build_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    build_mivnav_artifact_routing_mivnav_build_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MivnavBuildRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_mivnav_build_routing_mivnav_build_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    plan_route_routing_plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prepare_routing_prepare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrepareResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    profile_routing_profile_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_route_routing_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyResponse"];
                 };
             };
             /** @description Validation Error */

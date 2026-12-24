@@ -3,7 +3,7 @@
 // and the pure tap-onto-leg geometry — maplibre-free. See
 // docs/architecture/route-model.md for the three-way split and why.
 //
-// The route planner (`route-edit`) is the `autorouting` plugin's: it draws its
+// The route planner (`route-edit`) is the routing feature's: it draws its
 // own plan, registers itself (core/routePlanner.ts), and only asks this feature
 // to step back meanwhile (`fadeWhile`). Without it, routes can be imported and
 // followed but not edited, and "Go to" is a straight line.
@@ -129,7 +129,7 @@ export const GO_HERE_ROUTE_ID = "9e0e7e0e-0000-4000-a000-000000006e7e";
  * boat is now, waypoint 1 the destination, named as the leg (invariant #8) so
  * band.top's followed strip reads BRG/DTW straight to it. Pure.
  *
- * The straight-line "Go to" (`goStraight`), and the autorouting plugin's
+ * The straight-line "Go to" (`goStraight`), and the routing feature's
  * fallback for when its planning request fails outright.
  */
 export function directRoute(

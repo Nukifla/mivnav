@@ -14,7 +14,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
-from mivnav.config.model import ONCE_MIGRATIONS, SWITCH_ON_ONCE
+from mivnav.config.model import ONCE_MIGRATIONS
 from mivnav.features.notices.config import (
     DEFAULT_DATASET_ID,
     DEFAULT_TTL_S,
@@ -41,11 +41,12 @@ RENAMES: dict[str, dict[str, str]] = {
 #: plugin id``, moved to ``plugins.<id>`` (when that block is not already
 #: set). Done here, not by the plugin, so a config that still has the old
 #: section loads — and keeps it — when the plugin is not installed.
-PLUGIN_SECTIONS: dict[str, str] = {"weather": "weather", "routing": "autorouting"}
+PLUGIN_SECTIONS: dict[str, str] = {"weather": "weather"}
 
-#: ``section -> flag``: an old :data:`PLUGIN_SECTIONS` section's own on/off
-#: flag, dropped from the moved block (the plugin switch replaced it).
-PLUGIN_SECTION_SWITCHES: dict[str, str] = {"routing": "beta_enabled"}
+#: The reverse: plugins that became part of mivnav, ``plugin id -> section``.
+#: Their ``plugins.<id>`` block moves to the section (when that is not already
+#: set), and they leave ``plugins_disabled``: there is no switch any more.
+BUILT_IN_PLUGINS: dict[str, str] = {"autorouting": "routing"}
 
 #: ``section -> {retired field names}``, stripped before validation
 #: (``extra="forbid"``). See docs/architecture/config-migrate.md (M-DATA-3).
@@ -61,6 +62,17 @@ DROPS: dict[str, set[str]] = {
     },
     "poi": {"dir"},
     "satellite": {"dir"},
+    "routing": {
+        "beta_enabled",
+        # The engines other than mivnav, removed 2026-11-30.
+        "algorithm",
+        "routeiq_beam_m",
+        "routeiq_air_draft_m",
+        "routeiq_min_coast_distance_nm",
+        "macro_route_enabled",
+        "mivnav_topology_first",
+        "mivnav_require_artifact",
+    },
 }
 
 #: ``(old_section, old_field, new_top_level_field)`` — a field relocated to a
@@ -76,7 +88,8 @@ MOVES: tuple[tuple[str, str, str], ...] = (
 #: docs/architecture/config-migrate.md.
 RETIRED_SECTIONS: frozenset[str] = frozenset(
     # `routeiq_client_id`: a top-level field, gone with the RouteIQ engine.
-    {"charts", "osm", "routeiq_client_id"}
+    # `plugins_switched_on`: which default-on plugins had been switched on once.
+    {"charts", "osm", "routeiq_client_id", "plugins_switched_on"}
 )
 
 #: Provider ids retired outright — a ``datasets`` entry naming one is DROPPED
@@ -91,7 +104,7 @@ def migrate(raw: Mapping[str, Any]) -> dict[str, Any]:
     home. Pure — never mutates ``raw`` or its nested dicts. A rename/move
     only applies when the old key is present and the new one is not already
     set, so re-running is a no-op."""
-    out: dict[str, Any] = dict(raw)
+    out = _absorb_built_in_plugins(raw)
     for section, mapping in RENAMES.items():
         block = out.get(section)
         if not isinstance(block, Mapping):
@@ -135,32 +148,28 @@ def migrate(raw: Mapping[str, Any]) -> dict[str, Any]:
         block = out.pop(section)
         plugins = dict(out.get("plugins") or {})
         if plugin_id not in plugins and isinstance(block, Mapping):
-            moved = dict(block)
-            switch = PLUGIN_SECTION_SWITCHES.get(section)
-            if switch is not None:
-                moved.pop(switch, None)
-            plugins[plugin_id] = moved
+            plugins[plugin_id] = dict(block)
         out["plugins"] = plugins
     out = drop_retired_provider_datasets(out)
     out = migrate_notices_datasets(out)
     return migrate_region_ids(out)
 
 
-def switch_on_once(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Switch each :data:`SWITCH_ON_ONCE` plugin on, unless this config has
-    already had it switched on (``plugins_switched_on``). A malformed list is
-    left for ``Config.model_validate``."""
+def _absorb_built_in_plugins(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy of ``raw`` with each :data:`BUILT_IN_PLUGINS` block moved to its
+    own section. Malformed parts are left for ``Config.model_validate``."""
     out = dict(raw)
-    done = out.get("plugins_switched_on") or []
-    disabled = out.get("plugins_disabled") or []
-    if not isinstance(done, list | tuple) or not isinstance(disabled, list | tuple):
-        return out
-    pending = [p for p in SWITCH_ON_ONCE if p not in done]
-    if not pending:
-        return out
-    if any(p in disabled for p in pending):
-        out["plugins_disabled"] = [p for p in disabled if p not in pending]
-    out["plugins_switched_on"] = [*done, *pending]
+    plugins = out.get("plugins")
+    if isinstance(plugins, Mapping):
+        plugins = dict(plugins)
+        for plugin_id, section in BUILT_IN_PLUGINS.items():
+            if plugin_id in plugins:
+                block = plugins.pop(plugin_id)
+                out.setdefault(section, block)
+        out["plugins"] = plugins
+    disabled = out.get("plugins_disabled")
+    if isinstance(disabled, list | tuple):
+        out["plugins_disabled"] = [p for p in disabled if p not in BUILT_IN_PLUGINS]
     return out
 
 

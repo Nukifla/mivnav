@@ -1,7 +1,7 @@
 // Grouping a route's legs into runs by their `approximate` flag — the
 // straight-line stand-ins the auto-router could not verify (a waypoint's
 // `approximate`, `core/routes.ts`). The route overlay draws each approximate
-// run dashed; the autorouting plugin's route-test probe draws a plan result
+// run dashed; the routing feature's route-test probe draws a plan result
 // the same way.
 
 /** One consecutive run of legs, all sharing the same `approximate` flag —
@@ -21,8 +21,8 @@ export interface RouteRun<P> {
  * its two ends — see the backend's own PlanResponse docstring. A single
  * waypoint with no legs at all comes back as one non-approximate run of
  * length 1; zero waypoints comes back empty. Shared by both overlays that
- * draw approximate runs (this feature's route overlay, the autorouting
- * plugin's route-test probe) so the grouping logic lives in exactly one place — the map
+ * draw approximate runs (this feature's route overlay, the routing
+ * feature's route-test probe) so the grouping logic lives in exactly one place — the map
  * paint (dashed + warning colour on approximate runs) is each overlay's
  * own, everything already themed differently.
  *

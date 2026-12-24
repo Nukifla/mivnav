@@ -1,5 +1,5 @@
-// The ROUTE PLANNER seam: an auto-router a plugin can register (the
-// `autorouting` plugin). Present, the app's route verbs go through it — "Go
+// The ROUTE PLANNER seam, so core and the routes feature need not know the
+// planner (features/routing). Registered, the app's route verbs go through it — "Go
 // here" opens it with that target, and it is the only route editor. Absent,
 // "Go to" is a straight line and routes can't be edited. Reactive, so what reads it
 // (the route list, the info card, the "Go here" button) follows a
@@ -26,7 +26,7 @@ export const routePlanner = planner;
 
 /** Register `p` as THE route planner (the last registration wins). Returns
  * the un-registration — for a test, since bun shares one module registry
- * across test files, and for a plugin's cleanup. */
+ * across test files, and for the planner's cleanup. */
 export function registerRoutePlanner(p: RoutePlanner): () => void {
   setPlanner(() => p);
   return () => {

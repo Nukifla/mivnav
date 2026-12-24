@@ -1,6 +1,6 @@
 // The route feature's command contribution: following a saved route by name,
 // skipping waypoints and stopping. The route editor's launcher, "New route"
-// and GO belong to the autorouting plugin, which owns that editor.
+// and GO belong to the routing feature, which owns that editor.
 
 import { defineCommand, type Command } from "../../core/chrome/command";
 import type { CommandDeps } from "../../core/chrome/commands";
@@ -27,7 +27,7 @@ export function pickRouteByName(routes: readonly Route[], raw: string): ParseRes
 
 /** The follow commands: pick a route by name; skip waypoints and stop while
  * one is followed. (The route editor's own launcher and GO are the
- * autorouting plugin's.) */
+ * routing feature's.) */
 export function routeCommands(_deps: CommandDeps, model: RoutesModel): Command[] {
   return [
     // Following (./follow.ts): pick a route by name; skip
