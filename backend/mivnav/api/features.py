@@ -18,6 +18,7 @@ from mivnav.features.osm_world.routes import FEATURE as OSM_WORLD
 from mivnav.features.poi.mivport.routes import FEATURE as MIVPORT
 from mivnav.features.poi.routes import FEATURE as POI
 from mivnav.features.route.routes import FEATURE as ROUTE
+from mivnav.features.routing.routes import FEATURE as ROUTING
 from mivnav.features.satellite.routes import FEATURE as SATELLITE
 from mivnav.features.themes.routes import FEATURE as THEMES
 from mivnav.features.track.routes import FEATURE as TRACK
@@ -37,6 +38,7 @@ FEATURES: tuple[Feature, ...] = (
     BUDDIES,
     MARKS,
     MOB,
+    ROUTING,
     # Out-of-tree plugins (mivnav.plugins), after every built-in feature so a
     # plugin's routes can never shadow a built-in one.
     *plugin_features(),

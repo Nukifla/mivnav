@@ -94,7 +94,7 @@ describe("the assembled settings surface", () => {
       "signalk",
       // Collision, shallow-water, GNSS & connection.
       "alarms",
-      // Route following (+ the autorouting plugin's sections).
+      // Route following and the auto-router (features/routing).
       "routes",
       "advanced",
       "plugins",
@@ -107,8 +107,8 @@ describe("the assembled settings surface", () => {
     expect(reg.sectionsFor("alarms").map((s) => s.id)).toEqual(["collision", "shallow", "gnss"]);
   });
 
-  // The auto-router's three sections join this pane from the autorouting
-  // plugin (its own settings.test.ts); the core has route following alone.
+  // The auto-router's three sections join this pane too: see
+  // features/routing/settings.test.ts. Not assembled here.
   test("Routes is route following", () => {
     expect(reg.sectionsFor("routes").map((s) => s.id)).toEqual(["nav"]);
   });

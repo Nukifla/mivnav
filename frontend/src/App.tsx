@@ -80,6 +80,7 @@ import { WIDGETS } from "./core/chrome/widgets";
 import { createRoutes } from "./features/route";
 import { routeHit } from "./features/route/provider";
 import RouteList from "./features/route/RouteList";
+import { createRouting } from "./features/routing";
 import { createLegTable } from "./features/legTable";
 import LegTableSheet from "./features/legTable/LegTableSheet";
 import TopBand from "./core/chrome/TopBand";
@@ -351,9 +352,19 @@ const App: Component = () => {
   });
   const toggleWindUnit = () =>
     setSettings((s) => ({ ...s, windUnit: s.windUnit === "ms" ? "kn" : "ms" }));
-  // Plugins (src/plugins.ts), set up once against the app. `modes` is built
-  // further down (it needs the registry, which needs these features), so
-  // the host reaches it lazily — a plugin only calls it after mount.
+  // The route planner and auto-router. `modes` and `chrome` are built further
+  // down (they need the registry, which needs these features): reached lazily.
+  const routing = createRouting({
+    settings,
+    signalk,
+    notify: (notice) => notices.push(notice),
+    modes: { enter: (id) => modes.enter(id), leave: () => void modes.leave() },
+    routes: { model: routes.model, client: routesClient, openList: () => openRoutes() },
+    density: () => chrome().density,
+    pointerCoarse: () => chrome().pointerCoarse,
+  });
+  // Plugins (src/plugins.ts), set up once against the app, reaching `modes`
+  // lazily for the same reason — a plugin only calls it after mount.
   const pluginInstances = setupPlugins({
     settings,
     setSettings,
@@ -490,6 +501,7 @@ const App: Component = () => {
     mivport.feature,
     // Every mivport place in the world while online (Settings → mivport).
     mivport.liveFeature,
+    ...routing.features,
     // Plugins' own features, right after POI so a plugin's POI layer row
     // sits next to the POI toggle.
     ...pluginFeatures(pluginInstances),
@@ -582,7 +594,7 @@ const App: Component = () => {
     marks.list.setOpen(false);
     setRoutesOpen(true);
   };
-  // A plugin's route editor reaches the saved-routes list through this too
+  // The route planner reaches the saved-routes list through this too
   // (`PluginHost.routes.openList`).
   // (#RT-GONAV).
   const legTableFollow = {
@@ -646,8 +658,7 @@ const App: Component = () => {
   // What a command run by its key wants to know; the palette asks it.
   const [paletteAsk, setPaletteAsk] = createSignal<PromptSpec<never> | null>(null);
   const [searchOpen, setSearchOpen] = createSignal(false);
-  // A plugin's pick in progress (`PluginHost.openSearch` — the route editor
-  // resolving a From/Stop/To slot): its pinned rows go ahead of the real
+  // A plugin's pick in progress (`PluginHost.openSearch`): its pinned rows go ahead of the real
   // results and a pick goes to its `onSelect` instead of the ordinary
   // goto/info-panel select. Reset whenever the panel closes for any reason
   // (picked or dismissed) so a later plain Ctrl/Cmd-F search never inherits it.
@@ -961,7 +972,7 @@ const App: Component = () => {
           measure={measure.model}
           regionDraw={regionDraw.model}
           cursor={cursor.model}
-          pluginMaps={pluginInstances.flatMap((i) => (i.attachMap ? [i.attachMap] : []))}
+          attachMaps={[routing.attachMap, ...pluginInstances.flatMap((i) => (i.attachMap ? [i.attachMap] : []))]}
           osmWorldMinZoom={osmWorld.catalog.minZoom}
           osmWorldMaxZoom={osmWorld.catalog.maxZoom}
           overlays={featureOverlays(features)}
@@ -1066,8 +1077,10 @@ const App: Component = () => {
             commands={() => commands().commands}
           />
         </Show>
-        {/* Plugins' chrome over the chart and the dashboard; the alarms keep a
-            layer above it, and MOB steps aside for what it covers. */}
+        {/* The route planner's sheet, then plugins' chrome, over the chart and
+            the dashboard; the alarms keep a layer above it, and MOB steps
+            aside for what it covers. */}
+        <routing.Sheet />
         <For each={pluginInstances.filter((i) => i.PaneChrome)}>{(i) => <Dynamic component={i.PaneChrome} />}</For>
         <Show when={newUi()}>
           <CornerMenu
@@ -1083,7 +1096,7 @@ const App: Component = () => {
           />
         </Show>
       </div>
-      {/* Plugins' rail-side chrome (the route editor's sheet): a COLUMN
+      {/* Plugins' rail-side chrome: a COLUMN
           SIBLING of the Rail (#RT-BARLAYOUT), not inside the map pane — a
           phone bottom bar must occupy the SAME 72px slot the Rail widget bar
           does (mutually exclusive, `Mode.ownsBottomBar`), so the map pane

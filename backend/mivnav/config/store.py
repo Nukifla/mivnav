@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from .dataset_layout import migrate_legacy_dataset_dirs
-from .migrate import migrate, run_once, switch_on_once
+from .migrate import migrate, run_once
 from mivnav.plugins import migrate_config as migrate_plugin_config
 from mivnav.plugins import set_disabled as set_plugins_disabled
 from .model import (
@@ -198,8 +198,6 @@ class ConfigStore:
         # Normalise old field names (M-DATA-2) before anything else reads the
         # document, so an existing config.json keeps working. Idempotent.
         raw = migrate(raw)
-        # One-off plugin switch-ons, recorded so they never repeat.
-        raw = switch_on_once(raw)
         raw = run_once(raw)
         # Then each installed plugin's own key moves (mivnav.plugins).
         raw = migrate_plugin_config(raw)

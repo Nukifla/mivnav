@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """``OchartsService.lend_daemon``: the server's oexserverd stopped and held
-for another process (the autorouting plugin's build child). No real
+for another process (the routing feature's build child). No real
 daemon: a fake stands in for ``chartcore.Daemon``."""
 
 from __future__ import annotations

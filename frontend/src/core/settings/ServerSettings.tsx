@@ -576,7 +576,7 @@ export const BOAT_CATEGORIES: readonly SettingsCategory[] = [
     blurb: "When the boat's alarms fire — on every screen and on SignalK." }),
   // Route following + the auto-router, as separate sections (see routing.tsx).
   defineSettingsCategory({ id: "routes", title: "Routes", icon: Route, group: "server", order: 60,
-    blurb: "Following a route, and how the auto-router plans one (with the Autorouting plugin)." }),
+    blurb: "Following a route, and how the auto-router plans one." }),
   // Chart detail rides here too, above the locked set-once fields: a rarely
   // touched boat-wide tuning knob, not something for the main rail.
   defineSettingsCategory({ id: "advanced", title: "Advanced", icon: SlidersHorizontal, group: "server", order: 80,

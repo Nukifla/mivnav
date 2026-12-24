@@ -45,6 +45,7 @@ from mivnav.collision.config import CollisionConfig
 from mivnav.gnss.config import GnssConfig
 from mivnav.shallow.config import ShallowConfig
 from mivnav.features.route.config import NavConfig
+from mivnav.features.routing.config import RoutingConfig
 from mivnav.features.satellite.config import SatelliteConfig
 from mivnav.features.track.config import TrackConfig
 from mivnav.geo import countries
@@ -78,13 +79,6 @@ def dataset_providers() -> tuple[str, ...]:
 # below only ASSEMBLES them — it is kernel, not itself a feature.
 
 CONFIG_VERSION = 1
-
-#: Plugins switched on ONCE on every existing boat (``config.migrate.
-#: switch_on_once``): taken out of ``plugins_disabled`` and recorded in
-#: ``plugins_switched_on``, so a sailor who switches one off again afterwards
-#: keeps it off. Autorouting: it used to land disabled when the old beta
-#: switch was off; it now defaults to on.
-SWITCH_ON_ONCE: tuple[str, ...] = ("autorouting",)
 
 #: One-off value migrations (``config.migrate.run_once``), recorded in
 #: ``migrations_done`` so a value the sailor sets back afterwards sticks.
@@ -608,6 +602,8 @@ class Config(Frozen):
     shallow: ShallowConfig = Field(default_factory=ShallowConfig)
     track: TrackConfig = Field(default_factory=TrackConfig)
     notices: NoticesConfig = Field(default_factory=NoticesConfig)
+    #: The auto-router: safety margins and preferences.
+    routing: RoutingConfig = Field(default_factory=RoutingConfig)
     updates: UpdatesConfig = Field(default_factory=UpdatesConfig)
     network: NetworkConfig = Field(default_factory=NetworkConfig)
     # This device's stable identity to the SignalK server, minted once and
@@ -633,10 +629,6 @@ class Config(Frozen):
     #: Installed plugins switched off (by id) — Settings → Plugins. A plugin
     #: listed here stays installed but serves nothing (``mivnav.plugins``).
     plugins_disabled: tuple[str, ...] = Field(default_factory=tuple)
-    #: Default-on plugins already switched on once (``config.migrate.
-    #: switch_on_once``), so switching one off again sticks.
-    #: A fresh install starts with them all done: they are on by default.
-    plugins_switched_on: tuple[str, ...] = Field(default_factory=lambda: SWITCH_ON_ONCE)
     #: :data:`ONCE_MIGRATIONS` already applied; a fresh install needs none.
     migrations_done: tuple[str, ...] = Field(default_factory=lambda: ONCE_MIGRATIONS)
 

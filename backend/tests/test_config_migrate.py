@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from mivnav.config import ConfigError, ConfigStore
-from mivnav.config.migrate import migrate, run_once, switch_on_once
+from mivnav.config.migrate import migrate, run_once
 
 # A complete o-charts + weather block in the OLD vocabulary, as a boat set up
 # before M-DATA-2 has it on disk.
@@ -64,45 +64,48 @@ def test_migrate_keeps_an_existing_plugin_block_over_the_old_section() -> None:
     assert out["plugins"] == {"weather": {"b": 2}}
 
 
-def test_migrate_moves_an_enabled_beta_routing_section_to_its_plugin() -> None:
-    """Autorouting is a plugin now: the old top-level ``routing`` section
-    moves to ``plugins.autorouting``; its ``beta_enabled`` switch is dropped,
-    and ``true`` means the plugin stays on."""
-    out = migrate({"routing": {"beta_enabled": True, "default_draft_m": 1.6}})
-    assert "routing" not in out
-    assert out["plugins"]["autorouting"] == {"default_draft_m": 1.6}
-    assert "autorouting" not in out.get("plugins_disabled", ())
-
-
-@pytest.mark.parametrize("section", [{}, {"beta_enabled": False}, {"beta_enabled": "yes"}])
-def test_migrate_leaves_autorouting_on_whatever_the_old_beta_switch(section) -> None:
-    """Autorouting defaults to on now: the old beta switch no longer matters."""
-    out = migrate({"routing": {**section, "algorithm": "graph"}})
-    assert "routing" not in out
-    assert out["plugins"]["autorouting"] == {"algorithm": "graph"}
-    assert "autorouting" not in out.get("plugins_disabled", ())
-
-
-def test_migrate_switches_autorouting_on_once_on_an_existing_boat() -> None:
-    out = switch_on_once({"plugins_disabled": ["weather", "autorouting"]})
+def test_migrate_moves_the_autorouting_plugin_block_to_routing() -> None:
+    """Autorouting was a plugin for a while; it is built in now."""
+    out = migrate(
+        {
+            "plugins": {"autorouting": {"engine": "mesh", "algorithm": "graph"}, "weather": {"b": 2}},
+            "plugins_disabled": ["weather", "autorouting"],
+            "plugins_switched_on": ["autorouting"],
+        }
+    )
+    assert out["routing"] == {"engine": "mesh"}
+    assert out["plugins"] == {"weather": {"b": 2}}
     assert out["plugins_disabled"] == ["weather"]
-    assert out["plugins_switched_on"] == ["autorouting"]
-    assert switch_on_once(out) == out
+    assert "plugins_switched_on" not in out
+    assert migrate(out) == out
 
 
-def test_switching_autorouting_off_again_sticks() -> None:
-    raw = {"plugins_disabled": ["autorouting"], "plugins_switched_on": ["autorouting"]}
-    assert switch_on_once(raw) == raw
+def test_migrate_keeps_a_routing_section_over_the_plugin_block() -> None:
+    out = migrate({"routing": {"air_draft_m": 18}, "plugins": {"autorouting": {"air_draft_m": 9}}})
+    assert out["routing"] == {"air_draft_m": 18}
+    assert out["plugins"] == {}
 
 
-def test_an_old_disabled_config_loads_with_autorouting_on(tmp_path: Path) -> None:
-    path = write_config(tmp_path, {"routing": {"beta_enabled": False, "mivnav_beam_m": 3.0}})
+def test_a_config_from_before_the_plugin_loads(tmp_path: Path) -> None:
+    path = write_config(
+        tmp_path,
+        {"routing": {"beta_enabled": False, "algorithm": "graph", "mivnav_beam_m": 3.0}},
+    )
+    assert ConfigStore(path).get().routing.mivnav_beam_m == 3.0
+
+
+def test_a_config_with_the_plugin_block_loads_and_saves(tmp_path: Path) -> None:
+    path = write_config(
+        tmp_path,
+        {"plugins": {"autorouting": {"mivnav_beam_m": 3.0}}, "plugins_disabled": ["autorouting"]},
+    )
     store = ConfigStore(path)
-    config = store.get()
-    assert config.plugins["autorouting"] == {"mivnav_beam_m": 3.0}
-    assert config.plugins_disabled == ()
-    store.patch({"plugins_disabled": ["autorouting"]})
-    assert ConfigStore(path).get().plugins_disabled == ("autorouting",)
+    assert store.get().routing.mivnav_beam_m == 3.0
+    assert store.get().plugins_disabled == ()
+    store.patch({"routing": {"air_draft_m": 18.0}})
+    again = ConfigStore(path).get()
+    assert (again.routing.mivnav_beam_m, again.routing.air_draft_m) == (3.0, 18.0)
+    assert again.plugins == {}
 
 
 def test_migrate_does_not_mutate_its_argument() -> None:

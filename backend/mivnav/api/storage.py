@@ -4,8 +4,8 @@ full the disk under ``data_root`` is.
 
 ``GET /datasets`` only sizes DECLARED (and orphan poi/satellite) datasets,
 so a Storage view built on it alone missed most of the disk: o-charts/FNC
-chart sets nobody declared, a plugin's own data (the autorouting graphs,
-several GB each), the track history, and every XDG cache. This walks each location mivnav writes
+chart sets nobody declared, the routing graphs (several GB
+each), the track history, and every XDG cache. This walks each location mivnav writes
 to exactly once:
 
 - datasets — straight from ``list_datasets`` (so sizes match the dataset

@@ -2,7 +2,7 @@
 // nearest leg/waypoint, cross-track), the straight-line "Go to", the at-rest
 // metrics, reverse/import/delete, the followed strip and the steering cues,
 // and the overlay's data push. The From/Stop/To editor and the auto-routed
-// "Go here" are the autorouting plugin's, tested there.
+// "Go here" are the routing feature's, tested there.
 //
 // No DOM, no map: a fake routes client and a fake SignalK.
 
@@ -1127,7 +1127,7 @@ describe("id-minting works in a non-secure context (no crypto.randomUUID)", () =
     }));
 });
 
-// The two seams the autorouting plugin plugs into: stepping back while it is
+// The two seams the routing feature uses: stepping back while it is
 // open, and the route planner registry.
 describe("fadeWhile", () => {
   test("a followed route stays and turns faint, a viewed one goes; undone, all is as before", async () => {

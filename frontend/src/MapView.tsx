@@ -254,9 +254,9 @@ interface MapViewProps {
   measureFrom?: (from: InfoPoint) => void;
   /** Drop a new mark at a pressed point (it opens its own panel). */
   addMark?: (at: InfoPoint) => void;
-  /** Plugins' map wiring (`PluginInstance.attachMap`, src/plugins.ts), run
-   * once the map exists. */
-  pluginMaps?: readonly ((map: maplibregl.Map) => PluginMapAttachment | void)[];
+  /** Map wiring of the route planner and of plugins
+   * (`PluginInstance.attachMap`, src/plugins.ts), run once the map exists. */
+  attachMaps?: readonly ((map: maplibregl.Map) => PluginMapAttachment | void)[];
   /** FEATURE overlays (C4, `chrome/feature.ts`). Merged after `baseOverlays`;
    * z-order comes from each overlay's own `z` (layers/overlay.ts), not array
    * position. */
@@ -704,8 +704,8 @@ export function wireMap(
     if (canvas) canvas.style.cursor = active ? "crosshair" : "";
   });
 
-  // Plugins' own map wiring (src/plugins.ts), under this same owner.
-  for (const attach of props.pluginMaps ?? []) {
+  // The route planner's and plugins' own map wiring, under this same owner.
+  for (const attach of props.attachMaps ?? []) {
     const attachment = attach(map);
     if (attachment) pluginAttachments.push(attachment);
   }
