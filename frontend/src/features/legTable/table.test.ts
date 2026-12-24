@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Route } from "../../core/routes";
 import { planRouteMetrics, routeMetrics } from "../route";
-import { departIso, departMsOf, formatWhen, legMidpoint, legTable, pointLabel } from "./table";
+import { departMsOf, formatWhen, legTable, pointLabel } from "./table";
 
 // Three points due north along 10°E, one degree of latitude (= 60 nm) apart,
 // so leg distances and times are round numbers.
@@ -114,26 +114,14 @@ describe("legTable — helpers", () => {
     expect(formatWhen(null, NOW)).toBe("– –");
   });
 
-  test("departIso ↔ departMsOf: UTC, whole seconds", () => {
-    const ms = Date.UTC(2026, 10, 6, 9, 30, 12, 345);
-    expect(departIso(ms)).toBe("2026-11-06T09:30:12Z");
-    expect(departIso(null)).toBeNull();
+  test("departMsOf reads the saved UTC time", () => {
     expect(departMsOf({ depart_at: "2026-11-06T09:30:12Z" })).toBe(Date.UTC(2026, 10, 6, 9, 30, 12));
     expect(departMsOf({ depart_at: null })).toBeNull();
     expect(departMsOf({})).toBeNull();
   });
 
-  test("pointLabel and legMidpoint", () => {
+  test("pointLabel", () => {
     expect(pointLabel(0, "Harbour")).toBe("1 Harbour");
     expect(pointLabel(1, "")).toBe("2");
-    expect(legMidpoint(route(), 0)).toEqual({ lng: 10, lat: 55.5 });
-    expect(legMidpoint(route(), 2)).toBeNull();
-    const seam = route({
-      waypoints: [
-        { id: "a", name: "", lat: 0, lon: 179 },
-        { id: "b", name: "", lat: 0, lon: -179 },
-      ],
-    });
-    expect(Math.abs(legMidpoint(seam, 0)!.lng)).toBeCloseTo(180, 6);
   });
 });

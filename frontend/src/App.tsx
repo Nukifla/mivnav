@@ -80,12 +80,10 @@ import { WIDGETS } from "./core/chrome/widgets";
 import { createRoutes } from "./features/route";
 import { routeHit } from "./features/route/provider";
 import RouteList from "./features/route/RouteList";
-import { createRouteDraw, ROUTE_DRAW_MODE_ID } from "./features/routeDraw";
-import RouteDrawCard from "./features/routeDraw/RouteDrawCard";
 import { createLegTable } from "./features/legTable";
 import LegTableSheet from "./features/legTable/LegTableSheet";
 import TopBand from "./core/chrome/TopBand";
-import { createRoutesClient } from "./core/routes";
+import { createRoutesClient, type Route } from "./core/routes";
 import AnchorSheet from "./features/anchor/sheet";
 import { createMob } from "./features/mob";
 import { CornerButtons } from "./core/shell/corner/Buttons";
@@ -105,7 +103,7 @@ import { createSettingsRegistry } from "./core/settings/registry";
 import MapView from "./MapView";
 import { pcCommands } from "./core/shell/pc";
 import { createShellState, shellOn } from "./core/shell/state";
-import { drawRouteItem, NewDashboard, shellMenu, ToolBar, VisibleChart } from "./shell";
+import { NewDashboard, shellMenu, ToolBar, VisibleChart } from "./shell";
 import { isCompact } from "./core/media";
 import { coerceBoolean, coerceStringArray, deviceSetting, hasStored } from "./core/persist";
 import { adoptDefaultProfile, settingsFromProfile, takeBootDefaultProfile } from "./core/profiles";
@@ -329,36 +327,13 @@ const App: Component = () => {
   // NOTICE, not the alarm band's collision red. See chrome/notices.ts.
   const notices = createNotices();
   watchForNewVersion(notices);
-  // The MANUAL route editor: straight legs placed by hand, saved on Done.
-  // Separate from the autorouting plugin's editor; shares only the store.
-  const routeDraw = createRouteDraw({
-    client: routesClient,
-    notify: (notice) => notices.push(notice),
-    tapRadius: () => tapRadius(chrome().pointerCoarse),
-    // Both read lazily (only while the editor is open), so closing over
-    // signals declared further down is safe.
-    center: () => mapCenter(),
-    marks: () => marks.marks(),
-    // Done = save AND start the route (user, 2026-11-13), from the next
-    // waypoint ahead of the boat (`followStartIndex`). Another route being
-    // followed → Follow asks "Switch to …?" first. If it doesn't start, the
-    // route still stays on the chart rather than vanishing.
-    onClosedSaved: (r) => {
-      void (async () => {
-        const res = await routes.model.follow(r);
-        if (res !== "started" && res !== "already") routes.model.showRoute(r);
-      })();
-    },
-  });
-  // The leg table: the editor's draft, or a saved route from its card/list.
-  const legTable = createLegTable({ client: routesClient, routeDraw: routeDraw.model, self: signalk.self });
+  // The leg table of a saved route, from its card or the list.
+  const legTable = createLegTable({ client: routesClient, self: signalk.self });
   const routes = createRoutes({
     signalk,
     client: routesClient,
     onArrival: (notice) => notices.push(notice),
     notify: (notice) => notices.push(notice),
-    hiddenRouteId: routeDraw.model.editingRouteId,
-    editPoints: routeDraw.model.edit,
     showLegs: legTable.model.openRoute,
   });
   // Anchor watch: a front-end to SignalK's anchoralarm plugin (anchor.md) —
@@ -414,7 +389,7 @@ const App: Component = () => {
   const track = createTrack({
     settings,
     self: signalk.self,
-    routes: { client: routesClient, notify: (n) => notices.push(n), edit: routeDraw.model.edit },
+    routes: { client: routesClient, notify: (n) => notices.push(n), edit: () => routePlanner()?.editRoute },
   });
   // Notices to Mariners (Danish EfS/NW from the backend's Niord snapshot):
   // overlay + per-family filters. `noticesToMariners.client` is the shared store the info
@@ -504,7 +479,6 @@ const App: Component = () => {
     measure.feature,
     regionDraw.feature,
     routes.feature,
-    routeDraw.feature,
     legTable.feature,
     // AFTER routes so the dashboard page order comes out Nav, Route, Pilot.
     createAutopilot({ signalk }),
@@ -547,9 +521,8 @@ const App: Component = () => {
   // The chart-mode seam (invariant #9): a click means "what is here?" until a
   // mode says otherwise.
   const modes = createModeState(reg);
-  // The mode is built before the state machine that owns it (registry needs
+  // A mode is built before the state machine that owns it (registry needs
   // the feature first), so bind leave/enter here once both exist.
-  routeDraw.model.bindMode({ enter: () => modes.enter(ROUTE_DRAW_MODE_ID), leave: () => modes.leave() });
   // Third bind (`bindLeft`, beyond enter/exit) — Settings is a true modal and
   // must reopen on every exit, not just a completed box.
   anchor.bindMode({ enter: modes.enter, leave: () => modes.leave() });
@@ -611,26 +584,9 @@ const App: Component = () => {
   // A plugin's route editor reaches the saved-routes list through this too
   // (`PluginHost.routes.openList`).
   // (#RT-GONAV).
-  // Follow from the leg table or the manual editor's card: always the SAVED
-  // route (an open draft is offered Follow only while clean, i.e. equal to
-  // it). From the editor, a started follow closes it, like its Go.
-  const followSaved = async (route: { id: string }) => {
-    const saved = routesClient.routes().find((r) => r.id === route.id);
-    if (!saved) return;
-    const res = await routes.model.follow(saved);
-    if (res === "started" && routeDraw.model.draft()?.id === saved.id && !routeDraw.model.dirty()) void routeDraw.model.done();
-  };
-  const draftSaved = () => {
-    const id = routeDraw.model.draft()?.id;
-    return !!id && routesClient.routes().some((r) => r.id === id);
-  };
   const legTableFollow = {
     following: (r: { id: string }) => routes.model.activeRouteId() === r.id,
-    blocked: () =>
-      legTable.model.editable() && (routeDraw.model.dirty() || !draftSaved())
-        ? "Save first (Done), then Follow"
-        : null,
-    run: (r: { id: string }) => void followSaved(r),
+    run: (r: Route) => void routes.model.follow(r),
   };
 
   const bandOrder = layerOrder(
@@ -770,13 +726,12 @@ const App: Component = () => {
       notices: noticesToMariners.count,
     },
   });
-  const drawRoute = drawRouteItem(() => routeDraw.model.newRoute());
   const shell = createShellState({
     reg: dashboardReg,
     widgetReg,
     chrome,
     setChrome,
-    menu: () => (routePlanner() ? [drawRoute, ...menuItems] : menuItems),
+    menu: () => menuItems,
     gps: gpsStatus,
     link: signalk.status,
     modes,
@@ -952,8 +907,6 @@ const App: Component = () => {
         open={routesOpen()}
         onOpenChange={setRoutesOpen}
         routes={routes.model}
-        editPoints={routeDraw.model.edit}
-        newManual={routeDraw.model.newRoute}
         showLegs={legTable.model.openRoute}
         fromTrack={track.supported() && track.makeRoute ? () => void track.makeRoute!() : undefined}
       />
@@ -1049,7 +1002,6 @@ const App: Component = () => {
             measure.model.seed(from);
           }}
           addMark={(at) => void marks.dropAt(at)}
-          newRouteFrom={routeDraw.model.newRouteFrom}
         />
         <DeviceRegistration device={ochartsDevice} ready={splashGone} />
         <VisibleChart>
@@ -1082,20 +1034,6 @@ const App: Component = () => {
               pointerCoarse={() => chrome().pointerCoarse}
             />
           </Show>
-          <RouteDrawCard
-            model={routeDraw.model}
-            density={() => chrome().density}
-            pointerCoarse={() => chrome().pointerCoarse}
-            palette={() => settings().palette}
-            onLegs={legTable.model.openDraft}
-            onFollow={async () => {
-              // Save first (a no-op when clean): the boat follows the SAVED copy.
-              const saved = await routeDraw.model.save();
-              if (saved) void followSaved(saved);
-            }}
-            isFollowed={() => routes.model.activeRouteId() === routeDraw.model.draft()?.id}
-            isSaved={draftSaved}
-          />
           {/* Plugins' own chrome (a mode's bottom sheet). */}
           <For each={pluginInstances.filter((i) => i.Chrome)}>{(i) => <Dynamic component={i.Chrome} />}</For>
           <AnchorSheet

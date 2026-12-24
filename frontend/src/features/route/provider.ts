@@ -9,9 +9,8 @@ import Download from "lucide-solid/icons/download";
 import ListOrdered from "lucide-solid/icons/list-ordered";
 import Navigation from "lucide-solid/icons/navigation";
 import SkipForward from "lucide-solid/icons/skip-forward";
-import SkipBack from "lucide-solid/icons/skip-back";
-import Flag from "lucide-solid/icons/flag";
 import EyeOff from "lucide-solid/icons/eye-off";
+import TextCursorInput from "lucide-solid/icons/text-cursor-input";
 import type { RoutePlanner } from "../../core/routePlanner";
 import type { QueryableMap } from "../../core/info/queryGuard";
 import { scopedQuery } from "../../core/info/queryGuard";
@@ -24,17 +23,19 @@ import type {
   InfoQuery,
   InfoRow,
 } from "../../core/info/types";
-import { formatRange } from "../../core/format";
+import { formatDuration, formatRange } from "../../core/format";
 import type { Route } from "../../core/routes";
 import { ROUTE_LINE_LAYER } from "./layers";
-import { formatEta, planRouteMetrics } from "./index";
+import { MAX_NAME_LENGTH } from "./gpx";
+import { formatEta, GO_HERE_ROUTE_ID, planRouteMetrics } from "./index";
 
 export const ROUTE_PROVIDER_ID = "routes";
 
-/** The live follow metrics the provider needs for the ETA — the destination
- * time-to-go in seconds. `Infinity`/absent when becalmed or not resolvable, in
- * which case no ETA row is shown. Structurally the `metrics` memo's result. */
+/** The live follow metrics the card needs: how far and how long to the end.
+ * The time is `Infinity` when becalmed, and then not shown. Structurally the
+ * `metrics` memo's result. */
 export interface RouteFollowMetrics {
+  dtgNm: number;
   ttgDestSec: number;
 }
 
@@ -47,30 +48,29 @@ export interface RouteProviderDeps {
   route: Accessor<Route | null>;
   /** True while a route planner is open; `queryAt` answers nothing then. */
   editing: Accessor<boolean>;
-  /** Is a route currently being FOLLOWED — gates the ETA row. */
-  following: Accessor<boolean>;
+  /** Every saved route: the card shows the latest copy of the one tapped. */
+  routes?: Accessor<readonly Route[]>;
   /** The live boat→destination metrics, or null with no fix / no leg. Read at
    * resolve time and by `watch`, so the ETA stays honest under an open panel. */
   metrics: Accessor<RouteFollowMetrics | null>;
   /** The registered route planner (core/routePlanner.ts), or null: present,
-   * "Edit route" opens the route in its editor. */
+   * "Edit" opens the route in it. */
   planner: Accessor<RoutePlanner | null>;
-  /** The id of the route being followed, or null. Gates "Stop following". */
+  /** The id of the route being followed, or null. Decides between
+   * Follow and Stop. */
   activeRouteId: Accessor<string | null>;
   /** Stop following the active route — the model's `stopFollowing`. */
   stopFollowing: () => void;
-  /** Open the MANUAL route editor (features/routeDraw) on a route: "Edit
-   * route" with no route planner, "Edit points" beside the planner's own
-   * "Edit route" with one. */
-  editPoints?: (route: Route) => void;
+  /** Give the route another name. Absent hides "Rename". */
+  rename?: (route: Route, name: string) => void;
   /** The followed leg's target waypoint id, or null — marks the row and
    * places the Next/Previous controls. Absent → no follow controls. */
   activeWaypointId?: Accessor<string | null>;
   /** Follow this route (already confirmed if another one was followed — the
    * card asks inline). Absent hides "Follow". */
   follow?: (route: Route) => void;
-  /** Next (+1) / previous (-1) waypoint of the followed route. */
-  skipWaypoint?: (delta: 1 | -1) => void;
+  /** On to the followed route's next waypoint. */
+  skipWaypoint?: (delta: 1) => void;
   /** Make a waypoint of this route the target ("Start here"). */
   startAt?: (routeId: string, waypointId: string) => void;
   /** Download the route as a .gpx file (`./download.ts`). Absent hides it. */
@@ -83,11 +83,15 @@ export interface RouteProviderDeps {
   hideRoute?: () => void;
 }
 
-/** "3 waypoints · 12.4 nm" — the one-line glance shown as the hit subtitle. */
+const nm = (n: number): string => {
+  const r = formatRange(n);
+  return `${r.value} ${r.unit}`;
+};
+
+/** "12.4 nm · 2 h 29 min": how far, and how long at the planned speed. */
 function summary(route: Route): string {
-  const n = route.waypoints.length;
-  const dist = formatRange(planRouteMetrics(route.waypoints, route.plan_speed_kn).totalNm);
-  return `${n} waypoint${n === 1 ? "" : "s"} · ${dist.value} ${dist.unit}`;
+  const plan = planRouteMetrics(route.waypoints, route.plan_speed_kn);
+  return Number.isFinite(plan.totalSec) ? `${nm(plan.totalNm)} · ${formatDuration(plan.totalSec)}` : nm(plan.totalNm);
 }
 
 /** The card's hit for `route` — what a tap on its line yields, and what
@@ -104,66 +108,116 @@ export function routeHit(route: Route, lngLat?: InfoPoint): InfoHit {
     precision: "line",
     title: route.name.trim() || "Route",
     subtitle: summary(route),
-    // The tapped spot on the line — marks where the finger landed and lets
-    // the shared Go here / Measure point-actions act, like any placed hit.
+    // The tapped spot on the line — marks where the finger landed.
     ...(lngLat ? { lngLat } : {}),
-    // The route snapshot, so `detail`/the Edit action act on the exact route
-    // tapped even if the drawn route changes before resolve.
+    pointTools: false,
+    // The route as tapped, for when it is no longer among the saved ones.
     payload: route,
   };
 }
 
-const wpName = (route: Route, i: number): string => route.waypoints[i]?.name.trim() || `WP ${i + 1}`;
+/** A point's own name, or "". The planner calls every bend it puts between two
+ * stops "Waypoint": that is no name. */
+const ownName = (route: Route, i: number): string => {
+  const w = route.waypoints[i];
+  const name = w?.name.trim() ?? "";
+  return w && !w.stop && name === "Waypoint" ? "" : name;
+};
+const wpName = (route: Route, i: number): string => ownName(route, i) || `Point ${i + 1}`;
 
 export function createRouteProvider(deps: RouteProviderDeps): InfoProvider {
-  /** The follow verbs for `route`: Next/Previous/Start at while it is the
-   * followed one, else Follow (asking first if another route is followed). */
-  const followActions = (route: Route): InfoAction[] => {
-    const activeId = deps.activeRouteId();
-    if (activeId === route.id) {
-      const target = deps.activeWaypointId?.() ?? null;
-      const i = route.waypoints.findIndex((w) => w.id === target);
-      if (i < 0) return [];
-      const n = route.waypoints.length;
-      const acts: InfoAction[] = [];
-      if (deps.skipWaypoint && i < n - 1)
-        acts.push({ label: "Next waypoint", icon: SkipForward, keepOpen: true, run: () => deps.skipWaypoint!(1) });
-      if (deps.skipWaypoint && i > 0)
-        acts.push({ label: "Previous waypoint", icon: SkipBack, keepOpen: true, run: () => deps.skipWaypoint!(-1) });
-      if (deps.startAt && n > 1)
-        acts.push({
-          label: "Start at…",
-          icon: Flag,
-          run: () => {},
-          form: {
-            fields: [
+  const isFollowed = (route: Route): boolean => deps.activeRouteId() === route.id;
+  const targetIndex = (route: Route): number => {
+    const id = isFollowed(route) ? (deps.activeWaypointId?.() ?? null) : null;
+    return id === null ? -1 : route.waypoints.findIndex((w) => w.id === id);
+  };
+  /** The latest copy of the route tapped: an edit or a rename shows at once. */
+  const latest = (hit: InfoHit): Route | null =>
+    deps.routes?.().find((r) => r.id === hit.id) ?? (hit.payload as Route | undefined) ?? deps.route();
+
+  /** Under the name: what to do with the route now. */
+  const actions = (route: Route): InfoAction[] => {
+    const planner = deps.planner();
+    const edit = (primary: boolean): InfoAction[] =>
+      planner ? [{ label: "Edit", icon: Pencil, primary, run: () => planner.editRoute(route) }] : [];
+    if (!isFollowed(route)) {
+      const other = deps.activeRouteId();
+      return [
+        ...(deps.follow && route.waypoints.length > 0
+          ? [
               {
-                key: "wp",
-                label: "Waypoint",
-                value: route.waypoints[i]!.id,
-                maxLength: 64,
-                options: route.waypoints.map((w, k) => ({ value: w.id, label: `${k + 1}. ${wpName(route, k)}` })),
+                label: "Follow",
+                icon: Navigation,
+                primary: true,
+                run: () => deps.follow!(route),
+                // Another route is being sailed: replacing it is never one stray tap.
+                ...(other
+                  ? { confirm: { question: `Switch to ${route.name.trim() || "this route"}?`, label: "Switch" } }
+                  : {}),
               },
-            ],
-            submitLabel: "Start here",
-            submit: (v) => {
-              if (v.wp) deps.startAt!(route.id, v.wp);
-            },
-          },
-        });
-      return acts;
+            ]
+          : []),
+        ...edit(false),
+        ...(deps.hideRoute && deps.viewedRouteId?.() === route.id
+          ? [{ label: "Hide", icon: EyeOff, run: () => deps.hideRoute!() }]
+          : []),
+      ];
     }
-    if (!deps.follow || route.waypoints.length === 0) return [];
+    const i = targetIndex(route);
+    const n = route.waypoints.length;
     return [
-      {
-        label: "Follow",
-        icon: Navigation,
-        run: () => deps.follow!(route),
-        // Another route is being sailed: replacing it is never one stray tap.
-        ...(activeId ? { confirm: { question: `Switch to ${route.name.trim() || "this route"}?`, label: "Switch" } } : {}),
-      },
+      ...edit(true),
+      { label: "Stop", icon: CircleStop, run: () => deps.stopFollowing() },
+      ...(deps.skipWaypoint && i >= 0 && i < n - 1
+        ? [{ label: "Next", icon: SkipForward, keepOpen: true, run: () => deps.skipWaypoint!(1) }]
+        : []),
+      ...(deps.startAt && i >= 0 && n > 1
+        ? [
+            {
+              label: "Steer to…",
+              run: () => {},
+              form: {
+                fields: [
+                  {
+                    key: "wp",
+                    label: "Point",
+                    value: route.waypoints[i]!.id,
+                    maxLength: 64,
+                    options: route.waypoints.map((w, k) => ({ value: w.id, label: `${k + 1}. ${wpName(route, k)}` })),
+                  },
+                ],
+                submitLabel: "Steer here",
+                submit: (v: Record<string, string>) => {
+                  if (v.wp) deps.startAt!(route.id, v.wp);
+                },
+              },
+            },
+          ]
+        : []),
     ];
   };
+
+  /** Last on the card: what is rarely wanted. */
+  const footerActions = (route: Route): InfoAction[] => [
+    ...(deps.showLegs && route.waypoints.length >= 2
+      ? [{ label: "Legs", icon: ListOrdered, run: () => deps.showLegs!(route) }]
+      : []),
+    ...(deps.exportGpx ? [{ label: "GPX", icon: Download, run: () => deps.exportGpx!(route) }] : []),
+    // "Go here" keeps one route of its own, named after where it goes.
+    ...(deps.rename && route.id !== GO_HERE_ROUTE_ID
+      ? [
+          {
+            label: "Rename",
+            icon: TextCursorInput,
+            run: () => {},
+            form: {
+              fields: [{ key: "name", label: "Route name", value: route.name, maxLength: MAX_NAME_LENGTH }],
+              submit: (v: Record<string, string>) => deps.rename!(route, v.name ?? ""),
+            },
+          },
+        ]
+      : []),
+  ];
 
   return {
     id: ROUTE_PROVIDER_ID,
@@ -175,13 +229,11 @@ export function createRouteProvider(deps: RouteProviderDeps): InfoProvider {
     defaultIcon: RouteIcon,
 
     queryAt(q: InfoQuery): InfoHit[] {
-      // Never surface the route as a subject while editing it — "Edit route" is
-      // meaningless when already open.
+      // Never surface the route as a subject while the planner is open.
       if (deps.editing()) return [];
       const map = deps.map();
       const route = deps.route();
-      // A line needs two points to be drawn (and hit-tested); a 0/1-waypoint draft
-      // has no `ROUTE_LINE_LAYER` geometry to tap.
+      // A line needs two points to be drawn (and hit-tested).
       if (!map || !route || route.waypoints.length < 2) return [];
       const { x, y } = q.point;
       const r = q.radius;
@@ -194,87 +246,53 @@ export function createRouteProvider(deps: RouteProviderDeps): InfoProvider {
       return [routeHit(route, q.lngLat)];
     },
 
-    // Re-resolve while following so the ETA counts down under an open panel,
-    // and the Next/Previous controls track the target (theirs, the watcher's).
+    // Everything `detail` reads: following starts and stops, the target moves,
+    // the route is edited, and the distance runs down, all under an open card.
     watch() {
-      deps.activeRouteId();
+      deps.routes?.();
+      deps.planner();
       deps.activeWaypointId?.();
-      if (deps.following()) deps.metrics();
+      deps.viewedRouteId?.();
+      if (deps.activeRouteId() !== null) deps.metrics();
     },
 
     detail(hit: InfoHit): InfoDetail {
-      const route = (hit.payload as Route | undefined) ?? deps.route();
+      const route = latest(hit);
       if (!route) return { sections: [] };
       const plan = planRouteMetrics(route.waypoints, route.plan_speed_kn);
-      const n = route.waypoints.length;
-      const dist = formatRange(plan.totalNm);
+      const followed = isFollowed(route);
+      const ti = targetIndex(route);
 
-      const summaryRows: InfoRow[] = [
-        { label: "Distance", value: `${dist.value} ${dist.unit}` },
-        { label: "Waypoints", value: String(n) },
-      ];
-      // ETA only while THIS route is the one being followed — the live wall-clock
-      // arrival at the last waypoint. Becalmed (Infinity) → no meaningful ETA.
-      const m = deps.following() ? deps.metrics() : null;
-      if (m && Number.isFinite(m.ttgDestSec)) {
-        summaryRows.push({ label: "ETA", value: formatEta(m.ttgDestSec) });
+      const now: InfoRow[] = [];
+      if (ti >= 0) now.push({ label: "Next", value: wpName(route, ti) });
+      const m = followed ? deps.metrics() : null;
+      if (m) {
+        now.push({ label: "To go", value: nm(m.dtgNm) });
+        // Becalmed (Infinity): no meaningful arrival.
+        if (Number.isFinite(m.ttgDestSec)) now.push({ label: "Arrival", value: formatEta(m.ttgDestSec) });
       }
 
-      // The compact waypoint list: each waypoint by name (or number) with its
-      // cumulative distance from the start — the leg totals `planRouteMetrics`
-      // already computed, so this reuses the plan rather than re-summing.
-      // While followed, the target waypoint is marked "→" and named above.
-      const target = deps.activeRouteId() === route.id ? (deps.activeWaypointId?.() ?? null) : null;
-      const ti = target ? route.waypoints.findIndex((w) => w.id === target) : -1;
-      if (ti >= 0) summaryRows.push({ label: "Next", value: `${wpName(route, ti)} (${ti + 1} of ${n})` });
-      const wpRows: InfoRow[] = route.waypoints.map((w, i) => {
-        const cumNm = i === 0 ? 0 : (plan.legs[i - 1]?.cumulativeNm ?? 0);
-        const at = formatRange(cumNm);
-        return {
-          label: `${i === ti ? "→ " : ""}${w.name.trim() || `WP ${i + 1}`}`,
-          value: `${at.value} ${at.unit}`,
-        };
+      // The stops with their distance from the start. A bend, or a point drawn
+      // by hand without a name, tells nothing here: the leg table has them all.
+      const last = route.waypoints.length - 1;
+      const stops: InfoRow[] = route.waypoints.flatMap((w, i) => {
+        const shown = i === 0 || i === last || ownName(route, i) !== "" || !!w.stay_min;
+        if (!shown) return [];
+        return [
+          {
+            label: `${i === ti ? "→ " : ""}${wpName(route, i)}`,
+            value: nm(i === 0 ? 0 : (plan.legs[i - 1]?.cumulativeNm ?? 0)),
+          },
+        ];
       });
 
       return {
         title: route.name.trim() || "Route",
-        subtitle: summary(route),
-        sections: [
-          { label: "Route", rows: summaryRows },
-          { label: "Waypoints", rows: wpRows },
-        ],
-        actions: [
-          // Follow / Next / Previous / Start at — none of it needs a planner.
-          ...followActions(route),
-          // Not planner-gated: with no planner's editor this card is the only
-          // way to stop following a route.
-          ...(deps.activeRouteId() === route.id
-            ? [{ label: "Stop following", icon: CircleStop, run: () => deps.stopFollowing() }]
-            : []),
-          // "Edit route" is the route planner's editor when one is registered,
-          // else the manual editor; beside a planner, the manual one is "Edit points".
-          ...(deps.planner()
-            ? [{ label: "Edit route", icon: Pencil, run: () => deps.planner()?.editRoute(route) }]
-            : []),
-          ...(deps.editPoints
-            ? [
-                {
-                  label: deps.planner() ? "Edit points" : "Edit route",
-                  icon: Pencil,
-                  run: () => deps.editPoints!(route),
-                },
-              ]
-            : []),
-          ...(deps.showLegs && route.waypoints.length >= 2
-            ? [{ label: "Legs", icon: ListOrdered, run: () => deps.showLegs!(route) }]
-            : []),
-          ...(deps.exportGpx
-            ? [{ label: "Export GPX", icon: Download, run: () => deps.exportGpx!(route) }]
-            : []),
-          ...(deps.hideRoute && deps.viewedRouteId?.() === route.id && deps.activeRouteId() !== route.id
-            ? [{ label: "Hide", icon: EyeOff, run: () => deps.hideRoute!() }]
-            : []),
-        ],
+        subtitle: followed ? `Following · ${nm(plan.totalNm)}` : summary(route),
+        actions: actions(route),
+        sections: [{ rows: now }, { label: "Stops", rows: stops }],
+        footerActions: footerActions(route),
+        evenActions: true,
       };
     },
   };

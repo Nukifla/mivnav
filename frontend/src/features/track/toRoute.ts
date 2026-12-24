@@ -1,6 +1,6 @@
 // "Make route from track": the latest stretch of the ship track, simplified
 // (core/simplify.ts — the same simplifier a GPX `<trk>` import uses) into a
-// new saved route, with an offer to open it in the manual route editor.
+// new saved route, with an offer to open it in the route planner.
 //
 // WHICH stretch: the track arrives as lines already broken wherever the
 // record has a hole (backend `track/geometry.py` `split_gaps`) and split into
@@ -41,7 +41,7 @@ export interface TrackToRouteDeps {
   client: RoutesClient;
   mintId: () => string;
   notify?: (n: Notice) => void;
-  /** Open a route in the manual editor — offered as the notice's action. */
+  /** Open a route in the route planner — offered as the notice's action. */
   edit?: (r: Route) => void;
   now?: () => number;
 }

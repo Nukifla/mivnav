@@ -1,8 +1,8 @@
 /**
  * The route info provider (#RT-INFO): it answers a plain tap on the DRAWN route
  * line from its OWN layer only (via the C5 `scopedQuery` guard, scoped to
- * `ROUTE_LINE_LAYER`), builds a card with the route's name/distance/#waypoints
- * (+ live ETA while following) and a compact waypoint list, and its "Edit route"
+ * `ROUTE_LINE_LAYER`), builds a card with the route's name/length
+ * (+ what is left of it while following) and its stops, and its "Edit"
  * action opens the route planner's editor on the route (when one is registered). Driven against a
  * `queryRenderedFeatures`-shaped double, like poi/provider.test.ts.
  */
@@ -13,7 +13,8 @@ import type { QueryableMap } from "../../core/info/queryGuard";
 import type { InfoDetail, InfoHit, InfoQuery } from "../../core/info/types";
 import { DEFAULT_PLAN_SPEED_KN, type Route } from "../../core/routes";
 import { ROUTE_LINE_LAYER } from "./layers";
-import { createRouteProvider, ROUTE_PROVIDER_ID, type RouteFollowMetrics } from "./provider";
+import { createRouteProvider, ROUTE_PROVIDER_ID, type RouteFollowMetrics, type RouteProviderDeps } from "./provider";
+import { GO_HERE_ROUTE_ID } from "./index";
 import { routeGlance } from "./RouteList";
 
 const QUERY: InfoQuery = { point: { x: 100, y: 100 }, lngLat: { lng: 10.2, lat: 55.5 }, radius: 8 };
@@ -44,12 +45,12 @@ interface ProviderOpts {
   features?: MapGeoJSONFeature[];
   drawn?: Route | null;
   editing?: boolean;
-  following?: boolean;
   metrics?: RouteFollowMetrics | null;
   /** A route planner is registered; its `editRoute` is this. */
   onEdit?: (r: Route) => void;
   activeRouteId?: string | null;
   onStop?: () => void;
+  extra?: Partial<RouteProviderDeps>;
 }
 
 const providerOver = (opts: ProviderOpts = {}) =>
@@ -57,12 +58,12 @@ const providerOver = (opts: ProviderOpts = {}) =>
     map: () => mapOver(opts.features ?? [lineFeature()]),
     route: () => (opts.drawn === undefined ? route() : opts.drawn),
     editing: () => opts.editing ?? false,
-    following: () => opts.following ?? false,
     metrics: () => opts.metrics ?? null,
     planner: () =>
       opts.onEdit ? { editRoute: opts.onEdit, newRoute: () => {}, goTo: async () => true } : null,
     activeRouteId: () => opts.activeRouteId ?? null,
     stopFollowing: opts.onStop ?? (() => {}),
+    ...opts.extra,
   });
 
 describe("queryAt", () => {
@@ -99,9 +100,10 @@ describe("queryAt", () => {
       map: () => undefined,
       route: () => route(),
       editing: () => false,
-      following: () => false,
       metrics: () => null,
       planner: () => null,
+      activeRouteId: () => null,
+      stopFollowing: () => {},
     });
     expect(p.queryAt(QUERY)).toEqual([]);
   });
@@ -121,90 +123,88 @@ const hitFor = (r: Route): InfoHit => ({
   payload: r,
 });
 
+const labels = (d: InfoDetail) => d.actions?.map((a) => a.label);
+const rowsOf = (d: InfoDetail) => d.sections.flatMap((x) => x.rows);
+const act = (d: InfoDetail, label: string) => [...(d.actions ?? []), ...(d.footerActions ?? [])].find((a) => a.label === label);
+
 describe("detail", () => {
-  test("includes the name, distance, waypoint count and a waypoint list", () => {
-    const detail = sync(providerOver().detail(hitFor(route())));
-    expect(detail.title).toBe("Weekend passage");
-    const routeSection = detail.sections.find((s) => s.label === "Route")!;
-    expect(routeSection.rows.some((row) => row.label === "Distance")).toBe(true);
-    expect(routeSection.rows.find((row) => row.label === "Waypoints")?.value).toBe("3");
-    const wpSection = detail.sections.find((s) => s.label === "Waypoints")!;
-    expect(wpSection.rows.length).toBe(3);
-    // Named waypoints keep their name; a nameless one falls back to its number.
-    expect(wpSection.rows.map((row) => row.label)).toEqual(["Start", "WP 2", "Harbour"]);
+  test("a route not followed: name, length and time, its stops", () => {
+    const d = sync(providerOver().detail(hitFor(route())));
+    expect(d.title).toBe("Weekend passage");
+    expect(d.subtitle).toMatch(/ nm · /);
+    expect(rowsOf(d).map((r) => r.label)).toEqual(["Start", "Harbour"]);
   });
 
-  test("shows an ETA row only while the route is being followed", () => {
-    const notFollowing = sync(providerOver({ following: false }).detail(hitFor(route())));
-    const rows = notFollowing.sections.find((s) => s.label === "Route")!.rows;
-    expect(rows.some((row) => row.label === "ETA")).toBe(false);
+  test("the followed route: what is left, the next mark, and no arrival when becalmed", () => {
+    const at = (metrics: RouteFollowMetrics) =>
+      sync(providerOver({ activeRouteId: "r1", metrics, extra: { activeWaypointId: () => "c" } }).detail(hitFor(route())));
+    const d = at({ dtgNm: 12, ttgDestSec: 3600 });
+    expect(d.subtitle).toStartWith("Following · ");
+    expect(rowsOf(d).map((r) => r.label)).toEqual(["Next", "To go", "Arrival", "Start", "→ Harbour"]);
+    expect(rowsOf(d)[0]!.value).toBe("Harbour");
+    expect(rowsOf(at({ dtgNm: 12, ttgDestSec: Infinity })).some((r) => r.label === "Arrival")).toBe(false);
+  });
 
-    const following = sync(
-      providerOver({ following: true, metrics: { ttgDestSec: 3600 } }).detail(hitFor(route())),
+  test("the router's bends are not listed, and are named by number as the next mark", () => {
+    const r = route({
+      waypoints: [
+        { id: "a", name: "Start", lat: 55, lon: 10, stop: true },
+        { id: "b", name: "Waypoint", lat: 55.5, lon: 10.5, stop: false },
+        { id: "c", name: "Harbour", lat: 56, lon: 11, stop: true },
+      ],
+    });
+    const d = sync(providerOver({ activeRouteId: "r1", extra: { activeWaypointId: () => "b" } }).detail(hitFor(r)));
+    expect(rowsOf(d).map((x) => [x.label, x.value])[0]).toEqual(["Next", "Point 2"]);
+    expect(rowsOf(d).some((x) => x.label.includes("Waypoint"))).toBe(false);
+  });
+
+  test("the buttons follow the state: Follow, or Stop / Next / Steer to", () => {
+    const extra = { follow: () => {}, skipWaypoint: () => {}, startAt: () => {}, activeWaypointId: () => "b" };
+    const onEdit = () => {};
+    const idle = sync(providerOver({ onEdit, extra }).detail(hitFor(route())));
+    expect(labels(idle)).toEqual(["Follow", "Edit"]);
+    expect(act(idle, "Follow")!.primary).toBe(true);
+    expect(act(idle, "Follow")!.confirm).toBeUndefined();
+    const other = sync(providerOver({ onEdit, extra, activeRouteId: "other" }).detail(hitFor(route())));
+    expect(act(other, "Follow")!.confirm).toBeDefined();
+    const on = sync(providerOver({ onEdit, extra, activeRouteId: "r1" }).detail(hitFor(route())));
+    expect(labels(on)).toEqual(["Edit", "Stop", "Next", "Steer to…"]);
+    const last = sync(
+      providerOver({ onEdit, activeRouteId: "r1", extra: { ...extra, activeWaypointId: () => "c" } }).detail(hitFor(route())),
     );
-    const etaRows = following.sections.find((s) => s.label === "Route")!.rows;
-    expect(etaRows.some((row) => row.label === "ETA")).toBe(true);
+    expect(labels(last)).toEqual(["Edit", "Stop", "Steer to…"]);
   });
 
-  test("omits the ETA when becalmed (no finite arrival)", () => {
-    const detail = sync(
-      providerOver({ following: true, metrics: { ttgDestSec: Infinity } }).detail(hitFor(route())),
+  test("Edit opens the planner on the route as it is now, not as it was tapped", () => {
+    const edited: Route[] = [];
+    const now = route({ name: "Renamed", rev: 2 });
+    const d = sync(
+      providerOver({ onEdit: (x) => edited.push(x), extra: { routes: () => [now] } }).detail(hitFor(route())),
     );
-    const rows = detail.sections.find((s) => s.label === "Route")!.rows;
-    expect(rows.some((row) => row.label === "ETA")).toBe(false);
+    expect(d.title).toBe("Renamed");
+    act(d, "Edit")!.run();
+    expect(edited).toEqual([now]);
   });
 
-  test("no Edit route action with no route planner", () => {
-    const detail = sync(providerOver({}).detail(hitFor(route())));
-    expect(detail.actions?.find((a) => a.label === "Edit route")).toBeUndefined();
-  });
-
-  test("the Edit route action opens the planner's editor on the tapped route", () => {
-    let edited: Route | null = null;
-    const r = route();
-    const detail = sync(providerOver({ onEdit: (x) => (edited = x) }).detail(hitFor(r)));
-    const action = detail.actions?.find((a) => a.label === "Edit route");
-    expect(action).toBeDefined();
-    action!.run();
-    expect(edited).toBe(r);
-  });
-
-  test("Stop following is offered on the active route even with no route planner", () => {
+  test("no Edit with no route planner; Stop works without one", () => {
     let stopped = 0;
-    const detail = sync(
-      providerOver({ activeRouteId: "r1", onStop: () => stopped++ }).detail(hitFor(route())),
-    );
-    const action = detail.actions?.find((a) => a.label === "Stop following");
-    expect(action).toBeDefined();
-    action!.run();
+    const d = sync(providerOver({ activeRouteId: "r1", onStop: () => stopped++ }).detail(hitFor(route())));
+    expect(act(d, "Edit")).toBeUndefined();
+    act(d, "Stop")!.run();
     expect(stopped).toBe(1);
   });
 
-  test("no Stop following on a route that is not the active one", () => {
-    for (const active of [null, "other"]) {
-      const detail = sync(providerOver({ activeRouteId: active }).detail(hitFor(route())));
-      expect(detail.actions?.find((a) => a.label === "Stop following")).toBeUndefined();
-    }
-  });
-
-  test("Export GPX hands the tapped route to the exporter", () => {
+  test("GPX and Rename act on the route; the Go here route has no Rename", () => {
     const exported: Route[] = [];
+    const named: string[] = [];
+    const p = providerOver({ extra: { exportGpx: (r) => exported.push(r), rename: (_r, n) => named.push(n) } });
     const r = route();
-    const p = createRouteProvider({
-      map: () => mapOver([lineFeature()]),
-      route: () => r,
-      editing: () => false,
-      following: () => false,
-      metrics: () => null,
-      planner: () => null,
-      activeRouteId: () => null,
-      stopFollowing: () => {},
-      exportGpx: (x) => exported.push(x),
-    });
-    const action = sync(p.detail(hitFor(r))).actions?.find((a) => a.label === "Export GPX");
-    action!.run();
+    const d = sync(p.detail(hitFor(r)));
+    act(d, "GPX")!.run();
     expect(exported).toEqual([r]);
-    expect(sync(providerOver().detail(hitFor(r))).actions?.find((a) => a.label === "Export GPX")).toBeUndefined();
+    act(d, "Rename")!.form!.submit({ name: "Home" });
+    expect(named).toEqual(["Home"]);
+    expect(act(sync(p.detail(hitFor(route({ id: GO_HERE_ROUTE_ID })))), "Rename")).toBeUndefined();
   });
 });
 

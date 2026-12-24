@@ -1,7 +1,7 @@
 // The ROUTE PLANNER seam: an auto-router a plugin can register (the
 // `autorouting` plugin). Present, the app's route verbs go through it — "Go
-// here" opens it with that target, opening or starting a route uses it too; absent, they fall back to the core's own: a straight-line "Go to"
-// and the manual editor (features/routeDraw). Reactive, so what reads it
+// here" opens it with that target, and it is the only route editor. Absent,
+// "Go to" is a straight line and routes can't be edited. Reactive, so what reads it
 // (the route list, the info card, the "Go here" button) follows a
 // registration.
 

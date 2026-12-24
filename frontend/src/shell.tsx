@@ -6,7 +6,6 @@ import Moon from "lucide-solid/icons/moon";
 import RouteIcon from "lucide-solid/icons/route";
 import Sailboat from "lucide-solid/icons/sailboat";
 import Settings from "lucide-solid/icons/settings";
-import Spline from "lucide-solid/icons/spline";
 import Ship from "lucide-solid/icons/ship";
 import TriangleAlert from "lucide-solid/icons/triangle-alert";
 import { onCleanup, onMount, type Accessor, type Component, type ParentComponent } from "solid-js";
@@ -50,16 +49,6 @@ export interface MenuDeps {
 }
 
 const many = (n: () => number) => () => (n() > 0 ? String(n()) : "");
-
-/** With a route planner the drawing tool is no tool of its own (its mode is
- * hidden); it still has its place among them. */
-export const drawRouteItem = (run: () => void): MenuItem => ({
-  id: "draw-route",
-  group: "chart",
-  label: "Draw route",
-  icon: () => <Spline size={24} aria-hidden="true" />,
-  run,
-});
 
 /** Static: what changes is read inside. */
 export const shellMenu = (d: MenuDeps): readonly MenuItem[] => [

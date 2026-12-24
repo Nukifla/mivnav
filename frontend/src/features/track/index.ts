@@ -23,11 +23,11 @@ export interface TrackDeps extends TrackClientOptions {
    * instead of a poll period plus the history plugin's lag behind it. */
   self?: Accessor<Vessel | null>;
   /** Enables "Make route from track": where to save, how to tell, and how
-   * to open the result in the manual route editor. */
+   * to open the result in the route planner. */
   routes?: {
     client: RoutesClient;
     notify?: (n: Notice) => void;
-    edit?: (r: Route) => void;
+    edit?: () => ((r: Route) => void) | undefined;
     mintId?: () => string;
   };
 }
@@ -83,7 +83,7 @@ export function createTrack(deps: TrackDeps): TrackFeature {
           client: routes.client,
           mintId: routes.mintId ?? mintUuid,
           notify: routes.notify,
-          edit: routes.edit,
+          edit: routes.edit?.(),
         })
     : undefined;
 

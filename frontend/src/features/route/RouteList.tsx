@@ -28,12 +28,6 @@ export interface RouteListProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   routes: RoutesModel;
-  /** The MANUAL editor (features/routeDraw): open a route in it, or start a
-   * blank one. With no route planner (core/routePlanner.ts) these are the
-   * list's open/New; with one, the planner's editor keeps those and this is a
-   * row's "Edit points". */
-  editPoints?: (route: Route) => void;
-  newManual?: () => void;
   /** "Make route from track" (features/track) — absent hides the button. */
   fromTrack?: () => void;
   /** Open the leg table on a route (features/legTable) — absent hides it. */
@@ -73,7 +67,7 @@ const RouteList: Component<RouteListProps> = (props) => {
 
   // Tapping a row SHOWS the route on the chart, framed — looking at a route
   // is the common case, and must not drop you into an editor. Edit is a button.
-  const canNew = () => !!routePlanner() || !!props.newManual;
+  const canNew = () => !!routePlanner();
 
   const open = (r: Route) => {
     if (r.waypoints.length === 0) return;
@@ -83,22 +77,14 @@ const RouteList: Component<RouteListProps> = (props) => {
 
   const edit = (r: Route) => {
     const planner = routePlanner();
-    if (planner) planner.editRoute(r);
-    else if (props.editPoints) props.editPoints(r);
-    else return;
-    props.onOpenChange(false);
-  };
-
-  const editPoints = (r: Route) => {
-    props.editPoints?.(r);
+    if (!planner) return;
+    planner.editRoute(r);
     props.onOpenChange(false);
   };
 
   // Works even while a route is being followed — the new draft is separate.
   const startNew = () => {
-    const planner = routePlanner();
-    if (planner) planner.newRoute();
-    else props.newManual?.();
+    routePlanner()?.newRoute();
     props.onOpenChange(false);
   };
 
@@ -168,7 +154,7 @@ const RouteList: Component<RouteListProps> = (props) => {
         fallback={
           <p class="px-1 py-4 text-center text-sm text-fg-3">
             {canNew()
-              ? "No saved routes yet. Tap New route to draw one."
+              ? "No saved routes yet. Tap New route to make one."
               : "No saved routes yet."}
           </p>
         }
@@ -295,7 +281,7 @@ const RouteList: Component<RouteListProps> = (props) => {
                       <Download size={13} aria-hidden="true" />
                       GPX
                     </button>
-                    <Show when={routePlanner() || props.editPoints}>
+                    <Show when={routePlanner()}>
                       <button
                         type="button"
                         class={btn}
@@ -307,21 +293,6 @@ const RouteList: Component<RouteListProps> = (props) => {
                       >
                         <Pencil size={13} aria-hidden="true" />
                         Edit
-                      </button>
-                    </Show>
-                    {/* Beside the planner's editor: hand-edit the points. */}
-                    <Show when={routePlanner() && props.editPoints}>
-                      <button
-                        type="button"
-                        class={btn}
-                        title="Move, add or delete points by hand"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          editPoints(r);
-                        }}
-                      >
-                        <Pencil size={13} aria-hidden="true" />
-                        Edit points
                       </button>
                     </Show>
                     {/* Not planner-gated, unlike the editor's own Stop following. */}

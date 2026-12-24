@@ -62,6 +62,10 @@ export interface InfoHit {
    * live (see `InfoProvider.locate` for a moving subject). "About": a depth
    * area itself has no position, but a hit on it does — the tapped spot. */
   lngLat?: InfoPoint;
+  /** False: the subject is no place to go to (a route's line), so the panel
+   * leaves out the tapped position and what can be done there (Go here, Mark,
+   * Measure). */
+  pointTools?: false;
   /** Provider-private, opaque to everything here — the emitting provider may
    * stash what `detail` needs. Absent for list/search-built hits, so `detail`
    * must not require it. */
@@ -136,12 +140,12 @@ export interface InfoNote {
 }
 
 /**
- * A provider-owned action button on a resolved hit — "Edit route". Distinct
+ * A provider-owned action button on a resolved hit — "Edit". Distinct
  * from the per-POINT actions (Go here / Measure): this is the SUBJECT'S OWN
  * verb, rendered generically without the panel learning what it does.
  */
 export interface InfoAction {
-  /** The button label, e.g. "Edit route". A short verb phrase. */
+  /** The button label, e.g. "Edit". A short verb phrase. */
   label: string;
   /** An optional leading icon; honours `InfoIconProps.class` like every info
    * icon. Absent → a label-only button. */
@@ -149,6 +153,8 @@ export interface InfoAction {
   /** Perform the action. Runs in the panel's context; the panel then closes,
    * unless `keepOpen`. */
   run: () => void;
+  /** The one thing most likely wanted: drawn as the main button. */
+  primary?: boolean;
   /** Leave the panel open: the action changes what the panel shows. */
   keepOpen?: boolean;
   /** Ask first: the button gives way to this question with its own confirm
@@ -201,13 +207,16 @@ export interface InfoDetail {
    * part of the record itself, so a note that is still loading, failed or
    * was never offered cannot take them away. */
   links?: readonly InfoLink[];
-  /** Subject-level action buttons (the route's "Edit route"). Rendered under the
+  /** Subject-level action buttons (the route's "Edit"). Rendered under the
    * header, above the record — provider-owned, so the panel routes them like
    * `detail` and never learns what any of them do. */
   actions?: readonly InfoAction[];
   /** The same, for an action that is rarely wanted: rendered last, under the
    * record, so it doesn't push the record down. */
   footerActions?: readonly InfoAction[];
+  /** Both sets as even rows of small buttons across the card, like the
+   * pressed-point tools: for a subject with many short actions. */
+  evenActions?: boolean;
 }
 
 /**

@@ -8,13 +8,7 @@ import DockPanel from "../../core/chrome/DockPanel";
 import { useBackDismiss } from "../../core/chrome/backStack";
 import { isCompact } from "../../core/media";
 import { formatDuration, formatRange, padDeg } from "../../core/format";
-import {
-  parseDatetimeLocal,
-  parsePlanSpeed,
-  stepPlanSpeed,
-  toDatetimeLocal,
-} from "../route/planSheet";
-import { departIso, formatWhen, pointLabel, type LegRowData } from "./table";
+import { formatWhen, pointLabel, type LegRowData } from "./table";
 import type { LegTableModel } from "./index";
 
 // The leg table's surface. PHONE: a non-modal bottom sheet, opening with the
@@ -40,8 +34,6 @@ const Cell: Component<{ label: string; value: string; title?: string }> = (c) =>
 export interface LegTableFollow {
   /** Is `route` the one being followed? Then there is nothing to start. */
   following: (route: Route) => boolean;
-  /** Why Follow can't run right now (an unsaved draft), or null. */
-  blocked: () => string | null;
   run: (route: Route) => void;
 }
 
@@ -68,8 +60,7 @@ const LegTableBody: Component<{ model: LegTableModel; follow?: LegTableFollow }>
             <button
               type="button"
               class={`${btn} shrink-0 gap-1 border-accent/50! text-accent!`}
-              disabled={!!props.follow!.blocked()}
-              title={props.follow!.blocked() ?? "Follow from the nearest leg ahead of the boat"}
+              title="Follow from the nearest leg ahead of the boat"
               onClick={() => props.follow!.run(r()!)}
             >
               <Navigation size={13} aria-hidden="true" />
@@ -77,9 +68,6 @@ const LegTableBody: Component<{ model: LegTableModel; follow?: LegTableFollow }>
             </button>
           </Show>
         </div>
-        <Show when={props.follow && r() && !props.follow.following(r()!) && props.follow.blocked()}>
-          {(why) => <div class="mt-0.5 text-[11px] text-fg-3">{why()}</div>}
-        </Show>
         <Show when={t()?.live}>
           {(l) => (
             <div class="mt-0.5 font-mono text-[11px] text-accent tabular-nums">
@@ -108,69 +96,15 @@ const LegTableBody: Component<{ model: LegTableModel; follow?: LegTableFollow }>
             </>
           )}
         </Show>
-        <Show when={!m.editable()}>
-          <Cell label="Speed" value={`${speed().toFixed(1)} kn`} />
-          <div class="col-span-2">
-            <Cell label="Departure" value={departLabel()} />
-          </div>
-        </Show>
-      </div>
-
-      {/* Editor only: planned speed and departure are draft edits (one undo
-          step each, saved on Done). */}
-      <Show when={m.editable()}>
-        <div data-no-drag class="flex flex-wrap items-end gap-x-3 gap-y-2">
-          <div>
-            <div class="font-mono text-[10px] font-bold tracking-[0.06em] text-fg-3 uppercase">Speed</div>
-            <div class="mt-0.5 flex items-center gap-1">
-              <button type="button" class={btn} aria-label="Slower" onClick={() => m.setPlanSpeed(stepPlanSpeed(speed(), -1))}>
-                −
-              </button>
-              <input
-                type="text"
-                inputmode="decimal"
-                aria-label="Planned speed, knots"
-                class="w-[4.5ch] rounded-md border border-line bg-chrome-2 px-1 py-1 text-center font-mono font-semibold text-fg tabular-nums focus-ring"
-                value={speed().toFixed(1)}
-                onChange={(e) => {
-                  const next = parsePlanSpeed(e.currentTarget.value, speed());
-                  e.currentTarget.value = next.toFixed(1);
-                  m.setPlanSpeed(next);
-                }}
-              />
-              <button type="button" class={btn} aria-label="Faster" onClick={() => m.setPlanSpeed(stepPlanSpeed(speed(), 1))}>
-                +
-              </button>
-              <span class="pl-0.5 text-fg-2">kn</span>
-            </div>
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="font-mono text-[10px] font-bold tracking-[0.06em] text-fg-3 uppercase">Departure</div>
-            <div class="mt-0.5 flex items-center gap-1">
-              <input
-                type="datetime-local"
-                aria-label="Departure time"
-                class="min-w-0 flex-1 rounded-md border border-line bg-chrome-2 px-1.5 py-1 font-mono text-[12px] text-fg focus-ring"
-                value={t()?.departMs != null ? toDatetimeLocal(t()!.departMs!) : ""}
-                onChange={(e) => m.setDepartAt(departIso(parseDatetimeLocal(e.currentTarget.value)))}
-              />
-              <button
-                type="button"
-                class={btn}
-                disabled={t()?.departMs == null}
-                title="Leave now: ETAs count from the current time"
-                onClick={() => m.setDepartAt(null)}
-              >
-                Now
-              </button>
-            </div>
-          </div>
+        <Cell label="Speed" value={`${speed().toFixed(1)} kn`} />
+        <div class="col-span-2">
+          <Cell label="Departure" value={departLabel()} />
         </div>
-      </Show>
+      </div>
 
       <Show
         when={(t()?.rows.length ?? 0) > 0}
-        fallback={<p class="py-3 text-center text-fg-3">Place two points to see the legs.</p>}
+        fallback={<p class="py-3 text-center text-fg-3">This route has no legs.</p>}
       >
         <div role="list" aria-label="Legs" class="flex flex-col">
           <div
@@ -224,8 +158,7 @@ const LegTableBody: Component<{ model: LegTableModel; follow?: LegTableFollow }>
 const LegTableSheet: Component<{ model: LegTableModel; follow?: LegTableFollow }> = (props) => {
   const m = props.model;
   useBackDismiss(m.open, () => m.close());
-  // Rest above the mode pill (opened from the editor: Undo / Redo / Done and
-  // the X stay reachable) and the MOB button (never covered). Measured on
+  // Rest above the mode pill and the MOB button (never covered). Measured on
   // open and on resize.
   const [floorInset, setFloorInset] = createSignal(0);
   createEffect(() => {

@@ -22,7 +22,6 @@ import Copy from "lucide-solid/icons/copy";
 import MapPinPlus from "lucide-solid/icons/map-pin-plus";
 import Navigation from "lucide-solid/icons/navigation";
 import Ruler from "lucide-solid/icons/ruler";
-import RouteIcon from "lucide-solid/icons/route";
 import X from "lucide-solid/icons/x";
 import { copyText } from "../clipboard";
 import { formatCoordinate } from "../coordinate";
@@ -350,7 +349,7 @@ export function goHereGate(following: boolean, armed: boolean, planner: boolean)
  * once a second on a live vessel with new action objects, so anything keyed on
  * the object rebuilds the button mid-press. The mouse-up then lands on a new
  * element, no click fires, and the tap is lost. See `ActionButtons`. */
-const ActionButton: Component<{ action: Accessor<InfoAction>; onClose: () => void }> = (props) => {
+const ActionButton: Component<{ action: Accessor<InfoAction>; even?: boolean; onClose: () => void }> = (props) => {
   const [asking, setAsking] = createSignal(false);
   // Drafts held here, opened from the action once: `detail` re-resolving while
   // someone types must not reset their text.
@@ -465,7 +464,8 @@ const ActionButton: Component<{ action: Accessor<InfoAction>; onClose: () => voi
       fallback={
         <button
           type="button"
-          class="hi-b"
+          class={props.even ? "hi-t" : "hi-b"}
+          classList={{ "hi-ink": props.action().primary }}
           onClick={open}
         >
           <Show when={props.action().icon}>
@@ -501,12 +501,13 @@ const ActionButton: Component<{ action: Accessor<InfoAction>; onClose: () => voi
 /** A detail's action buttons. `Index`, not `For`: see `ActionButton`. */
 const ActionButtons: Component<{
   actions: readonly InfoAction[] | undefined;
+  even?: boolean;
   onClose: () => void;
 }> = (props) => (
   <Show when={props.actions?.length}>
-    <div class="hi-btns">
+    <div class={props.even ? "hi-tools hi-even" : "hi-btns"}>
       <Index each={props.actions}>
-        {(action) => <ActionButton action={action} onClose={props.onClose} />}
+        {(action) => <ActionButton action={action} even={props.even} onClose={props.onClose} />}
       </Index>
     </div>
   </Show>
@@ -551,8 +552,6 @@ export const HitSlide: Component<{
   measureFrom?: (from: InfoPoint) => void;
   /** Drop a new mark here; the new mark opens its own panel. */
   addMark?: (at: InfoPoint) => void;
-  /** Start the manual route editor with this (open-water) point as point 1. */
-  newRouteFrom?: (at: InfoPoint) => void;
   /** The icon is already shown above (the phone's strip). */
   noIcon?: boolean;
   /** Show a close button: the PC and tablet card, which can't be swiped away. */
@@ -564,7 +563,8 @@ export const HitSlide: Component<{
   const detail = createHitDetail(props.providers, props.hit);
   const notes = createHitNotes(props.hit, detail);
 
-  const target = (): InfoPoint | undefined => props.hit()?.lngLat;
+  const target = (): InfoPoint | undefined =>
+    props.hit()?.pointTools === false ? undefined : props.hit()?.lngLat;
   const label = () => detail()?.title ?? props.hit()?.title;
   const canGo = () => (props.canGoHere ? props.canGoHere() : true);
   const following = () => (props.isFollowing ? props.isFollowing() : false);
@@ -600,15 +600,6 @@ export const HitSlide: Component<{
     if (!at || !props.addMark) return;
     props.addMark(at);
   };
-  // Open water only: anything else has a subject of its own to act on. A route
-  // planner does by-hand routes too: one way in, not two.
-  const canNewRoute = () => !!props.newRouteFrom && !routePlanner() && props.hit()?.providerId === POINT_PROVIDER_ID;
-  const newRoute = () => {
-    const at = target();
-    if (!at || !props.newRouteFrom) return;
-    props.newRouteFrom(at);
-    props.onClose();
-  };
 
   return (
     <div class="hi-slide">
@@ -639,9 +630,9 @@ export const HitSlide: Component<{
           </div>
         )}
       </Show>
-      {/* The subject's own actions (e.g. the route's "Edit route"), carried on
+      {/* The subject's own actions (e.g. the route's "Edit"), carried on
           the detail — each hands the chart back, closing the panel after. */}
-      <ActionButtons actions={detail()?.actions} onClose={props.onClose} />
+      <ActionButtons actions={detail()?.actions} even={detail()?.evenActions} onClose={props.onClose} />
       {/* Hidden when the subject has no point to aim at (a live vessel has no
           coordinate to name); each button appears only when its handler is wired. */}
       <Show when={target()}>
@@ -674,12 +665,6 @@ export const HitSlide: Component<{
                     Mark
                   </button>
                 </Show>
-                <Show when={canNewRoute()}>
-                  <button type="button" class="hi-t" title="New route from here" onClick={newRoute}>
-                    <RouteIcon size={15} aria-hidden="true" />
-                    Route
-                  </button>
-                </Show>
                 <Show when={props.measureFrom}>
                   <button type="button" class="hi-t" title="Measure from here" onClick={measure}>
                     <Ruler size={15} aria-hidden="true" />
@@ -699,7 +684,7 @@ export const HitSlide: Component<{
       <div class="hi-body">
         <HitDetailBody detail={detail()} notes={notes()} />
       </div>
-      <ActionButtons actions={detail()?.footerActions} onClose={props.onClose} />
+      <ActionButtons actions={detail()?.footerActions} even={detail()?.evenActions} onClose={props.onClose} />
     </div>
   );
 };
@@ -769,7 +754,6 @@ export const HitCarousel: Component<{
   isFollowing?: Accessor<boolean>;
   measureFrom?: (from: InfoPoint) => void;
   addMark?: (at: InfoPoint) => void;
-  newRouteFrom?: (at: InfoPoint) => void;
 }> = (props) => {
   const sheet = useSheetDrag();
   const [pitch, setPitch] = createSignal(0);
@@ -858,7 +842,6 @@ export const HitCarousel: Component<{
                   isFollowing={props.isFollowing}
                   measureFrom={props.measureFrom}
                   addMark={props.addMark}
-                  newRouteFrom={props.newRouteFrom}
                   noIcon
                   onClose={() => props.state.close()}
                 />

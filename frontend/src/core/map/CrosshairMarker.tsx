@@ -1,5 +1,5 @@
 // The map crosshair ring, shared by MapView's markers (weather pin, go-to
-// pin) and the manual route editor's centre crosshair (features/routeDraw).
+// pin).
 
 import type { Component } from "solid-js";
 import { MARKER_HALO } from "../style/colors";

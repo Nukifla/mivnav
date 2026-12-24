@@ -1,8 +1,7 @@
 // THE LEG TABLE: a route's legs in a list — from → to, bearing, distance,
-// running total, ETA — with the passage totals above. Opened from the manual
-// editor (on its DRAFT: planned speed and departure are editable there, and a
-// row selects that leg) or on a SAVED route (read-only, from the route card
-// or the route list; a row frames that leg and the preview overlay bands it).
+// running total, ETA — with the passage totals above. Opened on a SAVED route
+// from the route card or the route list; a row frames that leg and the preview
+// overlay bands it.
 //
 // When the route is the one being followed and there is a fix, the ETAs count
 // from the boat (./table.ts, LIVE).
@@ -18,35 +17,26 @@ import { knotsFromMs } from "../../core/cpa";
 import { isCompact, prefersReducedMotion } from "../../core/media";
 import { measureObscured } from "../../core/chrome/Sheet";
 import { defineFeature, type AppFeature } from "../../core/chrome/feature";
-import type { RouteDrawModel } from "../routeDraw";
-import { legMidpoint, legTable, type LegTableData, type LiveFix } from "./table";
+import { legTable, type LegTableData, type LiveFix } from "./table";
 import { createLegTableOverlay, type LegTablePreview } from "./overlay";
-
-export type LegTableTarget = { kind: "draft" } | { kind: "saved"; id: string } | null;
 
 export interface LegTableModel {
   open: Accessor<boolean>;
-  /** The table's route: the editor's draft, or the saved route by id. */
+  /** The table's route. */
   route: Accessor<Route | null>;
   table: Accessor<LegTableData | null>;
-  /** Editing is the editor's: speed and departure are draft edits there. */
-  editable: Accessor<boolean>;
-  /** The highlighted leg (the editor's selected leg, or the last row tapped). */
+  /** The highlighted leg: the last row tapped. */
   selectedLeg: Accessor<number | null>;
   /** The clock the table was computed at (ticks while open). */
   now: Accessor<number>;
-  openDraft(): void;
   openRoute(route: Route): void;
   close(): void;
-  /** A row tapped: select (editor) / band (saved) the leg and frame it. */
+  /** A row tapped: band the leg and frame it. */
   pick(leg: number): void;
-  setPlanSpeed(kn: number): void;
-  setDepartAt(iso: string | null): void;
 }
 
 export interface LegTableDeps {
   client: RoutesClient;
-  routeDraw: RouteDrawModel;
   /** The own ship — position and SOG for a followed route's live ETAs. */
   self: Accessor<Vessel | null | undefined>;
   /** Injectable clock for tests. */
@@ -58,18 +48,16 @@ const TICK_MS = 20_000;
 
 export function createLegTable(deps: LegTableDeps): { feature: AppFeature; model: LegTableModel } {
   const clock = deps.clock ?? Date.now;
-  const [target, setTarget] = createSignal<LegTableTarget>(null);
-  const [savedLeg, setSavedLeg] = createSignal<number | null>(null);
+  const [target, setTarget] = createSignal<string | null>(null);
+  const [selectedLeg, setSelectedLeg] = createSignal<number | null>(null);
   const [now, setNow] = createSignal(clock());
 
   const route = createMemo<Route | null>(() => {
-    const t = target();
-    if (!t) return null;
-    if (t.kind === "draft") return deps.routeDraw.draft();
-    return deps.client.routes().find((r) => r.id === t.id) ?? null;
+    const id = target();
+    return id === null ? null : (deps.client.routes().find((r) => r.id === id) ?? null);
   });
 
-  // The editor closed under its table, or the saved route was deleted: close.
+  // The route was deleted: close.
   createEffect(() => {
     if (target() && !route()) setTarget(null);
   });
@@ -97,15 +85,6 @@ export function createLegTable(deps: LegTableDeps): { feature: AppFeature; model
     const r = route();
     return r ? legTable(r, now(), live()) : null;
   });
-
-  const selectedLeg = (): number | null => {
-    const t = target();
-    if (t?.kind === "draft") {
-      const s = deps.routeDraw.selection();
-      return s?.kind === "leg" ? s.leg : null;
-    }
-    return t ? savedLeg() : null;
-  };
 
   // ── Framing ──────────────────────────────────────────────────────────────
   let map: MLMap | undefined;
@@ -135,16 +114,15 @@ export function createLegTable(deps: LegTableDeps): { feature: AppFeature; model
   };
 
   const preview = (): LegTablePreview | null => {
-    const t = target();
     const r = route();
-    if (t?.kind !== "saved" || !r) return null;
+    if (!r) return null;
     // The followed route is drawn by the route display already.
     const drawn = deps.client.active()?.route_id === r.id;
-    return { route: r, line: !drawn, leg: savedLeg() };
+    return { route: r, line: !drawn, leg: selectedLeg() };
   };
 
-  // A boolean MEMO: `route()` is a new object per 5 s poll and per draft
-  // edit, and a plain accessor would re-run everything keyed on `open` —
+  // A boolean MEMO: `route()` is a new object per 5 s poll,
+  // and a plain accessor would re-run everything keyed on `open` —
   // the back-stack's registration included (one history entry per re-run).
   const open = createMemo(() => target() !== null && route() !== null);
 
@@ -152,38 +130,21 @@ export function createLegTable(deps: LegTableDeps): { feature: AppFeature; model
     open,
     route,
     table,
-    editable: () => target()?.kind === "draft",
     selectedLeg,
     now,
-    openDraft() {
-      if (!deps.routeDraw.active()) return;
-      setTarget({ kind: "draft" });
-    },
     openRoute(r) {
-      setSavedLeg(null);
-      setTarget({ kind: "saved", id: r.id });
+      setSelectedLeg(null);
+      setTarget(r.id);
     },
     close() {
       setTarget(null);
-      setSavedLeg(null);
+      setSelectedLeg(null);
     },
     pick(leg) {
-      const t = target();
       const r = route();
-      if (!t || !r || leg < 0 || leg >= r.waypoints.length - 1) return;
-      if (t.kind === "draft") {
-        const at = legMidpoint(r, leg);
-        if (at) deps.routeDraw.select({ kind: "leg", leg, at });
-      } else {
-        setSavedLeg(leg);
-      }
+      if (!r || leg < 0 || leg >= r.waypoints.length - 1) return;
+      setSelectedLeg(leg);
       frame(r, leg);
-    },
-    setPlanSpeed(kn) {
-      if (target()?.kind === "draft") deps.routeDraw.setPlanSpeed(kn);
-    },
-    setDepartAt(iso) {
-      if (target()?.kind === "draft") deps.routeDraw.setDepartAt(iso);
     },
   };
 

@@ -17,7 +17,7 @@ import { pickRouteByName } from "./commands";
 
 const wp = (id: string, lon: number, lat: number, name = "") => ({ id, name, lon, lat, stop: true });
 
-/** A route as the manual editor saves it: every point a stop, no `approximate`. */
+/** A route as drawn by hand: every point a stop, no `approximate`. */
 const manual = (id = "m1", name = "Manual"): Route => ({
   id,
   name,
@@ -338,7 +338,7 @@ describe("Go to — the straight line (no autorouter)", () => {
 });
 
 describe("the route card's follow controls", () => {
-  test("followed: Next/Previous/Start at/Stop, the target marked; none of it planner-gated", async () => {
+  test("followed: Stop/Next/Steer to, the target marked; none of it planner-gated", async () => {
     await createRoot(async (dispose) => {
       const h = harness({ lng: 0, lat: 0 });
       await h.model.follow(h.client.routes()[0]!); // target b
@@ -346,15 +346,13 @@ describe("the route card's follow controls", () => {
       const hit = { providerId: "routes", id: "m1", priority: "regulated", precision: "line", title: "Manual", payload: h.client.routes()[0] } as const;
       const d = provider.detail!(hit as never) as { actions: InfoAction[]; sections: { rows: { label: string; value: string }[] }[] };
       const labels = d.actions.map((a) => a.label);
-      expect(labels).toEqual(expect.arrayContaining(["Next waypoint", "Previous waypoint", "Start at…", "Stop following"]));
-      expect(labels).not.toContain("Follow");
-      expect(d.sections[0]!.rows.find((r) => r.label === "Next")!.value).toBe("WP 2 (2 of 4)");
-      expect(d.sections[1]!.rows[1]!.label).toBe("→ WP 2");
-      d.actions.find((a) => a.label === "Next waypoint")!.run();
+      expect(labels).toEqual(["Stop", "Next", "Steer to…"]);
+      expect(d.sections[0]!.rows.find((r) => r.label === "Next")!.value).toBe("Point 2");
+      d.actions.find((a) => a.label === "Next")!.run();
       await new Promise((r) => setTimeout(r, 0));
       expect(h.model.activeWaypoint()).toBe("m1-c");
-      const startAt = d.actions.find((a) => a.label === "Start at…")!;
-      expect(startAt.form!.submitLabel).toBe("Start here");
+      const startAt = d.actions.find((a) => a.label === "Steer to…")!;
+      expect(startAt.form!.submitLabel).toBe("Steer here");
       startAt.form!.submit({ wp: "m1-a" });
       await new Promise((r) => setTimeout(r, 0));
       expect(h.model.activeWaypoint()).toBe("m1-a");

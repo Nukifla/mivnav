@@ -150,7 +150,7 @@ const fileBase = (fileName: string | undefined): string =>
   clampName((fileName ?? "").replace(/^.*[\\/]/, "").replace(/\.gpx$/i, ""));
 
 /** Build a store-ready route from points — each gets a fresh id, its name
- * clamped. Manual-editor shaped: every point a deliberately placed one. */
+ * clamped. As if drawn by hand: every point a deliberately placed one. */
 export function buildRoute(
   name: string,
   points: readonly (LatLon & { name?: string })[],
