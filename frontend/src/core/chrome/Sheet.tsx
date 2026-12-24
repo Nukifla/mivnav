@@ -185,8 +185,13 @@ export function sheetSnaps(args: {
   sheetHeight: number;
   peekHeight: number;
   hasPeek: boolean;
+  /** With `detents`: never rest showing less than this many px. */
+  minShown?: number;
 }): number[] {
-  if (args.detents) return snapOffsets(args.detents, args.sheetHeight);
+  if (args.detents) {
+    const most = Math.max(0, args.sheetHeight - (args.minShown ?? 0));
+    return [...new Set(snapOffsets(args.detents, args.sheetHeight).map((o) => Math.min(o, most)))];
+  }
   if (args.hasPeek) {
     const p = Math.max(0, args.sheetHeight - args.peekHeight);
     return p > 0 ? [0, p] : [0];
@@ -312,6 +317,8 @@ interface PhoneSheetProps {
   bottomInset: number;
   z: number;
   bodyClass: string;
+  phoneClass: string;
+  minShown?: number;
   children: JSX.Element;
 }
 
@@ -343,6 +350,7 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
       sheetHeight: sheetHeight(),
       peekHeight: peekH(),
       hasPeek: hasPeek(props.peek),
+      minShown: props.minShown,
     });
   const lowestOffset = (): number => lowestSnap(snaps());
 
@@ -501,7 +509,7 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
               contentEl = el;
               observe(el);
             }}
-            class={containerClass()}
+            class={`${containerClass()} ${props.phoneClass}`}
             style={contentStyle()}
             onTransitionEnd={ee.handleTransitionEnd}
           >
@@ -665,6 +673,11 @@ export interface SheetProps {
   z?: number;
   /** Scroll-body class override — a couple of surfaces pad differently. */
   bodyClass?: string;
+  /** Non-modal phone sheet only: classes added to the sheet itself. */
+  phoneClass?: string;
+  /** With `detents`: the lowest one still shows this many px, or all of a
+   *  shorter sheet. */
+  minShown?: number;
   children: JSX.Element;
 }
 
@@ -729,6 +742,8 @@ const Sheet: Component<SheetProps> = (props) => {
         bottomInset={props.bottomInset ?? 0}
         z={props.z ?? SHEET_Z.mode}
         bodyClass={props.bodyClass ?? DEFAULT_BODY_CLASS}
+        phoneClass={props.phoneClass ?? ""}
+        minShown={props.minShown}
       >
         {props.children}
       </PhoneSheet>

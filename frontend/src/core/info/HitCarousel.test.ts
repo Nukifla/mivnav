@@ -14,8 +14,19 @@
 
 import { describe, expect, test } from "bun:test";
 import { batch, createRoot, createSignal } from "solid-js";
-import { copyStatusLabel, createHitNotes, createNoteState, goHereGate, noteError } from "./HitCarousel";
+import { copyStatusLabel, createHitNotes, createNoteState, goHereGate, measureParts, noteError } from "./HitCarousel";
 import type { InfoDetail, InfoHit, InfoNote } from "./types";
+
+describe("measureParts (a subtitle shown as a big number)", () => {
+  test("only a bare measure counts", () => {
+    expect(measureParts("6.5 m")).toEqual({ value: "6.5", unit: "m" });
+    expect(measureParts("5–10 m")).toEqual({ value: "5–10", unit: "m" });
+    expect(measureParts("Strander Bucht")).toBeUndefined();
+    expect(measureParts("Fl R 3s 29m")).toBeUndefined();
+    expect(measureParts("12 m, dangerous")).toBeUndefined();
+    expect(measureParts(undefined)).toBeUndefined();
+  });
+});
 
 describe("copyStatusLabel (the copy row's verdict)", () => {
   test("idle says nothing — the row is showing its own value", () => {
