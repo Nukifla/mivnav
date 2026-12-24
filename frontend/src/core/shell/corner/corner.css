@@ -251,6 +251,18 @@
 .cc-tool :is(.cc-act, .cc-ink):disabled {
   opacity: 0.45;
 }
+.cc-note {
+  max-width: min(340px, calc(100vw - 82px));
+  /* Beside Follow, not under it. */
+  margin: 0 56px 0 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--color-notice);
+  color: var(--color-chrome);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
 .cc-acts {
   display: flex;
   gap: 8px;
@@ -266,8 +278,16 @@
 
 /* In the PC's strip. */
 .pc-strip .cc-tool {
+  position: relative;
   flex: none;
   margin: 0 6px;
+}
+.pc-strip .cc-note {
+  position: absolute;
+  right: 0;
+  margin: 0 12px 0 0;
+  bottom: calc(100% + 12px);
+  width: max-content;
 }
 .pc-strip .cc-tool:not(.cc-on) {
   display: none;

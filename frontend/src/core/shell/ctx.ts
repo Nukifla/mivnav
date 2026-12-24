@@ -56,6 +56,10 @@ export interface ShellCtx {
   show: (instrumentId: string) => void;
   /** Bumped by `show`: the page to turn to. */
   request: Accessor<{ tab: string; n: number } | undefined>;
+  /** Open the bar at the top in full: the anchor, or the route. */
+  showBar: () => void;
+  /** Bumped by `showBar`. */
+  barAsked: Accessor<number>;
   /** The chart's corner buttons and the menu. */
   corner: Corner;
   /** Px the bar and the alarms take at the top, at rest. */

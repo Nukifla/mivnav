@@ -23,6 +23,8 @@ export const ROWS_H = 104;
 export const RULE_Y = 60;
 /** Kept free of the bar under it, so the chart is never shut out. */
 const KEEP_CLEAR = 96;
+/** Between two rows of buttons, as in nav.css. */
+const BUTTON_GAP = 7;
 
 export interface Geo {
   w: number;
@@ -36,6 +38,8 @@ export interface Geo {
   full: number;
   row: number;
   button: number;
+  /** Height of all the buttons, in one row or two. */
+  buttons: number;
   cy: number;
   /** The arrow's box: left, width, height. */
   px: number;
@@ -76,10 +80,11 @@ export function layout(o: { avail: number; height: number; pc: boolean; phone: b
   const head = two ? (pc ? 86 : ROWS_H) : pc ? 48 : ROW_H;
   const row = pc ? 27 : 44;
   const button = pc ? 32 : 56;
+  const buttons = two && o.content.kind === "anchor" ? 2 * button + BUTTON_GAP : button;
   const body = o.content.kind === "anchor" ? (two ? 132 : 128) : Math.max(1, o.content.rows) * row;
-  const need = (two ? 90 + body : Math.max(pc ? 116 : 128, body) + 14) + button + (pc ? 20 : 34);
+  const need = (two ? 90 + body : Math.max(pc ? 116 : 128, body) + 14) + buttons + (pc ? 20 : 34);
   const room = o.height - head - KEEP_CLEAR;
-  const full = Math.max(button + 90, Math.min(need, Math.floor(room)));
+  const full = Math.max(buttons + 90, Math.min(need, Math.floor(room)));
   const cy = two ? (pc ? 27 : 33) : (head + 6) / 2;
   const px = pc ? 8 : 10;
   const pw = pc ? 78 : narrow ? 79 : two ? 84 : 92;
@@ -90,7 +95,7 @@ export function layout(o: { avail: number; height: number; pc: boolean; phone: b
   const ex = two ? nx : w - (pc ? 36 : 14) - (pc ? 54 : 62);
   const tx = two ? px + 4 : ex - (pc ? 78 : 90);
   return {
-    w, pc, two, narrow, head, full, row, button, cy, px, pw, ph, dx, fs, nx, ex, tx,
+    w, pc, two, narrow, head, full, row, button, buttons, cy, px, pw, ph, dx, fs, nx, ex, tx,
     nw: two ? w - nx - 8 : tx - 20 - nx,
     ty: two ? (pc ? 57 : 69) : cy - (pc ? 18 : 20),
     vf: pc ? 18 : 21,

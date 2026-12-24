@@ -203,6 +203,15 @@ def test_arming_after_the_drop_starts_the_watch(api, plugin: FakeAnchorAlarm) ->
     assert plugin.watching and plugin.radius_m == 35.0
 
 
+def test_arming_brings_the_position_along(api, plugin: FakeAnchorAlarm) -> None:
+    """A restarted plugin may have lost it, and would take a bare radius and
+    watch nothing."""
+    snap = {"status": "connected", "self": BOAT, "anchor": {"lat": 55.901, "lng": 12.601}}
+    assert api(plugin, snap).post("/anchor/radius", json={"radiusM": 35}).status_code == 200
+    assert plugin.watched_with == 35.0
+    assert plugin.position == {"latitude": 55.901, "longitude": 12.601}
+
+
 def test_drop_without_a_fix_is_refused_before_it_reaches_the_boat(api, plugin) -> None:
     r = api(plugin, {"status": "connected", "self": None}).post("/anchor/drop", json={})
     assert r.status_code == 409

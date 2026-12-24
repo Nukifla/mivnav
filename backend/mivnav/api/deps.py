@@ -120,6 +120,7 @@ def build_signalk_service(
         extend=extend,
         fix_lost_after=(lambda: gnss().delay_s) if gnss is not None else None,
         recorder=recorder,
+        features_url=cfg.features_url if cfg.enabled else None,
     )
 
 

@@ -23,6 +23,7 @@ import {
 import { anchorFeatures, watchTone } from "./overlay";
 import { createAnchorController, type AnchorController, type TrackFix } from "./client";
 import { alerts, createRegistry, urgencyOf } from "../../core/chrome/registry";
+import { createModeState } from "../../core/chrome/modes";
 import { shouldSound } from "../../core/chrome/alarmSound";
 import type { Anchor, AnchorAlarm, SignalKState, SignalKStatus, Vessel } from "../../core/signalk";
 
@@ -267,6 +268,48 @@ describe("feature wiring", () => {
     t.anchor.placeOnChart(null);
     mode.onClick!({ lngLat: { lng: 12.63, lat: 55.93 } } as never);
     expect(t.controller.calls).toEqual(["move 55.91 12.61 35", "move 55.93 12.63 null"]);
+    t.dispose();
+  });
+
+  /** The new dashboard: a pill while the anchor is up, the bar once it is down. */
+  const withBar = (init: Parameters<typeof fakeSignalK>[0]) => {
+    const t = build(init);
+    const modes = createModeState(t.reg);
+    let shown = 0;
+    t.anchor.bindMode({ enter: modes.enter, leave: modes.leave });
+    t.anchor.bindBar({ on: () => true, show: () => shown++ });
+    return { ...t, modes, shown: () => shown, pill: () => modes.current()!.pill!({ density: "helm" as never }) };
+  };
+
+  test("anchor up: the tool drops it, and hands over to the bar once it is down", () => {
+    const t = withBar({ anchor: {}, self: { ...BOAT_12M_N, id: "self" } as Vessel });
+    t.modes.enter("anchor");
+    expect(t.modes.current()!.solo).toBe(false);
+    expect(t.pill().note).toBeUndefined();
+    const drop = t.pill().actions!.find((a) => a.id === "drop")!;
+    expect(drop.disabled).toBe(false);
+    drop.run();
+    expect(t.controller.calls).toEqual(["drop undefined"]);
+    expect([t.modes.active(), t.shown()]).toEqual(["anchor", 0]);
+    t.setAnchor(DROPPING);
+    expect([t.modes.active(), t.shown()]).toEqual([null, 1]);
+    t.dispose();
+  });
+
+  test("anchor down: the tool just opens the bar", () => {
+    const t = withBar({ anchor: DOWN });
+    t.modes.enter("anchor");
+    expect([t.modes.active(), t.shown()]).toEqual([null, 1]);
+    t.dispose();
+  });
+
+  test("without the plugin or the link it says why, and can't drop", () => {
+    const t = withBar({ anchor: null, self: { ...BOAT_12M_N, id: "self" } as Vessel });
+    t.modes.enter("anchor");
+    expect(t.pill().note).toContain("anchoralarm");
+    expect(t.pill().actions!.every((a) => a.disabled)).toBe(true);
+    t.setStatus("connecting");
+    expect(t.pill().note).toBe("No connection to SignalK.");
     t.dispose();
   });
 

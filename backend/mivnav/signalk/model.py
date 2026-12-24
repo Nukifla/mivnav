@@ -397,6 +397,8 @@ class VesselTracker:
                     # Every own-ship path, unfiltered: each sink does its own
                     # recognise-or-walk (AutopilotState.apply / CourseState.apply).
                     if is_self:
+                        if path == "navigation.position" and isinstance(value, dict):
+                            self._anchor.heard_fix(now)
                         self._autopilot.apply(path, value)
                         self._course.apply(path, value)
                         self._arrival.apply(path, value)
@@ -576,8 +578,8 @@ class VesselTracker:
         arrival = self._arrival.snapshot()
         if arrival is not None:
             result["arrival"] = arrival
-        # Omitted until the anchoralarm plugin has spoken: absent = no
-        # plugin, present without `lat` = anchor up. See `signalk.anchor`.
+        # Absent = no anchoralarm plugin, present without `lat` = anchor up.
+        # See `signalk.anchor`.
         anchor = self._anchor.snapshot()
         if anchor is not None:
             result["anchor"] = anchor

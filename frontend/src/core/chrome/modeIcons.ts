@@ -8,6 +8,7 @@ import type { LucideIcon } from "lucide-solid";
 // its modes' icons (`MivnavPlugin.modeIcons`, src/plugins.ts).
 const MODE_ICON: Record<string, LucideIcon> = {
   anchor: AnchorIcon,
+  "anchor-place": AnchorIcon,
   measure: Ruler,
 };
 

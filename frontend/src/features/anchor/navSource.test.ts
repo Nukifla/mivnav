@@ -12,6 +12,7 @@ function make(start: Record<string, unknown> = { lat: 58, lng: 10, maxRadiusM: 4
   const [age, setAge] = createSignal<number | null>(null);
   const [feedback, setFeedback] = createSignal<AnchorFeedback | null>(null);
   const sent: number[] = [];
+  const moved: (number | null)[] = [];
   const answers: ((r: { status: string; message?: string }) => void)[] = [];
   const signalk = {
     anchor, status, self: () => ({ lat: 58.00028, lng: 10, headingDeg: 350, twaDeg: 20 }),
@@ -19,10 +20,10 @@ function make(start: Record<string, unknown> = { lat: 58, lng: 10, maxRadiusM: 4
   } as unknown as SignalKState;
   const env = { linkAge: () => null, fixAge: age };
   return createRoot((dispose) => ({
-    dispose, sent, answers, setAnchor, setStatus, setAge, setFeedback,
+    dispose, sent, moved, answers, setAnchor, setStatus, setAge, setFeedback,
     look: createAnchorLook(signalk, env),
     nav: createAnchorNav({
-      signalk, env, now: () => 1e12, maxSeenM: () => 34,
+      signalk, env, now: () => 1e12, maxSeenM: () => 34, placeOnChart: (m) => moved.push(m),
       controller: { feedback, setRadius: (m: number) => (sent.push(m), new Promise((r) => answers.push(r as never))), raise: async () => (sent.push(-1), { status: "ok" }) } as never,
       history: { stepS: 10, version: () => 0, read: () => [1, null, 2] },
     }),
@@ -109,4 +110,19 @@ test("the record comes with the real stream", () => {
     expect([nav.furthestM(), nav.mostWindMs()]).toEqual([34, null]);
     dispose();
   });
+});
+
+test("moving it keeps the limit, also one just asked for; none stays none", async () => {
+  const t = make();
+  await tick();
+  t.nav.move();
+  t.nav.step(5);
+  t.nav.move();
+  expect(t.moved).toEqual([45, 50]);
+  t.dispose();
+  const out = make({ lat: 58, lng: 10 });
+  await tick();
+  out.nav.move();
+  expect(out.moved).toEqual([null]);
+  out.dispose();
 });

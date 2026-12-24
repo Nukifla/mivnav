@@ -447,7 +447,7 @@
   gap: 7px;
 }
 .nb-buttons.anchor {
-  grid-template-columns: 1fr 1fr 1.75fr 1.55fr;
+  grid-template-columns: 1fr 1fr 1.9fr 1fr 1.6fr;
 }
 .nb-buttons.five {
   grid-template-columns: 1.2fr 0.85fr 0.85fr 1.25fr 0.85fr;
@@ -504,12 +504,12 @@
 .nb-buttons > .hold > span {
   position: relative;
 }
+/* Two rows: the alarm, then the anchor itself. */
 .two .nb-buttons.anchor {
-  grid-template-columns: 0.8fr 0.8fr 1.7fr 1.65fr;
+  grid-template-columns: repeat(4, 1fr);
 }
-.two .nb-buttons.anchor > button {
-  padding: 0 3px;
-  font-size: 14.5px;
+.two .nb-buttons.anchor > button:nth-of-type(n + 3) {
+  grid-column: span 2;
 }
 .pc .nb-buttons {
   bottom: 10px;
@@ -526,6 +526,12 @@
 }
 .pc .nb-buttons > .end {
   grid-column: 5;
+}
+.pc:not(.two) .nb-buttons.anchor {
+  grid-template-columns: repeat(4, auto) 1fr auto;
+}
+.pc:not(.two) .nb-buttons.anchor > .end {
+  grid-column: 6;
 }
 .pc .nb-buttons.five {
   grid-template-columns: repeat(4, auto) 1fr auto;

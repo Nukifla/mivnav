@@ -156,8 +156,8 @@ export interface Course {
  * server-side from the PLUGIN'S OWN updates only (`mivnav.signalk.anchor`:
  * the N2K emitter writes a stale echo of the alarm onto the same path).
  *
- * `null` from `SignalKState.anchor` = the plugin has never spoken (not
- * installed / SignalK off). Present without `lat`/`lng` = anchor up.
+ * `null` from `SignalKState.anchor` = no plugin (not installed, switched
+ * off, or SignalK off). Present without `lat`/`lng` = anchor up.
  * OMIT-WHEN-ABSENT, like `Course`.
  */
 export interface Anchor {

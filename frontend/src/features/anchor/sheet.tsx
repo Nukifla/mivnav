@@ -1,4 +1,4 @@
-// The ANCHOR mode's surface: a non-modal bottom sheet on the phone, a
+// The ANCHOR mode's surface in the old dashboard: a non-modal bottom sheet on the phone, a
 // floating card beside the tool stack on the desktop — either way the chart
 // stays live under it, so the watch circle can be seen while it is tuned.
 

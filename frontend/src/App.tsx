@@ -748,6 +748,7 @@ const App: Component = () => {
       return true;
     },
   });
+  anchor.bindBar({ on: newUi, show: shell.ctx.showBar });
   // Arrow-key pan / +/- zoom: fed by the keydown listener below, bound to the
   // map by MapView.
   const chartKeys = createChartKeyNav();
@@ -1038,7 +1039,7 @@ const App: Component = () => {
           <For each={pluginInstances.filter((i) => i.Chrome)}>{(i) => <Dynamic component={i.Chrome} />}</For>
           <AnchorSheet
             control={anchor.control}
-            active={() => modes.active() === ANCHOR_MODE_ID}
+            active={() => !newUi() && modes.active() === ANCHOR_MODE_ID}
             onClose={() => modes.leave()}
           />
           <div class="pointer-events-none absolute inset-x-0" style={{ top: `${newUi() ? shell.ctx.topUsed() : 0}px` }}>

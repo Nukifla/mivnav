@@ -32,6 +32,7 @@ export function createShellState(d: ShellDeps): ShellState {
   );
   const [topUsed, setTopUsed] = createSignal(0);
   const [isOpen, setIsOpen] = createSignal(false);
+  const [barAsked, setBarAsked] = createSignal(0);
   const [request, setRequest] = createSignal<{ tab: string; n: number }>();
   const open = createMotion(0, SPRING.sheet);
   const [stage, setStage] = deviceSetting<0 | 1>("shell.shelfStage", { coerce: (raw) => (raw === 0 ? 0 : 1) });
@@ -87,6 +88,12 @@ export function createShellState(d: ShellDeps): ShellState {
         setOpen(true);
       },
       request,
+      showBar() {
+        // On a phone the open dashboard leaves the bar only its line.
+        if (untrack(corner.device) === "phone" && untrack(isOpen)) setOpen(false);
+        setBarAsked((n) => n + 1);
+      },
+      barAsked,
       corner,
       topUsed,
       size,

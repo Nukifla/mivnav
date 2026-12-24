@@ -127,6 +127,15 @@ class AnchorWatch:
     def restore(self, record: Record | None) -> None:
         self._record = record
 
+    @property
+    def at(self) -> tuple[float, float] | None:
+        """``(lat, lng)`` of the anchor the record is about."""
+        return self._record.at if self._record is not None else None
+
+    def forget(self) -> None:
+        if self._record is not None:
+            self._start(None)
+
     def observe(
         self, at: tuple[float, float] | None, confirmed: bool, now: float, mono: float
     ) -> bool:

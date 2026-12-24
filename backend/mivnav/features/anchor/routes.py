@@ -123,6 +123,11 @@ def set_radius(
         )
         radius = min(RADIUS_MAX_M, max(RADIUS_MIN_M, measured))
     final = radius
+    at = signalk.snapshot().get("anchor") or {}
+    if at.get("lat") is not None and at.get("lng") is not None and at.get("maxRadiusM") is None:
+        # Arming. The position goes along: a restarted plugin may no longer
+        # have it, and would take the radius and watch nothing.
+        return _command(lambda: anchor.place(at["lat"], at["lng"], final))
     return _command(lambda: anchor.set_radius(final))
 
 
