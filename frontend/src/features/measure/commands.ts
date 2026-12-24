@@ -11,7 +11,7 @@ export function measureCommands(deps: CommandDeps): Command[] {
       id: "mode-measure",
       label: deps.activeMode() === "measure" ? "Stop measuring" : "Measure distance",
       group: "Chart modes",
-      hint: "Tap two points for range and bearing",
+      hint: "Drag two ends for range and bearing",
       keybinding: { key: "m" },
       keywords: ["range", "bearing", "ruler", "distance"],
       run: (ctx) => {

@@ -1,5 +1,5 @@
-// The measure overlay: the line, its two ends, and the reading — a GeoJSON
-// source and three layers, following signalkShips.ts's ensure*/update*
+// The measure overlay: the line with its ruler marks, its two ends, and the
+// reading — a GeoJSON source and six layers, following signalkShips.ts's ensure*/update*
 // pattern. See docs/architecture/measure-overlay.md, and note:
 // ⚠️ MEASURE_LAYER_IDS MUST stay in MapView.wireMap's ensureOverlays()
 // re-hoist list, or a palette/settings restyle makes this overlay vanish.
@@ -7,21 +7,31 @@
 import type { FeatureCollection } from "geojson";
 import type { ExpressionSpecification, GeoJSONSource, Map as MLMap } from "maplibre-gl";
 import type { MeasureModel } from "./index";
-import { wrapLonDeltaDeg } from "../../core/cpa";
-import { formatRange, padDeg } from "../../core/format";
+import { formatRangeStr, padDeg } from "../../core/format";
 import { TEXT_FONT } from "../../core/style/expr";
 import { haloPaint, overlayColors, type Palette } from "../../core/style/colors";
 import { Z, type Overlay } from "../../core/layers/overlay";
 import { addLayer } from "../../core/layers/addLayer";
+import { along, labelAnchor, ticksOf } from "./geometry";
 
 const SOURCE = "measure";
+const CASING_LAYER_ID = "measure-casing";
 const LINE_LAYER_ID = "measure-line";
+const TICKS_LAYER_ID = "measure-ticks";
+const POINTS_CASING_LAYER_ID = "measure-points-casing";
 const POINTS_LAYER_ID = "measure-points";
 const LABEL_LAYER_ID = "measure-label";
 
 /** Bottom to top. MapView re-hoists in this order, so the order here IS the
  * stacking: the line under its ends, the reading over both. */
-export const MEASURE_LAYER_IDS = [LINE_LAYER_ID, POINTS_LAYER_ID, LABEL_LAYER_ID] as const;
+export const MEASURE_LAYER_IDS = [
+  CASING_LAYER_ID,
+  LINE_LAYER_ID,
+  TICKS_LAYER_ID,
+  POINTS_CASING_LAYER_ID,
+  POINTS_LAYER_ID,
+  LABEL_LAYER_ID,
+] as const;
 
 // Paint properties are fed to WebGL, not the cascade, so `--color-accent`
 // can't resolve there — the hex lives in `style/colors.ts`'s `OVERLAY_COLORS`
@@ -31,8 +41,35 @@ const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
 
 /** Filtered by `kind` and never by geometry type, so an end point can never be
  * mistaken for the label's anchor. `signalkShips.ts` makes the same rule. */
-const KIND = { end: "end", leg: "leg", label: "label" } as const;
+const KIND = { end: "end", leg: "leg", tick: "tick", label: "label" } as const;
 const isKind = (kind: string): ExpressionSpecification => ["==", ["get", "kind"], kind];
+
+/** Around the boat the ring clears its symbol. */
+const END_RADIUS: ExpressionSpecification = ["case", ["get", "boat"], 19, 7];
+
+const RATIO = 2;
+/** One image per colour, so a palette switch only names another. */
+const tickImage = (color: string): ExpressionSpecification => [
+  "concat",
+  "measure-tick-",
+  ["case", ["get", "long"], "long-", "short-"],
+  color,
+];
+
+/** The ruler marks as images: across the line, the same size at every zoom. */
+function ensureTickImages(map: MLMap, color: string): void {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(color);
+  const rgb = hex ? hex.slice(1, 4).map((h) => Number.parseInt(h, 16)) : [0, 0, 0];
+  for (const [name, w] of [["short", 7], ["long", 15]] as const) {
+    const id = `measure-tick-${name}-${color}`;
+    if (map.hasImage(id)) continue;
+    const width = w * RATIO;
+    const height = 1.5 * RATIO;
+    const data = new Uint8Array(width * height * 4);
+    for (let i = 0; i < data.length; i += 4) data.set([...rgb, 255], i);
+    map.addImage(id, { width, height, data }, { pixelRatio: RATIO });
+  }
+}
 
 /** Idempotent: (re-)create the source and layers after any style application,
  * seeded with the given palette's colours (recolour later via `applyMeasurePaint`). */
@@ -44,32 +81,63 @@ export function ensureMeasureLayers(map: MLMap, palette: Palette): void {
     if (!map.getLayer(spec.id)) addLayer(map, spec);
   };
 
-  // Dashed, because a measurement is a question and not a thing in the world.
-  // The chart is full of solid lines that mean something is there.
+  ensureTickImages(map, c.accent);
+
+  layer({
+    id: CASING_LAYER_ID,
+    type: "line",
+    source: SOURCE,
+    filter: isKind(KIND.leg),
+    layout: { "line-cap": "round" },
+    paint: { "line-color": c.halo, "line-width": 5.5 },
+  });
+
   layer({
     id: LINE_LAYER_ID,
     type: "line",
     source: SOURCE,
     filter: isKind(KIND.leg),
     layout: { "line-cap": "round" },
-    paint: {
-      "line-color": c.accent,
-      "line-width": 2,
-      "line-dasharray": [3, 2],
+    paint: { "line-color": c.accent, "line-width": 2.5 },
+  });
+
+  layer({
+    id: TICKS_LAYER_ID,
+    type: "symbol",
+    source: SOURCE,
+    filter: isKind(KIND.tick),
+    layout: {
+      "icon-image": tickImage(c.accent),
+      "icon-rotate": ["get", "brg"],
+      "icon-rotation-alignment": "map",
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true,
     },
   });
 
   // Hollow rings: an end is a place you pointed at, and a filled dot would hide
   // the very thing you pointed at.
   layer({
+    id: POINTS_CASING_LAYER_ID,
+    type: "circle",
+    source: SOURCE,
+    filter: isKind(KIND.end),
+    paint: {
+      "circle-radius": ["-", END_RADIUS, 1.5],
+      "circle-color": "rgba(0,0,0,0)",
+      "circle-stroke-width": 5.5,
+      "circle-stroke-color": c.halo,
+    },
+  });
+  layer({
     id: POINTS_LAYER_ID,
     type: "circle",
     source: SOURCE,
     filter: isKind(KIND.end),
     paint: {
-      "circle-radius": 5,
+      "circle-radius": END_RADIUS,
       "circle-color": "rgba(0,0,0,0)",
-      "circle-stroke-width": 2,
+      "circle-stroke-width": 2.5,
       "circle-stroke-color": c.accent,
     },
   });
@@ -80,10 +148,21 @@ export function ensureMeasureLayers(map: MLMap, palette: Palette): void {
     source: SOURCE,
     filter: isKind(KIND.label),
     layout: {
-      "text-field": ["get", "text"],
+      "text-field": [
+        "format",
+        ["get", "range"],
+        {},
+        "\n",
+        {},
+        ["get", "bearing"],
+        { "font-scale": 0.75 },
+      ],
       "text-font": TEXT_FONT,
-      "text-size": 12,
-      "text-offset": [0, -0.9],
+      "text-size": 20,
+      "text-line-height": 1.05,
+      "text-anchor": ["get", "anchor"],
+      // Off the line by the longest ruler mark.
+      "text-radial-offset": 0.7,
       // The reading must be readable over a wreck symbol and over open water
       // alike, and it must never be dropped for colliding with a buoy's name:
       // it is the answer to the question the user is asking right now.
@@ -105,7 +184,13 @@ export function applyMeasurePaint(map: MLMap, palette: Palette): void {
   const set = (id: string, prop: string, value: unknown) => {
     if (map.getLayer(id)) map.setPaintProperty(id, prop, value);
   };
+  set(CASING_LAYER_ID, "line-color", c.halo);
   set(LINE_LAYER_ID, "line-color", c.accent);
+  if (map.getLayer(TICKS_LAYER_ID)) {
+    ensureTickImages(map, c.accent);
+    map.setLayoutProperty(TICKS_LAYER_ID, "icon-image", tickImage(c.accent));
+  }
+  set(POINTS_CASING_LAYER_ID, "circle-stroke-color", c.halo);
   set(POINTS_LAYER_ID, "circle-stroke-color", c.accent);
   set(LABEL_LAYER_ID, "text-color", c.accent);
   // A palette switch changes WHETHER there is a halo, not just its colour, so
@@ -128,25 +213,27 @@ export function updateMeasureData(map: MLMap, model: MeasureModel | undefined): 
   const a = model?.a();
   const b = model?.b();
   const leg = model?.leg();
+  const step = model?.step();
+  const boat = model?.fromBoat() ?? false;
 
   const source = map.getSource(SOURCE) as GeoJSONSource | undefined;
   if (!source) return;
 
   const features: FeatureCollection["features"] = [];
 
-  // The first end is drawn as soon as it exists, before there is anything to
-  // measure to: the ring is the feedback that the tap landed.
   for (const end of [a, b]) {
     if (!end) continue;
     features.push({
       type: "Feature",
-      properties: { kind: KIND.end },
+      properties: { kind: KIND.end, boat: boat && end === a },
       geometry: { type: "Point", coordinates: [end.lng, end.lat] },
     });
   }
 
   if (leg) {
-    const range = formatRange(leg.rangeNm);
+    // Unwrapped, so a line over the antimeridian goes the short way.
+    const far = along(leg.from, leg.to, 1);
+    const mid = along(leg.from, leg.to, 0.5);
     features.push({
       type: "Feature",
       properties: { kind: KIND.leg },
@@ -154,23 +241,26 @@ export function updateMeasureData(map: MLMap, model: MeasureModel | undefined): 
         type: "LineString",
         coordinates: [
           [leg.from.lng, leg.from.lat],
-          [leg.to.lng, leg.to.lat],
+          [far.lng, far.lat],
         ],
       },
     });
+    for (const { lng, lat, long } of step ? ticksOf(leg.from, leg.to, leg.rangeNm, step) : []) {
+      features.push({
+        type: "Feature",
+        properties: { kind: KIND.tick, long, brg: leg.brgDeg },
+        geometry: { type: "Point", coordinates: [lng, lat] },
+      });
+    }
     features.push({
       type: "Feature",
-      properties: { kind: KIND.label, text: `${range.value} ${range.unit} · ${padDeg(leg.brgDeg)}°` },
-      // Midpoint of the *drawn* (Mercator-straight) line, not a great-circle
-      // midpoint which would sit off it. `wrapLonDeltaDeg`: a plain longitude
-      // mean puts a 179°E-to-179°W leg's label on the Greenwich meridian.
-      geometry: {
-        type: "Point",
-        coordinates: [
-          leg.from.lng + wrapLonDeltaDeg(leg.to.lng - leg.from.lng) / 2,
-          (leg.from.lat + leg.to.lat) / 2,
-        ],
+      properties: {
+        kind: KIND.label,
+        range: formatRangeStr(leg.rangeNm),
+        bearing: `${padDeg(leg.brgDeg)}°`,
+        anchor: labelAnchor(leg.brgDeg),
       },
+      geometry: { type: "Point", coordinates: [mid.lng, mid.lat] },
     });
   }
 

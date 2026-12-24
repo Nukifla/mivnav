@@ -248,6 +248,24 @@ class FakeMap {
     this.sources.delete(id);
     return this;
   }
+  // What dragging the measuring line's ends needs (features/measure/drag.ts).
+  private canvas = Object.assign(new EventTarget(), { style: { cursor: "" } });
+  dragPan = { enable() {}, disable() {} };
+  getCanvas() {
+    return this.canvas;
+  }
+  getCanvasContainer() {
+    return this.canvas;
+  }
+  getContainer() {
+    return { clientWidth: 800, clientHeight: 600 };
+  }
+  project(p: { lng: number; lat: number }) {
+    return { x: 400 + (p.lng - 12.6) * 1000, y: 300 - (p.lat - 55.9) * 1000 };
+  }
+  unproject([x, y]: [number, number]) {
+    return { lng: 12.6 + (x - 400) / 1000, lat: 55.9 - (y - 300) / 1000 };
+  }
   // Camera surface for createInitialView. Its behaviour is pinned in
   // initialView.test.ts against a double that models MapLibre properly; here
   // it only has to exist and not move anything these tests read.
@@ -820,36 +838,16 @@ describe("measure data", () => {
   });
 });
 
-/**
- * The desktop rubber-band: the SAME mousemove that feeds the cursor readout
- * moves the measure far end while the mode is live, so range and bearing update
- * continuously without a tap. Off the mode it must NOT — the boat is the default
- * anchor, so an ungated feed would draw a line from the boat to the cursor
- * across the whole app.
- */
-describe("measure follows the pointer while in the mode", () => {
-  const move = (map: FakeMap, lng: number, lat: number) =>
-    map.fire("mousemove", { lngLat: { lng, lat } });
-
-  test("a mousemove in the mode moves the far end and pushes new geometry", () => {
-    const { map, measure, modes, dispose } = harness();
-    modes.enter("measure");
-    const dataBefore = map.measureData.length;
-
-    move(map, 12.6, 56.0); // due north of the boat (55.9), 6 nm
-    expect(measure.model.b()).toEqual({ lng: 12.6, lat: 56.0 });
-    expect(measure.model.leg()?.rangeNm).toBeCloseTo(6, 1);
-    expect(map.measureData.length).toBeGreaterThan(dataBefore);
-    dispose();
-  });
-
-  test("a mousemove OUT of the mode draws no line from the boat", () => {
-    const { map, measure, dispose } = harness();
-    move(map, 12.6, 56.0);
-    expect(measure.model.b()).toBeNull();
-    expect(measure.model.leg()).toBeNull();
-    dispose();
-  });
+/** Only drags and taps move the measuring line: the pointer alone does not. */
+test("a mousemove leaves the measuring line alone, in the mode and out of it", () => {
+  const { map, measure, modes, dispose } = harness();
+  map.fire("mousemove", { lngLat: { lng: 12.6, lat: 56.0 } });
+  expect(measure.model.b()).toBeNull();
+  modes.enter("measure");
+  const b = measure.model.b();
+  map.fire("mousemove", { lngLat: { lng: 12.6, lat: 56.0 } });
+  expect(measure.model.b()).toEqual(b);
+  dispose();
 });
 
 /**

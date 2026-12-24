@@ -1,37 +1,11 @@
 /**
- * Regression test for the rubber-band-never-paints bug: the pill's numbers
- * recomputed live from the model while the map source silently never got a
- * second `setData` call after the first snapshot. Root cause, found with a
- * real browser (playwright against a dev server, not guessed from the source):
- * `updateMeasureData` used to check `map.getSource(SOURCE)` and `return` BEFORE
- * reading `model.a()`/`b()`/`leg()`. It runs inside `wireOverlays`'s per-overlay
- * `createEffect` (`core/layers/overlay.ts`), which tracks exactly what a run
- * reads. `MapView.wireMap`'s `map.on("load", …)` handler calls `setLoaded(true)`
- * and THEN `ensureOverlays()` (which adds the source) on the next line, and in
- * a real browser a plain Solid signal write reruns its subscribers
- * SYNCHRONOUSLY — before that next line runs. So this effect's first live run
- * lands in the gap where `loaded()` is already true but the source has not
- * been added yet: with the guard first, that run returned before touching the
- * model, so Solid recorded the dependency set as `{loaded}` and nothing else —
- * and since `loaded` never flips again, the effect was reactively dead for the
- * session. `ensureOverlays`'s own UNTRACKED `update()` call (right after it
- * adds the source) papered over this with one static snapshot, which is
- * exactly why the boat's ring painted once and then never moved again.
+ * What reaches the map source, and a regression: `updateMeasureData` must read
+ * the model BEFORE it looks for the source. Its first run can come before the
+ * source exists, and an effect that returned early never subscribed to the
+ * model: the line stood still for the session. See
+ * docs/architecture/measure-overlay.md.
  *
- * This test reproduces that exact race with a fake map whose source is absent
- * on the effect's first live run, then drives a real `MeasureModel` (via
- * `createMeasure`, the same harness `measure.test.ts` uses) through a hover
- * change and asserts the source actually receives a second, live `setData`.
- * Each step is separated by a microtask tick (`await Promise.resolve()`) —
- * this test's `bun test` environment defers `createEffect`'s runs to the
- * microtask queue rather than running them synchronously on the signal write
- * (unlike a real browser's Solid, observed directly via Chrome devtools during
- * the investigation), so a tick is what stands in for "the next task" here.
- * What both share, and what this test actually pins, is the race itself: does
- * the effect's first live run see the source before or after it exists, and
- * does a later, independent model change still reach a source added late.
- *
- * NB: needs `--conditions=browser` (`bun run test`) — see `measure.test.ts`.
+ * NB: needs `--conditions=browser` (`bun run test`).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -86,7 +60,7 @@ describe("outside the mode", () => {
 });
 
 describe("the update effect survives the source-not-installed-yet race", () => {
-  test("a hover after the late install still reaches the source (regression: it used to go silent forever)", async () => {
+  test("a move after the late install still reaches the source (regression: it used to go silent forever)", async () => {
     const { map, install, setDataCalls, lastKinds } = fakeMap();
     const { model, feature } = createMeasure(fakeSignalK());
     feature.core.modes![0]!.enter!(); // measuring: nothing is drawn outside the mode
@@ -112,19 +86,18 @@ describe("the update effect survives the source-not-installed-yet race", () => {
     // `ensureOverlays()` now adds the source.
     install();
 
-    // The live rubber-band: a hover with no tap, `From boat` still on by
-    // default, so this alone produces a leg.
-    model.hover({ lng: 12.6, lat: 56.0 });
+    model.setZoom(12);
+    model.move("to", { lng: 12.6, lat: 56.0 });
     await tick();
 
     // The bug: with the guard-before-read order, the effect's only-ever
     // "live" run (the `setLoaded(true)` above) never touched `a`/`b`/`leg`,
-    // so it was never subscribed to them — this hover would reach nobody and
+    // so it was never subscribed to them — this move would reach nobody and
     // `setDataCalls` would stay empty forever.
     expect(setDataCalls.length).toBeGreaterThan(0);
     // And it is the real leg, not a stale/partial push: both ends, the leg
     // line, and its label.
-    expect(lastKinds().sort()).toEqual(["end", "end", "label", "leg"]);
+    expect([...new Set(lastKinds())].sort()).toEqual(["end", "label", "leg", "tick"]);
 
     dispose();
   });

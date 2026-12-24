@@ -29,6 +29,7 @@ import { saveData, scaminBias } from "./core/serverConfig";
 import type { GotoTarget } from "./core/chrome/commands";
 import type { CursorModel } from "./core/chrome/cursor";
 import type { MeasureModel } from "./features/measure";
+import { attachMeasureDrag } from "./features/measure/drag";
 import type { RegionDrawModel } from "./features/region-draw";
 import type { ModeState } from "./core/chrome/modes";
 import { attachInfoPanel } from "./core/info/attach";
@@ -649,21 +650,16 @@ export function wireMap(
   // Hover: unconditional, not gated on the readout being configured on — a
   // signal write per mousemove is nothing, and gating it here would mean
   // reimplementing the kernel's `desktopOnly` filter. A touch device never fires it.
-  const measureActive = () => props.modes?.active() === "measure";
   const regionDrawActive = () => props.modes?.active() === "region-draw";
 
-  if (props.cursor || props.measure || props.regionDraw) {
+  if (props.cursor || props.regionDraw) {
     const onMove = (e: maplibregl.MapMouseEvent) => {
       const at = { lng: e.lngLat.lng, lat: e.lngLat.lat };
       props.cursor?.set(at);
-      // Only in-mode: outside it, feeding the far end would draw a line from
-      // the (always-present) boat anchor to the cursor across the whole app.
-      if (measureActive()) props.measure?.hover(at);
       if (regionDrawActive()) props.regionDraw?.hover(at);
     };
     const onOut = () => {
       props.cursor?.set(null);
-      props.measure?.hover(null);
       props.regionDraw?.hover(null);
     };
     map.on("mousemove", onMove);
@@ -674,16 +670,11 @@ export function wireMap(
     });
   }
 
-  // Touch: tap-to-place, scroll-if-hidden. A phone cannot hover, so a tap
-  // PLACES the point (mode's `onClick`), and the view SCROLLS only if it's
-  // hidden behind the sheet/nav band (`warpToReveal`, gated on `isCompact`).
   if (props.measure) {
     const measure = props.measure;
-    // Clear the rubber-band far end when the mode closes: a desktop
-    // `mouseout` may never fire, leaving a stale line to nowhere.
-    createEffect(() => {
-      if (!measureActive()) measure.hover(null);
-    });
+    attachMeasureDrag(map, measure);
+    // An end tapped behind the sheet or nav band comes into view. Never during
+    // a drag: `warpToReveal` keeps still while a hand is on the chart.
     createEffect(
       on(
         () => measure.b(),
@@ -697,7 +688,7 @@ export function wireMap(
 
   if (props.regionDraw) {
     const regionDraw = props.regionDraw;
-    // Same reasoning as measure's reset above: a stale hover would leave a
+    // A desktop `mouseout` may never fire: a stale hover would leave a
     // phantom preview rectangle for the NEXT time this mode opens.
     createEffect(() => {
       if (!regionDrawActive()) regionDraw.hover(null);
