@@ -6,7 +6,6 @@
 // does the wording. Old numbers stay readable: `stale` says they are old.
 
 import type { Accessor } from "solid-js";
-import type { Motion } from "../motion";
 
 /** 0 only the line and a small tab, 1 one row (two on a phone), 2 everything. */
 export type Stage = 0 | 1 | 2;
@@ -122,22 +121,4 @@ export interface ShellRect {
   top: number;
   width: number;
   height: number;
-}
-
-/** The bar's lower edge, so other things can keep clear of it frame by frame
- * (the alarm card) or once it rests (the chart's cover). */
-export interface BarEdge {
-  motion: Motion;
-  /** Px below the top of the rect when the motion is at `v`. */
-  at(v: number): number;
-  /** Where it is, or will be when it stops. */
-  rest: Accessor<number>;
-}
-
-export interface NavBarApi {
-  edge: BarEdge;
-  stage: Accessor<Stage>;
-  setStage(s: Stage): void;
-  /** What a tap does: small to everything, anything else to small. */
-  step(): void;
 }

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { clockText, depthText, lasting, notches, offTrackText, range, shiftText, staleText, steerText, turnText } from "./facts";
 import { furthestShare, headView, isNear, lineShare, tabNote } from "./head";
-import { edgeAt, grown, landing, layout, pose, pulled, stopOf, TAB, type Geo } from "./layout";
 import { plotPaths } from "./plot";
 import { createStale } from "./stale";
 import type { AnchorNav, NavMark, NavStale, RouteLive, RouteNav } from "./types";
@@ -43,60 +42,6 @@ describe("notches", () => {
     expect(notches(at(0, 0.5, 0.502, 0.504, 1), 1000, 1).map((m) => m.index)).toEqual([1, 4]);
     expect(notches(at(0, 0.5, 0.502, 0.504, 1), 1000, 3).map((m) => m.index)).toEqual([3, 4]);
   });
-});
-
-const geos: [string, Geo][] = [
-  ["tablet", layout({ avail: 992, height: 720, pc: false, phone: false, content: { kind: "route", rows: 4 } })],
-  ["phone", layout({ avail: 360, height: 640, pc: false, phone: true, content: { kind: "route", rows: 30 } })],
-  ["pc", layout({ avail: 1440, height: 820, pc: true, phone: false, content: { kind: "anchor" } })],
-];
-describe.each(geos)("stages on a %s", (_n, g) => {
-  test("stops rise and full fits the screen", () => {
-    expect(stopOf(g, 0)).toBe(TAB);
-    expect(stopOf(g, 1)).toBeGreaterThan(stopOf(g, 0));
-    expect(stopOf(g, 2)).toBeGreaterThan(stopOf(g, 1));
-    expect(edgeAt(g, stopOf(g, 2))).toBeLessThan(720);
-    expect(grown(g, TAB)).toBe(0);
-    expect(grown(g, g.small)).toBe(1);
-  });
-  test("the edge never jumps, and follows 1:1 above small", () => {
-    for (let v = -36; v < stopOf(g, 2); v++) {
-      const d = edgeAt(g, v + 1) - edgeAt(g, v);
-      expect(d).toBeGreaterThanOrEqual(0);
-      expect(d).toBeLessThanOrEqual(1.0001);
-      if (v >= g.small) expect(d).toBeCloseTo(1, 5);
-    }
-  });
-  test("each piece keeps one form of transform all the way, as WAAPI needs", () => {
-    for (const [name, f] of Object.entries(pose)) {
-      const shapes = new Set<string>();
-      for (let v = -36; v <= stopOf(g, 2) + 40; v += 7)
-        shapes.add(((f as (g: Geo, v: number, x: number) => { transform?: string })(g, v, 40).transform ?? "").replace(/-?[\d.]+(e-?\d+)?/g, "#"));
-      expect([name, shapes.size]).toEqual([name, 1]);
-    }
-  });
-  test("where it lands", () => {
-    const [a, b, z] = [stopOf(g, 0), stopOf(g, 1), stopOf(g, 2)];
-    expect(landing(g, b + 10, 0, b + 10, 2)).toBe(1);
-    expect(landing(g, b + 10, 400, b + 58, 2)).toBe(2); // a short quick flick
-    expect(landing(g, z - 10, -400, z - 58, 2)).toBe(1);
-    expect(landing(g, z - 10, -9000, a - 900, 2)).toBe(0); // a hard one goes all the way
-    expect(landing(g, a, 5000, z + 300, 2)).toBe(2);
-    expect(landing(g, b + 10, 5000, z + 300, 1)).toBe(1); // an alarm keeps it small
-    expect(landing(g, z + 20, 900, z + 100, 2)).toBe(2);
-    expect(landing(g, a - 5, -900, a - 100, 2)).toBe(0);
-  });
-  test("past the ends it resists", () => {
-    const z = stopOf(g, 2);
-    expect(pulled(g, z + 100, 2) - z).toBeLessThan(40);
-    expect(TAB - pulled(g, TAB - 40, 2)).toBeLessThan(20);
-    expect(pulled(g, z - 5, 2)).toBe(z - 5);
-  });
-});
-
-test("an alarm strip below takes its room from the open bar", () => {
-  const o = { avail: 360, height: 600, pc: false, phone: true, content: { kind: "route" as const, rows: 30 } };
-  expect(layout({ ...o, reserve: 200 }).full).toBeLessThan(layout(o).full);
 });
 
 describe("the last hour's distance", () => {
@@ -195,12 +140,4 @@ describe("why numbers are old", () => {
     expect(createStale(sk(null, true), { linkAge: c(null), fixAge: c(null) })()).toEqual({ why: "gps", age: 15 });
     expect(createStale(sk(9, false), { linkAge: c(null), fixAge: c(11) })()).toEqual({ why: "gps", age: 11 });
   });
-});
-
-test("a bar under a camera covers it while shown and clears it when gone", () => {
-  const g = layout({ avail: 360, height: 640, pc: false, phone: true, content: { kind: "route", rows: 4 }, over: 40 });
-  const y = (v: number) => Number(/,(-?[\d.]+)px,0\)/.exec(pose.L(g, v).transform)![1]);
-  expect(y(pulled(g, 9999, 2))).toBeLessThanOrEqual(-40);
-  expect(y(TAB) + g.plate).toBe(TAB);
-  expect(y(0) + g.plate).toBeLessThanOrEqual(-40);
 });
