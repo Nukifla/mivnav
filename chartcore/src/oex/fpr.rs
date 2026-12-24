@@ -139,7 +139,7 @@ mod tests {
         // names it on stdout
         let daemon = fake_daemon(
             &dir,
-            "#!/bin/sh\nout=\"$2fake-host.fpr\"\nprintf 'ab\\x10' > \"$out\"\necho \"fpr file: $out\"\n",
+            "#!/bin/sh\nout=\"$2fake-host.fpr\"\nprintf 'ab\\020' > \"$out\"\necho \"fpr file: $out\"\n",
         );
         let tmp = dir.join("fpr");
         let fpr = get_fingerprint(&daemon, &tmp, Duration::from_secs(5)).unwrap();

@@ -930,7 +930,15 @@ mod tests {
     fn fake_daemon_binary(dir: &Path) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
         let exe = dir.join("oexserverd");
-        std::fs::copy("/usr/bin/sort", &exe).unwrap();
+        // Ubuntu's `sort` is a multi-call binary that needs its own name; GNU's
+        // is `gnusort` there.
+        let gnu = Path::new("/usr/bin/gnusort");
+        let sort = if gnu.exists() {
+            gnu
+        } else {
+            Path::new("/usr/bin/sort")
+        };
+        std::fs::copy(sort, &exe).unwrap();
         exe
     }
 

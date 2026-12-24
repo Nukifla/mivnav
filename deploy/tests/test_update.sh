@@ -44,7 +44,7 @@ export UV_CACHE_DIR UV_PYTHON_INSTALL_DIR UV_OFFLINE=1 UV_NO_PROGRESS=1
 # ── fake source tree ────────────────────────────────────────────────────
 SRC="$T/src"
 mkdir -p "$SRC/backend/mivnav/api" "$SRC/chartcore" "$SRC/dist"
-cp -r "$REPO/deploy" "$SRC/deploy"
+cp -R "$REPO/deploy" "$SRC/deploy"
 rm -rf "$SRC/deploy/tests"
 cat > "$SRC/chartcore/pyproject.toml" <<'EOF'
 [project]

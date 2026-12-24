@@ -48,7 +48,7 @@ printf '%s\n' "$version" > "$top/VERSION"
 cp "$repo/backend/pyproject.toml" "$repo/backend/uv.lock" "$repo/backend/.python-version" "$repo/backend/main.py" "$top/backend/"
 tar -C "$repo/backend" --exclude='__pycache__' --exclude='*.pyc' -cf - mivnav | tar -C "$top/backend" -xf -
 
-cp -r "$dist" "$top/frontend/dist"
+cp -R "$dist" "$top/frontend/dist"
 
 # plugins: only the ones that ship in-tree (autorouting), backend half only.
 if [ -d "$repo/plugins/autorouting/backend" ]; then
@@ -62,7 +62,7 @@ for f in "$repo"/deploy/*; do
     case "$(basename "$f")" in
         tests|build-bundle.sh) continue ;;
     esac
-    cp -r "$f" "$top/deploy/"
+    cp -R "$f" "$top/deploy/"
 done
 
 cp "$wheel" "$top/wheels/"
