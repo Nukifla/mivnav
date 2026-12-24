@@ -198,7 +198,7 @@ export function lightsOverlayOpacity(settings: {
 /**
  * Where the lights overlay's custom layer belongs in the live stack: the
  * `beforeId` that seats it above the "Aids & lights" group's own layers, so
- * the arcs/rings move with the group when the Layers panel reorders it.
+ * the arcs/rings move with the group wherever the fixed order puts it.
  *
  * USER DECISION 2026-07-29 (overriding bug wxpkzqqq): the overlay follows the
  * group's stack position rather than a fixed "always above weather" rule —

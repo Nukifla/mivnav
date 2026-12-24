@@ -94,7 +94,7 @@ export function touchLayout(size: { w: number; h: number }, shelfCount: number, 
     };
   }
   const y0 = 44 + safe.top;
-  const room = Math.max(SLOT_MIN, H - y0 - 62 - safe.bottom);
+  const room = Math.max(SLOT_MIN, H - y0 - 12 - safe.bottom);
   // On a very low screen seven values do not fit under each other.
   const cols = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(room / SLOT_MIN))));
   const rows = Math.max(1, Math.ceil(n / cols));
@@ -291,7 +291,7 @@ export function stackAbove(heights: readonly number[], bottom: number, gap = 8):
   return out;
 }
 
-/** Where cards and the menu may begin: below the bar at the top. The bar opened
+/** Where cards may begin: below the bar at the top. The bar opened
  * to its full height goes over them instead. */
 export const clearTop = (topUsed: number): number => 10 + Math.min(150, Math.max(0, topUsed));
 

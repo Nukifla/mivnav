@@ -6,27 +6,24 @@ import type { ChromeConfig, ChromeUpdater } from "../chrome/config";
 import type { Registry } from "../chrome/registry";
 import type { WidgetRegistry } from "../chrome/widget";
 import type { GpsFix } from "../chrome/core";
+import type { Corner } from "./corner/state";
 import type { Motion } from "./motion";
 
-/** One line of the menu (settings, routes, search…). The menu groups them in
- * this order and closes itself when one runs. */
+/** One line of the menu (routes, settings…) besides the chart tools, which come
+ * from the registry. The menu closes itself when one runs. */
 export interface MenuItem {
   id: string;
   label: string;
   icon: () => JSX.Element;
   run: () => void;
-  /** Present: a switch, not an action. */
-  on?: () => boolean;
-  /** Present: a short state or key hint shown on the right ("Ctrl K"). */
+  /** Present: a short state shown on the right (how many). */
   detail?: () => string;
   /** Present: a small row of choices under the label instead of an action.
    * Picking one keeps the menu open, so you see it take. */
   choices?: readonly { id: string; label: string; title?: string }[];
   chosen?: () => string;
   choose?: (id: string) => void;
-  /** Present: cannot be undone. The first press shows this question in place
-   * of the label, a second one runs it; closing the menu forgets it. */
-  confirm?: string;
+  /** "chart": beside the tools. */
   group: "chart" | "lists" | "screen" | "app";
 }
 
@@ -59,9 +56,8 @@ export interface ShellCtx {
   show: (instrumentId: string) => void;
   /** Bumped by `show`: the page to turn to. */
   request: Accessor<{ tab: string; n: number } | undefined>;
-  /** Bumped when the menu is asked for from outside the shell: on a phone its
-   * button stands among the chart's own, so none covers another. */
-  menuAsked: Accessor<number>;
+  /** The chart's corner buttons and the menu. */
+  corner: Corner;
   /** Px the bar and the alarms take at the top, at rest. */
   topUsed: Accessor<number>;
   /** The pane the chart and the shell share, in px. Changes on resize only. */

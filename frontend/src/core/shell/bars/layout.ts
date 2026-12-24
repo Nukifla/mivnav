@@ -26,6 +26,8 @@ export interface AlarmText {
   detail: string;
   /** It waits for an answer. */
   asks: boolean;
+  /** It has buttons of its own, once answered. */
+  acts?: boolean;
   /** There is more to see than one glance. */
   more: boolean;
 }
@@ -221,7 +223,7 @@ function openAlarm(t: AlarmText, p: Place, r: Room): { pose: Pose; fixed: Fixed 
     if (!round) dy = Math.max(dy, r.pc ? 72 : 78);
   }
   const more = p.size === 2 ? (round ? MORE_H.wrap : MORE_H.beside) : 0;
-  const buttons = t.asks || p.size === 2;
+  const buttons = t.asks || !!t.acts || p.size === 2;
   const h = dy + more + (buttons ? bt + pad : r.pc ? 0 : 10);
   return {
     fixed: { level: 4, w, name, dy, words, geo: null },

@@ -8,7 +8,7 @@ import { audibleAlerts, rearm } from "../../chrome/alarms";
 import { createBrowserSink, createSiren, shouldSound, type Siren } from "../../chrome/alarmSound";
 import { alerts, urgencyOf, type Alert, type Instrument, type Registry } from "../../chrome/registry";
 import { accept as acceptMark, judge, keyOf, rank, type Marks } from "./state";
-import type { AlarmFace, AlarmLook, AlarmMore } from "./types";
+import type { AlarmAction, AlarmFace, AlarmLook, AlarmMore } from "./types";
 
 export interface UseAlarmsOptions {
   /** The whole registry: hiding a value never hides its alarm. */
@@ -33,6 +33,7 @@ export interface AlarmRow {
   more: Accessor<AlarmMore | null>;
   /** There is such a thing at all. */
   deep: Accessor<boolean>;
+  actions: Accessor<readonly AlarmAction[]>;
   accepted: Accessor<boolean>;
   /** "closer now", once it came back; else "". */
   worse: Accessor<string>;
@@ -173,6 +174,7 @@ export function useAlarms(o: UseAlarmsOptions): Alarms {
       face: () => now().look?.face?.() ?? null,
       deep: () => now().look?.more !== undefined,
       more: () => now().look?.more?.() ?? null,
+      actions: () => now().look?.actions?.() ?? [],
       accepted: () => !!marks().get(key)?.accepted,
       worse: () => (marks().get(key)?.worse ? (now().look?.worse ?? "worse now") : ""),
       muteMin: () => {

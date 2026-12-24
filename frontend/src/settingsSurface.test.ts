@@ -81,9 +81,8 @@ describe("the assembled settings surface", () => {
     const server = reg.categoriesIn("server").map((c) => c.id);
     expect(device.length + server.length).toBe(reg.orderedCategories.length);
     // Task xpstmort's IA pass: Profiles promoted to first (a profile snapshots
-    // every setting on the tab, not one category's worth); Depth/Display/Text &
-    // Lights/Display density merged into one "appearance" pane; "overlays" is
-    // gone (its members either moved into Display or into the Layers panel).
+    // every setting on the tab, not one category's worth); Depth/Display/
+    // Dashboard merged into one "appearance" pane; "overlays" is gone.
     // The theme editor is a section of "diagnostics" (Developer), not a pane.
     expect(device).toEqual(["profiles", "appearance", "chart-data", "ais", "shortcuts", "diagnostics"]);
     expect(server).toEqual([
@@ -178,11 +177,10 @@ describe("the assembled settings surface", () => {
 
   // Appearance ("how this screen draws") absorbs the four sections that used to
   // be four separate rail rows — task xpstmort.
-  test("Appearance is Depth, Display, Text & Lights and Display density, one pane", () => {
+  test("Appearance is Depth, Display and Dashboard, one pane", () => {
     expect(reg.sectionsFor("appearance").map((s) => s.id)).toEqual([
       "depth",
       "display",
-      "text",
       "chrome",
     ]);
   });

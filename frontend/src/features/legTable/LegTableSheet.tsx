@@ -3,6 +3,7 @@ import Navigation from "lucide-solid/icons/navigation";
 import type { Route } from "../../core/routes";
 import { createEffect, createSignal, Index, onCleanup, Show, type Component } from "solid-js";
 import Sheet, { measureKeepClearInset, SHEET_Z } from "../../core/chrome/Sheet";
+import { chartRoom } from "../../core/shell/geometry";
 import DockPanel from "../../core/chrome/DockPanel";
 import { useBackDismiss } from "../../core/chrome/backStack";
 import { isCompact } from "../../core/media";
@@ -252,7 +253,8 @@ const LegTableSheet: Component<{ model: LegTableModel; follow?: LegTableFollow }
         // The lower one shows the header and the first few legs.
         fill
         detents={[0.85, 1]}
-        bottomInset={floorInset()}
+        // The new dashboard's buttons stand on the sheet instead.
+        bottomInset={chartRoom() ? 0 : floorInset()}
         overdragAbove={false}
         dismissable
         z={SHEET_Z.info}

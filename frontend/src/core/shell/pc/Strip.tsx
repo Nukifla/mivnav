@@ -10,7 +10,7 @@ import { formatAxis } from "../../coordinate";
 import type { GeoPoint } from "../../chrome/geo";
 import { urgencyOf, type Instrument } from "../../chrome/registry";
 import { addCard, moveInRow, rowFull } from "../config";
-import type { MenuItem } from "../ctx";
+import { ToolPill } from "../corner/ToolPill";
 import { useValueEnv, ValueCard } from "../values";
 import { AddMenu } from "./AddMenu";
 import { removeFrom, wouldDelete } from "./edit";
@@ -29,8 +29,6 @@ const HOVER_MS = 220;
 /** …but once one is open, its neighbours follow at once. */
 const WARM_MS = 350;
 
-const GROUPS: readonly MenuItem["group"][] = ["chart", "lists", "screen", "app"];
-
 export function Strip(p: { ui: Ui; pointer?: Accessor<GeoPoint | null> }): JSX.Element {
   const { ui } = p;
   const { ctx, state } = ui;
@@ -39,7 +37,7 @@ export function Strip(p: { ui: Ui; pointer?: Accessor<GeoPoint | null> }): JSX.E
   const fit = createMemo(
     () => {
       const list = ids();
-      const room = ctx.size().w - STATUS_W - BUTTONS_W;
+      const room = ctx.size().w - STATUS_W - BUTTONS_W - (ctx.corner.tool().w ? ctx.corner.tool().w + 12 : 0);
       return fitStrip(list.map((id) => needs()[id] ?? 90), room, MORE_W);
     },
     undefined,
@@ -137,34 +135,6 @@ export function Strip(p: { ui: Ui; pointer?: Accessor<GeoPoint | null> }): JSX.E
       { label: "Add a value…", run: rowFull(cfg, "strip") ? undefined : openAdd },
     ];
     ui.open({ at: atEvent(e, el), label: nameOf(inst), role: "menu", body: () => <Menu close={ui.close} entries={entries} /> });
-  };
-
-  const mainMenu = (e: MouseEvent): void => {
-    const el = e.currentTarget as HTMLElement;
-    const entries: MenuEntry[] = [];
-    for (const g of GROUPS) {
-      const items = ctx.menu().filter((m) => m.group === g);
-      entries.push(
-        ...items.map((m) => ({
-          label: m.label,
-          icon: m.icon,
-          hint: m.detail?.(),
-          on: m.on,
-          confirm: m.confirm,
-          choices: m.choices,
-          chosen: m.chosen,
-          choose: m.choose,
-          run: m.run,
-        })),
-        null,
-      );
-    }
-    ui.open({
-      at: { opener: el, right: true, ...(e.detail ? { x: 0 } : {}) },
-      label: "Menu",
-      role: "menu",
-      body: () => <Menu close={ui.close} entries={entries} />,
-    });
   };
 
   function Value(q: { id: string; inst: Instrument }): JSX.Element {
@@ -305,7 +275,20 @@ export function Strip(p: { ui: Ui; pointer?: Accessor<GeoPoint | null> }): JSX.E
       >
         <LayoutGrid size={18} aria-hidden="true" />
       </button>
-      <button type="button" class="pc-i" title="Menu" aria-label="Menu" aria-haspopup="menu" onClick={mainMenu}>
+      <div class="cc">
+        <ToolPill corner={ctx.corner} />
+      </div>
+      <button
+        type="button"
+        class="pc-i"
+        title="Menu (Ctrl K)"
+        aria-label="Menu"
+        aria-haspopup="dialog"
+        aria-expanded={ctx.corner.menuOpen()}
+        aria-pressed={ctx.corner.menuOpen()}
+        data-menu-button
+        onClick={() => ctx.corner.toggleMenu()}
+      >
         <MenuIcon size={18} aria-hidden="true" />
       </button>
     </div>

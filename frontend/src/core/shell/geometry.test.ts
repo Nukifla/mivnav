@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   chartCover,
   cover,
+  coverBut,
   mergeCovers,
   NO_COVER,
   rideCover,
@@ -21,6 +22,14 @@ const c = (p: object) => ({ ...NO_COVER, ...p });
 
 afterEach(() => {
   for (const p of ["shelf", "board", "band"]) setCover(p, null);
+});
+
+test("a sheet stands clear of every cover but its own", () => {
+  setCover("shelf", { bottom: 80 });
+  setCover("band", { bottom: 300 });
+  expect(cover().bottom).toBe(300);
+  expect(coverBut("band").bottom).toBe(80);
+  expect(coverBut("shelf").bottom).toBe(300);
 });
 
 describe("pure geometry", () => {

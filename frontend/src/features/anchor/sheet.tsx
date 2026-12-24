@@ -6,10 +6,12 @@ import type { Accessor, Component } from "solid-js";
 import AnchorIcon from "lucide-solid/icons/anchor";
 import X from "lucide-solid/icons/x";
 import Sheet, { SHEET_Z } from "../../core/chrome/Sheet";
+import { chartRoom } from "../../core/shell/geometry";
 import { AnchorControl, type AnchorControlProps } from "./ui";
 
-/** Bottom-right, left of the tool stack (MapView's `bottom-[84px] right-2.5`). */
-const DESKTOP_CLASS = "right-16 bottom-[84px] w-[360px] border border-line";
+/** Bottom-right, left of the chart's buttons. The old dashboard has more of
+ * them under it. */
+const desktopClass = () => `right-16 ${chartRoom() ? "bottom-3" : "bottom-[84px]"} w-[360px] border border-line`;
 
 const AnchorSheet: Component<{
   control: AnchorControlProps;
@@ -26,7 +28,7 @@ const AnchorSheet: Component<{
     // watch — the plugin keeps it, and the ANC tile and alarm stay up.
     dismissable
     z={SHEET_Z.mode}
-    desktop={{ kind: "floating-card", class: DESKTOP_CLASS }}
+    desktop={{ kind: "floating-card", class: desktopClass() }}
   >
     <div class="mb-2 flex items-center justify-between">
       <span class="flex items-center gap-2 font-semibold">

@@ -23,6 +23,7 @@ export function createPlannerMode(session: PlannerSession): Mode {
   return {
     id: ROUTE_EDIT_MODE_ID,
     label: "Route",
+    command: "mode-route",
     solo: true,
     ownsBottomBar: true,
     holdsChart: true,

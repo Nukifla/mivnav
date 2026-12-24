@@ -90,7 +90,7 @@ export function createBars(o: BarsOptions): Bars {
     const worse = r.worse();
     const title = f?.title ?? r.title();
     const parts = f ? splitUnit(f.big.v) : null;
-    return { kind: "alarm", title: f || !worse ? title : `${title}, ${worse}`, big: parts, value: f?.value ?? null, detail: f ? "" : r.detail(), asks, more: r.deep() };
+    return { kind: "alarm", title: f || !worse ? title : `${title}, ${worse}`, big: parts, value: f?.value ?? null, detail: f ? "" : r.detail(), asks, acts: r.actions().length > 0, more: r.deep() };
   };
   const list = createMemo<readonly BarIn[]>(() => {
     const out: BarIn[] = [];

@@ -37,11 +37,18 @@ export type AlarmPicture =
   /** Something out there, degrees from the bow. */
   | { kind: "bearing"; deg: number };
 
+export interface AlarmAction {
+  label: string;
+  run: () => void;
+}
+
 /** Every part is optional; without any an alarm shows its title and detail. */
 export interface AlarmLook {
   /** Null: use the plain form after all. Reactive. */
   face?: () => AlarmFace | null;
   more?: () => AlarmMore | null;
+  /** What can be done about it, once it is accepted. Reactive. */
+  actions?: () => readonly AlarmAction[];
   /**
    * How bad it is, on a scale where ONE more is clearly worse: an accepted
    * alarm asks again when this has gone up by 1 since. Null = can't tell now.

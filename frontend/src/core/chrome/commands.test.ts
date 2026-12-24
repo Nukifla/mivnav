@@ -198,23 +198,7 @@ describe("buildCommands", () => {
     cmd.run({ close: () => {}, prompt: () => {} });
   }
 
-  test("a toggle command flips the underlying setting", () => {
-    const h = harness({ showText: true });
-    invoke(buildCommands(h.deps), "toggle-text");
-    expect(h.settings().showText).toBe(false);
-    // And back — reading the fresh state each build.
-    invoke(buildCommands(h.deps), "toggle-text");
-    expect(h.settings().showText).toBe(true);
-  });
-
-  test("a toggle labels itself Show/Hide from the current state", () => {
-    const on = buildCommands(harness({ showText: true }).deps);
-    expect(on.find((c) => c.id === "toggle-text")!.label).toBe("Hide text labels");
-    const off = buildCommands(harness({ showText: false }).deps);
-    expect(off.find((c) => c.id === "toggle-text")!.label).toBe("Show text labels");
-  });
-
-  test("a palette command sets the S-52 table", () => {
+  test("a theme command sets the colours, and Satellite the imagery", () => {
     const h = harness({ palette: "day" });
     invoke(buildCommands(h.deps), "palette-night");
     expect(h.settings().palette).toBe("modern-paper-2-night-red");
@@ -222,6 +206,10 @@ describe("buildCommands", () => {
     expect(h.settings().palette).toBe("modern-paper-2-night-dim");
     invoke(buildCommands(h.deps), "palette-day");
     expect(h.settings().palette).toBe("modern-paper-2");
+    invoke(buildCommands(h.deps), "palette-satellite");
+    expect(h.settings()).toMatchObject({ palette: "modern-paper-2", showSatellite: true });
+    invoke(buildCommands(h.deps), "palette-dusk");
+    expect(h.settings().showSatellite).toBe(false);
   });
 
   test("debug layers routes through App's own signal, not ChartSettings", () => {

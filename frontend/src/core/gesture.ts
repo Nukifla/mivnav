@@ -159,51 +159,6 @@ export function nearestIndex(clientX: number, centers: readonly number[]): numbe
   return best;
 }
 
-/** Px of horizontal drag sweeping a scrub field across its whole range. Tuned
- * for a finger: 200px ≈ a relaxed thumb-swipe. */
-export const SCRUB_TRAVEL_PX = 200;
-
-/** Total pointer travel (px) below which a scrub-field press reads as a tap
- * (focus to type) rather than a drag. Shares the sheet's arm slop. */
-export const SCRUB_TAP_SLOP_PX = DRAG_SLOP_PX;
-
-/** Snap `value` to the `step` grid (anchored at `min`) and clamp to `[min,max]`
- * — shared by drag/arrow-keys/typed entry. The final round kills binary-float
- * drift (a 0.05 step can't be represented exactly). `step <= 0` = continuous. */
-export function clampStep(value: number, min: number, max: number, step: number): number {
-  const snapped = step > 0 ? Math.round((value - min) / step) * step + min : value;
-  return Math.round(Math.min(Math.max(snapped, min), max) * 1e6) / 1e6;
-}
-
-/** The value a scrub drag of `delta` px lands on, starting from `start`
- * (snapshotted at pointer-down so a grab never jumps). `delta` maps linearly
- * onto `[min,max]` over `travelPx`, then {@link clampStep} snaps/clamps. */
-export function scrubValue(
-  start: number,
-  delta: number,
-  min: number,
-  max: number,
-  step: number,
-  travelPx = SCRUB_TRAVEL_PX,
-): number {
-  const raw = start + ((max - min) * delta) / travelPx;
-  return clampStep(raw, min, max, step);
-}
-
-/** Folds a 2-D scrub drag into the single delta {@link scrubValue} expects:
- * right or up raises the value (`dy` negated, screen Y grows downward). Axes
- * are added, not dominant-picked, so a diagonal drag scrubs faster, not
- * ambiguously. */
-export function scrubDelta(dx: number, dy: number): number {
-  return dx - dy;
-}
-
-/** Whether a press that moved `dx`,`dy` px stayed within tap slop (a tap, not
- * the start of a scrub drag). */
-export function isScrubTap(dx: number, dy: number, slop = SCRUB_TAP_SLOP_PX): boolean {
-  return Math.abs(dx) < slop && Math.abs(dy) < slop;
-}
-
 export interface VelocityTracker {
   reset(): void;
   push(timeMs: number, pos: number): void;

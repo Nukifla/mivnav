@@ -4,7 +4,6 @@
 
 import Check from "lucide-solid/icons/check";
 import MapPin from "lucide-solid/icons/map-pin";
-import Menu from "lucide-solid/icons/menu";
 import Minus from "lucide-solid/icons/minus";
 import Plus from "lucide-solid/icons/plus";
 import Wifi from "lucide-solid/icons/wifi";
@@ -288,35 +287,25 @@ const LinkBad: Component<{ text: string }> = (p) => (
 );
 
 /** Everything on a side shelf that is not a value. Fades as the panel opens. */
-export const ShelfEnds: Component<{ t: Touch; menuOpen: boolean; onMenu: () => void }> = (p) => {
+export const ShelfEnds: Component<{ t: Touch }> = (p) => {
   const { t } = p;
   let el!: HTMLDivElement;
   onMount(() => onCleanup(t.ctx.open.track(el, (v) => ({ opacity: 1 - ramp(0, 0.3, v) }))));
   return (
     <div ref={el} class="ts-ends" style={{ width: `${t.L().shelf}px` }} inert={t.ctx.isOpen()}>
       <Health t={t} />
-      <div class="ts-foot">
-        <ShelfButtons t={t} menuOpen={p.menuOpen} onMenu={p.onMenu} />
-      </div>
     </div>
   );
 };
 
-/** On a phone the menu's own button stands among the chart's. */
-export const ShelfButtons: Component<{ t: Touch; menuOpen: boolean; onMenu: () => void }> = (p) => (
-  <Show
-    when={p.t.edit() === "shelf"}
-    fallback={
-      <button type="button" class="ts-ib" data-ts-menu aria-label="Menu" aria-haspopup="menu" aria-expanded={p.menuOpen} onClick={() => p.onMenu()}>
-        <Menu size={24} />
-      </button>
-    }
-  >
+/** While the shelf is being rearranged, beside it. */
+export const ShelfButtons: Component<{ t: Touch }> = (p) => (
+  <>
     <button type="button" class="ts-ib" aria-label="Add a value to the shelf" disabled={p.t.shelfFull()} onClick={() => addToShelf(p.t)}>
       <Plus size={22} />
     </button>
     <button type="button" class="ts-ib ts-on" aria-label="Done" onClick={() => p.t.setEdit("")}>
       <Check size={22} />
     </button>
-  </Show>
+  </>
 );

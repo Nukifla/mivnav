@@ -8,8 +8,7 @@
  *  (b) the escape hatches are honoured — the bespoke sections register as
  *      render-only (no generic generation), and the ODbL note as a `custom`
  *      control — so a bespoke component is emitted unchanged;
- *  (c) the master/sub cascade disables the sub when its master is off
- *      (Text→AtonText, and Text+Lights→LightDescriptions);
+ *  (c) no layer has a switch here, and Theme offers Satellite;
  *  (d) a declared coercion falls a malformed stored value back to its default.
  */
 
@@ -18,7 +17,8 @@ import { createRoot, createSignal } from "solid-js";
 import type { ChartSet } from "../catalog";
 import type { ChromeConfig } from "../chrome/config";
 import type { Registry } from "../chrome/registry";
-import { createSettingsRegistry, deviceScopedSettings, isSettingEnabled } from "./registry";
+import { createSettingsRegistry, deviceScopedSettings } from "./registry";
+import { FIXED_LAYERS } from "../style/look";
 import { DEFAULT_SETTINGS, type ChartSettings } from "../style/settings";
 import { settingsFromProfile } from "../profiles";
 import {
@@ -42,7 +42,6 @@ function makeCtx(init: Partial<ChartSettings> = {}) {
   const [tiles, setTiles] = createSignal(false);
   const [cells, setCells] = createSignal(false);
   const [fps, setFps] = createSignal(false);
-  const [grid, setGrid] = createSignal(false);
   const ctx: DeviceCtx = {
     get settings() {
       return settings();
@@ -64,10 +63,6 @@ function makeCtx(init: Partial<ChartSettings> = {}) {
       return fps();
     },
     onFpsDebug: setFps,
-    get showGrid() {
-      return grid();
-    },
-    onShowGrid: setGrid,
     sets: [] as ChartSet[],
     disabledSets: [],
     onToggleSet: () => {},
@@ -85,7 +80,6 @@ describe("(a) generation — the right control, and read/write drives the signal
     expect(reg.orderedSections.map((s) => s.id)).toEqual([
       "depth",
       "display",
-      "text",
       "chrome",
       "ais",
       "sets",
@@ -99,8 +93,7 @@ describe("(a) generation — the right control, and read/write drives the signal
   // Profiles is FIRST now (promoted — a profile snapshots every setting on the
   // tab, not one slice of it, see DEVICE_CATEGORIES' own comment). Appearance is
   // the one device category besides "Data on this chart" that holds more than
-  // one section — Depth/Display/Text & Lights/Display density, the four "how
-  // this draws" sections that used to be four separate rail rows. Diagnostics
+  // one section — Depth/Display/Dashboard, the "how this draws" sections. Diagnostics
   // is last and deliberately low-traffic.
   test("the device rail is the declared category order", () => {
     expect(reg.categoriesIn("device").map((c) => c.id)).toEqual([
@@ -120,26 +113,14 @@ describe("(a) generation — the right control, and read/write drives the signal
     expect(reg.categoryById("sets")).toBeUndefined();
   });
 
-  // Depth/Display/Text & Lights/Display density (the "chrome" section) share
-  // the Appearance pane; Depth/Display/Text & Lights are generated sections,
-  // Display density is render-only (ChromeSection).
-  test("Appearance holds Depth, Display, Text & Lights and Display density, in that order", () => {
+  test("Appearance holds Depth, Display and Dashboard, in that order", () => {
     expect(reg.sectionsFor(APPEARANCE).map((s) => s.id)).toEqual([
       "depth",
       "display",
-      "text",
       "chrome",
     ]);
   });
 
-  // The four developer overlays used to be mixed in among the sailor-facing
-  // Overlays toggles; they are their own low-traffic pane now, and nothing was
-  // dropped on the way. Overlays itself is gone (task xpstmort): its members
-  // either moved into Display (attribution) or out of deep Settings entirely
-  // into the Layers-panel-only `CHART_DETAIL_ONLY_LAYERS` (showOsmOnLand,
-  // showGrid — see device.tsx's own comment on why). `windTunerDebug` (the
-  // WindTuner dev panel's gate) was the fifth — removed with the tuner once
-  // FLOW_* was baked from a live tuning pass (task qusvzylu).
   test("Diagnostics holds exactly the four developer overlays; Overlays no longer exists", () => {
     expect(reg.settingsFor("diagnostics").map((s) => s.id)).toEqual([
       "debugLayers",
@@ -160,9 +141,7 @@ describe("(a) generation — the right control, and read/write drives the signal
   test("Depth generates a contour slider with the right range/format, plus the no-alarm note", () => {
     const items = reg.settingsFor("depth");
     // `depthNote` is a display-only custom control clarifying the sliders adjust
-    // shading only (there is no depth alarm) — it carries no value. Sounding
-    // VISIBILITY is no longer a toggle here — it is the `enc:soundings` layer group
-    // in the Layers panel — so Depth is just the two shading sliders plus the note.
+    // shading only (there is no depth alarm) — it carries no value.
     expect(items.map((s) => s.id)).toEqual(["shallowDepth", "safetyContour", "deepDepth", "depthNote"]);
     expect(reg.byId("depthNote")!.control.kind).toBe("custom");
     const contour = reg.byId("safetyContour")!;
@@ -182,12 +161,12 @@ describe("(a) generation — the right control, and read/write drives the signal
 
   test("a boolean setting reads and writes its ChartSettings field", () =>
     createRoot((dispose) => {
-      const { ctx, settings } = makeCtx({ showText: true });
-      const s = reg.byId("showText")!;
+      const { ctx, settings } = makeCtx({ keepScreenOn: true });
+      const s = reg.byId("keepScreenOn")!;
       expect(s.control.kind).toBe("toggle");
       expect(s.read!(ctx)).toBe(true);
       s.write!(ctx, false);
-      expect(settings().showText).toBe(false);
+      expect(settings().keepScreenOn).toBe(false);
       expect(s.read!(ctx)).toBe(false);
       dispose();
     }));
@@ -212,6 +191,7 @@ describe("(a) generation — the right control, and read/write drives the signal
       "sunset",
       "vintage",
       "modern-paper-2",
+      "satellite", // Day with the imagery on, right after it
       "modern-paper-2-night-dim",
       "modern-paper-2-night-red",
       "modern-paper-2-moonlight",
@@ -252,19 +232,27 @@ describe("(b) escape hatches — bespoke sections render-only, prose as custom",
   });
 });
 
-describe("(c) the master/sub cascade", () => {
-  test("Buoy & beacon names is disabled when Text labels is off", () => {
-    const sub = reg.byId("showAtonText")!;
-    expect(isSettingEnabled(reg, sub, makeCtx({ showText: false }).ctx)).toBe(false);
-    expect(isSettingEnabled(reg, sub, makeCtx({ showText: true }).ctx)).toBe(true);
+describe("(c) layers have no switches; Satellite is a theme", () => {
+  test("no setting writes a fixed layer field", () => {
+    for (const field of Object.keys(FIXED_LAYERS)) expect(reg.byId(field)).toBeUndefined();
   });
 
-  test("Light descriptions needs BOTH Text labels and Lights on", () => {
-    const sub = reg.byId("showLightDescriptions")!;
-    expect(isSettingEnabled(reg, sub, makeCtx({ showText: true, showLights: false }).ctx)).toBe(false);
-    expect(isSettingEnabled(reg, sub, makeCtx({ showText: false, showLights: true }).ctx)).toBe(false);
-    expect(isSettingEnabled(reg, sub, makeCtx({ showText: true, showLights: true }).ctx)).toBe(true);
-  });
+  test("Theme shows Satellite, and any other theme turns it off", () =>
+    createRoot((dispose) => {
+      const { ctx, settings } = makeCtx();
+      const theme = reg.byId("palette")!;
+      theme.write!(ctx, "satellite");
+      expect(settings()).toMatchObject({ palette: "modern-paper-2", showSatellite: true });
+      expect(theme.read!(ctx)).toBe("satellite");
+      theme.write!(ctx, "modern-paper-2");
+      expect(settings()).toMatchObject({ palette: "modern-paper-2", showSatellite: false });
+      expect(theme.read!(ctx)).toBe("modern-paper-2");
+      theme.write!(ctx, "satellite");
+      theme.write!(ctx, "vintage");
+      expect(settings()).toMatchObject({ palette: "vintage", showSatellite: false });
+      expect(theme.coerce!("satellite")).toBe("satellite");
+      dispose();
+    }));
 });
 
 describe("(d) coercion of a malformed stored value falls back to the default", () => {
@@ -302,11 +290,7 @@ describe("(e) profile scope — a profile is a snapshot of the device-scoped set
       const { ctx } = makeCtx(settingsFromProfile(blob));
 
       // every profiled device setting emerges COERCED — a value valid for its own
-      // domain, never a raw blob entry. (`showOsmOnLand` and `showGrid` no
-      // longer appear in `deviceScopedSettings(reg)` at all — task xpstmort
-      // moved both out of DEVICE_SETTINGS into the Layers-panel-only
-      // CHART_DETAIL_ONLY_LAYERS; `showOsmOnLand` is still profiled, just by
-      // `settingsFromProfile` directly, independent of this registry.)
+      // domain, never a raw blob entry.
       for (const s of deviceScopedSettings(reg)) {
         if (s.control.kind === "custom") continue; // attribution: no value
         // device-only toggles backed by their own signals, not ChartSettings —

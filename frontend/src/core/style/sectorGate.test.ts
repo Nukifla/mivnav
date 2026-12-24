@@ -647,7 +647,7 @@ describe("sectorOverlayBeforeId — the overlay follows the group's STACK POSITI
   // wxpkzqqq wired visibility and opacity and left the arcs pinned on top,
   // reasoning that following the order would let POI and satellite draw over a
   // light sector. USER DECISION 2026-07-29 overrode that: the arcs follow the
-  // aids group's place in the stack, wherever the Layers panel puts it.
+  // aids group's place in the stack, wherever the fixed order puts it.
   const AIDS = ["chart-dk-aton", "chart-dk-lights", "chart-dk-lights-sym"];
   // What MapView passes: the overlay's OWN layer ids, nothing else.
   const SELF = ["sector-lights"];
@@ -676,11 +676,8 @@ describe("sectorOverlayBeforeId — the overlay follows the group's STACK POSITI
   // The weather wash is NOT skipped, deliberately — see the function's own doc
   // comment. It opts out of the safety hoist and inserts itself
   // `beforeId:"openseamap"`, i.e. directly above the chart block, so it is a
-  // legitimate neighbour: the Layers panel lists "Weather" above "Aids & lights",
-  // the wash already covers every aid symbol the arcs annotate, and a
-  // forecast-hour change re-adds the wash WITHOUT a re-seat — so preferring
-  // `openseamap` here would put the arcs above the wash until the first slider
-  // move and below it after. Under it, consistently, is the stable answer.
+  // legitimate neighbour: a plugin's layer goes over "enc:aids", and
+  // the wash already covers every aid symbol the arcs annotate.
   test("the weather wash is a legitimate neighbour: the arcs ride under it, stably", () => {
     const style = ["chart-dk-depare", ...AIDS, "weather-wash", "wind-flow", "openseamap"];
     expect(sectorOverlayBeforeId(style, AIDS, SELF)).toBe("weather-wash");

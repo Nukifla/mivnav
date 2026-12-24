@@ -1,161 +1,163 @@
-// The MOB button and, while a MOB is up, its card — reserved chrome in the
-// map pane (App.tsx), on screen in every mode, never suppressed by a solo
-// mode or a dashboard layout.
+// The MOB button, on screen in every mode, never suppressed by a solo mode or
+// a dashboard layout. A tap arms, a second one within `ARM_MS` raises. While a
+// MOB is up the button stays and shows how long ago; a tap brings boat and
+// mark into view, it never clears.
 //
-// Raising: tap arms (the button turns solid red and asks again), a second
-// tap within `ARM_MS` raises. Clearing: the same two taps on Clear — ending
-// a MOB is as deliberate as starting one.
+// Range, Steer and Clear are the alarm bar's in the new dashboard. The old one
+// has no bars, so there they stand on a card over the button.
 
 import LifeBuoy from "lucide-solid/icons/life-buoy";
-import { createSignal, onCleanup, onMount, Show, type Component } from "solid-js";
+import Navigation2 from "lucide-solid/icons/navigation-2";
+import { createEffect, onCleanup, onMount, Show, untrack, type Component } from "solid-js";
+import { useBackDismiss } from "../../core/chrome/backStack";
 import { formatRange, padDeg } from "../../core/format";
-import { rideCover } from "../../core/shell/geometry";
+import { mobLift, pushDown } from "../../core/shell/corner/place";
+import type { Corner } from "../../core/shell/corner/state";
+import { cover, rideCover } from "../../core/shell/geometry";
 import { ARM_MS, elapsedS, formatElapsed, markPoint } from "./model";
 import type { MobModel } from "./index";
-
-const BTN =
-  "flex items-center justify-center rounded border font-mono text-[11px] font-bold tracking-[0.06em] " +
-  "px-2.5 py-1.5 pointer-coarse:min-h-11 pointer-coarse:px-4";
-
-// MapView's MAP_CTRL_BASE / MAP_CTRL_HALO, mirrored (features can't import
-// MapView): the map tool buttons' look, so MOB reads as part of the chart chrome.
-const MOB_BTN =
-  "focus-ring pointer-events-auto grid size-10 place-items-center rounded-full bg-transparent transition-colors pointer-coarse:size-11";
-const HALO = "drop-shadow(0 0 1.5px var(--color-chrome)) drop-shadow(0 0 3px var(--color-chrome))";
+import "./mob.css";
 
 /** How far above the map pane's foot a bottom-centred card must sit to clear
- * the MOB button — `bottom-16` (64px) + its size (`size-11` coarse / `size-10`
- * fine) + 8px air. A safety control is never covered; keep in step with the
- * classes below. */
-export const mobClearBottom = (pointerCoarse: boolean): number => 64 + (pointerCoarse ? 44 : 40) + 8;
+ * the MOB button in the old dashboard — `bottom-16` (64px) + its size + 8px
+ * air. In the new one `chartRoom` (core/shell/geometry.ts) says it. */
+export const mobClearBottom = (pointerCoarse: boolean): number => 64 + (pointerCoarse ? 50 : 40) + 8;
 
-const MobControl: Component<{ model: MobModel }> = (props) => {
+const MobControl: Component<{
+  model: MobModel;
+  /** The new dashboard's corner buttons; absent in the old one. */
+  corner?: Corner;
+  /** `ChromeConfig.pointerCoarse`. */
+  coarse: boolean;
+}> = (props) => {
   const m = props.model;
+  useBackDismiss(m.armed, m.disarm);
+  useBackDismiss(m.clearAsked, m.forgetClear);
 
-  // Clear's own two-tap confirm, local to this screen.
-  const [confirmClear, setConfirmClear] = createSignal(false);
-  let clearTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(clearTimer));
-  const onClear = () => {
-    if (!confirmClear()) {
-      setConfirmClear(true);
-      clearTimeout(clearTimer);
-      clearTimer = setTimeout(() => setConfirmClear(false), ARM_MS);
-      return;
-    }
-    clearTimeout(clearTimer);
-    setConfirmClear(false);
-    void m.clear();
+  const fine = () => (props.corner ? props.corner.device() === "pc" : !props.coarse);
+  /** Under an alarm that takes the room above it. */
+  const push = () => {
+    const c = props.corner;
+    return c?.device() === "phone" && !c.menuOpen() ? pushDown(c.left().h, c.free().h) : 0;
   };
 
   return (
-    // Bottom-left, just above the scale bar and overscale badge: the top is
-    // the alarm strip's (nothing may cover it), the right edge the map tools'.
-    // A corner keeps it out of the chart on a phone; the card grows upward.
+    // Bottom-left: the top is the alarms' (nothing may cover them), the right
+    // edge the chart's own buttons'.
     // `data-keep-clear`: a sheet that rests off the floor rests above this too
     // (Sheet.tsx measureKeepClearInset).
     <div
-      ref={(el) => onMount(() => onCleanup(rideCover(el, "bottom-left")))}
-      data-keep-clear
-      class="pointer-events-none absolute bottom-16 left-2.5 z-30 flex flex-col items-start gap-1.5 pl-[env(safe-area-inset-left)]"
+      ref={(el) =>
+        onMount(() => createEffect(() => onCleanup(rideCover(el, "bottom-left", props.corner ? 62 : undefined))))
+      }
+      class="mob pointer-events-none absolute pl-[env(safe-area-inset-left)]"
+      classList={{
+        "mob-fine": fine(),
+        "bottom-16 left-2.5 z-30": !props.corner,
+        // Over every sheet, under the alarms.
+        "bottom-0 left-0 z-[41] pb-[env(safe-area-inset-bottom)]": !!props.corner,
+      }}
     >
-      <Show
-        when={m.mark()}
-        fallback={
-          // Styled like the map tool buttons (MapView's MapToolButton):
-          // round, transparent, chrome halo — only tinted alarm red. Armed,
-          // it fills red and a pill asks for the second tap.
-          <div class="flex items-center gap-1.5">
-            <button
-              type="button"
-              class={MOB_BTN}
-              classList={{
-                "text-alarm hover:bg-alarm/15": !m.armed(),
-                "bg-alarm text-alarm-fg animate-pulse": m.armed(),
+      <div
+        ref={(el) =>
+          createEffect(() => {
+            const c = props.corner;
+            if (!c) return;
+            onCleanup(
+              c.menu.track(el, (v) => ({
+                transform: `translate3d(0, ${(v * untrack(() => mobLift(c.device(), c.panel().h, cover().bottom))).toFixed(2)}px, 0)`,
+              })),
+            );
+          })
+        }
+        classList={{ "pl-3 pb-3": !!props.corner }}
+      >
+        <div
+          ref={(el) => {
+            onMount(() => {
+              const ro = new ResizeObserver(() => props.corner?.setLeft({ w: el.offsetWidth, h: el.offsetHeight }));
+              ro.observe(el);
+              onCleanup(() => ro.disconnect());
+            });
+          }}
+          class="mob-block"
+          style={{ transform: `translateY(${push()}px)` }}
+          data-keep-clear
+          data-corner
+        >
+          <button
+            type="button"
+            class="mob-btn"
+            classList={{ "mob-up": !!m.mark() }}
+            aria-label={
+              m.mark() ? "Show MOB" : m.armed() ? "Man overboard, tap again" : "Man overboard (tap twice, or press O twice)"
+            }
+            title={m.mark() ? "Show MOB (O)" : "Man overboard (O O)"}
+            onClick={() => m.press()}
+          >
+            <LifeBuoy aria-hidden="true" />
+            <Show when={m.mark()}>
+              {(mark) => {
+                const t = () => formatElapsed(elapsedS(mark().at, m.now()));
+                return <b classList={{ "mob-long": t().length > 5 }}>{t()}</b>;
               }}
-              style={m.armed() ? undefined : { filter: HALO }}
-              aria-label={m.armed() ? "Confirm man overboard" : "Man overboard (tap twice, or press O twice)"}
-              title="Man overboard — tap twice (or press O twice)"
-              onClick={() => m.press()}
-            >
-              <LifeBuoy size={20} aria-hidden="true" />
-            </button>
-            <Show when={m.armed()}>
-              <span class="rounded bg-alarm px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-[0.06em] text-alarm-fg">
-                TAP AGAIN · MOB
+            </Show>
+            <Show when={m.armed() && !m.mark()}>
+              <i class="mob-ring" aria-hidden="true" />
+              <span class="mob-again" style={{ "--mob-ms": `${ARM_MS}ms` }}>
+                Tap again
+                <i aria-hidden="true" />
               </span>
             </Show>
-          </div>
-        }
-      >
-        {(mark) => {
-          const elapsed = () => formatElapsed(elapsedS(mark().at, m.now()));
-          const range = () => {
-            const f = m.fix();
-            return f ? formatRange(f.rangeNm) : null;
-          };
-          return (
-            <div
-              class="pointer-events-auto flex min-w-[220px] max-w-[min(320px,calc(100vw-1rem))] flex-col gap-1.5 rounded-md border-2 border-alarm bg-alarm px-3 py-2 font-mono text-alarm-fg"
-              style={{ "box-shadow": "0 6px 22px var(--color-shadow)" }}
-              role="status"
-              aria-live="polite"
-            >
-              <div class="flex items-center gap-2 text-[12px] font-bold tracking-[0.06em]">
-                <LifeBuoy size={18} aria-hidden="true" />
-                <span>MAN OVERBOARD</span>
-                <span class="ml-auto tabular-nums">{elapsed()}</span>
-              </div>
-              <Show
-                when={range()}
-                fallback={
-                  <div class="text-[12px] opacity-90">
-                    {markPoint(mark()) ? "No own fix — bearing unknown" : "Raised without a position"}
-                  </div>
-                }
-              >
-                {(r) => (
-                  <div class="flex items-baseline gap-3 tabular-nums">
-                    <span class="text-[26px] font-bold leading-none">
-                      {r().value}
-                      <span class="ml-1 text-[13px] font-semibold">{r().unit}</span>
-                    </span>
-                    <span class="text-[22px] font-bold leading-none">
-                      {padDeg(m.fix()!.bearingDeg)}
-                      <span class="ml-0.5 text-[13px] font-semibold">°T</span>
-                    </span>
-                  </div>
-                )}
-              </Show>
-              <Show when={m.unsent()}>
-                <div class="text-[11px] font-semibold">Not on the server yet — retrying. This screen only.</div>
-              </Show>
-              <Show when={m.feedback()}>
-                {(f) => <div class="text-[11px] opacity-90">{f()}</div>}
-              </Show>
-              <div class="flex gap-2">
-                <Show when={markPoint(mark()) && !m.unsent()}>
-                  <button
-                    type="button"
-                    class={`${BTN} border-alarm-fg bg-alarm-fg text-alarm hover:opacity-90`}
-                    onClick={() => void m.navigate()}
+          </button>
+          <Show when={!props.corner && m.mark()}>
+            {(mark) => {
+              const range = () => {
+                const f = m.fix();
+                return f ? { ...formatRange(f.rangeNm), deg: f.bearingDeg } : null;
+              };
+              return (
+                <div class="mob-card" role="group" aria-label="Man overboard">
+                  <Show
+                    when={range()}
+                    fallback={<div class="mob-where mob-note">{markPoint(mark()) ? "No GPS" : "No position"}</div>}
                   >
-                    STEER TO MOB
-                  </button>
-                </Show>
-                <button
-                  type="button"
-                  class={`${BTN} ml-auto border-alarm-fg/60 text-alarm-fg hover:bg-alarm-fg/20`}
-                  classList={{ "bg-alarm-fg/25": confirmClear() }}
-                  onClick={onClear}
-                >
-                  {confirmClear() ? "TAP AGAIN TO CLEAR" : "CLEAR MOB"}
-                </button>
-              </div>
-            </div>
-          );
-        }}
-      </Show>
+                    {(r) => (
+                      <div class="mob-where">
+                        <Navigation2 fill="currentColor" style={{ transform: `rotate(${Math.round(r().deg)}deg)` }} aria-hidden="true" />
+                        <b>
+                          {r().value}
+                          <small>{r().unit}</small>
+                        </b>
+                        <span>{padDeg(r().deg)}°</span>
+                      </div>
+                    )}
+                  </Show>
+                  <div role="status">
+                    <Show when={m.unsent()}>
+                      <div class="mob-note">Not on the server yet</div>
+                    </Show>
+                    <Show when={m.feedback()}>{(f) => <div class="mob-note">{f()}</div>}</Show>
+                  </div>
+                  <div class="mob-do">
+                    <Show when={markPoint(mark()) && !m.unsent()}>
+                      <button type="button" class="mob-steer" onClick={() => void m.navigate()}>
+                        Steer to MOB
+                      </button>
+                    </Show>
+                    <button type="button" class="mob-clear" classList={{ "mob-asked": m.clearAsked() }} onClick={() => m.pressClear()}>
+                      {m.clearAsked() ? "Tap again" : "Clear"}
+                    </button>
+                  </div>
+                </div>
+              );
+            }}
+          </Show>
+        </div>
+      </div>
+      <span class="sr-only" role="alert">
+        {m.armed() ? "MOB, tap again" : ""}
+      </span>
     </div>
   );
 };

@@ -1,6 +1,6 @@
 // The satellite/aerial imagery wash — a raster layer managed IMPERATIVELY,
-// drawn OVER the base ENC chart at a low positive `Z.satellite`. Inert when
-// off. See docs/architecture/satellite-overlay.md for the design.
+// drawn over the chart's fills and under its lines (`LAYER_ORDER`,
+// core/style/look.ts). Inert when off. See docs/architecture/satellite-overlay.md for the design.
 
 import type { Accessor } from "solid-js";
 import type { Map as MLMap, RasterSourceSpecification } from "maplibre-gl";
@@ -15,28 +15,12 @@ import {
   type SatelliteSourceInfo,
 } from "./sources";
 import { addLayer } from "../../core/layers/addLayer";
-import { styleLayers } from "../../core/map/styleRead";
 
 /** The overlay's private swap-detection record — the currently-installed
  * source's `key`. Passed to {@link applySatelliteSource} so the reconcile
  * is a free function, testable without the overlay closure. */
 export interface SatelliteState {
   key: string;
-}
-
-/** The layer id to insert the imagery BEFORE, so a runtime toggle-on (no
- * re-hoist) lands correctly on its own. Topmost chart layer's id + 1
- * (`undefined` ⇒ top, incl. a bare style). */
-function insertBeforeId(map: MLMap): string | undefined {
-  const layers = styleLayers(map);
-  let topChart = -1;
-  for (let i = 0; i < layers.length; i++) {
-    const l = layers[i];
-    const src = l.source;
-    if ((typeof src === "string" && src.startsWith("chart-")) || l.id === "openseamap") topChart = i;
-  }
-  // The layer immediately above the chart/seamarks band (undefined ⇒ top).
-  return topChart >= 0 ? layers[topChart + 1]?.id : undefined;
 }
 
 /** Reconcile the map's single imagery layer against the resolved source.
@@ -98,7 +82,6 @@ export function applySatelliteSource(
         ...basemapTintPaint(palette),
       },
     },
-    insertBeforeId(map),
   );
   state.key = resolved.key;
 }
