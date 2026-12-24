@@ -55,7 +55,7 @@ export const CornerButtons: Component<{ state: ShellState; chart: ChartControls 
   onCleanup(() => setChartRoom(null));
 
   onMount(() => {
-    // Follow is on the chart whatever happens: only its own height counts.
+    // Follow is on the chart as long as there is any: only its own height counts.
     const one = EDGE + sizeOf(untrack(c.device));
     onCleanup(rideCover(ride, "bottom-right", one));
     onCleanup(rideCover(pillRide, "bottom-right", one));
@@ -148,7 +148,7 @@ export const CornerButtons: Component<{ state: ShellState; chart: ChartControls 
             <button
               type="button"
               class="cc-r cc-follow"
-              classList={{ "cc-blue": f.active(), "cc-hold": f.holding() && f.active() }}
+              classList={{ "cc-blue": f.active(), "cc-hold": f.holding() && f.active(), "cc-gone": c.away() }}
               aria-label="Follow boat"
               aria-pressed={f.active()}
               disabled={!f.hasFix()}

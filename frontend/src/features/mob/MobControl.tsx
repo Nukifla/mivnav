@@ -1,5 +1,6 @@
-// The MOB button, on screen in every mode, never suppressed by a solo mode or
-// a dashboard layout. A tap arms, a second one within `ARM_MS` raises. While a
+// The MOB button, on screen in every mode, never suppressed by a solo mode.
+// Only a phone's open dashboard, which hides the chart, puts it away (user,
+// 2026-12-24). A tap arms, a second one within `ARM_MS` raises. While a
 // MOB is up the button stays and shows how long ago; a tap brings boat and
 // mark into view, it never clears.
 //
@@ -88,7 +89,7 @@ const MobControl: Component<{
           <button
             type="button"
             class="mob-btn"
-            classList={{ "mob-up": !!m.mark() }}
+            classList={{ "mob-up": !!m.mark(), "mob-away": props.corner?.away() ?? false }}
             aria-label={
               m.mark() ? "Show MOB" : m.armed() ? "Man overboard, tap again" : "Man overboard (tap twice, or press O twice)"
             }
