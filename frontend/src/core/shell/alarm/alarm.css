@@ -214,6 +214,10 @@
   background: var(--a-seen);
   color: var(--a-pale);
 }
+.ac.seen .ac-buttons > .mute {
+  background: none;
+  color: inherit;
+}
 .ac-buttons > button:active {
   opacity: 0.8;
 }

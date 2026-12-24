@@ -11,6 +11,7 @@ import { createMob } from "./index";
 import type { MobClient } from "./client";
 import {
   ARM_MS,
+  BOUNCE_MS,
   createArmGuard,
   elapsedS,
   formatElapsed,
@@ -51,6 +52,24 @@ describe("the guard", () => {
     g.press(0);
     g.disarm();
     expect(g.press(10)).toBe("armed");
+  });
+
+  test("three seconds to tap again", () => {
+    expect(ARM_MS).toBe(3000);
+    const g = createArmGuard();
+    g.press(0);
+    expect(g.press(3000)).toBe("armed");
+    expect(g.press(5999)).toBe("fire");
+  });
+
+  test("a finger that bounces does not fire and stays armed; a key does not bounce", () => {
+    const g = createArmGuard();
+    g.press(0);
+    expect(g.press(BOUNCE_MS - 1)).toBe("bounce");
+    expect(g.armedUntil(BOUNCE_MS)).toBe(ARM_MS);
+    expect(g.press(BOUNCE_MS)).toBe("fire");
+    g.press(1000);
+    expect(g.press(1010, true)).toBe("fire");
   });
 });
 
@@ -143,11 +162,12 @@ function build(init: Parameters<typeof fakeSignalK>[0] = {}, clientOpts: { down?
   const spy = spyClient(clientOpts);
   const clock = { t: T0 };
   let dispose = () => {};
+  const shown: (readonly { lat: number; lng: number }[])[] = [];
   const mob = createRoot((d) => {
     dispose = d;
-    return createMob({ signalk: fake.sk, client: spy.client, now: () => clock.t });
+    return createMob({ signalk: fake.sk, client: spy.client, now: () => clock.t, show: (p) => shown.push(p) });
   });
-  return { mob, fake, spy, clock, dispose };
+  return { mob, fake, spy, clock, shown, dispose };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -167,12 +187,67 @@ describe("the feature", () => {
     dispose();
   });
 
+  test("disarmed (Escape), the next press only arms again", async () => {
+    const { mob, spy, clock, dispose } = build();
+    mob.model.press();
+    mob.model.disarm();
+    expect(mob.model.armed()).toBe(false);
+    clock.t += 500;
+    mob.model.press();
+    await flush();
+    expect(mob.model.armed()).toBe(true);
+    expect(spy.calls).toEqual([]);
+    dispose();
+  });
+
+  test("a bounce of the finger does not raise, O O as fast does", async () => {
+    const { mob, spy, clock, dispose } = build();
+    mob.model.press();
+    clock.t += 100;
+    mob.model.press();
+    await flush();
+    expect(spy.calls).toEqual([]);
+    expect(mob.model.armed()).toBe(true);
+    mob.model.press(true);
+    await flush();
+    expect(spy.calls).toEqual([`raise ${BOAT.lat},${BOAT.lng}`]);
+    dispose();
+  });
+
+  test("while one is up a press shows boat and mark: no clear, no second raise", async () => {
+    const { mob, fake, spy, clock, shown, dispose } = build();
+    fake.setMob(MARK);
+    for (let i = 0; i < 3; i++) {
+      mob.model.press(i === 2);
+      clock.t += 1000;
+    }
+    await flush();
+    expect(spy.calls).toEqual([]);
+    expect(mob.model.armed()).toBe(false);
+    expect(mob.model.mark()?.id).toBe("m1");
+    expect(shown.map((p) => p.map(({ lat }) => lat))).toEqual(Array(3).fill([BOAT.lat, MARK.lat]));
+    dispose();
+  });
+
+  test("it shows whichever of the two is known, or nothing", () => {
+    const { mob, fake, shown, dispose } = build();
+    fake.setMob({ id: "m1", at: AT });
+    mob.model.press();
+    fake.setSelf(null);
+    mob.model.press();
+    fake.setMob(MARK);
+    mob.model.press();
+    expect(shown.map((p) => p.map(({ lat }) => lat))).toEqual([[BOAT.lat], [MARK.lat]]);
+    dispose();
+  });
+
   test("the O key is bound and runs the same guard", () => {
     const { mob, spy, dispose } = build();
     const cmds = mob.feature.commands!({} as never);
     const key = cmds.find((c) => c.id === "mob-key")!;
     expect(key.keybinding).toEqual({ key: "o" });
     expect(key.palette).toBe(false);
+    expect(key.noRepeat).toBe(true);
     key.run({ close: () => {}, prompt: () => {} });
     expect(mob.model.armed()).toBe(true);
     expect(spy.calls).toEqual([]);
@@ -229,6 +304,41 @@ describe("the feature", () => {
     fake.setMob(null);
     clock.t += 10_000;
     expect(mob.model.mark()).toBeNull();
+    dispose();
+  });
+
+  test("Clear asks once, a second press clears", async () => {
+    const { mob, fake, spy, clock, dispose } = build();
+    mob.model.pressClear(); // nothing up: nothing to ask
+    expect(mob.model.clearAsked()).toBe(false);
+    fake.setMob(MARK);
+    mob.model.pressClear();
+    clock.t += 100;
+    mob.model.pressClear(); // a bounce
+    await flush();
+    expect(mob.model.clearAsked()).toBe(true);
+    expect(spy.calls).toEqual([]);
+    clock.t += 400;
+    mob.model.pressClear();
+    await flush();
+    expect(spy.calls).toEqual(["clear"]);
+    expect(mob.model.clearAsked()).toBe(false);
+    dispose();
+  });
+
+  test("forgotten or too late, Clear asks again", async () => {
+    const { mob, fake, spy, clock, dispose } = build();
+    fake.setMob(MARK);
+    mob.model.pressClear();
+    mob.model.forgetClear();
+    expect(mob.model.clearAsked()).toBe(false);
+    clock.t += 500;
+    mob.model.pressClear();
+    clock.t += ARM_MS;
+    mob.model.pressClear();
+    await flush();
+    expect(mob.model.clearAsked()).toBe(true);
+    expect(spy.calls).toEqual([]);
     dispose();
   });
 

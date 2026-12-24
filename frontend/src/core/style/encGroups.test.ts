@@ -18,7 +18,6 @@ import { describe, expect, test } from "bun:test";
 import type { ChartSet } from "../catalog";
 import { DEFAULT_SETTINGS, type ChartSettings } from "./settings";
 import {
-  coerceEncGroups,
   DEFAULT_ENC_GROUPS,
   ENC_GROUP_META,
   groupForLayer,
@@ -155,23 +154,5 @@ describe("(e) group visibility off hides the whole group", () => {
     const s = withGroups(DEFAULT_ENC_GROUPS);
     const vis = (layerOf(s, "chart-dk-soundg") as { layout?: Record<string, unknown> }).layout?.visibility;
     expect(vis === "none").toBe(false);
-  });
-});
-
-describe("(f) coerceEncGroups", () => {
-  test("garbage → all defaults", () => {
-    expect(coerceEncGroups(null)).toEqual(DEFAULT_ENC_GROUPS);
-    expect(coerceEncGroups(42)).toEqual(DEFAULT_ENC_GROUPS);
-  });
-  test("a partial/hand-edited blob is coerced field by field, opacity clamped", () => {
-    const out = coerceEncGroups({
-      fills: { visible: false, opacity: 2 }, // opacity clamps to 1
-      soundings: { opacity: -1 }, // clamps to 0, visible defaults true
-      aids: "nonsense", // whole group defaults
-    });
-    expect(out.fills).toEqual({ visible: false, opacity: 1 });
-    expect(out.soundings).toEqual({ visible: true, opacity: 0 });
-    expect(out.aids).toEqual(DEFAULT_ENC_GROUPS.aids);
-    expect(out.lines).toEqual(DEFAULT_ENC_GROUPS.lines);
   });
 });

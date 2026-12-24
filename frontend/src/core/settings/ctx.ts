@@ -24,8 +24,6 @@ export interface DeviceCtx {
   onDebugCells: (value: boolean) => void;
   fpsDebug: boolean;
   onFpsDebug: (value: boolean) => void;
-  showGrid: boolean;
-  onShowGrid: (value: boolean) => void;
   sets: ChartSet[];
   disabledSets: string[];
   onToggleSet: (id: string, enabled: boolean) => void;
@@ -68,12 +66,3 @@ export interface SettingsCtx extends DeviceCtx, BoatCtx {
    * params sub-form registry (`chrome/feature.ts` `featureDatasetParams`). */
   datasetParams: DatasetParamsRegistry;
 }
-
-/** BOAT half stub for a device-only surface. Reading `cfg` throws — a
- * surface offering no server controller is the honest outcome. */
-export const NO_BOAT_CTX = {
-  cfg: undefined as unknown as ServerConfigController,
-  signalkStatus: "off" as SignalKStatus,
-  onCatalogChanged: () => {},
-  datasetParams: {} as DatasetParamsRegistry,
-};

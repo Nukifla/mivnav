@@ -2,7 +2,7 @@
 // with live numbers until the danger is over. Readable from its first frame:
 // it never fades in or waits for a movement to end.
 
-import { type Component, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { type Component, createMemo, createSignal, For, Index, onCleanup, onMount, Show, untrack } from "solid-js";
 import { splitUnit, type Bars } from "../bars/bars";
 import { Frame } from "../bars/Frame";
 import { buttonH, NAME_FS, wraps, type Pose } from "../bars/layout";
@@ -36,6 +36,7 @@ export const AlarmBar: Component<{ bars: Bars; row: AlarmRow }> = (p) => {
   const asks = kept(() => !r.accepted());
   const title = kept(() => face()?.title ?? r.title());
   const detail = kept(r.detail);
+  const actions = kept(r.actions);
   const worse = kept(r.worse);
   const size = () => bars.size(key);
   // After Acknowledge the old buttons fade out; "Hide" comes once that is over.
@@ -120,7 +121,12 @@ export const AlarmBar: Component<{ bars: Bars; row: AlarmRow }> = (p) => {
         </Show>
       </div>
       <div class="ac-buttons" ref={(e) => (el.buttons = e)} inert={(bars.scene().pose[key]?.bo ?? 0) === 0 || size() === 0 || bars.leaving(r)} style={{ width: `${(fixed()?.w ?? 20) - 20}px`, height: `${buttonH(pc())}px` }}>
-        <Show when={!hides()} fallback={<button type="button" onClick={() => bars.set(key, 0)}>Hide</button>}>
+        <Show when={!hides()} fallback={
+          <>
+            <Index each={actions()}>{(a) => <button type="button" onClick={() => a().run()}>{a().label}</button>}</Index>
+            <button type="button" classList={{ mute: actions().length > 0 }} onClick={() => bars.set(key, 0)}>Hide</button>
+          </>
+        }>
           <Show when={r.muteMin() !== null}>
             <button type="button" class="mute" disabled={r.quiet()} onClick={() => r.mute()}>
               {r.quiet() ? "Muted" : `Mute ${r.muteMin()} min`}

@@ -118,7 +118,7 @@ function boat() {
     const [ok, setOk] = createSignal(false);
     return {
       key, order, title: () => key, detail: () => "", face: () => face, more: () => null, deep: () => true, accepted: ok,
-      worse: () => "", muteMin: () => null, quiet: () => false, accept: () => void setOk(true), mute: () => {},
+      worse: () => "", actions: () => [], muteMin: () => null, quiet: () => false, accept: () => void setOk(true), mute: () => {},
     };
   };
   const alarms: Alarms = { rows: list, unaccepted: () => list().some((r) => !r.accepted()), spoken: () => "" };

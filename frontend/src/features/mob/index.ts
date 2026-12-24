@@ -9,7 +9,7 @@
 // = acknowledge on SignalK), the chart overlay, and palette/key commands.
 // Self-contained on purpose — not a general marks system.
 
-import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { defineFeature, type AppFeature } from "../../core/chrome/feature";
 import { defineCommand } from "../../core/chrome/command";
 import type { Instrument, Urgency } from "../../core/chrome/registry";
@@ -42,6 +42,8 @@ export interface MobDeps {
   /** Injected by tests. */
   client?: MobClient;
   now?: () => number;
+  /** Bring these into view: the boat and the mark, or whichever is known. */
+  show?: (points: readonly GeoPoint[]) => void;
 }
 
 export interface MobModel {
@@ -55,15 +57,21 @@ export interface MobModel {
   now: Accessor<number>;
   /** Armed and waiting for the confirming press. */
   armed: Accessor<boolean>;
-  /** The guarded press — the button and the O key. */
-  press: () => void;
+  /** The guarded press — the button and the O key (`byKey`). While a MOB of
+   * ours is up it shows boat and mark instead; it never clears. */
+  press: (byKey?: boolean) => void;
   disarm: () => void;
   /** Raise now, no guard: the palette entry (a deliberate pick already). */
   raise: () => Promise<void>;
   /** Steer to the mark through SignalK's course. */
   navigate: () => Promise<void>;
-  /** End the MOB. The UI asks twice before calling this. */
+  /** End the MOB now: the palette entry. */
   clear: () => Promise<void>;
+  /** The same behind two presses: the first asks for `ARM_MS`, the second
+   * clears. */
+  pressClear: () => void;
+  clearAsked: Accessor<boolean>;
+  forgetClear: () => void;
   /** One line of feedback (a failed steer/clear), or null. */
   feedback: Accessor<string | null>;
   /** Raised on this screen but not yet stored on the server. */
@@ -166,9 +174,16 @@ export function createMob(deps: MobDeps): MobFeature {
     clearTimeout(disarmTimer);
     setArmedUntil(null);
   };
-  const press = () => {
+  const show = () => {
+    const points = [boat(), markPoint(mark())].filter((p) => p !== null);
+    if (points.length) deps.show?.(points);
+  };
+  const press = (byKey = false) => {
+    if (mark()) return show();
     const t = clock();
-    if (guard.press(t) === "fire") {
+    const what = guard.press(t, byKey);
+    if (what === "bounce") return;
+    if (what === "fire") {
       disarm();
       void raise();
       return;
@@ -194,8 +209,32 @@ export function createMob(deps: MobDeps): MobFeature {
       return; // never reached the server: nothing there to clear
     }
     if (await client.clear()) setLocal({ mark: null, at: clock() });
-    else setFeedback("Could not reach the mivnav server — the MOB is still up.");
+    else setFeedback("Could not reach the mivnav server. The MOB is still up.");
   };
+  const clearGuard = createArmGuard(ARM_MS);
+  const [clearAsked, setClearAsked] = createSignal(false);
+  let forgetTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(forgetTimer));
+  const forgetClear = () => {
+    clearGuard.disarm();
+    clearTimeout(forgetTimer);
+    setClearAsked(false);
+  };
+  const pressClear = () => {
+    if (!mark()) return;
+    const what = clearGuard.press(clock());
+    if (what === "bounce") return;
+    clearTimeout(forgetTimer);
+    if (what === "fire") {
+      forgetClear();
+      void clear();
+      return;
+    }
+    setClearAsked(true);
+    forgetTimer = setTimeout(forgetClear, ARM_MS);
+  };
+  // Cleared on another screen meanwhile: the next MOB asks anew.
+  createEffect(on(() => !!mark(), forgetClear, { defer: true }));
   const unsent = () => !!local()?.pending;
 
   const instrument: Instrument = {
@@ -240,8 +279,9 @@ export function createMob(deps: MobDeps): MobFeature {
           group: "Safety",
           keybinding: { key: "o" },
           palette: false,
+          noRepeat: true,
           run: (ctx) => {
-            press();
+            press(true);
             ctx.close();
           },
         }),
@@ -300,6 +340,9 @@ export function createMob(deps: MobDeps): MobFeature {
       raise,
       navigate,
       clear,
+      pressClear,
+      clearAsked,
+      forgetClear,
       feedback,
       unsent,
     },

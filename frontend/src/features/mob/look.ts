@@ -5,9 +5,9 @@ import { formatClock, formatDuration, formatRange, padDeg } from "../../core/for
 import type { AlarmLook } from "../../core/shell/alarm";
 import { selfField, type SignalKState } from "../../core/signalk";
 import type { MobModel } from "./index";
-import { elapsedS, formatElapsed } from "./model";
+import { elapsedS, formatElapsed, markPoint } from "./model";
 
-export function createMobLook(signalk: SignalKState, m: Pick<MobModel, "mark" | "fix" | "now">): AlarmLook {
+export function createMobLook(signalk: SignalKState, m: Pick<MobModel, "mark" | "fix" | "now" | "unsent" | "navigate" | "clearAsked" | "pressClear">): AlarmLook {
   const since = () => formatElapsed(elapsedS(m.mark()?.at ?? "", m.now()));
   /** From the bow, −180 … 180. */
   const side = (bearing: number): number | null => {
@@ -19,6 +19,13 @@ export function createMobLook(signalk: SignalKState, m: Pick<MobModel, "mark" | 
     return d > 165 ? "Right behind you" : d < 15 ? "Right ahead" : `${d}° to ${deg > 0 ? "starboard" : "port"}`;
   };
   return {
+    // Raised by another display there is no mark of ours to steer to or clear.
+    actions: () => {
+      const mark = m.mark();
+      if (!mark) return [];
+      const clear = { label: m.clearAsked() ? "Tap again" : "Clear", run: m.pressClear };
+      return markPoint(mark) && !m.unsent() ? [{ label: "Steer", run: () => void m.navigate() }, clear] : [clear];
+    },
     // Without a position there is only the time: the plain words say it best.
     face: () => {
       const f = m.fix();

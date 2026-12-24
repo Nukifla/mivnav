@@ -17,10 +17,6 @@ export interface MenuLine {
   on?: () => boolean;
   /** Asked in place of the label by the first press; the second one runs. */
   confirm?: string;
-  /** Instead of `run`: a few choices side by side. Picking keeps it open. */
-  choices?: readonly { id: string; label: string; title?: string }[];
-  chosen?: () => string;
-  choose?: (id: string) => void;
 }
 /** `null` is a dividing line; other falsy entries are left out. */
 export type MenuEntry = MenuLine | null | false | undefined;
@@ -151,30 +147,6 @@ function Line(p: { e: MenuLine; close: () => void }): JSX.Element {
       )}
     </Show>
   );
-  if (e.choices)
-    return (
-      <div class="pc-pick" role="group" aria-label={e.label}>
-        <div class="pc-pick-l">
-          {icon}
-          <span>{e.label}</span>
-        </div>
-        <div class="pc-seg">
-          <For each={e.choices}>
-            {(c) => (
-              <button
-                type="button"
-                role="menuitemradio"
-                title={c.title}
-                aria-checked={e.chosen?.() === c.id}
-                onClick={() => e.choose?.(c.id)}
-              >
-                {c.label}
-              </button>
-            )}
-          </For>
-        </div>
-      </div>
-    );
   return (
     <button
       type="button"

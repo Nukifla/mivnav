@@ -5,7 +5,7 @@ import { isCompact, prefersReducedMotion } from "../media";
 import { createSwipeUp } from "./swipeUp";
 import { useBackDismiss } from "./backStack";
 import Sheet from "./Sheet";
-import type { Palette } from "../style/colors";
+import type { ThemeId } from "../style/look";
 import type { CpaMode } from "../collisionSettings";
 import { bandList, targetCards } from "./bands";
 import { RAIL_TARGET, type ChromeConfig, type ChromeUpdater } from "./config";
@@ -61,12 +61,10 @@ export interface RailProps {
   gpsStatus?: Accessor<GpsFix>;
   activeMode?: Accessor<string | null>;
   onMode?: (id: string) => void;
-  onLayers?: () => void;
-  layersOpen?: Accessor<boolean>;
   cpaMode?: Accessor<CpaMode>;
   onCpaMode?: (mode: CpaMode) => void;
-  palette?: Accessor<Palette>;
-  onPalette?: (palette: Palette) => void;
+  theme?: Accessor<ThemeId | "">;
+  onTheme?: (theme: ThemeId) => void;
   /** In EDIT mode the strip renders its widgets through the SAME
    * {@link WidgetDropZone} the board's tab grids use, so reorder/drop-in/
    * drag-out/remove all flow through one unified drag path. */
@@ -371,8 +369,8 @@ const Rail: Component<RailProps> = (props) => {
               onMarks={props.onMarks}
               cpaMode={props.cpaMode}
               onCpaMode={props.onCpaMode}
-              palette={props.palette}
-              onPalette={props.onPalette}
+              theme={props.theme}
+              onTheme={props.onTheme}
               class="w-[52px] shrink-0 border-l border-line"
             />
           </aside>
@@ -523,8 +521,8 @@ const Rail: Component<RailProps> = (props) => {
               onMarks={props.onMarks}
               cpaMode={props.cpaMode}
               onCpaMode={props.onCpaMode}
-              palette={props.palette}
-              onPalette={props.onPalette}
+              theme={props.theme}
+              onTheme={props.onTheme}
               class="w-full"
               style={{ height: `${railDensity(density()).button}px` }}
             />

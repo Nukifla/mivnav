@@ -13,7 +13,7 @@
 // `ensure`/`update` (+ optional `paint`), picks a `z`, and is added to the
 // array in `wireMap` — with ZERO other `wireMap` edits.
 
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { Accessor } from "solid-js";
 import type { Map as MLMap } from "maplibre-gl";
 import type { ChartSettings } from "../style/settings";
@@ -87,8 +87,8 @@ export const Z = {
   // everything safety-hoisted above it. A band member: see the doc.
   sectorLights: -5, // NEGATIVE, like the wash — follows the "Aids & lights" ENC
   // group's own stack position instead (USER DECISION 2026-07-29); see the doc.
-  track: 15, // past track — below route/AIS. DEFAULT only: a Layers-panel drag
-  // grip makes it a reorderable-band member (#sonqwmry); see the doc.
+  track: 15, // past track — below route/AIS. A band member, so
+  // `LAYER_ORDER` (../style/look.ts) places it (#sonqwmry); see the doc.
   legTable: 19, // the leg table's preview of a saved route (features/legTable)
   // — just under the route display, which may already draw the same line.
   route: 20, // planned route — below AIS targets (traffic must never hide
@@ -227,6 +227,10 @@ export function ensureOverlays(map: MLMap, overlays: readonly Overlay[], ctx: Ov
     o.update(map, ctx);
     o.paint?.(map, ctx);
   }
+  hoist(map, overlays);
+}
+
+function hoist(map: MLMap, overlays: readonly Overlay[]): void {
   for (const id of hoistOrder(overlays)) {
     // moveLayer without a beforeId moves to the top; iterating bottom → top
     // leaves the last id (own-ship) on top. Guarded because a custom layer may
@@ -247,11 +251,24 @@ export function wireOverlays(
   overlays: readonly Overlay[],
   ctx: OverlayCtx,
   loaded: Accessor<boolean>,
+  /** Seats the reorderable band under what was just hoisted. */
+  seatBand: () => void = () => {},
 ): void {
+  const layersOf = (o: Overlay) => o.layerIds.map((id) => map.getLayer?.(id));
   for (const o of overlays) {
     const mayRun = GIVES_WAY.has(o.id) ? createCalmGate() : () => true;
     createEffect(() => {
-      if (loaded() && mayRun()) o.update(map, ctx);
+      if (!loaded() || !mayRun()) return;
+      const before = layersOf(o);
+      o.update(map, ctx);
+      // A layer added here (its catalog answered, Satellite was picked, a
+      // source swapped) lands on top of everything, own ship too.
+      if (layersOf(o).some((l, i) => l && l !== before[i])) {
+        untrack(() => {
+          hoist(map, overlays);
+          seatBand();
+        });
+      }
     });
     if (o.paint) {
       createEffect(() => {

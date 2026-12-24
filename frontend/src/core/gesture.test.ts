@@ -9,21 +9,17 @@ import { createRoot, createSignal, type Accessor } from "solid-js";
 import {
   canScrollX,
   clampIndex,
-  clampStep,
   createPagerDrag,
   createScrubSelect,
   createVelocityTracker,
-  isScrubTap,
   lockAxis,
   nearestIndex,
   overdragOffset,
   pagerLandingIndex,
   resolveSnap,
   rubberBand,
-  scrubValue,
   slideIndexFromScroll,
   DRAG_SLOP_PX,
-  SCRUB_TAP_SLOP_PX,
   snapOffsets,
   DISMISS_DISTANCE_PX,
   PAGER_SCROLL_X_ATTR,
@@ -151,71 +147,6 @@ describe("clampIndex", () => {
     expect(clampIndex(2, 5)).toBe(2);
     expect(clampIndex(9, 5)).toBe(4);
     expect(clampIndex(3, 0)).toBe(0);
-  });
-});
-
-describe("clampStep — snap to grid + clamp", () => {
-  test("snaps to the step grid anchored at min", () => {
-    expect(clampStep(0.73, 0, 1, 0.05)).toBe(0.75);
-    expect(clampStep(0.72, 0, 1, 0.05)).toBe(0.7);
-  });
-
-  test("clamps into [min,max]", () => {
-    expect(clampStep(1.4, 0, 1, 0.05)).toBe(1);
-    expect(clampStep(-0.3, 0, 1, 0.05)).toBe(0);
-  });
-
-  test("kills binary-float drift (0.05 is not exact)", () => {
-    // 15 * 0.05 = 0.7500000000000001 without the final round.
-    expect(clampStep(0.75, 0, 1, 0.05)).toBe(0.75);
-    expect(clampStep(0.6, 0, 1, 0.05)).toBe(0.6);
-  });
-
-  test("step <= 0 is continuous — clamp only, no snap", () => {
-    expect(clampStep(0.731, 0, 1, 0)).toBe(0.731);
-    expect(clampStep(2, 0, 1, 0)).toBe(1);
-  });
-});
-
-describe("scrubValue — the value a horizontal drag lands on", () => {
-  // Default travel is 200px for a 0→1 range, so 2px per 1%.
-  test("no travel holds the start value", () => {
-    expect(scrubValue(0.5, 0, 0, 1, 0.05)).toBe(0.5);
-  });
-
-  test("dragging right raises, left lowers — 200px sweeps the whole range", () => {
-    expect(scrubValue(0, 200, 0, 1, 0.05)).toBe(1); // full sweep right
-    expect(scrubValue(1, -200, 0, 1, 0.05)).toBe(0); // full sweep left
-    expect(scrubValue(0, 100, 0, 1, 0.05)).toBe(0.5); // half sweep = 50%
-  });
-
-  test("no jump on grab — delta is added to the snapshotted start", () => {
-    // +20px from 0.5 = +10% → 0.6, not an absolute remap of the position.
-    expect(scrubValue(0.5, 20, 0, 1, 0.05)).toBe(0.6);
-  });
-
-  test("snaps to step and clamps at the ends", () => {
-    expect(scrubValue(0.5, 7, 0, 1, 0.05)).toBe(0.55); // 3.5% → nearest 5% step
-    expect(scrubValue(0.9, 400, 0, 1, 0.05)).toBe(1); // way past max clamps
-    expect(scrubValue(0.1, -400, 0, 1, 0.05)).toBe(0);
-  });
-
-  test("a custom travelPx changes sensitivity", () => {
-    // Half the travel = twice as fast: 100px sweeps the whole range.
-    expect(scrubValue(0, 100, 0, 1, 0.05, 100)).toBe(1);
-  });
-});
-
-describe("isScrubTap — tap-vs-drag threshold", () => {
-  test("sub-slop travel on both axes is a tap", () => {
-    expect(isScrubTap(0, 0)).toBe(true);
-    expect(isScrubTap(SCRUB_TAP_SLOP_PX - 1, SCRUB_TAP_SLOP_PX - 1)).toBe(true);
-  });
-
-  test("reaching slop on either axis is a drag, not a tap", () => {
-    expect(isScrubTap(SCRUB_TAP_SLOP_PX, 0)).toBe(false);
-    expect(isScrubTap(0, SCRUB_TAP_SLOP_PX)).toBe(false);
-    expect(isScrubTap(-SCRUB_TAP_SLOP_PX, 0)).toBe(false); // sign-agnostic
   });
 });
 

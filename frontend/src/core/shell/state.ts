@@ -4,7 +4,10 @@
 import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
 import { owningTab } from "../chrome/config";
 import { deviceSetting } from "../persist";
+import type { ModeState } from "../chrome/modes";
+import { createCorner, type Corner } from "./corner/state";
 import type { ShellCtx } from "./ctx";
+import { MENU_W } from "./corner/place";
 import { createMotion, SPRING } from "./motion";
 
 export interface ShellDeps
@@ -12,13 +15,14 @@ export interface ShellDeps
   /** Opens what has a tool of its own instead of a page (the anchor). True
    * when it did. */
   openTool?: (instrumentId: string) => boolean;
+  modes: ModeState;
 }
 
 export interface ShellState {
   ctx: ShellCtx;
   setSize: Setter<{ w: number; h: number }>;
   setTopUsed: Setter<number>;
-  openMenu: () => void;
+  corner: Corner;
 }
 
 export function createShellState(d: ShellDeps): ShellState {
@@ -27,7 +31,6 @@ export function createShellState(d: ShellDeps): ShellState {
     { equals: (a, b) => a.w === b.w && a.h === b.h },
   );
   const [topUsed, setTopUsed] = createSignal(0);
-  const [menuAsked, setMenuAsked] = createSignal(0);
   const [isOpen, setIsOpen] = createSignal(false);
   const [request, setRequest] = createSignal<{ tab: string; n: number }>();
   const open = createMotion(0, SPRING.sheet);
@@ -39,10 +42,23 @@ export function createShellState(d: ShellDeps): ShellState {
     setIsOpen(yes);
     void open.to(yes ? 1 : untrack(shut), velocity === undefined ? undefined : { velocity });
   };
+  const corner = createCorner({
+    size,
+    coarse: () => d.chrome().pointerCoarse,
+    topUsed,
+    modes: d.modes,
+    dashboard: isOpen,
+    closeDashboard: () => setOpen(false),
+    onOpen: () => {
+      // On a phone, and on a narrow tablet, there is no room for both.
+      const { w } = untrack(corner.free);
+      if (untrack(isOpen) && untrack(corner.device) !== "pc" && w < MENU_W.tablet + 130) setOpen(false);
+    },
+  });
   return {
     setSize,
     setTopUsed,
-    openMenu: () => void setMenuAsked((n) => n + 1),
+    corner,
     ctx: {
       reg: d.reg,
       widgetReg: d.widgetReg,
@@ -71,7 +87,7 @@ export function createShellState(d: ShellDeps): ShellState {
         setOpen(true);
       },
       request,
-      menuAsked,
+      corner,
       topUsed,
       size,
     },

@@ -1,6 +1,6 @@
 // Notices to Mariners (Danish EfS / NW, from the backend's Niord snapshot —
 // efs.md). Named `…ToMariners` to stay distinct from the chrome's transient
-// arrival notices (`core/chrome/notices.ts`, `createNotices`). One AppFeature: the map overlay, its Layers-panel row, the
+// arrival notices (`core/chrome/notices.ts`, `createNotices`). One AppFeature: the map overlay, the
 // per-family filters, the info provider (tap → panel) and the palette's
 // "Notices to Mariners" command, which opens the list panel this feature
 // owns (`list`, rendered by App as <NoticesList>). Everything reads the SAME
@@ -62,6 +62,8 @@ export interface NoticesToMariners {
   map: Accessor<MLMap | undefined>;
   provider: NoticesProvider;
   list: NoticesListState;
+  /** How many there are now, 0 while not known. */
+  count: Accessor<number>;
   /** Open a notice by uuid or shortId: fit the map to it, then show it on
    * the info panel. `hint` is what the caller already knows (a list row). */
   openNotice: (id: string, hint?: NoticeListItem) => Promise<void>;
@@ -96,6 +98,7 @@ export function createNoticesToMariners(deps: NoticesDeps): NoticesToMariners {
   // re-derive below only restamps time state.
   const shaped = createMemo(() => shapeNotices(client.data()));
   const features = createMemo(() => prepareNotices(shaped(), filter(), client.now()));
+  const count = createMemo(() => new Set(shaped()?.features.map((f) => f.properties.msg)).size);
   const [map, setMap] = createSignal<MLMap>();
 
   // The notice open on the info panel (`InfoProvider.selected`) and its
@@ -221,6 +224,7 @@ export function createNoticesToMariners(deps: NoticesDeps): NoticesToMariners {
     map,
     provider,
     list,
+    count,
     openNotice: (id, hint) => openNotice(id, hint),
     feature: defineFeature({
       id: NOTICES_OVERLAY_ID,
@@ -247,16 +251,6 @@ export function createNoticesToMariners(deps: NoticesDeps): NoticesToMariners {
         sections: [noticesSection],
         datasetParams: { notices: NoticesDatasetParams },
       },
-      // Plain toggle, no opacity: the overlay carries its own time-state
-      // opacities, and a half-faded warning is worse than on or off.
-      overlayControls: (d) => [
-        {
-          id: NOTICES_OVERLAY_ID,
-          label: "Notices to Mariners",
-          visible: () => d.settings().showNotices,
-          setVisible: (v) => d.setSettings({ showNotices: v }),
-        },
-      ],
     }),
   };
 }
