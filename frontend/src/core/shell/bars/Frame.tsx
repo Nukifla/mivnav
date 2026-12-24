@@ -45,15 +45,17 @@ export const Frame: ParentComponent<FrameProps> = (p) => {
   const at = (k: keyof typeof el, f: (q: Pose) => TrackStyle) => bars.track(key, el[k], f);
   /** 1 while the wide part carries the shape, so the strip casts no shadow. */
   const wrapped = (q: Pose) => smooth(0, 24, q.nl + q.nr) * smooth(NECK, NECK + 26, q.h) * q.wr;
-  const mid = (q: Pose) => Math.round(q.x + (q.nl + q.w - q.nr) / 2);
+  /** Where the two halves of the shadow meet: past the round corner, and always
+   * as far from the edge, so it moves in a straight line. */
+  const seam = (q: Pose) => q.x + q.nl + 18;
   /** From a tab alone the strip itself grows wide; the part under it waits. */
   const wideH = (q: Pose) => NECK + (Math.max(NECK, q.h + q.y) - NECK) * smooth(0.97, 1, q.wr);
 
   onMount(() => {
-    at("sl", (q) => ({ ...move(mid(q), 0), opacity: 1 - wrapped(q) }));
-    at("sr", (q) => ({ ...move(mid(q), 0), opacity: 1 - wrapped(q) }));
-    at("sli", (q) => move(q.x + q.nl - mid(q), q.h + q.y - H()));
-    at("sri", (q) => move(q.x + q.w - q.nr - mid(q), q.h + q.y - H()));
+    at("sl", (q) => ({ ...move(seam(q), 0), opacity: 1 - wrapped(q) }));
+    at("sr", (q) => ({ ...move(seam(q), 0), opacity: 1 - wrapped(q) }));
+    at("sli", (q) => move(q.x + q.nl - seam(q), q.h + q.y - H()));
+    at("sri", (q) => move(q.x + q.w - q.nr - seam(q), q.h + q.y - H()));
     at("L", (q) => move(q.x + q.nl, q.h + q.y - H()));
     at("R", (q) => move(q.w - q.nl - q.nr - W(), 0));
     at("cL", (q) => move(q.x, q.h + q.y - H()));
