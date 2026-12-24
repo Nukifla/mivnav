@@ -99,6 +99,7 @@ export const NewDashboard: Component<NewDashboardProps> = (p) => {
     signalk,
     controller: p.anchor.controller,
     maxSeenM: () => p.anchor.maxSeenM?.(),
+    placeOnChart: p.anchor.placeOnChart,
     history,
     env,
     now,

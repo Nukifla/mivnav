@@ -477,6 +477,12 @@ class SignalKConfig(Frozen):
         return f"{self._v2_self_base}/navigation/course"
 
     @property
+    def features_url(self) -> str:
+        """Which APIs and plugins the SignalK server has, and which are on."""
+        scheme = "https" if self.tls else "http"
+        return f"{scheme}://{self.host}:{self.port}/signalk/v2/features"
+
+    @property
     def notifications_url(self) -> str:
         """Base of the v2 Notifications API — acknowledging an alarm here
         acknowledges it for every display on the boat (anchor.md Q5)."""

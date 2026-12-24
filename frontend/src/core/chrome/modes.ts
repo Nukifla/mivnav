@@ -37,6 +37,8 @@ export interface ModePillView {
   /** One mono line of what the CHART cannot say — e.g. Measure's leg time at
    * the boat's actual speed, which has nowhere else to be shown. */
   status?: string;
+  /** Why it can't be done, or did not work: a line of its own. */
+  note?: string;
   actions?: readonly ModeAction[];
 }
 

@@ -18,6 +18,9 @@ import time
 from collections.abc import Callable
 from typing import Any, Literal
 
+import httpx
+
+from .anchor import PLUGIN_SOURCE as ANCHOR_PLUGIN
 from .model import VesselTracker
 from .recorder import Recorder
 
@@ -77,6 +80,8 @@ CLOSE_TIMEOUT = 5.0
 #: calling the fix lost. Long, because after a power cut the GPS starts from
 #: cold together with everything else.
 ANCHORED_FIRST_FIX_S = 60.0
+#: How often to ask again whether the anchoralarm plugin is on, until it is.
+PLUGIN_RETRY_S = 30.0
 
 #: Curated, not `{"path": "*"}` (costs Pi CPU parsing/discarding unused
 #: paths) — see docs/architecture/signalk-service-backend.md for the
@@ -188,6 +193,7 @@ class SignalKService:
         extend: Extend | None = None,
         fix_lost_after: Callable[[], float | None] | None = None,
         recorder: Recorder | None = None,
+        features_url: str | None = None,
         stale_ttl: float = STALE_TTL,
         broadcast_interval: float = BROADCAST_INTERVAL,
         retry_min: float = RETRY_MIN,
@@ -207,6 +213,8 @@ class SignalKService:
         self._fix_lost_after = fix_lost_after
         # The last hour and the anchor's extremes; outlives this service.
         self._recorder = recorder
+        # SignalK's list of its plugins; None = never asked.
+        self._features_url = features_url
         self._stale_ttl = stale_ttl
         self._interval = broadcast_interval
         self._retry_min = retry_min
@@ -389,6 +397,8 @@ class SignalKService:
             asyncio.create_task(self._read_loop()),
             asyncio.create_task(self._publish_loop()),
         ]
+        if self._features_url:
+            tasks.append(asyncio.create_task(self._plugin_loop(self._features_url)))
         await self._stopping.wait()
         for task in tasks:
             task.cancel()
@@ -426,6 +436,23 @@ class SignalKService:
             await asyncio.sleep(delay)
             delay = min(self._retry_max, delay * 2)
 
+    async def _plugin_loop(self, url: str) -> None:
+        """Keep ``anchor.installed`` true to the box, once per connection."""
+        asked: float | None = None
+        while True:
+            with self._lock:
+                connected, since = self._status == "connected", self._connected_at
+            if connected and asked != since:
+                on = await _plugin_on(url, ANCHOR_PLUGIN)
+                with self._lock:
+                    self._tracker.anchor.set_installed(on)
+                if on:
+                    asked = since
+                else:
+                    await asyncio.sleep(PLUGIN_RETRY_S)
+                    continue
+            await asyncio.sleep(1.0)
+
     async def _publish_loop(self) -> None:
         while True:
             await asyncio.sleep(self._interval)
@@ -460,6 +487,22 @@ class SignalKService:
                 elif status != "connected":
                     self._tracker.link_lost()
                 self._status = status
+
+
+async def _plugin_on(url: str, plugin_id: str) -> bool | None:
+    """Does SignalK say this plugin is switched on? ``None`` = it did not say
+    (no answer, or a server without the features API)."""
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as http:
+            response = await http.get(url)
+        response.raise_for_status()
+        return any(
+            p.get("id") == plugin_id and p.get("enabled") is True
+            for p in response.json()["plugins"]
+        )
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as e:
+        log.debug("asking %s for its plugins: %s", url, e)
+        return None
 
 
 def _deliver(listener: Listener, message: Snapshot | None) -> None:

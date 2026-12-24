@@ -94,6 +94,8 @@ export interface AnchorNav extends NavCommon {
   bearingDeg: Accessor<number | null>;
   mostWindMs: Accessor<number | null>;
   leastDepthM: Accessor<number | null>;
+  /** Under the boat now. */
+  depthM: Accessor<number | null>;
   /** Since the drop, positive to the right. */
   windShiftDeg: Accessor<number | null>;
   droppedMs: Accessor<number | null>;
@@ -109,6 +111,8 @@ export interface AnchorNav extends NavCommon {
   step(deltaM: number): void;
   setHere(): void;
   raise(): void;
+  /** Next tap on the chart says where it lies. */
+  move(): void;
   message: Accessor<NavMessage | null>;
   dismissMessage(): void;
 }

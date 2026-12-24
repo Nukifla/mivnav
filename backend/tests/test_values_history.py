@@ -256,6 +256,8 @@ def test_a_raise_ends_it_and_a_new_drop_starts_from_nothing(boat: Boat) -> None:
     boat.plugin(anchor=None)
     boat.tick()
     assert boat.watch is None
+    boat.tick(6)  # it was no shutdown (RAISE_SETTLES_S)
+    boat.tick()
     assert not boat.recorder.path.exists()
     assert set(boat.series("anchor")) == {None}
     boat.plugin(anchor=ANCHOR)

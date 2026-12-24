@@ -5,14 +5,19 @@
 //
 // Contributes: the `anchor.watch` rail readout (alarm-grade — the plugin's
 // notification decides urgency, never our own arithmetic), the chart
-// overlay, the `anchor` mode (a tool-stack button like Weather/Route, whose
-// sheet is the control card — ./sheet.tsx), the hidden `anchor-place` mode
-// and palette commands.
+// overlay, the `anchor` mode, the hidden `anchor-place` mode and palette
+// commands.
+//
+// In the new dashboard the `anchor` mode is only for an anchor that is up: a
+// tool pill with Drop. Once it is down everything is in the bar at the top
+// (./navSource.ts), and the mode just opens that. The old dashboard has a
+// sheet for all of it (./sheet.tsx).
 
-import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from "solid-js";
 import { defineFeature, type AppFeature } from "../../core/chrome/feature";
 import type { Instrument, Urgency } from "../../core/chrome/registry";
 import { defineCommand } from "../../core/chrome/command";
+import type { ModePillView } from "../../core/chrome/modes";
 import type { SignalKState } from "../../core/signalk";
 import type { GeoPoint } from "../../core/chrome/geo";
 import { createAnchorController, type AnchorController, type TrackFix } from "./client";
@@ -28,6 +33,7 @@ import {
   metres,
 } from "./model";
 import { anchorGraphics } from "./graphics";
+import { feedbackMessage } from "./navSource";
 import { createAnchorOverlay, type AnchorScene } from "./overlay";
 import type { AnchorControlProps } from "./ui";
 
@@ -43,10 +49,17 @@ export interface AnchorDeps {
   clearInterval?: (id: ReturnType<typeof setInterval>) => void;
 }
 
+export interface AnchorBar {
+  on: () => boolean;
+  show: () => void;
+}
+
 export interface AnchorFeature {
   feature: AppFeature;
   /** App binds these once the mode state exists (routes' `bindEnter` idiom). */
   bindMode: (opts: { enter: (id: string) => void; leave: () => void }) => void;
+  /** The new dashboard's bar: `on` while that dashboard is, `show` opens it. */
+  bindBar: (bar: AnchorBar) => void;
   scene: Accessor<AnchorScene>;
   /** What the card's "place/move on chart" runs: swap the sheet for the
    * `anchor-place` mode with `radiusM` (`null` = keep it unarmed, the rode
@@ -150,6 +163,35 @@ export function createAnchor(deps: AnchorDeps): AnchorFeature {
   // -- the place-on-chart mode ----------------------------------------------
   let enterMode = (_id: string) => {};
   let leaveMode = () => {};
+  let bar: AnchorBar = { on: () => false, show: () => {} };
+  const [toolOn, setToolOn] = createSignal(false);
+  // Down, or down already when the tool was chosen: the bar takes over.
+  createEffect(() => {
+    if (!toolOn() || !isAnchored(signalk.anchor()) || !bar.on()) return;
+    untrack(() => {
+      leaveMode();
+      bar.show();
+    });
+  });
+  const dropPill = (): ModePillView => {
+    const live = anchorLive(signalk.status());
+    const self = signalk.self();
+    const fb = controller.feedback();
+    const can = live && phase() === "up";
+    const note = !live
+      ? "No connection to SignalK."
+      : phase() === "none"
+        ? "SignalK's anchor alarm plugin (anchoralarm) is not installed, or switched off."
+        : feedbackMessage(fb)?.text;
+    return {
+      status: fb?.kind === "pending" ? "Dropping…" : undefined,
+      note,
+      actions: [
+        { id: "place", label: "On chart", disabled: !can, run: () => placeOnChart(null) },
+        { id: "drop", label: "Drop here", kind: "primary", disabled: !can || !self || fb?.kind === "pending", run: () => void controller.drop() },
+      ],
+    };
+  };
   // Boxed: `null` inside is a real choice (place unarmed), `null` outside is
   // "not armed by the sheet".
   const [placing, setPlacing] = createSignal<{ radiusM: number | null } | null>(null);
@@ -205,9 +247,14 @@ export function createAnchor(deps: AnchorDeps): AnchorFeature {
       {
         id: ANCHOR_MODE_ID,
         label: "Anchor",
-        // Solo like weather: the sheet is the surface, the helm tiles step
+        // With the old sheet it is solo like weather: the helm tiles step
         // aside. No onClick — a tap still asks "what is here?".
-        solo: true,
+        get solo() {
+          return !bar.on();
+        },
+        enter: () => setToolOn(true),
+        leave: () => setToolOn(false),
+        pill: dropPill,
       },
       {
         id: "anchor-place",
@@ -232,6 +279,7 @@ export function createAnchor(deps: AnchorDeps): AnchorFeature {
         pill: () => {
           const p = placing();
           if (!p) return {};
+          if (bar.on()) return { status: "Tap where it is" };
           return { status: p.radiusM === null ? "no alarm yet" : `watch ${p.radiusM} m` };
         },
       },
@@ -278,6 +326,9 @@ export function createAnchor(deps: AnchorDeps): AnchorFeature {
     scene,
     placeOnChart,
     control,
+    bindBar: (b) => {
+      bar = b;
+    },
     bindMode: (opts) => {
       enterMode = opts.enter;
       leaveMode = opts.leave;

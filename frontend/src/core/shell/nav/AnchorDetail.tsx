@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, onMount, Show, type Component } from "solid-js";
 import { longPress, whenCalm } from "../motion";
-import { clockText, depthText, shiftText, windText } from "./facts";
+import { clockText, depthText, metres, shiftText, windText } from "./facts";
 import type { Geo } from "./layout";
 import { plotPaths, type Plot } from "./plot";
 import { Cells } from "./RouteDetail";
@@ -38,17 +38,29 @@ const DragPlot: Component<{ src: AnchorNav; w: number; h: number }> = (p) => {
   );
 };
 
+/** On the depth alone: bow height and tide are not known here. */
+const chain = (depth: number | null, scope: number) => metres(depth === null ? null : depth * scope);
+
 export const AnchorDetail: Component<{ src: AnchorNav; g: Geo }> = (p) => (
   <>
     <div class="nb-facts">
       <Cells
         g={p.g}
-        facts={[
-          [windText(p.src.mostWindMs()), "most wind"],
-          [depthText(p.src.leastDepthM()), "least depth"],
-          [shiftText(p.src.windShiftDeg()), "wind shift"],
-          [clockText(p.src.droppedMs(), p.src.now()), "dropped"],
-        ]}
+        facts={
+          p.src.dropping()
+            ? [
+                [depthText(p.src.depthM()), "depth"],
+                [chain(p.src.depthM(), 5), "chain 5:1"],
+                [chain(p.src.depthM(), 7), "chain 7:1"],
+                [clockText(p.src.droppedMs(), p.src.now()), "dropped"],
+              ]
+            : [
+                [windText(p.src.mostWindMs()), "most wind"],
+                [depthText(p.src.leastDepthM()), "least depth"],
+                [shiftText(p.src.windShiftDeg()), "wind shift"],
+                [clockText(p.src.droppedMs(), p.src.now()), "dropped"],
+              ]
+        }
       />
     </div>
     <DragPlot
@@ -105,12 +117,12 @@ const Raise: Component<{ src: AnchorNav; pc: boolean }> = (p) => {
   );
 };
 
-export const AnchorButtons: Component<{ src: AnchorNav; g: Geo }> = (p) => {
+export const AnchorButtons: Component<{ src: AnchorNav; g: Geo; fold: () => void }> = (p) => {
   const here = () => {
     const m = p.src.hereM();
     const at = m === null ? "—" : `${m} m`;
     if (!p.src.dropping()) return `Set to ${at}`;
-    return p.g.two ? `Alarm ${at}` : `Set alarm, ${at}`;
+    return `Set alarm, ${at}`;
   };
   // "Set to 28 m" measures from where we are, so an old position won't do.
   const measured = () => p.src.ready() && p.src.stale() === null && p.src.hereM() !== null;
@@ -124,6 +136,17 @@ export const AnchorButtons: Component<{ src: AnchorNav; g: Geo }> = (p) => {
       </button>
       <button type="button" classList={{ main: p.src.dropping() }} disabled={!measured()} onClick={() => p.src.setHere()}>
         {here()}
+      </button>
+      <button
+        type="button"
+        aria-label="Move the anchor on the chart"
+        disabled={!p.src.ready()}
+        onClick={() => {
+          p.fold();
+          p.src.move();
+        }}
+      >
+        {p.g.two ? "Move on chart" : "Move"}
       </button>
       <Raise src={p.src} pc={p.g.pc} />
       <Show when={p.src.message()}>

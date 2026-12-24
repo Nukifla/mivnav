@@ -159,7 +159,7 @@ export const NavBar: Component<{ bars: Bars; src: NavSource; point: (i: number |
           </Show>
         </div>
         <div class="nb-full" style={{ top: `${fixed()?.dy ?? 0}px`, height: `${geo().full}px`, visibility: live() ? undefined : "hidden" }} inert={size() !== 2}>
-          <div ref={mid} class="nb-mid" style={{ bottom: `${geo().button + (geo().pc ? 16 : 30)}px` }}>
+          <div ref={mid} class="nb-mid" style={{ bottom: `${geo().buttons + (geo().pc ? 16 : 30)}px` }}>
             <Switch>
               <Match when={as("route")}>{(s) => <Frozen live={live} src={s()}>{(f) => <RouteDetail src={f} g={geo()} point={p.point} />}</Frozen>}</Match>
               <Match when={as("anchor")}>{(s) => <Frozen live={live} src={s()}>{(f) => <AnchorDetail src={f} g={geo()} />}</Frozen>}</Match>
@@ -167,7 +167,7 @@ export const NavBar: Component<{ bars: Bars; src: NavSource; point: (i: number |
           </div>
           <Switch>
             <Match when={as("route")}>{(s) => <RouteButtons src={s()} hide={() => goes(0)} />}</Match>
-            <Match when={as("anchor")}>{(s) => <Frozen live={live} src={s()}>{(f) => <AnchorButtons src={f} g={geo()} />}</Frozen>}</Match>
+            <Match when={as("anchor")}>{(s) => <Frozen live={live} src={s()}>{(f) => <AnchorButtons src={f} g={geo()} fold={() => goes(1)} />}</Frozen>}</Match>
           </Switch>
         </div>
       </div>
@@ -192,7 +192,7 @@ function Frozen<S extends NavSource>(p: { live: Accessor<boolean>; src: S; child
   const s = p.src;
   const out = { ...s } as Record<string, unknown>;
   // Actions and calls with arguments pass straight through.
-  const still = ["now", "live", "marks", "target", "turnDeg", "offTrack", "outM", "limitM", "furthestM", "mostWindMs", "leastDepthM", "windShiftDeg", "droppedMs", "dragging", "history", "hereM"];
+  const still = ["now", "live", "marks", "target", "turnDeg", "offTrack", "outM", "limitM", "furthestM", "mostWindMs", "leastDepthM", "depthM", "windShiftDeg", "droppedMs", "dragging", "history", "hereM"];
   for (const key of still) {
     const read = (s as unknown as Record<string, unknown>)[key];
     if (typeof read !== "function") continue;

@@ -36,6 +36,16 @@ FROM_BOW_PATH = "sensors.gps.fromBow"
 TRACK_EVERY_S = 10.0
 TRACK_MAX = int(24 * 3600 / TRACK_EVERY_S)
 
+#: While it watches, the plugin answers every own-ship fix. Fixes for this
+#: long on a new connection without a word from it mean it watches nothing:
+#: after a restart it resumes an armed anchor and says nothing of any other
+#: (raised, or down with no radius yet — measured, anchoralarm 2.0.1).
+SILENT_AFTER_S = 15.0
+#: The plugin also says "raised" when SignalK shuts down, half a second
+#: before the connection closes (measured). A raise is one only once the
+#: connection has outlived it by this long.
+RAISE_SETTLES_S = 5.0
+
 
 def is_plugin_source(update: dict[str, Any]) -> bool:
     """Did this update come from the anchoralarm plugin? ``$source`` is the
@@ -62,13 +72,15 @@ class Anchor:
     gps_from_bow_m: float | None = None
     #: The plugin's ``notifications.navigation.anchor`` value, reduced.
     alarm: dict[str, Any] | None = None
-    #: True once the plugin has said anything — ``anchor`` is omitted from
-    #: the snapshot until then, so the browser can tell "no plugin" (absent)
-    #: from "anchor up" (present, no position).
+    #: True once the plugin has said anything.
     seen: bool = field(default=False, repr=False)
+    #: Does SignalK list the plugin as switched on? ``None`` = not known.
+    #: Needed because a plugin with a raised anchor says nothing at all.
+    installed: bool | None = field(default=None, repr=False)
 
     def wire(self) -> dict[str, Any] | None:
-        if not self.seen:
+        """``None`` = no plugin; without a position = anchor up."""
+        if self.lat is None and not (self.seen if self.installed is None else self.installed):
             return None
         out: dict[str, Any] = {}
         for key, value in (
@@ -167,6 +179,12 @@ class AnchorState:
         #: How many distances the plugin has reported: a count, so a repeat
         #: of the same distance still reads as a new report.
         self.radius_reports = 0
+        #: Fixes keep coming and the plugin says nothing: it is not watching.
+        self.silent = False
+        self._fixes_since: float | None = None
+        #: Where the anchor was before a raise that may be a shutdown.
+        self._was_at: tuple[float, float] | None = None
+        self._raise_seen: float | None = None
 
     @property
     def at(self) -> tuple[float, float] | None:
@@ -179,8 +197,50 @@ class AnchorState:
         """The distance from the anchor as the plugin last measured it."""
         return self._anchor.current_radius_m
 
+    @property
+    def known(self) -> bool:
+        """Is what this says about the anchor true now, on this connection?"""
+        return self.confirmed or (self.silent and self._anchor.installed is True)
+
     def link_lost(self) -> None:
-        self.confirmed = False
+        self.confirmed = self.silent = False
+        self._fixes_since = None
+        if self._was_at is not None:  # not raised: SignalK was shutting down
+            self.recall(*self._was_at)
+            self._was_at = self._raise_seen = None
+
+    def raise_settled(self, now: float) -> bool:
+        """False while the last "raised" may still turn out to be SignalK
+        shutting down. Needs calling now and then to notice time passing."""
+        if self._was_at is None:
+            return True
+        if self._raise_seen is None:
+            self._raise_seen = now
+        if now - self._raise_seen < RAISE_SETTLES_S:
+            return False
+        self._was_at = self._raise_seen = None
+        return True
+
+    def set_installed(self, installed: bool | None) -> None:
+        self._anchor.installed = installed
+
+    def heard_fix(self, now: float) -> None:
+        """An own-ship fix arrived. See :data:`SILENT_AFTER_S`: an anchor the
+        plugin did not resume keeps its place but is shown as not watched."""
+        self.raise_settled(now)
+        if self.confirmed or self.silent:
+            return
+        if self._fixes_since is None:
+            self._fixes_since = now
+        elif now - self._fixes_since >= SILENT_AFTER_S:
+            self.silent = True
+            a = self._anchor
+            a.max_radius_m = a.current_radius_m = a.bearing_true_deg = a.alarm = None
+
+    def recall(self, lat: float, lng: float) -> None:
+        """The anchor is still down at a place we remember and the plugin no
+        longer mentions. Shown without an alarm until one is set."""
+        self._anchor.lat, self._anchor.lng = lat, lng
 
     def apply(self, path: str, value: Any) -> None:
         self._apply(path, value, 0)
@@ -215,10 +275,16 @@ class AnchorState:
     def _apply(self, path: str, value: Any, depth: int) -> None:
         handler = _HANDLERS.get(path)
         if handler is not None:
+            was = self.at
             handler(self._anchor, value)
             self._anchor.seen = True
             if path == "navigation.anchor.position":
                 self.confirmed = True
+                self.silent = False
+                if self.at is not None:
+                    self._was_at = self._raise_seen = None
+                elif was is not None:
+                    self._was_at, self._raise_seen = was, None
             elif path == "navigation.anchor.currentRadius":
                 self.radius_reports += 1
             return

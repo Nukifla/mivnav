@@ -36,6 +36,9 @@ log = logging.getLogger(__name__)
 #: imported here without a cycle; pinned equal by a test.
 FRESH_S = 10.0
 
+#: A remembered anchor further off than any chain reaches has been raised.
+RECALL_WITHIN_M = 200.0
+
 #: The depth tile's order of preference: the first live one leads.
 _DEPTHS = (
     ("depthBelowSurfaceM", "depth_below_surface_m"),
@@ -96,7 +99,11 @@ class Recorder:
                 self._watch.restore(anchor_watch.load(self.path))
             if own is not None:
                 self._wind_dir(own, now, mono)
-            if self._watch.observe(anchor.at, anchor.confirmed, now, mono):
+            if anchor.silent and anchor.at is None and own is not None and own.has_fix:
+                self._recall(own, anchor)
+            if anchor.raise_settled(now) and self._watch.observe(
+                anchor.at, anchor.known, now, mono
+            ):
                 self._history.forget("anchor")
                 self._radius_mono = -math.inf
                 # A distance measured to the old anchor is not one to this.
@@ -104,6 +111,18 @@ class Recorder:
             if own is not None:
                 self._values(own, now, mono)
                 self._distance(own, anchor, mono)
+
+    def _recall(self, own: Vessel, anchor: AnchorState) -> None:
+        """After a restart the plugin does not mention an anchor that is down
+        with no alarm set; our own record does."""
+        at = self._watch.at
+        if at is None:
+            return
+        assert own.lat is not None and own.lng is not None
+        if metres(at, (own.lat, own.lng)) <= RECALL_WITHIN_M:
+            anchor.recall(*at)
+        else:
+            self._watch.forget()
 
     def _new(self, name: str, stamp: float | None) -> bool:
         if stamp is None or self._counted.get(name) == stamp:

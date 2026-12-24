@@ -170,3 +170,175 @@ def test_the_bow_offset_comes_from_any_source() -> None:
     _send(t, "defaults", [{"path": "sensors.gps.fromBow", "value": 5.5}])
     a = _anchor(t)
     assert a is not None and a["gpsFromBowM"] == 5.5
+
+
+# -- a plugin that says nothing (what a restarted one does) ---------------------
+
+
+def _drop(t: VesselTracker, radius: float | None = 40) -> None:
+    _send(t, "anchoralarm", [
+        {"path": "navigation.anchor.position", "value": {"latitude": 55.9, "longitude": 12.6}},
+        {"path": "navigation.anchor.maxRadius", "value": radius},
+    ])
+
+
+def test_a_silent_plugin_that_is_switched_on_means_the_anchor_is_up() -> None:
+    """After a restart anchoralarm publishes nothing until something is
+    dropped. Read as "no plugin", mivnav offered no way to drop."""
+    t = _tracker()
+    t.anchor.set_installed(True)
+    assert _anchor(t) == {}
+    t.anchor.set_installed(False)
+    assert _anchor(t) is None
+
+
+def test_a_watch_the_plugin_did_not_resume_is_not_shown_as_a_watch() -> None:
+    t = _tracker()
+    _drop(t)
+    t.link_lost()
+    _fix(t, 55.9, 12.6, now=100.0)
+    a = _anchor(t)
+    assert a is not None and a["maxRadiusM"] == 40.0  # it may still answer
+    _fix(t, 55.9, 12.6, now=116.0)
+    a = _anchor(t)
+    assert a is not None and a["lat"] == 55.9 and "maxRadiusM" not in a
+
+
+def test_a_resumed_watch_stays_a_watch() -> None:
+    t = _tracker()
+    _drop(t)
+    t.link_lost()
+    _fix(t, 55.9, 12.6, now=100.0)
+    _drop(t)
+    _fix(t, 55.9, 12.6, now=200.0)
+    a = _anchor(t)
+    assert a is not None and a["maxRadiusM"] == 40.0
+
+
+def test_no_fixes_is_no_reason_to_give_up_the_watch() -> None:
+    """The plugin only answers fixes: with a dead GPS it is silent, not gone."""
+    t = _tracker()
+    _drop(t)
+    t.link_lost()
+    _send(t, "gps", [{"path": "navigation.position", "value": None}])
+    a = _anchor(t)
+    assert a is not None and a["maxRadiusM"] == 40.0
+
+
+def _restarted(tmp_path, boat_lat: float):
+    """Down with no alarm set, then both servers restart: only our file knows."""
+    from mivnav.signalk.recorder import Recorder
+
+    path = tmp_path / "anchor-watch.json"
+    clock = [0.0]
+    before, t = Recorder(path, clock=lambda: clock[0]), _tracker()
+    _drop(t, None)
+    _fix(t, 55.9, 12.6, now=0.0)
+    before.sample(t.own, t.anchor, 0.0)
+    before.close()
+    assert path.exists()
+    after, t = Recorder(path, clock=lambda: clock[0]), _tracker()
+    t.anchor.set_installed(True)
+    for now in (100.0, 116.0):
+        clock[0] = now
+        _fix(t, boat_lat, 12.6, now=now)
+        after.sample(t.own, t.anchor, now)
+    after.close()
+    return t, after, path
+
+
+def test_an_unarmed_anchor_survives_a_restart_of_everything(tmp_path) -> None:
+    t, recorder, _ = _restarted(tmp_path, 55.9002)
+    assert _anchor(t) == {"lat": 55.9, "lng": 12.6}
+    assert recorder.anchor_watch(t.anchor) is not None
+
+
+def _sampled(tmp_path):
+    from mivnav.signalk.recorder import Recorder
+
+    clock = [0.0]
+    r, t = Recorder(tmp_path / "w.json", clock=lambda: clock[0]), _tracker()
+    t.anchor.set_installed(True)
+
+    def at(now: float) -> None:
+        clock[0] = now
+        _fix(t, 55.9, 12.6, now=now)
+        r.sample(t.own, t.anchor, now)
+
+    return r, t, at
+
+
+def test_signalk_shutting_down_is_not_a_raise(tmp_path) -> None:
+    """The plugin's stop() publishes a null position just before the close."""
+    r, t, at = _sampled(tmp_path)
+    _drop(t)
+    at(0.0)
+    _send(t, "anchoralarm", [{"path": "navigation.anchor.position", "value": None}])
+    at(1.0)
+    t.link_lost()
+    a = _anchor(t)
+    assert a is not None and a["lat"] == 55.9
+    at(2.0)
+    assert r.anchor_watch(t.anchor) is not None
+
+
+def test_a_real_raise_stays_raised_whatever_the_link_does_later(tmp_path) -> None:
+    r, t, at = _sampled(tmp_path)
+    _drop(t)
+    at(0.0)
+    _send(t, "anchoralarm", [{"path": "navigation.anchor.position", "value": None}])
+    assert "lat" not in (_anchor(t) or {})  # shown at once
+    at(1.0)
+    at(7.0)
+    t.link_lost()
+    assert "lat" not in (_anchor(t) or {})
+    assert r.anchor_watch(t.anchor) is None
+
+
+def test_the_first_drop_after_a_restart_has_its_time(tmp_path) -> None:
+    r, t, at = _sampled(tmp_path)
+    for now in (0.0, 16.0):
+        at(now)
+    _drop(t, None)
+    at(17.0)
+    watch = r.anchor_watch(t.anchor)
+    assert watch is not None and watch["droppedAt"] is not None
+
+
+def test_an_anchor_left_far_behind_is_forgotten(tmp_path) -> None:
+    t, _, path = _restarted(tmp_path, 55.95)
+    assert _anchor(t) == {}
+    assert not path.exists()
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    ({"plugins": [{"id": "anchoralarm", "enabled": True}]}, True),
+    ({"plugins": [{"id": "anchoralarm", "enabled": False}]}, False),
+    ({"plugins": [{"id": "kip", "enabled": True}]}, False),
+    ({"message": "what?"}, None),
+    (None, None),
+])
+def test_asking_signalk_whether_the_plugin_is_on(body, expected) -> None:
+    import asyncio
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from mivnav.signalk.service import _plugin_on
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200 if body is not None else 404)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/signalk/v2/features"
+        assert asyncio.run(_plugin_on(url, "anchoralarm")) is expected
+    finally:
+        server.shutdown()
+        server.server_close()

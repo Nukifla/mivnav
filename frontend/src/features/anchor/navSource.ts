@@ -16,6 +16,8 @@ export interface AnchorNavDeps {
   controller: AnchorController;
   /** `AnchorFeature.control.maxSeenM`. */
   maxSeenM: () => number | undefined;
+  /** `AnchorFeature.placeOnChart`. */
+  placeOnChart: (radiusM: number | null) => void;
   history: HistorySource;
   env: Pick<ValueEnv, "linkAge" | "fixAge">;
   now: Accessor<number>;
@@ -112,6 +114,7 @@ export function createAnchorNav(d: AnchorNavDeps): AnchorNav {
     bearingDeg: () => orNull(a()?.bearingTrueDeg),
     mostWindMs: () => orNull(watch()?.mostWindMs),
     leastDepthM: () => orNull(watch()?.leastDepthM),
+    depthM: () => orNull(selfField(d.signalk, "depthBelowSurfaceM") ?? selfField(d.signalk, "depthBelowTransducerM")),
     windShiftDeg: () => {
       const then = watch()?.windDirAtDropDeg;
       const hdg = selfField(d.signalk, "headingDeg");
@@ -144,6 +147,10 @@ export function createAnchorNav(d: AnchorNavDeps): AnchorNav {
       if (m !== null) ask(m);
     },
     raise: () => void d.controller.raise(),
+    move: () => {
+      const m = wanted() ?? limitM();
+      d.placeOnChart(m === null ? null : clampRadius(m));
+    },
     message: createMemo(() => {
       const fb = d.controller.feedback();
       return fb === dismissed() ? null : feedbackMessage(fb);

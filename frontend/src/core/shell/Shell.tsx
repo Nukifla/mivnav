@@ -2,11 +2,11 @@
 // bar at the top and the alarms. This file only places them against each other
 // and tells the chart what they cover; each part does its own work.
 
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type Accessor, type Component } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack, type Accessor, type Component } from "solid-js";
 import type { Command } from "../chrome/command";
 import type { GeoPoint } from "../chrome/geo";
 import { useAlarms, type AlarmLook } from "./alarm";
-import { AlarmLayer, createBars, NavLayer } from "./bars";
+import { AlarmLayer, createBars, NAV, NavLayer } from "./bars";
 import { cover, setCover, trackCover, type Cover } from "./geometry";
 import type { NavSource, ShellRect } from "./nav";
 import { pcLayout, pcPanelWidth, PcShell } from "./pc";
@@ -135,6 +135,7 @@ export const Shell: Component<ShellProps> = (p) => {
     ready: measured,
   });
 
+  createEffect(on(ctx.barAsked, () => bars.set(NAV, 2), { defer: true }));
   createEffect(() => p.state.setTopUsed(bars.low() + (measured() ? insets().top : 0)));
   onCleanup(() => p.state.setTopUsed(0));
 

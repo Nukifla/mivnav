@@ -66,6 +66,7 @@ export const ToolPill: Component<{ corner: Corner }> = (p) => {
       <Show when={held()}>
         {(m) => (
           <>
+            <Show when={view()?.note}>{(s) => <p class="cc-note" role="alert">{s()}</p>}</Show>
             <Show when={row()}>
               <div class="cc-acts">{rest()}</div>
             </Show>
