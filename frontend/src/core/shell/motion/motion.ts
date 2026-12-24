@@ -39,6 +39,9 @@ export interface Motion {
    * box and two opposite transforms.
    */
   track(el: HTMLElement | SVGElement, fn: (v: number) => TrackStyle): () => void;
+  /** What the tracks work with has changed (a size): write them again, or
+   * run on with new keyframes. Where it is and where it goes stay the same. */
+  refresh(): void;
   /** After every `to()` that arrives, also one that had nowhere to go. */
   onRest(cb: (v: number) => void): () => void;
   dispose(): void;
@@ -445,6 +448,24 @@ export function createMotion(
         cancelAnims(tr);
         demote(tr);
       };
+    },
+
+    refresh() {
+      for (const tr of tracks) {
+        if (!run) {
+          write(tr, resting);
+          continue;
+        }
+        const before = tr.anims;
+        tr.anims = [];
+        animate(tr, run);
+        for (const a of before) {
+          a.onfinish = null;
+          a.cancel();
+        }
+        write(tr, run.to);
+      }
+      if (run) promote();
     },
 
     onRest(cb) {

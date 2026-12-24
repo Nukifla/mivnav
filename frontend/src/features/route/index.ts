@@ -522,6 +522,8 @@ export function createRoutes(deps: {
   /** Push a transient notice to the SAME strip `onArrival` feeds — surfacing a
    * save failure / cross-device conflict rather than a silent `console.error`. */
   notify?: (notice: Notice) => void;
+  /** A route is about to be followed, started from this screen. */
+  starting?: () => void;
   /** Open the leg table on a route — the route card's "Legs". */
   showLegs?: (route: Route) => void;
   /** XML parser for GPX import; defaults to `DOMParser` (`./gpx.ts`). Tests
@@ -699,6 +701,7 @@ export function createRoutes(deps: {
     const existing = client.routes().find((r) => r.id === GO_HERE_ROUTE_ID);
     try {
       const saved = await client.save(existing ? { ...built.route, rev: existing.rev } : built.route);
+      deps.starting?.();
       await client.setActive({ route_id: saved.id, waypoint_id: built.activeWaypointId });
       return true;
     } catch (e) {
@@ -738,6 +741,7 @@ export function createRoutes(deps: {
       return self ? { lng: self.lng, lat: self.lat } : null;
     },
     notify: deps.notify,
+    starting: deps.starting,
   });
 
   const removeRoute = async (route: Route) => {

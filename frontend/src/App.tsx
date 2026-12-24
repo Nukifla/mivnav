@@ -335,6 +335,7 @@ const App: Component = () => {
     onArrival: (notice) => notices.push(notice),
     notify: (notice) => notices.push(notice),
     showLegs: legTable.model.openRoute,
+    starting: () => shell.ctx.foldBar(),
   });
   // Anchor watch: a front-end to SignalK's anchoralarm plugin (anchor.md) —
   // the plugin watches, this shows, alarms and commands it.

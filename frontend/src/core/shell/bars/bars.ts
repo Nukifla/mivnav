@@ -61,6 +61,8 @@ export interface Bars {
   /** The detail can be seen, or is about to be. */
   live(key: string): boolean;
   set(key: string, size: Stage): void;
+  /** The route or the anchor as a tab, also when it is yet to come. */
+  fold(): void;
   /** What a tap does: a tab opens, an open one shows all, or less again. */
   step(key: string): void;
   /** An element whose style follows its bar. */
@@ -220,6 +222,9 @@ export function createBars(o: BarsOptions): Bars {
       go(to, before);
     }),
   );
+  // The bars' plates are cut from boxes as large as the room, also while every
+  // bar stands where it stood.
+  createComputed(on(room, () => m.refresh(), { defer: true }));
   m.onRest(() =>
     batch(() => {
       if (drag) return;
@@ -295,6 +300,7 @@ export function createBars(o: BarsOptions): Bars {
     most,
     live: (key) => live() === key,
     set: put,
+    fold: () => void setStage(0),
     step,
     track: (key, el, f) => {
       let last: Pose | undefined;

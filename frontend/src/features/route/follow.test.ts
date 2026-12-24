@@ -62,6 +62,8 @@ function harness(self: Self, routes: Route[] = [manual()]) {
   const c = fakeClient(routes);
   const notices: Notice[] = [];
   const arrivals: ArrivalNotice[] = [];
+  /** Was anything followed yet when a start was announced? */
+  const starts: number[] = [];
   let fetched = 0;
   let n = 0;
   const built = createRoutes({
@@ -70,13 +72,14 @@ function harness(self: Self, routes: Route[] = [manual()]) {
     mintId: () => `id${n++}`,
     notify: (x) => notices.push(x),
     onArrival: (x) => arrivals.push(x),
+    starting: () => starts.push(c.activeCalls.length),
     // Nothing on the follow path may ask the router.
     fetch: async () => {
       fetched++;
       throw new Error("no routing here");
     },
   });
-  return { ...c, ...built, notices, arrivals, setFix, fetched: () => fetched };
+  return { ...c, ...built, notices, arrivals, starts, setFix, fetched: () => fetched };
 }
 
 const ctx: ReadCtx = { density: DESK } as unknown as ReadCtx;
@@ -387,4 +390,18 @@ describe("pickRouteByName (Follow route… prompt)", () => {
     expect(pickRouteByName(routes, "zzz")).toEqual({ ok: false, error: "No saved route by that name" });
     expect(pickRouteByName([{ ...routes[2]!, waypoints: [] }], "island").ok).toBe(false);
   });
+});
+
+test("a start is announced before the route is followed; other steps are not", async () => {
+  const other = manual("m2", "Other");
+  const h = harness({ lng: 0, lat: 0 }, [manual(), other]);
+  await h.model.follow(manual());
+  expect(h.starts).toEqual([0]);
+  await h.model.follow(manual()); // already
+  await h.model.skipWaypoint(1);
+  await h.model.follow(other); // only asked
+  expect(h.starts).toEqual([0]);
+  const n = h.activeCalls.length;
+  await h.model.followGoHere({ route: { ...manual("go-x"), rev: 0 }, activeWaypointId: "go-x-b" });
+  expect(h.starts).toEqual([0, n]);
 });

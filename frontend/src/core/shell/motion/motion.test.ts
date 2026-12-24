@@ -364,3 +364,28 @@ describe("motion", () => {
     expect(m.moving()).toBe(false);
   });
 });
+
+describe("refresh", () => {
+  test("at rest it writes again; under way it runs on with new keyframes", () => {
+    const b = fakeBrowser();
+    const m = createMotion(0, SPRING.sheet, b.env);
+    const el = { style: {} as Record<string, string> } as unknown as HTMLElement;
+    let size = 10;
+    m.track(el, (v) => ({ transform: `translateY(${v - size}px)` }));
+    size = 20;
+    m.refresh();
+    expect(el.style.transform).toBe("translateY(-20px)");
+    void m.to(100);
+    b.pass(50);
+    const [at, old] = [m.value(), b.live()[0]!];
+    size = 30;
+    m.refresh();
+    expect(m.value()).toBe(at);
+    expect(old.cancelled).toBe(true);
+    expect(b.live().length).toBe(1);
+    expect(b.live()[0]!.startTime).toBe(old.startTime);
+    expect(b.live()[0]!.frames.transform![0]).toBe("translateY(-30px)");
+    expect(el.style.transform).toBe("translateY(70px)");
+    m.dispose();
+  });
+});
