@@ -322,6 +322,25 @@ describe("paceMessages", () => {
   });
 });
 
+describe("paceMessages under a moving card", () => {
+  test("the chart's results wait until the card stands still, then come in order", () => {
+    let busy = true;
+    const got: number[] = [];
+    const frames: (() => void)[] = [];
+    const raf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = ((f: () => void) => frames.push(f)) as never;
+    const actor = { receive: (n: number) => void got.push(n) };
+    paceMessages({ style: { dispatcher: { actors: [actor] } }, on: () => {}, isMoving: () => false } as never, () => false, () => busy);
+    for (const n of [1, 2]) actor.receive(n);
+    frames.shift()?.();
+    expect(got).toEqual([]);
+    busy = false;
+    frames.shift()?.();
+    expect(got).toEqual([1, 2]);
+    globalThis.requestAnimationFrame = raf;
+  });
+});
+
 describe("skipEmptyLayers", () => {
   const layer = (type: string, source?: string, hidden = false) => ({ type, source, isHidden: () => hidden });
   const style = () => ({

@@ -9,7 +9,7 @@
   --i-soft: color-mix(in oklab, var(--color-fg-2) 18%, var(--color-chrome));
   --i-sh: 0 8px 26px var(--color-shadow), 0 1px 3px var(--color-shadow);
   --i-pad: 14px;
-  --i-hit: 32px;
+  --i-hit: 30px;
   --i-r: 8px;
   --i-fs: 13.5px;
 
@@ -19,10 +19,10 @@
 }
 @media (pointer: coarse) {
   .hi {
-    --i-pad: 18px;
-    --i-hit: 46px;
-    --i-r: 14px;
-    --i-fs: 15px;
+    --i-pad: 16px;
+    --i-hit: 38px;
+    --i-r: 11px;
+    --i-fs: 14.5px;
   }
 }
 .hi.hi-card {
@@ -56,7 +56,7 @@
 .hi-slide {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 9px;
 }
 .hi-card .hi-slide {
   padding: 0 var(--i-pad) var(--i-pad);
@@ -64,7 +64,7 @@
 .hi-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 /* The way out stays in view while the rest scrolls. */
 .hi-card .hi-head {
@@ -72,16 +72,16 @@
   top: 0;
   z-index: 1;
   margin: 0 calc(-1 * var(--i-pad)) -4px;
-  padding: 12px 6px 8px var(--i-pad);
+  padding: 8px 6px 7px var(--i-pad);
   background: var(--color-chrome);
 }
 .hi-tile {
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--color-chrome-2);
 }
 .hi-name {
@@ -89,14 +89,15 @@
   min-width: 0;
 }
 .hi-name h3 {
-  font-size: 17px;
+  font-size: 16px;
   line-height: 1.2;
   font-weight: 600;
   letter-spacing: -0.015em;
   overflow-wrap: anywhere;
 }
 .hi-name p {
-  margin-top: 2px;
+  margin-top: 1px;
+  line-height: 1.25;
   color: var(--color-fg-2);
 }
 /* A thing that is one number: named small, the number large, like a value. */
@@ -108,8 +109,8 @@
 }
 .hi-num p {
   margin-top: 0;
-  font-size: 27px;
-  line-height: 30px;
+  font-size: 24px;
+  line-height: 26px;
   font-weight: 600;
   letter-spacing: -0.045em;
   color: var(--color-fg);
@@ -172,18 +173,30 @@
   gap: 8px;
 }
 .hi-tools {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 8px;
+  display: flex;
+  gap: 6px;
+}
+.hi-tools > button {
+  flex: 1 1 auto;
+}
+/* Fingers get more than is drawn. */
+@media (pointer: coarse) {
+  .hi :is(.hi-t, .hi-x, .hi-b, .hi-strip > button) {
+    position: relative;
+  }
+  .hi :is(.hi-t, .hi-x, .hi-b, .hi-strip > button)::after {
+    content: "";
+    position: absolute;
+    inset: -4px -3px;
+  }
 }
 .hi-t {
-  height: calc(var(--i-hit) + 14px);
+  height: var(--i-hit);
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 6px;
+  padding: 0 6px;
   border-radius: var(--i-r);
   background: var(--color-chrome-2);
   font-size: 12.5px;
@@ -195,9 +208,17 @@
   opacity: 0.45;
 }
 .hi-at {
-  margin-bottom: 7px;
-  font-size: 13px;
+  flex: none;
+  width: min-content; /* two lines: north over east */
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: right;
+  white-space: nowrap;
   color: var(--color-fg-2);
+}
+.hi-at > span {
+  display: block;
+  white-space: normal;
 }
 .hi-note {
   margin-top: 7px;
@@ -226,8 +247,8 @@
   min-height: calc(var(--i-hit) + 6px);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 4px calc(var(--i-pad) - 7px);
+  gap: 9px;
+  padding: 3px calc(var(--i-pad) - 7px);
   border-radius: var(--i-r);
   text-align: left;
   line-height: 1.25;
@@ -279,7 +300,8 @@
 .hi-strip {
   display: flex;
   gap: 4px;
-  margin: 0 -4px 10px;
+  margin: 0 -6px 7px;
+  padding: 1px;
   overflow-x: auto;
   scrollbar-width: none;
   touch-action: none; /* the scrub owns every touch on it */
@@ -289,11 +311,11 @@
 }
 .hi-strip > button {
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
-  border-radius: 12px;
+  border-radius: 10px;
 }
 .hi-strip > button:not([aria-current="true"]) > * {
   opacity: 0.5;
@@ -306,7 +328,7 @@
 .hi-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 9px;
 }
 .hi-body:empty {
   display: none;

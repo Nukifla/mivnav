@@ -11,6 +11,7 @@ import {
   Index,
   indexArray,
   onCleanup,
+  on,
   onMount,
   Show,
   type Accessor,
@@ -26,6 +27,7 @@ import X from "lucide-solid/icons/x";
 import { copyText } from "../clipboard";
 import { formatCoordinate } from "../coordinate";
 import { createPagerDrag, createScrubSelect, useSheetDrag } from "../gesture";
+import { beginMotion, createMotion, SPRING, whenCalm } from "../shell/motion";
 import { routePlanner } from "../routePlanner";
 import { SectionLabel } from "../ui/Text";
 import { createHitDetail, hitKey } from "./detail";
@@ -616,14 +618,22 @@ export const HitSlide: Component<{
             <Show when={!props.noIcon && props.hit()}>
               {(hit) => (
                 <div class="hi-tile">
-                  <HitIcon hit={hit()} providers={props.providers} class="size-7" chipClass="size-7 text-[15px]" />
+                  <HitIcon hit={hit()} providers={props.providers} class="size-6" chipClass="size-6 text-[13px]" />
                 </div>
               )}
             </Show>
             <HitName title={t()} subtitle={detail()?.subtitle ?? props.hit()?.subtitle} />
+            {/* A bare spot on the chart is named by its position already. */}
+            <Show when={props.hit()?.providerId !== POINT_PROVIDER_ID && target()}>
+              {(pt) => (
+                <div class="hi-at">
+                  <span>{formatCoordinate(pt().lat, pt().lng)}</span>
+                </div>
+              )}
+            </Show>
             <Show when={props.closeButton}>
               <button type="button" class="hi-x" aria-label="Close" title="Close" onClick={() => props.onClose()}>
-                <X size={18} />
+                <X size={16} />
               </button>
             </Show>
           </div>
@@ -635,9 +645,7 @@ export const HitSlide: Component<{
       {/* Hidden when the subject has no point to aim at (a live vessel has no
           coordinate to name); each button appears only when its handler is wired. */}
       <Show when={target()}>
-        {(pt) => (
           <div>
-            <div class="hi-at">{formatCoordinate(pt().lat, pt().lng)}</div>
             {/* Armed: gives way to an explicit Keep / Replace pair, so a stray
                 tap can't silently discard the passage being sailed. */}
             <Show
@@ -656,25 +664,25 @@ export const HitSlide: Component<{
               <div class="hi-tools">
                 <Show when={props.goHere}>
                   <button type="button" class="hi-t hi-ink" title={goTitle()} disabled={!canGo()} onClick={goHere}>
-                    <Navigation size={18} aria-hidden="true" />
+                    <Navigation size={15} aria-hidden="true" />
                     {routePlanner() ? "Go here" : "Go to"}
                   </button>
                 </Show>
                 <Show when={canAddMark()}>
                   <button type="button" class="hi-t" title="Add a mark here" onClick={addMark}>
-                    <MapPinPlus size={18} aria-hidden="true" />
-                    Add mark
+                    <MapPinPlus size={15} aria-hidden="true" />
+                    Mark
                   </button>
                 </Show>
                 <Show when={canNewRoute()}>
                   <button type="button" class="hi-t" title="New route from here" onClick={newRoute}>
-                    <RouteIcon size={18} aria-hidden="true" />
+                    <RouteIcon size={15} aria-hidden="true" />
                     Route
                   </button>
                 </Show>
                 <Show when={props.measureFrom}>
                   <button type="button" class="hi-t" title="Measure from here" onClick={measure}>
-                    <Ruler size={18} aria-hidden="true" />
+                    <Ruler size={15} aria-hidden="true" />
                     Measure
                   </button>
                 </Show>
@@ -687,7 +695,6 @@ export const HitSlide: Component<{
               <p class="hi-note">Replaces the route you’re following.</p>
             </Show>
           </div>
-        )}
       </Show>
       <div class="hi-body">
         <HitDetailBody detail={detail()} notes={notes()} />
@@ -740,7 +747,7 @@ const CarouselIndicator: Component<{
               aria-current={selected() ? "true" : undefined}
               onClick={() => props.state.select(i())}
             >
-              <HitIcon hit={hit} providers={props.providers} class="size-6" chipClass="size-6 text-[13px]" />
+              <HitIcon hit={hit} providers={props.providers} class="size-5" chipClass="size-5 text-[11px]" />
             </button>
           );
         }}
@@ -771,6 +778,8 @@ export const HitCarousel: Component<{
 
   // Slide PITCH = gap between adjacent slide starts, measured off two
   // rendered slides; a lone slide falls back to the viewport width.
+  const track = createMotion(0, SPRING.snap);
+  onCleanup(() => track.dispose());
   const measure = (): void => {
     const kids = trackEl?.children;
     if (kids && kids.length >= 2) {
@@ -788,7 +797,27 @@ export const HitCarousel: Component<{
     // Non-null on this phone-only path; the ref guard below skips binding if
     // ever mounted outside a sheet.
     sheet: sheet!,
+    position: () => track.value(),
   });
+
+  // The dashboard's movement (shell/motion): follows the finger, keeps its
+  // speed on release, and has the chart hold still meanwhile.
+  createEffect(() => {
+    if (!pager.dragging()) return;
+    const release = beginMotion();
+    onCleanup(() => setTimeout(release, 0));
+  });
+  createEffect(
+    on(pager.offset, (x) => {
+      if (pager.dragging() || !pager.animate()) track.set(x);
+      else void track.to(x, { velocity: pager.velocity() * 1000 || undefined });
+    }),
+  );
+  // Only the slide shown and its neighbours are painted. A step further is
+  // prepared once the movement is over.
+  const [near, setNear] = createSignal(props.state.index());
+  createEffect(on(props.state.index, (i) => onCleanup(whenCalm(() => setNear(i)))));
+  const painted = (i: number) => Math.abs(i - near()) <= 1 || i === props.state.index();
 
   onMount(measure);
   const observe = (el: HTMLElement): void => {
@@ -810,20 +839,17 @@ export const HitCarousel: Component<{
         class="touch-none overflow-hidden"
       >
         {/* Gutter is the flex `gap`, off-screen between settled slides, shown
-            only mid-swipe. Transition off while the finger drives it 1:1. */}
+            only mid-swipe. */}
         <div
-          ref={(el) => (trackEl = el)}
-          class="flex gap-4 will-change-transform"
-          style={{
-            transform: `translateX(${pager.offset()}px)`,
-            transition: pager.animate()
-              ? "transform var(--duration-fast) var(--ease-sheet)"
-              : "none",
+          ref={(el) => {
+            trackEl = el;
+            onCleanup(track.track(el, (x) => ({ transform: `translate3d(${x.toFixed(2)}px,0,0)` })));
           }}
+          class="flex gap-4"
         >
           <For each={props.state.hits()}>
-            {(listed) => (
-              <div class="w-full min-w-0 shrink-0">
+            {(listed, i) => (
+              <div class="w-full min-w-0 shrink-0" style={{ visibility: painted(i()) ? undefined : "hidden" }}>
                 <HitSlide
                   providers={props.providers}
                   hit={() => listed}
