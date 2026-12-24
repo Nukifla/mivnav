@@ -51,13 +51,19 @@ interface Point {
   nums: number[];
 }
 
-/** Largest error nobody sees: a quarter pixel, or a share of an opacity, a
- * scale, a percentage or a degree. */
+/** Largest error nobody sees: a quarter pixel, a share of a scale, a
+ * percentage or a degree, one step of 100 of an opacity. */
+const known = new Map<string, number[]>();
 function tolerances(shape: string): number[] {
-  return shape
-    .split("#")
-    .slice(1)
-    .map((rest) => (rest.startsWith("px") ? 0.25 : /^(%|deg)/.test(rest) ? 0.05 : 0.001));
+  let t = known.get(shape);
+  if (t) return t;
+  t = [];
+  const [transform, opacity, clip] = shape.split("|");
+  for (const [text, plain] of [[transform!, 0.001], [opacity!, 0.01], [clip!, 0.001]] as const)
+    for (const rest of text.split("#").slice(1)) t.push(rest.startsWith("px") ? 0.25 : /^(%|deg)/.test(rest) ? 0.05 : plain);
+  if (known.size > 200) known.clear();
+  known.set(shape, t);
+  return t;
 }
 
 /** Keyframes for `fn`, or null if nothing changes along the way. */
@@ -74,8 +80,9 @@ export function buildFrames(
       style[p] = s[p] === undefined ? undefined : String(s[p]);
       text += `${style[p] ?? ""}|`;
     }
-    const nums = (text.match(NUMBER) ?? []).map(Number);
-    return { at, style, shape: text.replace(NUMBER, "#"), nums };
+    const nums: number[] = [];
+    const shape = text.replace(NUMBER, (d) => (nums.push(Number(d)), "#"));
+    return { at, style, shape, nums };
   };
 
   let points: Point[];
@@ -83,7 +90,13 @@ export function buildFrames(
     const end = samples.t.at(-1)!;
     points = samples.x.map((x, i) => point(samples.t[i]! / end, x));
   } else {
-    const at = (f: number): Point => point(f, f === 1 ? hi : lo + f * (hi - lo));
+    // Probes lie on halves of halves, so a finer round finds many of them here.
+    const had = new Map<number, Point>();
+    const at = (f: number): Point => {
+      let p = had.get(f);
+      if (!p) had.set(f, (p = point(f, f === 1 ? hi : lo + f * (hi - lo))));
+      return p;
+    };
     points = subdivide(at);
   }
 
@@ -123,7 +136,7 @@ function subdivide(at: (f: number) => Point): Point[] {
     for (let i = 0; i < open.length; i++) {
       const a = points[i]!;
       const b = points[i + 1]!;
-      if (open[i] && budget > 0 && !straight(a, b, round === 0 ? 5 : 3)) {
+      if (open[i] && budget > 0 && !straight(a, b, round === 0 ? 7 : 3)) {
         next.push(at((a.at + b.at) / 2), b);
         nextOpen.push(true, true);
         budget--;

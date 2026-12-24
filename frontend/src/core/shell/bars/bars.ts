@@ -151,7 +151,7 @@ export function createBars(o: BarsOptions): Bars {
   const at = (v: number): Poses => {
     let p = seen.get(v);
     if (!p) {
-      if (seen.size > 200) seen = new Map();
+      if (seen.size > 600) seen = new Map();
       seen.set(v, (p = posesAt(path, v)));
     }
     return p;
