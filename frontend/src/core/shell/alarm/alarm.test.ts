@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { createRoot, createSignal } from "solid-js";
 import { coreFeatures, defineFeature } from "../../chrome/feature";
 import { createRegistry, type Instrument } from "../../chrome/registry";
-import { alarmLayout, alarmPose } from "./layout";
 import { accept, anchorSeverity, collisionSeverity, depthSeverity, judge, rank, type Firing, type Marks } from "./state";
 import { plainTitle, useAlarms } from "./useAlarms";
 
@@ -156,15 +155,4 @@ describe("useAlarms", () => {
 
 test("titles lose their emoji, not their words", () => {
   expect([plainTitle("⚠ SHALLOW"), plainTitle("⚓ ANCHOR DRAGGING"), plainTitle("⚠️ X"), plainTitle("3 m")]).toEqual(["SHALLOW", "ANCHOR DRAGGING", "X", "3 m"]);
-});
-
-test("a long plain alarm gets a taller card; a strip keeps the number that matters", () => {
-  const text = { title: "GNSS LOST", worse: "", face: null };
-  const at = (detail: string) => alarmLayout({ w: 340, pc: false, waiting: false, text: { ...text, detail } }).card;
-  expect(at("word ".repeat(40))).toBeGreaterThan(at("short") + 40);
-  const face = { icon: { kind: "dial", deg: 0 }, title: "A very long name of a ship indeed", value: { v: "0.15", u: "nm CPA" }, big: { v: "3:57", label: "" } } as const;
-  const g = alarmLayout({ w: 340, pc: false, waiting: false, text: { title: "", detail: "", worse: "", face } });
-  expect(g.valueX).not.toBeNull();
-  expect(g.valueX! + 50).toBeLessThan(340);
-  expect(alarmPose.title(g, 0).transform.replace(/-?[\d.]+/g, "#")).toBe(alarmPose.title(g, 1).transform.replace(/-?[\d.]+/g, "#"));
 });

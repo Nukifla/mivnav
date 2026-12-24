@@ -1,11 +1,24 @@
-@import "../nav/tokens.css";
-
+/* An alarm's bar: red while it waits for an answer, pale once accepted. */
 .ac {
-  z-index: 42; /* over the shell and the info sheet (SHEET_Z.info) */
   --a-bg: var(--color-alarm);
   --a-ink: var(--color-chrome);
   --a-pale: color-mix(in oklab, var(--color-alarm) 18%, var(--color-chrome));
   --a-seen: color-mix(in oklab, var(--color-alarm) 70%, var(--color-fg));
+  --bg: var(--a-bg);
+  color: var(--a-ink);
+  white-space: nowrap;
+}
+.ac.seen {
+  --bg: var(--a-pale);
+  color: var(--a-seen);
+}
+/* Red at once when it comes back. */
+.ac:not(.seen) :is(.tb-R, .tb-wide > i, .tb-curve path) {
+  transition: none;
+}
+.ac .tb-grip {
+  background: currentColor;
+  opacity: 0.5;
 }
 .ac-spoken {
   position: absolute;
@@ -13,74 +26,6 @@
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
-}
-.ac-hang {
-  position: absolute;
-  top: 0;
-  height: 0;
-}
-.ac-row {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  --round: 22px;
-  color: var(--a-ink);
-  white-space: nowrap;
-}
-.ac[data-pc] .ac-row {
-  --round: 14px;
-}
-.ac-row.seen {
-  color: var(--a-seen);
-}
-.ac-shade {
-  position: absolute;
-  inset: 0 0 auto;
-  height: var(--card);
-  border-radius: var(--round);
-  box-shadow: var(--v-shade);
-}
-.ac-shade.low {
-  height: var(--strip);
-}
-.ac-top,
-.ac-cut {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  overflow: clip;
-  border-radius: var(--round);
-}
-.ac-cut {
-  background: var(--a-bg);
-}
-.ac-body {
-  position: absolute;
-  inset: 0;
-  pointer-events: auto;
-}
-.ac-pale {
-  position: absolute;
-  inset: 0;
-  background: var(--a-pale);
-  opacity: 0;
-  transition: opacity 0.2s;
-}
-.ac-row.seen .ac-pale {
-  opacity: 1;
-}
-/* Red at once when it comes back. */
-.ac-row:not(.seen) .ac-pale {
-  transition: none;
-}
-.ac-body > :is(.ac-icon, .ac-title, .ac-value, .ac-big, .ac-label, .ac-plain) {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
-  line-height: 1;
-  pointer-events: none;
 }
 .ac svg {
   display: block;
@@ -97,102 +42,163 @@
   stroke-width: 3;
   opacity: 0.45;
 }
-.ac-title {
-  display: flex;
-  line-height: 1.2 !important;
-  font-weight: 600;
+.ac :is(.ac-icon, .ac-name, .ac-value, .ac-big, .ac-label, .ac-buttons) {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
 }
-.ac-title b {
-  min-width: 0;
+.ac-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
   font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.ac-title span {
-  flex: none;
-  white-space: pre;
-}
-.ac-value b {
-  font-size: 30px;
-  font-weight: 600;
-  letter-spacing: -0.04em;
-}
-.ac-value small {
-  margin-left: 5px;
-  font-size: 15px;
-  font-weight: 500;
-}
-.ac-value small.up {
-  font-size: 23px;
-}
-.ac-body > .ac-big {
-  left: auto;
-  right: 18px;
-  transform-origin: 100% 0;
+.ac-big {
+  line-height: 1;
   font-weight: 600;
   letter-spacing: -0.045em;
 }
-.ac-row.old .ac-big {
+.ac-big small {
+  margin-left: 0.07em;
+  font-size: 0.48em;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.ac.old .ac-big {
   text-decoration: line-through;
   text-decoration-thickness: 3px;
 }
-.ac-body > .ac-label {
-  left: auto;
-  right: 18px;
-  top: 62px;
+.ac-value {
+  line-height: 1.1;
+}
+.ac-value b {
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.ac-value small {
+  margin-left: 0.2em;
+  font-size: 0.68em;
+  font-weight: 500;
+}
+.ac-label {
+  width: 160px;
+  text-align: right;
   font-size: 14px;
 }
-.ac-row.plain :is(.ac-title, .ac-value, .ac-big, .ac-label) {
+.ac-sub {
+  position: absolute;
+  left: 16px;
+  top: 85px;
+  font-size: 14px;
+}
+.ac.plain :is(.ac-big, .ac-value, .ac-label, .ac-sub) {
   display: none;
 }
-.ac-row:not(.plain) .ac-plain {
+.ac-small {
+  position: absolute;
+  left: 38px;
+  top: 11px;
+  width: 134px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ac-small[data-level="2"] {
+  left: 34px;
+  width: 56px;
+  font-size: 12px;
+  top: 12px;
+}
+.ac-small[data-level="1"] {
   display: none;
 }
-.ac-body > .ac-plain {
-  left: 86px;
-  top: 14px;
+.ac-words {
+  position: absolute;
   white-space: normal;
+  overflow-wrap: anywhere;
 }
-.ac-plain b {
+.ac-words b {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   overflow: hidden;
   font-weight: 600;
   line-height: 1.25;
 }
-.ac-plain span {
+.ac-words b.room {
+  visibility: hidden;
+}
+.ac-words span {
   display: block;
   margin-top: 3px;
-  font-size: 14px;
-  line-height: 18px;
-}
-.ac-body > .ac-plain.low {
-  left: 52px;
-  top: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.ac-row:not(.plain) .ac-body > .ac-plain.low {
-  display: none;
-}
-.ac-plain.low :is(b, span) {
-  display: block;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 15px;
-  line-height: 18px;
+  line-height: 20px;
 }
-.ac-plain.low span {
-  font-size: 13px;
-  line-height: 16px;
-}
-.ac-buttons {
+
+/* ---- everything ---- */
+.ac-more {
   position: absolute;
-  left: 10px;
-  right: 10px;
+  left: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
+  align-items: center;
+  padding: 6px 16px 0;
+}
+.ac-cells {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px 8px;
+}
+.ac-cells b {
+  display: block;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+.ac-cells span {
+  font-size: 13.5px;
+}
+.ac-pic {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.35;
+}
+.ac-picture {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+}
+.ac.round .ac-more {
+  display: block;
+  padding: 6px 16px 0;
+}
+.ac.round .ac-cells {
+  grid-template-columns: repeat(4, auto);
+  justify-content: space-between;
+}
+.ac.round .ac-cells b {
+  font-size: 17px;
+}
+.ac.round .ac-cells span {
+  font-size: 13px;
+}
+.ac.round .ac-pic {
+  margin-top: 12px;
+}
+
+.ac-buttons {
+  margin-left: 10px;
   display: flex;
   gap: 8px;
 }
@@ -204,9 +210,12 @@
   font-size: 18px;
   font-weight: 600;
 }
-.ac-row.seen .ac-buttons > button {
+.ac.seen .ac-buttons > button {
   background: var(--a-seen);
   color: var(--a-pale);
+}
+.ac-buttons > button:active {
+  opacity: 0.8;
 }
 .ac-buttons > .mute {
   flex: 1;
@@ -224,34 +233,4 @@
 }
 .ac[data-pc] .ac-buttons > button:not(:disabled):hover {
   filter: brightness(0.94);
-}
-.ac .ac-open {
-  position: absolute;
-  inset: 0 0 auto;
-  border-radius: var(--round);
-}
-.ac .ac-answer {
-  position: absolute;
-  right: 0;
-  top: 0;
-  padding: 6px 8px 6px 0;
-}
-.ac-answer > span {
-  display: grid;
-  place-items: center;
-  height: 100%;
-  border-radius: 14px;
-  background: var(--a-ink);
-  color: var(--a-bg);
-  font-weight: 600;
-  font-size: 16px;
-}
-.ac[data-pc] .ac-answer > span {
-  border-radius: 8px;
-  font-size: 13px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .ac * {
-    transition: none !important;
-  }
 }

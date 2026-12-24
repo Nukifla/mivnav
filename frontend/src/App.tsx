@@ -1145,6 +1145,7 @@ const App: Component = () => {
             signalk={signalk}
             routes={routes.model}
             anchor={anchor.control}
+            mob={mob.model}
             pointer={cursor.model.at}
             commands={() => commands().commands}
           />

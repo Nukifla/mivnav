@@ -5,9 +5,10 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type Accessor, type Component } from "solid-js";
 import type { Command } from "../chrome/command";
 import type { GeoPoint } from "../chrome/geo";
-import { AlarmCard, useAlarms, type AlarmLook } from "./alarm";
+import { useAlarms, type AlarmLook } from "./alarm";
+import { AlarmLayer, createBars, NavLayer } from "./bars";
 import { cover, setCover, trackCover, type Cover } from "./geometry";
-import { NavBar, type NavBarApi, type NavSource, type ShellRect } from "./nav";
+import type { NavSource, ShellRect } from "./nav";
 import { pcLayout, pcPanelWidth, PcShell } from "./pc";
 import type { ShellState } from "./state";
 import { TouchShell } from "./touch";
@@ -121,10 +122,20 @@ export const Shell: Component<ShellProps> = (p) => {
   }, undefined, { equals: (a, b) => a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height });
 
   const alarms = useAlarms({ reg: ctx.reg, looks: p.looks });
-  const [bar, setBar] = createSignal<NavBarApi>();
-  const [alarmH, setAlarmH] = createSignal(0);
+  const measured = () => ctx.size().w > 0;
+  const bars = createBars({
+    sources: () => p.nav,
+    alarms,
+    // The alarms are there even before the pane has been measured.
+    rect: () => (measured() ? rect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }),
+    coarse: touch,
+    phone,
+    // On a phone the open dashboard needs all but the line itself.
+    most: () => (phone() && ctx.isOpen() ? 0 : 2),
+    ready: measured,
+  });
 
-  createEffect(() => p.state.setTopUsed(Math.max(0, (bar()?.edge.rest() ?? 0)) + alarmH() + (ctx.size().w > 0 ? insets().top : 0)));
+  createEffect(() => p.state.setTopUsed(bars.low() + (measured() ? insets().top : 0)));
   onCleanup(() => p.state.setTopUsed(0));
 
   return (
@@ -141,27 +152,11 @@ export const Shell: Component<ShellProps> = (p) => {
           <Show when={touch()} fallback={<PcShell ctx={ctx} pointer={p.pointer} commands={p.commands} />}>
             <TouchShell ctx={ctx} />
           </Show>
-          <NavBar
-            sources={p.nav}
-            rect={rect()}
-            coarse={touch()}
-            phone={phone()}
-            // On a phone the open dashboard needs all but the line itself.
-            most={phone() && ctx.isOpen() ? 0 : alarms.unaccepted() ? 1 : 2}
-            reserve={alarmH()}
-            ref={setBar}
-          />
+          <NavLayer bars={bars} />
         </Show>
       </div>
-      {/* Its own layer, last: nothing may cover an alarm, and it is there even
-          before the pane has been measured. */}
-      <AlarmCard
-        alarms={alarms}
-        rect={ctx.size().w > 0 ? rect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }}
-        edge={bar()?.edge}
-        coarse={touch()}
-        onHeight={setAlarmH}
-      />
+      {/* Its own layer, last: nothing may cover an alarm. */}
+      <AlarmLayer bars={bars} alarms={alarms} />
     </ValuesProvider>
   );
 };

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { barWidth, layout, pose, ROUND, TAB, TAB_FS, TAB_W, TAB_X, UNIT_EM } from "../nav/layout";
+import { barWidth, layout, ROUND, TAB, TAB_FS, TAB_W, TAB_X, UNIT_EM } from "../nav/layout";
+import { sceneOf } from "../bars/layout";
 import { barEdge, barGrown, barHeight, barInset, barLands, barPulled, barSlots, calm, HOME, stands, tabOf, type BarText } from "./bar";
 import { NO_INSETS, touchCover, touchLayout } from "./layout";
 
@@ -23,22 +24,23 @@ describe("twins", () => {
       expect(l.panel.w).toBe(g.w);
       expect(l.panel.w).toBe(barWidth(w, false, true));
       expect(l.tab - HOME).toBe(TAB);
-      expect(barInset(l.panel.w, TAB_W, 0)).toBe(g.k0);
+      expect(barInset(l.panel.w, TAB_W, 0)).toBe((g.w - TAB_W) / 2);
     }
     expect(ROUND).toBe(18);
   });
   test("numbers in both tabs: one size, one unit, the same two columns", () => {
     const l = touchLayout({ w: 390, h: 844 }, 5);
-    const g = layout({ avail: 390, height: 844, pc: false, phone: true, content: { kind: "route", rows: 3 } });
-    const scale = Number(/scale\(([\d.]+)\)/.exec(pose.distance(g, TAB).transform)![1]);
+    const room = { left: 0, width: 390, height: 844, over: 0, pc: false, phone: true };
+    const top = sceneOf([{ key: "nav", text: { kind: "route", rows: 3, value: "2.42", unit: "nm", pre: false } }], null, 0, room).pose.nav!;
     const all = stands(USUAL, l.panel.w, 0);
     const t = tabOf(USUAL, all, l.panel.w, 0);
     expect([...t.at.keys()]).toEqual(["a", "b"]);
     for (const o of t.at.values()) {
       expect(o.fs).toBe(TAB_FS);
-      expect(o.fs).toBeCloseTo(g.fs * scale, 1);
+      expect(o.fs).toBe(top.ns);
     }
     expect([...t.at.values()].map((o) => o.x)).toEqual([...TAB_X]);
+    expect([top.nx, top.tx]).toEqual([...TAB_X]);
     expect(all[0]!.unit).toBe(UNIT_EM);
     expect(t.w).toBe(TAB_W);
   });

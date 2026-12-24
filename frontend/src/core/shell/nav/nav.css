@@ -1,87 +1,30 @@
 @import "./tokens.css";
 
-/* The bar. Sizes that depend on its width come from layout.ts; nothing here
-   changes size while it moves. */
-.nb svg {
+/* The route's bar. Sizes that depend on its width come from layout.ts; nothing
+   here changes size while it moves. */
+.nb svg,
+.nb-top svg {
   display: block;
   overflow: visible;
 }
-.nb-wrap {
-  position: absolute;
-  top: 0;
-  height: 0;
+.nb.near {
+  --bg: var(--v-acc);
 }
-.nb-L,
-.nb-R {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: var(--plate);
-  overflow: hidden;
-  overflow: clip;
-}
-.nb-L {
-  border-bottom-left-radius: var(--round);
-}
-.nb-R {
-  background: var(--v-sf);
-  border-bottom-right-radius: var(--round);
+.nb.note {
+  --bg: var(--v-nt);
 }
 .nb-body {
   position: absolute;
   left: 0;
   top: 0;
-  width: 100%;
-  height: var(--plate);
-  pointer-events: auto;
-  cursor: pointer;
-}
-
-/* ---- shadow: two halves that slide under a cut in the middle ---- */
-.nb-shade {
-  position: absolute;
-  top: calc(-1 * var(--over));
-  width: calc(50% + 40px);
-  height: calc(var(--plate) + 40px);
-  overflow: hidden;
-  overflow: clip;
-}
-.nb-shade > i {
-  position: absolute;
-  top: var(--over);
-  width: calc(100% + 60px);
-  height: var(--plate);
-  border-radius: 0 0 var(--round) var(--round);
-  box-shadow: var(--v-shade);
-}
-.nb-shade[data-side="l"] {
-  left: -40px;
-}
-.nb-shade[data-side="l"] > i {
-  left: 40px;
-}
-.nb-shade[data-side="r"] {
-  right: -40px;
-}
-.nb-shade[data-side="r"] > i {
-  right: 40px;
 }
 
 /* ---- the row at the top ---- */
-.nb-near {
-  position: absolute;
-  inset: 0 0 auto;
-  background: var(--v-acc);
-  opacity: 0;
-  transition: opacity 0.25s;
-}
-.nb-body.near .nb-near {
-  opacity: 1;
-}
 .nb-box,
 .nb-dist,
 .nb-time,
+.nb-name,
+.nb-end,
 .nb-body .nb-box > div > div {
   position: absolute;
   left: 0;
@@ -102,6 +45,7 @@
 }
 .nb-box b {
   position: absolute;
+  transform-origin: 0 0;
   top: 0;
   font-size: 16px;
   font-weight: 600;
@@ -115,9 +59,6 @@
   line-height: 1;
   white-space: nowrap;
 }
-.nb-dist > div {
-  transform-origin: 0 62%;
-}
 .nb-dist span {
   font-weight: 600;
   letter-spacing: -0.045em;
@@ -129,7 +70,6 @@
   color: var(--v-in2);
 }
 .nb-name {
-  position: absolute;
   line-height: 19px;
   white-space: nowrap;
 }
@@ -174,19 +114,26 @@
   line-height: 1.1;
   white-space: nowrap;
 }
-.nb-end {
-  position: absolute;
-}
 :is(.nb-time, .nb-end) > b {
   display: block;
   font-weight: 600;
   letter-spacing: -0.03em;
 }
 :is(.nb-time, .nb-end) > span {
-  display: block;
+  position: absolute;
+  left: 100%;
+  top: 0;
+  margin-left: 6px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--v-in2);
+}
+:is(.nb-time, .nb-end) > span.below {
+  left: 0;
+  top: 100%;
+  margin-left: 0;
   font-size: 13.5px;
   line-height: 17px;
-  color: var(--v-in2);
 }
 .nb-time > span.warn {
   color: var(--v-ntl);
@@ -200,16 +147,9 @@
   letter-spacing: -0.03em;
   white-space: pre;
 }
-.pc :is(.nb-time, .nb-end) > span {
+.pc :is(.nb-time, .nb-end) > span.below {
   font-size: 13px;
   line-height: 16px;
-}
-.two :is(.nb-time, .nb-end) > :is(b, span) {
-  display: inline;
-}
-.two :is(.nb-time, .nb-end) > span {
-  margin-left: 6px;
-  font-size: 14px;
 }
 .nb-chev {
   position: absolute;
@@ -238,42 +178,6 @@
 .nb-chev[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
-.nb-grip {
-  position: absolute;
-  left: 50%;
-  top: 10px;
-  width: 40px;
-  height: 4px;
-  margin-left: -20px;
-  border-radius: 2px;
-  background: var(--v-in3);
-  pointer-events: none;
-}
-.nb[data-pc] .nb-grip {
-  display: none;
-}
-.nb-hit {
-  position: absolute;
-  left: 50%;
-  top: -18px;
-  width: 160px;
-  height: 44px;
-  margin-left: -80px;
-  border-radius: 14px;
-  pointer-events: auto;
-  z-index: 1;
-}
-/* On a PC it is there for the keyboard: the bar itself takes the clicks. */
-.nb[data-pc] .nb-hit {
-  top: -36px;
-  height: 34px;
-  pointer-events: none;
-  visibility: hidden;
-}
-.nb[data-pc] .nb-hit.tab {
-  visibility: visible;
-}
-
 /* close to a turn: the row is full of colour */
 .near .nb-box > div,
 .near :is(.nb-dist, .nb-dist small, .nb-name, .nb-name span, .nb-name em, .nb-time, .nb-time span, .nb-end, .nb-end span) {
@@ -310,7 +214,10 @@
 /* ---- the tab when it has something to say ---- */
 .nb-tabnote {
   position: absolute;
-  inset: 0 0 auto;
+  left: 0;
+  top: 0;
+  width: 180px;
+  height: 38px;
   display: none;
   background: var(--v-nt);
   color: var(--v-nti);
@@ -345,6 +252,11 @@
 .nb-tabnote > span {
   margin-left: 10px;
   font-weight: 600;
+}
+
+.nb-tabnote[data-level="2"] > span,
+.nb-tabnote[data-level="1"] > :is(b, small, span) {
+  display: none;
 }
 
 /* ---- everything ---- */
@@ -709,7 +621,8 @@
 /* ---- the line ---- */
 .nb-top {
   position: absolute;
-  inset: 0 0 auto;
+  top: 0;
+  z-index: 3;
 }
 .nb-line {
   position: absolute;
@@ -796,7 +709,7 @@
   font-weight: 600;
 }
 @media (prefers-reduced-motion: reduce) {
-  .nb * {
+  :is(.nb, .nb-top) * {
     transition: none !important;
     animation: none !important;
   }

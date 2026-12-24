@@ -26,6 +26,8 @@ import type { SignalKState } from "./core/signalk";
 import type { Palette } from "./core/style/colors";
 import type { AnchorFeature } from "./features/anchor";
 import { createAnchorLook, createAnchorNav } from "./features/anchor/navSource";
+import type { MobModel } from "./features/mob";
+import { createMobLook } from "./features/mob/look";
 import type { RoutesModel } from "./features/route";
 import { createRouteNav } from "./features/route/navSource";
 import { routePlanner } from "./core/routePlanner";
@@ -83,6 +85,7 @@ export interface NewDashboardProps {
   signalk: SignalKState;
   routes: RoutesModel;
   anchor: AnchorFeature["control"];
+  mob: MobModel;
   /** Where the mouse is on the chart. */
   pointer: Accessor<GeoPoint | null>;
   commands: Accessor<readonly AppCommand[]>;
@@ -114,7 +117,7 @@ export const NewDashboard: Component<NewDashboardProps> = (p) => {
       state={p.state}
       env={env}
       nav={[anchorNav, routeNav]}
-      looks={{ ...createLooks(signalk), "anchor.watch": createAnchorLook(signalk, env) }}
+      looks={{ ...createLooks(signalk, history), "anchor.watch": createAnchorLook(signalk, env), "mob.alarm": createMobLook(signalk, p.mob) }}
       pointer={p.pointer}
       commands={p.commands}
     />

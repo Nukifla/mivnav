@@ -1,0 +1,146 @@
+@import "../nav/tokens.css";
+
+/* Each bar sets its own `--bg`; this is for those that don't. */
+.tb-layer {
+  --bg: var(--v-sf);
+  inset: 0;
+}
+/* Over the shell and the info sheet (SHEET_Z.info): nothing may cover it. */
+.tb-layer.alarms {
+  z-index: 42;
+}
+.tb {
+  position: absolute;
+  left: 0;
+  height: 0;
+  --round: 18px;
+  z-index: 1;
+}
+.tb[data-pc] {
+  --round: 12px;
+}
+.tb[data-open] {
+  z-index: 2;
+}
+.tb-L,
+.tb-R,
+.tb-cL,
+.tb-cR,
+.tb-cB {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--W);
+  height: var(--H);
+}
+.tb-L,
+.tb-R,
+.tb-cL,
+.tb-cR,
+.tb-wide {
+  overflow: hidden;
+  overflow: clip;
+}
+.tb-L,
+.tb-cL {
+  border-bottom-left-radius: var(--round);
+}
+.tb-R,
+.tb-cR {
+  border-bottom-right-radius: var(--round);
+}
+.tb :is(.tb-R, .tb-wide) {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.tb-R,
+.tb-wide > i {
+  background: var(--bg);
+  transition: background-color 0.2s;
+}
+.tb-wide {
+  position: absolute;
+  height: var(--H);
+  border-radius: 14px 14px 0 0;
+  /* Only what has come down takes a touch. */
+  pointer-events: none !important;
+}
+.tb-wide > i,
+.tb-wide-shade > i {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  border-radius: 0 0 var(--round) var(--round);
+}
+.tb-wide-shade {
+  position: absolute;
+  top: 0;
+  height: var(--H);
+}
+.tb-wide-shade > i,
+.tb-shade > i {
+  pointer-events: none;
+  box-shadow: var(--v-shade);
+}
+/* Two halves that meet in the middle, each with its own side of the shadow. */
+.tb-shade {
+  position: absolute;
+  top: calc(-1 * var(--over));
+  width: 1200px;
+  height: calc(var(--H) + var(--over) + 40px);
+  overflow: hidden;
+  overflow: clip;
+}
+.tb-shade.l {
+  left: -1200px;
+}
+.tb-shade.r {
+  left: 0;
+}
+.tb-shade > i {
+  position: absolute;
+  top: var(--over);
+  width: var(--W);
+  height: var(--H);
+  border-radius: 0 0 var(--round) var(--round);
+}
+.tb-shade.l > i {
+  left: 1200px;
+}
+.tb-shade.r > i {
+  left: calc(-1 * var(--W));
+}
+.tb-curve {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.tb-curve path {
+  fill: var(--bg);
+  transition: fill 0.2s;
+}
+.tb-hit {
+  position: absolute;
+  border-radius: 0 0 var(--round) var(--round) !important;
+  pointer-events: auto;
+}
+.tb-cB :is(button, input, .nb-mid) {
+  pointer-events: auto;
+}
+.tb-grip {
+  position: absolute;
+  left: -20px;
+  top: -9px;
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--v-in3);
+}
+.tb[data-pc] .tb-grip {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tb * {
+    transition: none !important;
+  }
+}

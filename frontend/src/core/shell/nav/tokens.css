@@ -1,7 +1,6 @@
-/* The bar's and the alarm card's colours, made from the palette's own tokens
+/* The bars' colours, made from the palette's own tokens
    the same way as the values' (values/values.css). */
-.nb,
-.ac {
+.tb-layer {
   --v-ink: var(--color-fg);
   --v-in2: var(--color-fg-2);
   --v-in3: color-mix(in oklab, var(--color-fg-2) 55%, var(--color-chrome-2));
@@ -29,14 +28,13 @@
   -webkit-tap-highlight-color: transparent;
 }
 @supports (color: light-dark(red, oklch(from red l c h))) {
-  .nb,
-  .ac {
+  .tb-layer {
     --v-nt: light-dark(oklch(from var(--color-notice) 0.88 0.12 h), var(--color-notice));
     --v-nti: light-dark(color-mix(in oklab, var(--color-notice) 38%, var(--color-fg)), var(--color-chrome));
     --v-ntl: light-dark(oklch(from var(--color-notice) 0.52 c h), var(--color-notice));
   }
 }
-:where(.nb, .ac) button {
+:where(.tb-layer) button {
   font: inherit;
   color: inherit;
   border: 0;
@@ -45,7 +43,7 @@
   cursor: pointer;
   touch-action: inherit;
 }
-:is(.nb, .ac) button:focus-visible {
+.tb-layer button:focus-visible {
   outline: 3px solid var(--v-ink);
   outline-offset: -3px;
 }
