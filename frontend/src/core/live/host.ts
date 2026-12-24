@@ -44,7 +44,13 @@ export interface LiveHostOptions {
   lost: (at: number) => void;
 }
 
-export function createLiveHost(o: LiveHostOptions): { dispose(): void } {
+export interface LiveHost {
+  /** See `Engine.wake`. */
+  wake(): void;
+  dispose(): void;
+}
+
+export function createLiveHost(o: LiveHostOptions): LiveHost {
   let local: Engine | null = null;
   let worker: WorkerLike | null = null;
   let heard = false; // has this worker ever spoken
@@ -188,6 +194,16 @@ export function createLiveHost(o: LiveHostOptions): { dispose(): void } {
   else runHere();
 
   return {
+    wake() {
+      if (local) return local.wake();
+      if (!worker) return;
+      worker.postMessage({ t: "wake" });
+      // Some phones kill a worker in the background without a word: start
+      // counting its silence from now.
+      if (!heard) return;
+      awaitingSince = lastTick = o.now();
+      worker.postMessage({ t: "ping" });
+    },
     dispose() {
       if (o.spawn) o.clearInterval(timer);
       clearTimeout(recheck);

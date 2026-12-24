@@ -275,7 +275,12 @@ export function createOchartsDevice(deps: OchartsDeviceDeps = {}): OchartsDevice
 
   // Every second: is the server still there, and is a poll due? Every 60 s
   // normally, every few seconds while the server looks lost.
+  let linkWasDown = false;
   const tick = () => {
+    // The server is back: ask now, whatever became of a question under way.
+    const linkDown = untrack(linkDownSince) !== null;
+    if (linkWasDown && !linkDown) void refresh();
+    linkWasDown = linkDown;
     const degraded = untrack(linkDownSince) !== null || pollFailedSince !== null || !untrack(serverReachable);
     if (!polling && clock() - lastPollAt >= (degraded ? FAST_POLL_MS : POLL_MS)) void refresh();
     evaluate();

@@ -3,6 +3,7 @@
 // geometry. Geometric invariants: see docs/architecture/chart-sprite-icon.md.
 
 import { createResource, Show, type Component } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import type { InfoIconProps } from "./types";
 import { atonIconUrl, sizeSvg, svgViewBoxSize } from "../style/atonIcons";
 import { substituteIconRoles, type IconRoleColors } from "../style/themes/iconRoles";
@@ -111,22 +112,27 @@ export interface IconArtwork {
 }
 
 /** One fetch + measurement per key per session — module-scoped so panel
- * remounts reuse in-flight/completed work. `undefined` (no artwork: 404,
- * network failure, unreadable viewBox) is cached too, so a miss doesn't retry. */
+ * remounts reuse in-flight/completed work. "No artwork" (404, unreadable
+ * viewBox) is cached too; an unanswered request is not, so one dropped
+ * connection doesn't cost the symbol for the rest of the session. */
 const artworkCache = new Map<string, Promise<IconArtwork | undefined>>();
 
 export function iconArtwork(key: string): Promise<IconArtwork | undefined> {
   let pending = artworkCache.get(key);
   if (!pending) {
-    pending = loadIconArtwork(key);
+    pending = loadIconArtwork(key).catch(() => {
+      artworkCache.delete(key);
+      return undefined;
+    });
     artworkCache.set(key, pending);
   }
   return pending;
 }
 
 async function loadIconArtwork(key: string): Promise<IconArtwork | undefined> {
-  const res = await fetch(atonIconUrl(key)).catch(() => undefined);
-  if (!res?.ok) return undefined;
+  const res = await fetch(atonIconUrl(key));
+  if (res.status >= 500) throw new Error(`icon ${key}: HTTP ${res.status}`);
+  if (!res.ok) return undefined;
   const svg = await res.text();
   const box = svgViewBoxSize(svg);
   if (!box) return undefined;
@@ -251,15 +257,25 @@ export async function iconStackMarkup(
 
 /** The chart provider's per-hit icon: the S-52 symbol, or a composite aid's
  * stacked topmark/light/daymark. FACTORY like ./SectorLightGlyph.tsx's.
- * `inline-block` so `props.class`'s width/height take effect. */
+ * `inline-block` so `props.class`'s width/height take effect. `fallback` is
+ * drawn when the server has none of the symbols; until then the box is kept. */
 export function createChartIconStack(
   layers: AidLayerSprite[],
   colors: Partial<IconRoleColors>,
+  fallback: Component<InfoIconProps>,
 ): Component<InfoIconProps> {
   return (props) => {
     const [markup] = createResource(() => iconStackMarkup(layers, colors));
     return (
-      <Show when={markup()} keyed>
+      <Show
+        when={markup()}
+        keyed
+        fallback={
+          <Show when={!markup.loading} fallback={<span class={props.class} style={{ display: "inline-block" }} />}>
+            <Dynamic component={fallback} class={props.class} />
+          </Show>
+        }
+      >
         {(html) => <span class={props.class} style={{ display: "inline-block" }} innerHTML={html} />}
       </Show>
     );

@@ -251,10 +251,10 @@ export interface SheetDragConfig {
   restingOffset: Accessor<number>;
   /** Current snap offsets ({@link snapOffsets} of the measured sheet). */
   snapOffsets: Accessor<number[]>;
-  /** Settle to a snap offset. */
-  onSnap: (offset: number) => void;
+  /** Settle to a snap offset. `velocity`: of the finger, px/ms. */
+  onSnap: (offset: number, velocity?: number) => void;
   /** Release cleared the dismiss line — animate the sheet out. */
-  onDismiss: () => void;
+  onDismiss: (velocity?: number) => void;
   /** May the sheet be dragged above fully-open? Defaults `true` (Panel
    *  sheets). A floor-at-peek sheet (route planner) passes `false` so
    *  fully-open is a hard ceiling: no lift off `bottom-0`. */
@@ -376,10 +376,11 @@ export function createSheetDrag(cfg: SheetDragConfig): SheetDrag {
     if (t) vel.push(now(), t.clientY);
     reset();
     if (!wasArmed) return;
-    const res = resolveSnap(offset(), vel.velocity(), cfg.snapOffsets());
+    const v = vel.velocity();
+    const res = resolveSnap(offset(), v, cfg.snapOffsets());
     setDragging(false);
-    if (res.dismiss) cfg.onDismiss();
-    else cfg.onSnap(res.offset);
+    if (res.dismiss) cfg.onDismiss(v);
+    else cfg.onSnap(res.offset, v);
   };
 
   const handle: TouchHandlers = {
@@ -523,6 +524,9 @@ export interface PagerDragConfig {
    *  to keep iOS from stealing the horizontal swipe) leaves the browser
    *  nothing native to scroll there. */
   sheet: SheetDrag;
+  /** Where the track is right now, when a finger may catch it under way.
+   *  Default: at rest on the current slide. */
+  position?: () => number;
   /** Clock injection for tests; defaults to `performance.now`. */
   now?: () => number;
 }
@@ -537,6 +541,9 @@ export interface PagerDrag {
   /** Whether the latest `offset` change should animate (settle/external
    *  select) vs. snap instantly (finger-tracking, resize realign). */
   animate: Accessor<boolean>;
+  /** Speed the last swipe was let go with, px/ms; 0 once used up by another
+   *  way of choosing a slide. */
+  velocity: () => number;
 }
 
 /**
@@ -586,6 +593,7 @@ export function createPagerDrag(cfg: PagerDragConfig): PagerDrag {
   let scrollerStart = 0; // its scrollLeft at touchstart
   let startIndex = 0; // index the current swipe began paging from
   let startOffset = 0; // track translate at that index
+  let released = 0;
   let lastY = 0; // previous clientY, for incremental content-scroll
 
   // External select (indicator/keyboard) → glide to that slide; skipped while
@@ -593,6 +601,7 @@ export function createPagerDrag(cfg: PagerDragConfig): PagerDrag {
   createEffect(
     on(cfg.index, (i) => {
       if (axis === "x") return;
+      released = 0;
       setAnimate(true);
       setOffset(-i * cfg.pitch());
     }),
@@ -670,7 +679,7 @@ export function createPagerDrag(cfg: PagerDragConfig): PagerDrag {
       if (axis === "x" && scroller && canScrollX(scroller, dx)) axis = "scroll-x";
       if (axis === "x") {
         startIndex = clampIndex(cfg.index(), cfg.count());
-        startOffset = -startIndex * cfg.pitch();
+        startOffset = cfg.position?.() ?? -startIndex * cfg.pitch();
         setAnimate(false);
         setDragging(true);
       }
@@ -709,10 +718,11 @@ export function createPagerDrag(cfg: PagerDragConfig): PagerDrag {
       const t = e.changedTouches[0];
       if (t) vel.push(now(), t.clientX);
       const dx = t ? t.clientX - start.x : 0;
+      released = vel.velocity();
       const landed = pagerLandingIndex(
         startIndex,
         dx,
-        vel.velocity(),
+        released,
         cfg.pitch(),
         cfg.count(),
       );
@@ -743,5 +753,5 @@ export function createPagerDrag(cfg: PagerDragConfig): PagerDrag {
     });
   };
 
-  return { bindViewport, offset, dragging, animate };
+  return { bindViewport, offset, dragging, animate, velocity: () => released };
 }

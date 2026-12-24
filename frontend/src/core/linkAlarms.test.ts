@@ -95,6 +95,7 @@ function probed() {
   let t = 1_000_000;
   let tick: () => void = () => {};
   const sockets: FakeSocket[] = [];
+  let wake: () => void = () => {};
   let state!: SignalKState;
   const dispose = createRoot((dispose) => {
     state = createSignalK({
@@ -110,6 +111,10 @@ function probed() {
         return 1;
       },
       clearInterval: () => {},
+      onWake: (fn) => {
+        wake = fn;
+        return () => {};
+      },
     });
     return dispose;
   });
@@ -117,7 +122,8 @@ function probed() {
     t += ms;
     tick();
   };
-  return { state, sockets, advance, now: () => t, dispose };
+  const sleep = (ms: number) => void (t += ms);
+  return { state, sockets, advance, sleep, wake: () => wake(), now: () => t, dispose };
 }
 
 describe("the server liveness probe", () => {
@@ -174,6 +180,64 @@ describe("the server liveness probe", () => {
     advance(10 * 60_000);
     expect(state.linkDownSince()).toBeNull();
     expect(sockets[0].closed).toBe(false);
+    dispose();
+  });
+
+  test("a dial that hangs is given up for a new one, more patiently each time", () => {
+    const { state, sockets, advance, dispose } = probed();
+    advance(PING_INTERVAL_MS);
+    expect(sockets).toHaveLength(1);
+    advance(PING_INTERVAL_MS);
+    expect(sockets[0].closed).toBe(true);
+    expect(sockets).toHaveLength(2);
+    advance(PING_INTERVAL_MS);
+    advance(PING_INTERVAL_MS);
+    expect(sockets).toHaveLength(2);
+    advance(PING_INTERVAL_MS);
+    advance(PING_INTERVAL_MS);
+    expect(sockets).toHaveLength(3);
+    expect(state.linkDownSince()).not.toBeNull();
+    sockets[2].open();
+    expect(state.linkDownSince()).toBeNull();
+    dispose();
+  });
+
+  test("waking from a sleep re-dials at once, without calling the server lost", () => {
+    const { state, sockets, advance, sleep, wake, dispose } = probed();
+    sockets[0].open();
+    advance(PING_INTERVAL_MS);
+    sleep(60_000);
+    wake();
+    expect(sockets[0].closed).toBe(true);
+    expect(sockets).toHaveLength(2);
+    expect(state.linkDownSince()).toBeNull();
+    wake(); // visible and online come together: one dial is enough
+    expect(sockets).toHaveLength(2);
+    dispose();
+  });
+
+  test("waking during the wait for a retry does not sit it out", () => {
+    const { sockets, wake, dispose } = probed();
+    sockets[0].onclose?.();
+    expect(sockets).toHaveLength(1);
+    wake();
+    expect(sockets).toHaveLength(2);
+    dispose();
+  });
+
+  test("waking with a link just heard keeps it if it answers, and drops it soon if not", () => {
+    const { sockets, advance, wake, dispose } = probed();
+    sockets[0].open();
+    wake();
+    expect(sockets[0].sent).toEqual(["ping"]);
+    sockets[0].reply("pong");
+    advance(PING_INTERVAL_MS);
+    sockets[0].reply("pong");
+    expect(sockets).toHaveLength(1);
+    wake();
+    advance(PING_INTERVAL_MS);
+    advance(PING_INTERVAL_MS);
+    expect(sockets).toHaveLength(2);
     dispose();
   });
 
