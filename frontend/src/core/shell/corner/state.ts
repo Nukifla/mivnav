@@ -34,6 +34,9 @@ export interface Corner {
   tool: Accessor<Size>;
   setTool: (s: Size) => void;
   modes: ModeState;
+  /** A phone's open dashboard leaves only a strip of chart: MOB and Follow are
+   * away until it closes. */
+  away: Accessor<boolean>;
   /** On a phone the open dashboard leaves only a strip of it: closes that. */
   showChart: () => void;
   /** Px of chart that can be seen. */
@@ -91,6 +94,7 @@ export function createCorner(d: {
     tool,
     setTool,
     modes: d.modes,
+    away: createMemo(() => device() === "phone" && d.dashboard() && !menuOpen()),
     showChart: () => untrack(device) === "phone" && untrack(d.dashboard) && d.closeDashboard(),
     free,
   };

@@ -41,6 +41,12 @@
   background: var(--color-alarm);
   box-shadow: 0 8px 26px var(--color-shadow), 0 1px 3px var(--color-shadow);
   pointer-events: auto;
+  transition: opacity 0.2s, transform 0.2s, visibility 0.2s;
+}
+.mob-btn.mob-away {
+  opacity: 0;
+  visibility: hidden;
+  transform: scale(0.8);
 }
 .mob-btn > svg {
   width: 27px;
