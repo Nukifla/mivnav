@@ -40,9 +40,14 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_status, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_square_sides, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_sea_way, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_worth_opening, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_route, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_profile, m)?)?;
-    m.add_function(wrap_pyfunction!(mesh_save_ready, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_not_ready, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_make_ready, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_open_home, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_has_home, m)?)?;
+    m.add_class::<MeshBoat>()?;
     m.add_function(wrap_pyfunction!(mesh_cache_clear, m)?)
 }
 
@@ -212,6 +217,27 @@ fn mesh_sea_way(
         .collect()
 }
 
+/// What a trip from one `(lon, lat)` to another may have a use for, by what
+/// [`mesh_square_sides`] says of each square of the map: `(some, must,
+/// bound_m)`. `some`: the squares by which a way, by water 2 m deep, could be
+/// at most `dearer` times as long as the one by open water; `must`: those on
+/// ways no longer than that one. No way outside `some` is shorter than
+/// `bound_m`.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn mesh_worth_opening(
+    py: Python<'_>,
+    squares: Vec<((i32, i32), Vec<(u8, u64)>)>,
+    start: (f64, f64),
+    end: (f64, f64),
+    dearer: f64,
+) -> (Vec<(i32, i32)>, Vec<(i32, i32)>, f64) {
+    let map: Vec<_> = squares.into_iter().map(|(s, w)| ([s.0, s.1], w)).collect();
+    let found = py.detach(|| passage::worth_opening(&map, world(start), world(end), dearer));
+    let pairs = |all: Vec<squares::Square>| all.into_iter().map(|s| (s[0], s[1])).collect();
+    (pairs(found.some), pairs(found.must), found.bound_m)
+}
+
 /// `mivnav_artifact_status` for a mesh file: the same dict.
 #[pyfunction]
 #[pyo3(signature = (path, chart_set_id, chart_set_sequence, key=None))]
@@ -226,6 +252,111 @@ fn mesh_status<'py>(
     artifact_status_dict(py, path, identity, key, &store::MESH_VERSIONS)
 }
 
+/// Decimetres; up, so that no water is taken that the check then finds too
+/// shallow.
+fn need_dm(m: f64) -> i16 {
+    (m * 10.0 - 1e-5).ceil().clamp(-990.0, 9980.0) as i16
+}
+
+/// A boat and its preferences, as [`mesh_route`] takes them.
+#[pyclass(module = "chartcore", frozen)]
+struct MeshBoat(LayerParams);
+
+#[pymethods]
+impl MeshBoat {
+    #[new]
+    #[pyo3(signature = (
+        *, required_depth_m, required_air_draft_m, lateral_margin_m, allow_restricted_entry,
+        iala_region, avoid_depth_m, avoid_depth_weight, prefer_depth_m, prefer_depth_weight,
+        shallow_avoidance_radius_m, shallow_avoidance_weight, buoyage_avoidance_radius_m,
+        buoyage_avoidance_weight, tss_avoidance_weight, caution_area_avoidance_weight,
+        low_confidence_survey_avoidance_weight, turn_m,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        required_depth_m: f64,
+        required_air_draft_m: f64,
+        lateral_margin_m: f64,
+        allow_restricted_entry: bool,
+        iala_region: &str,
+        avoid_depth_m: f64,
+        avoid_depth_weight: f64,
+        prefer_depth_m: f64,
+        prefer_depth_weight: f64,
+        shallow_avoidance_radius_m: f64,
+        shallow_avoidance_weight: f64,
+        buoyage_avoidance_radius_m: f64,
+        buoyage_avoidance_weight: f64,
+        tss_avoidance_weight: f64,
+        caution_area_avoidance_weight: f64,
+        low_confidence_survey_avoidance_weight: f64,
+        turn_m: f64,
+    ) -> MeshBoat {
+        let dm = |m: f64| (m * 10.0).round().clamp(-990.0, 9980.0) as i16;
+        MeshBoat(LayerParams {
+            required_dm: need_dm(required_depth_m),
+            air_dm: (required_air_draft_m > 0.0).then(|| dm(required_air_draft_m)),
+            avoid_dm: need_dm(avoid_depth_m),
+            prefer_dm: need_dm(prefer_depth_m),
+            lateral_margin_m,
+            allow_restricted: allow_restricted_entry,
+            relaxed: false,
+            iala_region: parse_iala_region(iala_region),
+            weights: Weights {
+                tss: tss_avoidance_weight,
+                caution: caution_area_avoidance_weight,
+                survey: low_confidence_survey_avoidance_weight,
+                avoid_depth: avoid_depth_weight,
+                prefer_depth: prefer_depth_weight,
+                shoal: shallow_avoidance_weight,
+                shoal_radius_m: shallow_avoidance_radius_m,
+                buoy: buoyage_avoidance_weight,
+                buoy_radius_m: buoyage_avoidance_radius_m,
+                turn_m,
+            },
+        })
+    }
+}
+
+/// Which of these squares of the map, `(file, square)`, this boat's water is
+/// not kept for: their places in the list.
+#[pyfunction]
+#[pyo3(signature = (squares, boat, *, key=None))]
+fn mesh_not_ready(
+    py: Python<'_>,
+    squares: Vec<(File, (i32, i32))>,
+    boat: PyRef<'_, MeshBoat>,
+    key: Option<Vec<u8>>,
+) -> PyResult<Vec<usize>> {
+    let key = artifact_key_arg(key)?;
+    let (files, at): (Vec<File>, Vec<(i32, i32)>) = squares.into_iter().unzip();
+    let at = at.into_iter().map(|(x, y)| [x, y]);
+    let squares: Vec<_> = sources(files).into_iter().zip(at).collect();
+    let params = boat.0;
+    Ok(py.detach(|| store::not_ready(&squares, &params, key.as_ref())))
+}
+
+/// Work out this boat's water on the squares `wanted` ahead of any trip and
+/// keep it on disk, sealed under `key`: a trip then only reads it. `squares`:
+/// the files of those and of all round them. The mesh routes use stays open.
+/// Returns how many of them are kept now.
+#[pyfunction]
+#[pyo3(signature = (squares, wanted, boat, *, key=None))]
+fn mesh_make_ready(
+    py: Python<'_>,
+    squares: Vec<File>,
+    wanted: Vec<(i32, i32)>,
+    boat: PyRef<'_, MeshBoat>,
+    key: Option<Vec<u8>>,
+) -> PyResult<usize> {
+    let key = artifact_key_arg(key)?;
+    let squares = sources(squares);
+    let wanted: Vec<_> = wanted.into_iter().map(|(x, y)| [x, y]).collect();
+    let params = boat.0;
+    py.detach(|| store::make_ready(&squares, &wanted, &params, key.as_ref()))
+        .map_err(PyValueError::new_err)
+}
+
 /// Search the map made of `squares` (files of [`mesh_square`]) for up to `max_ways` ways there, different in
 /// kind (either side of an island, not of a buoy), best first. Points are
 /// `(lon, lat)`.
@@ -234,7 +365,8 @@ fn mesh_status<'py>(
 /// length and some of what makes the water unpleasant: what the ways are
 /// ranked by),
 /// `relaxed` (it had to consider water that only may be deep enough),
-/// `start_snap_m`, `end_snap_m` — or, without a route, `no_route`: `"not_connected"` or `"blocked"`. `ValueError` with
+/// `start_snap_m`, `end_snap_m` — or, without a route, `no_route`: `"not_connected"` or `"blocked"`, and
+/// `elsewhere`: there may be one by squares that are not open. `ValueError` with
 /// the reason when the file cannot be used.
 ///
 /// An end moves to usable water at most `snap_m` away; `reach_m` (start, end)
@@ -299,53 +431,55 @@ fn mesh_route<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let key = artifact_key_arg(key)?;
     let squares = sources(squares);
-    let dm = |m: f64| (m * 10.0).round().clamp(-990.0, 9980.0) as i16;
-    // Up, so that no water is taken that the check then finds too shallow.
-    let limit = |m: f64| (m * 10.0 - 1e-5).ceil().clamp(-990.0, 9980.0) as i16;
-    let params = LayerParams {
-        required_dm: limit(required_depth_m),
-        air_dm: (required_air_draft_m > 0.0).then(|| dm(required_air_draft_m)),
-        avoid_dm: limit(avoid_depth_m),
-        prefer_dm: limit(prefer_depth_m),
+    let MeshBoat(params) = MeshBoat::new(
+        required_depth_m,
+        required_air_draft_m,
         lateral_margin_m,
-        allow_restricted: allow_restricted_entry,
-        relaxed: false,
-        iala_region: parse_iala_region(iala_region),
-        weights: Weights {
-            tss: tss_avoidance_weight,
-            caution: caution_area_avoidance_weight,
-            survey: low_confidence_survey_avoidance_weight,
-            avoid_depth: avoid_depth_weight,
-            prefer_depth: prefer_depth_weight,
-            shoal: shallow_avoidance_weight,
-            shoal_radius_m: shallow_avoidance_radius_m,
-            buoy: buoyage_avoidance_weight,
-            buoy_radius_m: buoyage_avoidance_radius_m,
-            turn_m,
-        },
-    };
+        allow_restricted_entry,
+        iala_region,
+        avoid_depth_m,
+        avoid_depth_weight,
+        prefer_depth_m,
+        prefer_depth_weight,
+        shallow_avoidance_radius_m,
+        shallow_avoidance_weight,
+        buoyage_avoidance_radius_m,
+        buoyage_avoidance_weight,
+        tss_avoidance_weight,
+        caution_area_avoidance_weight,
+        low_confidence_survey_avoidance_weight,
+        turn_m,
+    );
     let avoid: Vec<P> = avoid.into_iter().map(world).collect();
-    let (found, gates) = py.detach(|| {
-        let open = store::open(&squares, key.as_ref()).map_err(PyValueError::new_err)?;
-        if max_ways == 0 {
+    let (found, gates, elsewhere) = py.detach(|| {
+        let open = store::open(&squares, Some(&params), key.as_ref());
+        let open = open.map_err(PyValueError::new_err)?;
+        if !open.ready(&params) {
             open.prepare(&params);
-            return PyResult::Ok((Ok(vec![]), [None; 2]));
+        }
+        if max_ways == 0 {
+            return PyResult::Ok((Ok(vec![]), [None; 2], false));
         }
         let (from, to) = (world(start), world(end));
         let far_m = reach_m.into();
         let reach = Reach { snap_m, far_m };
-        let bare_dm = bare_depth_m.map_or(params.required_dm, limit);
+        let bare_dm = bare_depth_m.map_or(params.required_dm, need_dm);
         if approaching {
             let way = approach(&open, &params, bare_dm, from, to, reach, &avoid);
-            return Ok((way, [None; 2]));
+            return Ok((way, [None; 2], false));
         }
         let gates = gates(&open, &params, bare_dm, [from, to], reach);
         let (from, to) = (gates[0].unwrap_or(from), gates[1].unwrap_or(to));
         let find = |show: mesh::Sketch| {
             mesh::find_ways(&open, &params, from, to, reach, &avoid, max_ways, show)
         };
+        let out = |found: &Result<Vec<_>, NoRoute>| {
+            found.is_err() && mesh::may_lead_out(&open, &params, [from, to], reach)
+        };
         let Some(sketch) = sketch else {
-            return Ok((find(&|_| ()), gates));
+            let found = find(&|_| ());
+            let elsewhere = out(&found);
+            return Ok((found, gates, elsewhere));
         };
         // Python is called from here, never from a search thread: one that
         // waits for the interpreter could hold up whoever has it.
@@ -361,7 +495,9 @@ fn mesh_route<'py>(
                 let ways: Vec<_> = ways.into_iter().map(line).collect();
                 Python::attach(|py| sketch.call1(py, (ways,)).map(drop))?;
             }
-            Ok((search.join().unwrap_or_else(|p| resume_unwind(p)), gates))
+            let found = search.join().unwrap_or_else(|p| resume_unwind(p));
+            let elsewhere = out(&found);
+            Ok((found, gates, elsewhere))
         })
     })?;
     let d = PyDict::new(py);
@@ -383,13 +519,14 @@ fn mesh_route<'py>(
                 .collect::<PyResult<Vec<_>>>()?;
             d.set_item("ways", ways)?;
         }
-        Err(why) => d.set_item(
-            "no_route",
-            match why {
+        Err(why) => {
+            let why = match why {
                 NoRoute::NotConnected => "not_connected",
                 NoRoute::Blocked => "blocked",
-            },
-        )?,
+            };
+            d.set_item("no_route", why)?;
+            d.set_item("elsewhere", elsewhere)?;
+        }
     }
     Ok(d)
 }
@@ -570,7 +707,7 @@ fn mesh_profile<'py>(
         let open = if if_open {
             store::opened(&squares, key.as_ref())?
         } else {
-            Some(store::open(&squares, key.as_ref())?)
+            Some(store::open(&squares, None, key.as_ref())?)
         };
         let look = |m: Arc<store::OpenMesh>| {
             let ground = |p| m.ground_at(p);
@@ -596,21 +733,37 @@ fn mesh_profile<'py>(
     Ok(Some(d))
 }
 
-/// Keep on disk, beside its squares and sealed as they are, what the last
-/// `mesh_route(max_ways=0)` had to work out, so the next start only reads it.
-/// `True` when something was written. `ValueError` when it could not be.
+/// Keep these squares of the map open with this boat's water on them, round
+/// where it is: a trip within them waits for nothing. Instead of those kept
+/// so far, until [`mesh_cache_clear`]. Uses at most `threads`.
 #[pyfunction]
-#[pyo3(signature = (squares, key=None))]
-fn mesh_save_ready(py: Python<'_>, squares: Vec<File>, key: Option<Vec<u8>>) -> PyResult<bool> {
+#[pyo3(signature = (squares, boat, threads, *, key=None))]
+fn mesh_open_home(
+    py: Python<'_>,
+    squares: Vec<File>,
+    boat: PyRef<'_, MeshBoat>,
+    threads: usize,
+    key: Option<Vec<u8>>,
+) -> PyResult<()> {
     let key = artifact_key_arg(key)?;
-    let squares = sources(squares);
-    py.detach(|| store::save_ready(&squares, key.as_ref()))
+    let (squares, params) = (sources(squares), boat.0);
+    py.detach(|| store::open_home(&squares, &params, threads, key.as_ref()))
         .map_err(PyValueError::new_err)
 }
 
-/// Let go of the opened mesh and its memory (~a few hundred MB for a
-/// national set). `True` when there was one; the next route opens it again.
+/// Is a map kept open round the boat ([`mesh_open_home`])?
 #[pyfunction]
-fn mesh_cache_clear() -> bool {
-    store::clear_cache()
+fn mesh_has_home() -> bool {
+    store::has_home()
+}
+
+/// Let go of the opened mesh and its memory (~a few hundred MB for a
+/// national set), and with `home` of the one round the boat too (else that stays, with
+/// the charts routes are checked against). `True` when
+/// there was any; the next route opens it again.
+#[pyfunction]
+#[pyo3(signature = (home=true))]
+fn mesh_cache_clear(home: bool) -> bool {
+    let had_home = home && store::close_home();
+    store::clear_cache(home || !store::has_home()) || had_home
 }

@@ -100,6 +100,7 @@ from . import memguard
 from .artifact_editions import collect_stale_locked, parse_artifact_name, parse_set_id
 from .artifact_seal import ARTIFACT_LOCK, artifact_access
 from . import chart_map
+from .mesh_plan import let_go
 from .mivnav_artifact import ENGINE_MESH, ENGINE_MIVNAV, artifact_dir, engine_path, kept_as
 
 log = logging.getLogger(__name__)
@@ -668,7 +669,7 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
             estimate = estimate_build(cs, data_root, mode)
         # An opened mesh is a few hundred MB the build may need; the next
         # route opens it again.
-        chartcore.mesh_cache_clear()
+        let_go()
         snap = self.memory()
         plan = estimate.plan(snap, self.reserve())
         if plan.refusal is not None:
@@ -846,7 +847,7 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
                 watchdog.stop()
                 self._update(child_peak_rss_bytes=watchdog.peak_rss)
             _remove_temp_files(path)
-            chartcore.mesh_cache_clear()
+            let_go()
 
         self._publish_report(cs, report)
         try:

@@ -225,7 +225,6 @@ export function Strip(p: { m: SheetModel }): JSX.Element {
         {(bad) => (
           <div class="ps-strip">
             <div class="ps-acts">
-              <button type="button" class="ps-btn" onClick={() => m.showBoat()}>Change boat</button>
               <button type="button" class="ps-btn" onClick={() => m.planner.setMode(bad().leg, "straight")}>Go straight</button>
               <button
                 type="button"

@@ -40,6 +40,8 @@
 //! Coordinates are the crate's world units (`coords`), y south, as `f64`
 //! in the search and exact `i32` in the mesh.
 
+use std::sync::LazyLock;
+
 use rayon::prelude::*;
 
 mod band;
@@ -68,7 +70,7 @@ pub use build::{build_mesh, MeshStats};
 pub use check::{LegCheck, Reason, RouteCheck, What};
 pub use extract::{extract, extract_square, MeshInput};
 pub use layer::{Layer, LayerParams, Weights};
-pub use search::{MeshRoute, NoRoute, Reach};
+pub use search::{may_lead_out, MeshRoute, NoRoute, Reach};
 pub use ways::{find_ways, Sketch};
 
 /// A point in world units.
@@ -234,8 +236,8 @@ impl Mesh {
         let (mut outside, mut exit) = (false, None::<(usize, f64)>);
         for i in 0..3 {
             let (u, w) = (v[i], v[(i + 1) % 3]);
-            let edge = (w[0] - u[0]).hypot(w[1] - u[1]);
-            if cross(u, w, b) >= -0.01 * edge {
+            let off = cross(u, w, b);
+            if off >= 0.0 || off >= -0.01 * length(w[0] - u[0], w[1] - u[1]) {
                 continue;
             }
             outside = true;
@@ -268,19 +270,35 @@ impl Mesh {
     }
 }
 
-/// Metres per world unit at world `y`.
+/// Metres per world unit at world `y`. Every distance asks for it, so it comes
+/// out of a table, right to a part in a billion.
 pub(crate) fn metres_per_unit(y: f64) -> f64 {
     const WORLD: f64 = (1u64
         << (crate::coords::COORD_ZOOM_LEVEL
             + crate::coords::TILE_SIZE_BITS
             + crate::coords::SUB_PIXEL_BITS)) as f64;
     const EQUATOR_M: f64 = 40_075_016.686;
-    EQUATOR_M / WORLD / (y * std::f64::consts::TAU / WORLD).cosh()
+    const ROWS: usize = 1 << 16;
+    static TABLE: LazyLock<Vec<f64>> = LazyLock::new(|| {
+        let at = |i| (i as f64 / ROWS as f64 - 0.5) * std::f64::consts::TAU;
+        (0..=ROWS)
+            .map(|i| EQUATOR_M / WORLD / at(i).cosh())
+            .collect()
+    });
+    let row = ((y / WORLD + 0.5) * ROWS as f64).clamp(0.0, ROWS as f64);
+    let i = (row as usize).min(ROWS - 1);
+    let (a, b) = (TABLE[i], TABLE[i + 1]);
+    a + (b - a) * (row - i as f64)
+}
+
+/// The length of a vector.
+pub(crate) fn length(x: f64, y: f64) -> f64 {
+    (x * x + y * y).sqrt()
 }
 
 /// Metres between two points a chart-leg apart.
 pub(crate) fn dist(a: P, b: P) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1]) * metres_per_unit((a[1] + b[1]) / 2.0)
+    length(a[0] - b[0], a[1] - b[1]) * metres_per_unit((a[1] + b[1]) / 2.0)
 }
 
 /// Twice the signed area of `o a b`.

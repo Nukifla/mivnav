@@ -7,6 +7,7 @@ the real DE6OSTIM cell."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import time
 from pathlib import Path
@@ -14,7 +15,7 @@ from pathlib import Path
 import chartcore
 import pytest
 from fastapi.testclient import TestClient
-from mivnav_plugin_autorouting.artifact_seal import KEYRING, SEALER
+from mivnav_plugin_autorouting.artifact_seal import KEYRING, SEALER, ArtifactSealer
 
 from mivnav.api.app import app
 from mivnav.api.charts import get_ocharts
@@ -186,3 +187,27 @@ def test_a_legacy_plaintext_ocharts_artifact_is_not_used_without_the_key(
     entry = _listing(client)
     assert entry["kind"] == "locked" and entry["usable"] is False, entry
     assert Path(status["path"]).read_bytes()[:8] == b"MIVNAV01"
+
+
+def test_an_unchanged_directory_is_scanned_only_once(tmp_path: Path, monkeypatch) -> None:
+    sealer, key, scans = ArtifactSealer(), bytes(32), []
+    scan = sealer.scan
+    monkeypatch.setattr(sealer, "scan", lambda *job: (scans.append(job), scan(*job)))
+
+    def kick(key: bytes = key, installed: dict[str, int] | None = None) -> int:
+        sealer.kick(tmp_path, key, installed)
+        sealer.wait(10)
+        return len(scans)
+
+    def settled(ago_s: float) -> None:
+        os.utime(tmp_path, (time.time() - ago_s,) * 2)
+
+    assert (kick(), kick()) == (1, 2), "changed a moment ago: that may not be all"
+    settled(100)
+    assert (kick(), kick()) == (3, 3)
+    assert kick(installed={"A": 1}) == 4
+    assert kick(b"\x01" * 32) == 5
+    (tmp_path / "damaged.mivnav").write_bytes(b"MIVNAV01")
+    settled(50)
+    monkeypatch.setattr("mivnav_plugin_autorouting.artifact_seal._delete", lambda *_: False)
+    assert (kick(), kick()) == (6, 7), "something is left to do"

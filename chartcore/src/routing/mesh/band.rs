@@ -19,6 +19,9 @@ use super::{dist, metres_per_unit, P};
 const REACH: usize = 40;
 const MISSES: usize = 8;
 const ROUNDS: usize = 14;
+/// For a line that is worked on again later: the last rounds only move bends of
+/// long legs a little to and fro, at a price.
+const ROUNDS_ROUGH: usize = 4;
 /// Times the line's points are halved first, at most.
 const THINNINGS: usize = 8;
 /// Nudges start at most this far out, or this far when only a neighbour has
@@ -110,8 +113,12 @@ pub(super) fn pull_tight(search: &Search, rough: Vec<(P, u32)>) -> Vec<Bend> {
 /// costs next to nothing. `fine`: to the last metres, for a line that is
 /// finished otherwise.
 pub(super) fn settle(search: &Search, mut w: Vec<Bend>, fine: bool) -> Vec<Bend> {
-    let least = if fine { STEP_MIN_M } else { STEP_ROUGH_M };
-    for round in 0..ROUNDS {
+    let (least, rounds) = if fine {
+        (STEP_MIN_M, ROUNDS)
+    } else {
+        (STEP_ROUGH_M, ROUNDS_ROUGH)
+    };
+    for round in 0..rounds {
         let n = w.len();
         cheapest_bends(search, &mut w);
         let mut gained = 0.0f64;

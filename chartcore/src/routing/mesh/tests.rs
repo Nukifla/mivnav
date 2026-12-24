@@ -488,87 +488,212 @@ fn contents(l: &Layer) -> impl PartialEq + std::fmt::Debug {
     )
 }
 
-#[test]
-fn a_prepared_boat_is_kept_sealed_and_comes_back_the_same() {
-    let _alone = ONE_CACHE.lock().unwrap_or_else(|p| p.into_inner());
-    let dir = TempDir::new("ready");
-    let path = dir.0.join("a.mesh.mivnav");
-    let cell = sea(vec![
-        area("LNDARE", 0.0, 900.0, 400.0, &[]),
-        depth(1200.0, 600.0, 2.0, 5.0),
-        buoy(0.0, 60.0, 2),
-        buoy(0.0, -60.0, 1),
-    ]);
-    let mesh = build_mesh(extract(&[&cell]), None).expect("meshes").0;
-    let (charts, key) = (ChartSetIdentity::new("set", 7), [9u8; 32]);
-    let write = || store::write_mesh(&path, charts, Some(&key), &mesh).expect("writes");
-    write();
-    let open = || {
-        store::clear_cache();
-        open_one(&path, charts, Some(&key)).expect("opens")
+/// The squares of some charts on disk, as the map keeps them.
+struct Squares {
+    dir: TempDir,
+    all: Vec<(store::Source, squares::Square)>,
+}
+
+const KEY: [u8; 32] = [9; 32];
+
+impl Squares {
+    fn new(name: &str, cells: &[&Cell], from: squares::Square, to: squares::Square) -> Squares {
+        let dir = TempDir::new(name);
+        let mut all = vec![];
+        for s in (from[0]..=to[0]).flat_map(|x| (from[1]..=to[1]).map(move |y| [x, y])) {
+            let path = dir.0.join(format!("map-{}_{}.square.mivnav", s[0], s[1]));
+            let chart_set = ChartSetIdentity::new(&format!("{s:?}"), 1);
+            all.push((store::Source { path, chart_set }, s));
+        }
+        let made = Squares { dir, all };
+        (0..made.all.len()).for_each(|i| made.write(i, cells));
+        made
+    }
+
+    fn write(&self, i: usize, cells: &[&Cell]) {
+        let (source, s) = &self.all[i];
+        let mesh = build_mesh(extract_square(cells, *s), None)
+            .expect("meshes")
+            .0;
+        store::write_mesh(&source.path, source.chart_set, Some(&KEY), &mesh).expect("writes");
+    }
+
+    fn open(&self, which: impl Fn(squares::Square) -> bool) -> std::sync::Arc<OpenMesh> {
+        store::clear_cache(true);
+        let some = self.all.iter().filter(|(_, s)| which(*s));
+        let some: Vec<_> = some.map(|(f, _)| f.clone()).collect();
+        store::open(&some, None, Some(&KEY)).expect("opens")
+    }
+
+    fn make_ready(&self, p: &LayerParams) -> usize {
+        let (files, at): (Vec<_>, Vec<_>) = self.all.iter().cloned().unzip();
+        store::make_ready(&files, &at, p, Some(&KEY)).expect("writes")
+    }
+
+    fn not_ready(&self, p: &LayerParams) -> Vec<usize> {
+        store::not_ready(&self.all, p, Some(&KEY))
+    }
+}
+
+/// Water where four squares meet, with an island, a shoal, a narrow passage
+/// and buoys on the lines between them, and four by four squares of it.
+fn busy_corner(name: &str) -> (Squares, Cell, impl Fn(f64, f64) -> P) {
+    let (corner, place) = sea_at_a_corner();
+    let thing = |class, east, north, half, attrs: &[(&str, AttrValue)]| {
+        let (lat, lon) = place(east, north);
+        fixtures::attributed_area(class, lat, lon, half, attrs)
     };
-    let both = [false, true].map(|relaxed| LayerParams {
+    let deep = |a, b| {
+        [
+            ("drval1", AttrValue::Float(a)),
+            ("drval2", AttrValue::Float(b)),
+        ]
+    };
+    let mark = |east, north, side| {
+        let (lat, lon) = place(east, north);
+        fixtures::point("BOYLAT", lat, lon, &[("CATLAM", AttrValue::Int(side))])
+    };
+    let cell = fixtures::cell_of(
+        vec![
+            thing(
+                "M_COVR",
+                0.0,
+                0.0,
+                60_000.0,
+                &[("CATCOV", AttrValue::Int(1))],
+            ),
+            thing("DEPARE", 0.0, 0.0, 60_000.0, &deep(10.0, 20.0)),
+            thing("LNDARE", 30.0, 45.0, 700.0, &[]),
+            thing("LNDARE", 0.0, 1700.0, 900.0, &[]),
+            thing("DEPARE", 1500.0, 20.0, 401.0, &deep(1.0, 2.0)),
+            thing("DEPARE", -1900.0, -900.0, 800.0, &deep(2.0, 5.0)),
+            mark(20.0, 770.0, 1),
+            mark(-15.0, 790.0, 2),
+            mark(1000.0, 60.0, 1),
+            mark(1000.0, -90.0, 2),
+        ],
+        10_000,
+    );
+    let c = squares::square_of(corner.map(|v| v as i32));
+    let kept = Squares::new(name, &[&cell], [c[0] - 2, c[1] - 2], [c[0] + 1, c[1] + 1]);
+    let world = move |east: f64, north: f64| {
+        let (lat, lon) = place(east, north);
+        let w = lat_lon_to_world(lat, lon);
+        [f64::from(w.x), f64::from(w.y)]
+    };
+    (kept, cell, world)
+}
+
+fn strict_and_relaxed() -> [LayerParams; 2] {
+    [false, true].map(|relaxed| LayerParams {
         relaxed,
         ..params()
-    });
-    let from_disk = |p: &LayerParams| open().layer(p).on_disk.load(Relaxed);
+    })
+}
 
-    let first = open();
-    assert!(!first.save_ready().expect("nothing to write"));
-    first.prepare(&params());
-    assert!(first.save_ready().expect("writes"));
-    assert!(!first.save_ready().expect("nothing new"));
-    let again = open();
-    for p in &both {
-        let (made, read) = (first.layer(p), again.layer(p));
+#[test]
+fn a_boat_kept_square_by_square_comes_back_the_same() {
+    let _alone = ONE_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    let (kept, _, world) = busy_corner("ready");
+    let count = kept.all.len();
+    assert_eq!(kept.not_ready(&params()).len(), count);
+    let made = kept.open(|_| true);
+    let made_layers = strict_and_relaxed().map(|p| {
+        let l = made.layer(&p);
+        l.net();
+        l
+    });
+    assert!(made_layers.iter().all(|l| !l.on_disk.load(Relaxed)));
+    assert_eq!(kept.make_ready(&params()), count);
+    assert!(kept.not_ready(&params()).is_empty());
+
+    let read = kept.open(|_| true);
+    assert!(*made.mesh == *read.mesh);
+    for (made, p) in made_layers.iter().zip(strict_and_relaxed()) {
+        let read = read.layer(&p);
         assert!(read.on_disk.load(Relaxed), "read, not worked out");
-        assert!(!made.zones.is_empty() && !made.fences.is_empty());
-        assert!(contents(&made) == contents(&read));
+        assert!(made.zones.len() == 4 && !made.fences.is_empty());
+        assert!(made.net().len() > 50);
+        assert!(contents(made) == contents(&read));
     }
-    let routes = [&first, &again].map(|m| west_to_east(m, &params()).expect("a way").points);
-    assert_eq!(routes[0], routes[1]);
-    again.prepare(&params());
-    assert!(!again.save_ready().expect("it is there already"));
+
+    // A few squares of it: the same ways, and nothing worked out either.
+    let ends = [
+        ((-3000.0, 100.0), (3000.0, 50.0)),
+        ((-2500.0, 2800.0), (2600.0, -2400.0)),
+        ((300.0, 3000.0), (100.0, -3000.0)),
+        ((-1900.0, -900.0), (2500.0, 100.0)),
+    ];
+    let last = kept.all[count - 1].1;
+    let few = kept.open(|s| (0..2).all(|k| (last[k] - 2..last[k]).contains(&s[k])));
+    assert!(few.mesh.tris.len() < read.mesh.tris.len());
+    assert!(few.layer(&params()).on_disk.load(Relaxed));
+    for (a, b) in ends {
+        let go = |m: &OpenMesh| {
+            let (a, b) = (world(a.0, a.1), world(b.0, b.1));
+            find_route(m, &params(), a, b, 100.0, &[]).expect("a way")
+        };
+        let ways = [&made, &read, &few].map(|m| go(m).points);
+        assert_eq!(ways[0], ways[1]);
+        assert_eq!(ways[0], ways[2]);
+    }
+}
+
+#[test]
+fn what_is_kept_of_a_boat_is_sealed_and_only_used_where_it_holds() {
+    let _alone = ONE_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    let (kept, cell, _) = busy_corner("holds");
+    let count = kept.all.len();
+    assert_eq!(kept.make_ready(&params()), count);
+    let from_disk = |p: &LayerParams| kept.open(|_| true).layer(p).on_disk.load(Relaxed);
+    let both = strict_and_relaxed();
+    assert!(both.iter().all(from_disk));
 
     // Sealed: nothing of it can be read off the disk.
-    let mut files = std::fs::read_dir(&dir.0).expect("lists").flatten();
-    let kept = files
-        .find_map(|e| Some(e.path()).filter(|p| *p != path))
-        .expect("is kept");
-    assert!(kept.to_string_lossy().ends_with(".ready.mivnav"));
-    let raw = std::fs::read(&kept).expect("reads");
+    let [x, y] = kept.all[count - 1].1;
+    let file = kept.dir.0.join(format!("ready/map-{x}_{y}.ready.mivnav"));
+    let raw = std::fs::read(&file).expect("reads");
     assert_eq!(&raw[..8], b"MIVNAVS1");
-    let net = first.layer(&params());
-    let tris: Vec<u8> = net.net().tris[..8]
-        .iter()
-        .flat_map(|t| t.to_le_bytes())
-        .collect();
-    for plain in [&b"MIVNAV01"[..], b"LayerParams", b"required_dm", &tris] {
+    for plain in [&b"MIVNAV01"[..], b"LayerParams", b"required_dm"] {
         assert!(!raw.windows(plain.len()).any(|w| w == plain));
     }
-    assert!(ArtifactReader::open(&kept, None).is_err());
-    assert!(ArtifactReader::open(&kept, Some(&[1; 32])).is_err());
-    assert_eq!(std::fs::read_dir(&dir.0).expect("lists").count(), 2);
+    assert!(ArtifactReader::open(&file, None).is_err());
+    assert!(ArtifactReader::open(&file, Some(&[1; 32])).is_err());
+    let files = std::fs::read_dir(kept.dir.0.join("ready")).expect("lists");
+    assert_eq!(files.count(), count, "no leftovers");
 
-    // Another boat, another taste, a damaged file, another mesh: not used.
+    // Another boat, another taste.
     let mut deeper = params();
     deeper.required_dm += 1;
-    assert!(!from_disk(&deeper));
     let mut calmer = params();
     calmer.weights.shoal += 0.1;
-    assert!(!from_disk(&calmer));
-    assert!(from_disk(&params()));
+    for p in [&deeper, &calmer] {
+        assert!(!from_disk(p));
+        assert_eq!(kept.not_ready(p).len(), count);
+    }
+    // A damaged file.
     let mut damaged = raw.clone();
     let half = damaged.len() / 2;
     damaged[half] ^= 1;
-    std::fs::write(&kept, &damaged).expect("writes");
+    std::fs::write(&file, &damaged).expect("writes");
     assert!(!both.iter().all(from_disk));
-    west_to_east(&open(), &params()).expect("a way all the same");
-    std::fs::write(&kept, &raw).expect("writes");
+    std::fs::write(&file, &raw).expect("writes");
     assert!(both.iter().all(from_disk));
+
+    // A square built anew: that one and all round it no longer hold.
     std::thread::sleep(std::time::Duration::from_millis(20));
-    write();
+    kept.write(0, &[&cell]);
+    assert_eq!(kept.not_ready(&params()).len(), 4);
     assert!(!from_disk(&params()));
+    assert_eq!(kept.make_ready(&params()), count);
+    assert!(from_disk(&params()));
+
+    // Not kept without what lies round it.
+    let [first, ..] = &kept.all[..] else {
+        panic!("squares")
+    };
+    let alone = store::make_ready(&[first.0.clone()], &[first.1], &deeper, Some(&KEY));
+    assert_eq!(alone.expect("works"), 0);
 }
 
 #[test]
@@ -1104,7 +1229,7 @@ fn open_one(
     key: Option<&[u8; 32]>,
 ) -> Result<std::sync::Arc<OpenMesh>, String> {
     let path = path.to_path_buf();
-    store::open(&[store::Source { path, chart_set }], key)
+    store::open(&[store::Source { path, chart_set }], None, key)
 }
 
 #[test]
@@ -1138,14 +1263,46 @@ fn squares_on_disk_open_as_one_and_serve_shorter_trips_too() {
         store::write_mesh(&path, chart_set, None, &mesh).expect("writes");
         sources.push(store::Source { path, chart_set });
     }
-    store::clear_cache();
-    let all = store::open(&sources, None).expect("opens");
+    store::clear_cache(true);
+    let all = store::open(&sources, None, None).expect("opens");
     assert_whole(&all.mesh);
-    let part = store::open(&sources[1..3], None).expect("opens");
+    let part = store::open(&sources[1..3], None, None).expect("opens");
     assert!(std::sync::Arc::ptr_eq(&all, &part), "nothing is read again");
-    store::clear_cache();
+
+    // Whether water goes on where what is open ends.
+    let ends = [place(-1000.0, -1000.0), place(-300.0, -500.0)].map(|(lat, lon)| {
+        let w = lat_lon_to_world(lat, lon);
+        [f64::from(w.x), f64::from(w.y)]
+    });
+    let reach = Reach {
+        snap_m: 100.0,
+        far_m: [0.0; 2],
+    };
+    assert!(!may_lead_out(&all, &params(), ends, reach));
+    store::clear_cache(true);
+    let leads_out = |s: &store::Source| {
+        store::clear_cache(true);
+        let one = store::open(std::slice::from_ref(s), None, None).expect("opens");
+        may_lead_out(&one, &params(), ends, reach)
+    };
+    assert_eq!(sources.iter().filter(|s| leads_out(s)).count(), 1);
+    store::clear_cache(true);
+
+    // Kept open round the boat: used for this boat only, and stays.
+    store::open_home(&sources[..3], &params(), 1, None).expect("opens");
+    let home = store::opened(&sources[..1], None).expect("looks");
+    let home = home.expect("is open");
+    let trip = |p: &LayerParams| store::open(&sources[1..3], Some(p), None).expect("opens");
+    assert!(std::sync::Arc::ptr_eq(&home, &trip(&params())));
+    let other = LayerParams {
+        required_dm: 55,
+        ..params()
+    };
+    assert!(!std::sync::Arc::ptr_eq(&home, &trip(&other)));
+    store::clear_cache(false);
+    assert!(store::has_home() && store::close_home() && !store::has_home());
     assert!(store::opened(&sources[..1], None).expect("looks").is_none());
-    assert!(store::open(&[], None).is_err());
+    assert!(store::open(&[], None, None).is_err());
 }
 
 /// The opened mesh is the process's: tests that look at it take turns.
@@ -1304,6 +1461,20 @@ fn the_rough_way_goes_round_land() {
     let heavy = |s| if s == [1, 1] { 9.0 } else { 1.0 };
     let light = way(&map, 0, heavy, mid(0, 1), mid(2, 1)).expect("a way");
     assert!(!light.contains(&[1, 1]));
+
+    // Straight on is worth a look as well as the way round, and nothing far
+    // behind either end is.
+    use super::passage::worth_opening;
+    for x in 3..12 {
+        map.insert([x, 1], vec![(0, u64::MAX), (1, u64::MAX)]);
+    }
+    let all: Vec<_> = map.into_iter().collect();
+    let useful = worth_opening(&all, mid(0, 1), mid(2, 1), 1.1);
+    let some = useful.some;
+    assert!(round.iter().chain(&across).all(|s| some.contains(s)));
+    assert!(!some.contains(&[6, 1]), "{some:?}");
+    assert!(round.iter().all(|s| useful.must.contains(s)));
+    assert!(useful.bound_m.is_finite());
 }
 
 #[test]
@@ -1348,4 +1519,15 @@ fn a_square_knows_what_water_joins_on_its_edge() {
         .all(|w| w.1 & !(0xffff << 16 | 0xffff << 48) == 0));
     assert_eq!(sides_with(5.0).len(), 1);
     assert!(sides_with(1.0).is_empty());
+}
+
+#[test]
+fn metres_per_unit_are_those_of_the_projection() {
+    let world = lat_lon_to_world(0.0, 180.0).x as f64 - lat_lon_to_world(0.0, -180.0).x as f64;
+    for i in 0..1700 {
+        let lat = -84.95 + f64::from(i) * 0.1;
+        let right = 40_075_016.686 / world.abs() * lat.to_radians().cos();
+        let got = metres_per_unit(f64::from(lat_lon_to_world(lat, 0.0).y));
+        assert!((got / right - 1.0).abs() < 1e-6, "{lat}: {got} {right}");
+    }
 }

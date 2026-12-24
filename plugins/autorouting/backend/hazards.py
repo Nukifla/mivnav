@@ -339,9 +339,8 @@ def candidates_along(ocharts, waypoints: list[tuple[float, float]]) -> list[tupl
             max(b[3] for b in boxes),
         )
 
-    legs = []
+    boxes = []
     for (x0, y0), (x1, y1) in zip(waypoints, waypoints[1:]):
-        boxes = []
         n = max(1, math.ceil(max(abs(x1 - x0) / 2, abs(y1 - y0)) / _ALONG_STEP_DEG))
         for i in range(n):
             xs = sorted(x0 + (x1 - x0) * t / n for t in (i, i + 1))
@@ -354,15 +353,26 @@ def candidates_along(ocharts, waypoints: list[tuple[float, float]]) -> list[tupl
                     ys[1] + _ALONG_PAD_DEG,
                 )
             )
-        legs.append((around(boxes), boxes))
-    if not legs:
+    if not boxes:
         return []
+    # Boxes round ever longer stretches, the whole route last: most charts are
+    # near none of it, and every box against every chart took 50 ms on the Pi.
+    levels = [boxes]
+    while len(levels[-1]) > 1:
+        below = levels[-1]
+        levels.append([around(below[i : i + 2]) for i in range(0, len(below), 2)])
 
     def charts(extent) -> bool:
-        near = (boxes for box, boxes in legs if _extents_intersect(extent, box))
-        return any(_extents_intersect(extent, b) for boxes in near for b in boxes)
+        near = [(len(levels) - 1, 0)]
+        while near:
+            level, i = near.pop()
+            if i < len(levels[level]) and _extents_intersect(extent, levels[level][i]):
+                if level == 0:
+                    return True
+                near += ((level - 1, 2 * i + 1), (level - 1, 2 * i))
+        return False
 
-    whole = around([box for box, _ in legs])
+    whole = levels[-1][0]
     return [(cs, c) for cs, c in _candidate_cells(ocharts, whole) if charts(c.extent)]
 
 

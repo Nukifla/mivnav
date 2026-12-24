@@ -8,6 +8,7 @@ semantics, and why failed header reads are never cached as facts.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -104,11 +105,13 @@ def _cell_info(path: Path, key: str, header: dict) -> CellInfo:
 def dir_sequence(directory: Path) -> int:
     """Max st_mtime_ns over the directory and its direct entries."""
     seq = directory.stat().st_mtime_ns
-    for entry in directory.iterdir():
-        try:
-            seq = max(seq, entry.stat().st_mtime_ns)
-        except OSError:
-            continue
+    # Not Path.iterdir: a request waits for this, over thousands of charts.
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            try:
+                seq = max(seq, entry.stat().st_mtime_ns)
+            except OSError:
+                continue
     return seq
 
 

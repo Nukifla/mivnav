@@ -6,6 +6,7 @@
 //! on draft, mast height and the preference weights but not on the trip, so
 //! it is built once (~1 s on the Pi for Denmark) and kept.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
@@ -15,8 +16,8 @@ use rstar::primitives::GeomWithData;
 use rstar::RTree;
 
 use super::{
-    crosses, lerp, metres_per_unit, Mark, Mesh, DEPTH_ANY, FLAG_ATBA, FLAG_CAUTION, FLAG_CHARTED,
-    FLAG_RESTRICTED, FLAG_SURVEY, FLAG_TSS, NONE, P,
+    crosses, length, lerp, metres_per_unit, Mark, Mesh, DEPTH_ANY, FLAG_ATBA, FLAG_CAUTION,
+    FLAG_CHARTED, FLAG_RESTRICTED, FLAG_SURVEY, FLAG_TSS, NONE, P,
 };
 use crate::routing::buoyage::{IalaRegion, LateralSide};
 
@@ -85,6 +86,7 @@ pub struct LayerParams {
 }
 
 /// A half-disc round a mark that costs to be in.
+#[derive(Clone)]
 pub(super) struct Zone {
     pub(super) at: P,
     /// Unit vector away from the channel; zero when unknown.
@@ -97,8 +99,10 @@ pub(super) struct Zone {
 }
 
 /// A line from a mark across its wrong side: crossing it costs once.
+#[derive(Clone)]
 pub(super) struct Fence {
-    a: P,
+    /// Where the mark is.
+    pub(super) a: P,
     b: P,
     cost: f64,
 }
@@ -236,6 +240,7 @@ impl Layer {
             layer.set_marks(zones, fences);
         }
         layer.quiet = layer.quiet_cells();
+
         Some(layer)
     }
 
@@ -292,7 +297,6 @@ impl Layer {
     }
 
     /// The network, if some search has asked for it already.
-    #[cfg(test)]
     pub(super) fn net_if_made(&self) -> Option<&super::net::Net> {
         self.net.get()
     }
@@ -408,7 +412,7 @@ impl Layer {
         for &z in &self.marks_near(self.cell(p)).zones {
             let z = &self.zones[z as usize];
             let v = [p[0] - z.at[0], p[1] - z.at[1]];
-            let r = v[0].hypot(v[1]);
+            let r = length(v[0], v[1]);
             c += w.buoy * (1.0 - r / (4.0 * z.clear)).max(0.0);
             if r <= z.clear || (r <= z.radius && dot(v, z.wrong) > 0.0) {
                 c += w.buoy;
@@ -626,7 +630,15 @@ impl Layer {
         (zones, fences.into_iter().flatten().collect())
     }
 
-    fn set_marks(&mut self, zones: Vec<Zone>, fences: Vec<Fence>) {
+    fn set_marks(&mut self, mut zones: Vec<Zone>, mut fences: Vec<Fence>) {
+        // In the same order however they came together: which zone comes first
+        // decides.
+        let order = |a: &[f64], b: &[f64]| {
+            let all = a.iter().zip(b).map(|(a, b)| a.total_cmp(b));
+            all.fold(Ordering::Equal, Ordering::then)
+        };
+        zones.par_sort_unstable_by(|a, b| order(&a.numbers(), &b.numbers()));
+        fences.par_sort_unstable_by(|a, b| order(&a.numbers(), &b.numbers()));
         self.marks_at = vec![0; self.nx * self.ny];
         for (i, z) in zones.iter().enumerate() {
             let (lo, hi) = ([-1.0, -1.0], [1.0, 1.0]);

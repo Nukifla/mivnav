@@ -6,11 +6,16 @@ the reason said — through the real HTTP layer and the real DE6OSTIM cell."""
 
 from __future__ import annotations
 
+import gc
 import json
 import os
+import random
 import shutil
+import threading
 import time
+import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 import chartcore
 import pytest
@@ -21,6 +26,7 @@ from mivnav_plugin_autorouting.artifact_seal import KEYRING, SEALER
 from mivnav_plugin_autorouting.autobuild import MESH_CACHE_IDLE_S, AutoBuilder
 from mivnav_plugin_autorouting.config import RoutingConfig
 from mivnav_plugin_autorouting.memguard import MemorySnapshot
+from mivnav_plugin_autorouting.ready import ReadyMaker
 from mivnav_plugin_autorouting.runtime import RoutingRuntime
 
 from mivnav.api.app import app
@@ -374,83 +380,148 @@ def test_preparing_opens_the_mesh_for_the_plan_that_follows(
     assert prepare() is False
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_the_charts_are_read_while_the_search_is_still_on(
+    client: TestClient, monkeypatch, broken: bool
+) -> None:
+    _build(client)
+    way = _plan(client)["waypoints"]
+    real, readers = chartcore.mesh_cells, []
+
+    def spy(*args, **kw):
+        ahead = threading.current_thread().name == "mivnav-routing-charts"
+        readers.append(ahead)
+        if ahead and broken:
+            raise RuntimeError("no luck")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(mesh_plan.chartcore, "mesh_cells", spy)
+    assert _plan(client)["waypoints"] == way
+    assert readers[0] and all(readers) is not broken, "read once, or by the check after all"
+
+
+def _maker(runtime, ocharts, own: dict | None = None, clock=time.monotonic) -> ReadyMaker:
+    signalk = SimpleNamespace(snapshot=lambda: {"self": own or {}})
+    return ReadyMaker(runtime.config.get, lambda: ocharts, lambda: signalk, lambda: False, clock)
+
+
+def _all_ready(maker: ReadyMaker) -> None:
+    for _ in range(20):
+        if not maker.step():
+            break
+    assert maker.state.startswith("all "), maker.state
+
+
 def _ready_files(client: TestClient) -> list[Path]:
     mesh = Path(client.get("/routing/mivnav/build").json()["path"])
-    return sorted(mesh.parent.glob("*.ready.mivnav"))
+    return sorted((mesh.parent / "ready").glob("*.ready.mivnav"))
 
 
-def test_a_prepared_boat_is_kept_sealed_and_read_after_a_restart(
-    client: TestClient, settings
+def test_the_map_is_made_ready_for_the_boat_ahead_of_any_route(
+    client: TestClient, settings, ocharts, isolated_runtime
 ) -> None:
-    def prepare() -> float:
-        chartcore.mesh_cache_clear()  # as a restart, or a quiet spell
-        assert client.post("/routing/prepare", json={}).json()["ready"] is True
-        (kept,) = _ready_files(client)
-        return kept.stat().st_mtime_ns
-
-    _build(client)
-    assert not _ready_files(client)
-    first = prepare()
-    (kept,) = _ready_files(client)
-    raw = kept.read_bytes()
-    assert raw[:8] == b"MIVNAVS1" and b"MIVNAV01" not in raw and b"LayerParams" not in raw
-    way = _plan(client)["waypoints"]
-    assert prepare() == first, "read, not worked out and written again"
-    assert _plan(client)["waypoints"] == way
-    settings(under_keel_margin_m=0.3)
-    assert prepare() != first, "another boat"
-    # Nothing but routes come and go from here, so no plan may write it.
-    second = kept.stat().st_mtime_ns
-    _plan(client, draft_m=0.7)
-    assert kept.stat().st_mtime_ns == second
-
-
-def test_an_ordinary_route_is_followed_by_keeping_the_boat(
-    client: TestClient, settings, monkeypatch
-) -> None:
-    """The route editor was open before the server started: no `/prepare`."""
-    jobs = []
-    monkeypatch.setattr(routes._AFTER_PLANS, "then", jobs.append)
-    _build(client)
-    chartcore.mesh_cache_clear()
-    settings(default_draft_m=0.6)
-    _plan(client)  # another draft than the boat's
-    assert jobs == []
     settings(default_draft_m=0.5)
-    plan = client.post("/routing/plan", json={"from": _NORTH, "to": _BASIN}).json()
-    assert not _ready_files(client)
-    assert plan["engine"] == "mesh" and len(jobs) == 1
-    jobs[0]()
-    (kept,) = _ready_files(client)
-    assert kept.read_bytes()[:8] == b"MIVNAVS1"
+    _build(client)
+    way = _plan(client)["waypoints"]
+    assert not _ready_files(client), "a route keeps nobody waiting for that"
+    maker = _maker(isolated_runtime, ocharts, {"draftM": 0.5, "lat": 53.99, "lng": 11.37})
+    _all_ready(maker)
+    kept = _ready_files(client)
+    assert kept and all(f.read_bytes()[:8] == b"MIVNAVS1" for f in kept), "sealed"
+    assert chartcore.mesh_has_home()
+    # Routes use what is open round the boat, and are the same ones.
+    chartcore.mesh_cache_clear(home=False)
+    assert _plan(client)["waypoints"] == way
+    assert chartcore.mesh_cache_clear(home=False) is False, "no other map was opened for it"
+    times = [f.stat().st_mtime_ns for f in kept]
+    _all_ready(_maker(isolated_runtime, ocharts, {"draftM": 0.5}))
+    assert [f.stat().st_mtime_ns for f in kept] == times, "read again after a restart"
+    settings(safety_depth_m=0.8)
+    _all_ready(maker)
+    assert [f.stat().st_mtime_ns for f in kept] != times, "another boat"
 
 
-def test_only_the_last_of_many_routes_is_followed_up() -> None:
-    lull, ran = routes._Lull(quiet_s=0.1), []
-    for i in range(5):
-        lull.then(lambda i=i: ran.append(i))
-    time.sleep(0.4)
-    assert ran == [4]
+def test_a_map_kept_open_for_another_boat_counts_as_not_searched(monkeypatch) -> None:
+    file = (Path("/a"), "a", 1), (Path("/b"), "b", 1)
+    monkeypatch.setattr(mesh_plan, "_home", mesh_plan._Home(frozenset(file), {"deep": 1.0}))
+    monkeypatch.setattr(mesh_plan, "_open_now", [])
+    some = [file[0]], None
+    assert mesh_plan._searched(some, {"deep": 1.0}) == set(file)
+    assert mesh_plan._searched(some, {"deep": 2.0}) == {file[0]}
+    mesh_plan._opened(some, {"deep": 1.0})
+    assert mesh_plan._open_now == []
+    mesh_plan._opened(some, {"deep": 2.0})
+    assert mesh_plan._open_now == [file[0]]
 
 
-def test_a_licensed_boat_is_not_kept_or_read_without_the_key(client: TestClient) -> None:
+@pytest.mark.parametrize("dearer", [False, True])
+def test_only_the_spot_the_charts_refuse_is_searched_again(dearer: bool) -> None:
+    # A hundred km east along 56 N, refused at one spot in the middle.
+    line = [(10.0 + i * 0.2, 56.0) for i in range(9)]
+    spot = (10.85, 56.0)
+    asked = []
+
+    def search(start, end, avoid, _ways) -> dict:
+        asked.append((start, end, list(avoid)))
+        round_it = [start, (10.85, 56.01), end] if avoid else [start, end]
+        worth = 20_000.0 + (5_000.0 if dearer and avoid else 1.0 if avoid else 0.0)
+        way = {"waypoints": round_it, "worth_m": worth, "relaxed": False}
+        return {"ways": [{**way, "start_snap_m": 0.0, "end_snap_m": 0.0}]}
+
+    class Charts:
+        def check(self, points):
+            bad = [p[1] == q[1] == 56.0 and p[0] < 10.85 < q[0] for p, q in zip(points, points[1:])]
+            no = [False] * len(bad)
+            return bad, no, no, [spot] if any(bad) else []
+
+    refused = mesh_plan._look_at(Charts(), line)
+    assert refused.failing == 1
+    new = mesh_plan._patched(refused, (line[0], line[-1]), search, Charts())
+    start, end, _ = asked[-1]
+    assert 10.6 < start[0] < 10.75 and 10.95 < end[0] < 11.1, "10 km to either side"
+    assert asked[-1][2] == [spot] and len(asked) == 2
+    if dearer:
+        assert new is refused, "another way altogether may be better"
+        return
+    assert not new.failing and (10.85, 56.01) in new.points
+    assert new.points[0] == line[0] and new.points[-1] == line[-1]
+    assert len(new.manual) == len(new.band) == len(new.blocked) == len(new.points) - 1
+
+
+def test_the_map_waits_for_the_boats_draught(
+    client: TestClient, settings, ocharts, isolated_runtime
+) -> None:
+    _build(client)
+    now = [0.0]
+    maker = _maker(isolated_runtime, ocharts, clock=lambda: now[0])
+    assert maker.step() is False and "draft" in maker.state
+    now[0] = 1000.0
+    assert maker.step() is True
+    settings(engine="mivnav")
+    assert maker.step() is False and maker.state == "not used"
+
+
+def test_a_licensed_boat_is_not_made_ready_without_the_key(
+    client: TestClient, settings, ocharts, isolated_runtime
+) -> None:
+    settings(safety_depth_m=1.0)
     _build(client)
     KEYRING.reset()
     KEYRING.source = _no_key
     chartcore.mesh_cache_clear()
+    maker = _maker(isolated_runtime, ocharts)
+    assert maker.step() is False and maker.state == "no map yet"
     assert client.post("/routing/prepare", json={}).json()["ready"] is False
     assert not _ready_files(client)
 
 
-def test_a_boat_kept_on_another_machine_is_deleted(client: TestClient) -> None:
+def test_the_safety_depth_is_what_a_route_needs(client: TestClient, settings) -> None:
     _build(client)
-    client.post("/routing/prepare", json={})
-    (kept,) = _ready_files(client)
-    KEYRING.reset()
-    KEYRING.source = lambda _o: b"\x01" * 32
-    _listing(client)
-    SEALER.wait(60)
-    assert not kept.exists()
+    settings(safety_depth_m=1.3, under_keel_margin_m=0.2)
+    assert _plan(client)["need_m"] == 1.3
+    assert _plan(client, draft_m=1.6)["need_m"] == 1.6, "never less than the draft"
+    settings(safety_depth_m=0.0)
+    assert _plan(client)["need_m"] == 0.7
 
 
 def _with_a_second_way(monkeypatch) -> list:
@@ -666,8 +737,6 @@ def _never(*_a, **_k):
 
 
 def test_a_live_route_is_the_best_way_and_nothing_else(client: TestClient, monkeypatch) -> None:
-    jobs = []
-    monkeypatch.setattr(routes._AFTER_PLANS, "then", jobs.append)
     _build(client)
     full = _plan(client)
     assert full["need_m"] == 0.5 and full["mast_m"] == 0.0 and full["no_way"] is None
@@ -675,7 +744,7 @@ def test_a_live_route_is_the_best_way_and_nothing_else(client: TestClient, monke
     live = client.post("/routing/plan", json={"from": _NORTH, "to": _BASIN, "live": True}).json()
     assert live["engine"] == "mesh" and live["live_unavailable"] is False
     assert _plan(client, live=True)["waypoints"] == full["waypoints"]
-    assert live["alternatives"] == [] and jobs == []
+    assert live["alternatives"] == []
 
 
 def test_a_live_route_says_at_once_that_it_cannot(
@@ -874,3 +943,85 @@ def test_a_far_trip_never_goes_to_the_standard_router(monkeypatch) -> None:
         assert not asked
         plan(near, refusal)
         assert asked.pop() == near
+
+
+def test_the_charts_along_a_route_are_those_any_piece_of_it_is_near() -> None:
+    from mivnav_plugin_autorouting.hazards import candidates_along
+
+    rng = random.Random(3)
+    cells = []
+    for i in range(300):
+        w, s = rng.uniform(5, 15), rng.uniform(53, 61)
+        extent = (w, s, w + rng.uniform(0.01, 0.6), s + rng.uniform(0.01, 0.4))
+        cells.append(SimpleNamespace(name=str(i), path=Path(str(i)), scale=1, extent=extent))
+    ocharts = SimpleNamespace(sets=lambda: {"s": SimpleNamespace(id="s", cells=cells)})
+    for n in (2, 3, 6, 41):
+        line = [(rng.uniform(5, 15), rng.uniform(53, 61)) for _ in range(n)]
+        got = {c.name for _, c in candidates_along(ocharts, line)}
+        touched = set()
+        for (x0, y0), (x1, y1) in zip(line, line[1:]):
+            for k in range(400):
+                x, y = x0 + (x1 - x0) * k / 399, y0 + (y1 - y0) * k / 399
+                touched |= {
+                    c.name for c in cells
+                    if c.extent[0] <= x <= c.extent[2] and c.extent[1] <= y <= c.extent[3]
+                }
+        assert touched <= got and len(got) < len(cells)
+        for c in cells:  # none that is far from all of it
+            if c.name in got:
+                w, s, e, nn = c.extent
+                assert any(
+                    w - 1 <= x0 + (x1 - x0) * k / 99 <= e + 1
+                    and s - 0.5 <= y0 + (y1 - y0) * k / 99 <= nn + 0.5
+                    for (x0, y0), (x1, y1) in zip(line, line[1:])
+                    for k in range(100)
+                )
+    assert candidates_along(ocharts, [(9.0, 55.0)]) == []
+
+
+def test_the_charts_a_route_was_checked_on_go_with_the_next(client: TestClient, monkeypatch) -> None:
+    _build(client)
+    made: list[weakref.ref] = []
+    init = mesh_plan._RouteChecker.__init__
+
+    def spy(self, *args) -> None:
+        init(self, *args)
+        made.append(weakref.ref(self))
+
+    monkeypatch.setattr(mesh_plan._RouteChecker, "__init__", spy)
+    for _ in range(4):
+        _plan(client)
+    gc.collect()
+    assert len(made) >= 4 and sum(m() is not None for m in made) <= 1
+
+
+def test_the_open_map_stays_while_a_route_is_on_it(
+    client: TestClient, settings, ocharts, isolated_runtime, monkeypatch
+) -> None:
+    settings(default_draft_m=0.5)
+    _build(client)
+    maker = _maker(isolated_runtime, ocharts, {"draftM": 0.5, "lat": 53.99, "lng": 11.37})
+    _all_ready(maker)
+    searcher, closed = mesh_plan._searcher, []
+
+    def during(*args):
+        search = searcher(*args)
+
+        def searching(*args, **more):
+            closed.append(mesh_plan.let_go(0.05))
+            assert chartcore.mesh_has_home()
+            return search(*args, **more)
+
+        return searching
+
+    monkeypatch.setattr(mesh_plan, "_searcher", during)
+    _plan(client)
+    assert closed and not any(closed)
+    # Short of memory: closed once the route is done, and routes still work.
+    monkeypatch.setattr(
+        "mivnav_plugin_autorouting.ready.memguard.snapshot", lambda: MemorySnapshot(1 << 20, None)
+    )
+    maker.step()
+    assert not chartcore.mesh_has_home()
+    monkeypatch.setattr(mesh_plan, "_searcher", searcher)
+    assert _plan(client)["waypoints"]

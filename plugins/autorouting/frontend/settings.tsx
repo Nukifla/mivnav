@@ -23,7 +23,7 @@ import {
   type MivnavArtifactEntry,
 } from "./mivnavBuild";
 import { coerceFiniteNumber } from "../../../frontend/src/core/persist";
-import { autoroutingConfig, autoroutingPatch, ENGINES, type AutoroutingConfig } from "./config";
+import { autoroutingConfig, autoroutingPatch, ENGINES, noteSettingsSaved, type AutoroutingConfig } from "./config";
 import { Button } from "../../../frontend/src/core/ui/Button";
 import type { SettingsCtx } from "../../../frontend/src/core/settings/ctx";
 import { formatBytes, progressPercent } from "../../../frontend/src/core/settings/DatasetList";
@@ -79,8 +79,10 @@ function routingSetting(opts: {
       const config = ctx.cfg.config();
       return config ? opts.read(autoroutingConfig(config)) : opts.default;
     },
-    write: (ctx, value) =>
-      ctx.cfg.patch(autoroutingPatch(opts.toPatch(value)), { scope: ROUTING_SCOPE, done: opts.done }),
+    write: async (ctx, value) => {
+      await ctx.cfg.patch(autoroutingPatch(opts.toPatch(value)), { scope: ROUTING_SCOPE, done: opts.done });
+      noteSettingsSaved((n) => n + 1);
+    },
   });
 }
 
@@ -312,6 +314,20 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     writeSideEffect: "Off: graphs are only built with the Build button. A running build is not stopped.",
   }),
   routingSetting({
+    id: "routing.safety_depth_m",
+    group: ROUTING_SECTION_ID,
+    control: { kind: "number", min: 0, max: 50, step: 0.1, as: "field" },
+    label: "Safety depth (m)",
+    help: "Routes keep to water charted at least this deep, and never less than the draft. 0 = draft plus the under-keel margin. After a change the whole map is prepared again in the background; until that is done a route takes longer.",
+    order: 4,
+    default: 0,
+    coerce: (raw) => coerceFiniteNumber(raw, 0),
+    read: (config) => config.safety_depth_m,
+    toPatch: (value) => ({ safety_depth_m: value as number }),
+    done: "Saved.",
+    writeSideEffect: "Affects every route planned from here on, on every screen.",
+  }),
+  routingSetting({
     id: "routing.default_draft_m",
     group: ROUTING_SECTION_ID,
     control: { kind: "number", min: 0.1, max: 20, step: 0.1, as: "field" },
@@ -330,7 +346,7 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     group: ROUTING_SECTION_ID,
     control: { kind: "number", min: 0, max: 10, step: 0.1, as: "field" },
     label: "Under-keel margin (m)",
-    help: "Added to the draft to give the shallowest depth the router will use. Nothing else is added.",
+    help: "Added to the draft to give the shallowest depth the router will use, when no safety depth is set.",
     order: 20,
     default: 0,
     coerce: (raw) => coerceFiniteNumber(raw, 0),
@@ -357,9 +373,9 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     id: "routing.air_draft_m",
     group: ROUTING_SECTION_ID,
     control: { kind: "number", min: 0, max: 100, step: 0.1, as: "field" },
-    label: "Air draft (m)",
-    help: "Mast height above the waterline. Bridges and overhead cables lower than this are never routed under. 0 = don't check (the default) — set the boat's real figure.",
-    order: 25,
+    label: "Mast height (m)",
+    help: "Above the waterline. Bridges and overhead cables lower than this are never routed under. 0 = don't check (the default) — set the boat's real figure.",
+    order: 6,
     default: 0,
     coerce: (raw) => coerceFiniteNumber(raw, 0),
     read: (config) => config.air_draft_m,

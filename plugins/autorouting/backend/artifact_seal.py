@@ -177,24 +177,36 @@ def file_magic(path: Path) -> bytes:
         return b""
 
 
+#: A directory's time only counts once it is this old: clocks tick coarsely.
+_SETTLED_NS = 2_000_000_000
+
+
 class ArtifactSealer:
     """Seals plaintext artifacts in place and deletes ones sealed under
     another key, in one background thread. :meth:`kick` (re)starts a scan
     of a directory; :meth:`scan` is the same work, synchronously. Given the
     installed sets, a scan first deletes the artifacts nothing can use any
     more (:func:`.artifact_editions.collect_stale`), so a superseded
-    edition is not sealed only to be deleted."""
+    edition is not sealed only to be deleted. A directory where nothing was
+    left to do is not scanned again before something in it changes: every
+    route kicks, and there are hundreds of files."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._pending: tuple[Path, bytes, dict[str, int] | None] | None = None
+        #: What the last scan that left nothing to do was of.
+        self._clean: tuple | None = None
+        self._left = False
         #: (path, plaintext bytes, sealed bytes, seconds) per sealed file.
         self.sealed: list[tuple[str, int, int, float]] = []
         self.deleted: list[str] = []
 
     def kick(self, directory: Path, key: bytes, installed: dict[str, int] | None = None) -> None:
+        state = self._state(directory, key, installed)
         with self._lock:
+            if state is not None and state == self._clean:
+                return
             self._pending = (directory, key, installed)
             if self._thread is not None and self._thread.is_alive():
                 return
@@ -202,6 +214,18 @@ class ArtifactSealer:
                 target=self._run, name="mivnav-artifact-sealer", daemon=True
             )
             self._thread.start()
+
+    @staticmethod
+    def _state(directory: Path, key: bytes, installed: dict[str, int] | None) -> tuple | None:
+        """Files here are only ever put in place whole, which shows in the
+        directory's time. ``None``: that is too recent to tell a change after it."""
+        try:
+            changed = directory.stat().st_mtime_ns
+        except OSError:
+            return None
+        if time.time_ns() - changed < _SETTLED_NS:
+            return None
+        return directory, key, installed, changed
 
     def wait(self, timeout: float | None = None) -> None:
         """Until the background scans are done (tests)."""
@@ -217,20 +241,25 @@ class ArtifactSealer:
                     self._thread = None
                     return
             try:
+                state, self._left = self._state(*job), False
                 self.scan(*job)
+                self._clean = None if self._left else state
             except Exception:  # noqa: BLE001 — the sealer must not die silently
                 log.exception("routing artifacts: sealing scan failed")
 
     def scan(self, directory: Path, key: bytes, installed: dict[str, int] | None = None) -> None:
         if installed is not None:
-            from .artifact_editions import collect_stale
+            from .artifact_editions import collect_stale, stale_artifacts
 
             self.deleted.extend(collect_stale(directory, installed, key, ARTIFACT_LOCK))
+            # Not while a build has the lock: the next kick retries.
+            self._left |= bool(stale_artifacts(directory, installed, key))
         try:
             names = sorted(os.listdir(directory))
         except FileNotFoundError:
             return
         except OSError as e:
+            self._left = True
             log.warning("routing artifacts: cannot list %s: %s", directory, e)
             return
         for name in names:
@@ -253,6 +282,7 @@ class ArtifactSealer:
             except FileNotFoundError:
                 pass
             except OSError as e:
+                self._left = True
                 log.warning("routing artifacts: cannot remove %s: %s", path.name, e)
 
     def _one(self, path: Path, key: bytes) -> None:
@@ -265,6 +295,7 @@ class ArtifactSealer:
                 try:
                     plain, sealed = chartcore.mivnav_seal_artifact(path, key)
                 except OSError as e:  # disk full, …: leave it, the next kick retries
+                    self._left = True
                     log.warning("routing artifacts: could not seal %s: %s", path.name, e)
                     return
                 except ValueError as e:
@@ -272,9 +303,10 @@ class ArtifactSealer:
                     if status["kind"] == "unreadable":
                         # A damaged plaintext file: unusable, and nothing
                         # stays plaintext. Derived data — a build remakes it.
-                        _delete(path, f"damaged plaintext artifact ({e})")
+                        self._left |= not _delete(path, f"damaged plaintext artifact ({e})")
                         self.deleted.append(str(path))
                     else:
+                        self._left = True
                         log.warning("routing artifacts: could not seal %s: %s", path.name, e)
                     return
                 seconds = time.monotonic() - t0
@@ -292,12 +324,13 @@ class ArtifactSealer:
                 with ARTIFACT_LOCK:
                     status = chartcore.mivnav_artifact_status(path, "", 0, key=key)
                     if status["kind"] == "foreign":
-                        _delete(path, "sealed under another machine's key")
+                        self._left |= not _delete(path, "sealed under another machine's key")
                         chartcore.mivnav_artifact_cache_clear()
                         self.deleted.append(str(path))
 
 
-def _delete(path: Path, why: str) -> None:
+def _delete(path: Path, why: str) -> bool:
+    """``False``: it is still there."""
     try:
         path.unlink()
         log.warning("routing artifacts: deleted %s: %s", path.name, why)
@@ -305,6 +338,8 @@ def _delete(path: Path, why: str) -> None:
         pass
     except OSError as e:
         log.warning("routing artifacts: cannot delete %s (%s): %s", path.name, why, e)
+        return False
+    return True
 
 
 SEALER = ArtifactSealer()

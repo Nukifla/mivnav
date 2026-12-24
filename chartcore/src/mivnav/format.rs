@@ -659,6 +659,10 @@ pub enum SectionKind {
     /// boat's water on a mesh was worked out from, and the result.
     ReadyFrom,
     ReadyLayer,
+    /// Which squares it belongs to, and the vertices those beside it have on
+    /// its outline.
+    ReadyPlace,
+    ReadyEdge,
     /// A tag this build does not know. Skippable by `offset`/`len`.
     Unknown(u32),
 }
@@ -687,6 +691,8 @@ impl SectionKind {
             SectionKind::ReadyFrom => 18,
             SectionKind::ReadyLayer => 19,
             SectionKind::MeshSides => 20,
+            SectionKind::ReadyPlace => 21,
+            SectionKind::ReadyEdge => 22,
             SectionKind::Unknown(tag) => tag,
         }
     }
@@ -715,6 +721,8 @@ impl SectionKind {
             18 => SectionKind::ReadyFrom,
             19 => SectionKind::ReadyLayer,
             20 => SectionKind::MeshSides,
+            21 => SectionKind::ReadyPlace,
+            22 => SectionKind::ReadyEdge,
             other => SectionKind::Unknown(other),
         }
     }
@@ -1724,6 +1732,8 @@ mod tests {
             SectionKind::ReadyFrom,
             SectionKind::ReadyLayer,
             SectionKind::MeshSides,
+            SectionKind::ReadyPlace,
+            SectionKind::ReadyEdge,
             SectionKind::Unknown(FUTURE_TAG),
         ];
         for k in all {

@@ -146,7 +146,7 @@ export interface DragHandle {
 }
 
 export interface Boat {
-  /** Draught + water under the keel, metres: what "Boat needs" shows. */
+  /** The shallowest charted depth a route may use, metres. */
   readonly needM: number;
   readonly mastM: number;
 }
@@ -217,7 +217,6 @@ export interface Planner {
   setDepart(ms: number | null): void;
   /** Slider let go: the next `setDepart` is a new undo step. */
   endStep(): void;
-  setBoatNeeds(b: Partial<Boat>): void;
   undo(): void;
   redo(): void;
 

@@ -4,7 +4,7 @@
 // is just an older document.
 
 import type { GeoPoint } from "../../../../../frontend/src/core/chrome/geo";
-import type { Boat, LegMode, Place, PlanStop, PlanWay } from "../types";
+import type { LegMode, Place, PlanStop, PlanWay } from "../types";
 import { distanceToLine, reversedWay, straightNm } from "./line";
 
 export interface DocLeg {
@@ -22,9 +22,6 @@ export interface Doc {
   readonly legs: readonly DocLeg[];
   readonly speedKn: number;
   readonly departMs: number | null;
-  /** null: the boat's own. */
-  readonly needM: number | null;
-  readonly mastM: number | null;
   /** The saved route this came from. */
   readonly from: string | null;
 }
@@ -34,8 +31,6 @@ export const emptyDoc = (speedKn: number): Doc => ({
   legs: [],
   speedKn,
   departMs: null,
-  needM: null,
-  mastM: null,
   from: null,
 });
 
@@ -159,13 +154,11 @@ export const setSpeed = (doc: Doc, kn: number): Doc => {
 export const setDepart = (doc: Doc, departMs: number | null): Doc =>
   departMs === doc.departMs ? doc : { ...doc, departMs };
 
-/** What was planned for another boat no longer holds. */
-export function setBoat(doc: Doc, b: Partial<Boat>): Doc {
-  const needM = b.needM ?? doc.needM;
-  const mastM = b.mastM ?? doc.mastM;
-  if (needM === doc.needM && mastM === doc.mastM) return doc;
-  return { ...doc, needM, mastM, legs: doc.legs.map((l) => (l.mode === "auto" ? freshLeg("auto") : l)) };
-}
+/** What was planned for a boat with other needs no longer holds. */
+export const otherBoat = (doc: Doc): Doc => ({
+  ...doc,
+  legs: doc.legs.map((l) => (l.mode === "auto" ? freshLeg("auto") : l)),
+});
 
 /** The start moved with the boat. `given`: the rest of its line, still good. */
 export function moveStart(doc: Doc, to: GeoPoint, given?: PlanWay): Doc {
@@ -204,8 +197,6 @@ export function sameDoc(a: Doc, b: Doc): boolean {
   return (
     a.speedKn === b.speedKn &&
     a.departMs === b.departMs &&
-    a.needM === b.needM &&
-    a.mastM === b.mastM &&
     a.stops.length === b.stops.length &&
     a.stops.every((s, i) => {
       const t = b.stops[i]!;

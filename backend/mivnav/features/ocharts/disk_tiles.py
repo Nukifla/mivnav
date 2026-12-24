@@ -704,12 +704,15 @@ class DiskTileStore:
                 self._error("carry", e)
         return moved
 
-    def prune(self, keep: str, retain: bool = False) -> int:
+    def prune(
+        self, keep: str, retain: bool = False, pause: Callable[[], bool] | None = None
+    ) -> int:
         """Delete every version directory except ``keep`` (superseded by a
         chart install/update, a schema bump or a settings change), then
         (re)measure the store. With ``retain``, the versions ``keep`` could
         still carry tiles over from stay too (see "Carry-over"); call again
-        without it once ``keep`` is complete. Returns the number of
+        without it once ``keep`` is complete. ``pause`` is called while
+        measuring, and stops that when it returns true. Returns the number of
         directories removed."""
         if not self._unlocked:
             return 0
@@ -734,7 +737,7 @@ class DiskTileStore:
             removed += 1
         if removed:
             log.info("disk tile cache: removed %d superseded version(s)", removed)
-        self._measure()
+        self._measure(pause)
         with self._lock:
             over = self._bytes > self.budget
         if over:
@@ -755,8 +758,17 @@ class DiskTileStore:
                 out.append((st.st_mtime, st.st_size, p))
         return out
 
-    def _measure(self) -> None:
-        total = sum(size for _m, size, _p in self._files())
+    def _measure(self, pause: Callable[[], bool] | None = None) -> None:
+        total = 0
+        for dirpath, _dirs, files in os.walk(self.root):
+            for name in files:
+                if pause is not None and pause():
+                    return
+                if name.endswith(_SUFFIX):
+                    try:
+                        total += os.stat(f"{dirpath}/{name}").st_size
+                    except OSError:
+                        continue
         with self._lock:
             self._bytes = total
             self._sized = True

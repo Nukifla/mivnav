@@ -9,8 +9,8 @@ nowhere in the map, and an update of one set only touches the squares it
 charts. A square records which charts it was made from (:func:`wanted`); with
 any others installed it is not used.
 
-A trip opens the squares round the rough way there by sea as one mesh
-(:meth:`ChartMap.for_trip`), as many as fit in memory.
+A trip opens the squares it may have a use for as one mesh
+(:meth:`ChartMap.for_trip`), if they fit in memory.
 """
 
 from __future__ import annotations
@@ -52,6 +52,8 @@ WIDE = 16
 ROUND_THE_OTHERS = 2
 #: So much in a square counts as its length once more.
 HEAVY_BYTES = 4 << 20
+#: A trip looks at ways up to so many times as long as the one by open water.
+DEARER = 1.25
 #: Rough ways remembered, by the squares they are between.
 WAYS_KNOWN = 64
 
@@ -121,6 +123,20 @@ def is_built(want: Wanted, key: bytes | None) -> bool:
     return bool(chartcore.mesh_status(*want.file, key=key)["usable"])
 
 
+@dataclass(frozen=True)
+class Useful:
+    """The squares a trip may have a use for, those of them it must not go
+    without, and how long a way outside them is at least, metres."""
+
+    some: set[Square]
+    must: set[Square]
+    bound_m: float
+
+
+def apart(a: Square, b: Square) -> int:
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
+
+
 @dataclass
 class ChartMap:
     """The squares that are built and current."""
@@ -134,14 +150,23 @@ class ChartMap:
     #: Of each square, what water joins on its edge (``mesh_square_sides``).
     sides: dict[Square, list[tuple[int, int]]] = field(default_factory=dict)
     _ways: dict[tuple[Square, ...], dict[Square, int]] = field(default_factory=dict)
+    _worth: dict[tuple[Square, ...], Useful] = field(default_factory=dict)
 
     def is_charted(self, p: Point) -> bool:
         return _at(p) in self.charted
 
-    def for_trip(self, points: list[Point], open_now: Iterable[File] = ()) -> list[File]:
+    def for_trip(
+        self,
+        points: list[Point],
+        open_now: Iterable[File] = (),
+        wide: bool = False,
+        home: Iterable[File] = (),
+    ) -> list[File]:
         """The files to open for a trip by ``points``, always in the same
-        order. Those open now when they hold all that is on the way: opening
-        others takes seconds. Without points all of them, if they fit. Empty
+        order: every square that a way worth taking could pass. Those open now
+        when they hold all that is on the likely way, or those of them round the
+        boat (``home``), which wait for nothing. ``wide``: as many as fit, for
+        when those have no way. Without points all of them, if they fit. Empty
         when an end is on no square."""
         if not points:
             fits = sum(size for _, size in self.squares.values()) <= OPEN_BYTES
@@ -149,16 +174,25 @@ class ChartMap:
         ends = {_at(p) for p in (points[0], points[-1])}
         if not ends <= self.squares.keys():
             return []
+        at_home, have = set(home), set(open_now)
+        whole = {f for f, _ in self.squares.values()}
+        if whole <= at_home:
+            return sorted(whole)
         off = self._off_the_way(points)
         if off:
             # Round by round out from the way by sea.
             near = sorted((off[s] - 1.0, _detour(points, s), s) for s in self.squares)
         else:
             near = sorted((_detour(points, s), 0.0, s) for s in self.squares)
+        must = set(self.squares)
+        if not wide:
+            useful = self._worth_opening(points, off)
+            must = useful.must
+            near = [n for n in near if n[2] in useful.some]
         chosen: set[Square] = set()
+        needed: set[File] = set()
         size = 0
-        core: set[Square] = set(ends)
-        for detour, _, s in [*((-1.0, 0.0, e) for e in sorted(ends)), *near]:
+        for _, _, s in [*((-1.0, 0.0, e) for e in sorted(ends)), *near]:
             if s in chosen:
                 continue
             size += self.squares[s][1]
@@ -167,14 +201,68 @@ class ChartMap:
             if size > fits and chosen >= ends:
                 break
             chosen.add(s)
-            # Half of what fits is slack, so an end can move a good way.
-            if detour <= 0.0 and size <= OPEN_BYTES / 2:
-                core.add(s)
-        have = set(open_now)
-        if {self.squares[s][0] for s in core} <= have <= {f for f, _ in self.squares.values()}:
+            # The rest is slack, so an end can move a little.
+            if s in must and (size <= OPEN_BYTES / 2 or (off and off[s] == 0)):
+                needed.add(self.squares[s][0])
+        files = sorted(self.squares[s][0] for s in chosen)
+        if needed <= at_home:
+            return [f for f in files if f in at_home]
+        if not wide and needed <= have <= whole:
             return sorted(have)
-        return sorted(self.squares[s][0] for s in chosen)
+        return files
 
+    def round_boat(self, at: Square, most_bytes: int) -> list[File]:
+        """The squares nearest to one, as many as are no more than so big."""
+        chosen: list[File] = []
+        size = 0
+        for s in sorted(self.squares, key=lambda s: (apart(s, at), s)):
+            size += self.squares[s][1]
+            if size > most_bytes:
+                break
+            chosen.append(self.squares[s][0])
+        return sorted(chosen)
+
+    def shorter_outside(self, points: list[Point], long_m: float, files: Iterable[File]) -> bool:
+        """Could a way by other squares than these be shorter than one of
+        ``long_m`` metres?"""
+        a, b = points
+        if {f for f, _ in self.squares.values()} <= set(files):
+            return False
+        if long_m <= self._worth_opening(points, self._off_the_way(points)).bound_m:
+            return False
+        table = list(self.sides.items())
+        ends = (a.lon, a.lat), (b.lon, b.lat)
+        least_m = chartcore.mesh_worth_opening(table, *ends, 1.0)[2]
+        some = chartcore.mesh_worth_opening(table, *ends, max(1.0, long_m / max(least_m, 1.0)))[0]
+        return not {self.squares[s][0] for s in some} <= set(files)
+
+    def _worth_opening(self, points: list[Point], off: dict[Square, int]) -> Useful:
+        stops = tuple(_at(p) for p in points)
+        known = self._worth.get(stops)
+        if known is not None:
+            return known
+        # Round the ends one can go anywhere; before a trip is known, farther.
+        round_ = range(-2, 3) if len(points) == 1 else range(-1, 2)
+        some = {(x + dx, y + dy) for x, y in stops for dx in round_ for dy in round_}
+        must = set(stops)
+        bound_m = 0.0
+        if off:
+            table = list(self.sides.items())
+            for a, b in zip(points, points[1:]):
+                leg = chartcore.mesh_worth_opening(table, (a.lon, a.lat), (b.lon, b.lat), DEARER)
+                some.update(leg[0])
+                must.update(leg[1])
+                bound_m += leg[2]
+            some.update(s for s, away in off.items() if away <= 1)
+            must.update(s for s, away in off.items() if away == 0)
+        else:
+            # No way by water is known: by the look of it on the chart.
+            some.update(s for s in self.squares if _detour(points, s) <= 0.0)
+            must |= some
+        if len(self._worth) >= WAYS_KNOWN:
+            self._worth.clear()
+        useful = self._worth[stops] = Useful(some, must, bound_m)
+        return useful
 
     def _off_the_way(self, points: list[Point]) -> dict[Square, int]:
         """How many squares each is off the rough way by sea. That is one by
@@ -183,6 +271,8 @@ class ChartMap:
         skerries. With it the shortest one, if all of both fits. Nothing when
         no water known to the map leads there."""
         stops = tuple(_at(p) for p in points)
+        if len(stops) == 1:
+            return {}
         known = self._ways.get(stops)
         if known is not None:
             return known
@@ -273,21 +363,24 @@ def is_kept(cs, data_root: Path, key: bytes | None) -> bool:
     return bool(chartcore.mesh_status(path, cs.id, cs.sequence, key=key)["usable"])
 
 
-#: What boats were made ready for: the map round home, and a trip or two.
-READY_KEPT = 4
+def ready_dir(directory: Path) -> Path:
+    """Where chartcore keeps a boat's water, a file per square."""
+    return directory / "ready"
 
 
 def tidy(ocharts, directory: Path) -> list[str]:
-    """Delete squares that no installed chart reaches into any more, and all but
-    the last boats' water. With the artifact lock held."""
+    """Delete squares that no installed chart reaches into any more, and a
+    boat's water on them. With the artifact lock held."""
     named = {square_path(directory, s).name for s in wanted(ocharts.sets().values(), directory)}
     squares = [p for p in directory.glob(f"map-*{SQUARE_SUFFIX}") if p.name not in named]
-    ready = sorted(
-        directory.glob(f"map-*{READY_SUFFIX}"), key=lambda p: p.stat().st_mtime, reverse=True
-    )
-    # From before the map, one per chart set.
-    old = [p for p in directory.glob(f"*{READY_SUFFIX}") if not p.name.startswith("map-")]
-    gone = [*squares, *ready[READY_KEPT:], *old]
+    ready = [
+        p
+        for p in ready_dir(directory).glob(f"map-*{READY_SUFFIX}")
+        if p.name.removesuffix(READY_SUFFIX) + SQUARE_SUFFIX not in named
+    ]
+    # From when it was kept by trip or by chart set.
+    old = list(directory.glob(f"*{READY_SUFFIX}"))
+    gone = [*squares, *ready, *old]
     for path in gone:
         path.unlink(missing_ok=True)
     return [p.name for p in gone]

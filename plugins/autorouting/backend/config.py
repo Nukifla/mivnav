@@ -53,12 +53,17 @@ class RoutingConfig(Frozen):
     engine: Literal["mivnav", "mesh"] = "mivnav"
 
     #: Metres. Used only when a `/routing/plan` request omits `draft_m`
-    #: AND SignalK reports no draft (`routes._draft_from_signalk`). A
+    #: AND SignalK reports no draft (`boat.draft_from_signalk`). A
     #: conservative placeholder, not a real boat's draft.
     default_draft_m: float = Field(default=2.0, gt=0)
     #: Metres added to draft to get the depth the route must not go below.
     #: The skipper's to set: nothing is added unless they ask for it.
     under_keel_margin_m: float = Field(default=0.0, ge=0)
+    #: Metres. The shallowest charted depth a route may use, whatever the
+    #: draft and margin say (but never less than the draft). ``0``: draft and
+    #: margin. Set once for the boat, not per route: the map is prepared for it
+    #: ahead of any route (:mod:`.ready`).
+    safety_depth_m: float = Field(default=0.0, ge=0, le=50)
     #: Metres. HARD clearance grown onto every hard hazard (land, too
     #: shallow, obstructions) for the fine search.
     lateral_margin_m: float = Field(default=0.0, ge=0)

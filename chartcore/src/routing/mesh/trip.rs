@@ -4,8 +4,7 @@
 //! The network of ways ([`super::net`]) as one trip sees it: without what is
 //! banned, and with the trip's two ends hooked on.
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::HashMap;
 
 use rayon::prelude::*;
 
@@ -216,10 +215,15 @@ impl Trunk {
     }
 }
 
+/// Costs this close count as the same while a [`Tree`] grows, metres.
+const STEP_M: f32 = 100.0;
+
 /// Cheapest cost from one end to every anchor, and through which.
 pub(super) struct Tree {
     pub(super) cost: Vec<f32>,
     pub(super) via: Vec<u32>,
+    /// The patches it got to: a small part of a big map.
+    grown: Vec<u32>,
 }
 
 impl Tree {
@@ -238,37 +242,51 @@ impl Tree {
         let mut t = Tree {
             cost: vec![f32::INFINITY; n],
             via: vec![NONE; n],
+            grown: vec![],
         };
-        let mut heap = BinaryHeap::new();
-        // Whole decimetres order the heap: integers sort faster than floats.
-        let key = |c: f32| (c * 10.0) as u32;
+        // By cost, in steps: a patch may be looked at again when a cheaper way
+        // to it turns up within a step, but there is no order to keep up.
+        let mut steps: Vec<Vec<(u32, f32)>> = vec![];
+        let put = |steps: &mut Vec<Vec<(u32, f32)>>, p: u32, c: f32| {
+            let step = (c / STEP_M) as usize;
+            if step >= steps.len() {
+                steps.resize_with(step + 64, Vec::new);
+            }
+            steps[step].push((p, c));
+        };
         for &(p, c) in hooks {
+            t.grown.push(p);
             t.cost[p as usize] = c as f32;
-            heap.push(Reverse((key(c as f32), p)));
+            put(&mut steps, p, c as f32);
         }
-        while let Some(Reverse((k, p))) = heap.pop() {
-            let c = t.cost[p as usize];
-            if k > key(c) {
+        let mut step = 0;
+        while step < steps.len() {
+            let Some((p, c)) = steps[step].pop() else {
+                step += 1;
+                continue;
+            };
+            if c > t.cost[p as usize] {
                 continue;
             }
-            if enough.is_infinite() {
-                if let Some(rest) = last.get(&p) {
-                    enough = ((f64::from(c) + rest) * dearer) as f32;
-                }
+            if let Some(rest) = last.get(&p) {
+                enough = enough.min(((f64::from(c) + rest) * dearer) as f32);
             }
             let mut relax = |l: &Link, through: bool| {
                 let there = c + l.cost;
                 let too_far = || {
-                    let left = dist(net.anchors[l.to as usize].0, goal) as f32;
-                    enough.is_finite() && there + 0.99 * left > enough
+                    enough.is_finite()
+                        && there + 0.99 * dist(net.anchors[l.to as usize].0, goal) as f32 > enough
                 };
                 if there < t.cost[l.to as usize]
                     && (through || !trip.is_shut(p, l.to))
                     && !too_far()
                 {
+                    if t.cost[l.to as usize].is_infinite() {
+                        t.grown.push(l.to);
+                    }
                     t.cost[l.to as usize] = there;
                     t.via[l.to as usize] = p;
-                    heap.push(Reverse((key(there), l.to)));
+                    put(&mut steps, l.to, there);
                 }
             };
             for l in net.links_of(p) {
@@ -284,10 +302,14 @@ impl Tree {
     /// For every patch, the last of `trunk` on the way to it.
     pub(super) fn leaves(&self, trunk: &Ids) -> Vec<u32> {
         const UNKNOWN: u32 = NONE - 1;
-        let mut at = vec![UNKNOWN; self.via.len()];
+        let mut at = vec![NONE; self.via.len()];
+        for p in &self.grown {
+            at[*p as usize] = UNKNOWN;
+        }
         trunk.iter().for_each(|t| at[*t as usize] = *t);
         let mut chain = vec![];
-        for mut p in 0..at.len() as u32 {
+        for &p in &self.grown {
+            let mut p = p;
             while p != NONE && at[p as usize] == UNKNOWN {
                 chain.push(p);
                 p = self.via[p as usize];
@@ -311,7 +333,7 @@ impl Tree {
             let before = self.via[*p as usize];
             shared(*p) && (before == NONE || !shared(before))
         };
-        (0..self.via.len() as u32).filter(first).map(move |p| {
+        self.grown.iter().copied().filter(first).map(move |p| {
             let mut last = p;
             while shared(last) {
                 last = back.via[last as usize];

@@ -5,6 +5,7 @@
 // slice's type, its coercion (the server stores only what was ever written,
 // so any field may be absent) and the patch shape.
 
+import { createSignal } from "solid-js";
 import type { ConfigPatch, ServerConfig } from "../../../frontend/src/core/serverConfig";
 
 export const PLUGIN_ID = "autorouting";
@@ -20,6 +21,9 @@ export interface AutoroutingConfig {
   /** Metres. Fallback draft when a plan request omits `draft_m` and
    * SignalK reports none. */
   default_draft_m: number;
+  /** Metres. The shallowest charted depth a route may use (never less than
+   * the draft). `0`: draft plus `under_keel_margin_m`. */
+  safety_depth_m: number;
   /** Metres added to draft to get the shallowest depth the router uses. */
   under_keel_margin_m: number;
   /** Metres, HARD clearance kept from every charted hazard. */
@@ -87,6 +91,7 @@ export const CATZOC_MODES = ["full", "half", "depth_only", "off"] as const;
 export const AUTOROUTING_DEFAULTS: AutoroutingConfig = {
   engine: "mivnav",
   default_draft_m: 2.0,
+  safety_depth_m: 0,
   under_keel_margin_m: 0,
   lateral_margin_m: 0,
   air_draft_m: 0,
@@ -136,6 +141,9 @@ export function coerceAutoroutingConfig(raw: unknown): AutoroutingConfig {
   }
   return out as unknown as AutoroutingConfig;
 }
+
+/** Counts up when a setting of the router was saved on this screen. */
+export const [settingsSaved, noteSettingsSaved] = createSignal(0);
 
 /** This plugin's slice of a server config document (absent: the defaults). */
 export const autoroutingConfig = (config: ServerConfig | null | undefined): AutoroutingConfig =>

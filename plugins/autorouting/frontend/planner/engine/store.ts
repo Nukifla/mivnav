@@ -178,8 +178,6 @@ export function coerceLast(raw: unknown): LastPlan | null {
       }),
       speedKn: d.speedKn,
       departMs: num(d.departMs) ? d.departMs : null,
-      needM: num(d.needM) ? d.needM : null,
-      mastM: num(d.mastM) ? d.mastM : null,
       from: null,
     },
   };

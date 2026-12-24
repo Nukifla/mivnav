@@ -14,12 +14,14 @@
 //! decrypted into memory only.
 //!
 //! The opened mesh and the last boats' [`Layer`]s stay cached until
-//! [`clear_cache`]; the last boat's are kept on disk too ([`super::ready`]).
+//! [`clear_cache`]. One boat's are kept on disk too, square by square, made
+//! ahead by [`make_ready`] ([`super::ready`]).
 
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use rayon::prelude::*;
@@ -28,7 +30,8 @@ use super::cells::{self, ChartCells};
 use super::harbour::{self, Piece};
 use super::layer::{Layer, LayerParams};
 use super::passage::{self, Joined};
-use super::ready::ReadyFile;
+use super::ready::{square_file, Place, Places};
+use super::squares::{self, Square};
 use super::{Mark, Mesh, Tri, NONE, P};
 use crate::mivnav::format::{
     write_artifact_atomically_sealed, ArtifactReader, ArtifactVersions, ChartSetIdentity,
@@ -180,19 +183,23 @@ pub fn read_mesh(r: &ArtifactReader<'_>) -> Result<Mesh, FormatError> {
 /// close together ([`Mesh::sort_by_place`]).
 const BOXED: usize = 64;
 
+/// A layer, once somebody has asked for it.
+type Made = Arc<OnceLock<Arc<Layer>>>;
+/// Vertices on lines between squares.
+type Edge = Vec<[i32; 2]>;
+
 /// An opened mesh with the layers built from it so far.
 pub struct OpenMesh {
     pub mesh: Arc<Mesh>,
     /// The box round every `BOXED` triangles: low corner, high corner. Made
     /// when first asked for.
     boxes: OnceLock<Vec<[i32; 4]>>,
-    layers: Mutex<Vec<(LayerParams, Arc<Layer>)>>,
+    layers: Mutex<Vec<(LayerParams, Made)>>,
     /// Cut out round the last ends that needed it ([`harbour`]), by square.
     pieces: Mutex<Vec<([i64; 2], Arc<Piece>)>>,
-    /// Where to keep prepared ones; `None` for a mesh without a file.
-    ready: Option<ReadyFile>,
-    /// Prepared, and not on disk yet.
-    unsaved: Mutex<Option<[Arc<Layer>; 2]>>,
+    /// The squares it is made of, for their prepared layers; `None` for a
+    /// mesh without files.
+    places: Option<Places>,
 }
 
 impl OpenMesh {
@@ -202,15 +209,13 @@ impl OpenMesh {
             boxes: OnceLock::new(),
             layers: Mutex::new(vec![]),
             pieces: Mutex::new(vec![]),
-            ready: None,
-            unsaved: Mutex::new(None),
+            places: None,
         }
     }
 
-    /// The triangle at `q`, whatever it is.
-    pub(super) fn find(&self, q: P) -> Option<u32> {
+    fn boxes(&self) -> &[[i32; 4]] {
         let n = self.mesh.tris.len();
-        let boxes = self.boxes.get_or_init(|| {
+        self.boxes.get_or_init(|| {
             let around = |k: usize| {
                 let mut b = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
                 for t in &self.mesh.tris[k * BOXED..((k + 1) * BOXED).min(n)] {
@@ -223,7 +228,13 @@ impl OpenMesh {
             };
             let all = (0..n.div_ceil(BOXED)).into_par_iter();
             all.map(around).collect()
-        });
+        })
+    }
+
+    /// The triangle at `q`, whatever it is.
+    pub(super) fn find(&self, q: P) -> Option<u32> {
+        let n = self.mesh.tris.len();
+        let boxes = self.boxes();
         let [x, y] = q;
         let holds = |b: &[i32; 4]| {
             let b = b.map(f64::from);
@@ -251,58 +262,62 @@ impl OpenMesh {
         piece.1
     }
 
-    /// Do now what the first route for this boat would wait for.
-    pub fn prepare(&self, params: &LayerParams) {
-        // Trips from or to a harbour often need the relaxed one.
-        let layers = [false, true].map(|relaxed| {
+    /// Do now what the first route for this boat would wait for: strict and
+    /// relaxed, for trips from or to a harbour often need the relaxed one.
+    pub fn prepare(&self, params: &LayerParams) -> [Arc<Layer>; 2] {
+        let make = |relaxed| {
             let layer = self.layer(&LayerParams { relaxed, ..*params });
             layer.net();
             layer
-        });
-        let on_disk = layers.iter().all(|l| l.on_disk.load(Relaxed));
-        *lock(&self.unsaved) = (!on_disk).then_some(layers);
+        };
+        // Threads, not tasks: one that waits for a layer another makes must
+        // not hold up the pool that makes it.
+        std::thread::scope(|s| {
+            let relaxed = s.spawn(|| make(true));
+            let strict = make(false);
+            let relaxed = relaxed.join().unwrap_or_else(|p| resume_unwind(p));
+            [strict, relaxed]
+        })
     }
 
-    /// Keep on disk what [`Self::prepare`] had to work out. `false` when
-    /// there is nothing new.
-    pub(super) fn save_ready(&self) -> io::Result<bool> {
-        let Some(layers) = lock(&self.unsaved).take() else {
-            return Ok(false);
-        };
-        let Some(ready) = &self.ready else {
-            return Ok(false);
-        };
-        ready.save(&layers)?;
-        layers.iter().for_each(|l| l.on_disk.store(true, Relaxed));
-        Ok(true)
-    }
-
-    #[cfg(test)]
-    pub(super) fn ready(&self, params: &LayerParams) -> bool {
+    /// Is this boat's water on it known already, strict and relaxed?
+    pub fn ready(&self, params: &LayerParams) -> bool {
         let layers = lock(&self.layers);
-        layers
-            .iter()
-            .any(|(p, l)| p == params && l.net_if_made().is_some())
+        [false, true].iter().all(|relaxed| {
+            let params = LayerParams {
+                relaxed: *relaxed,
+                ..*params
+            };
+            layers
+                .iter()
+                .any(|(p, l)| *p == params && l.get().is_some_and(|l| l.net_if_made().is_some()))
+        })
     }
 
     /// The layer for one boat and its preferences, built on first use.
     pub fn layer(&self, params: &LayerParams) -> Arc<Layer> {
-        let mut layers = lock(&self.layers);
-        if let Some(i) = layers.iter().position(|(p, _)| p == params) {
-            let hit = layers.remove(i);
-            layers.push(hit);
-        } else {
-            // Make room first: two old layers and a new one is a peak nobody needs.
-            if layers.len() >= MAX_LAYERS {
-                layers.remove(0);
+        let layer = {
+            let mut layers = lock(&self.layers);
+            if let Some(i) = layers.iter().position(|(p, _)| p == params) {
+                let hit = layers.remove(i);
+                layers.push(hit);
+            } else {
+                // Make room first: two old layers and a new one is a peak nobody needs.
+                if layers.len() >= MAX_LAYERS {
+                    layers.remove(0);
+                }
+                layers.push((*params, Arc::default()));
             }
-            let kept = self.ready.as_ref();
+            layers[layers.len() - 1].1.clone()
+        };
+        let make = || {
+            let kept = self.places.as_ref();
             let layer = kept
-                .and_then(|r| r.load(&self.mesh, params))
+                .and_then(|p| p.load(&self.mesh, params))
                 .unwrap_or_else(|| Layer::new(self.mesh.clone(), *params));
-            layers.push((*params, Arc::new(layer)));
-        }
-        layers[layers.len() - 1].1.clone()
+            Arc::new(layer)
+        };
+        layer.get_or_init(make).clone()
     }
 }
 
@@ -339,67 +354,210 @@ impl CacheKey {
     }
 }
 
-/// Sets whose charts stay open.
-const MAX_CHARTS: usize = 4;
+/// Sets whose charts stay open: a file and the last few charts of each.
+const MAX_CHARTS: usize = 12;
 static CHARTS: Mutex<Vec<(CacheKey, Arc<ChartCells>)>> = Mutex::new(vec![]);
-static CACHE: Mutex<Option<(Vec<CacheKey>, Arc<OpenMesh>)>> = Mutex::new(None);
+type Held = Option<(Vec<CacheKey>, Arc<OpenMesh>)>;
+/// The squares of the last trip.
+static CACHE: Mutex<Held> = Mutex::new(None);
+/// Those round where the boat is, with its water on them ([`open_home`]):
+/// trips within them wait for nothing.
+static HOME: Mutex<Held> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The mesh now open if all of these squares are in it: only one is, and
-/// routes wait for it when another takes its place.
+/// The mesh now open that has all of these squares, if one does: routes wait
+/// for it when another takes its place.
 pub fn opened(
     squares: &[Source],
     key: Option<&ArtifactKey>,
 ) -> Result<Option<Arc<OpenMesh>>, String> {
     let wanted = CacheKey::all(squares, key)?;
-    Ok(held(&lock(&CACHE), &wanted))
+    let home = held(&lock(&HOME), &wanted);
+    Ok(home.or_else(|| held(&lock(&CACHE), &wanted)))
 }
 
-fn held(
-    cache: &Option<(Vec<CacheKey>, Arc<OpenMesh>)>,
-    wanted: &[CacheKey],
-) -> Option<Arc<OpenMesh>> {
+fn held(cache: &Held, wanted: &[CacheKey]) -> Option<Arc<OpenMesh>> {
     let (have, mesh) = cache.as_ref()?;
+    // Hundreds of each: by name first.
+    let names: HashMap<&Path, &CacheKey> = have.iter().map(|k| (&*k.path, k)).collect();
     wanted
         .iter()
-        .all(|w| have.contains(w))
+        .all(|w| names.get(&*w.path) == Some(&w))
         .then(|| mesh.clone())
 }
 
-/// Open these squares as one mesh, from the cache when the mesh last opened
-/// has them all. `Err` says why one cannot be used.
-pub fn open(squares: &[Source], key: Option<&ArtifactKey>) -> Result<Arc<OpenMesh>, String> {
+/// Open these squares as one mesh, or take the one that has them all already:
+/// the last one, or the one round the boat if it is ready for the boat with
+/// these `params`. `Err` says why one cannot be used.
+pub fn open(
+    squares: &[Source],
+    params: Option<&LayerParams>,
+    key: Option<&ArtifactKey>,
+) -> Result<Arc<OpenMesh>, String> {
     if squares.is_empty() {
         return Err("no routing mesh here".into());
     }
     let wanted = CacheKey::all(squares, key)?;
+    if let Some(home) = held(&lock(&HOME), &wanted) {
+        if params.is_none_or(|p| home.ready(p)) {
+            return Ok(home);
+        }
+    }
     let mut cache = lock(&CACHE);
     if let Some(mesh) = held(&cache, &wanted) {
         return Ok(mesh);
     }
     *cache = None;
-    let ready = ReadyFile::new(squares, key);
+    let mesh = Arc::new(read_squares(squares, key)?);
+    *cache = Some((wanted, mesh.clone()));
+    Ok(mesh)
+}
+
+/// Keep these squares open, with this boat's water on them, until told
+/// otherwise. Takes its time: `threads` is all it uses. Routes do not wait for
+/// it.
+pub fn open_home(
+    squares: &[Source],
+    params: &LayerParams,
+    threads: usize,
+    key: Option<&ArtifactKey>,
+) -> Result<(), String> {
+    let wanted = CacheKey::all(squares, key)?;
+    // Never two of them at once.
+    close_home();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads.max(1))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mesh = pool.install(|| {
+        let mesh = read_squares(squares, key)?;
+        for relaxed in [false, true] {
+            mesh.layer(&LayerParams { relaxed, ..*params }).net();
+        }
+        mesh.boxes();
+        Ok::<_, String>(mesh)
+    })?;
+    *lock(&HOME) = Some((wanted, Arc::new(mesh)));
+    Ok(())
+}
+
+/// `true` when there was one.
+pub fn close_home() -> bool {
+    lock(&HOME).take().is_some()
+}
+
+/// As [`open`], but always from disk.
+fn read_squares(squares: &[Source], key: Option<&ArtifactKey>) -> Result<OpenMesh, String> {
     let read = |s: &Source| {
         let file = open_file(&s.path, s.chart_set, key)?;
-        read_mesh(&file).map_err(|e| e.to_string())
+        let mesh = read_mesh(&file).map_err(|e| e.to_string())?;
+        let square = squares::square_in(&mesh).ok_or("mesh file: empty")?;
+        let place = Place::new(&s.path, square).ok_or("no routing mesh")?;
+        let edge = place.edge(key);
+        Ok((mesh, place, edge))
     };
-    let mut parts = squares
+    let parts = squares
         .par_iter()
         .map(read)
         .collect::<Result<Vec<_>, String>>()?;
-    let mesh = match parts.len() {
-        1 => parts.remove(0),
-        _ => super::squares::join(parts),
-    };
-    let mesh = Arc::new(OpenMesh {
-        ready,
-        ..OpenMesh::new(mesh)
+    let lines: HashMap<Square, Vec<[i32; 2]>> = parts
+        .par_iter()
+        .map(|(mesh, place, _)| (place.square, squares::on_lines(mesh)))
+        .collect();
+    let dir = &squares[0].path;
+    // Squares beside these that are not open, only for their edges.
+    let mut closed: Vec<Square> = parts
+        .iter()
+        .filter(|(_, _, edge)| edge.is_none())
+        .flat_map(|(_, place, _)| place.round.iter().copied())
+        .filter(|s| !lines.contains_key(s))
+        .collect();
+    closed.sort_unstable();
+    closed.dedup();
+    let closed: HashMap<Square, Vec<[i32; 2]>> = closed
+        .into_par_iter()
+        .filter_map(|s| Some((s, read_lines(&square_file(dir, s), key)?)))
+        .collect();
+    let fitted = parts.into_par_iter().map(|(mesh, place, edge)| {
+        let edge = edge.unwrap_or_else(|| {
+            let round = place.round.iter();
+            let all = round.filter_map(|s| lines.get(s).or_else(|| closed.get(s)));
+            let mut edge: Vec<[i32; 2]> = all
+                .flatten()
+                .copied()
+                .filter(|p| squares::on_outline(place.square, *p))
+                .collect();
+            edge.sort_unstable();
+            edge.dedup();
+            edge
+        });
+        (squares::fit(mesh, &edge), (place, edge))
     });
-    *cache = Some((wanted, mesh.clone()));
-    Ok(mesh)
+    let (fitted, about): (Vec<Mesh>, Vec<(Place, Edge)>) = fitted.unzip();
+    let (mesh, starts) = squares::join_fitted(fitted);
+    let (all, edges) = about.into_iter().unzip();
+    Ok(OpenMesh {
+        places: Some(Places {
+            key: key.copied(),
+            all,
+            starts,
+            edges,
+        }),
+        ..OpenMesh::new(mesh)
+    })
+}
+
+/// The vertices of a square that lie on lines between squares. `None` when
+/// this build cannot use the file.
+fn read_lines(path: &Path, key: Option<&ArtifactKey>) -> Option<Vec<[i32; 2]>> {
+    let file = ArtifactReader::open(path, key).ok()?;
+    if !file.header().versions.mismatches(&MESH_VERSIONS).is_empty() {
+        return None;
+    }
+    let bytes = file.find_section(SectionKind::MeshVertices).ok()??;
+    let int = |c: &[u8]| c.try_into().map_or(0, i32::from_le_bytes);
+    let all = bytes.chunks_exact(VERT_BYTES);
+    let all = all.map(|c| [int(&c[..4]), int(&c[4..])]);
+    Some(all.filter(|p| squares::on_line(*p)).collect())
+}
+
+/// Which of these squares a boat's water is not kept for (any more): their
+/// places in the list.
+pub fn not_ready(
+    squares: &[(Source, Square)],
+    params: &LayerParams,
+    key: Option<&ArtifactKey>,
+) -> Vec<usize> {
+    let kept = |(s, square): &(Source, Square)| {
+        Place::new(&s.path, *square).is_some_and(|p| p.is_ready(params, key))
+    };
+    let all = squares.par_iter().enumerate();
+    all.filter(|(_, s)| !kept(s)).map(|(i, _)| i).collect()
+}
+
+/// Work out a boat's water on the squares `wanted` and keep it on disk, beside
+/// them and protected as they are. `squares`: those, and all round them.
+/// Leaves the mesh routes use alone. How many are kept now.
+pub fn make_ready(
+    squares: &[Source],
+    wanted: &[Square],
+    params: &LayerParams,
+    key: Option<&ArtifactKey>,
+) -> Result<usize, String> {
+    if squares.is_empty() {
+        return Ok(0);
+    }
+    let mesh = read_squares(squares, key)?;
+    let layers = mesh.prepare(params);
+    let Some(places) = &mesh.places else {
+        return Ok(0);
+    };
+    places
+        .save(&layers, |s| wanted.contains(&s))
+        .map_err(|e| e.to_string())
 }
 
 fn open_file(
@@ -453,18 +611,14 @@ pub fn open_charts(
     Ok(charts)
 }
 
-/// Keep on disk, beside the mesh and protected as it is, what the last
-/// [`OpenMesh::prepare`] worked out. `false` when there is nothing new, or
-/// that mesh is not open any more.
-pub fn save_ready(squares: &[Source], key: Option<&ArtifactKey>) -> Result<bool, String> {
-    opened(squares, key)?
-        .map_or(Ok(false), |m| m.save_ready())
-        .map_err(|e| e.to_string())
+/// Let go of the last trip's squares, and of the charts unless `charts` are to
+/// stay. `true` when there were any.
+pub fn clear_cache(charts: bool) -> bool {
+    let had = charts && !std::mem::take(&mut *lock(&CHARTS)).is_empty();
+    lock(&CACHE).take().is_some() || had
 }
 
-/// Let go of the opened mesh (its file was replaced, or nobody routes).
-/// `true` when there was one.
-pub fn clear_cache() -> bool {
-    let charts = std::mem::take(&mut *lock(&CHARTS));
-    lock(&CACHE).take().is_some() || !charts.is_empty()
+/// Is a mesh kept open round the boat?
+pub fn has_home() -> bool {
+    lock(&HOME).is_some()
 }

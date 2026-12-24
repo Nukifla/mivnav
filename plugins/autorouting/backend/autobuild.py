@@ -72,7 +72,7 @@ RETRY_AFTER_FAILURE_S = 6 * 3600.0
 #: Idle time that is enough after a chart download or update.
 AFTER_CHARTS_IDLE_S = 60.0
 #: No route for this long: let go of the opened routing mesh (a few hundred
-#: MB; the next route takes about a second longer).
+#: MB; the next route takes a moment longer).
 MESH_CACHE_IDLE_S = 600.0
 
 
@@ -154,13 +154,14 @@ class AutoBuilder:
     @contextmanager
     def route_activity(self, ocharts) -> Iterator[None]:
         """Around a route request: the boat is not idle while it runs,
-        nor for the idle time after."""
+        nor for the idle time after, and the charts' background work waits."""
         self.saw_service(ocharts)
         with self._lock:
             self._active_routes += 1
             self._last_route = self._clock()
         try:
-            yield
+            with ocharts.foreground():
+                yield
         finally:
             with self._lock:
                 self._active_routes -= 1
@@ -336,7 +337,7 @@ class AutoBuilder:
     def _drop_idle_mesh(self) -> None:
         with self._lock:
             idle = not self._active_routes and self._clock() - self._last_route > MESH_CACHE_IDLE_S
-        if idle and chartcore.mesh_cache_clear():
+        if idle and chartcore.mesh_cache_clear(home=False):
             trim_heap("idle routing mesh")
 
     def _note_finished(self, runner: MivnavBuildRunner) -> None:

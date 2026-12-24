@@ -12,7 +12,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 use super::squares::{corners, square_of, Square, SIDE};
-use super::{Mesh, FLAG_CHARTED, NONE, P};
+use super::{metres_per_unit, Mesh, FLAG_CHARTED, NONE, P};
 use crate::coords::worldy_to_lat;
 
 /// Water at least so deep, decimetres: any yacht's, and that of the open sea,
@@ -168,4 +168,126 @@ pub fn way(
     }
     squares.reverse();
     Some(squares)
+}
+
+/// How far it is at least from `from` to every square water of a level leads
+/// to, by the same reckoning as [`way`] without weights: less than any real
+/// way there. World units as they are at the equator. `ends`: squares where a
+/// harbour may be shallower.
+fn spread(
+    squares: &[(Square, Vec<(u8, Joined)>)],
+    ids: &HashMap<Square, usize>,
+    level: u8,
+    from: P,
+    ends: [Square; 2],
+) -> Vec<Option<u64>> {
+    const SPOTS: usize = 64;
+    let mut out = vec![None; squares.len()];
+    let first = square_of(from.map(|v| v as i32));
+    let Some(&start) = ids.get(&first) else {
+        return out;
+    };
+    let waters = |i: usize| {
+        let (s, all) = &squares[i];
+        let any = ends.contains(s);
+        all.iter().filter(move |w| w.0 == level || any).map(|w| w.1)
+    };
+    let shrunk = |i: usize| {
+        let lat = worldy_to_lat(corners(squares[i].0)[0][1] + SIDE / 2);
+        lat.to_radians().cos()
+    };
+    let long = |a: P, b: P| (a[0] - b[0]).hypot(a[1] - b[1]);
+    // The same in every square.
+    let spots: Vec<P> = (0..SPOTS as i32).map(|b| spot([0, 0], b)).collect();
+    let apart: Vec<f64> = (0..SPOTS * SPOTS)
+        .map(|k| long(spots[k / SPOTS], spots[k % SPOTS]))
+        .collect();
+    out[start] = Some(0);
+    let mut best = vec![u64::MAX; squares.len() * SPOTS];
+    let mut heap = BinaryHeap::new();
+    for bit in bits(waters(start).fold(0, |m, w| m | w)) {
+        let d = (long(from, spot(first, bit)) * shrunk(start)) as u64;
+        best[start * SPOTS + bit as usize] = d;
+        heap.push(Reverse((d, start * SPOTS + bit as usize)));
+    }
+    while let Some(Reverse((d, at))) = heap.pop() {
+        if best[at] < d {
+            continue;
+        }
+        let (i, bit) = (at / SPOTS, (at % SPOTS) as i32);
+        let side = bit / PLACES;
+        let mut next = squares[i].0;
+        next[(side / 2) as usize] += if side % 2 == 0 { -1 } else { 1 };
+        let Some(&n) = ids.get(&next) else {
+            continue;
+        };
+        let enter = (side ^ 1) * PLACES + bit % PLACES;
+        let on = waters(n)
+            .filter(|w| w >> enter & 1 == 1)
+            .fold(0, |m, w| m | w);
+        if on == 0 {
+            continue;
+        }
+        out[n].get_or_insert(d);
+        let k = shrunk(n);
+        for o in bits(on).filter(|b| *b != enter) {
+            let d = d + (apart[enter as usize * SPOTS + o as usize] * k) as u64;
+            let there = n * SPOTS + o as usize;
+            if d < best[there] {
+                best[there] = d;
+                heap.push(Reverse((d, there)));
+            }
+        }
+    }
+    out
+}
+
+/// What a trip may have a use for.
+pub struct Useful {
+    /// The squares a way by any water could pass that is at most `dearer`
+    /// times as long as the one by open water, which most boats can take
+    /// whatever the others turn out to be. All that water leads to when there
+    /// is none by open water.
+    pub some: Vec<Square>,
+    /// Those on a way no longer than that one.
+    pub must: Vec<Square>,
+    /// No way outside `some` is shorter, metres.
+    pub bound_m: f64,
+}
+
+pub fn worth_opening(
+    squares: &[(Square, Vec<(u8, Joined)>)],
+    from: P,
+    to: P,
+    dearer: f64,
+) -> Useful {
+    let ids: HashMap<Square, usize> = squares.iter().map(|s| s.0).zip(0..).collect();
+    let ends = [from, to].map(|p| square_of(p.map(|v| v as i32)));
+    let far = |level, from| spread(squares, &ids, level, from, ends);
+    let ((open, there), back) = rayon::join(
+        || rayon::join(|| far(1, from), || far(0, from)),
+        || far(0, to),
+    );
+    let by_open = ids.get(&ends[1]).and_then(|i| open[*i]);
+    // Entering a square is where it is counted from: up to its width short.
+    let slack = u64::from(SIDE.unsigned_abs());
+    let within = |dearer: f64| {
+        let most = by_open.map_or(u64::MAX, |d| (d as f64 * dearer) as u64);
+        let mut out: Vec<Square> = squares
+            .iter()
+            .zip(there.iter().zip(&back))
+            .filter(|(_, (a, b))| {
+                a.zip(**b)
+                    .is_some_and(|(a, b)| a + b <= most.saturating_add(slack))
+            })
+            .map(|(s, _)| s.0)
+            .collect();
+        out.sort_unstable();
+        out
+    };
+    Useful {
+        some: within(dearer),
+        must: within(1.0),
+        bound_m: by_open.map_or(f64::INFINITY, |d| d as f64 * dearer * metres_per_unit(0.0)),
+    }
 }

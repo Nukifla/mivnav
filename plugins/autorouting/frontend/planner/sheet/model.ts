@@ -13,7 +13,7 @@ import type { PlanLeg, PlanMark, PlanStop } from "../types";
 import type { Device } from "./layout";
 import { daysAhead, depthText, leastOf, placeName, type Figure } from "./text";
 
-export type Box = "boat" | "save" | null;
+export type Box = "save" | null;
 
 const CLOCK_MS = 20_000;
 const SAVED_MS = 2_000;
@@ -157,13 +157,6 @@ export function createSheetModel(ctx: PlannerCtx) {
       const next = box() === b ? null : b;
       ui.select(null);
       setBox(next);
-    },
-    /** From the message that there is no way: also with the sheet shut. */
-    showBoat: (): void => {
-      ui.select(null);
-      ui.setSheet("open");
-      // After the effect above, which shuts boxes for the change of sheet.
-      queueMicrotask(() => setBox("boat"));
     },
     searchStop: (s: PlanStop): void => openSearch(ctx, { kind: "change", id: s.id }),
     hand: (): void => toggleByHand(ctx),
