@@ -26,10 +26,9 @@ with nothing to install on those devices. It keeps working without internet.
 
 - Vector charts (S-57/ENC) with S-52 symbols: buoys, beacons, sector lights,
   soundings, depth areas and a safety contour for your draught.
-- Day, dusk and night palettes, plus a theme editor.
+- Day, dusk, night and satellite themes, plus a theme editor.
 - OpenStreetMap basemap and satellite imagery. Download the regions you sail
   in to use them offline.
-- OpenSeaMap seamarks as an overlay.
 
 **Navigation**
 
@@ -82,9 +81,9 @@ You install all of them from the settings.
   <img src="docs/screenshots/dashboard.webp" width="36%" alt="Phone dashboard: depth and wind">
 </p>
 
-**At night**, in the dusk palette:
+**At night**, in the dusk theme:
 
-![Dusk palette](docs/screenshots/dusk.webp)
+![Dusk theme](docs/screenshots/dusk.webp)
 
 **The chart library**, where you install and update charts:
 
