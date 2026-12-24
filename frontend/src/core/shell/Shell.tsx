@@ -136,6 +136,7 @@ export const Shell: Component<ShellProps> = (p) => {
   });
 
   createEffect(on(ctx.barAsked, () => bars.set(NAV, 2), { defer: true }));
+  createEffect(on(ctx.foldAsked, () => bars.fold(), { defer: true }));
   createEffect(() => p.state.setTopUsed(bars.low() + (measured() ? insets().top : 0)));
   onCleanup(() => p.state.setTopUsed(0));
 

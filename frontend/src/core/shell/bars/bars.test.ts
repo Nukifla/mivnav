@@ -124,16 +124,17 @@ function boat() {
   const alarms: Alarms = { rows: list, unaccepted: () => list().some((r) => !r.accepted()), spoken: () => "" };
   const [active, setActive] = createSignal(true);
   const [most, setMost] = createSignal<0 | 2>(2);
+  const [height, setHeight] = createSignal(680);
   const no = () => null;
   const nav = {
     kind: "anchor", active, stale: no, now: () => 0, dropping: () => false, dragging: () => false, outM: () => 20, limitM: () => 40, furthestM: () => 30,
     bearingDeg: no, wantedM: no, droppedMs: no,
   } as unknown as AnchorNav as NavSource;
   return createRoot((dispose) => {
-    const b = createBars({ sources: () => [nav], alarms, rect: () => ({ left: 0, top: 0, width: 390, height: 680 }), coarse: () => true, phone: () => true, most, ready: () => true, motion: createMotion(0, undefined, env) });
+    const b = createBars({ sources: () => [nav], alarms, rect: () => ({ left: 0, top: 0, width: 390, height: height() }), coarse: () => true, phone: () => true, most, ready: () => true, motion: createMotion(0, undefined, env) });
     const open = () => [b.scene().open, b.scene().size];
     const order = () => Object.entries(b.scene().pose).sort((x, y) => x[1].x + x[1].nl - y[1].x - y[1].nl).map(([k]) => k);
-    return { b, dispose, row, setList, setActive, setMost, open, order };
+    return { b, dispose, row, setList, setActive, setMost, setHeight, open, order };
   });
 }
 
@@ -199,6 +200,28 @@ describe("who is open", () => {
     expect(t.open()).toEqual([null, 0]);
     t.setList([]); // the danger is over: as it was before
     expect(t.open()).toEqual([NAV, 1]);
+    t.dispose();
+  });
+  test("a route started while the bar is big begins as a tab", () => {
+    const t = boat();
+    t.b.set(NAV, 2);
+    t.b.fold();
+    expect(t.open()).toEqual([null, 0]);
+    t.setActive(false);
+    t.b.set(NAV, 1); // nothing there to open
+    t.b.fold();
+    t.setActive(true);
+    expect(t.open()).toEqual([null, 0]);
+    t.dispose();
+  });
+  test("a tab's plate follows a room of another height, though the tab stays put", () => {
+    const t = boat();
+    t.b.set(NAV, 0);
+    const el = { style: {} as Record<string, string> } as unknown as HTMLElement;
+    createRoot(() => t.b.track(NAV, el, (p) => ({ transform: `translateY(${p.h - t.b.room().height}px)` })));
+    expect(el.style.transform).toBe(`translateY(${TAB - 680}px)`);
+    t.setHeight(758);
+    expect(el.style.transform).toBe(`translateY(${TAB - 758}px)`);
     t.dispose();
   });
   test("under an open dashboard the route is a tab, an alarm still opens", () => {

@@ -90,6 +90,8 @@ export function createFollow(deps: {
   /** The boat's fix, or null. */
   boat: () => GeoPoint | null;
   notify?: (n: Notice) => void;
+  /** Another route is about to be followed, from this screen. */
+  starting?: () => void;
 }): FollowControls {
   const { client } = deps;
   const notify = (n: Notice) => deps.notify?.(n);
@@ -138,6 +140,7 @@ export function createFollow(deps: {
       return "asked";
     }
     const i = followStartIndex(deps.boat(), route.waypoints);
+    deps.starting?.();
     return (await activate(route, i, `Following ${followName(route)}`)) ? "started" : "failed";
   };
 

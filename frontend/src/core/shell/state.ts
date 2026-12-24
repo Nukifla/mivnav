@@ -33,6 +33,7 @@ export function createShellState(d: ShellDeps): ShellState {
   const [topUsed, setTopUsed] = createSignal(0);
   const [isOpen, setIsOpen] = createSignal(false);
   const [barAsked, setBarAsked] = createSignal(0);
+  const [foldAsked, setFoldAsked] = createSignal(0);
   const [request, setRequest] = createSignal<{ tab: string; n: number }>();
   const open = createMotion(0, SPRING.sheet);
   const [stage, setStage] = deviceSetting<0 | 1>("shell.shelfStage", { coerce: (raw) => (raw === 0 ? 0 : 1) });
@@ -94,6 +95,8 @@ export function createShellState(d: ShellDeps): ShellState {
         setBarAsked((n) => n + 1);
       },
       barAsked,
+      foldBar: () => void setFoldAsked((n) => n + 1),
+      foldAsked,
       corner,
       topUsed,
       size,

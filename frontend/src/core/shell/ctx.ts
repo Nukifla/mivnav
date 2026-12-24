@@ -60,6 +60,10 @@ export interface ShellCtx {
   showBar: () => void;
   /** Bumped by `showBar`. */
   barAsked: Accessor<number>;
+  /** Make that bar a tab: a route is about to be followed. */
+  foldBar: () => void;
+  /** Bumped by `foldBar`. */
+  foldAsked: Accessor<number>;
   /** The chart's corner buttons and the menu. */
   corner: Corner;
   /** Px the bar and the alarms take at the top, at rest. */
