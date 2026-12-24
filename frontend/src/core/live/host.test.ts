@@ -75,6 +75,7 @@ function harness(opts: { spawn?: "ok" | "throws" | "slow"; hold?: boolean } = {}
       if (this.dead) return;
       if (!this.loaded) return void this.queue.push(m);
       if (m.t === "ping") return this.send({ t: "pong" });
+      if (m.t === "wake") return this.engine?.wake();
       if (m.t === "ack") return opts.hold ? void this.heldAcks++ : this.engine?.ack();
       this.engine?.dispose();
       this.engine = null;

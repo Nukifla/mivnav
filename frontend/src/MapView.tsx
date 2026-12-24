@@ -79,6 +79,8 @@ import { skipEmptyLayers } from "./core/map/skipEmptyLayers";
 import { sparseGeojson } from "./core/map/sparseGeojson";
 import { slidingPicture } from "./core/map/slidingPicture";
 import { hasHoles, loadTilesAhead, spreadOf } from "./core/map/tileAhead";
+import { retryTiles } from "./core/map/tileRetry";
+import { onWake } from "./core/wake";
 import { installAtonIconLoader } from "./core/style/atonIcons";
 import { ensureNodataPattern, NODATA_PATTERN_ID } from "./core/style/nodataPattern";
 import { TEXT_FONT } from "./core/style/expr";
@@ -1080,6 +1082,20 @@ const MapView: Component<MapViewProps> = (props) => {
       }),
     );
     installQuietWrites(map);
+    const tileRetry = retryTiles(map);
+    onCleanup(tileRetry.dispose);
+    onCleanup(onWake(tileRetry.recover));
+    // Back up, that is: the first connect of all has lost nothing.
+    let wasUp = false;
+    createEffect(
+      on(
+        () => props.signalk.linkDownSince() === null,
+        (up) => {
+          if (up && wasUp) tileRetry.recover();
+          wasUp ||= up;
+        },
+      ),
+    );
     // The shell may be up already: open with the boat's last place in the
     // middle of what it leaves visible.
     const syncPane = () => setPane({ width: container.clientWidth, height: container.clientHeight });

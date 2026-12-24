@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { createCatalog } from "./core/catalog";
 import { createScreenWakeLock } from "./core/wakeLock";
@@ -289,6 +289,16 @@ const App: Component = () => {
   // subscribes to it. See signalk.ts.
   const signalk = createSignalK();
   onCleanup(ochartsDevice.start(signalk.linkDownSince));
+  // The server is back: don't sit out the catalog's retry wait.
+  createEffect(
+    on(
+      () => signalk.linkDownSince() === null,
+      (up) => {
+        if (up && catalog.error() !== "") catalog.refresh();
+      },
+      { defer: true },
+    ),
+  );
   // The collision alarm's off/show/tell is the boat's (server config), set
   // from the rail or the palette for every screen and SignalK at once.
   const cpaMode = createCpaModeControl(
