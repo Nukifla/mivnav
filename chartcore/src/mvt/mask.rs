@@ -35,6 +35,8 @@ const OUTLINED_AREA_LAYERS: &[&str] = &[
     "OBSTRN", "WRECKS", //
     // industrial.ts / lndmrk.ts / sbdare.ts
     "SILTNK", "PRDARE", "LNDMRK", "SBDARE", //
+    // objects.ts
+    "CHTOBJ", //
     // chartStyle.ts unfiltered line layers
     "UNSARE", "DRGARE", "SLCONS",
 ];

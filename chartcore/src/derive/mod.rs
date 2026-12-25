@@ -13,6 +13,7 @@ pub mod hazards;
 pub mod industrial;
 pub mod lights;
 pub mod lndmrk;
+pub mod objects;
 pub mod restricted;
 pub mod sbdare;
 pub mod stations;
@@ -42,6 +43,7 @@ pub fn apply(cell: &mut Cell) {
 /// Run all derived-fact computations, resolving ATON point symbols against
 /// the S-52 lookup tables when provided. Idempotent.
 pub fn apply_with(cell: &mut Cell, s52: Option<&S52Data>) {
+    objects::unify_inland_names(cell); // first: the rest match on the names
     depth_area_range(cell);
     contour_prev(cell); // after depth_area_range: reads derived drval1
     contour_native_scamin(cell);
@@ -57,12 +59,14 @@ pub fn apply_with(cell: &mut Cell, s52: Option<&S52Data>) {
     lndmrk::apply(cell);
     sbdare::apply(cell);
     stations::apply(cell);
+    objects::apply(cell);
     aton::apply(cell, s52);
     // AFTER aton (mtxkkkom): a light's position star is withheld when a
     // co-located feature already marks the point, via aton's `sym_s`.
     lights::apply(cell);
     aid_group::apply(cell); // settings-independent LNAM_REFS/co-location join
     scamin(cell, s52); // last: reads the CS-derived `dispcat`
+    objects::open_at_sheet_edges(cell); // last: copies the finished facts
 }
 
 /// `drval1`/`drval2` for depth and dredged areas (see module docs).
@@ -190,10 +194,10 @@ const DEFAULT_POINT_SCAMIN: i64 = 45_000;
 /// invisible. See docs/architecture/derive-facts.md.
 const DEFAULT_AREA_SYMBOL_SCAMIN: i64 = 350_000;
 
-/// How far past its cell's compilation scale an uncharted `LNDARE` point
-/// stays visible. OpenCPN's Super SCAMIN multiplier (`s52plib.cpp:10903`),
-/// also where its `s57chart::GetNormalScaleMax` ends a cell's normal range.
-const LAND_POINT_SCAMIN_FACTOR: i64 = 4;
+/// How far past its cell's compilation scale an `LNDARE` point or an object of
+/// `objects` without a charted SCAMIN stays visible. OpenCPN's Super SCAMIN
+/// multiplier (`s52plib.cpp:10903`), also where its `s57chart::GetNormalScaleMax` ends a cell's normal range.
+const CELL_SCALE_SCAMIN_FACTOR: i64 = 4;
 
 /// SCAMIN as a *gate*, emitted only for features S-52 may hide; a charted
 /// SCAMIN wins, a non-exempt point symbol without one gets the synthetic
@@ -219,6 +223,12 @@ fn scamin(cell: &mut Cell, s52: Option<&S52Data>) {
             {
                 DEFAULT_POINT_SCAMIN
             }
+            None if objects::is_land_detail(&f.acronym) => DEFAULT_POINT_SCAMIN,
+            // everything else `objects` draws belongs to its own chart's scale,
+            // or borders and radar ranges cover the overview
+            None if cell_scale > 0 && f.attributes.contains_key("cls") => {
+                i64::from(cell_scale) * CELL_SCALE_SCAMIN_FACTOR
+            }
             None if renders_as_symbol(f) => DEFAULT_AREA_SYMBOL_SCAMIN,
             None => continue,
         };
@@ -242,7 +252,7 @@ fn land_point_scamin(f: &Feature, cell_scale: u32) -> Option<i64> {
     }
     f.scamin
         .map(i64::from)
-        .or_else(|| (cell_scale > 0).then(|| i64::from(cell_scale) * LAND_POINT_SCAMIN_FACTOR))
+        .or_else(|| (cell_scale > 0).then(|| i64::from(cell_scale) * CELL_SCALE_SCAMIN_FACTOR))
 }
 
 /// A non-point feature a CS procedure resolved a `sym` onto (e.g. RESTRN01's
@@ -267,16 +277,19 @@ fn scamin_exempt(f: &Feature, s52: &S52Data) -> bool {
         Some(Geometry::Areas(_)) => &[LupTable::PlainBoundaries, LupTable::SymbolizedBoundaries],
         None => return true, // nothing rendered, nothing to gate
     };
+    let mut known = false;
     for table in tables {
         let Some(lup) = s52.find_lup(*table, &f.acronym, &f.attributes) else {
             continue; // this setting has no row for the class: abstain
         };
+        known = true;
         if !(lup.disp_prio == 1 || lup.display_cat == "displaybase") {
             return false; // some setting renders it as an ordinary gated object
         }
     }
-    // unresolvable class or every resolved table exempts: safe to exempt
-    true
+    // every resolved table exempts, or a class unknown to all of them, which is
+    // only worth gating when `objects` draws it anyway
+    known || !f.attributes.contains_key("cls")
 }
 
 #[cfg(test)]

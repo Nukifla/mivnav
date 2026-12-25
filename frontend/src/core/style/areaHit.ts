@@ -51,6 +51,7 @@ export const AREA_LABEL_POINT_CLASSES: ReadonlySet<string> = new Set([
   "SBDARE",
   "LNDMRK",
   "SEAARE",
+  "CHTOBJ",
 ]);
 
 /**

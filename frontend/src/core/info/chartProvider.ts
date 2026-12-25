@@ -13,6 +13,7 @@ import { createSectorLightGlyph, type LightSegment } from "./SectorLightGlyph";
 import { createChartIconStack, type AidLayerSprite } from "./ChartSpriteIcon";
 import { lightFlareRotationDeg } from "../style/aidsHazards";
 import { isAreaHitLayerId } from "../style/areaHit";
+import { OBJECT_LAYER, objectClass } from "../style/objects";
 import { iconRoleColors, paletteColors, type S52Table } from "../style/colors";
 import { isIsolatedDangerProps } from "../style/isolatedDanger";
 import { lightHasOwnSymbol, sectorAngles } from "../style/sectorGate";
@@ -71,15 +72,31 @@ const CLASS_PRIORITY: Record<string, InfoPriority> = {
   WRECKS: "hazard",
   OBSTRN: "hazard",
   UWTROC: "hazard",
+  OFSPLF: "hazard",
+  PILPNT: "hazard",
+  HULKES: "hazard",
+  WATTUR: "hazard",
+  GATCON: "hazard",
   ATON: "aid",
   LIGHTS: "aid",
   TOPMAR: "aid",
   DAYMAR: "aid",
+  RTPBCN: "aid",
+  FOGSIG: "aid",
+  RADRFL: "aid",
+  NAVLNE: "aid",
+  RECTRC: "aid",
+  NEWOBJ: "aid",
   RESARE: "regulated",
   ACHARE: "regulated",
   CTNARE: "regulated",
   MIPARE: "regulated",
   DMPGRD: "regulated",
+  DWRTPT: "regulated",
+  TWRTPT: "regulated",
+  RCTLPT: "regulated",
+  SPLARE: "regulated",
+  OSPARE: "regulated",
   SOUNDG: "depth",
   DEPCNT: "depth",
   COALNE: "land",
@@ -146,7 +163,11 @@ function precisionOf(type: string): InfoPrecision {
  * questions. See docs/architecture/chart-info-provider.md ("hitId"). */
 function hitId(feature: MapGeoJSONFeature): string {
   const props = feature.properties ?? {};
+  // An area cut at a sheet's edge has its border as a line of its own
+  // (chartcore objects.rs): only the drawing facts tell the two apart.
+  const drawing = feature.sourceLayer === OBJECT_LAYER;
   const stable = Object.keys(props)
+    .filter((k) => !drawing || k === "cls" || isS57Attr(k))
     .sort()
     .map((k) => `${k}=${String(props[k])}`)
     .join("");
@@ -661,7 +682,7 @@ export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvide
         label: "Chart",
         rows: [
           { label: "Chart set", value: setId },
-          { label: "Object class", value: sourceLayer },
+          { label: "Object class", value: objectClass(sourceLayer, props) },
         ],
       });
       return {
@@ -741,7 +762,7 @@ function collectChartHits(
       rcid,
     };
     if (interior) payload.interiorOnly = true;
-    const ownPriority: InfoPriority = danger ? "danger" : (CLASS_PRIORITY[sourceLayer] ?? "context");
+    const ownPriority: InfoPriority = danger ? "danger" : (CLASS_PRIORITY[objectClass(sourceLayer, props)] ?? "context");
     if (interior) interiorOnly.set(id, ownPriority);
     const hit: InfoHit = {
       providerId: CHART_PROVIDER_ID,

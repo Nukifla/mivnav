@@ -381,7 +381,7 @@ fn resare02(restrn: Option<&[i64]>, catrea: &[i64]) -> (&'static str, &'static s
 /// RESTRN01 (S52CondRules.cpp:1535-1611) → the stacked `sym_cs`, `None`
 /// when RESTRN is absent. icon names, with the same arm merging
 /// (and the same reasoning) as [`resare02`] above.
-fn restrn01(restrn: Option<&[i64]>) -> Option<&'static str> {
+pub(super) fn restrn01(restrn: Option<&[i64]>) -> Option<&'static str> {
     let restrn = restrn?;
     let has = |vals: &[i64]| restrn.iter().any(|r| vals.contains(r));
     let (entry, anchor) = (has(&[7, 8, 14]), has(&[1, 2]));

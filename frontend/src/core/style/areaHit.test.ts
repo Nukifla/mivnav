@@ -325,6 +325,7 @@ describe("AREA_LABEL_POINT_CLASSES mirrors chartcore's wants_label_point", () =>
       for (const lit of arm[1].matchAll(/"([A-Z_0-9]+)"/g)) rust.add(lit[1]);
     }
     expect(rust.size).toBeGreaterThan(10);
+    rust.add("CHTOBJ"); // the shared layer: any object with a symbol or label
     expect([...AREA_LABEL_POINT_CLASSES].sort()).toEqual([...rust].sort());
   });
 });

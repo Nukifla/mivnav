@@ -125,10 +125,11 @@ fn golden_tile_z10_overview_is_decluttered() {
         assert_eq!(archive().tile(10, x, y).unwrap(), None, "{x}/{y}");
     }
 
-    // 38 object-class layers before the drop; the 5 fully-gated ones (ATON,
-    // DAYMAR, DEPCNT, LIGHTS, SOUNDG) are dropped whole at z10, leaving 33.
-    assert_eq!(tile.layers.len(), 33);
-    for gone in ["ATON", "DEPCNT", "LIGHTS", "SOUNDG"] {
+    // The fully-gated layers (ATON, CHTOBJ, DAYMAR, DEPCNT, LIGHTS, SOUNDG) are
+    // dropped whole at z10.
+    let kept: Vec<&str> = tile.layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(kept.len(), 24, "{kept:?}");
+    for gone in ["ATON", "CHTOBJ", "DEPCNT", "LIGHTS", "SOUNDG"] {
         assert!(
             tile.layer(gone).is_none(),
             "{gone} is SCAMIN-hidden at z10 and must be dropped off the wire"
@@ -201,6 +202,7 @@ fn golden_tile_z16_center() {
     assert_eq!(
         got,
         vec![
+            ("CHTOBJ", 1), // the magnetic variation
             ("COALNE", 1),
             ("CTNARE", 1),
             ("DEPARE", 3),
@@ -208,7 +210,6 @@ fn golden_tile_z16_center() {
             ("DRGARE", 3),
             ("FAIRWY", 1),
             ("LNDARE", 1),
-            ("MAGVAR", 1),
             ("M_COVR", 1),
             ("M_NPUB", 1),
             ("M_NSYS", 1),

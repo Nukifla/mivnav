@@ -1,0 +1,5 @@
+<!-- Drawn for mivnav by chartcore/scripts/draw_icons.py. GPL-2.0-only. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="12" height="11" viewBox="0 0 12 11">
+  <path d="M2 5A4 4 0 0 1 10 5Z" fill="none" stroke="#808080" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M6 5V7.4M6 7.4L2.6 10.2M6 7.4V10.2M6 7.4L9.4 10.2" fill="none" stroke="#808080" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
