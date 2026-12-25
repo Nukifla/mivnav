@@ -15,12 +15,12 @@ use super::recolor::RecolorError;
 // `CARGO_MANIFEST_DIR`: the pyo3 wheel on the Pi has no source tree to read at serve time.
 include!(concat!(env!("OUT_DIR"), "/s52_icons.rs"));
 
-/// Every vendored base icon's name, in sorted order.
+/// Every base icon's name, in sorted order.
 pub fn icon_names() -> impl Iterator<Item = &'static str> {
     EMBEDDED_ICONS.iter().map(|(name, _)| *name)
 }
 
-/// Is `name` a TEMPORARY placeholder rather than real vendored artwork?
+/// Is `name` a TEMPORARY placeholder rather than a real drawing?
 /// Always false today; see docs/architecture/aton-icon-loading.md for why
 /// the mechanism is kept anyway.
 pub fn is_placeholder(name: &str) -> bool {
@@ -38,16 +38,15 @@ pub fn load_icon(name: &str) -> Result<String, RecolorError> {
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(_, svg)| (*svg).to_string())
-        .ok_or_else(|| RecolorError::Xml(format!("{name}.svg: no such vendored icon")))
+        .ok_or_else(|| RecolorError::Xml(format!("{name}.svg: no such symbol")))
 }
 
 pub fn is_parametric(svg: &str) -> bool {
-    svg.contains("COLORING{}")
+    super::recolor::is_paintable(svg)
 }
 
-/// `id="PREFIX_n"` embedded in `svg` — first in document order (mirrors
-/// genicons.py's `re.search` first-match semantics; equivalent here because
-/// no vendored icon reorders content after the id via `<defs>`/`<use>`).
+/// `id="PREFIX_n"` embedded in `svg` — the S-57 shape number a drawing
+/// stands for, first in document order.
 fn embedded_shape_id(svg: &str) -> Option<(String, u32)> {
     let doc = roxmltree::Document::parse(svg).ok()?;
     for node in doc.descendants() {
@@ -79,8 +78,7 @@ pub fn embedded_shape_class(svg: &str) -> Option<String> {
 }
 
 /// `(prefix, id) -> base icon name`, scanned from every embedded icon
-/// ([`icon_names`]). Ambiguous ids (e.g. `BCNSHP_1`) resolve deterministically
-/// by sorted filename order, first claimant wins — see
+/// ([`icon_names`]). One drawing per id, the first by name — see
 /// docs/architecture/icon-key-addressing.md.
 fn build_table() -> HashMap<(String, u32), String> {
     let mut table = HashMap::new();
@@ -101,7 +99,7 @@ fn table() -> &'static HashMap<(String, u32), String> {
 
 /// Mirrors `derive::aton`'s fallback for a missing S-57 attribute
 /// (`BOYSHP`->5/spar, `BCNSHP`->5/pile, `TOPSHP`->3/sphere), reused when the
-/// attribute is present but names a shape id with no vendored artwork —
+/// attribute is present but names a shape id with no drawing —
 /// see docs/architecture/icon-key-addressing.md.
 fn default_id(prefix: &str) -> u32 {
     match prefix {
@@ -113,7 +111,7 @@ fn default_id(prefix: &str) -> u32 {
 }
 
 /// Base icon name for `PREFIX/id`, falling back to [`default_id`]'s shape
-/// when `id` has no vendored artwork.
+/// when `id` has no drawing.
 pub fn shape_icon(prefix: &str, id: u32) -> Option<&'static str> {
     let t = table();
     t.get(&(prefix.to_string(), id))
@@ -142,12 +140,20 @@ mod tests {
 
     #[test]
     fn missing_shape_id_falls_back_to_the_class_default() {
-        // BOYSHP=8 (ice-buoy) has no vendored artwork.
+        // BOYSHP=8 (ice-buoy) has no drawing.
         assert_eq!(shape_icon("BOYSHP", 8), shape_icon("BOYSHP", 5));
     }
 
     #[test]
-    fn bcnshp_1_collision_resolves_to_perch() {
-        assert_eq!(shape_icon("BCNSHP", 1), Some("perch"));
+    fn no_two_drawings_claim_the_same_shape_id() {
+        let mut ids: Vec<_> = EMBEDDED_ICONS
+            .iter()
+            .filter_map(|(_, svg)| embedded_shape_id(svg))
+            .collect();
+        let count = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), count);
+        assert_eq!(shape_icon("BCNSHP", 1), Some("stake"));
     }
 }

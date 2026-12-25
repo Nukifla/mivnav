@@ -11,7 +11,7 @@
 // outline line and the clearance/name symbols, same split as
 // cablesPipelines.ts's line/symbol builder pair.
 //
-// No `BRIDGE01` icon (no vendored artwork — chartcore/src/derive/bridges.rs's
+// No `BRIDGE01` icon (no artwork — chartcore/src/derive/bridges.rs's
 // doc), so no fill either: chartsymbols.xml's own BRIDGE row has no `AC(...)`
 // fill instruction, only `LS(SOLD,w,CHGRD)` — a real ENC doesn't wash the
 // bridge area, just outlines it. Disp-prio "Hazards" in chartsymbols.xml
@@ -48,13 +48,9 @@ export function bridgesLineLayers(add: AddLayer, source: string, settings: Chart
 export function bridgesSymbolLayers(add: AddLayer, source: string, settings: ChartSettings): void {
   const C = paletteColors(settings.palette);
   const halo = haloPaint(settings.palette);
-  // Same font as the reference's own `label-bridge` (aidsHazards.ts's own
-  // ATON-label comment already notes s57-style.json's italic layers are
-  // label-sea/label-region/label-tunnel/label-bridge).
   const nameItalic = themeFonts(settings.palette).italic ?? TEXT_FONT;
 
-  // Vertical clearance marker — vendored `clearance`/`clearance-safe` icons
-  // (chartcore/assets/s52-icons/), reused rather than new artwork. Any
+  // Vertical clearance marker — the `clearance`/`clearance-safe` symbols. Any
   // geometry: this is the ONLY thing a point-charted bridge draws, which is
   // exactly what makes it visible as a POI, matching the report.
   add(PRIO.SYM_HAZARD, "BRIDGE", {
@@ -75,7 +71,7 @@ export function bridgesSymbolLayers(add: AddLayer, source: string, settings: Cha
 
   // Name label — OBJNAM/NOBJNM ride the tile untouched (see this file's
   // header); NOBJNM (the national-language name) wins when both are
-  // present, matching the reference's own `coalesce(NOBJNM, OBJNAM)`.
+  // present.
   add(PRIO.SYM_HAZARD, "BRIDGE", {
     id: `${source}-bridge-label`,
     type: "symbol",

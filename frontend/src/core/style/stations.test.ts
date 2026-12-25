@@ -178,7 +178,7 @@ describe("RDOCAL channel number: COMCHA is free text", () => {
     expect(textAt({ COMCHA: "16A" })).toBe("16A");
   });
 
-  test("a bracketed list value is unwrapped (s57-style.json's own hedge)", () => {
+  test("a bracketed list value is unwrapped ", () => {
     expect(textAt({ COMCHA: "[16]" })).toBe("16");
   });
 

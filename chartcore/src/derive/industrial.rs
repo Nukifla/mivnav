@@ -21,7 +21,7 @@ pub fn apply(cell: &mut Cell) {
             }
             ("SILTNK", _, true) => {
                 let catsil = f.attr("CATSIL").and_then(AttrValue::as_int);
-                // Old sheet's CONVIS pairs merge here (one vendored icon each,
+                // Old sheet's CONVIS pairs merge here (one icon each,
                 // port-map.json) except SILBUI11/01, which map to two
                 // different icons, so CATSIL=1 keeps its CONVIS branch.
                 let sym = match catsil {

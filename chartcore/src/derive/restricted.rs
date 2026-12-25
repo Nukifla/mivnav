@@ -15,13 +15,13 @@
 //!
 //! `sym`/`sym_cs` and `lc` are two DIFFERENT namespaces that happen to share
 //! spellings (`CTYARE51` names both a centred symbol and a dashed
-//! boundary) — every `sym`/`sym_cs` is a vendored icon name
+//! boundary) — every `sym`/`sym_cs` is a icon name
 //! (`icons::resolve`, `port-map.json`); every `lc` is still the old
 //! chartsymbols.xml token (patterns have no pivot, a separate migration).
 //!
 //! Divergences: D5 anchoring-restricted areas get `lc=ACHRES51` (reference:
 //! RESARE51); D8 CATREA 27/28 emit no `sym`. Full per-class RCID provenance,
-//! the FAIRWY/MARCUL/CTSARE/FERYRT/PILBOP reasoning, and why each vendored
+//! the FAIRWY/MARCUL/CTSARE/FERYRT/PILBOP reasoning, and why each
 //! icon was (or wasn't) chosen: docs/architecture/restricted-areas-derive.md.
 
 use crate::model::{AttrValue, Cell, Feature, Geometry};
@@ -183,7 +183,7 @@ pub fn apply(cell: &mut Cell) {
             // since Group carries no `txt` field for any other class.
             ("TSSLPT", true, _) => Group {
                 sym: Some(if f.attr("ORIENT").is_some() {
-                    // Real vendored icon (module doc above), not the old
+                    // Real icon (module doc above), not the old
                     // chartsymbols.xml TSSLPT51 token.
                     "TSS-arrow"
                 } else {
@@ -230,14 +230,14 @@ pub fn apply(cell: &mut Cell) {
                 bwid: Some(1),
                 dpri: 3,
             },
-            // Real vendored icon (module doc above), not the old sheet's
+            // Real icon (module doc above), not the old sheet's
             // MARCUL02 token.
             ("MARCUL", _, true) => point_sym("marine-farm", 4),
             // FSHFAC: chartsymbols.xml's Symbolized area rows
             // (SY(FSHFAC02|03);LC(NAVARE51)) with the Plain rows' grey
             // boundary (LS(DASH,1,CHGRD)); the AP() pattern fill is skipped
             // like MARCUL's. CATFIF=1 is fish stakes (FSHFAC03), the rest
-            // traps/weirs/tunny nets (FSHFAC02). Vendored art: `stake`,
+            // traps/weirs/tunny nets (FSHFAC02). art: `stake`,
             // `fish`. Area-only Line rows (LC(FSHFAC02)) are not drawn.
             ("FSHFAC", true, _) => Group {
                 sym: Some(fshfac_sym(f)),
@@ -260,7 +260,7 @@ pub fn apply(cell: &mut Cell) {
             ("FERYRT", true, _) => {
                 let catfry2 = f.attr("CATFRY").and_then(AttrValue::as_int) == Some(2);
                 Group {
-                    // Real vendored icon (module doc above), constant
+                    // Real icon (module doc above), constant
                     // regardless of branch — FRYARE51/52 differ only by
                     // colour in the old sheet, which the boundary carries.
                     sym: Some("ferry"),
@@ -340,7 +340,7 @@ fn point_sym(sym: &'static str, dpri: i64) -> Group {
 
 /// RESARE02 (S52CondRules.cpp:1382-1532) → (sym, lc, dpri). `restrn`: `None`
 /// = attribute absent (Continuation D), `Some` = the exploded list (possibly
-/// empty, behaving like "only unknown values"). `sym` is a vendored icon
+/// empty, behaving like "only unknown values"). `sym` is a icon
 /// name, `lc` still a chartsymbols.xml token — see the module doc and
 /// docs/architecture/restricted-areas-derive.md for the icon-merging rationale.
 fn resare02(restrn: Option<&[i64]>, catrea: &[i64]) -> (&'static str, &'static str, i64) {
@@ -379,7 +379,7 @@ fn resare02(restrn: Option<&[i64]>, catrea: &[i64]) -> (&'static str, &'static s
 }
 
 /// RESTRN01 (S52CondRules.cpp:1535-1611) → the stacked `sym_cs`, `None`
-/// when RESTRN is absent. Vendored icon names, with the same arm merging
+/// when RESTRN is absent. icon names, with the same arm merging
 /// (and the same reasoning) as [`resare02`] above.
 fn restrn01(restrn: Option<&[i64]>) -> Option<&'static str> {
     let restrn = restrn?;
@@ -636,7 +636,7 @@ mod tests {
         assert_eq!(s(&f, "sym").as_deref(), Some("TSSRON51"));
         assert_eq!(s(&f, "sym_cs").as_deref(), Some("no-entry"));
 
-        // TSSLPT: ORIENT present -> oriented arrow (real vendored icon), no
+        // TSSLPT: ORIENT present -> oriented arrow (real icon), no
         // INFORM caption
         let f = derive(area("TSSLPT", &[("ORIENT", AttrValue::Float(90.0))]));
         assert_eq!(s(&f, "sym").as_deref(), Some("TSS-arrow"));
@@ -768,7 +768,7 @@ mod tests {
         );
 
         // FERYRT: CATFRY branch, no CS() call, no Point row. `sym` is the
-        // constant vendored "ferry" regardless of branch (module doc); only
+        // constant "ferry" regardless of branch (module doc); only
         // the boundary colour tracks CATFRY.
         let f = derive(area("FERYRT", &[]));
         assert_eq!(

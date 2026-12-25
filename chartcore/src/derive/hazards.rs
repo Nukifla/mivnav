@@ -167,8 +167,7 @@ fn point_symbol(
 ) -> (Option<&'static str>, bool, &'static str) {
     match class {
         "WRECKS" => {
-            // LUP-direct row: CATWRK=3 -> "foul", a deliberate divergence
-            // from s57-style.json (user call 2026-07-29). See
+            // LUP-direct row: CATWRK=3 -> "foul" (user call 2026-07-29). See
             // docs/architecture/derive-facts.md ("CATWRK=3 row").
             if catwrk == Some(3) {
                 return (Some("foul"), false, "standard");
@@ -215,7 +214,7 @@ fn point_symbol(
             // OBSTRN — LUP-direct rows bypass the CS (chartsymbols.xml
             // Simplified OBSTRN block; dispcat per specs-12.md §1.3).
             // `SY(FLTHAZ02)` (booms and anything WATLEV=floating) resolves to
-            // the vendored `obstruction` — see [`obstrn_area`]'s note.
+            // the `obstruction` symbol — see [`obstrn_area`]'s note.
             match catobs {
                 Some(7) => return (Some("foul"), false, "standard"),
                 Some(8) | Some(10) => return (Some("obstruction"), false, "base"),
@@ -248,7 +247,7 @@ fn point_symbol(
 
 /// OBSTRN area table → (sym, lsty, fill, snd, dispcat).
 ///
-/// `SY(FLTHAZ02)` row (CATOBS 8/10, WATLEV=7) emits the vendored
+/// `SY(FLTHAZ02)` row (CATOBS 8/10, WATLEV=7) emits the
 /// `obstruction`, not the unrenderable `FLTHAZ02` token — see
 /// docs/architecture/derive-facts.md ("SY(FLTHAZ02) row").
 fn obstrn_area(

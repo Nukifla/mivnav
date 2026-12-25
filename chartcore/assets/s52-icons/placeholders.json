@@ -8,7 +8,7 @@
     "exempt from role substitution.",
     "",
     "WHAT A PLACEHOLDER WAS. A stand-in for a chartsymbols.xml symbol with no",
-    "vendored quantenschaum equivalent, so the chart kept drawing the symbol",
+    "drawing of its own, so the chart kept drawing the symbol",
     "mid-migration. `icons::pack::render_with` short-circuited them past all",
     "compositing and recolouring, which is why they could not follow the",
     "theme --- the second half of the 'un-themed magenta' report.",

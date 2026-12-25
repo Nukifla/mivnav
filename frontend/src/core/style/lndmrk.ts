@@ -50,7 +50,7 @@ export function lndmrkSymbolLayers(add: AddLayer, source: string, settings: Char
       "text-field": ["get", "txt"],
       "text-size": 11,
       // Upright, deliberately, unlike SEAARE/ATON's italic: land features read
-      // upright, water/hydrographic names italic (s57-style.json agrees).
+      // upright, water/hydrographic names italic, as on paper charts.
       "text-font": themeFonts(settings.palette).upright ?? TEXT_FONT,
       "text-offset": [1, 0.6],
       "text-optional": true,

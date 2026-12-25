@@ -158,7 +158,7 @@ fn golden_tile_z10_overview_is_decluttered() {
 
     // the restricted-group areas resolved their group schema (RESARE is not
     // SCAMIN-gated, so it survives at the overview). `no-entry` is the
-    // vendored icon name the old chartsymbols.xml ENTRES51 token now maps to
+    // icon name the old chartsymbols.xml ENTRES51 token now maps to
     // (chartcore/assets/s52-icons/port-map.json).
     let resare = tile.layer("RESARE").unwrap();
     assert!(resare

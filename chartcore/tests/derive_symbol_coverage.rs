@@ -47,7 +47,7 @@ use chartcore::model::{AttrValue, Cell, CellMeta, Feature, Geometry, Polygon};
 // ---------------------------------------------------------------------------
 
 /// Symbol values `derive/` still emits that resolve to NOTHING — not real
-/// vendored artwork, not even a traced chartsymbols.xml stand-in.
+/// artwork, not even a traced chartsymbols.xml stand-in.
 ///
 /// These are not an oversight of the port: neither is a `<symbol>` in
 /// chartsymbols.xml, so there is no HPGL to trace and never was, and the old
@@ -63,7 +63,7 @@ use chartcore::model::{AttrValue, Cell, CellMeta, Feature, Geometry, Polygon};
 /// * `DGPS01DRFSTA01` and `FLTHAZ02` were RENAMED onto artwork that already
 ///   existed. chartsymbols.xml's *Paper* row for RDOSTA CATROS=10 spells out
 ///   what its *Simplified* row's run-together name meant (`SY(RDOSTA02);
-///   TX('DGPS')`), and `s57-style.json`'s own OBSTRN layer routes the FLTHAZ02
+///   TX('DGPS')`), and the port map routes the FLTHAZ02
 ///   rows to `obstruction`.
 /// * `DANGER53` and `LOWACC03` became real drawn artwork under their own token
 ///   name — see [`expected::DRAWN_AS_TOKEN`] and each SVG's header.
@@ -73,7 +73,7 @@ use chartcore::model::{AttrValue, Cell, CellMeta, Feature, Geometry, Polygon};
 /// missing drawing — S-52 invokes it as an area PATTERN (`AP`), never a point
 /// symbol — so emitting the bare token 404'd `/api/icons/FOULGND1.svg` and drew
 /// a question mark on the chart. Its three `derive::hazards` sites now emit the
-/// vendored `foul`: `s57-style.json`'s OBSTRN layer sends CATOBS 6/7 there
+/// `foul`: CATOBS 6/7 are foul ground
 /// (which [`obstrn_area`]'s own doc already stated as the rule), and
 /// `port-map.json` carries `OBSTRN11 -> foul` at `confidence: high` for the
 /// same rows. WRECKS CATWRK=3 goes there too, as a recorded divergence — see
@@ -740,7 +740,7 @@ fn every_symbol_derive_can_emit_resolves() {
          NO_ARTWORK should shed that entry.\n\
          If a name is EXTRA on the left, a new emit site was added with \
          nothing to draw it: either map it in assets/s52-icons/port-map.json \
-         and emit the vendored name, or add artwork for it under \
+         and emit the name, or add artwork for it under \
          chartcore/assets/s52-icons/."
     );
 }
@@ -760,13 +760,13 @@ fn every_no_artwork_symbol_is_still_actually_emitted() {
 }
 
 /// Resolving is necessary but NOT sufficient: a name can resolve to real
-/// vendored artwork and still be the WRONG artwork, if it names one of the
+/// artwork and still be the WRONG artwork, if it names one of the
 /// **parametric ATON shape assets**.
 ///
 /// Those are the `COLORING{}` base icons (`icons::catalog::is_parametric` —
 /// `barrel`, `cylinder`, `tower`, `can`, `conical`, `spar`, …): buoy bodies,
 /// beacon bodies and topmark shapes, whose S-57 names are shape words from
-/// `s57.py`'s `BOYSHP`/`BCNSHP`/`TOPSHP` domains. They exist only to be
+/// the S-57 `BOYSHP`/`BCNSHP`/`TOPSHP` domains. They exist only to be
 /// addressed through `derive::aton`'s COMPOSED numeric form
 /// (`BOYSHP/6/0/3`), which picks the colour/pattern variant. Named bare by
 /// any other module they render the uncoloured template — so a tank farm
@@ -792,7 +792,7 @@ fn no_derive_symbol_names_a_bare_parametric_icon() {
         "\nderive/ emits bare PARAMETRIC ATON shape names: {offenders:?}\n\
          These render the uncoloured buoy/beacon/topmark template, not the \
          land structure the emitting class means.\n\
-         Pick a non-parametric vendored icon (the `-lmk` variants exist for \
+         Pick a non-parametric icon (the `-lmk` variants exist for \
          exactly this: tower-lmk, cairn-lmk, cross-lmk) and record the change \
          in assets/s52-icons/port-map.json."
     );
@@ -838,7 +838,7 @@ mod expected {
         "PRCARE51", "RESARE51",
     ];
 
-    /// Symbols with no vendored equivalent, TRACED from chartsymbols.xml's
+    /// Symbols with no equivalent, TRACED from chartsymbols.xml's
     /// own HPGL (`port-map.json`'s `gap` block). They keep their token as
     /// their icon name and DO resolve.
     pub const TRACED_AS_TOKEN: &[&str] = &[
@@ -848,7 +848,7 @@ mod expected {
     ];
 
     /// Symbols whose artwork was DRAWN for mivnav (jt task lppokvtq) rather
-    /// than renamed onto a vendored equivalent, so they keep the S-52 token as
+    /// than renamed onto a equivalent, so they keep the S-52 token as
     /// their icon name — `port-map.json`'s `drawn` block, files in
     /// `assets/s52-icons/` proper.
     ///
@@ -932,7 +932,7 @@ fn no_unexpected_chartsymbols_token_in_derive_sources() {
         extra.is_empty(),
         "unported chartsymbols.xml token(s) in chartcore/src/derive: {extra:?}\n\
          Map each in chartcore/assets/s52-icons/port-map.json and emit the \
-         vendored icon name instead — the old raster sprite atlas is the one \
+         icon name instead — the old raster sprite atlas is the one \
          thing that could draw these, and it is being retired."
     );
     assert!(
@@ -969,7 +969,7 @@ fn all_derive_modules_are_scanned() {
 /// at a name `icons::resolve` cannot answer for would make the rename it
 /// prescribes impossible, and this says so at the map rather than at the
 /// twentieth call site.
-/// The vendored icon names `port-map.json`'s `port` block prescribes.
+/// The icon names `port-map.json`'s `port` block prescribes.
 fn port_map_target_icons() -> BTreeSet<String> {
     let map = include_str!("../assets/s52-icons/port-map.json");
     let port = map
@@ -1005,7 +1005,7 @@ fn every_port_map_target_icon_resolves() {
 }
 
 /// The other half of the port: `port-map.json` prescribing a rename is only
-/// worth anything if `derive/` actually emits the vendored name. Two entries
+/// worth anything if `derive/` actually emits the name. Two entries
 /// Note this passes on the target ICON, not on the source token, which is
 /// what lets three misfiled `port` entries through harmlessly: `FERYRT01`/
 /// `FERYRT02` -> `ferry` and `RESARE51` -> `no-entry` name `lc` line patterns
@@ -1021,7 +1021,7 @@ fn every_port_map_target_icon_is_actually_emitted() {
         .collect();
     assert!(
         missing.is_empty(),
-        "port-map.json renames onto these vendored icons but derive/ never \
+        "port-map.json renames onto these icons but derive/ never \
          emits them — an emit site was missed by the port, or the map entry \
          describes an `lc` line pattern rather than a symbol: {missing:?}"
     );

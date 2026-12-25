@@ -154,7 +154,7 @@ fn with_viewbox(svg: &str) -> String {
 // water, not a build warning; this enumeration is what catches that.
 
 /// The S-57 attribute domain for each numeric prefix — the FULL legal id
-/// range, not just ids with vendored artwork ([`catalog::shape_icon`] falls
+/// range, not just ids with drawn artwork ([`catalog::shape_icon`] falls
 /// back to the class default). Erring low would silently drop real coverage.
 #[cfg(test)]
 fn shape_domain(prefix: &str) -> std::ops::RangeInclusive<u32> {
@@ -182,9 +182,7 @@ fn numeric_entries(
             continue;
         };
         if !catalog::is_parametric(&base_svg) {
-            // A non-parametric base has no `COLORING{}`; `resolve_numeric`
-            // requires one, so this id could never resolve via the numeric
-            // form anyway (besom_point_up/_down ARE packed, via their own literal key instead).
+            // Fixed art, the same whatever the colour (besom_point_up/_down ARE packed, via their own literal key instead).
             continue;
         }
         if prefix == "TOPSHP" {
@@ -197,60 +195,42 @@ fn numeric_entries(
                 Err(e) => errors.push(format!("{key}: {e}")),
             }
         }
-        let combos = match recolor::legal_combinations(icon, &base_svg) {
-            Ok(c) => c,
-            Err(e) => {
-                errors.push(format!("{icon}: legal_combinations: {e}"));
-                continue;
-            }
-        };
-        for (pattern, colours) in combos {
-            let Some(colour_ids) = colour_words_to_ids(&colours) else {
-                continue; // a blank segment — aton.rs's raw_list never emits one
-            };
-            push_numeric_key(prefix, id, mode, pattern, &colour_ids, out, errors);
-        }
-
-        // legal_combinations never repeats a colour across segments, but a
-        // real chart can (US5OAKIQ's TOPSHP/19/6/4,4 border pattern) — pack
-        // every "all segments same colour" variant too, for real (pattern, count) pairs.
-        let structural = match recolor::structural_patterns(&base_svg) {
+        let splits = match recolor::splits(&base_svg) {
             Ok(s) => s,
             Err(e) => {
-                errors.push(format!("{icon}: structural_patterns: {e}"));
+                errors.push(format!("{icon}: {e}"));
                 continue;
             }
         };
-        let pool = palette::colours_for(icon);
-        for (pattern, sections) in structural {
-            for &n in &sections {
-                if n < 2 {
-                    continue; // n==1 (uniform) is already covered above
-                }
-                for &word in pool.iter().flatten() {
-                    let Some(id_) = palette::colour_id_for_name(word) else {
-                        continue;
-                    };
-                    let colour_ids = vec![id_; n];
-                    push_numeric_key(prefix, id, mode, pattern, &colour_ids, out, errors);
+        for (pattern, count) in splits {
+            // One colour throughout (charts do repeat one: TOPSHP/19/6/4,4)…
+            for (colour, ..) in palette::OBJECT_COLOURS {
+                push_numeric_key(
+                    prefix,
+                    id,
+                    mode,
+                    pattern,
+                    &vec![*colour; count],
+                    out,
+                    errors,
+                );
+            }
+            // …and every alternating pair of the colours marks are painted in.
+            if count > 1 {
+                for a in MARK_COLOURS {
+                    for b in MARK_COLOURS.into_iter().filter(|b| *b != a) {
+                        let ids: Vec<u32> = [a, b].into_iter().cycle().take(count).collect();
+                        push_numeric_key(prefix, id, mode, pattern, &ids, out, errors);
+                    }
                 }
             }
         }
     }
 }
 
-/// Colour WORDS to numeric S-57 ids, or `None` if any segment is blank — a
-/// blank segment only occurs at `s == 1` in [`palette::colour_combinations`]'
-/// output, which `aton.rs`'s numeric `raw_list` scheme never emits.
+/// White, black, red, green, yellow: the IALA mark colours.
 #[cfg(test)]
-fn colour_words_to_ids(colours: &[Option<&'static str>]) -> Option<Vec<u32>> {
-    let ids: Option<Vec<u32>> = colours
-        .iter()
-        .copied()
-        .map(|c| c.and_then(palette::colour_id_for_name))
-        .collect();
-    ids.filter(|v| !v.is_empty())
-}
+const MARK_COLOURS: [u32; 5] = [1, 2, 3, 4, 6];
 
 #[cfg(test)]
 fn push_numeric_key(
@@ -266,8 +246,6 @@ fn push_numeric_key(
         None => 0,
         Some(p) => match palette::pattern_id_for_name(p) {
             Some(id) => id,
-            // e.g. "cross" — no numeric COLPAT id, unreachable via
-            // aton.rs's numeric form (see the module doc).
             None => return,
         },
     };
@@ -296,8 +274,7 @@ const BASE_LITERAL_KEYS: &[&str] = &[
     // dir_buoyage_symbol
     "dir-buoyage-a",
     "dir-buoyage-b",
-    // light_vessel_symbol's colour words (palette::COLOUR_BUCKETS' buoy
-    // bucket, which `light_float` belongs to, plus "x" — the raw-COLOUR-
+    // light_vessel_symbol's colour words (plus "x" — the raw-COLOUR-
     // unrecognised fallback `resolve_word` degrades to "no colour")
     "light_float/white",
     "light_float/black",
@@ -429,7 +406,7 @@ mod tests {
     /// `light_stack` (`Role::Light`), not fall through to the `Role::Base`
     /// default `role_for_key` used to give them — the exact bug that task
     /// fixed (neither `light.svg` nor `floodlight.svg` has a
-    /// `.basepoint`/`.baseline`, so a `Role::Base` render silently fell back
+    /// `.waterline`/`.stem`, so a `Role::Base` render silently fell back
     /// to `(w/2, h)`, bottom-centre).
     ///
     /// This exercises the REAL production path (`render`/`role_for_key`),
@@ -532,13 +509,13 @@ mod tests {
         // symbols — `render` (the on-demand icon endpoint's own function) must
         // NOT run them through `composite::stack`'s pivot-centred padding, or
         // the returned canvas would no longer repeat seamlessly at its own
-        // declared width. Pin the exact vendored dimensions (cable.svg
-        // 14.645x4, pipeline.svg 12x4 — lssxoxyr's own measurements) so a
+        // declared width. Pin the exact drawn dimensions (cable.svg
+        // 12x4, pipeline.svg 12x4 — lssxoxyr's own measurements) so a
         // future accidental re-routing through `base_stack` fails loudly
         // (padding a canvas out to make its pivot the centre always changes
         // its size unless the pivot already IS the centre, which neither of
         // these happens to be).
-        for (key, width, height) in [("cable", "14.645", "4"), ("pipeline", "12", "4")] {
+        for (key, width, height) in [("cable", "12", "4"), ("pipeline", "12", "4")] {
             let svg = render(key).unwrap();
             assert!(
                 svg.contains(&format!("viewBox=\"0 0 {width} {height}\"")),
@@ -559,11 +536,11 @@ mod tests {
         let recoloured = render("pipeline,808080").unwrap();
         assert!(recoloured.contains("#808080"), "{recoloured}");
         assert!(
-            !recoloured.contains(crate::icons::palette::VENDORED_WARNING_MAGENTA),
+            !recoloured.contains(crate::icons::palette::WARNING_MAGENTA),
             "{recoloured}"
         );
         assert_eq!(
-            day.replace(crate::icons::palette::VENDORED_WARNING_MAGENTA, "#808080"),
+            day.replace(crate::icons::palette::WARNING_MAGENTA, "#808080"),
             recoloured,
         );
     }
@@ -581,12 +558,12 @@ mod tests {
         let recoloured = render("TSS-arrow,c545c3").unwrap();
         assert!(recoloured.contains("#c545c3"), "{recoloured}");
         assert!(
-            !recoloured.contains(crate::icons::palette::VENDORED_WARNING_MAGENTA),
+            !recoloured.contains(crate::icons::palette::WARNING_MAGENTA),
             "{recoloured}"
         );
         // Same canvas/pivot/silhouette — only the colour differs.
         assert_eq!(
-            day.replace(crate::icons::palette::VENDORED_WARNING_MAGENTA, "#c545c3"),
+            day.replace(crate::icons::palette::WARNING_MAGENTA, "#c545c3"),
             recoloured,
         );
     }
@@ -697,7 +674,7 @@ mod tests {
     }
 
     /// The base/overlay pairs `derive::aton` emits for real charted aids,
-    /// one per distinct body shape the vendored artwork draws differently
+    /// one per distinct body shape the drawn artwork draws differently
     /// (leaning vs upright, tall vs short).
     const REAL_PAIRS: &[(&str, &str)] = &[
         ("BOYSHP/1/0/4", "TOPSHP/1/0/0"),     // conical, leans
@@ -761,11 +738,7 @@ mod tests {
         // the real US5OAKIQ-fixture-derived ones chartcore/tests/
         // derive_phase5.rs pins (TOPSHP/19/6/4,4 and TOPSHP/24/6/3,3 — a
         // real chart repeating the SAME colour across a 2-segment `border`
-        // pattern, which legal_combinations' own adjacent-must-differ
-        // enumeration would never generate on its own — see the
-        // `structural_patterns`-based pass in `numeric_entries`) — must all
-        // be present, and legal_combinations must not have rejected a
-        // single one of them structurally.
+        // pattern) must all be present.
         let (entries, errors) = day_catalog();
         assert!(errors.is_empty(), "unexpected pack errors: {errors:?}");
         let keys: std::collections::BTreeSet<&str> =
@@ -832,11 +805,11 @@ mod tests {
     }
 
     /// The traced-HPGL placeholders must be drawn at the SAME scale as the
-    /// vendored/drawn artwork they sit beside on the chart (jt task qqqxqskl).
+    /// drawn artwork they sit beside on the chart (jt task qqqxqskl).
     ///
     /// They were generated at ~1/25 of a chartsymbols.xml HPGL unit, which is
     /// ~1.27x the presentation library's OWN bitmap px for the same symbol and
-    /// about TWICE the vendored quantenschaum set — so every one of them drew
+    /// about TWICE the size of the other symbols — so every one of them drew
     /// roughly double the size of its neighbours (user report). The whole set
     /// was scaled x0.5; `DANGER01` is the one placeholder with an exact sibling
     /// to pin that against — it and `DANGER51`/`DANGER52` are the SAME dotted
@@ -854,7 +827,7 @@ mod tests {
     /// it that way is a REFINEMENT, not a regression. What must never come
     /// back is the 2x it had.
     #[test]
-    fn placeholder_scale_matches_the_vendored_set_danger01_vs_danger51() {
+    fn placeholder_scale_matches_the_drawn_set_danger01_vs_danger51() {
         fn view_width(key: &str) -> f64 {
             let svg = render(key).unwrap();
             let vb = svg.split("viewBox=\"").nth(1).expect("viewBox");
@@ -869,7 +842,7 @@ mod tests {
             "DANGER01 is {placeholder} units wide against {drawn} for the same \
              danger ellipse drawn as real artwork (DANGER51) — ratio {ratio:.2}, \
              outside the 0.75-1.33 same-scale-family band. The placeholder set \
-             is out of scale with the vendored artwork again"
+             is out of scale with the drawn artwork again"
         );
     }
 }
@@ -890,7 +863,7 @@ mod roles_tests {
     use crate::icons::roles;
 
     /// Every key `render` serves that is NOT in `day_catalog`'s numeric/
-    /// literal-overlay space: the 136 non-parametric vendored icons (the
+    /// literal-overlay space: the 136 non-parametric drawn icons (the
     /// whole literal-art surface — `arc-*` light sectors, the compass rose,
     /// the landmark glyphs, the `cable`/`pipeline` line patterns), plus the
     /// `light`/`floodlight` colour words, which are the only keys that reach
@@ -974,7 +947,7 @@ mod roles_tests {
 
         // A floor, not an exact count — the enumeration is allowed to grow.
         assert!(
-            checked > 5000,
+            checked > 4500,
             "only round-tripped {checked} keys, expected the whole catalogue"
         );
         println!("round-tripped {checked} keys byte-identically");
@@ -1082,7 +1055,7 @@ mod roles_tests {
     /// `ink` is the outline of every parametric buoy — the role a dark
     /// palette lives or dies on, and the one that is hardcoded in
     /// `recolor.rs` rather than sitting in a table. Pin that it actually
-    /// comes out, alongside `paper` (the basepoint disc) and a real S-57
+    /// comes out, alongside `paper` (the position ring) and a real S-57
     /// COLOUR role.
     #[test]
     fn a_parametric_buoy_carries_ink_paper_and_its_colour_roles() {
@@ -1151,10 +1124,7 @@ mod roles_tests {
         // Without an override, the same art carries the role instead.
         let plain = render_with("TSS-arrow", ColourMode::Roles).unwrap();
         assert!(plain.contains(roles::WARN_MAGENTA), "{plain}");
-        assert!(
-            !plain.contains(palette::VENDORED_WARNING_MAGENTA),
-            "{plain}"
-        );
+        assert!(!plain.contains(palette::WARNING_MAGENTA), "{plain}");
     }
 
     /// The placeholder worklist is CLOSED (xytoltso). Nothing is exempt from

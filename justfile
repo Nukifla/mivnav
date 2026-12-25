@@ -94,7 +94,7 @@ kill-port port:
 # Exit code is the source of truth, not LSP diagnostics.
 
 # All verify gates.
-check: fmt-check check-s52-sync test-deploy test-chartcore check-backend-layering test-backend check-frontend check-frontend-layering test-frontend test-plugins
+check: fmt-check check-s52-sync check-icons test-deploy test-chartcore check-backend-layering test-backend check-frontend check-frontend-layering test-frontend test-plugins
 
 # backend: the module-dependency chain (kernel < features < composition root)
 # is held by import-linter contracts in backend/.importlinter. A stray import up
@@ -155,6 +155,10 @@ test-backend: sync-chartcore-if-stale
 # PATH; self-skips per-test if either is missing rather than failing.
 check-crosscheck: sync-chartcore-if-stale
     cd {{ backend }} && uv run pytest -c pyproject.toml -m crosscheck ../plugins/weather/backend/tests/test_weather_grid_crosscheck.py
+
+# The chart symbols are what draw_icons.py draws.
+check-icons:
+    python3 {{ justfile_directory() }}/chartcore/scripts/draw_icons.py --check
 
 # frontend: typecheck (tsc --noEmit) — any plugin under plugins/ included
 check-frontend: plugins-link

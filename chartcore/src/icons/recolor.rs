@@ -1,29 +1,29 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! The recolor pass itself: a Rust port of quantenschaum/mapping's
-//! `scripts/genicons.py`, which paints the `fill`/`outline`/`inline`/
-//! `baseline`/`basepoint` CSS-classed regions of a base icon SVG (vendored
-//! to `chartcore/assets/s52-icons/`) with a chosen colour per pattern
-//! segment. Unlike genicons.py's text-substitution, this builds a real CSS
-//! stylesheet and hands the whole SVG to `usvg` to resolve and bake down.
-//! Cascade-ordering rationale, base-role defaults, and the
-//! `structural_patterns` vs. `legal_combinations` split: see
+//! Paints the coloured shapes: buoys, beacons, topmarks, lights.
+//!
+//! Such a drawing (`scripts/draw_icons.py`) has no colours of its own, only
+//! classes: what a path is (`area`, `stripe`, `edge`, `stem`, `waterline`)
+//! and which section it belongs to (`uniform`, or `horizontal-0-2` for the
+//! first of two horizontal bands). [`recolor_variant_with`] writes one
+//! stylesheet for the wanted colours and lets `usvg` bake it in. See
 //! docs/architecture/s52-icon-recolor.md.
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::fmt::Write as _;
 
 use super::{palette, roles, ColourMode};
 
+/// The section every coloured shape has: all of it, one colour.
+const WHOLE: &str = "uniform";
+
 #[derive(Debug)]
 pub enum RecolorError {
-    /// The base SVG has no `COLORING{}` placeholder — it isn't a
-    /// parametric icon (see [`super::catalog::is_parametric`]).
+    /// Fixed art: it has no section to paint (see [`super::catalog::is_parametric`]).
     NotParametric,
-    /// `pattern`/`colours` doesn't correspond to any segment classes the
-    /// base SVG actually defines (e.g. asking for a 3-way split on an
-    /// icon that only has a 2-way `horizontal` split).
+    /// The drawing has no such split of this pattern.
     UnknownVariant {
         pattern: Option<String>,
         sections: usize,
@@ -35,11 +35,11 @@ pub enum RecolorError {
 impl fmt::Display for RecolorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RecolorError::NotParametric => write!(f, "base icon has no COLORING{{}} placeholder"),
+            RecolorError::NotParametric => write!(f, "this symbol has fixed colours"),
             RecolorError::UnknownVariant { pattern, sections } => write!(
                 f,
-                "no {sections}-section {} variant in this base icon",
-                pattern.as_deref().unwrap_or("uniform")
+                "this symbol has no {} split into {sections}",
+                pattern.as_deref().unwrap_or(WHOLE)
             ),
             RecolorError::Xml(m) => write!(f, "SVG XML parse error: {m}"),
             RecolorError::Svg(m) => write!(f, "usvg parse error: {m}"),
@@ -49,212 +49,137 @@ impl fmt::Display for RecolorError {
 
 impl std::error::Error for RecolorError {}
 
-/// Every `{pattern}{segment}{total}` class token (e.g. `horizontal02`) in
-/// the document's `class` attributes for the given `pattern` — mirrors
-/// genicons.py's `findall(rf" {p}\d(\d)", svg)` via structured parsing
-/// instead of a raw-text regex.
-fn pattern_sections(doc: &roxmltree::Document, pattern: &str) -> BTreeSet<usize> {
-    let mut sections = BTreeSet::new();
-    for node in doc.descendants() {
-        let Some(class) = node.attribute("class") else {
-            continue;
-        };
-        for tok in class.split_whitespace() {
-            let Some(rest) = tok.strip_prefix(pattern) else {
-                continue;
-            };
-            let bytes = rest.as_bytes();
-            if bytes.len() == 2 && bytes.iter().all(u8::is_ascii_digit) {
-                sections.insert((bytes[1] - b'0') as usize);
+/// Every section named in the drawing, as `(pattern, how many sections)`;
+/// `(None, 1)` stands for [`WHOLE`].
+fn sections(svg: &str) -> Result<BTreeSet<(Option<&'static str>, usize)>, RecolorError> {
+    let doc = roxmltree::Document::parse(svg).map_err(|e| RecolorError::Xml(e.to_string()))?;
+    let words = doc
+        .descendants()
+        .filter_map(|n| n.attribute("class"))
+        .flat_map(str::split_whitespace);
+    Ok(words
+        .filter_map(|word| {
+            if word == WHOLE {
+                return Some((None, 1));
             }
+            let mut parts = word.split('-');
+            let name = parts.next()?;
+            let pattern = palette::PATTERNS.iter().find(|p| p.name == name)?.name;
+            let count = parts.nth(1)?.parse().ok()?;
+            Some((Some(pattern), count))
+        })
+        .collect())
+}
+
+/// Can this drawing be painted at all?
+pub fn is_paintable(svg: &str) -> bool {
+    sections(svg).is_ok_and(|s| s.contains(&(None, 1)))
+}
+
+/// The pattern splits this drawing has, for [`super::pack`]'s enumeration.
+pub fn splits(svg: &str) -> Result<Vec<(Option<&'static str>, usize)>, RecolorError> {
+    Ok(sections(svg)?.into_iter().collect())
+}
+
+/// The look of every part before any section is coloured.
+fn base_sheet(ink: &str, paper: &str) -> String {
+    format!(
+        ".area{{fill:none;stroke:none}}\
+         .stripe{{fill:none;stroke:{ink};stroke-width:0.45}}\
+         .edge{{fill:none;stroke:{ink};stroke-width:0.4;stroke-linejoin:round}}\
+         .stem{{fill:none;stroke:{ink};stroke-width:0.55}}\
+         .waterline{{fill:{paper};stroke:{ink};stroke-width:0.55}}"
+    )
+}
+
+/// The hex to paint `word` with, or its role sentinel. An S-57 object colour
+/// wins over a light colour of the same name (docs/architecture/icon-role-sentinels.md).
+fn paint(word: &str, mode: ColourMode) -> Option<&'static str> {
+    let object = palette::colour_hex(word);
+    match mode {
+        ColourMode::Day => object.or_else(|| palette::light_colour_hex(word)),
+        ColourMode::Roles if object.is_some() => roles::object_colour(word),
+        ColourMode::Roles => {
+            palette::light_colour_hex(word).and_then(|_| roles::light_colour(word))
         }
     }
-    sections
 }
 
-/// Whether any element carries the literal `uniform` class. genicons.py
-/// assumes this unconditionally; we assert it so a base icon missing the
-/// class fails loudly instead of silently rendering blank.
-fn has_uniform_class(doc: &roxmltree::Document) -> bool {
-    doc.descendants().any(|n| {
-        n.attribute("class")
-            .is_some_and(|c| c.split_whitespace().any(|t| t == "uniform"))
-    })
-}
-
-/// All `(pattern, sections)` this base icon structurally supports —
-/// `uniform` always included, plus whichever of [`palette::PATTERNS`] have
-/// matching class tokens in the document.
-fn available_patterns(doc: &roxmltree::Document) -> Vec<(Option<&'static str>, BTreeSet<usize>)> {
-    let mut out = vec![(None, BTreeSet::from([1]))];
-    for p in palette::PATTERNS.iter().flatten() {
-        let sections = pattern_sections(doc, p);
-        if !sections.is_empty() {
-            out.push((Some(*p), sections));
-        }
-    }
-    out
-}
-
-/// A `(pattern, per-segment colours)` combination, as generated by
-/// [`legal_combinations`].
-pub type Combination = (Option<&'static str>, Vec<Option<&'static str>>);
-
-/// The `(pattern, segment-counts)` this base SVG structurally supports,
-/// exposed for [`super::pack`] without [`legal_combinations`]'s colour-choice
-/// filtering — a real chart can encode combinations that filter would never
-/// generate. See docs/architecture/s52-icon-recolor.md.
-pub fn structural_patterns(
-    base_svg: &str,
-) -> Result<Vec<(Option<&'static str>, BTreeSet<usize>)>, RecolorError> {
-    let doc = roxmltree::Document::parse(base_svg).map_err(|e| RecolorError::Xml(e.to_string()))?;
-    Ok(available_patterns(&doc))
-}
-
-/// Every legal `(pattern, colours)` combination genicons.py would have
-/// pre-baked for `icon`'s base SVG — its own `colors_for`/`patterns_for`/
-/// `product`+filter pipeline, ported. Used by tests to spot-check parity
-/// against the upstream reference output; `resolve` (in
-/// `chartcore::icons`) generates on demand and does not enumerate.
-pub fn legal_combinations(icon: &str, base_svg: &str) -> Result<Vec<Combination>, RecolorError> {
-    let doc = roxmltree::Document::parse(base_svg).map_err(|e| RecolorError::Xml(e.to_string()))?;
-    let pool = palette::colours_for(icon);
-    let mut out = Vec::new();
-    for (pattern, sections) in available_patterns(&doc) {
-        for s in sections {
-            for combo in palette::colour_combinations(&pool, s) {
-                out.push((pattern, combo));
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// Recolor `base_svg` (one of `chartcore/assets/s52-icons/*.svg`'s raw
-/// text) for `pattern` (`None` = uniform/no-pattern) with `colours` — one
-/// entry per segment (`colours.len()` is the section count; `None` means
-/// "leave this segment at the invisible/base default", matching
-/// genicons.py's `filter(bool, cs)` skipping blank colours when building
-/// per-segment overrides). Returns the fully resolved, self-contained SVG
-/// (`usvg`-normalized: no `<style>`/`class` left, every shape's paint
-/// baked in).
+/// [`recolor_variant_with`] in the day colours.
 pub fn recolor_variant(
-    base_svg: &str,
+    svg: &str,
     pattern: Option<&str>,
     colours: &[Option<&str>],
 ) -> Result<String, RecolorError> {
-    recolor_variant_with(base_svg, pattern, colours, ColourMode::Day)
+    recolor_variant_with(svg, pattern, colours, ColourMode::Day)
 }
 
-/// [`recolor_variant`], on a chosen colour surface.
-///
-/// In [`ColourMode::Roles`] every hex this function would write is replaced
-/// by its [`roles`] sentinel — the generator is the one place that knows
-/// each colour's ROLE (which table a colour word came from, and that the
-/// four hardcoded base-role hexes below are `ink`/`paper`), so the sentinel
-/// is emitted here rather than reverse-engineered from the rendered output.
-/// Nothing else changes: the same stylesheet, the same `usvg` pass, the same
-/// bytes everywhere a colour is not involved.
+/// Paint a coloured shape: one colour per section of `pattern` (`None` = the
+/// whole shape), `None` for a section that stays see-through. In
+/// [`ColourMode::Roles`] every colour is written as its [`roles`] sentinel.
 pub fn recolor_variant_with(
-    base_svg: &str,
+    svg: &str,
     pattern: Option<&str>,
     colours: &[Option<&str>],
     mode: ColourMode,
 ) -> Result<String, RecolorError> {
-    if !base_svg.contains("COLORING{}") {
+    let available = sections(svg)?;
+    if !available.contains(&(None, 1)) {
         return Err(RecolorError::NotParametric);
     }
-    let doc = roxmltree::Document::parse(base_svg).map_err(|e| RecolorError::Xml(e.to_string()))?;
-    if !has_uniform_class(&doc) {
+    let count = colours.len();
+    let known = available
+        .iter()
+        .any(|(p, n)| p.as_deref() == pattern && *n == count);
+    if !known {
         return Err(RecolorError::UnknownVariant {
-            pattern: None,
-            sections: 1,
+            pattern: pattern.map(str::to_string),
+            sections: count,
         });
     }
 
-    let n = colours.len().max(1);
-    let target_classes: Vec<String> = match pattern {
-        None => vec!["uniform".to_string()],
-        Some(p) => (0..n).map(|i| format!("{p}{i}{n}")).collect(),
-    };
-
-    // Structural check: does the base icon define an n-section split of
-    // `pattern`? Not "does every per-segment class individually exist" —
-    // some base icons report a section count without every index tagged;
-    // this reproduces genicons.py's leniency there for parity, on purpose.
-    if let Some(p) = pattern {
-        if !pattern_sections(&doc, p).contains(&n) {
-            return Err(RecolorError::UnknownVariant {
-                pattern: Some(p.to_string()),
-                sections: n,
-            });
-        }
-    }
-
-    let mut sheet = String::new();
-    // Base role defaults (genicons.py's second, overriding pass). `ink`/
-    // `paper` are the ONLY colours in the pipeline that live in Rust rather
-    // than a table/asset — see docs/architecture/s52-icon-recolor.md.
     let (ink, paper) = match mode {
-        ColourMode::Day => ("#000000", "#ffffff"),
+        ColourMode::Day => (roles::DAY_INK, roles::DAY_PAPER),
         ColourMode::Roles => (roles::INK, roles::PAPER),
     };
-    sheet.push_str(".fill{fill:none;stroke:none;}");
-    sheet.push_str(&format!(
-        ".outline{{fill:none;stroke:{ink};stroke-width:0.3;}}"
-    ));
-    sheet.push_str(".inline{fill:none;stroke:none;stroke-width:0.8;}");
-    sheet.push_str(&format!(
-        ".baseline{{fill:none;stroke:{ink};stroke-width:0.5;}}"
-    ));
-    sheet.push_str(&format!(
-        ".basepoint{{fill:{paper};stroke:{ink};stroke-width:0.5;}}"
-    ));
-
-    // Per-segment overrides. Emitting all three role variants (fill/outline/
-    // inline) as compound selectors avoids detecting which role applies —
-    // it's a no-op for roles the target class doesn't co-occur with.
-    //
-    // Lookup order (OBJECT_COLOURS before LIGHT_COLOURS) is deliberate day-
-    // byte parity with genicons.py, not the "correct" order — see
-    // docs/architecture/s52-icon-recolor.md and `roles::light_colour`.
-    for (i, colour) in colours.iter().enumerate().take(target_classes.len()) {
-        let Some(name) = colour else { continue };
-        let hex = match mode {
-            ColourMode::Day => {
-                palette::colour_hex(name).or_else(|| palette::light_colour_hex(name))
-            }
-            ColourMode::Roles => palette::colour_hex(name)
-                .and_then(|_| roles::object_colour(name))
-                .or_else(|| {
-                    palette::light_colour_hex(name).and_then(|_| roles::light_colour(name))
-                }),
+    let mut sheet = base_sheet(ink, paper);
+    for (i, word) in colours.iter().enumerate() {
+        let Some(hex) = word.and_then(|w| paint(w, mode)) else {
+            continue;
         };
-        let Some(hex) = hex else { continue };
-        let class = &target_classes[i];
-        sheet.push_str(&format!(".fill.{class}{{fill:{hex};stroke:none;}}"));
-        sheet.push_str(&format!(
-            ".outline.{class}{{fill:none;stroke:{hex};stroke-width:0.8;}}"
-        ));
-        sheet.push_str(&format!(
-            ".inline.{class}{{fill:none;stroke:{hex};stroke-width:0.8;}}"
-        ));
+        let section = match pattern {
+            Some(p) => format!("{p}-{i}-{count}"),
+            None => WHOLE.to_string(),
+        };
+        let _ = write!(
+            sheet,
+            ".area.{section}{{fill:{hex}}}.stripe.{section}{{stroke:{hex};stroke-width:1.1}}"
+        );
     }
-
-    let substituted = base_svg.replacen("COLORING{}", &sheet, 1);
-    normalize(&substituted)
+    bake(svg, sheet)
 }
 
-/// Parse + re-serialize via `usvg`, with no recoloring — for the base
-/// icons that have no `COLORING{}` placeholder at all (fixed single-colour
-/// artwork like `withy-starboard.svg`/`pilpnt.svg`) and for any already-
-/// generated variant a caller wants re-normalized. Doubles as the
-/// well-formedness check the task's verify criteria ask for: a malformed
-/// result fails here with `RecolorError::Svg`, not silently.
-pub fn normalize(svg: &str) -> Result<String, RecolorError> {
-    let opt = usvg::Options::default();
+fn bake(svg: &str, sheet: String) -> Result<String, RecolorError> {
+    let opt = usvg::Options {
+        style_sheet: Some(sheet),
+        ..usvg::Options::default()
+    };
     let tree = usvg::Tree::from_str(svg, &opt).map_err(|e| RecolorError::Svg(e.to_string()))?;
     Ok(tree.to_string(&usvg::WriteOptions::default()))
+}
+
+/// A drawing parsed with its uncoloured look, for measuring.
+pub fn parse(svg: &str) -> Result<usvg::Tree, RecolorError> {
+    let opt = usvg::Options {
+        style_sheet: Some(base_sheet(roles::DAY_INK, roles::DAY_PAPER)),
+        ..usvg::Options::default()
+    };
+    usvg::Tree::from_str(svg, &opt).map_err(|e| RecolorError::Svg(e.to_string()))
+}
+
+/// Fixed art, and anything already painted, as a plain self-contained SVG.
+pub fn normalize(svg: &str) -> Result<String, RecolorError> {
+    bake(svg, base_sheet(roles::DAY_INK, roles::DAY_PAPER))
 }
 
 #[cfg(test)]
@@ -262,10 +187,12 @@ mod tests {
     use super::*;
     use crate::icons::catalog;
 
-    /// Every `COLORING{}` base icon in `chartcore/assets/s52-icons/`, as of
-    /// `skrqzlsx` — checked against the live directory below so this list
-    /// can't silently drift from the vendored assets.
-    const PARAMETRIC_ICONS: &[&str] = &[
+    fn load(name: &str) -> String {
+        catalog::load_icon(name).unwrap()
+    }
+
+    /// Every shape `derive::aton` and `derive::lights` address by colour.
+    const COLOURED: &[&str] = &[
         "2_cones_base_together",
         "2_cones_down",
         "2_cones_point_together",
@@ -285,11 +212,8 @@ mod tests {
         "lattice",
         "light",
         "light_float",
-        "perch",
         "pile",
         "pillar",
-        "pole",
-        "post",
         "rhombus",
         "spar",
         "sphere",
@@ -305,164 +229,73 @@ mod tests {
     ];
 
     #[test]
-    fn parametric_icon_list_matches_the_vendored_assets() {
-        let mut on_disk: Vec<String> = catalog::icon_names()
-            .filter(|n| catalog::load_icon(n).is_ok_and(|s| catalog::is_parametric(&s)))
-            .map(str::to_string)
+    fn exactly_the_coloured_shapes_are_paintable() {
+        let found: Vec<&str> = catalog::icon_names()
+            .filter(|n| is_paintable(&load(n)))
             .collect();
-        on_disk.sort();
-        let mut expected: Vec<String> = PARAMETRIC_ICONS.iter().map(|s| s.to_string()).collect();
-        expected.sort();
-        assert_eq!(on_disk, expected);
+        assert_eq!(found, COLOURED);
     }
 
-    /// The task's own verify criterion: generate every legal shape x
-    /// colour x pattern combination and confirm the output is well-formed
-    /// SVG. `recolor_variant` already runs every result through `usvg`
-    /// (see `normalize`), so a well-formed failure surfaces as `Err`
-    /// here — this test is exhaustive, not a sample, across all 36
-    /// parametric base icons.
+    /// Every section of every split takes its colour: a drawing that names a
+    /// split but misses a section would leave a hole in a real buoy.
     #[test]
-    fn every_legal_combination_of_every_parametric_icon_renders_well_formed_svg() {
-        let mut total = 0usize;
-        for icon in PARAMETRIC_ICONS {
-            let base = catalog::load_icon(icon).unwrap();
-            let combos = legal_combinations(icon, &base).unwrap();
+    fn every_section_of_every_split_is_painted() {
+        let words = ["red", "green", "yellow", "blue"];
+        for name in COLOURED {
+            let svg = load(name);
+            for (pattern, count) in splits(&svg).unwrap() {
+                let colours: Vec<_> = words[..count].iter().map(|w| Some(*w)).collect();
+                let out = recolor_variant(&svg, pattern, &colours).unwrap();
+                assert!(out.starts_with("<svg"), "{name}: {out}");
+                for word in &words[..count] {
+                    let hex = palette::colour_hex(word).unwrap();
+                    assert!(
+                        out.contains(hex),
+                        "{name} {pattern:?}/{count}: {word} missing"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The colour patterns IALA marks really use.
+    #[test]
+    fn the_shapes_have_the_splits_real_marks_need() {
+        for (name, pattern, count) in [
+            ("pillar", "horizontal", 2), // north/south cardinal
+            ("pillar", "horizontal", 3), // east/west cardinal, isolated danger
+            ("spar", "horizontal", 3),
+            ("spherical", "vertical", 2), // safe water
+            ("tower", "horizontal", 3),
+            ("tower", "squared", 2),
+            ("stake", "horizontal", 3),
+            ("square", "border", 2),
+        ] {
             assert!(
-                !combos.is_empty(),
-                "{icon} has no legal combinations at all"
+                splits(&load(name))
+                    .unwrap()
+                    .contains(&(Some(pattern), count)),
+                "{name} has no {pattern}/{count}"
             );
-            for (pattern, colours) in &combos {
-                let svg = recolor_variant(&base, *pattern, colours)
-                    .unwrap_or_else(|e| panic!("{icon} {pattern:?} {colours:?}: {e}"));
-                assert!(
-                    svg.starts_with("<svg"),
-                    "{icon} {pattern:?} {colours:?}: not a bare <svg>: {svg}"
-                );
-                total += 1;
-            }
-        }
-        // Sanity floor, not an exact count (this crate's `resolve` never
-        // enumerates for real; only `legal_combinations`/this test do).
-        // Currently 4742 — close to genicons.py's own reference run
-        // (`icons/` at the vendored commit, `PYTHONPATH=scripts python3
-        // scripts/genicons.py`), which produced 4878 real files across all
-        // 172 base icons (parametric and pass-through); the 36 parametric
-        // icons alone account for the bulk of that.
-        assert!(
-            total > 2000,
-            "only generated {total} combinations, expected several thousand"
-        );
-    }
-
-    #[test]
-    fn pillar_horizontal_red_white_matches_genicons_reference_colours() {
-        // Cross-checked by hand against a real run of genicons.py at the
-        // vendored commit: `gen/pillar/horizontal/red_white.svg` paints
-        // the first horizontal segment class (`horizontal02`) `#ed1c24`
-        // and the second (`horizontal12`/`horizontal24`) `#ffffff`.
-        let base = catalog::load_icon("pillar").unwrap();
-        let svg =
-            recolor_variant(&base, Some("horizontal"), &[Some("red"), Some("white")]).unwrap();
-        assert!(svg.contains("#ed1c24"));
-        assert!(svg.contains("#ffffff"));
-    }
-
-    /// Further hand-checked spot checks against real `genicons.py` output
-    /// (`icons/gen/<icon>/<pattern>/<colours>.svg` from a clone at the
-    /// vendored commit), across icons/patterns/section-counts the first
-    /// one doesn't exercise: a 2-colour `squared` split, a 2-colour
-    /// `border` split, a 2-colour `cross` split, and a 3-segment (2-colour,
-    /// alternating) `vertical` split.
-    #[test]
-    fn further_combinations_match_genicons_reference_colours() {
-        let cases: &[(&str, &str, &[Option<&str>], &[&str])] = &[
-            (
-                "tower",
-                "squared",
-                &[Some("black"), Some("white")],
-                &["#000000", "#ffffff"],
-            ),
-            (
-                "flag",
-                "border",
-                &[Some("red"), Some("green")],
-                &["#ed1c24", "#00a650"],
-            ),
-            (
-                "triangle_point_up",
-                "cross",
-                &[Some("yellow"), Some("black")],
-                &["#fab20b", "#000000"],
-            ),
-            (
-                "cairn",
-                "vertical",
-                &[Some("black"), Some("red"), Some("black")],
-                &["#000000", "#ed1c24"],
-            ),
-        ];
-        for (icon, pattern, colours, expect_hexes) in cases {
-            let base = catalog::load_icon(icon).unwrap();
-            let svg = recolor_variant(&base, Some(pattern), colours).unwrap();
-            for hex in *expect_hexes {
-                assert!(
-                    svg.to_lowercase().contains(&hex.to_lowercase()),
-                    "{icon}/{pattern}: missing {hex} in {svg}"
-                );
-            }
         }
     }
 
     #[test]
-    fn light_float_generic_is_genicons_blank_filename_not_a_real_colour() {
-        // `gen/light_float/generic.svg` in the upstream reference output
-        // is genicons.py's *filename* substitute for a blank colour
-        // (`"_".join(c or "generic" for c in cs)`) — light_float is
-        // bucketed under the ordinary object-colour palette (see
-        // `resolve_word`'s comment), not `light_colors`, so it never has a
-        // real "generic" colour choice; only `light`/`floodlight` do.
-        let base = catalog::load_icon("light_float").unwrap();
-        let svg = recolor_variant(&base, None, &[None]).unwrap();
-        assert!(
-            svg.contains(r#"id="path1" fill="none" stroke="none""#),
-            "expected the body path unpainted: {svg}"
-        );
+    fn a_blank_colour_leaves_the_shape_see_through() {
+        for name in ["sphere", "light_float"] {
+            let out = recolor_variant(&load(name), None, &[None]).unwrap();
+            for word in ["red", "green", "yellow"] {
+                assert!(!out.contains(palette::colour_hex(word).unwrap()));
+            }
+            assert!(out.contains(roles::DAY_INK), "{name}: outline missing");
+        }
     }
 
     #[test]
-    fn x_shape_uniform_yellow_overrides_the_files_own_debug_style() {
-        // x-shape.svg's native <style> paints .outline red / .fill grey
-        // (an Inkscape editing aid) — our injected base defaults must win
-        // regardless, exactly as genicons.py's hardcoded inline `style=`
-        // does.
-        let base = catalog::load_icon("x-shape").unwrap();
-        let svg = recolor_variant(&base, None, &[Some("yellow")]).unwrap();
-        assert!(
-            !svg.contains("grey"),
-            "native debug fill leaked through: {svg}"
-        );
-        assert!(
-            !svg.to_lowercase().contains("red"),
-            "native debug outline leaked through: {svg}"
-        );
-        assert!(svg.contains("#fab20b"), "expected yellow: {svg}");
-    }
-
-    #[test]
-    fn blank_colour_leaves_the_segment_invisible() {
-        let base = catalog::load_icon("sphere").unwrap();
-        let svg = recolor_variant(&base, None, &[None]).unwrap();
-        // No fill colour requested: the "fill" role stays at its base
-        // default (invisible), only the outline/baseline/basepoint show.
-        assert!(!svg.contains("fill=\"#"));
-    }
-
-    #[test]
-    fn unavailable_section_count_is_reported_not_silently_wrong() {
-        let base = catalog::load_icon("pillar").unwrap();
-        // pillar has no 5-section horizontal split.
-        let err = recolor_variant(&base, Some("horizontal"), &[Some("red"); 5]).unwrap_err();
-        assert!(matches!(err, RecolorError::UnknownVariant { .. }));
+    fn a_split_the_drawing_lacks_is_reported() {
+        let err = recolor_variant(&load("pillar"), Some("horizontal"), &[Some("red"); 5]);
+        assert!(matches!(err, Err(RecolorError::UnknownVariant { .. })));
+        let err = recolor_variant(&load("anchor"), None, &[Some("red")]);
+        assert!(matches!(err, Err(RecolorError::NotParametric)));
     }
 }

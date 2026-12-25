@@ -1,7 +1,7 @@
 /**
  * THE TEST THAT WOULD HAVE CAUGHT THE DUSK/NIGHT REGRESSION.
  *
- * The bug: `derive/` was ported to vendored icon names (`CTNARE51` ->
+ * The bug: `derive/` was ported to icon names (`CTNARE51` ->
  * `caution`), the style then prefixed every id per palette (`dark_caution`),
  * the raster atlas had no such entry, AND `atonIcons.ts`'s
  * `isAtonIconCandidate` explicitly REFUSED `dusk_`/`dark_`-prefixed ids — so
@@ -63,7 +63,7 @@ const set: ChartSet = {
 };
 
 /** Feature property bags covering every attribute the style reads an icon name
- * out of, with values that are REAL chartcore output — the vendored names
+ * out of, with values that are REAL chartcore output — the names
  * `derive/` emits today plus the literal placeholder names it still emits. */
 const SYM_VALUES = [
   "caution", "no-entry", "wreck-hull_showing", "anchorage", "TSS-arrow",

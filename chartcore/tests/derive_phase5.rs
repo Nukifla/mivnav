@@ -6,7 +6,7 @@
 //! 16 DAYMAR, 6 OBSTRN, 3 WRECKS, 6 RESARE, 6 CTNARE).
 //!
 //! ATON `sym_s` are attribute-resolved now (jt uzosnxzs — a Rust
-//! port of quantenschaum/mapping's `s57.json`, [`chartcore::derive::aton`]),
+//! port of the icon address rules, [`chartcore::derive::aton`]),
 //! not looked up against `chartsymbols.xml` — the fixture LUP tables below
 //! feed only `lbl_s` (still LUP-driven) and `scamin` exemption.
 //! `tests/fixtures/lups-fixture.xml` is the complete row sets of
@@ -20,7 +20,7 @@
 //! `scamin` are the checks that still exercise the lookup tables.
 //!
 //! Expected symbol names were derived by hand from `chartcore::derive::aton`
-//! (the s57.json port); expected `litdsn` strings from the LITDSN01
+//! ; expected `litdsn` strings from the LITDSN01
 //! formatting rules; `encl_drval1` values cross-checked against the
 //! fixture's DEPARE polygons.
 
@@ -71,7 +71,7 @@ fn bcnlat_symbols_and_labels() {
         // every BCNLAT here is a stake (BCNSHP=1), green (4) or red (3)
         assert_eq!(f.attr("BCNSHP").and_then(AttrValue::as_int), Some(1));
         // sym_s: attribute-resolved BCNSHP/COLPAT/COLOUR (jt uzosnxzs,
-        // ported from quantenschaum/mapping's s57.json `beacon` layer, which
+        // from aton.rs's beacon rule, which
         // has no Paper/Simplified split — hence the single key, qpznkrtr).
         let sym = match colour(f).as_slice() {
             [4] => "BCNSHP/1/0/4",
@@ -216,7 +216,7 @@ fn obstrn_derived() {
         assert_eq!(s(f, "sym_pos"), expect, "rcid {:?}", f.rcid);
     }
     // points: WATLEV 3 -> OBSTRN01/0.01, WATLEV 4 -> OBSTRN03/-15 — both
-    // chartsymbols tokens now emit the one vendored `obstruction` icon
+    // chartsymbols tokens now emit the one `obstruction` icon
     // (assets/s52-icons/port-map.json), so only depth_value tells them apart
     for (rcid, sym, depth) in [
         (184, "obstruction", 0.01),
@@ -244,7 +244,7 @@ fn wrecks_derived() {
     };
 
     // rcid 189: CATWRK=5, WATLEV=2, no VALSOU -> official WRECKS01 (D1),
-    // emitted as the vendored `wreck-non-dangerous`
+    // emitted as the `wreck-non-dangerous`
     let f = by_rcid(189);
     assert_eq!(fl(f, "depth_value"), Some(-15.0));
     assert_eq!(s(f, "sym"), Some("wreck-non-dangerous"));
@@ -259,7 +259,7 @@ fn wrecks_derived() {
     assert!(f.attr("quasou7").is_none());
 
     // rcid 191: CATWRK=2, WATLEV=3, no VALSOU -> depth 0, WRECKS05 ->
-    // vendored `wreck-hull_showing`
+    // `wreck-hull_showing`
     let f = by_rcid(191);
     assert_eq!(fl(f, "depth_value"), Some(0.0));
     assert_eq!(s(f, "sym"), Some("wreck-hull_showing"));

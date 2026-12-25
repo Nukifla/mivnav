@@ -101,8 +101,8 @@ describe("WRECKS symbol pick — every variant gets SOME icon, none get icon-les
   // raster bar sitting at the top of a 32x24 canvas, so once free-standing
   // artwork became centre-anchored it floated detached ABOVE the 16x6/16x16
   // wreck it was meant to overline. User decision: drop the bar and let the
-  // wreck wear the vendored dangerous-wreck symbol instead — which is also
-  // what s57-style.json layer 122's CATWRK DEFAULT arm does.
+  // wreck wear the dangerous-wreck symbol instead — which is also
+  // what the CATWRK default does.
   test("QUASOU=7 wears wreck-dangerous, outranking any baked sym", () => {
     const props = { quasou7: 1, sym: "wreck-hull_showing", depth_value: -15 };
     expect(evalIcon(icon, props)).toBe("wreck-dangerous");
@@ -126,7 +126,7 @@ describe("WRECKS symbol pick — every variant gets SOME icon, none get icon-les
 // wvrlupqx retargeted the flare from the old IHO-extracted chartsymbols.xml
 // vectors onto chartcore's icon catalogue (`sym` = `light/<colourword>`).
 // `icon-image` used to BRANCH on top of that — QUESMRK1 (directional) had no
-// vendored equivalent and was routed to a second, static-SVG loader under an
+// equivalent and was routed to a second, static-SVG loader under an
 // `s52svg_` id namespace — and the whole thing was then palette-prefixed.
 //
 // Both are gone. chartcore serves QUESMRK1 as a placeholder, so there is one
@@ -202,7 +202,7 @@ describe("-lights-star: the ring/arc position star", () => {
   });
 
   test("centred and upright — no flare rotation, offset or anchor", () => {
-    // The reference layer (s57-style.json `light-star`) declares none of
+    // The star needs none of
     // these; `-lights-sym` declares all three, which is exactly why the star
     // cannot ride that layer. `icon-anchor` absent = MapLibre's "center",
     // which is also where chartcore anchors free-standing artwork.
@@ -220,18 +220,11 @@ describe("-lights-star: the ring/arc position star", () => {
   });
 });
 
-// xlvpzzmn: `icon-rotate`, ported literally from s57-style.json's `light`
-// layer. ORIENT wins outright; otherwise the sector-bisector branch (the
-// reference's own `xSECTR1` typo — see LIGHT_ICON_ROTATE's doc comment — is
-// corrected in this port, so the branch is reachable here even though it
-// stays inert on mivnav's own tile data); otherwise a fixed per-colour
-// fallback that is NOT a no-op default — it's the reference's real baseline
-// for the common case (a plain light with neither ORIENT nor a sector).
+// xlvpzzmn: `icon-rotate`. ORIENT wins outright; otherwise the middle of the
+// sector; otherwise a fixed angle per colour, the common case.
 // COLOUR arrives on the wire as a string always (chartcore's
 // `AttrValue::StrList`, verified against a real ingested tile, not just unit
-// tests) — both the numeric and string equality checks are kept, matching
-// the reference verbatim, but only the string form ever actually matches
-// mivnav's own data.
+// tests); a number works too.
 describe("-lights-sym: icon-rotate", () => {
   const rotate = () => lightsSymLayer().layout!["icon-rotate"];
 
@@ -242,20 +235,20 @@ describe("-lights-sym: icon-rotate", () => {
     );
   });
 
-  test("SECTR1/SECTR2 present, no ORIENT: the sector bisector ((SECTR2-SECTR1)/2 + SECTR1), typo fixed", () => {
+  test("SECTR1/SECTR2 present, no ORIENT: the sector bisector ((SECTR2-SECTR1)/2 + SECTR1)", () => {
     expect(evalNumber(rotate(), { sym: "light/generic", SECTR1: 10, SECTR2: 20 })).toBe(15);
     // sweep wraps through 0/360 when SECTR2 < SECTR1: (10-350+360)/2 + 350 = 360
     expect(evalNumber(rotate(), { sym: "light/generic", SECTR1: 350, SECTR2: 10 })).toBe(360);
   });
 
-  test("no ORIENT/SECTR, COLOUR red (numeric 3 or string \"3\"): 60", () => {
-    expect(evalNumber(rotate(), { sym: "light/red", COLOUR: 3 })).toBe(60);
-    expect(evalNumber(rotate(), { sym: "light/red", COLOUR: "3" })).toBe(60);
+  test("no ORIENT/SECTR, COLOUR red (numeric 3 or string \"3\"): 65", () => {
+    expect(evalNumber(rotate(), { sym: "light/red", COLOUR: 3 })).toBe(65);
+    expect(evalNumber(rotate(), { sym: "light/red", COLOUR: "3" })).toBe(65);
   });
 
-  test("no ORIENT/SECTR, COLOUR green (numeric 4 or string \"4\"): 30", () => {
-    expect(evalNumber(rotate(), { sym: "light/green", COLOUR: 4 })).toBe(30);
-    expect(evalNumber(rotate(), { sym: "light/green", COLOUR: "4" })).toBe(30);
+  test("no ORIENT/SECTR, COLOUR green (numeric 4 or string \"4\"): 25", () => {
+    expect(evalNumber(rotate(), { sym: "light/green", COLOUR: 4 })).toBe(25);
+    expect(evalNumber(rotate(), { sym: "light/green", COLOUR: "4" })).toBe(25);
   });
 
   test("no ORIENT/SECTR, no COLOUR (or any other colour, or a multi-colour list): 45", () => {

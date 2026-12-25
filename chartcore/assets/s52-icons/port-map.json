@@ -1,7 +1,7 @@
 {
   "_comment": [
     "The single record of how every chartsymbols.xml symbol token chartcore's",
-    "derive/ used to bake maps onto the vendored quantenschaum icon set --- the",
+    "derive/ used to bake maps onto the first icon set --- the",
     "migration to ONE icon source (see PORT-MAP.md for the prose).",
     "",
     "`port`  : a vendored icon in ./ ; derive emits this name directly.",

@@ -255,7 +255,7 @@ describe("installAtonIconLoader", () => {
     // LNDARE01 is the whole of NO_ARTWORK_SYMBOLS now. FOULGND1 used to stand
     // here, and its removal is the case this test exists to catch: it was
     // never missing artwork, it was chartcore emitting an area-PATTERN token
-    // as a point symbol, so it got renamed onto the vendored `foul` instead.
+    // as a point symbol, so it got renamed onto the `foul` instead.
     map.missing("LNDARE01");
     await settle();
 

@@ -150,10 +150,10 @@ fn gate_by_range(f: &mut Feature, valnmr: f64) {
     });
 }
 
-/// `s57-style.json`'s `light-star` icon pick, verbatim: strictly `> 10`, not
-/// the ring branch's own `>= 10` — see docs/architecture/light-position-star.md.
+/// The big star from 10 nm, the range at which an all-round light also gets
+/// its ring — see docs/architecture/light-position-star.md.
 fn star_symbol(valnmr: f64) -> &'static str {
-    if valnmr > 10.0 {
+    if valnmr >= 10.0 {
         "light-major"
     } else {
         "light-minor"
@@ -497,15 +497,13 @@ mod tests {
     /// carry `sym_star` like every other light, so the annotation the overlay
     /// draws AROUND them still has its centre marked. (szrwnlum's original
     /// case; stlozvlo widened it to all four branches, see
-    /// `every_light_carries_a_position_star`.) Icon pick follows
-    /// `s57-style.json`'s `light-star` literally
-    /// (`> 10` -> major), which is NOT the ring branch's own `>= 10` test:
-    /// a light at exactly 10 nm draws a ring and a MINOR star.
+    /// `every_light_carries_a_position_star`.) The star is
+    /// the major one from 10 nm, the ring branch's own limit.
     #[test]
     fn ring_and_arc_carry_a_position_star() {
         // ring branch (no sector, VALNMR >= 10)
         for (valnmr, star) in [
-            (10.0, "light-minor"),
+            (10.0, "light-major"),
             (10.5, "light-major"),
             (25.0, "light-major"),
         ] {
@@ -522,7 +520,7 @@ mod tests {
         // it still draws an arc with nothing at the light, so we star it.
         for (attr, star) in [
             (Some(3.0), "light-minor"),
-            (Some(10.0), "light-minor"),
+            (Some(10.0), "light-major"),
             (Some(22.0), "light-major"),
             (None, "light-minor"),
         ] {
@@ -603,11 +601,10 @@ mod tests {
         assert_eq!(s(&f, "sym").as_deref(), Some("light/red"));
         assert_eq!(s(&f, "sym_star").as_deref(), Some("light-minor"));
 
-        // The `> 10` icon boundary is branch-independent: it is the reference
-        // layer's own test, not the ring branch's `>= 10`.
+        // The 10 nm boundary holds in every branch.
         for (valnmr, star) in [
             (9.9, "light-minor"),
-            (10.0, "light-minor"),
+            (10.0, "light-major"),
             (10.1, "light-major"),
         ] {
             let f = derive(&[
@@ -911,7 +908,7 @@ mod tests {
         // The floodlight adjunct (CATLIT 8/11) rides the SAME red/green/
         // yellow/generic bucket as the flare (`light_colour_word`) — a
         // red light's floodlight adjunct is `floodlight/red`, not a fixed
-        // colour, matching quantenschaum's own `"floodlight/" + COLOUR`.
+        // colour.
         for (colour, extra) in [
             ("3", "floodlight/red"),
             ("4", "floodlight/green"),

@@ -56,12 +56,10 @@ pyo3 = { version = "0.26", optional = true, features = ["extension-module", "abi
 rayon = "1"
 # oexserverd binary download only (oex::download); blocking + small
 ureq = "3"
-# ATON icon recolor pass (icons/): a real XML parse of the vendored base
-# SVGs (chartcore/assets/s52-icons/) plus usvg's embedded CSS engine
-# (simplecss) to resolve class-based stylesheets, in place of genicons.py's
-# line-based text substitution. default-features=false drops usvg's
-# font/text stack (fontdb, rustybuzz, ttf-parser, ...) — none of the 36
-# parametric base icons use <text>, so it's dead weight we don't want on
+# Chart symbols (icons/): usvg parses the drawings and its CSS engine
+# (simplecss) paints their classes; roxmltree reads the raw classes. default-features=false drops usvg's
+# font/text stack (fontdb, rustybuzz, ttf-parser, ...) — none of the
+# drawings use <text>, so it's dead weight we don't want on
 # the Pi wheel.
 # Also the ON-DEMAND icon endpoint's own path now (qkmvmwps): `icons::pack`
 # uses it to read back the composited canvas size for the `viewBox` usvg's

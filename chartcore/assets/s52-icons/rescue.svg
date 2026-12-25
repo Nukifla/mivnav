@@ -1,51 +1,5 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<svg
-   version="1.0"
-   width="10"
-   height="10"
-   id="svg2"
-   sodipodi:docname="rescue.svg"
-   inkscape:version="1.4.3 (0d15f75042, 2025-12-25)"
-   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
-   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
-   xmlns="http://www.w3.org/2000/svg"
-   xmlns:svg="http://www.w3.org/2000/svg">
-  <defs
-     id="defs1" />
-  <sodipodi:namedview
-     id="namedview1"
-     pagecolor="#ffffff"
-     bordercolor="#000000"
-     borderopacity="0.25"
-     inkscape:showpageshadow="2"
-     inkscape:pageopacity="0.0"
-     inkscape:pagecheckerboard="0"
-     inkscape:deskcolor="#d1d1d1"
-     inkscape:zoom="59.125"
-     inkscape:cx="4.1606765"
-     inkscape:cy="4.5665962"
-     inkscape:window-width="3840"
-     inkscape:window-height="2094"
-     inkscape:window-x="0"
-     inkscape:window-y="0"
-     inkscape:window-maximized="1"
-     inkscape:current-layer="svg2" />
-  <g
-     id="g76036"
-     transform="matrix(1.3333333,0,0,-1.3333333,-375.71066,674.71345)">
-    <g
-       id="g7796"
-       transform="translate(284.1156,502.2846)"
-       clip-path="url(#clipPath75157)">
-      <path
-         d="M 0,0 C 0,1.448 1.277,3.43 1.417,3.43 1.578,3.43 2.835,1.448 2.835,0 2.835,-1.447 1.558,-3.429 1.417,-3.429 1.292,-3.429 0,-1.447 0,0"
-         style="fill:#231f20;fill-opacity:1;fill-rule:nonzero;stroke:none"
-         id="path7798" />
-    </g>
-    <path
-       d="m 282.415,502.03 h 6.236 v 0.511 h -6.236 z"
-       style="fill:#231f20;fill-opacity:1;fill-rule:nonzero;stroke:none"
-       id="path7800"
-       clip-path="url(#clipPath75151)" />
-  </g>
+<!-- Drawn for mivnav by chartcore/scripts/draw_icons.py. GPL-2.0-only. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10">
+  <path d="M9.3 5L9.263 5.561L9.153 6.113L8.973 6.646L8.724 7.15L8.411 7.618L8.041 8.041L7.618 8.411L7.15 8.724L6.646 8.973L6.113 9.153L5.561 9.263L5 9.3L4.439 9.263L3.887 9.153L3.354 8.973L2.85 8.724L2.382 8.411L1.959 8.041L1.589 7.618L1.276 7.15L1.027 6.646L0.847 6.113L0.737 5.561L0.7 5L0.737 4.439L0.847 3.887L1.027 3.354L1.276 2.85L1.589 2.382L1.959 1.959L2.382 1.589L2.85 1.276L3.354 1.027L3.887 0.847L4.439 0.737L5 0.7L5.561 0.737L6.113 0.847L6.646 1.027L7.15 1.276L7.618 1.589L8.041 1.959L8.411 2.382L8.724 2.85L8.973 3.354L9.153 3.887L9.263 4.439Z" fill="none" stroke="#000000" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M5 2.5V7.5M2.5 5H7.5" fill="none" stroke="#000000" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

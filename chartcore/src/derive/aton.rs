@@ -100,9 +100,8 @@ pub fn apply(cell: &mut Cell, s52: Option<&S52Data>) {
     }
 }
 
-/// Comma-joined raw string of a *non-empty* list attribute. A
-/// present-but-empty S-57 list is treated as absent, matching how
-/// s57.json's `coalesce`/`!has` read an empty tile property.
+/// Comma-joined raw string of a *non-empty* list attribute: charts do carry
+/// empty lists (an uncoloured `BCNSPP`), which say nothing.
 fn raw_list(f: &Feature, key: &str) -> Option<String> {
     match f.attr(key)? {
         AttrValue::StrList(v) if !v.is_empty() => Some(v.join(",")),
@@ -157,160 +156,88 @@ fn body_keys(cell: &Cell) -> HashMap<(i32, i32), (bool, String)> {
     out
 }
 
-/// Body symbol for the class this feature belongs to (`buoy`/`beacon`/
-/// `topmark`/`daymark`/`mooring`/`light-vessel`/`dir-buoyage` layers of
-/// s57.json). `None` for classes this module doesn't resolve.
+/// The symbol of the aid itself, addressed as `icons::resolve` reads it.
+/// `None` for classes this module doesn't draw.
 fn resolve_symbol(f: &Feature) -> Option<String> {
-    let up = f.acronym.to_ascii_uppercase();
-    if up.starts_with("BOY") {
-        Some(boyshp_symbol(f))
-    } else if up.starts_with("BCN") {
-        Some(bcnshp_symbol(f))
-    } else if up == "TOPMAR" || up == "DAYMAR" {
-        Some(topshp_symbol(f))
-    } else if up == "MORFAC" {
-        Some(mooring_symbol(f))
-    } else if up == "LITVES" || up == "LITFLT" {
-        Some(light_vessel_symbol(f))
-    } else if up == "M_NSYS" {
-        Some(dir_buoyage_symbol(f).to_string())
-    } else {
-        None
-    }
+    let class = f.acronym.to_ascii_uppercase();
+    Some(match class.as_str() {
+        // An unstated topmark is a ball with no colour: "something is there".
+        "TOPMAR" | "DAYMAR" => shape_key(f, "TOPSHP", 3, "0"),
+        // CATMOR 7 is a mooring buoy, charted with a buoy's attributes; the
+        // rest (dolphins, bollards, piles) is a point on the chart.
+        "MORFAC" if int_or(f, "CATMOR", 0) == 7 => shape_key(f, "BOYSHP", 5, "2"),
+        "MORFAC" => "pilpnt".into(),
+        "LITVES" | "LITFLT" => format!("light_float/{}", hull_colour(f)),
+        // MARSYS 2 is IALA region B, everything else is drawn as A.
+        "M_NSYS" if int_or(f, "MARSYS", 1) == 2 => "dir-buoyage-b".into(),
+        "M_NSYS" => "dir-buoyage-a".into(),
+        c if c.starts_with("BOY") => shape_key(f, "BOYSHP", 5, "2"),
+        c if c.starts_with("BCN") => {
+            withy(f).map_or_else(|| shape_key(f, "BCNSHP", 5, "2"), str::to_string)
+        }
+        _ => return None,
+    })
 }
 
-/// `buoy` layer: `concat("BOYSHP/", BOYSHP|5, "/", COLPAT|0, "/", COLOUR|2)`.
-fn boyshp_symbol(f: &Feature) -> String {
+/// `PREFIX/shape/COLPAT/COLOUR`. The defaults are the plainest mark of each
+/// kind: a black spar, a black pile.
+fn shape_key(f: &Feature, prefix: &str, shape: i64, colour: &str) -> String {
+    let list = |key, default: &str| raw_list(f, key).unwrap_or_else(|| default.to_string());
     format!(
-        "BOYSHP/{}/{}/{}",
-        int_or(f, "BOYSHP", 5),
-        raw_list(f, "COLPAT").unwrap_or_else(|| "0".into()),
-        raw_list(f, "COLOUR").unwrap_or_else(|| "2".into()),
+        "{prefix}/{}/{}/{}",
+        int_or(f, prefix, shape),
+        list("COLPAT", "0"),
+        list("COLOUR", colour),
     )
 }
 
-/// `beacon` layer: withy-pole special case for an uncoloured lateral beacon,
-/// else the same `BCNSHP/…/COLPAT/COLOUR` scheme as `buoy`. Upstream's
-/// "perch-*" arms key off a property no S-57 decoder produces — not ported.
-fn bcnshp_symbol(f: &Feature) -> String {
-    let bcnshp = f.attr("BCNSHP").and_then(AttrValue::as_int);
-    let catlam = f.attr("CATLAM").and_then(AttrValue::as_int);
-    let has_colour = raw_list(f, "COLOUR").is_some();
-    if bcnshp == Some(2) && catlam == Some(2) && !has_colour {
-        return "withy-starboard".into();
+/// The side a bare natural mark stands on, `CATLAM` 1 port and 2 starboard.
+/// A painted one is drawn in its colours instead.
+fn bare_side(f: &Feature) -> Option<i64> {
+    let side = f.attr("CATLAM").and_then(AttrValue::as_int)?;
+    (raw_list(f, "COLOUR").is_none() && (side == 1 || side == 2)).then_some(side)
+}
+
+/// An unpainted withy (`BCNSHP` 2), INT 1 Q 92.
+fn withy(f: &Feature) -> Option<&'static str> {
+    if int_or(f, "BCNSHP", 0) != 2 {
+        return None;
     }
-    if bcnshp == Some(2) && catlam == Some(1) && !has_colour {
-        return "withy-port".into();
-    }
-    format!(
-        "BCNSHP/{}/{}/{}",
-        bcnshp.unwrap_or(5),
-        raw_list(f, "COLPAT").unwrap_or_else(|| "0".into()),
-        raw_list(f, "COLOUR").unwrap_or_else(|| "2".into()),
-    )
+    Some(match bare_side(f)? {
+        1 => "withy-port",
+        _ => "withy-starboard",
+    })
 }
 
-/// `topmark`/`daymark` layers: `concat("TOPSHP/", TOPSHP|3, "/", COLPAT|0,
-/// "/", COLOUR|0)` — same scheme as `buoy`/`beacon` but keyed on TOPSHP and
-/// with COLOUR defaulting to 0, not 2.
-fn topshp_symbol(f: &Feature) -> String {
-    format!(
-        "TOPSHP/{}/{}/{}",
-        int_or(f, "TOPSHP", 3),
-        raw_list(f, "COLPAT").unwrap_or_else(|| "0".into()),
-        raw_list(f, "COLOUR").unwrap_or_else(|| "0".into()),
-    )
+/// A light vessel's one hull colour as a word; `x`, no colour, when the chart
+/// gives none or several.
+fn hull_colour(f: &Feature) -> &'static str {
+    raw_list(f, "COLOUR")
+        .and_then(|c| c.parse().ok())
+        .filter(|id| matches!(id, 1..=4 | 6 | 7))
+        .and_then(icons::palette::colour_name_for_id)
+        .unwrap_or("x")
 }
 
-/// `mooring` layer (MORFAC): a CATMOR=7 mooring buoy gets the `buoy` scheme;
-/// every other mooring facility (dolphin, pile, bollard, …) gets the fixed
-/// `pilpnt` icon.
-fn mooring_symbol(f: &Feature) -> String {
-    if f.attr("CATMOR").and_then(AttrValue::as_int) == Some(7) {
-        boyshp_symbol(f)
-    } else {
-        "pilpnt".into()
-    }
-}
-
-/// `light-vessel` layer (LITVES/LITFLT): `"light_float/" + colour word`,
-/// keyed on the RAW (un-defaulted) COLOUR value — unlike the other schemes
-/// here, a COLOUR this doesn't recognise (including absent/empty) falls to
-/// the literal word `"x"`, matching upstream's `match` fallback exactly.
-fn light_vessel_symbol(f: &Feature) -> String {
-    let word = match raw_list(f, "COLOUR").as_deref() {
-        Some("1") => "white",
-        Some("2") => "black",
-        Some("3") => "red",
-        Some("4") => "green",
-        Some("6") => "yellow",
-        Some("7") => "grey",
-        _ => "x",
-    };
-    format!("light_float/{word}")
-}
-
-/// `dir-buoyage` layer (M_NSYS): `match(MARSYS, 2, "dir-buoyage-b",
-/// "dir-buoyage-a")`. The frontend's own layer filter (`has(ORIENT)`) stays
-/// a rendering concern — this derives the name unconditionally.
-fn dir_buoyage_symbol(f: &Feature) -> &'static str {
-    if f.attr("MARSYS").and_then(AttrValue::as_int) == Some(2) {
-        "dir-buoyage-b"
-    } else {
-        "dir-buoyage-a"
-    }
-}
-
-/// `topmark-buoy`/`topmark-beacon` layers: a second icon stacked on the
-/// buoy/beacon feature itself, inferred from ITS OWN COLOUR/CATSPM/CATCAM —
-/// independent of any separate `TOPMAR` feature's own `topshp_symbol`.
+/// The topmark the IALA system gives this kind of mark, drawn on the mark
+/// itself: many charts leave out the separate `TOPMAR`.
 fn topmark_overlay(f: &Feature) -> Option<&'static str> {
-    let up = f.acronym.to_ascii_uppercase();
-    if up.starts_with("BOY") {
-        topmark_overlay_buoy(f)
-    } else if up.starts_with("BCN") {
-        topmark_overlay_beacon(f)
-    } else {
-        None
-    }
-}
-
-fn topmark_overlay_buoy(f: &Feature) -> Option<&'static str> {
-    let colour = raw_list(f, "COLOUR");
-    if colour.as_deref() == Some("3,1") {
-        return Some("sphere/red");
-    }
-    topmark_overlay_common(f, colour)
-}
-
-fn topmark_overlay_beacon(f: &Feature) -> Option<&'static str> {
-    let bcnshp = f.attr("BCNSHP").and_then(AttrValue::as_int);
-    let catlam = f.attr("CATLAM").and_then(AttrValue::as_int);
-    let colour = raw_list(f, "COLOUR");
-    if bcnshp == Some(1) && catlam == Some(2) && colour.is_none() {
-        return Some("besom_point_down");
-    }
-    if bcnshp == Some(1) && catlam == Some(1) && colour.is_none() {
-        return Some("besom_point_up");
-    }
-    topmark_overlay_common(f, colour)
-}
-
-/// The CATSPM/CATCAM arms shared by both `topmark-buoy` and `topmark-beacon`
-/// (and buoy's extra `COLOUR == "3,1"` -> sphere/red arm is checked by the
-/// caller first — beacons don't have it).
-fn topmark_overlay_common(f: &Feature, colour: Option<String>) -> Option<&'static str> {
-    if colour.as_deref() == Some("2,3,2") {
-        return Some("2_spheres/black");
-    }
-    if raw_list(f, "CATSPM").as_deref() == Some("46") {
-        return Some("flag/generic");
-    }
-    match f.attr("CATCAM").and_then(AttrValue::as_int) {
-        Some(1) => Some("2_cones_up/black"),
-        Some(2) => Some("2_cones_base_together/black"),
-        Some(3) => Some("2_cones_down/black"),
-        Some(4) => Some("2_cones_point_together/black"),
+    let class = f.acronym.to_ascii_uppercase();
+    let kind = class
+        .strip_prefix("BOY")
+        .or_else(|| class.strip_prefix("BCN"))?;
+    match (kind, int_or(f, "CATCAM", 0)) {
+        ("ISD", _) => Some("2_spheres/black"),
+        ("SAW", _) => Some("sphere/red"),
+        (_, 1) => Some("2_cones_up/black"),
+        (_, 2) => Some("2_cones_base_together/black"),
+        (_, 3) => Some("2_cones_down/black"),
+        (_, 4) => Some("2_cones_point_together/black"),
+        // a bare lateral stake carries a broom, INT 1 Q 91
+        _ if class.starts_with("BCN") && int_or(f, "BCNSHP", 0) == 1 => Some(match bare_side(f)? {
+            1 => "besom_point_up",
+            _ => "besom_point_down",
+        }),
         _ => None,
     }
 }
@@ -486,8 +413,7 @@ mod tests {
             Some("BCNSHP/1/0/4")
         );
         // empty COLOUR list -> treated as absent -> default 2, no topmark
-        // overlay (CATSPM "10" != "46", no CATCAM, CATLAM absent so besom
-        // arms don't fire either)
+        // overlay (no CATCAM, and no CATLAM to pick a broom by)
         assert_eq!(
             c.features[1].attr("sym_s").and_then(AttrValue::as_str),
             Some("BCNSHP/1/0/2")
@@ -535,35 +461,33 @@ mod tests {
         assert_eq!(ov(0), Some("besom_point_down"));
         assert_eq!(ov(1), Some("besom_point_up"));
         assert_eq!(ov(2), Some("2_cones_down/black"));
-        assert_eq!(ov(3), Some("flag/generic"));
+        assert_eq!(
+            ov(3),
+            None,
+            "IALA special marks carry a yellow X, charted as TOPMAR"
+        );
         assert_eq!(ov(4), Some("2_spheres/black"));
     }
 
     #[test]
-    fn topmark_buoy_overlay_sphere_red_is_buoy_only() {
-        let f = point_feature(
-            "BOYLAT",
-            WorldXy::new(0, 0),
-            &[("COLOUR", AttrValue::StrList(vec!["3".into(), "1".into()]))],
-        );
-        let mut c = cell(vec![f]);
-        apply(&mut c, None);
-        assert_eq!(
-            c.features[0]
+    fn a_safe_water_mark_carries_a_red_ball_and_a_lateral_one_does_not() {
+        for (class, want) in [
+            ("BOYSAW", Some("sphere/red")),
+            ("BCNSAW", Some("sphere/red")),
+            ("BOYLAT", None),
+            ("BCNLAT", None),
+        ] {
+            let mut c = cell(vec![point_feature(
+                class,
+                WorldXy::new(0, 0),
+                &[("COLOUR", AttrValue::StrList(vec!["3".into(), "1".into()]))],
+            )]);
+            apply(&mut c, None);
+            let got = c.features[0]
                 .attr("sym_topmark")
-                .and_then(AttrValue::as_str),
-            Some("sphere/red")
-        );
-        // a beacon with the same COLOUR does NOT get sphere/red — only the
-        // buoy layer has that arm
-        let f = point_feature(
-            "BCNLAT",
-            WorldXy::new(0, 0),
-            &[("COLOUR", AttrValue::StrList(vec!["3".into(), "1".into()]))],
-        );
-        let mut c = cell(vec![f]);
-        apply(&mut c, None);
-        assert!(c.features[0].attr("sym_topmark").is_none());
+                .and_then(AttrValue::as_str);
+            assert_eq!(got, want, "{class}");
+        }
     }
 
     #[test]
@@ -645,7 +569,7 @@ mod tests {
     #[test]
     fn attribute_less_topmark_gets_the_topshp_default() {
         // no TOPSHP/COLPAT/COLOUR -> the coalesce defaults 3/0/0, matching
-        // s57.json's own literal fallback string for the `topmark` layer.
+        // the default colour of a topmark.
         let mut c = cell(vec![point_feature("TOPMAR", WorldXy::new(1, 1), &[])]);
         apply(&mut c, Some(&lup_fixture()));
         assert_eq!(

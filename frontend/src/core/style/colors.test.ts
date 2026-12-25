@@ -314,7 +314,7 @@ describe("overlay/POI colours dim with the palette", () => {
 });
 
 describe("s52ColourToHex: the chartcore icon colour-override address form", () => {
-  // yxnrrtwk: TSS-arrow's fixed vendored magenta never matched any theme's
+  // yxnrrtwk: TSS-arrow's fixed magenta never matched any theme's
   // CHMGD, because chartcore's icon endpoint had no way to hear a theme's
   // opinion at all. This is the conversion that lets the frontend ask for
   // its OWN resolved hex (`TSS-arrow,<hex>`, chartcore/src/icons/mod.rs's

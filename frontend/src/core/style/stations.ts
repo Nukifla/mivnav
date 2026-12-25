@@ -17,8 +17,7 @@ const SIMPLE_POINT_CLASSES = ["RSCSTA", "SISTAT", "SISTAW"] as const;
 // RDOCAL VHF channel: no icon offset needed, symbol pivot (8,20) is the
 // circle centre. See docs/architecture/stations-layer.md for the math.
 
-/** `s57-style.json`'s own text size, kept verbatim — fits with room to
- * spare inside the circle at up to {@link CHANNEL_MAX_CHARS} glyphs. */
+/** Fits with room to spare inside the circle at up to {@link CHANNEL_MAX_CHARS} glyphs. */
 const CHANNEL_TEXT_SIZE = 13;
 
 /** Longest COMCHA that still fits inside the ring (see
@@ -27,20 +26,15 @@ const CHANNEL_TEXT_SIZE = 13;
 const CHANNEL_MAX_CHARS = 3;
 
 /**
- * The channel string to draw. Bracket-stripping is `s57-style.json`'s own
- * hedge for a COMCHA that arrives as a list (`"[16]"`); see
+ * The channel string to draw. A COMCHA can arrive as a list (`"[16]"`); see
  * docs/architecture/stations-layer.md for the double-label bug this guards.
  */
+const COMCHA: ExpressionSpecification = ["to-string", ["get", "COMCHA"]];
 const channelText: ExpressionSpecification = [
   "let",
-  "ch",
-  [
-    "case",
-    ["in", "[", ["to-string", ["get", "COMCHA"]]],
-    ["slice", ["to-string", ["get", "COMCHA"]], 1, -1],
-    ["to-string", ["get", "COMCHA"]],
-  ],
-  ["case", ["<=", ["length", ["var", "ch"]], CHANNEL_MAX_CHARS], ["var", "ch"], ""],
+  "channel",
+  ["case", ["==", ["slice", COMCHA, 0, 1], "["], ["slice", COMCHA, 1, -1], COMCHA],
+  ["case", [">", ["length", ["var", "channel"]], CHANNEL_MAX_CHARS], "", ["var", "channel"]],
 ];
 
 export function stationsLineLayers(add: AddLayer, source: string, settings: ChartSettings): void {
@@ -130,7 +124,7 @@ export function stationsSymbolLayers(
       "text-field": channelText,
       "text-size": CHANNEL_TEXT_SIZE,
       "text-font": TEXT_FONT,
-      // Must never be dropped for colliding with its own icon; `s57-style.json`'s flags.
+      // Must never be dropped for colliding with its own icon.
       "text-allow-overlap": true,
       "text-ignore-placement": false,
     },
