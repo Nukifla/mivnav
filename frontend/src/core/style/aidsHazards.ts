@@ -30,9 +30,9 @@ const ORIENT_ROTATE = {
 } as const;
 
 /**
- * `icon-rotate` for the light flare/QUESMRK1 icon, ported from s57-style.json
- * with its `xSECTR1` typo fixed (user decision 2026-07-28; vendored file left
- * untouched). See docs/architecture/aids-hazards-style.md for the full trail.
+ * `icon-rotate` for the light flare/QUESMRK1 icon: along ORIENT if the light
+ * has one, else down the middle of its sector, else fanned out by colour so
+ * that a red and a green light on one spot stay apart.
  */
 export const LIGHT_ICON_ROTATE: Expr = [
   "case",
@@ -40,28 +40,12 @@ export const LIGHT_ICON_ROTATE: Expr = [
   ["get", "ORIENT"],
   ["all", ["has", "SECTR1"], ["has", "SECTR2"]],
   [
-    "let",
-    "angle",
-    [
-      "case",
-      [">=", ["get", "SECTR2"], ["get", "SECTR1"]],
-      ["-", ["get", "SECTR2"], ["get", "SECTR1"]],
-      ["+", ["-", ["get", "SECTR2"], ["get", "SECTR1"]], 360],
-    ],
-    ["+", ["get", "SECTR1"], ["/", ["var", "angle"], 2]],
+    "+",
+    ["get", "SECTR1"],
+    // half the sweep, which may cross north
+    ["/", ["%", ["+", ["-", ["get", "SECTR2"], ["get", "SECTR1"]], 360], 360], 2],
   ],
-  [
-    "case",
-    ["==", 3, ["get", "COLOUR"]],
-    60,
-    ["==", "3", ["get", "COLOUR"]],
-    60,
-    ["==", 4, ["get", "COLOUR"]],
-    30,
-    ["==", "4", ["get", "COLOUR"]],
-    30,
-    45,
-  ],
+  ["match", ["to-string", ["get", "COLOUR"]], "3", 65, "4", 25, 45],
 ];
 
 const LIGHT_ROTATE_PROP_SPEC = {
@@ -260,8 +244,7 @@ export function aidsHazardsSymbolLayers(
   const obsDanger = isDanger(safety);
   const wrkDanger = wreckDanger(safety);
   // ATON OBJNAM label italic (user: "named waters, names of beacons"), a
-  // KNOWING DIVERGENCE from s57-style.json (whose label-buoy/beacon layers
-  // are plain Noto Sans) — that file has no theme-font concept to follow.
+  // choice of ours, not a chart rule.
   const nameItalic = themeFonts(settings.palette).italic ?? TEXT_FONT;
   const halo = haloPaint(settings.palette);
 
@@ -404,8 +387,7 @@ export function aidsHazardsSymbolLayers(
   }
 
   // ATON: topmarks under daymarks under buoys/beacons (DPRI 4 < 7 < 8). The
-  // `sym_p`/`lbl_p` Paper twins are gone (qpznkrtr — vendored s57.json has no
-  // Paper/Simplified split, so they could never differ from these).
+  // `sym_p`/`lbl_p` Paper twins are gone (qpznkrtr): there is one symbol set.
   const sym = "sym_s";
   const lbl = "lbl_s";
   // User-facing scale on top of atonIcons.ts's baked ATON_ICON_SCALE — kept
@@ -487,8 +469,7 @@ export function aidsHazardsSymbolLayers(
       ...noIcon,
       visibility: litVis,
     },
-    // s57-style.json's `light` layer has no paint block (fully opaque) — the
-    // 0.75 here is a mivnav-only choice, not a port.
+    // A little see-through, so a flare never hides what it lies across.
     paint: { "icon-opacity": 0.75 },
   });
   // -lights-star: position star for lights unmarked otherwise. The rule was

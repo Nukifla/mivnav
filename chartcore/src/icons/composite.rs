@@ -91,60 +91,60 @@ fn has_class(classes: &HashMap<String, String>, id: &str, class: &str) -> bool {
 /// (`light/*`) from the floodlight adjunct (`floodlight/*`) — see that
 /// branch's own comment for why the two need different anchors.
 fn geometry(raw_svg: &str, role: Role, key: &str) -> Result<Geometry, IconError> {
-    let opt = usvg::Options::default();
-    let tree = usvg::Tree::from_str(raw_svg, &opt)
-        .map_err(|e| IconError::Recolor(RecolorError::Svg(e.to_string())))?;
+    let tree = recolor::parse(raw_svg)?;
     let size = tree.size();
     let (width, height) = (size.width() as f64, size.height() as f64);
     let classes = class_map(raw_svg)?;
 
-    let mut basepoint: Option<Point> = None;
-    let mut baseline_bottom: Option<Point> = None; // greatest bbox-bottom seen so far
-                                                   // Ink node: (own drawing transform, local-frame bbox top, canvas-frame
-                                                   // bbox top). The local value is what makes a leaning body's mast
-                                                   // measurable — straight up in the group's own frame.
+    let mut position: Option<Point> = None;
+    let mut stem_bottom: Option<Point> = None; // greatest bbox-bottom seen so far
+                                               // Ink node: (own drawing transform, local-frame bbox top, canvas-frame
+                                               // bbox top). The local value is what makes a leaning body's mast
+                                               // measurable — straight up in the group's own frame.
     let mut ink: Vec<(usvg::Transform, f64, f64)> = Vec::new();
 
     fn walk(
         group: &usvg::Group,
         classes: &HashMap<String, String>,
-        basepoint: &mut Option<Point>,
-        baseline_bottom: &mut Option<Point>,
+        position: &mut Option<Point>,
+        stem_bottom: &mut Option<Point>,
         ink: &mut Vec<(usvg::Transform, f64, f64)>,
     ) {
         for node in group.children() {
             let id = node.id();
             let bb = node.abs_bounding_box();
-            if bb.width() > 0.0 || bb.height() > 0.0 {
+            // A group's box would repeat its children's, in the wrong frame.
+            let is_group = matches!(node, usvg::Node::Group(_));
+            if !is_group && (bb.width() > 0.0 || bb.height() > 0.0) {
                 ink.push((
                     node.abs_transform(),
                     node.bounding_box().y() as f64,
                     bb.y() as f64,
                 ));
             }
-            if has_class(classes, id, "basepoint") {
-                *basepoint = Some(Point {
+            if has_class(classes, id, "waterline") {
+                *position = Some(Point {
                     x: (bb.x() + bb.width() / 2.0) as f64,
                     y: (bb.y() + bb.height() / 2.0) as f64,
                 });
             }
-            if has_class(classes, id, "baseline") {
+            if has_class(classes, id, "stem") {
                 let bottom = (bb.y() + bb.height()) as f64;
                 let cx = (bb.x() + bb.width() / 2.0) as f64;
-                if baseline_bottom.is_none_or(|p| bottom > p.y) {
-                    *baseline_bottom = Some(Point { x: cx, y: bottom });
+                if stem_bottom.is_none_or(|p| bottom > p.y) {
+                    *stem_bottom = Some(Point { x: cx, y: bottom });
                 }
             }
             if let usvg::Node::Group(g) = node {
-                walk(g, classes, basepoint, baseline_bottom, ink);
+                walk(g, classes, position, stem_bottom, ink);
             }
         }
     }
     walk(
         tree.root(),
         &classes,
-        &mut basepoint,
-        &mut baseline_bottom,
+        &mut position,
+        &mut stem_bottom,
         &mut ink,
     );
 
@@ -162,12 +162,12 @@ fn geometry(raw_svg: &str, role: Role, key: &str) -> Result<Geometry, IconError>
         },
         // A topmark's own anchor is the loose end of its mast stub — the
         // bottom of its canvas — whatever the artwork's S-57 class says.
-        Role::Overlay => basepoint.or(baseline_bottom).unwrap_or(Point {
+        Role::Overlay => position.or(stem_bottom).unwrap_or(Point {
             x: width / 2.0,
             y: height,
         }),
-        Role::Base => basepoint
-            .or(baseline_bottom)
+        Role::Base => position
+            .or(stem_bottom)
             .unwrap_or_else(|| fallback_self_anchor(raw_svg, key, width, height)),
     };
     let (mast_top, lean) = mast(&ink, self_anchor, height);
@@ -181,16 +181,15 @@ fn geometry(raw_svg: &str, role: Role, key: &str) -> Result<Geometry, IconError>
     })
 }
 
-/// S-57 shape enumerations whose s57-style.json layer declares `icon-anchor:
-/// "bottom"` (`BOYSHP`/`BCNSHP`/`CATLMK`/`TOPSHP`) — see the pivot doc.
+/// S-57 shape enumerations drawn standing ON their position: INT 1 puts the
+/// position of a mark or landmark at the foot of its symbol. See the pivot doc.
 const BOTTOM_ANCHORED_SHAPE_CLASSES: &[&str] = &["BOYSHP", "BCNSHP", "CATLMK", "TOPSHP"];
 
-/// Icon names a `"bottom"` s57-style.json layer draws by LITERAL name with no
-/// embedded shape id or `.basepoint`/`.baseline` of their own —
-/// `radar-reflector` is the only one (checked exhaustively).
+/// Literal names that also stand on their position but carry no shape id and
+/// no `.waterline`/`.stem` of their own.
 const BOTTOM_ANCHORED_LITERALS: &[&str] = &["radar-reflector"];
 
-/// Where a [`Role::Base`] icon with no `.basepoint`/`.baseline` of its own is
+/// Where a [`Role::Base`] icon with no `.waterline`/`.stem` of its own is
 /// anchored — bottom-centre for shape-enumeration artwork, canvas centre for
 /// a free-standing symbol; see docs/architecture/icon-pivot-convention.md.
 fn fallback_self_anchor(raw_svg: &str, key: &str, width: f64, height: f64) -> Point {
@@ -260,7 +259,7 @@ fn mast(ink: &[(usvg::Transform, f64, f64)], self_anchor: Point, height: f64) ->
 /// The base icon's RAW (pre-recolor) asset text for `key` — mirrors
 /// [`super::resolve`]'s key parsing (sharing [`numeric_icon_name`] so the two
 /// never disagree on which asset a key names) but returns the file UNMODIFIED
-/// since [`geometry`] needs the `.basepoint`/`.baseline` classes recolor strips.
+/// since [`geometry`] needs the `.waterline`/`.stem` classes recolor strips.
 fn raw_asset_for_key(key: &str) -> Result<String, IconError> {
     let (key, _mount) = super::split_overlay_ref(key);
     let parts: Vec<&str> = key.split('/').collect();
@@ -524,36 +523,10 @@ mod tests {
         roxmltree::Document::parse(svg).expect("usvg output must itself be valid XML");
     }
 
-    /// The measurement cited in the module doc: s57.json's hand-tuned
-    /// per-BOYSHP topmark offsets (1->-12, 2->-8, 3->-9) are ~2x this
-    /// crate's own `basepoint_y - ink_top` for the matching base icon —
-    /// i.e. they're a lossy, per-symbol-table reconstruction of exactly the
-    /// geometric quantity this module derives directly. `default -> -22`
-    /// (covering pillar/spar AND the much-shorter barrel/super-buoy alike)
-    /// is the sloppiness a geometric rule fixes rather than reproduces.
     #[test]
-    fn upstream_offsets_are_roughly_2x_the_measured_basepoint_to_ink_top_gap() {
-        let cases: &[(&str, &str, f64)] = &[
-            ("conical", "BOYSHP", 12.0),  // BOYSHP=1
-            ("can", "BOYSHP", 8.0),       // BOYSHP=2
-            ("spherical", "BOYSHP", 9.0), // BOYSHP=3
-        ];
-        for (icon, _prefix, offset_px) in cases {
-            let raw = catalog::load_icon(icon).unwrap();
-            let g = geometry(&raw, Role::Base, icon).unwrap();
-            let gap = g.self_anchor.y - g.mast_top.y;
-            let k = offset_px / gap;
-            assert!(
-                (1.5..2.5).contains(&k),
-                "{icon}: offset {offset_px} / gap {gap} = k {k}, expected ~2.0"
-            );
-        }
-    }
-
-    #[test]
-    fn every_parametric_topmark_shapes_baseline_ends_at_bottom_centre() {
+    fn every_parametric_topmark_shapes_staff_ends_at_bottom_centre() {
         // The fallback self-anchor rule, `(w/2, h)`, is provably what the
-        // `.baseline`-based rule already computes for every topmark shape —
+        // `.stem`-based rule already computes for every topmark shape —
         // not a separate special case.
         for icon in [
             "sphere",
@@ -593,36 +566,31 @@ mod tests {
     }
 
     /// Does this asset carry anchor geometry of its own, i.e. does the
-    /// `.basepoint`/`.baseline` rule answer before the fallback is reached?
+    /// `.waterline`/`.stem` rule answer before the fallback is reached?
     fn carries_anchor_data(raw: &str) -> bool {
         class_map(raw).is_ok_and(|m| {
             m.values().any(|c| {
                 c.split_whitespace()
-                    .any(|t| t == "basepoint" || t == "baseline")
+                    .any(|t| t == "waterline" || t == "stem")
             })
         })
     }
 
-    /// Every vendored asset that carries NO `.basepoint`/`.baseline` and is
+    /// Every asset that carries NO `.waterline`/`.stem` and is
     /// nonetheless BOTTOM-anchored — the complete output of the module doc's
-    /// rule, spelled out so the split is greppable and a vendored-artwork
+    /// rule, spelled out so the split is greppable and a artwork
     /// update that changes it fails loudly instead of silently moving symbols
     /// on the chart.
     ///
-    /// Derived from s57-style.json's `icon-anchor: "bottom"` layers, NOT from
-    /// judgement about the drawings: `landmark` (every `CATLMK_n` asset —
-    /// `church`/`spire` are `CATLMK_20`, `tower-lmk` is `_17`, …),
-    /// `topmark-beacon` (`besom_point_up`/`_down`, `TOPSHP_15`/`_16`) and
-    /// `radar-reflector-buoy`/`-beacon` (`radar-reflector`). Every buoy/
-    /// beacon body the `buoy`/`beacon`/`light-vessel` layers reach carries a
-    /// `.basepoint` already and so is absent here by construction.
+    /// Every `CATLMK_n` landmark, the besom topmarks (`TOPSHP_15`/`_16`) and
+    /// `radar-reflector`. Buoy and beacon bodies carry a `.waterline`, so they
+    /// are absent here by construction.
     const BOTTOM_ANCHORED_WITHOUT_ANCHOR_DATA: &[&str] = &[
         "besom_point_down",
         "besom_point_up",
         "chimney",
         "church",
         "column",
-        "cross-lmk",
         "dish_aerial",
         "dome",
         "flagstaff",
@@ -632,7 +600,6 @@ mod tests {
         "obelisk",
         "radar-reflector",
         "radar_scanner",
-        "spire",
         "statue",
         "tower-lmk",
         "windmill",
@@ -640,7 +607,7 @@ mod tests {
         "windsock",
     ];
 
-    /// The whole fallback rule, over the whole vendored set at once: an asset
+    /// The whole fallback rule, over the whole set at once: an asset
     /// with no anchor data of its own anchors at bottom-centre if it is in
     /// [`BOTTOM_ANCHORED_WITHOUT_ANCHOR_DATA`] and at the canvas CENTRE
     /// otherwise — never anywhere else, and never at the bottom by accident.
@@ -659,7 +626,7 @@ mod tests {
                 continue;
             }
             let Ok(g) = geometry(&raw, Role::Base, name) else {
-                continue; // not every vendored file is a standalone icon
+                continue; // not every file is a standalone icon
             };
             let expect_bottom = BOTTOM_ANCHORED_WITHOUT_ANCHOR_DATA.contains(&name);
             if expect_bottom {
@@ -683,13 +650,13 @@ mod tests {
                 g.width / 2.0
             );
         }
-        // …and the expected list names nothing that isn't actually vendored
+        // …and the expected list names nothing that isn't actually
         // and anchor-data-free, so it can't rot into a list of typos that
         // vacuously passes.
         assert_eq!(
             seen_bottom.len(),
             BOTTOM_ANCHORED_WITHOUT_ANCHOR_DATA.len(),
-            "expected-bottom list has entries no vendored icon matches: {seen_bottom:?}"
+            "expected-bottom list has entries no icon matches: {seen_bottom:?}"
         );
     }
 
@@ -737,41 +704,25 @@ mod tests {
         }
     }
 
-    /// `stack`'s canvas/placement math sizes each layer by its DECLARED
-    /// `width`/`height` (`tree.size()`), not a measured ink bbox — cheaper,
-    /// and correct only as long as no vendored asset's ink actually spills
-    /// past its own declared canvas (these files have no `viewBox`, so
-    /// nothing stops that in principle; `pillar.svg`'s raw, pre-transform
-    /// path data spans e.g. x∈[12.87, 18.51], well outside its declared
-    /// width="11" — only its group's `transform` maps that back inside).
-    /// Checked here across every vendored asset (not just the ones this
-    /// crate currently reaches) with `abs_bounding_box`, which — unlike the
-    /// raw path text — DOES apply that transform: max observed overflow is
-    /// `cairn.svg` at 0.04 units past a width/height of 11/12 (~0.4%, pure
-    /// stroke-width bleed around a fill path that stroke-width `\0.3-0.5`
-    /// paints would round up to; two unrelated `line-*.svg` linestyle
-    /// assets — not part of any `sym_s`/`sym_topmark` addressing — overflow
-    /// their 256-tall canvas by 0.32 for the same reason). If a future
-    /// vendored update ever overflows by more than stroke-width noise,
-    /// `stack`'s placement math needs `Geometry` to carry a measured ink
-    /// bbox instead of `width`/`height`.
+    /// `stack` sizes each layer by its DECLARED canvas, not a measured ink box,
+    /// so no drawing may spill past its own canvas by more than a stroke.
     #[test]
-    fn declared_canvas_bounds_every_vendored_icons_ink_to_stroke_width_tolerance() {
-        let tolerance = 0.5; // units; measured max overflow was 0.32-0.04
+    fn declared_canvas_bounds_every_icons_ink_to_stroke_width_tolerance() {
+        let tolerance = 0.5; // units
         for name in catalog::icon_names() {
             // Placeholders are exempt: a raster placeholder is a PNG crop
             // padded so its atlas pivot is the canvas centre, which puts the
             // ink wherever the old sprite happened to have it rather than
-            // inside a hand-tuned vendored canvas. INERT since xytoltso — the
+            // inside a hand-tuned canvas. INERT since xytoltso — the
             // set is empty — and kept only alongside `render_with`'s own
             // guard. See `catalog::is_placeholder`.
-            if catalog::is_placeholder(name) {
-                continue;
+            if catalog::is_placeholder(name) || matches!(name, "cable" | "pipeline") {
+                continue; // line patterns run past both ends so that they tile
             }
             let raw = catalog::load_icon(name).unwrap();
             let opt = usvg::Options::default();
             let Ok(tree) = usvg::Tree::from_str(&raw, &opt) else {
-                continue; // not every vendored file is a standalone icon
+                continue; // not every file is a standalone icon
             };
             let bb = tree.root().abs_bounding_box();
             let (w, h) = (tree.size().width() as f64, tree.size().height() as f64);
@@ -837,12 +788,15 @@ mod tests {
     }
 
     /// The two leaning bodies whose tips were re-derived BY HAND from the
-    /// raw `<g transform="rotate(15,cx,cy)">` in the vendored asset (apply
+    /// raw `<g transform="rotate(15,cx,cy)">` in the asset (apply
     /// the rotation to the body centreline's top endpoint), so this pins the
     /// answer against the artwork rather than against the code that reads it.
     #[test]
     fn hand_derived_mast_tips_for_the_leaning_artwork() {
-        for (name, tip_x, tip_y) in [("pillar", 8.48, 0.88), ("spar", 8.39, 1.22)] {
+        // tip = waterline ring + mast length along a 15 degree lean
+        for (name, mast) in [("pillar", 11.2_f64), ("spar", 10.9)] {
+            let (sin, cos) = 15_f64.to_radians().sin_cos();
+            let (tip_x, tip_y) = (5.5 + mast * sin, 12.0 - mast * cos);
             let g = geometry(&catalog::load_icon(name).unwrap(), Role::Base, name).unwrap();
             assert!(
                 (g.mast_top.x - tip_x).abs() < 0.05 && (g.mast_top.y - tip_y).abs() < 0.05,

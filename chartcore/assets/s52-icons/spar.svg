@@ -1,133 +1,25 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<svg
-   version="1.0"
-   width="11"
-   height="14"
-   id="svg2"
-   sodipodi:docname="spar.svg"
-   inkscape:version="1.4.3 (0d15f75042, 2025-12-25)"
-   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
-   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
-   xmlns="http://www.w3.org/2000/svg"
-   xmlns:svg="http://www.w3.org/2000/svg">
-  <defs
-     id="defs1" />
-  <sodipodi:namedview
-     id="namedview1"
-     pagecolor="#ffffff"
-     bordercolor="#000000"
-     borderopacity="0.25"
-     inkscape:showpageshadow="2"
-     inkscape:pageopacity="0.0"
-     inkscape:pagecheckerboard="0"
-     inkscape:deskcolor="#d1d1d1"
-     showguides="true"
-     inkscape:zoom="59.125"
-     inkscape:cx="3.0021142"
-     inkscape:cy="11.213531"
-     inkscape:window-width="3840"
-     inkscape:window-height="2094"
-     inkscape:window-x="0"
-     inkscape:window-y="0"
-     inkscape:window-maximized="1"
-     inkscape:current-layer="svg2">
-    <sodipodi:guide
-       position="18.157505,2"
-       orientation="0,1"
-       id="guide1"
-       inkscape:locked="false"
-       inkscape:label=""
-       inkscape:color="rgb(0,134,229)" />
-    <sodipodi:guide
-       position="5.5,-4.7208642"
-       orientation="-1,0"
-       id="guide2"
-       inkscape:locked="false"
-       inkscape:label=""
-       inkscape:color="rgb(0,134,229)" />
-  </sodipodi:namedview>
-  <style
-     type="text/css"
-     id="base">
-      .outline {
-        fill: none;
-        stroke: black;
-        stroke-width: 0.3;
-      }
-      .inline {
-        fill: none;
-        stroke: none;
-        stroke-width: 0.8;
-      }
-      .fill {
-        fill: none;
-        stroke: none;
-        stroke-width: 0.3;
-      }
-      .baseline {
-        fill: none;
-        stroke: black;
-        stroke-width: 0.5;
-      }
-      .basepoint {
-        fill: white;
-        stroke: black;
-        stroke-width: 0.5;
-      }
-      COLORING{}
-  </style>
-  <g
-     id="BOYSHP_5"
-     transform="rotate(15,25.941508,-25.877709)">
-    <path
-       class="fill uniform vertical02 vertical03 horizontal02 horizontal03 horizontal04 cross02"
-       id="path303"
-       d="M 17,4.8398438 H 15 V 16 h 2 z" />
-    <path
-       id="path309"
-       class="fill vertical12"
-       d="M 16,4.8398438 V 16 h 1 V 4.8398438 Z" />
-    <path
-       id="path307"
-       class="fill horizontal14"
-       d="M 17,7.6308594 H 15 V 16 h 2 z" />
-    <path
-       id="path313"
-       class="fill horizontal13"
-       d="M 17,8.5605469 H 15 V 16 h 2 z" />
-    <path
-       id="path318"
-       class="fill horizontal24 horizontal12"
-       d="M 17,10.419922 H 15 V 16 h 2 z" />
-    <path
-       id="path323"
-       class="fill horizontal23"
-       d="M 17,12.279297 H 15 V 16 h 2 z" />
-    <path
-       id="path328"
-       class="fill horizontal34"
-       d="M 17,13.210938 H 15 V 16 h 2 z" />
-    <path
-       class="inline cross12 vertical13"
-       d="M 16,4.840764 V 16"
-       id="path260" />
-    <path
-       class="inline cross12"
-       d="m 15,10.419922 h 2"
-       id="path262" />
-    <path
-       class="outline"
-       d="M 15,16 V 4.840764 h 2 V 16"
-       id="path3219" />
+<!-- Drawn for mivnav by chartcore/scripts/draw_icons.py. GPL-2.0-only. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="11" height="14" viewBox="0 0 11 14">
+  <g id="BOYSHP_5">
+    <path id="water" class="stem" d="M0.4 12H10.6"/>
+    <g transform="rotate(15 5.5 12)">
+    <path class="area uniform" d="M6.346 11.773L6.15 1.1L4.85 1.1L4.65 12L4.65 12.228Z"/>
+    <path class="area horizontal-0-2" d="M6.253 6.7L6.15 1.1L4.85 1.1L4.747 6.7Z"/>
+    <path class="area horizontal-1-2" d="M6.346 11.773L6.253 6.7L4.747 6.7L4.65 12L4.65 12.228Z"/>
+    <path class="area horizontal-0-3" d="M6.219 4.833L6.15 1.1L4.85 1.1L4.781 4.833Z"/>
+    <path class="area horizontal-1-3" d="M6.287 8.567L6.219 4.833L4.781 4.833L4.713 8.567Z"/>
+    <path class="area horizontal-2-3" d="M6.346 11.773L6.287 8.567L4.713 8.567L4.65 12L4.65 12.228Z"/>
+    <path class="area horizontal-0-4" d="M6.201 3.9L6.15 1.1L4.85 1.1L4.799 3.9Z"/>
+    <path class="area horizontal-1-4" d="M6.253 6.7L6.201 3.9L4.799 3.9L4.747 6.7Z"/>
+    <path class="area horizontal-2-4" d="M6.304 9.5L6.253 6.7L4.747 6.7L4.696 9.5Z"/>
+    <path class="area horizontal-3-4" d="M6.346 11.773L6.304 9.5L4.696 9.5L4.65 12L4.65 12.228Z"/>
+    <path class="area vertical-0-2" d="M5.5 12L5.5 1.1L4.85 1.1L4.65 12L4.65 12.228Z"/>
+    <path class="area vertical-1-2" d="M5.5 12L6.346 11.773L6.15 1.1L5.5 1.1Z"/>
+    <path class="area vertical-0-3" d="M5.217 12.076L5.217 1.1L4.85 1.1L4.65 12L4.65 12.228Z"/>
+    <path class="area vertical-1-3" d="M5.217 12.076L5.783 11.924L5.783 1.1L5.217 1.1Z"/>
+    <path class="area vertical-2-3" d="M5.783 11.924L6.346 11.773L6.15 1.1L5.783 1.1Z"/>
+    <path class="edge" d="M6.346 11.773L6.15 1.1L4.85 1.1L4.65 12L4.65 12.228Z"/>
+    </g>
+    <path id="position" class="waterline" d="M6.6 12L6.591 12.144L6.563 12.285L6.516 12.421L6.453 12.55L6.373 12.67L6.278 12.778L6.17 12.873L6.05 12.953L5.921 13.016L5.785 13.063L5.644 13.091L5.5 13.1L5.356 13.091L5.215 13.063L5.079 13.016L4.95 12.953L4.83 12.873L4.722 12.778L4.627 12.67L4.547 12.55L4.484 12.421L4.437 12.285L4.409 12.144L4.4 12L4.409 11.856L4.437 11.715L4.484 11.579L4.547 11.45L4.627 11.33L4.722 11.222L4.83 11.127L4.95 11.047L5.079 10.984L5.215 10.937L5.356 10.909L5.5 10.9L5.644 10.909L5.785 10.937L5.921 10.984L6.05 11.047L6.17 11.127L6.278 11.222L6.373 11.33L6.453 11.45L6.516 11.579L6.563 11.715L6.591 11.856Z"/>
   </g>
-  <path
-     class="baseline"
-     d="m 2.5,12 h 6"
-     id="path5181" />
-  <circle
-     class="basepoint"
-     id="path5349"
-     cx="5.5"
-     cy="12"
-     r="1" />
 </svg>

@@ -82,8 +82,7 @@ describe("seabed wording is one table in two languages", () => {
   });
 
   test("the user's 2026-07-29 wording call is the one in force", () => {
-    // 'rock', not s57.py's 'rocky' — and the same standard's singulars for the
-    // two codes s57.py also pluralised.
+    // The standard's own singulars.
     expect(decodeAttr("NATSUR", "9")).toBe("rock");
     expect(decodeAttr("NATSUR", "5")).toBe("stone");
     expect(decodeAttr("NATSUR", "18")).toBe("boulder");

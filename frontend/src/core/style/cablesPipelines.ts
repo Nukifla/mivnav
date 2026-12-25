@@ -22,7 +22,7 @@ const DASHARRAY: Record<(typeof LINE_CLASSES)[number], [number, number] | undefi
 /** The CBLSUB `LC(CBLSUB06)` pattern asset — a submarine cable. */
 export const CABLE_PATTERN_ASSET = "cable";
 
-/** The vendored line-pattern asset name per class with an `LC(...)` row —
+/** The line-pattern asset name per class with an `LC(...)` row —
  * CBLOHD/PIPOHD never have one. */
 const LINE_PATTERN_ASSET: Partial<Record<(typeof LINE_CLASSES)[number], string>> = {
   CBLSUB: CABLE_PATTERN_ASSET,
@@ -30,7 +30,7 @@ const LINE_PATTERN_ASSET: Partial<Record<(typeof LINE_CLASSES)[number], string>>
 };
 
 /** `line-width` sets the pattern's BAND HEIGHT, not a pen width — NOT `bwid`
- * (see docs/architecture/cables-pipelines.md). 6 is quantenschaum's value. */
+ * (see docs/architecture/cables-pipelines.md). 1.5x the drawing's 4 units. */
 export const PATTERN_BAND_PX = 6;
 
 /**

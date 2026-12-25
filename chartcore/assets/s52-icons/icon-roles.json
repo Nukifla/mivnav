@@ -96,7 +96,7 @@
       "OBJECT_COLOURS, so the light table is never consulted for them and only lit-generic",
       "is reachable.",
       "",
-      "That is a REAL upstream-parity bug, not just dead roles: genicons.py gives light/white",
+      "That is a REAL upstream-parity bug, not just dead roles: the old recolour script gave light/white",
       "#fab20b and light/orange #fa870b, and chartcore renders #ffffff and #f7a837. Lights are",
       "the highest-value dusk/night case, so this is worth its own task. Fixing it changes day",
       "bytes, which is why it was not folded into the sentinel work."

@@ -176,7 +176,7 @@ describe("the artwork follows the tokens, not just the lines and fills", () => {
       const keys = JSON.stringify(style.layers);
       expect(keys, `${palette} TSS arrow`).toContain(`TSS-arrow,${RED_HEX}`);
       expect(keys, `${palette} cable pattern`).toContain(`cable,${RED_HEX}`);
-      // The vendored day magenta must not survive anywhere in the addresses.
+      // The day magenta must not survive anywhere in the addresses.
       expect(keys).not.toContain(",ec008c");
       expect(keys).not.toContain(",b43caa");
     }

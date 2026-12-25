@@ -54,7 +54,7 @@ def test_word_and_literal_forms_render():
 
 def test_literal_colour_override_key_survives_routing_and_changes_the_render():
     """`TSS-arrow,c545c3` (yxnrrtwk) — the frontend's own resolved-per-palette
-    hex, appended to the vendored literal icon's own name. `,` is a plain
+    hex, appended to the literal icon's own name. `,` is a plain
     `pchar` too (already exercised by the numeric form's `BOYSHP/4/1/3,1`
     above), so this pins that a SINGLE-segment literal key carrying one still
     reaches the renderer, recoloured, rather than 404ing as an unknown name.
@@ -81,7 +81,7 @@ def test_pattern_keys_render_unpadded_for_seamless_line_pattern_tiling():
     """
     cable = client.get("/icons/cable.svg")
     assert cable.status_code == 200
-    assert 'viewBox="0 0 14.645 4"' in cable.text
+    assert 'viewBox="0 0 12 4"' in cable.text
     pipeline = client.get("/icons/pipeline.svg")
     assert pipeline.status_code == 200
     assert 'viewBox="0 0 12 4"' in pipeline.text
@@ -127,10 +127,10 @@ def test_unknown_name_is_a_plain_404():
     assert client.get("/icons/BOYSHP/nonsense/x/y.svg").status_code == 404
 
 
-def test_symbols_without_a_vendored_equivalent_still_resolve():
+def test_symbols_without_a_drawing_of_their_own_still_resolve():
     # The migration's central claim: chartcore's catalogue answers for every
     # name derive/ can emit, so the frontend needs no second icon pipeline to
-    # cover the ones with no vendored artwork. This test does not care WHICH
+    # cover the ones with no artwork. This test does not care WHICH
     # kind of artwork answers, only that something does — QUESMRK1/LIGHTS81 are
     # still TEMPORARY placeholders (placeholders.json is the worklist) while
     # ISODGR51 has since been drawn for real (lppokvtq), and the claim above is

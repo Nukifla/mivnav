@@ -71,11 +71,14 @@ pub fn day_for_sentinel(sentinel: &str) -> Option<&'static str> {
     ROLES.iter().find(|r| r.sentinel == sentinel).map(|r| r.day)
 }
 
-/// `.outline`/`.baseline`/`.basepoint` stroke; outline of every parametric buoy.
+/// Day values of [`INK`] and [`PAPER`].
+pub const DAY_INK: &str = "#000000";
+pub const DAY_PAPER: &str = "#ffffff";
+/// Every outline, waterline and staff of the coloured shapes.
 pub const INK: &str = "#fe0015";
-/// `.basepoint` fill — the disc a buoy body sits on.
+/// The inside of the ring marking a buoy's position.
 pub const PAPER: &str = "#fe0016";
-/// `palette::VENDORED_WARNING_MAGENTA`'s role. `resolve_literal`'s per-feature
+/// `palette::WARNING_MAGENTA`'s role. `resolve_literal`'s per-feature
 /// `,RRGGBB` override also lands on this sentinel, not the day hex, so a
 /// caller-supplied colour (e.g. `#808080`, `obj-grey`'s day value) is never mistaken for a role.
 pub const WARN_MAGENTA: &str = "#fe001d";
@@ -103,7 +106,7 @@ fn role_for_prefixed(prefix: &str, word: &str) -> Option<&'static str> {
         .map(|r| r.sentinel)
 }
 
-/// Rendered hex -> role, for colour baked into the vendored asset text (not
+/// Rendered hex -> role, for colour baked into the drawings (not
 /// `recolor.rs`'s generated stylesheet); applied after `usvg` normalisation.
 /// Ambiguity resolution and editor-metadata greys: docs/architecture/icon-role-sentinels.md.
 pub const ASSET_HEXES: &[(&str, &str)] = &[
@@ -280,7 +283,7 @@ mod tests {
         assert_eq!(day_for_sentinel(PAPER).unwrap(), "#ffffff");
         assert_eq!(
             day_for_sentinel(WARN_MAGENTA).unwrap(),
-            palette::VENDORED_WARNING_MAGENTA
+            palette::WARNING_MAGENTA
         );
     }
 

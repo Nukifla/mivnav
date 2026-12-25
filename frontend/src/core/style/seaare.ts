@@ -6,8 +6,7 @@ import { point, PRIO, TEXT_FONT, type AddLayer } from "./expr";
 import { haloPaint, paletteColors, themeFonts } from "./colors";
 import type { ChartSettings } from "./settings";
 
-/** `NOBJNM` (national name) preferred over `OBJNAM`, as s57-style.json's
- * `label-sea` layer does. */
+/** `NOBJNM` (national name) preferred over `OBJNAM`. */
 const SEA_NAME: ["coalesce", ["get", "NOBJNM"], ["get", "OBJNAM"]] = [
   "coalesce",
   ["get", "NOBJNM"],

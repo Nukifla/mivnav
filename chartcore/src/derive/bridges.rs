@@ -13,34 +13,20 @@
 //!
 //! `chartsymbols.xml` (the pinned ochartsng commit, `s52::UPSTREAM_COMMIT`)
 //! LUPs BRIDGE as an Area/Line `SY(BRIDGE01);TE(...);LS(SOLD,w,CHGRD)` at
-//! `Displaybase` (always shown, like `CBLOHD` — see `cables.rs`) — but there
-//! is no `BRIDGE01` artwork vendored under `chartcore/assets/s52-icons/`
-//! (unlike lights/buoys/etc), so this module does not attempt that symbol.
-//! Instead it follows quantenschaum's own vendored `s57-style.json` (same
-//! `assets/s52-icons/` directory, `bridge`/`bridge-outline`/
-//! `clearance-bridge`/`label-bridge` layers), which draws BRIDGE with a
-//! plain grey line/fill outline plus a `clearance`/`clearance-safe` marker
-//! (VERCLR/VERCSA) — both already-vendored SVGs, reused here rather than new
-//! artwork sourced for this. The name label (OBJNAM/NOBJNM, `label-bridge`)
-//! needs no derive work at all: neither attribute is stripped for this class
-//! (`chartcore/src/mvt/mod.rs`'s `render_only_keep` has no BRIDGE entry), so
-//! it already rides the tile untouched; the frontend reads it straight off
-//! the feature.
+//! `Displaybase` (always shown, like `CBLOHD` — see `cables.rs`). There is
+//! no `BRIDGE01` drawing: the outline and the clearance limits say more. The
+//! name (OBJNAM/NOBJNM) already rides the tile, so the frontend reads it
+//! straight off the feature.
 //!
 //! * `bcol`/`bwid`/`lsty` — the outline chart fact, Line/Area geometry only
 //!   (S-52's own Point-type BRIDGE lookup is blank — nothing to outline for
 //!   a bare point). Width differs by geometry per the LUP: 4 for Area
 //!   (`LS(SOLD,4,CHGRD)`), 5 for Line (`LS(SOLD,5,CHGRD)`).
-//! * `sym`/`txt` — the clearance marker, ANY geometry: a bridge charted as a
-//!   bare point still gets one (the reference's `clearance-bridge` layer
-//!   carries no geometry filter, so a point-geometry bridge is exactly where
-//!   it is the ONLY thing that draws — matching what the user actually
-//!   asked for, "shown as a POI like a light"). `sym` picks `clearance-safe`
-//!   for VERCSA (BRIDGE does not normally carry this cable-only attribute,
-//!   but the reference checks it first for every clearance-bearing class —
-//!   mirrored rather than special-cased away) else `clearance` for VERCLR;
-//!   `txt` is the winning value, formatted to one decimal like `cables.rs`'s
-//!   own `clearance_text`.
+//! * `sym`/`txt` — the clearance marker, ANY geometry: for a bridge charted
+//!   as a bare point it is the only thing that draws. INT 1 D 20 is the plain
+//!   vertical clearance (VERCLR), D 26 the safe one (VERCSA, normally a
+//!   cable's), which wins as the more cautious figure. `txt` is the value to
+//!   one decimal, like `cables.rs`'s own `clearance_text`.
 
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 

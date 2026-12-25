@@ -5,7 +5,7 @@ available, degrade gracefully when it is not, and the availability is
 visible in the service status.
 
 The SYMBOLS (`sym_s`) no longer come from here. jt task uzosnxzs
-ported s57.json's S-57-attribute -> symbol selection into chartcore's
+moved the S-57-attribute -> symbol selection into chartcore's
 `derive::aton`, replacing chartsymbols.xml LUP resolution for ATON
 outright, so an ATON symbol is now derived from the feature's own
 attributes and is present whether or not any S-52 lookup data loaded. These

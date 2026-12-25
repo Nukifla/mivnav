@@ -74,8 +74,8 @@ fn int_list(f: &Feature, key: &str) -> Vec<i64> {
 fn rdocal_sym(f: &Feature) -> &'static str {
     if f.attr("ORIENT").is_some() {
         match f.attr("TRAFIC").and_then(AttrValue::as_int) {
-            // RDOCAL02/03 differ only in arrow direction; the vendored set
-            // has one VHF icon, so both land on it and the frontend rotates
+            // RDOCAL02/03 differ only in arrow direction; there
+            // is one VHF symbol, so both land on it and the frontend rotates
             // by ORIENT.
             Some(1) | Some(2) | Some(3) | Some(4) => return "VHF",
             _ => {}

@@ -1,92 +1,13 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<svg
-   version="1.0"
-   width="7"
-   height="11"
-   id="svg2"
-   sodipodi:docname="sphere_over_rhombus.svg"
-   inkscape:version="1.4.3 (0d15f75042, 2025-12-25)"
-   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
-   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
-   xmlns="http://www.w3.org/2000/svg"
-   xmlns:svg="http://www.w3.org/2000/svg">
-  <defs
-     id="defs21" />
-  <sodipodi:namedview
-     id="namedview19"
-     pagecolor="#ffffff"
-     bordercolor="#eeeeee"
-     borderopacity="1"
-     inkscape:showpageshadow="0"
-     inkscape:pageopacity="0"
-     inkscape:pagecheckerboard="0"
-     inkscape:deskcolor="#505050"
-     showgrid="false"
-     inkscape:zoom="28.34375"
-     inkscape:cx="2.5578831"
-     inkscape:cy="10.513782"
-     inkscape:window-width="3840"
-     inkscape:window-height="2094"
-     inkscape:window-x="0"
-     inkscape:window-y="0"
-     inkscape:window-maximized="1"
-     inkscape:current-layer="svg2" />
-  <style
-     type="text/css"
-     id="base">
-      .outline {
-        fill: none;
-        stroke: black;
-        stroke-width: 0.3;
-      }
-      .inline {
-        fill: none;
-        stroke: none;
-        stroke-width: 0.8;
-      }
-      .fill {
-        fill: none;
-        stroke: none;
-        stroke-width: 0.3;
-      }
-      .baseline {
-        fill: none;
-        stroke: black;
-        stroke-width: 0.5;
-      }
-      .basepoint {
-        fill: white;
-        stroke: black;
-        stroke-width: 0.5;
-      }
-      COLORING{}
-  </style>
-  <g
-     id="g1"
-     transform="translate(-12.492405,-5)">
-    <path
-       class="baseline"
-       d="M 16,13.914208 V 16"
-       id="TOPSHP_18" />
-    <path
-       class="fill uniform horizontal12"
-       d="m 15.986192,9.3265012 2.405624,2.3928918 -2.393198,2.41468 -2.405624,-2.392896 z"
-       id="path982" />
-    <path
-       class="outline"
-       d="m 15.986192,9.3265012 2.405624,2.3928918 -2.393198,2.41468 -2.405624,-2.392896 z"
-       id="path13" />
-    <circle
-       class="fill uniform horizontal02"
-       id="path348"
-       cx="16"
-       cy="7.3369536"
-       r="1.7220814" />
-    <circle
-       class="outline"
-       id="circle13"
-       cx="16"
-       cy="7.3369536"
-       r="1.7220814" />
+<!-- Drawn for mivnav by chartcore/scripts/draw_icons.py. GPL-2.0-only. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="7" height="11" viewBox="0 0 7 11">
+  <g id="TOPSHP_18">
+    <path id="staff" class="stem" d="M3.5 9.6V11"/>
+    <path id="link" class="stem" d="M3.5 4.2V4.6"/>
+    <path class="area uniform" d="M5.45 2.25L5.433 2.505L5.384 2.755L5.302 2.996L5.189 3.225L5.047 3.437L4.879 3.629L4.687 3.797L4.475 3.939L4.246 4.052L4.005 4.134L3.755 4.183L3.5 4.2L3.245 4.183L2.995 4.134L2.754 4.052L2.525 3.939L2.313 3.797L2.121 3.629L1.953 3.437L1.811 3.225L1.698 2.996L1.616 2.755L1.567 2.505L1.55 2.25L1.567 1.995L1.616 1.745L1.698 1.504L1.811 1.275L1.953 1.063L2.121 0.871L2.313 0.703L2.525 0.561L2.754 0.448L2.995 0.366L3.245 0.317L3.5 0.3L3.755 0.317L4.005 0.366L4.246 0.448L4.475 0.561L4.687 0.703L4.879 0.871L5.047 1.063L5.189 1.275L5.302 1.504L5.384 1.745L5.433 1.995Z"/>
+    <path class="area horizontal-0-2" d="M5.45 2.25L5.433 2.505L5.384 2.755L5.302 2.996L5.189 3.225L5.047 3.437L4.879 3.629L4.687 3.797L4.475 3.939L4.246 4.052L4.005 4.134L3.755 4.183L3.5 4.2L3.245 4.183L2.995 4.134L2.754 4.052L2.525 3.939L2.313 3.797L2.121 3.629L1.953 3.437L1.811 3.225L1.698 2.996L1.616 2.755L1.567 2.505L1.55 2.25L1.567 1.995L1.616 1.745L1.698 1.504L1.811 1.275L1.953 1.063L2.121 0.871L2.313 0.703L2.525 0.561L2.754 0.448L2.995 0.366L3.245 0.317L3.5 0.3L3.755 0.317L4.005 0.366L4.246 0.448L4.475 0.561L4.687 0.703L4.879 0.871L5.047 1.063L5.189 1.275L5.302 1.504L5.384 1.745L5.433 1.995Z"/>
+    <path class="edge" d="M5.45 2.25L5.433 2.505L5.384 2.755L5.302 2.996L5.189 3.225L5.047 3.437L4.879 3.629L4.687 3.797L4.475 3.939L4.246 4.052L4.005 4.134L3.755 4.183L3.5 4.2L3.245 4.183L2.995 4.134L2.754 4.052L2.525 3.939L2.313 3.797L2.121 3.629L1.953 3.437L1.811 3.225L1.698 2.996L1.616 2.755L1.567 2.505L1.55 2.25L1.567 1.995L1.616 1.745L1.698 1.504L1.811 1.275L1.953 1.063L2.121 0.871L2.313 0.703L2.525 0.561L2.754 0.448L2.995 0.366L3.245 0.317L3.5 0.3L3.755 0.317L4.005 0.366L4.246 0.448L4.475 0.561L4.687 0.703L4.879 0.871L5.047 1.063L5.189 1.275L5.302 1.504L5.384 1.745L5.433 1.995Z"/>
+    <path class="area uniform" d="M3.5 4.6L6 7.1L3.5 9.6L1 7.1Z"/>
+    <path class="area horizontal-1-2" d="M3.5 4.6L6 7.1L3.5 9.6L1 7.1Z"/>
+    <path class="edge" d="M3.5 4.6L6 7.1L3.5 9.6L1 7.1Z"/>
   </g>
 </svg>

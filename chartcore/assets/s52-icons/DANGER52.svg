@@ -1,20 +1,4 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<!-- DANGER52 — the dotted danger ellipse, UNFILLED: a wreck/obstruction/rock
-     DEEPER than the safety contour. DANGER51 is the filled shallow one; the
-     two differ only in `fill`, exactly as the atlas crops they replace did.
-
-     DRAWN FOR MIVNAV (jt task lppokvtq). See DANGER51.svg for the full note —
-     same provenance (wreck-dangerous.svg's own ellipse, mast marks removed,
-     dash phase and 16x10 canvas kept), same dropped dangling clip-path, same
-     `art-ink` role for the dots.
-
-     Do NOT resize by editing width/height alone — chartcore normalises to the
-     viewBox user units and ignores the outer attributes (see no-anchor.svg). -->
-<svg version="1.0" width="16" height="10" viewBox="0 0 16 10"
-     xmlns="http://www.w3.org/2000/svg">
-  <g transform="matrix(1.5089843,0,0,-1.4631879,0.84550337,4.3996821)">
-    <path
-       d="m 0.51173779,-0.41588695 c 0,1.53200005 1.89599991,2.77200005 4.23499991,2.77200005 2.338,0 4.234,-1.24 4.234,-2.77200005 0,-1.53199995 -1.896,-2.77499995 -4.234,-2.77499995 -2.339,0 -4.23499991,1.243 -4.23499991,2.77499995"
-       style="fill:none;stroke:#231f20;stroke-width:0.471092;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:0.00471091, 0.970453;stroke-dashoffset:0.329764;stroke-opacity:1" />
-  </g>
+<!-- Drawn for mivnav by chartcore/scripts/draw_icons.py. GPL-2.0-only. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="10" viewBox="0 0 16 10">
+  <path d="M15.3 5L15.238 5.574L15.051 6.139L14.744 6.684L14.322 7.2L13.791 7.679L13.162 8.111L12.444 8.491L11.65 8.811L10.794 9.065L9.889 9.25L8.953 9.362L8 9.4L7.047 9.362L6.111 9.25L5.206 9.065L4.35 8.811L3.556 8.491L2.838 8.111L2.209 7.679L1.678 7.2L1.256 6.684L0.949 6.139L0.762 5.574L0.7 5L0.762 4.426L0.949 3.861L1.256 3.316L1.678 2.8L2.209 2.321L2.838 1.889L3.556 1.509L4.35 1.189L5.206 0.935L6.111 0.75L7.047 0.638L8 0.6L8.953 0.638L9.889 0.75L10.794 0.935L11.65 1.189L12.444 1.509L13.162 1.889L13.791 2.321L14.322 2.8L14.744 3.316L15.051 3.861L15.238 4.426Z" fill="none" stroke="#000000" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="0 1.62"/>
 </svg>

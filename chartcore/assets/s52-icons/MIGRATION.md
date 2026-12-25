@@ -195,7 +195,7 @@ which was the sprite shadowing above. The other two:
 - **Lights never reach the light colour table.** `recolor_variant` tries
   `colour_hex` before `light_colour_hex`, and every `LIGHT_COLOURS` word
   except `generic` also exists in `OBJECT_COLOURS` — so `light/white` renders
-  `#ffffff` where genicons.py gives `#fab20b`, and `light/orange` renders
+  `#ffffff` where the old recolour script gave `#fab20b`, and `light/orange` renders
   `#f7a837` not `#fa870b`. Seven `lit-*` roles are dead as a result. This is a
   real upstream-parity bug and lights are the highest-value dusk/night case,
   but fixing it changes day bytes — which is exactly what the sentinel work's

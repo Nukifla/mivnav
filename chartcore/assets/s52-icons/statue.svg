@@ -1,84 +1,9 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<svg
-   version="1.0"
-   width="11"
-   height="12"
-   id="svg2"
-   sodipodi:docname="statue.svg"
-   inkscape:version="1.4.3 (0d15f75042, 2025-12-25)"
-   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
-   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
-   xmlns="http://www.w3.org/2000/svg"
-   xmlns:svg="http://www.w3.org/2000/svg">
-  <defs
-     id="defs1" />
-  <sodipodi:namedview
-     id="namedview367"
-     pagecolor="#ffffff"
-     bordercolor="#eeeeee"
-     borderopacity="1"
-     inkscape:showpageshadow="0"
-     inkscape:pageopacity="1"
-     inkscape:pagecheckerboard="0"
-     inkscape:deskcolor="#505050"
-     showgrid="false"
-     inkscape:zoom="51.088465"
-     inkscape:cx="5.5100501"
-     inkscape:cy="7.8882777"
-     inkscape:window-width="3840"
-     inkscape:window-height="2094"
-     inkscape:window-x="0"
-     inkscape:window-y="0"
-     inkscape:window-maximized="1"
-     inkscape:current-layer="svg2"
-     showguides="true">
-    <sodipodi:guide
-       position="4.1538429,2"
-       orientation="0,1"
-       id="guide1290"
-       inkscape:locked="false"
-       inkscape:label=""
-       inkscape:color="rgb(0,134,229)" />
-    <sodipodi:guide
-       position="5.5,18.00013"
-       orientation="-1,0"
-       id="guide1292"
-       inkscape:locked="false"
-       inkscape:label=""
-       inkscape:color="rgb(0,134,229)" />
-  </sodipodi:namedview>
-  <g
-     id="CATLMK_13"
-     transform="matrix(3.7795276,0,0,3.7795276,-2617.0008,440.641)">
-    <path
-       d="m 694.72015,-113.94043 h -0.64064 m -0.45191,0 h -0.60749"
-       style="fill:none;stroke:#231f20;stroke-width:0.119944;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:3.864;stroke-dasharray:none;stroke-opacity:1"
-       id="path3965" />
-    <g
-       id="g3969"
-       clip-path="url(#clipPath3973-3)"
-       transform="matrix(0.35277777,0,0,-0.35277777,646.82319,5.295286)">
-      <g
-         id="g3975"
-         transform="translate(132.0145,337.991)">
-        <path
-           d="M 0,0 0.621,4.216 C 0.33,4.437 0.142,4.785 0.142,5.178 c 0,0.665 0.539,1.205 1.205,1.205 0.665,0 1.204,-0.54 1.204,-1.205 0,-0.393 -0.188,-0.741 -0.479,-0.962 L 2.693,0"
-           style="fill:none;stroke:#231f20;stroke-width:0.397;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:3.864;stroke-dasharray:none;stroke-opacity:1"
-           id="path3977" />
-      </g>
-    </g>
-    <path
-       d="m 693.46853,-115.55241 0.56162,-0.56162 m -0.4826,1.03293 0.77329,-0.77364 m -0.84631,1.39665 0.68262,-0.68298 m -0.67416,1.22449 0.78282,-0.78281 m -0.19086,0.74083 0.24166,-0.24201"
-       style="fill:none;stroke:#231f20;stroke-width:0.0998361;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:3.864;stroke-dasharray:none;stroke-opacity:1"
-       id="path3981" />
-    <g
-       id="g3991"
-       transform="matrix(0.35277777,0,0,-0.35277777,693.6301,-113.94043)"
-       clip-path="url(#clipPath9820)">
-      <path
-         d="M 0,0 C 0,0.376 0.305,0.681 0.68,0.681 1.056,0.681 1.36,0.376 1.36,0 1.36,-0.376 1.056,-0.681 0.68,-0.681 0.305,-0.681 0,-0.376 0,0 Z"
-         style="fill:none;stroke:#231f20;stroke-width:0.34;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:3.864;stroke-dasharray:none;stroke-opacity:1"
-         id="path3993" />
-    </g>
+<!-- Drawn for mivnav by chartcore/scripts/draw_icons.py. GPL-2.0-only. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="11" height="12" viewBox="0 0 11 12">
+  <g id="CATLMK_13">
+    <path d="M6.6 1.6L6.591 1.744L6.563 1.885L6.516 2.021L6.453 2.15L6.373 2.27L6.278 2.378L6.17 2.473L6.05 2.553L5.921 2.616L5.785 2.663L5.644 2.691L5.5 2.7L5.356 2.691L5.215 2.663L5.079 2.616L4.95 2.553L4.83 2.473L4.722 2.378L4.627 2.27L4.547 2.15L4.484 2.021L4.437 1.885L4.409 1.744L4.4 1.6L4.409 1.456L4.437 1.315L4.484 1.179L4.547 1.05L4.627 0.93L4.722 0.822L4.83 0.727L4.95 0.647L5.079 0.584L5.215 0.537L5.356 0.509L5.5 0.5L5.644 0.509L5.785 0.537L5.921 0.584L6.05 0.647L6.17 0.727L6.278 0.822L6.373 0.93L6.453 1.05L6.516 1.179L6.563 1.315L6.591 1.456Z" fill="none" stroke="#000000" stroke-width="0.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M5.5 2.7V6.2M5.5 3.6L3.3 5.2M5.5 3.6L8 2M5.5 6.2L4.3 8.4M5.5 6.2L6.7 8.4M3.4 9.8V8.4H7.6V9.8" fill="none" stroke="#000000" stroke-width="0.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M2.5 10.8H4.6M6.4 10.8H8.5" fill="none" stroke="#000000" stroke-width="0.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M6.4 10.8L6.392 10.917L6.369 11.033L6.331 11.144L6.279 11.25L6.214 11.348L6.136 11.436L6.048 11.514L5.95 11.579L5.844 11.631L5.733 11.669L5.617 11.692L5.5 11.7L5.383 11.692L5.267 11.669L5.156 11.631L5.05 11.579L4.952 11.514L4.864 11.436L4.786 11.348L4.721 11.25L4.669 11.144L4.631 11.033L4.608 10.917L4.6 10.8L4.608 10.683L4.631 10.567L4.669 10.456L4.721 10.35L4.786 10.252L4.864 10.164L4.952 10.086L5.05 10.021L5.156 9.969L5.267 9.931L5.383 9.908L5.5 9.9L5.617 9.908L5.733 9.931L5.844 9.969L5.95 10.021L6.048 10.086L6.136 10.164L6.214 10.252L6.279 10.35L6.331 10.456L6.369 10.567L6.392 10.683Z" fill="none" stroke="#000000" stroke-width="0.6" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

@@ -4,7 +4,7 @@
 //! SBDARE (seabed area) seabed-nature label ("fine sand", not the S-4 letter
 //! code "fS" — a deliberate 2026-07-29 divergence). See
 //! docs/architecture/sbdare-seabed-labels.md for the full chartsymbols.xml
-//! selection rules and the S-57-vs-s57.py wording provenance.
+//! selection rules.
 
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 
@@ -46,12 +46,9 @@ fn area_wants_label(f: &Feature) -> bool {
     true
 }
 
-/// `NATQUA` qualifier words (S-57 Appendix A, attribute 114), in
-/// `s57-style.json`'s priority order — 10 before 1-9, first match wins, NOT
-/// numeric order. Parsed by `frontend/src/core/info/seabedWording.test.ts`
-/// as a drift guard — do not sort it.
+/// `NATQUA` qualifier words (S-57 Appendix A, attribute 114). Parsed by
+/// `frontend/src/core/info/seabedWording.test.ts` as a drift guard.
 pub const NATQUA_WORDS: &[(i64, &str)] = &[
-    (10, "hard"),
     (1, "fine"),
     (2, "medium"),
     (3, "coarse"),
@@ -61,17 +58,12 @@ pub const NATQUA_WORDS: &[(i64, &str)] = &[
     (7, "stiff"),
     (8, "volcanic"),
     (9, "calcareous"),
+    (10, "hard"),
 ];
 
-/// `NATSUR` surface words (S-57 Appendix A, attribute 113 — 9 is `rock` and
-/// 11 is `lava`, not lagoon), in `s57-style.json`'s priority order —
-/// 11/14/17/18 before 1-9. Same parse-me shape and do-not-sort rule as
+/// `NATSUR` surface words (S-57 Appendix A, attribute 113). Same shape as
 /// [`NATQUA_WORDS`].
 pub const NATSUR_WORDS: &[(i64, &str)] = &[
-    (11, "lava"),
-    (14, "coral"),
-    (17, "shells"),
-    (18, "boulder"),
     (1, "mud"),
     (2, "clay"),
     (3, "silt"),
@@ -81,16 +73,19 @@ pub const NATSUR_WORDS: &[(i64, &str)] = &[
     (7, "pebbles"),
     (8, "cobbles"),
     (9, "rock"),
+    (11, "lava"),
+    (14, "coral"),
+    (17, "shells"),
+    (18, "boulder"),
 ];
 
-/// First table entry whose code the feature lists — table order, not list
-/// or numeric order. Empty when none match.
+/// The word for the first code the chart lists that has one: S-57 lists a
+/// mixed bottom's materials with the predominant one first.
 fn first_word(table: &[(i64, &'static str)], codes: &[i64]) -> &'static str {
-    table
+    codes
         .iter()
-        .find(|(code, _)| codes.contains(code))
-        .map(|(_, word)| *word)
-        .unwrap_or("")
+        .find_map(|code| table.iter().find(|(c, _)| c == code))
+        .map_or("", |(_, word)| word)
 }
 
 fn seabed_label(f: &Feature) -> Option<String> {
@@ -193,8 +188,7 @@ mod tests {
     #[test]
     fn natsur_table_is_s57_appendix_a() {
         // S-57 Appendix A attribute 113, the same words the info panel
-        // decodes these codes to: 9 is "rock" (NOT s57.py's "rocky"), 5 is
-        // "stone" and 18 "boulder" (NOT its plurals), 11 is lava, not lagoon.
+        // decodes these codes to.
         for (code, word) in [
             (1, "mud"),
             (2, "clay"),
@@ -225,32 +219,21 @@ mod tests {
     }
 
     #[test]
-    fn natqua_priority_order_is_not_numeric() {
-        // 10 must win over 1 even though 1 < 10 — first-match, not sorted.
-        let f = derive(pt(&[("NATQUA", AttrValue::IntList(vec![1, 10]))]));
-        assert_eq!(s(&f, "txt").as_deref(), Some("hard"));
-    }
-
-    #[test]
-    fn natsur_priority_order_is_not_numeric() {
-        // 11 must win over 1 even though 1 < 11.
-        let f = derive(pt(&[("NATSUR", AttrValue::IntList(vec![1, 11]))]));
-        assert_eq!(s(&f, "txt").as_deref(), Some("lava"));
-    }
-
-    #[test]
-    fn multi_valued_lists_stay_two_words() {
-        // Both attributes list-valued: one word each, first-match-wins, so
-        // the label never grows with the list length, and the winner is the
-        // TABLE order, not the list order or the numeric one. NATQUA
-        // {9 calcareous, 5 sticky, 2 medium} -> "medium" (2 is checked
-        // first of the three); NATSUR {1 mud, 18 boulder, 4 sand} ->
-        // "boulder" (18 is checked before 1-9).
-        let f = derive(pt(&[
-            ("NATQUA", AttrValue::IntList(vec![9, 5, 2])),
-            ("NATSUR", AttrValue::IntList(vec![1, 18, 4])),
-        ]));
-        assert_eq!(s(&f, "txt").as_deref(), Some("medium boulder"));
+    fn a_mixed_bottom_reads_as_its_first_listed_material() {
+        // One word from each list, in the chart's own order.
+        for (qualities, materials, label) in [
+            (vec![1, 10], vec![1, 11], "fine mud"),
+            (vec![10, 1], vec![11, 1], "hard lava"),
+            (vec![9, 5, 2], vec![18, 1, 4], "calcareous boulder"),
+            // 12 is no material, so the next one names the bottom
+            (vec![2], vec![12, 4], "medium sand"),
+        ] {
+            let f = derive(pt(&[
+                ("NATQUA", AttrValue::IntList(qualities)),
+                ("NATSUR", AttrValue::IntList(materials)),
+            ]));
+            assert_eq!(s(&f, "txt").as_deref(), Some(label));
+        }
     }
 
     #[test]

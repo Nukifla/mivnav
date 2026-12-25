@@ -1,12 +1,9 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! S-52-style ATON icon artwork: the shape x colour x pattern combinatorial
-//! recolor pass, ported from quantenschaum/mapping's `scripts/genicons.py`
-//! (commit `96b1104866af7aa2a040a1d33bb3d7989b8117ce`, the same one
-//! `chartcore/assets/s52-icons/` was vendored from) — see [`recolor`] for
-//! the port and why it goes through `usvg` rather than line-based text
-//! substitution.
+//! Chart symbols: mivnav's own drawings (`assets/s52-icons/`, made by
+//! `scripts/draw_icons.py`), painted in the colours a chart asks for
+//! ([`recolor`]) and stacked into whole marks ([`composite`]).
 //!
 //! [`resolve`] closes the loop with `derive::aton`, which emits symbol names
 //! in exactly this addressing:
@@ -14,8 +11,8 @@
 //! * `PREFIX/shape/colpat/colour[,colour...]` (`PREFIX` one of `BOYSHP`,
 //!   `BCNSHP`, `TOPSHP`) — raw S-57 attribute values, resolved against
 //!   [`catalog`]'s shape table.
-//! * `<icon>/<colourword>` (`sphere/red`, `flag/generic`) — genicons.py's
-//!   word-based address for the no-pattern variant. `generic` means a real
+//! * `<icon>/<colourword>` (`sphere/red`, `flag/generic`) — one colour,
+//!   by word. `generic` means a real
 //!   colour for `light`/`floodlight` but "no colour" for everything else
 //!   (see `palette` module doc).
 //! * A bare name (`withy-starboard`, `pilpnt`, …) — a fixed, non-parametric
@@ -47,7 +44,7 @@ pub enum IconError {
     /// `key` doesn't match any of the three address forms `resolve`
     /// understands.
     BadKey(String),
-    /// A bare/word-form name that isn't a vendored base icon at all (not a
+    /// A bare/word-form name that isn't a drawn base icon at all (not a
     /// "no artwork for this variant" gap — a genuinely unknown icon name).
     UnknownIcon(String),
     Recolor(RecolorError),
@@ -61,7 +58,7 @@ impl fmt::Display for IconError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             IconError::BadKey(k) => write!(f, "not a recognised icon key: {k:?}"),
-            IconError::UnknownIcon(n) => write!(f, "no vendored base icon named {n:?}"),
+            IconError::UnknownIcon(n) => write!(f, "no drawn base icon named {n:?}"),
             IconError::Recolor(e) => write!(f, "{e}"),
             IconError::NoBaseLayer => write!(f, "composite: no Role::Base layer in the stack"),
         }
@@ -153,77 +150,38 @@ fn resolve_numeric(
         .map_err(|_| IconError::BadKey(format!("{prefix}/{shape}/{colpat}/{colours}")))?;
 
     let base = catalog::load_icon(icon)?;
-
-    // Unknown COLPAT ids (S-57 defines 3/diagonal and 5/stripes, neither of
-    // which genicons.py's icon set has artwork for; anything outside
-    // 0..=6 is malformed data) fall back to the no-pattern/uniform variant.
-    let pattern = if colpat_id == 0 {
-        None
-    } else {
-        palette::pattern_name_for_id(colpat_id)
-    };
-    let colour_names: Vec<Option<&'static str>> = colour_ids
+    let names: Vec<Option<&'static str>> = colour_ids
         .iter()
         .map(|&id| palette::colour_name_for_id(id))
         .collect();
-
-    // A "pattern" that didn't resolve (unknown COLPAT) also falls to
-    // uniform here, alongside the explicit colpat==0 case.
-    let effective_pattern = if colpat_id != 0 && pattern.is_none() {
-        None
-    } else {
-        pattern
-    };
-
-    if effective_pattern.is_none() {
-        // Uniform icons are single-colour by construction; a raw COLOUR
-        // list longer than 1 (legal when COLPAT is absent/0 but COLOUR
-        // still lists e.g. "3,1") only ever contributes its first value.
-        let first = colour_names.first().copied().flatten();
-        return Ok(resolve_with_fallback(&base, None, &[first], mode)?);
-    }
-
-    resolve_with_fallback(&base, effective_pattern, &colour_names, mode).map_err(IconError::from)
+    Ok(paint_or_simplify(
+        &base,
+        palette::pattern_name_for_id(colpat_id),
+        &names,
+        mode,
+    )?)
 }
 
-/// `recolor_variant`, degrading through genicons.py's exact combo, then
-/// "uniform, first colour only", then "uniform, no colour" before giving up.
-/// [`RecolorError::NotParametric`] (fixed-colour art addressed numerically,
-/// e.g. `besom_point_up`/`down`) is not a failure — see
-/// docs/architecture/icon-key-addressing.md for the degrade ladder and why.
-fn resolve_with_fallback(
+/// Paint `base`, or the nearest thing it can show: charts carry patterns and
+/// colour counts no drawing has a split for, and a mark in its main colour
+/// beats no mark. Fixed art (the besom topmarks) is served as it is.
+fn paint_or_simplify(
     base: &str,
     pattern: Option<&str>,
     colours: &[Option<&str>],
     mode: ColourMode,
 ) -> Result<String, RecolorError> {
-    match recolor::recolor_variant_with(base, pattern, colours, mode) {
-        Ok(svg) => return Ok(svg),
-        Err(RecolorError::UnknownVariant { .. }) => {}
-        Err(RecolorError::NotParametric) => return recolor::normalize(base),
-        Err(e) => return Err(e),
+    if !catalog::is_parametric(base) {
+        return recolor::normalize(base);
     }
-
-    // Tier 2: uniform, first colour only — skip if that's the exact call
-    // that just failed (pattern already `None` and a single colour).
-    let first = colours.first().copied().flatten();
-    if pattern.is_some() || colours.len() != 1 {
-        match recolor::recolor_variant_with(base, None, &[first], mode) {
-            Ok(svg) => return Ok(svg),
+    if pattern.is_some() {
+        match recolor::recolor_variant_with(base, pattern, colours, mode) {
             Err(RecolorError::UnknownVariant { .. }) => {}
-            Err(e) => return Err(e),
+            done => return done,
         }
     }
-
-    // Tier 3: uniform, no colour at all — skip if that's what tier 2 (or
-    // the original call) already tried.
-    if first.is_some() {
-        return recolor::recolor_variant_with(base, None, &[None], mode);
-    }
-    Err(RecolorError::UnknownVariant {
-        pattern: None,
-        sections: 1,
-    })
+    let main = colours.first().copied().flatten();
+    recolor::recolor_variant_with(base, None, &[main], mode)
 }
 
 fn resolve_word(icon: &str, colourword: &str, mode: ColourMode) -> Result<String, IconError> {
@@ -240,7 +198,7 @@ fn resolve_word(icon: &str, colourword: &str, mode: ColourMode) -> Result<String
             None
         }
     } else if is_light && palette::light_colour_hex(colourword).is_none() {
-        // A colour word outside `light_colors` has no artwork; fall back to
+        // An unknown light colour falls back to
         // the colour-agnostic "generic" purple rather than fail outright.
         Some("generic")
     } else {
@@ -251,7 +209,7 @@ fn resolve_word(icon: &str, colourword: &str, mode: ColourMode) -> Result<String
         Some(colourword)
     };
 
-    resolve_with_fallback(&base, None, &[colour], mode).map_err(IconError::from)
+    paint_or_simplify(&base, None, &[colour], mode).map_err(IconError::from)
 }
 
 /// Is `s` exactly 6 ASCII hex digits (an `RRGGBB` colour override, no `#`)?
@@ -268,7 +226,7 @@ pub(crate) fn literal_base_name(name: &str) -> &str {
     name.split_once(',').map_or(name, |(n, _)| n)
 }
 
-/// A bare vendored-icon name, optionally suffixed `,RRGGBB` (a caller colour
+/// A bare drawn-icon name, optionally suffixed `,RRGGBB` (a caller colour
 /// override). In [`ColourMode::Roles`] the art is role-substituted FIRST, then
 /// the override replaces THAT sentinel — reversed, a real `bcol` could alias a theme role.
 fn resolve_literal(name: &str, mode: ColourMode) -> Result<String, IconError> {
@@ -290,7 +248,7 @@ fn resolve_literal(name: &str, mode: ColourMode) -> Result<String, IconError> {
         });
     }
     let recoloured = match override_hex {
-        Some(hex) => base.replace(palette::VENDORED_WARNING_MAGENTA, &format!("#{hex}")),
+        Some(hex) => base.replace(palette::WARNING_MAGENTA, &format!("#{hex}")),
         None => base,
     };
     Ok(recolor::normalize(&recoloured)?)
@@ -308,8 +266,6 @@ mod tests {
     #[test]
     fn numeric_boyshp_pillar_red_white() {
         // BOYSHP=4 (pillar), COLPAT=1 (horizontal), COLOUR=3,1 (red,white)
-        // — matches `gen/BOYSHP/4/1/3,1.svg` in genicons.py's own reference
-        // output (spot-checked by hand against a real run of genicons.py).
         let svg = resolve("BOYSHP/4/1/3,1").unwrap();
         well_formed(&svg);
         assert!(svg.contains("#ed1c24"), "expected red: {svg}");
@@ -347,20 +303,20 @@ mod tests {
             "dir-buoyage-a",
             "dir-buoyage-b",
             // derive::restricted's MARCUL/FERYRT point symbols — real
-            // vendored artwork, not the old chartsymbols.xml sheet's
+            // artwork, not the old chartsymbols.xml sheet's
             // abstract MARCUL02/FRYARE51/52 tokens.
             "marine-farm",
             "ferry",
             // derive::restricted's TSSLPT ORIENT-branch symbol — real
-            // vendored artwork (TSS-arrow.svg), not the old chartsymbols.xml
+            // drawn artwork (TSS-arrow.svg), not the old chartsymbols.xml
             // TSSLPT51 token.
             "TSS-arrow",
             // derive::industrial's SILTNK/PRDARE point symbols — real
-            // vendored artwork, not the old chartsymbols.xml TOWERS12/
+            // artwork, not the old chartsymbols.xml TOWERS12/
             // FLASTK11/01 tokens.
             "watertower",
             "flare-stack",
-            // derive::lndmrk's CATLMK/FUNCTN point symbols — real vendored
+            // derive::lndmrk's CATLMK/FUNCTN point symbols — real
             // artwork, not the old chartsymbols.xml CAIRNS/CHIMNY/DSHAER/
             // FLGSTF/MSTCON/MONUMT/DOMES/RASCAN/TOWERS/WNDMIL/WIMCON/BUIREL
             // tokens. "flare-stack" (above) is reused, not re-listed.
@@ -420,36 +376,30 @@ mod tests {
     }
 
     #[test]
-    fn literal_colour_override_substitutes_the_vendored_warning_magenta() {
+    fn literal_colour_override_substitutes_the_drawn_warning_magenta() {
         // yxnrrtwk: TSS-arrow.svg bakes a fixed magenta that never matches any
         // of the frontend's theme-dependent CHMGD hexes. The frontend asks for
         // its own resolved hex via a `,RRGGBB` suffix on the literal name.
         let day = resolve("TSS-arrow").unwrap();
-        assert!(day.contains(palette::VENDORED_WARNING_MAGENTA), "{day}");
+        assert!(day.contains(palette::WARNING_MAGENTA), "{day}");
 
         let recoloured = resolve("TSS-arrow,c545c3").unwrap();
         assert!(recoloured.contains("#c545c3"), "{recoloured}");
         assert!(
-            !recoloured.contains(palette::VENDORED_WARNING_MAGENTA),
+            !recoloured.contains(palette::WARNING_MAGENTA),
             "{recoloured}"
         );
         // Only the colour changed — same silhouette (same non-colour markup).
-        assert_eq!(
-            day.replace(palette::VENDORED_WARNING_MAGENTA, "#c545c3"),
-            recoloured,
-        );
+        assert_eq!(day.replace(palette::WARNING_MAGENTA, "#c545c3"), recoloured,);
     }
 
     #[test]
     fn literal_colour_override_degrades_to_default_on_malformed_hex() {
         // A missing/non-hex suffix is a display nuance, not a "no artwork"
-        // gap: it must still resolve, at the vendored default colour.
+        // gap: it must still resolve, at the drawn default colour.
         for key in ["TSS-arrow,not-a-colour", "TSS-arrow,fff", "TSS-arrow,"] {
             let svg = resolve(key).unwrap_or_else(|e| panic!("{key}: {e}"));
-            assert!(
-                svg.contains(palette::VENDORED_WARNING_MAGENTA),
-                "{key}: {svg}"
-            );
+            assert!(svg.contains(palette::WARNING_MAGENTA), "{key}: {svg}");
         }
     }
 
@@ -466,7 +416,7 @@ mod tests {
     fn light_vessel_colour_words_aton_rs_can_emit_all_resolve() {
         // derive::aton::light_vessel_symbol emits white/black/red/green/
         // yellow/grey/x, all against the "light_float/<word>" key —
-        // light_float's own bucket (palette::COLOUR_BUCKETS) covers
+        // palette::OBJECT_COLOURS covers
         // white/black/red/green/yellow/grey directly; "x" (its raw-
         // COLOUR-unrecognised fallback) is not a real colour anywhere and
         // must degrade to an uncoloured segment rather than error.
@@ -478,7 +428,7 @@ mod tests {
 
     #[test]
     fn ice_buoy_boyshp_8_falls_back_rather_than_erroring() {
-        // No vendored artwork for BOYSHP=8 at all.
+        // There is no drawing for BOYSHP=8.
         well_formed(&resolve("BOYSHP/8/0/2").unwrap());
     }
 
@@ -507,7 +457,7 @@ mod tests {
     /// synthetic LIGHTS features spanning every colour bucket and CATLIT
     /// arm, and resolve whatever `sym`/`sym_extra` it emits (`light/<word>`,
     /// `floodlight/<word>`, or the literal QUESMRK1/LIGHTS81 it still emits
-    /// for the two cases with no vendored quantenschaum equivalent).
+    /// for the two cases drawn from chartsymbols.xml).
     #[test]
     fn every_sym_key_derive_lights_can_emit_resolves() {
         use crate::coords::{Extent, WorldXy};
@@ -545,7 +495,7 @@ mod tests {
                     ("VALNMR", AttrValue::Float(5.0)),
                 ]),
                 light(&[("VALNMR", AttrValue::Float(5.0))]), // no COLOUR -> generic
-                // directional -> literal QUESMRK1 (no vendored equivalent)
+                // directional -> literal QUESMRK1 (from chartsymbols.xml)
                 light(&[
                     ("CATLIT", AttrValue::IntList(vec![1])),
                     ("COLOUR", AttrValue::IntList(vec![3])),
@@ -557,7 +507,7 @@ mod tests {
                     ("SECTR1", AttrValue::Float(0.0)),
                     ("SECTR2", AttrValue::Float(90.0)),
                 ]),
-                // strip adjunct -> literal LIGHTS81 (no vendored equivalent)
+                // strip adjunct -> literal LIGHTS81 (from chartsymbols.xml)
                 light(&[
                     ("CATLIT", AttrValue::IntList(vec![9])),
                     ("SECTR1", AttrValue::Float(0.0)),
@@ -568,8 +518,8 @@ mod tests {
         lights::apply(&mut cell);
 
         // EVERY sym/sym_extra value must resolve — including QUESMRK1
-        // (directional) and LIGHTS81 (strip light), which have no vendored
-        // quantenschaum equivalent and are drawn from chartsymbols.xml's own
+        // (directional) and LIGHTS81 (strip light), which
+        // are drawn from chartsymbols.xml's own
         // HPGL instead. That is the whole point of the single-icon-source
         // migration: chartcore's catalogue answers for every name derive can
         // emit, so the frontend needs no second pipeline to cover the gaps.

@@ -267,7 +267,9 @@ particular purpose.
 
 Much of the chart rendering is ported from
 [ochartsng](https://github.com/wellenvogel/ochartsng) and
-[OpenCPN](https://opencpn.org), both GPLv2. Thanks to both projects.
+[OpenCPN](https://opencpn.org), both GPLv2. Thanks to both projects. Most chart
+symbols are mivnav's own drawings; where each comes from is in
+[NOTICE.md](chartcore/assets/s52-icons/NOTICE.md).
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright)
 contributors (ODbL). o-charts are commercial charts and need your own licence

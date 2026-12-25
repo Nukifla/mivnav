@@ -15,9 +15,7 @@ export const NO_ARTWORK_SYMBOLS: ReadonlySet<string> = new Set(["LNDARE01"]);
  * which chartcore does serve. */
 export const PLACEHOLDER_ALIAS = "QUESMRK1";
 
-/** Vendored SVGs are ~11-24 native units; upstream quantenschaum/mapping's
- * topmark offsets assume the same k≈2 (jt task yxrmtltk). Native size would
- * silently halve every buoy. */
+/** The drawings are ~11-24 native units, made to be shown at twice that. */
 export const ATON_ICON_SCALE = 2;
 
 /** `.svg` is cosmetic here (the backend strips it) but keeps the response

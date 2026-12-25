@@ -1,31 +1,6 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<svg
-   version="1.0"
-   width="32"
-   height="32"
-   id="svg2"
-   sodipodi:docname="dir-buoyage-a.svg"
-   inkscape:version="1.2.2 (b0a8486541, 2022-12-01)"
-   xml:space="preserve"
-   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
-   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
-   xmlns="http://www.w3.org/2000/svg"
-   xmlns:svg="http://www.w3.org/2000/svg">
-<g
-   id="g15760"
-   transform="translate(-0.0168421,-35.177191)"><path
-     d="m 126.50149,224.54689 c 0,-0.37888 0.30727,-0.68615 0.68651,-0.68615 0.37923,0 0.6865,0.30727 0.6865,0.68615 0,0.37959 -0.30727,0.68686 -0.6865,0.68686 -0.37924,0 -0.68651,-0.30727 -0.68651,-0.68686"
-     style="fill:#00a650;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.352778"
-     id="path620"
-     clip-path="url(#clipPath11918)"
-     transform="matrix(3.7795276,0,0,3.7795276,-453.78938,-807.4743)" /><path
-     d="m 124.29807,224.18811 3.35915,4.18994 h -1.21885 v 2.0948 h -4.26261 v -2.0948 h -1.23613 z"
-     style="fill:none;stroke:#ec008c;stroke-width:0.200025;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:3.864;stroke-dasharray:none;stroke-opacity:1"
-     id="path652"
-     clip-path="url(#clipPath15143)"
-     transform="matrix(3.7795276,0,0,3.7795276,-453.78938,-807.4743)" /><path
-     d="m 120.78649,224.48339 c 0,-0.37924 0.30727,-0.68686 0.68615,-0.68651 0.37924,0 0.68686,0.30763 0.68686,0.68651 0,0.37924 -0.30762,0.68651 -0.6865,0.68651 -0.37924,-7.1e-4 -0.68651,-0.30763 -0.68651,-0.68651"
-     style="fill:#ed1c24;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.352778"
-     id="path656"
-     clip-path="url(#clipPath13298)"
-     transform="matrix(3.7795276,0,0,3.7795276,-453.78938,-807.4743)" /></g></svg>
+<!-- Drawn for mivnav by chartcore/scripts/draw_icons.py. GPL-2.0-only. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <path d="M16 1.4L25.4 12.6H20.4V30.4H11.6V12.6H6.6Z" fill="none" stroke="#ec008c" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M7.6 21L7.578 21.339L7.511 21.673L7.402 21.995L7.252 22.3L7.063 22.583L6.838 22.838L6.583 23.063L6.3 23.252L5.995 23.402L5.673 23.511L5.339 23.578L5 23.6L4.661 23.578L4.327 23.511L4.005 23.402L3.7 23.252L3.417 23.063L3.162 22.838L2.937 22.583L2.748 22.3L2.598 21.995L2.489 21.673L2.422 21.339L2.4 21L2.422 20.661L2.489 20.327L2.598 20.005L2.748 19.7L2.937 19.417L3.162 19.162L3.417 18.937L3.7 18.748L4.005 18.598L4.327 18.489L4.661 18.422L5 18.4L5.339 18.422L5.673 18.489L5.995 18.598L6.3 18.748L6.583 18.937L6.838 19.162L7.063 19.417L7.252 19.7L7.402 20.005L7.511 20.327L7.578 20.661Z" fill="#ed1c24"/>
+  <path d="M29.6 21L29.578 21.339L29.511 21.673L29.402 21.995L29.252 22.3L29.063 22.583L28.838 22.838L28.583 23.063L28.3 23.252L27.995 23.402L27.673 23.511L27.339 23.578L27 23.6L26.661 23.578L26.327 23.511L26.005 23.402L25.7 23.252L25.417 23.063L25.162 22.838L24.937 22.583L24.748 22.3L24.598 21.995L24.489 21.673L24.422 21.339L24.4 21L24.422 20.661L24.489 20.327L24.598 20.005L24.748 19.7L24.937 19.417L25.162 19.162L25.417 18.937L25.7 18.748L26.005 18.598L26.327 18.489L26.661 18.422L27 18.4L27.339 18.422L27.673 18.489L27.995 18.598L28.3 18.748L28.583 18.937L28.838 19.162L29.063 19.417L29.252 19.7L29.402 20.005L29.511 20.327L29.578 20.661Z" fill="#00a650"/>
+</svg>

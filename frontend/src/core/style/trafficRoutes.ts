@@ -7,7 +7,7 @@ import { haloPaint, paletteColors, s52ColourToHex } from "./colors";
 import { line, point, poly, PRIO, TEXT_FONT, type AddLayer } from "./expr";
 import type { ChartSettings } from "./settings";
 
-/** The vendored TSS-arrow icon's literal name — the one `sym` value here
+/** The TSS-arrow icon's literal name — the one `sym` value here
  * needing a per-palette colour override (see docs/architecture/traffic-routes-style.md). */
 const TSS_ARROW_SYM = "TSS-arrow";
 
@@ -50,7 +50,7 @@ export function trafficRoutesSymbolLayers(
   settings: ChartSettings,
 ): void {
   const C = paletteColors(settings.palette);
-  // Per-palette CHMGD override for TSS-arrow.svg's fixed vendored colour;
+  // Per-palette CHMGD override for TSS-arrow.svg's fixed colour;
   // wins over role substitution. See docs/architecture/traffic-routes-style.md.
   const tssArrowKey = `${TSS_ARROW_SYM},${s52ColourToHex(C.CHMGD)}`;
   add(PRIO.SYM_RESTRICTED, "TSSLPT", {
@@ -64,7 +64,7 @@ export function trafficRoutesSymbolLayers(
         tssArrowKey,
         ["get", "sym"],
       ],
-      // Only the ORIENT branch (sym=TSS-arrow, the vendored icon) wants a
+      // Only the ORIENT branch (sym=TSS-arrow, the icon) wants a
       // rotation; the no-ORIENT fallback (sym=caution) reads ORIENT as
       // absent and coalesces to 0, a no-op rotate on a symmetric icon.
       "icon-rotate": ["coalesce", ["get", "ORIENT"], 0],
