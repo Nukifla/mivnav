@@ -311,6 +311,7 @@ fn an_area_draws_no_border_along_the_sheets_own_edge() {
             outer,
             holes: vec![],
         }]));
+        f.extent = f.geometry.as_ref().unwrap().extent();
         f
     };
     let mut cell = Cell {

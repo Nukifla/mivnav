@@ -209,11 +209,6 @@ pub fn open_at_sheet_edges(cell: &mut Cell) {
         .iter()
         .flat_map(|r| r.windows(2).map(|w| (w[0], w[1])))
         .collect();
-    let on_limit = |a: WorldXy, b: WorldXy| {
-        limits
-            .iter()
-            .any(|&(p, q)| near_segment(a, p, q) && near_segment(b, p, q))
-    };
     let mut outlines = Vec::new();
     for f in &mut cell.features {
         let Some(Geometry::Areas(polys)) = &f.geometry else {
@@ -222,6 +217,27 @@ pub fn open_at_sheet_edges(cell: &mut Cell) {
         if !f.attributes.contains_key("cls") || !f.attributes.contains_key("bcol") {
             continue;
         }
+        // Most areas lie well inside the sheet, and a limit can have thousands
+        // of corners: look only at the part of it this area reaches.
+        let reach = f.extent;
+        let limits: Vec<_> = limits
+            .iter()
+            .filter(|(p, q)| {
+                let e = ON_EDGE as i32;
+                p.x.min(q.x) <= reach.xmax.saturating_add(e)
+                    && p.x.max(q.x) >= reach.xmin.saturating_sub(e)
+                    && p.y.min(q.y) <= reach.ymax.saturating_add(e)
+                    && p.y.max(q.y) >= reach.ymin.saturating_sub(e)
+            })
+            .collect();
+        if limits.is_empty() {
+            continue;
+        }
+        let on_limit = |a: WorldXy, b: WorldXy| {
+            limits
+                .iter()
+                .any(|(p, q)| near_segment(a, *p, *q) && near_segment(b, *p, *q))
+        };
         let mut cut = false;
         let mut lines: Vec<Vec<WorldXy>> = Vec::new();
         for ring in polys
