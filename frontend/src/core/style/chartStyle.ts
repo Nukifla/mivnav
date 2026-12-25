@@ -24,6 +24,7 @@ import { industrialAreaLayers, industrialSymbolLayers } from "./industrial";
 import { lndmrkAreaLayers, lndmrkSymbolLayers } from "./lndmrk";
 import { sbdareLineLayers, sbdareSymbolLayers } from "./sbdare";
 import { seaareSymbolLayers } from "./seaare";
+import { objectAreaLayers, objectLineLayers, objectSymbolLayers } from "./objects";
 import { stationsLineLayers, stationsSymbolLayers } from "./stations";
 import { debugLayers } from "./debugLayers";
 import { AREA_HIT_SUFFIX, areaHitFilter, type DrawnLayer } from "./areaHit";
@@ -420,6 +421,7 @@ export function chartSetLayers(
 
   // -- PRIO.INDUSTRIAL_FILL / BOUNDARY: SILTNK/PRDARE -----------------------
   industrialAreaLayers(add, source, settings);
+  objectAreaLayers(add, source, settings);
 
   // -- PRIO.LNDMRK_FILL / BOUNDARY: LNDMRK's Area/Line rows ------------------
   lndmrkAreaLayers(add, source, settings);
@@ -429,6 +431,7 @@ export function chartSetLayers(
 
   // -- PRIO.TSS_LINE: TSSBND -------------------------------------------------
   trafficRoutesLineLayers(add, source, settings);
+  objectLineLayers(add, source, settings);
 
   // -- PRIO.WATERWAY_LINE: MARCUL/FERYRT --------------------------------------
   waterwaysLineLayers(add, source, settings);
@@ -600,6 +603,7 @@ export function chartSetLayers(
   lndmrkSymbolLayers(add, source, settings);
   sbdareSymbolLayers(add, source, settings);
   stationsSymbolLayers(add, source, settings);
+  objectSymbolLayers(add, source, settings);
   cablesPipelinesSymbolLayers(add, source, settings);
   trafficRoutesSymbolLayers(add, source, settings);
 

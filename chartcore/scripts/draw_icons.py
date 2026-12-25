@@ -403,14 +403,97 @@ def areas():
     save("signal", 12, 12, art("M6 11.4V0.8M2.6 3H9.4M6 0.8L2.6 3M6 0.8L9.4 3M4.4 11.4H7.6", INK, 0.7), disc(2.9, 5.2, 1.1), solid("M7.9 4.2H10.3V6.4H7.9Z"),
          art("M2.9 3V4.1M9.1 3V4.2", INK, 0.6))
     save("pilpnt", 3, 3, ring(1.5, 1.5, 1.1, INK, 0.6, INK))
-    save("radar-reflector", 14, 6, art("M7 5.6V3.4M4.8 3.4H9.2M4.3 2.4L1.9 0.8M9.7 2.4L12.1 0.8M7 2V0.5", INK, 0.7))
     # line patterns, one period wide: submarine cable (L 30), pipeline (L 40)
     save("cable", 12, 4, art("M-3 2Q-1.5 4.6 0 2T3 2T6 2T9 2T12 2T15 2", MAG, 0.8))
     save("pipeline", 12, 4, art("M-1 2H13", MAG, 0.8), disc(6, 2, 1.4, MAG))
 
 
+# --- everything else on the chart (derive::objects) ---------------------------
+
+GREY = "#808080"
+
+
+def spiral(cx, cy, r, turns, steps=40):
+    return poly([(cx + r * i / steps * math.cos(2 * math.pi * turns * i / steps),
+                  cy + r * i / steps * math.sin(2 * math.pi * turns * i / steps)) for i in range(steps + 1)], False)
+
+
+def wave(x0, y, step, count, h):
+    """Rounded crests in a row."""
+    return f"M{n(x0)} {n(y)}" + "".join(f"q{n(step / 2)} {n(-2 * h)} {n(step)} 0" for _ in range(count))
+
+
+def lane(name, dash, both):
+    """A lane arrow like TSS-arrow's: broken outline when only recommended."""
+    d = ("M9 1.2L16.8 15.4H12V38.6H16.8L9 52.8L1.2 38.6H6V15.4H1.2Z" if both
+         else "M9 1.2L16.8 15.4H12V52.8H6V15.4H1.2Z")
+    save(name, 18, 54, art(d, MAG, 1.2, extra=dash))
+
+
+def stream(name, body):
+    """Points north, its middle on the position."""
+    save(name, 10, 28, art("M5 27V2M2 6.4L5 1.2L8 6.4", GREY, 0.9), *([art(body, GREY, 0.9)] if body else []))
+
+
+def objects():
+    # equipment is drawn clear of the mark it belongs to
+    save("racon", 26, 26, ring(13, 13, 12, MAG, 1))
+    save("fog-signal", 40, 40, art("M12.6 25.4A4 4 0 0 0 14.6 27.4M9.6 27.1A7.4 7.4 0 0 0 12.9 30.4M6.6 28.8A10.8 10.8 0 0 0 11.2 33.4", MAG, 1.3))
+    save("radar-reflector", 34, 22, art("M8 14.6V12.4M5.8 12.4H10.2M5.3 11.4L2.9 9.8M10.7 11.4L13.1 9.8M8 11V9.5", MAG, 0.8))
+    save("retro-reflector", 34, 20, art("M26 5L30 2.4V7.6Z", MAG, 0.8), art("M31.6 3.4L33.2 2.4M31.8 5H33.4M31.6 6.6L33.2 7.6", MAG, 0.7))
+    save("virtual-aton", 14, 14, ring(7, 7, 6, MAG, 0.9, extra=' stroke-dasharray="2.4 1.37"'), disc(7, 7, 1.2, MAG))
+    save("distance-mark", 6, 6, ring(3, 3, 2.3, MAG, 0.8), disc(3, 3, 0.6, MAG))
+    save("coastguard", 14, 14, art("M3 12.6V6.8L7 4L11 6.8V12.6Z", MAG, 0.9, PAPER), art("M7 4V0.8M5.4 12.4V9.4H8.6V12.4", MAG, 0.9), solid("M7 0.6L10.6 1.8L7 3Z", MAG))
+    # routes
+    dash = ' stroke-dasharray="3.4 2.4"'
+    lane("lane-recommended", dash, False)
+    lane("lane-two-way", "", True)
+    save("track-arrow", 10, 7, solid("M9.6 3.5L1 6.6L3 3.5L1 0.4Z", GREY))
+    save("track-arrows", 20, 7, solid("M19.6 3.5L11 6.6L13 3.5L11 0.4ZM0.4 3.5L9 6.6L7 3.5L9 0.4Z", GREY))
+    # in the water
+    save("platform", 9, 9, art("M1 1H8V8H1Z", INK, 0.9, PAPER), disc(4.5, 4.5, 1))
+    save("hulk", 14, 8, art("M0.8 2.2H13.2L11.4 6.8H2.6Z", INK, 0.8, PAPER), art("M4 4.5H10", INK, 0.7))
+    save("overfalls", 16, 8, art(wave(1, 3.4, 3.5, 4, 1.4), INK, 0.8), art(wave(1, 7, 3.5, 4, 1.4), INK, 0.8))
+    save("breakers", 16, 8, art("M0.8 6.8C2.4 1 5.4 0.4 6 3C5 2.4 4 3.2 4.4 5M8.8 6.8C10.4 1 13.4 0.4 14 3C13 2.4 12 3.2 12.4 5", INK, 0.8), art("M0.8 7.2H15.2", INK, 0.7))
+    save("eddies", 12, 12, art(spiral(6, 6, 5.2, 2.2), INK, 0.8))
+    save("sand-waves", 18, 5, art("M0.8 4.2L4.6 1L6.2 4.2L10 1L11.6 4.2L15.4 1L17 4.2", GREY, 0.8))
+    save("spring", 9, 11, ring(4.5, 7.6, 2.4, INK, 0.8), art("M4.5 5.2C4.5 3.4 2.4 3.4 2.4 1.4M4.5 5.2C4.5 3.4 6.6 3.4 6.6 1.4", INK, 0.8))
+    save("swept", 18, 6, art("M1 1V5H17V1", INK, 0.9))
+    save("kelp", 16, 9, art("M1 6.4C4 3.6 6 8 9 5.4S13 3.6 15 4.8", INK, 0.8),
+         *[solid(f"M{x} {y}q{dx} {dy} {2 * dx} {n(dy * 0.3)}q{n(-dx * 0.8)} {n(dy * 0.5)} {-2 * dx} {n(-dy * 0.3)}Z") for x, y, dx, dy in ((3.4, 5.4, 1.6, -4.4), (6, 6.4, 1.6, 3.4), (9.4, 5, 1.6, -4.4), (11.6, 4.4, 1.6, 4))])
+    save("seagrass", 12, 9, art("M1.6 8.2C2.4 6 1.4 4.4 2.2 2M4 8.2C3.6 5.6 5 4 4.4 0.8M6.2 8.2C6.8 5.4 5.8 3.6 7 1.4M8.4 8.2C8 6 9.4 4.4 9 2.2M10.4 8.2C11 6.6 10.2 5.4 11 3.8", WILD, 0.9))
+    stream("stream-current", "M3.6 14.6q1.4 -2 2.8 0M3.6 19q1.4 -2 2.8 0")
+    stream("stream-flood", "M5 25L8 27M5 22L8 24M5 19L8 21")
+    stream("stream-ebb", None)
+    save("stream-unknown", 16, 8, art("M3.6 1.2L0.8 4L3.6 6.8M12.4 1.2L15.2 4L12.4 6.8M1 4H5.4M10.6 4H15", GREY, 0.8), art("M6.6 2.8C6.8 0.8 9.6 1 9.2 2.9C9 3.8 8 3.8 8 5", GREY, 0.8), disc(8, 6.6, 0.5, GREY))
+    save("tidal-stream-table", 11, 11, art("M5.5 0.8L10.2 5.5L5.5 10.2L0.8 5.5Z", MAG, 0.8, PAPER), art("M5.5 8V3.2M4.1 4.8L5.5 3L6.9 4.8", MAG, 0.8))
+    save("tide-table", 9, 13, art("M1 0.8H8V12.2H1Z", MAG, 0.8, PAPER), art("M1 3H4M1 5.2H5.4M1 7.4H4M1 9.6H5.4", MAG, 0.7))
+    save("magnetic", 7, 18, art("M3.5 0.8L6 9L3.5 17.2L1 9Z", MAG, 0.8), solid("M3.5 0.8L6 9H1Z", MAG))
+    # harbour
+    save("anchor-berth", 15, 15, ring(7.5, 7.5, 6.8, MAG, 0.9), *anchor(7.5, 3, 8.6, MAG, 0.8))
+    save("berth", 13, 13, ring(6.5, 6.5, 5.8, MAG, 0.8, PAPER))
+    save("marina", 15, 15, ring(7.5, 7.5, 6.8, MAG, 0.9), art("M7 2.8V9.6", MAG, 0.7), solid("M7.7 3.2L11 9H7.7ZM6.3 4.6V9H3.8Z", MAG), solid("M3.4 10H11.6L10.4 11.9H4.6Z", MAG))
+    save("fishing-harbour", 15, 15, ring(7.5, 7.5, 6.8, MAG, 0.9), fish(7.5, 7.5, 0.78, MAG, 0.8))
+    save("fuel", 12, 14, art("M1.6 13V1.4H7.4V13M0.8 13H8.2M3 3.4H6V6H3Z", MAG, 0.9), art("M7.4 7.4H9V11C9 12.2 10.8 12.2 10.8 11V4.8L9.2 3.2", MAG, 0.8))
+    save("customs", 11, 11, ring(5.5, 5.5, 4.8, MAG, 0.9), art("M1.4 4.4H9.6M1.4 6.6H9.6", MAG, 0.8))
+    save("crane", 13, 13, art("M4 12.2V1.2L11.6 3.6M4 1.2L1.2 4.2H4M1.8 12.2H6.2M11.2 3.6V7", INK, 0.8), art("M10.1 7H12.3V8.8H10.1Z", INK, 0.6, INK))
+    save("gate", 12, 12, art("M1.2 1V11M10.8 1V11", INK, 1.2), art("M1.2 6H10.8", INK, 1.2))
+    save("lock-gate", 12, 12, art("M1.2 1V11M10.8 1V11", INK, 1.2), art("M1.2 7.6L6 4.2L10.8 7.6", INK, 1.2))
+    save("turning-basin", 13, 13, art("M11.6 6.5A5.1 5.1 0 1 1 6.5 1.4", MAG, 0.9), solid("M6 -0.2L9.6 1.5L6 3.2Z", MAG))
+    save("seaplane", 14, 10, art("M1 2.4L3 4.6H11.6C13 4.6 13 6 11.6 6H4C2.6 6 1.8 4.6 1 2.4Z", MAG, 0.8, PAPER), art("M5.4 2.8H10.6M6 6V8M9.6 6V8M4.4 8.4H11.6", MAG, 0.8))
+    # on land
+    save("airfield", 14, 14, solid("M7 0.6C7.9 0.6 8 2 8 3V5L13.4 8.4V9.8L8 8.2V11.2L9.6 12.4V13.4L7 12.7L4.4 13.4V12.4L6 11.2V8.2L0.6 9.8V8.4L6 5V3C6 2 6.1 0.6 7 0.6Z", GREY))
+    save("town", 9, 9, ring(4.5, 4.5, 3.7, INK, 0.8, PAPER), disc(4.5, 4.5, 1))
+    save("spot-height", 4, 4, disc(2, 2, 0.9))
+    save("fort", 12, 12, art("M3.4 3.4H8.6V8.6H3.4ZM3.4 3.4L1 1M8.6 3.4L11 1M8.6 8.6L11 11M3.4 8.6L1 11", INK, 0.9))
+    save("hill", 14, 14, art("".join(f"M{n(7 + 2.6 * math.cos(math.radians(a)))} {n(7 + 2.6 * math.sin(math.radians(a)))}L{n(7 + 6 * math.cos(math.radians(a)))} {n(7 + 6 * math.sin(math.radians(a)))}" for a in range(0, 360, 30)), GREY, 0.7))
+    save("tree", 10, 12, ring(5, 4.2, 3.4, GREY, 0.8), art("M5 5V11.2M3 11.2H7", GREY, 0.8))
+    save("mangrove", 12, 11, art("M2 5A4 4 0 0 1 10 5Z", GREY, 0.8), art("M6 5V7.4M6 7.4L2.6 10.2M6 7.4V10.2M6 7.4L9.4 10.2", GREY, 0.8))
+    save("mosque", 11, 14, art("M2 13V9A3.5 3.5 0 0 1 9 9V13Z", INK, 0.8), solid("M6.8 0.8A2.1 2.1 0 1 0 6.8 4.6A2.4 2.4 0 0 1 6.8 0.8Z"))
+
+
 def main():
-    for draw in (buoys, beacons, topmarks, lights, landmarks, hazards, areas):
+    for draw in (buoys, beacons, topmarks, lights, landmarks, hazards, areas, objects):
         draw()
     if "--check" in sys.argv:
         stale = [k for k, v in icons.items()

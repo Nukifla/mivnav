@@ -470,6 +470,15 @@ describe("identity", () => {
     expect(dedupeHits(hits)).toHaveLength(2);
   });
 
+  test("an area and the border line made from it are one object, named by its class", () => {
+    const hits = providerOver([
+      feat("CHTOBJ", { cls: "ADMARE", OBJNAM: "Kiel", scamin: 360000 }, areaGeom),
+      feat("CHTOBJ", { cls: "ADMARE", OBJNAM: "Kiel", scamin: 360000, bcol: "CHGRD", bwid: 1 }, lineGeom),
+    ]).queryAt(QUERY);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].title).toBe("Administration area");
+  });
+
   test("the same class in two chart sets stays distinct", () => {
     const hits = providerOver([
       feat("DEPARE", { drval1: 0, drval2: 5 }, areaGeom, "chart-US5OAKIQ"),

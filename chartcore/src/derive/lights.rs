@@ -27,7 +27,7 @@ const POSITION_SYMBOL_ATTRS: [&str; 3] = ["sym", "sym_s", "sym_cs"];
 fn marked_positions(cell: &Cell) -> BTreeSet<(i32, i32)> {
     cell.features
         .iter()
-        .filter(|f| f.acronym != "LIGHTS")
+        .filter(|f| f.acronym != "LIGHTS" && !super::objects::is_equipment(&f.acronym))
         .filter(|f| POSITION_SYMBOL_ATTRS.iter().any(|k| f.attr(k).is_some()))
         .filter_map(|f| match &f.geometry {
             Some(Geometry::Point(p)) => Some((p.x, p.y)),

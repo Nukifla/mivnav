@@ -76,14 +76,23 @@ impl S52Data {
 
     /// `findLUPrecord` (S52Data.cpp:275-311): best-scoring LUP for the
     /// feature's attributes, ties resolved by file order, fallback to the
-    /// first attribute-less LUP of the class.
+    /// first attribute-less LUP of the class. An `inland` object
+    /// (`derive::objects::unify_inland_names`) has rows of its own, in small
+    /// letters, and falls back to the sea class's.
     pub fn find_lup(
         &self,
         table: LupTable,
         class: &str,
         attributes: &BTreeMap<String, AttrValue>,
     ) -> Option<&Lup> {
-        let list = self.lups.get(&(table, class.to_string()))?;
+        let inland = attributes
+            .contains_key("inland")
+            .then(|| self.lups.get(&(table, class.to_ascii_lowercase())))
+            .flatten();
+        let list = match inland {
+            Some(rows) => rows,
+            None => self.lups.get(&(table, class.to_string()))?,
+        };
         let mut no_attr: Option<&Lup> = None;
         let mut best: Option<&Lup> = None;
         let mut score = 0;

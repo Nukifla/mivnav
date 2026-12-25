@@ -1,0 +1,5 @@
+<!-- Drawn for mivnav by chartcore/scripts/draw_icons.py. GPL-2.0-only. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 11 11">
+  <path d="M10.3 5.5L10.259 6.127L10.136 6.742L9.935 7.337L9.657 7.9L9.308 8.422L8.894 8.894L8.422 9.308L7.9 9.657L7.337 9.935L6.742 10.136L6.127 10.259L5.5 10.3L4.873 10.259L4.258 10.136L3.663 9.935L3.1 9.657L2.578 9.308L2.106 8.894L1.692 8.422L1.343 7.9L1.065 7.337L0.864 6.742L0.741 6.127L0.7 5.5L0.741 4.873L0.864 4.258L1.065 3.663L1.343 3.1L1.692 2.578L2.106 2.106L2.578 1.692L3.1 1.343L3.663 1.065L4.258 0.864L4.873 0.741L5.5 0.7L6.127 0.741L6.742 0.864L7.337 1.065L7.9 1.343L8.422 1.692L8.894 2.106L9.308 2.578L9.657 3.1L9.935 3.663L10.136 4.258L10.259 4.873Z" fill="none" stroke="#ec008c" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M1.4 4.4H9.6M1.4 6.6H9.6" fill="none" stroke="#ec008c" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -4,6 +4,8 @@
 // list type, chartcore's `attr_to_tag` (mvt/mod.rs) joins them — hence
 // `decodeAttr` splitting on commas before the per-code lookup.
 
+import { objectClass } from "../style/objects";
+
 /** Human name per MVT source-layer. Mostly the S-57 class, with the tiler's
  * two routing exceptions folded in: `DEPCNT` also carries line-primitive
  * DEPARE, and `ATON` carries every buoy/beacon class (mvt/mod.rs `layer_name`). */
@@ -66,6 +68,120 @@ const CLASS_TITLE: Record<string, string> = {
   LNDMRK: "Landmark",
   SBDARE: "Seabed area",
   SEAARE: "Sea area / named water area",
+  BRIDGE: "Bridge",
+  // drawn from the shared object layer (style/objects.ts)
+  ACHBRT: "Anchor berth",
+  ADMARE: "Administration area",
+  AIRARE: "Airfield",
+  BERTHS: "Berth",
+  BRGARE: "Bridge area",
+  BUAARE: "Built-up area",
+  BUISGL: "Building",
+  BUNSTA: "Fuel station",
+  CANALS: "Canal",
+  CANBNK: "Canal bank",
+  CAUSWY: "Causeway",
+  CGUSTA: "Coastguard station",
+  CHKPNT: "Customs / checkpoint",
+  COMARE: "Communication area",
+  CONVYR: "Conveyor",
+  CONZNE: "Contiguous zone",
+  COSARE: "Continental shelf area",
+  CRANES: "Crane",
+  CTRPNT: "Control point",
+  CURENT: "Current",
+  CUSZNE: "Customs zone",
+  DAMCON: "Dam",
+  DISMAR: "Distance mark",
+  DOCARE: "Dock",
+  DRYDOC: "Dry dock",
+  DWRTCL: "Deep water route",
+  DWRTPT: "Deep water route",
+  DYKCON: "Dyke",
+  EXCNST: "Exceptional structure",
+  EXEZNE: "Exclusive economic zone",
+  FLODOC: "Floating dock",
+  FNCLNE: "Fence / wall",
+  FOGSIG: "Fog signal",
+  FORSTC: "Fort",
+  FRPARE: "Free port area",
+  FSHGRD: "Fishing ground",
+  FSHZNE: "Fishery zone",
+  GATCON: "Gate",
+  GRIDRN: "Gridiron",
+  HRBARE: "Harbour area",
+  HRBBSN: "Harbour basin",
+  HRBFAC: "Harbour facility",
+  HULKES: "Hulk",
+  ICEARE: "Ice area",
+  ICNARE: "Incineration area",
+  LAKARE: "Lake",
+  LAKSHR: "Lake shore",
+  LKBSPT: "Lock basin",
+  LNDELV: "Land elevation",
+  LOCMAG: "Magnetic anomaly",
+  LOGPON: "Log pond",
+  LOKARE: "Lock area",
+  LOKBSN: "Lock basin",
+  MAGVAR: "Magnetic variation",
+  NAVLNE: "Leading / clearing line",
+  NEWOBJ: "New object",
+  NOTMRK: "Notice mark",
+  OFSPLF: "Offshore platform",
+  OILBAR: "Oil barrier",
+  OSPARE: "Offshore production area",
+  PILPNT: "Pile",
+  PONTON: "Pontoon",
+  PRTARE: "Port area",
+  PYLONS: "Pylon / bridge support",
+  RADLNE: "Radar line",
+  RADRFL: "Radar reflector",
+  RADRNG: "Radar range",
+  RADSTA: "Radar station",
+  RAILWY: "Railway",
+  RAPIDS: "Rapids",
+  RCRTCL: "Recommended route",
+  RCTLPT: "Recommended traffic direction",
+  RECTRC: "Recommended track",
+  REFDMP: "Waste disposal",
+  RETRFL: "Retro-reflector",
+  RIVBNK: "River bank",
+  RIVERS: "River",
+  ROADWY: "Road",
+  RTPBCN: "Racon",
+  RUNWAY: "Runway",
+  SLOGRD: "Sloping ground",
+  SLOTOP: "Slope",
+  SMCFAC: "Marina facility",
+  SNDWAV: "Sand waves",
+  SPLARE: "Seaplane landing area",
+  SPRING: "Spring",
+  SQUARE: "Square",
+  STSLNE: "Territorial sea baseline",
+  SUBTLN: "Submarine transit lane",
+  SWPARE: "Swept area",
+  TERMNL: "Terminal",
+  TESARE: "Territorial sea",
+  TIDEWY: "Tideway",
+  TRNBSN: "Turning basin",
+  TSELNE: "Traffic separation line",
+  TS_FEB: "Tidal stream",
+  TS_PAD: "Tidal stream table",
+  TS_PNH: "Tidal stream table",
+  TS_PRH: "Tidal stream table",
+  TS_TIS: "Tidal stream table",
+  TUNNEL: "Tunnel",
+  TWRTPT: "Two-way route",
+  T_HMON: "Tide table",
+  T_NHMN: "Tide table",
+  T_TIMS: "Tide table",
+  VEGATN: "Vegetation",
+  VEHTRF: "Vehicle transfer",
+  WATFAL: "Waterfall",
+  WATTUR: "Rough water",
+  WEDKLP: "Weed / kelp",
+  WTWAXS: "Waterway axis",
+  WTWGAG: "Water level gauge",
 };
 
 /** Title for one tile feature's class. ATON has to be un-merged: the tiler
@@ -76,7 +192,8 @@ export function classTitle(sourceLayer: string, props: Readonly<Record<string, u
     if (props.BOYSHP !== undefined) return "Buoy";
     if (props.BCNSHP !== undefined) return "Beacon";
   }
-  return CLASS_TITLE[sourceLayer] ?? sourceLayer;
+  const cls = objectClass(sourceLayer, props);
+  return CLASS_TITLE[cls] ?? cls;
 }
 
 /** Attribute label, and unit where S-57 fixes one. Order here is the order the
@@ -133,6 +250,22 @@ const ATTR_LABELS: Record<string, string> = {
   SIGPER: "Signal period (s)",
   SIGSEQ: "Signal sequence",
   VALNMR: "Nominal range (nm)",
+  CATRTB: "Category of racon",
+  CATFOG: "Category of fog signal",
+  CATNAV: "Category of navigation line",
+  CATTRK: "Category of track",
+  CATOFP: "Category of platform",
+  CATWAT: "Category of rough water",
+  CATWED: "Category of weed",
+  CATGAT: "Category of gate",
+  CATDAM: "Category of dam",
+  CATHAF: "Category of harbour facility",
+  CATSCF: "Services",
+  CATRAS: "Category of radar station",
+  CAT_TS: "Category of tidal stream",
+  CURVEL: "Speed of current (kn)",
+  VALMAG: "Magnetic variation (°)",
+  VALLMA: "Magnetic anomaly (°)",
   SECTR1: "Sector limit 1 (°)",
   SECTR2: "Sector limit 2 (°)",
   MLTYLT: "Multiplicity of lights",
@@ -179,6 +312,35 @@ const ATTR_LABELS: Record<string, string> = {
 const LEAD_ATTRS = ["OBJNAM", "NOBJNM", "VALSOU", "DEPTH", "DRVAL1", "DRVAL2", "VALDCO"];
 
 const ENUMS: Record<string, Record<number, string>> = {
+  CATRTB: { 1: "ramark", 2: "racon", 3: "leading racon" },
+  CATFOG: {
+    1: "explosive", 2: "diaphone", 3: "siren", 4: "nautophone", 5: "reed",
+    6: "tyfon", 7: "bell", 8: "whistle", 9: "gong", 10: "horn",
+  },
+  CATNAV: { 1: "clearing line", 2: "transit line", 3: "leading line" },
+  CATTRK: { 1: "based on fixed marks", 2: "not based on fixed marks" },
+  CATOFP: {
+    1: "oil rig", 2: "production platform", 3: "observation platform", 4: "articulated loading platform",
+    5: "single anchor leg mooring", 6: "mooring tower", 7: "artificial island",
+    8: "floating production and storage", 9: "accommodation platform", 10: "navigation buoy",
+  },
+  CATWAT: { 1: "breakers", 2: "eddies", 3: "overfalls", 4: "tide rips", 5: "bombora" },
+  CATWED: { 1: "kelp", 2: "seaweed", 3: "seagrass", 4: "sargasso" },
+  CATGAT: { 1: "gate", 2: "flood barrage gate", 3: "caisson", 4: "lock gate", 5: "dyke gate" },
+  CATDAM: { 1: "weir", 2: "dam", 3: "flood barrage" },
+  CATRAS: { 1: "surveillance radar", 2: "coast radar" },
+  CAT_TS: { 1: "flood stream", 2: "ebb stream", 3: "other tidal flow" },
+  CATHAF: {
+    1: "RoRo terminal", 2: "timber yard", 3: "ferry terminal", 4: "fishing harbour", 5: "marina",
+    6: "naval base", 7: "tanker terminal", 8: "passenger terminal", 9: "shipyard",
+    10: "container terminal", 11: "bulk terminal",
+  },
+  CATSCF: {
+    1: "visitors' berth", 2: "nautical club", 3: "boat hoist", 4: "sailmaker", 5: "boatyard",
+    6: "public inn", 7: "restaurant", 8: "chandler", 9: "provisions", 10: "doctor", 11: "pharmacy",
+    12: "water tap", 13: "fuel station", 14: "electricity", 15: "bottle gas", 16: "showers",
+    17: "launderette", 18: "public toilets", 19: "post box", 20: "public telephone", 21: "refuse bin",
+  },
   CATLAM: {
     1: "port hand",
     2: "starboard hand",
@@ -757,7 +919,7 @@ export function attrLabel(acronym: string): string {
  * Case is the whole rule: S-57 acronyms are uppercase, chartcore's synthetic
  * `DEPTH` aside every derived fact it emits is lower_snake_case. */
 export function isS57Attr(key: string): boolean {
-  return /^[A-Z][A-Z0-9]*$/.test(key);
+  return /^[A-Z][A-Z0-9_]*$/.test(key);
 }
 
 /**

@@ -1471,7 +1471,8 @@ fn oriented(mut ring: Vec<ClipPt>, area2: i64, exterior: bool) -> Vec<(i32, i32)
     ring.into_iter().map(to_i32).collect()
 }
 
-/// MVT source-layer a feature lands in: its acronym, with two exceptions —
+/// MVT source-layer a feature lands in: its acronym, with three exceptions —
+/// everything `derive::objects` draws shares its one layer,
 /// line-primitive DEPARE goes into `DEPCNT`, and every buoy/beacon class
 /// (BOY\*, BCN\*) shares one `ATON` layer (one LUP symbol schema, specs-12.md §1.1).
 fn layer_name(feature: &Feature) -> &str {
@@ -1479,6 +1480,8 @@ fn layer_name(feature: &Feature) -> &str {
         "DEPCNT"
     } else if feature.acronym.starts_with("BOY") || feature.acronym.starts_with("BCN") {
         "ATON"
+    } else if feature.attributes.contains_key("cls") {
+        crate::derive::objects::LAYER
     } else {
         &feature.acronym
     }
@@ -1490,6 +1493,11 @@ fn layer_name(feature: &Feature) -> &str {
 fn wants_label_point(feature: &Feature) -> bool {
     if !matches!(feature.geometry, Some(Geometry::Areas(_))) {
         return false;
+    }
+    if feature.attributes.contains_key("cls") {
+        return ["sym", "txt", "txt_in"]
+            .iter()
+            .any(|k| feature.attr(k).is_some());
     }
     match feature.acronym.as_str() {
         "WRECKS" | "OBSTRN" => true,

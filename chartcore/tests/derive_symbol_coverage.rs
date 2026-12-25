@@ -414,6 +414,107 @@ const SWEEPS: &[Sweep] = &[
             ],
         )],
     },
+    // -- derive::objects ---------------------------------------------------
+    Sweep {
+        classes: &[
+            "ACHBRT", "AIRARE", "BERTHS", "BUAARE", "BUNSTA", "CGUSTA", "CHKPNT", "CRANES",
+            "CTRPNT", "DISMAR", "DWRTPT", "FOGSIG", "FORSTC", "FSHGRD", "HULKES", "ICNARE",
+            "LOCMAG", "OFSPLF", "OSPARE", "PILPNT", "RADRFL", "RCTLPT", "RETRFL", "RTPBCN",
+            "SLOGRD", "SMCFAC", "SNDWAV", "SPLARE", "SPRING", "SWPARE", "TRNBSN", "TS_PRH",
+            "T_HMON", "TWRTPT",
+        ],
+        geoms: &[Geom::Point, Geom::Line, Geom::Area],
+        attrs: &[
+            ("ORIENT", ORIENT),
+            ("TRAFIC", &[Val::Absent, Val::Int(1), Val::Int(4)]),
+            ("RESTRN", &[Val::Absent, Val::IntList(&[7])]),
+        ],
+    },
+    Sweep {
+        classes: &["WATTUR"],
+        geoms: &[Geom::Point, Geom::Area],
+        attrs: &[(
+            "CATWAT",
+            &[
+                Val::Absent,
+                Val::IntList(&[1]),
+                Val::IntList(&[2]),
+                Val::IntList(&[3]),
+            ],
+        )],
+    },
+    Sweep {
+        classes: &["WEDKLP"],
+        geoms: &[Geom::Point, Geom::Area],
+        attrs: &[(
+            "CATWED",
+            &[Val::Absent, Val::IntList(&[1]), Val::IntList(&[3])],
+        )],
+    },
+    Sweep {
+        classes: &["GATCON"],
+        geoms: &[Geom::Point, Geom::Area],
+        attrs: &[(
+            "CATGAT",
+            &[Val::Absent, Val::IntList(&[2]), Val::IntList(&[4])],
+        )],
+    },
+    Sweep {
+        classes: &["HRBFAC"],
+        geoms: &[Geom::Point, Geom::Area],
+        attrs: &[(
+            "CATHAF",
+            &[
+                Val::Absent,
+                Val::IntList(&[1]),
+                Val::IntList(&[3]),
+                Val::IntList(&[4]),
+                Val::IntList(&[5]),
+                Val::IntList(&[9]),
+            ],
+        )],
+    },
+    Sweep {
+        classes: &["BUISGL"],
+        geoms: &[Geom::Point, Geom::Area],
+        attrs: &[(
+            "FUNCTN",
+            &[
+                Val::Absent,
+                Val::IntList(&[2]),
+                Val::IntList(&[20]),
+                Val::IntList(&[26]),
+                Val::IntList(&[33]),
+            ],
+        )],
+    },
+    Sweep {
+        classes: &["VEGATN"],
+        geoms: &[Geom::Point, Geom::Area],
+        attrs: &[(
+            "CATVEG",
+            &[Val::Absent, Val::IntList(&[13]), Val::IntList(&[21])],
+        )],
+    },
+    Sweep {
+        classes: &["RADSTA"],
+        geoms: &[Geom::Point, Geom::Area],
+        attrs: &[(
+            "CATRAS",
+            &[Val::Absent, Val::IntList(&[1]), Val::IntList(&[2])],
+        )],
+    },
+    Sweep {
+        classes: &["TS_FEB", "CURENT"],
+        geoms: &[Geom::Point],
+        attrs: &[
+            ("ORIENT", ORIENT),
+            (
+                "CAT_TS",
+                &[Val::Absent, Val::Int(1), Val::Int(2), Val::Int(3)],
+            ),
+        ],
+    },
     // -- derive::industrial ------------------------------------------------
     Sweep {
         classes: &["SILTNK"],
@@ -815,6 +916,7 @@ const DERIVE_SOURCES: &[(&str, &str)] = &[
     ("lights.rs", include_str!("../src/derive/lights.rs")),
     ("lndmrk.rs", include_str!("../src/derive/lndmrk.rs")),
     ("mod.rs", include_str!("../src/derive/mod.rs")),
+    ("objects.rs", include_str!("../src/derive/objects.rs")),
     ("restricted.rs", include_str!("../src/derive/restricted.rs")),
     ("sbdare.rs", include_str!("../src/derive/sbdare.rs")),
     ("stations.rs", include_str!("../src/derive/stations.rs")),
