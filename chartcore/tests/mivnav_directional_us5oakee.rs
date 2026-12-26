@@ -1,16 +1,13 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Phase 7 (§11) directional / buoyage semantics, proven on the SAME real
-//! NOAA ENC cell `tests/mivnav_tss_us5oakee.rs` uses — `US5OAKEE.000`,
-//! which charts a real `TSSLPT` traffic lane with a real `ORIENT` plus
-//! real `BOYLAT` lateral marks ("San Francisco Main Ship Channel Lighted
-//! Bell Buoy 7" / "...Whistle Buoy 8"). See that file's module docs for
-//! full fixture provenance and licence (NOAA, public domain / CC0-1.0).
+//! Directional and buoyage semantics on the NOAA ENC cell `US5OAKEE.000`, which charts a
+//! `TSSLPT` traffic lane with an `ORIENT` and `BOYLAT` lateral marks. See
+//! `tests/mivnav_tss_us5oakee.rs` for the fixture's provenance and licence (NOAA, public
+//! domain / CC0-1.0).
 //!
-//! Task 4's "Done when": *lateral marks passed on the correct side in
-//! both directions; a TSS never transited against flow; on real chart
-//! data.*
+//! Lateral marks must be passed on the correct side in both directions, and a TSS never
+//! transited against its flow.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -45,11 +42,8 @@ fn region_extent() -> Extent {
     Extent::new(e.xmin - pad, e.xmax + pad, e.ymin - pad, e.ymax + pad)
 }
 
-// Same two real charted aids `mivnav_tss_us5oakee.rs` uses — see that
-// file for how the coordinates were read straight off the decoded
-// `BOYLAT` geometry. They sit in adjacent tiles connected by two real
-// crossings of the shared boundary: one runs through the charted TSSLPT
-// lane, the other does not.
+// The two charted aids of `mivnav_tss_us5oakee.rs`. They sit in adjacent tiles joined by
+// two crossings: one runs through the charted TSSLPT lane, the other does not.
 const BUOY_7: (f64, f64) = (-122.589910, 37.781869);
 const BUOY_8: (f64, f64) = (-122.587354, 37.775345);
 const REQUIRED_DEPTH_M: f64 = 1.0;
@@ -140,7 +134,7 @@ fn a_tss_is_never_transited_against_flow_in_either_travel_direction() {
     let b7 = lat_lon_to_world(BUOY_7.1, BUOY_7.0);
     let b8 = lat_lon_to_world(BUOY_8.1, BUOY_8.0);
 
-    // The directional rule must never turn a real route into no route.
+    // The directional rule must never turn a route into no route.
     for (name, from, to) in [("7->8", b7, b8), ("8->7", b8, b7)] {
         let (route, _s, _g) = topology_route_graced_demoting(
             &built,
@@ -155,7 +149,7 @@ fn a_tss_is_never_transited_against_flow_in_either_travel_direction() {
         )
         .unwrap_or_else(|| panic!("{name}: directional rules must not delete the only route"));
 
-        // No portal ON the chosen route is one the directional store
+        // No portal on the chosen route is one the directional store
         // would forbid for the direction it is crossed.
         for hop in &route.hops {
             let p = portals.iter().find(|p| p.id == hop.portal).unwrap();
@@ -174,10 +168,8 @@ fn a_tss_is_never_transited_against_flow_in_either_travel_direction() {
 
 #[test]
 fn the_against_flow_route_differs_from_the_unconstrained_one() {
-    // The whole point: turning directional rules on must actually change
-    // which crossing the against-flow direction takes (onto the clean,
-    // non-TSS boundary crossing `mivnav_tss_us5oakee.rs` establishes
-    // exists), not silently no-op.
+    // Turning directional rules on must move the against-flow direction onto the
+    // crossing outside the TSS.
     let built = build_region(&[cell().clone()], region_extent(), CatzocMode::Off);
     let band_m = select_band(REQUIRED_DEPTH_M);
     let comps = label_band(&built, band_m);
@@ -261,8 +253,8 @@ fn the_against_flow_route_differs_from_the_unconstrained_one() {
 
 #[test]
 fn lateral_marks_are_consistent_in_both_directions() {
-    // A real BOYLAT mark, judged from a crossing point a short way off
-    // it: exactly one direction of travel keeps it on its correct hand.
+    // A BOYLAT mark judged from a crossing point a short way off it: exactly one
+    // direction of travel keeps it on its correct hand.
     let sem = build_directional_semantics(&[cell().clone()]);
     let mark = *sem.marks.first().expect("US5OAKEE charts BOYLAT marks");
 

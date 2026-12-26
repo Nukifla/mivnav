@@ -19,9 +19,10 @@ SOURCE_RANK = ("signalk", "aiscast")
 
 @dataclass(frozen=True)
 class Fix:
-    """One position from one source. ``fix_at`` is when it was TAKEN, in
-    seconds since the epoch; ``source`` is the provider that delivered it and
-    ``via`` what it says about its own route (``"local"``, ``"aishub"``, …)."""
+    """One position from one source. ``fix_at`` is when it was taken, in seconds since
+    the epoch; ``source`` is the provider that delivered it and ``via`` what it says
+    about its own route (``"local"``, ``"aishub"``, …).
+    """
 
     source: str
     lat: float
@@ -67,8 +68,9 @@ def _rank(fix: Fix) -> int:
 
 
 def newest(fixes: list[Fix], now: float) -> Fix | None:
-    """The position to show: newest by when it was TAKEN, not when it arrived,
-    or a slow poll of an old fix would outrank a fresher one heard earlier."""
+    """The position to show: newest by when it was taken, not when it arrived, or a
+    slow poll of an old fix would outrank a fresher one.
+    """
     usable = [f for f in fixes if f.fix_at <= now + MAX_FUTURE_S]
     if not usable:
         return None

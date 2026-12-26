@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The Overpass fetch — the network half of the POI ingest job (pairs with
-the pure, network-free :mod:`mivnav.features.poi.tags`). See
-docs/architecture/poi-overpass-fetch.md.
+"""The Overpass fetch: the network half of the POI ingest job, beside the
+network-free :mod:`mivnav.features.poi.tags`.
 """
 
 from __future__ import annotations
@@ -21,8 +20,7 @@ from mivnav.ingest.runner import BBox
 
 log = logging.getLogger(__name__)
 
-# Re-exported from mivnav.features.poi.config (poi.overpass_url) as the
-# fetcher's default arg — see docs/architecture/poi-overpass-fetch.md.
+# Re-exported from mivnav.features.poi.config.
 __all__ = [
     "DEFAULT_OVERPASS_URL",
     "USER_AGENT",
@@ -37,49 +35,42 @@ __all__ = [
 
 OVERPASS_QUERY_TIMEOUT = 180  # server-side, embedded in the query header
 
-# Two kinds of transient failure, retried per server with their own budget —
-# see docs/architecture/poi-overpass-fetch.md ("Retries").
+# Two kinds of transient failure, retried per server with their own budget.
 #
-# "Busy" (429/503/504) is Overpass saying its slots are full. A few seconds
-# is not enough to outwait that: measured on the boat's Pi, one tile of a
-# "Denmark" bake drew 504 on all 4 attempts of the old 5/10/20 s schedule
-# and the whole bake failed. So busy waits long, and gets more attempts.
+# "Busy" (429/503/504) is Overpass saying its slots are full. That can last minutes,
+# so busy waits long and gets more attempts.
 BUSY_STATUS = frozenset({429, 503, 504})
 BUSY_BACKOFF_S = (30.0, 60.0, 120.0, 240.0)  # one entry per retry
 #: A server's Retry-After is honoured, but never beyond this.
 MAX_RETRY_AFTER_S = 600.0
-# Anything else transient (502, a transport error / read timeout) keeps the
-# short schedule: those are usually a blip, or a dead server that the next
-# one in the list should take over from quickly.
+# Anything else transient (502, a transport error, a read timeout) keeps a short
+# schedule: usually a blip, or a dead server that the next one in the list should
+# take over from quickly.
 OTHER_BACKOFF_S = (5.0, 10.0, 20.0)
 RETRYABLE_STATUS = BUSY_STATUS | {502}
-#: Attempts per server for a busy server (the old name, kept for callers).
+#: Attempts per server for a busy server.
 OVERPASS_RETRIES = len(BUSY_BACKOFF_S) + 1
 #: Delays are spread ±20 % so several clients (or tiles) don't retry in step.
 JITTER = 0.2
 
-# A bbox fetch is split into a grid of tiles no bigger than this (degrees),
-# fetched one after another — see docs/architecture/poi-overpass-fetch.md
-# ("Tiling"). Measured: the whole "Denmark 2026" box (13.3 x 3.9 deg) as ONE
-# query ran 180 s against the 180 s server timeout, i.e. at the edge of
-# Overpass silently truncating it.
+# A bbox fetch is split into a grid of tiles no bigger than this (degrees), fetched
+# one after another. A 13 x 4 degree box as one query takes ~180 s, the server's own
+# timeout, past which Overpass truncates the answer.
 TILE_MAX_LON_DEG = 4.0
 TILE_MAX_LAT_DEG = 2.0
 #: Cap per axis, so a degenerate box (an antimeridian country's -180..180
 #: enclosing box on the bbox fallback) stays a bounded number of requests.
 TILE_MAX_PER_AXIS = 6
 
-# Mandatory, not politeness: overpass-api.de 406s generic/library User-Agents.
-# See docs/architecture/poi-overpass-fetch.md.
-USER_AGENT = "mivnav/0.1 (chart plotter; POI ingest; +https://github.com/mivnav)"
+# overpass-api.de answers 406 to generic library User-Agents.
+USER_AGENT = "mivnav/0.1 (chart plotter; POI ingest; +https://github.com/nukifla/mivnav)"
 
 
 class OverpassError(Exception):
     """An Overpass request failed (transport, HTTP status, or bad payload)."""
 
 
-# BBox = (min_lon, min_lat, max_lon, max_lat). Re-exported, not redefined —
-# see docs/architecture/poi-overpass-fetch.md.
+# BBox = (min_lon, min_lat, max_lon, max_lat).
 
 
 def _selector(key: str, value: str | None) -> str:
@@ -250,9 +241,10 @@ def fetch_from(
     jitter: Callable[[float], float] = _jitter,
     need_areas: bool = False,
 ) -> list[dict]:
-    """Run ``query`` on the first of ``urls`` that answers it, each with its
-    own full retry budget (:func:`_post_query`); duplicates are tried once.
-    Raises the LAST server's error, naming every server tried."""
+    """Run ``query`` on the first of ``urls`` that answers it, each with its own full
+    retry budget (:func:`_post_query`); duplicates are tried once. Raises the last
+    server's error, naming every server tried.
+    """
     tried: list[str] = []
     errors: list[str] = []
     order = list(dict.fromkeys(u for u in urls if u))
@@ -293,12 +285,13 @@ def _post_query(
     jitter: Callable[[float], float] = lambda d: d,
     need_areas: bool = False,
 ) -> list[dict]:
-    """POST a prebuilt QL query to ONE server and return its ``elements``
-    list, retrying transient failures: busy (``BUSY_STATUS``) on the long
-    ``BUSY_BACKOFF_S`` schedule (or the server's ``Retry-After``), anything
-    else transient on the short ``OTHER_BACKOFF_S`` one — separate budgets.
+    """POST a prebuilt QL query to one server and return its ``elements`` list,
+    retrying transient failures: busy (``BUSY_STATUS``) on the long
+    ``BUSY_BACKOFF_S`` schedule (or the server's ``Retry-After``), anything else
+    transient on the short ``OTHER_BACKOFF_S`` one — separate budgets.
     ``sleep``/``jitter`` are injected so tests need not wait real seconds;
-    ``on_retry`` fires per retry, not on the final failure."""
+    ``on_retry`` fires per retry, not on the final failure.
+    """
     busy_plan, other_plan = BUSY_BACKOFF_S, OTHER_BACKOFF_S
     busy_n = other_n = 0
     host = _host(url)

@@ -2,10 +2,9 @@
 """Reading the theme JSON — the built-in set, the user's overrides on top,
 and the two rendered responses with their content-derived ETags.
 
-Not a ``Derived``: themes are files, not a config slice, so this store
-caches a snapshot and re-reads only when a cheap directory stat-stamp moves.
-A malformed override is a warning, not a 500. See
-docs/architecture/themes-store.md.
+Not a ``Derived``: themes are files, not a config slice, so this store caches a
+snapshot and re-reads only when a cheap directory stat-stamp moves. A malformed
+override is a warning, not a 500.
 """
 
 from __future__ import annotations
@@ -25,20 +24,16 @@ log = logging.getLogger(__name__)
 
 BUILTIN_DIR = Path(__file__).parent / "data"
 
-# A theme with no `order` sorts after every shipped one, then by id. Only a
-# hand-written file can be in that position — `gen/dump_themes.mjs` always
-# writes the frontend's own THEMES index.
+# A theme with no `order` (a hand-written file) sorts after every shipped one, then
+# by id.
 _UNORDERED = 10_000
 
 
 def user_theme_dir() -> Path:
-    """``~/.config/mivnav/themes/`` — where a hand-retuned palette lives.
+    """``~/.config/mivnav/themes/``, where a hand-tuned palette lives.
 
-    Resolved on every call rather than captured at import: ``config_home()``
-    reads ``XDG_CONFIG_HOME`` at call time (see :mod:`mivnav.config.model`),
-    and a module-level constant would freeze whatever the environment said
-    when the first import happened — which would make this directory
-    untestable and would silently ignore an XDG change.
+    Resolved on every call: ``config_home()`` reads ``XDG_CONFIG_HOME`` at call
+    time, and a module-level constant would freeze it at import.
     """
     return config_home() / "themes"
 

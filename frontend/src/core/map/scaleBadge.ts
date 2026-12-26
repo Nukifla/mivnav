@@ -1,7 +1,7 @@
-// Overscale badge: one line of small text above the
-// scale bar, never anything drawn over the chart (overlays must not wash it).
-// The finest o-charts cell charting the map centre comes from GET
-// /api/cells/at; everything else is a pure function of zoom and latitude.
+// Overscale badge: one line of small text above the scale bar, never anything
+// drawn over the chart. The finest o-charts cell charting the map centre comes
+// from GET /api/cells/at; everything else is a pure function of zoom and
+// latitude.
 
 import type maplibregl from "maplibre-gl";
 import type { components } from "../../api.generated";
@@ -9,10 +9,11 @@ import { RENDER_SCALE_DENOM_Z0 } from "../style/expr";
 
 export type CellAt = components["schemas"]["CellAt"];
 
-/** Show "Overscale" from this enlargement on. ×2 showed at ordinary
- * harbour zooms up north (user, 2026-11-06: "shows too early"); ×4 is where
- * the chart's own accuracy is really being stretched. The "Zoom in for
- * detail" hint was dropped the same day — it was on at most planning zooms. */
+/**
+ * Show "Overscale" from this enlargement on. ×2 is common at ordinary harbour
+ * zooms in high latitudes; ×4 is where the chart's own accuracy is being
+ * stretched.
+ */
 export const OVERSCALE_SHOW = 4;
 
 export type ScaleBadge = { kind: "overscale"; factor: number; text: string } | null;
@@ -43,7 +44,7 @@ export function scaleBadge(cells: readonly Pick<CellAt, "scale">[], zoom: number
 }
 
 export interface ScaleBadgeOptions {
-  /** Set ids the mariner turned off: their cells don't count. */
+  /** Set ids the user turned off: their cells don't count. */
   disabledSets: () => readonly string[];
   /** `free` while this screen draws `/tiles/free` (licensed sets left out). */
   union: () => "all" | "free";

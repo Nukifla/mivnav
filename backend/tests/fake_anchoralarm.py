@@ -1,22 +1,20 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""SignalK's anchoralarm plugin (v2.0.1), faked on a real loopback port —
-only the surface mivnav may use with a read/write device token.
+"""SignalK's anchoralarm plugin (v2.0.1), faked on a real loopback port — only the
+surface mivnav may use with a read/write device token.
 
-Same approach as :mod:`tests.fake_course`: what can be wrong is the request
-— URL, bearer header, body — so this serves it over real TCP and records
-what arrived. Behaviour read from sbender9/signalk-anchoralarm-plugin
-``src/index.ts`` @ 96ebb11 (the version on the boat):
+Same approach as :mod:`tests.fake_course`: what can be wrong is the request — URL,
+bearer header, body — so this serves it over real TCP and records what arrived.
+Behaviour read from sbender9/signalk-anchoralarm-plugin ``src/index.ts`` @ 96ebb11:
 
-- ``PUT /signalk/v1/api/vessels/self/navigation/anchor/maxRadius {value}``
-  and ``…/position {value}`` — the plugin's PUT handlers; ``null`` position
-  raises. A position PUT starts watching with the REMEMBERED radius
-  (``putPosition``) — the 49.79 m leftover this fake starts with, as on the
-  boat — and not at all while that radius is ``null`` (``if (state.radius)``).
+- ``PUT /signalk/v1/api/vessels/self/navigation/anchor/maxRadius {value}`` and
+  ``…/position {value}`` — the plugin's PUT handlers; ``null`` position raises. A
+  position PUT starts watching with the remembered radius (``putPosition``), here 49.79
+  m, and not at all while that radius is ``null`` (``if (state.radius)``).
 - ``POST /signalk/v2/api/notifications/<id>/acknowledge`` — the server's.
 - ``POST /signalk/v2/api/notifications/<id>/silence`` — likewise.
-- The plugin's own REST (``/plugins/anchoralarm/*``) answers 401: on
-  signalk-server it is admin-only, and a device token is not an admin.
-- Every route needs the bearer token (the boat runs with security on).
+- The plugin's own REST (``/plugins/anchoralarm/*``) answers 401: on signalk-server it
+  is admin-only, and a device token is not an admin.
+- Every route needs the bearer token.
 """
 
 from __future__ import annotations
@@ -40,7 +38,7 @@ class FakeAnchorAlarm:
         #: False = the plugin is not installed: its REST and PUT paths 404.
         self.plugin = plugin
         self.position: dict[str, float] | None = None
-        #: As measured on the boat: a radius persisted from an earlier session.
+        #: A radius persisted from an earlier session.
         self.radius_m: float | None = 49.79
         self.acknowledged: list[str] = []
         self.silenced: list[str] = []
@@ -112,7 +110,7 @@ class FakeAnchorAlarm:
                 self.position = None
             else:
                 self.position = dict(value)
-                #: As `putPosition`: watching starts with the radius it HAS.
+                #: As `putPosition`: watching starts with the radius it has.
                 self.watched_with = self.radius_m
             return 200, {"state": "COMPLETED", "statusCode": 200}
         return 404, {"message": "Not found"}

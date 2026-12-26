@@ -7,8 +7,10 @@ import { Dynamic } from "solid-js/web";
 import { iconForHit } from "./registry";
 import type { InfoHit, InfoPriority, InfoProvider } from "./types";
 
-/** `.hit .ic` — the 15×15 chip coloured by `InfoPriority` (./rank.ts made
- * visible), carrying the provider's initial when it has no icon of its own. */
+/**
+ * The 15×15 chip coloured by `InfoPriority` (see ./rank.ts), carrying the
+ * provider's initial when it has no icon of its own.
+ */
 const CHIP: Record<InfoPriority, string> = {
   danger: "bg-alarm",
   hazard: "bg-alarm",
@@ -21,9 +23,10 @@ const CHIP: Record<InfoPriority, string> = {
   context: "bg-fg-3",
 };
 
-/** A passed size class MUST carry both `size-*` and `text-*` together — the
- * bug this fixes: the carousel strip once grew the box and left the letter
- * at 9px. */
+/**
+ * A passed size class must carry both `size-*` and `text-*`, or the box grows
+ * and the letter doesn't.
+ */
 const CHIP_DEFAULT_SIZE = "mt-px size-[15px] text-[9px]";
 
 export function chipClasses(priority: InfoPriority, size?: string): string {
@@ -36,9 +39,10 @@ export const HitChip: Component<{ hit: InfoHit; class?: string }> = (props) => (
   </div>
 );
 
-/** Memoised per hit so the resolved component keeps its own reactive state
- * (e.g. a vessel glyph tracking live heading) rather than being torn down and
- * rebuilt every render. */
+/**
+ * Memoised per hit so the resolved component keeps its own reactive state (e.g.
+ * a vessel glyph tracking live heading) instead of being rebuilt every render.
+ */
 export const HitIcon: Component<{
   hit: InfoHit;
   providers: readonly InfoProvider[];

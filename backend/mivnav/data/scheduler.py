@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The periodic dataset scheduler: an in-process loop, started alongside the
-app, that dispatches due datasets through the same path
-``POST /datasets/{id}/ingest`` uses. See docs/architecture/dataset-scheduler.md
-for why it also tracks its own dispatch attempts (disk mtime alone isn't
-enough due-ness signal) and why it's deliberately not a config knob.
+"""The periodic dataset scheduler: an in-process loop, started alongside the app,
+that dispatches due datasets through the same path ``POST /datasets/{id}/ingest``
+uses.
+
+It also tracks its own dispatch attempts: a failing bake leaves no new file, so the
+mtime on disk alone would make it retry on every tick.
 """
 
 from __future__ import annotations
@@ -33,8 +34,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: Hardcoded, not a config field — infrastructure plumbing, not a perf/quality
-#: tradeoff a boat owner would tune. See docs/architecture/dataset-scheduler.md.
+#: Not a config field: there is nothing here to tune.
 POLL_INTERVAL_S = 300.0
 
 #: Generous headroom, not a measured worst case — a tick only starts a
@@ -59,8 +59,8 @@ class DatasetScheduler:
         self._interval_s = interval_s
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
-        #: dataset id -> monotonic time of last dispatch ATTEMPT. Never
-        #: cleared on removal — see docs/architecture/dataset-scheduler.md.
+        #: dataset id -> monotonic time of last dispatch attempt. Never cleared on
+        #: removal.
         self._last_attempt: dict[str, float] = {}
 
     # -- lifecycle -----------------------------------------------------------
@@ -87,7 +87,7 @@ class DatasetScheduler:
         self._thread = None
 
     def _run(self) -> None:
-        # Wait FIRST, then tick — see docs/architecture/dataset-scheduler.md.
+        # Wait first, then tick, so startup is not slowed by a sweep.
         while not self._stop_event.wait(self._interval_s):
             self.tick()
 
@@ -118,8 +118,7 @@ class DatasetScheduler:
         if config.network.save_data and not (spec is not None and spec.essential):
             return  # stays due: baked once "Save data" is off, or by hand
 
-        # Floor of one attempt per ttl_s (or the source's shorter retry_s) —
-        # see docs/architecture/dataset-scheduler.md.
+        # At most one attempt per ttl_s (or the source's shorter retry_s).
         floor = dataset.ttl_s or 0
         if spec is not None and spec.retry_s is not None:
             floor = min(floor, spec.retry_s)

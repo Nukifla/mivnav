@@ -13,58 +13,33 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = []
 pyo3 = ["dep:pyo3"]
-# S-57 `.000` ingest (dev box only, `just ingest`). Pulls in the `gdal` crate
-# and thus links libgdal. The Pi never decodes `.000` — it serves prebuilt
-# PMTiles + oeSENC (pure-Rust `osenc/`) — so the wheel is built WITHOUT this
-# feature and links NO C geometry lib at all (serve-time geometry is pure Rust,
-# above). See CLAUDE.md.
+# The GDAL-backed S-57 reader (`s57/gdal/`), used only as the oracle the
+# pure-Rust one is tested against. The `.000` reader itself is pure Rust and in
+# every build; without this feature nothing links a C geometry library.
 s57-ingest = ["dep:gdal"]
-# (There used to be an `icon-pack` feature here, pulling `spreet` in for a
-# `pack-icons` bin that pre-baked the whole ATON catalogue into a MapLibre
-# spritesheet. jt task qkmvmwps replaced that with `icons::pack::render`,
-# one key at a time over the backend's icon endpoint, so both the bin and
-# the dependency are gone — the default/pyo3 Pi build never had them and
-# now nothing does.)
 
 [dependencies]
 flate2 = "1"
-# Optional and test-only: the GDAL-backed S-57 reader (`s57/gdal/`) is kept
-# as the oracle the pure-Rust reader is checked against (`tests/s57_oracle.rs`),
-# behind the `s57-ingest` feature. Nothing else links libgdal.
+# Test oracle only, see the `s57-ingest` feature.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf", features = ["bindgen"], optional = true }
-# Serve-time geometry ops (mvt/mask.rs) are PURE RUST: `geo`'s BooleanOps,
-# backed by the `i_overlay` overlay engine. No libgeos, no libgdal, no cmake —
-# only the Rust toolchain (plus the C compiler pyo3 already needs to link). This
-# is what makes chartcore deploy on Debian Bookworm, whose apt can install
-# neither `libgeos-dev` nor (on the target Pi) cmake. `i_overlay` is a fill-rule
-# overlay built for self-intersecting input, so it subsumes the `make_valid`
-# repair GEOS needed for our rect-clipped rings — see mvt/mask.rs.
+# Polygon boolean ops (mvt/mask.rs), pure Rust through `i_overlay`. Its fill-rule
+# engine takes self-intersecting input, so clipped rings need no repair first.
 geo = "0.33"
 # Direct, newer i_overlay for the routing union only (routing::hazards::
 # union_polys): geo 0.33 bundles 4.5.x, which loops forever on some real
 # clipped inputs; 9.2 does not. Drop when geo moves to i_overlay >= 9.
 i_overlay = "9.2"
-# `abi3-py312`: build against the stable ABI, so ONE wheel per arch (tagged
-# cp312-abi3) loads on any CPython >= 3.12. Release bundles ship a prebuilt
-# wheel; without abi3 it would be pinned to the exact minor version of the
-# Python it was built with, and uv on the Pi may pick a different one.
+# `abi3-py312`: one wheel per arch loads on any CPython >= 3.12. Without it a
+# prebuilt wheel would only fit the minor version it was built with.
 pyo3 = { version = "0.26", optional = true, features = ["extension-module", "abi3-py312"] }
-# Pure-Rust data parallelism for the per-tile cut loop (mvt::cut_tiles): a
-# single process-global, bounded thread pool fans one tile's independent
-# per-cell cuts across the Pi's cores without oversubscribing under bulk load.
-# Pure Rust — no C lib — so it does not touch the gdal-free serve build posture.
+# One process-wide thread pool for the per-cell cuts of a tile
+# (mvt::cut_tiles), so that bulk loads don't oversubscribe the cores.
 rayon = "1"
 # oexserverd binary download only (oex::download); blocking + small
 ureq = "3"
-# Chart symbols (icons/): usvg parses the drawings and its CSS engine
-# (simplecss) paints their classes; roxmltree reads the raw classes. default-features=false drops usvg's
-# font/text stack (fontdb, rustybuzz, ttf-parser, ...) — none of the
-# drawings use <text>, so it's dead weight we don't want on
-# the Pi wheel.
-# Also the ON-DEMAND icon endpoint's own path now (qkmvmwps): `icons::pack`
-# uses it to read back the composited canvas size for the `viewBox` usvg's
-# own writer drops. Serve-time, on the Pi — but pure Rust, so the "no C lib
-# in the wheel" posture is untouched.
+# Chart symbols (icons/): usvg parses the drawings and applies their classes,
+# roxmltree reads the raw ones. No drawing uses <text>, so usvg's font stack
+# (default features) stays out.
 usvg = { version = "0.47", default-features = false }
 roxmltree = "0.21"
 memmap2 = "0.9"

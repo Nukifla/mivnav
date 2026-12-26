@@ -1,10 +1,6 @@
 /**
- * The register guard, which is the one irreversible act in the app: it binds
- * this machine's fingerprint to a system name at o-charts.org, for good.
- *
- * The button moved (Charts panel → the sidebar's boat group), so its
- * conditions are pinned here rather than left to the JSX they were spelled
- * out in.
+ * The register guard: registering binds this machine's fingerprint to a system
+ * name at o-charts.org, which can't be undone from the app.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -46,10 +42,9 @@ describe("canRegister", () => {
 });
 
 /**
- * The free-charts button. Three independent inputs — what is published, what
- * is installed, what is in flight — collapse into one control, and the case
- * that matters is "already up to date": getting it wrong invites a sailor to
- * re-download 63 MB over a boat uplink for nothing.
+ * The free-charts button. What is published, what is installed and what is in
+ * flight collapse into one control; "already up to date" matters most, since
+ * getting it wrong invites a needless 63 MB download.
  */
 const version = (published: string, size = 63_645_871) => ({
   etag: `"${published}"`,

@@ -8,7 +8,7 @@ export interface SpringSpec {
   damping: number;
 }
 
-/** Tuned by hand in the prototype. All sit near critical: quick, no wobble. */
+/** Tuned by hand. All sit near critical: quick, no wobble. */
 export const SPRING = {
   sheet: { stiffness: 340, damping: 37 },
   card: { stiffness: 360, damping: 38 },

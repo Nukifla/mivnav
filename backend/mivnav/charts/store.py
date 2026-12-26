@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Chart-set registry: pre-baked PMTiles archives in a directory
-(``data_root/charts`` — M-DATA-3). See docs/architecture/rescan-registry.md
-for the shared scan machinery, `sequence`/ETag semantics, and why only
-failed archives are closed eagerly.
+(``data_root/charts``).
+
+``sequence`` (the file's mtime) backs the tile ETag. Only archives that fail to open
+are closed eagerly; a published one may still be in use by another thread.
 """
 
 from __future__ import annotations

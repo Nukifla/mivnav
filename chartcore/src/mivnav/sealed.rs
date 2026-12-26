@@ -3,79 +3,38 @@
 
 //! The sealed (encrypted at rest) `.mivnav` container.
 //!
-//! A `.mivnav` holds the routing-relevant content of a chart set — every
-//! depth, hazard and coverage cell of it — so for an o-charts set it is
-//! licensed chart data in another shape, and it gets the same posture as
-//! the backend's disk tile cache (`backend/mivnav/features/ocharts/
-//! disk_tiles.py`, "Encrypted at rest, bound to the machine"): sealed
-//! with a key derived from the machine's o-charts fingerprint, so a copy
-//! of the card is unreadable anywhere else. Key derivation stays in
-//! Python (`licence.py`'s HKDF over `machine_identity`, with its own
-//! salt); this module only takes the 32-byte key.
+//! Chart-derived data is kept encrypted at rest, so an artifact built from o-charts data
+//! is sealed with a 32-byte key supplied by the backend.
 //!
-//! # Why blocks, not one sealed blob
-//!
-//! The tile cache seals each file whole. An artifact cannot be: the
-//! national DK one is ~4.9 GB on a Pi with 8 GB of RAM, and a route query
-//! reads a few KB of it at random offsets of ~2 GB columns
-//! ([`super::OpenArtifact::depth_min_at`]). So the plaintext is cut into
-//! fixed [`BLOCK_SIZE`] blocks, each sealed on its own, and the reader
-//! decrypts only the blocks a query touches, into a bounded LRU
-//! ([`DEFAULT_CACHE_BYTES`]) — resident memory is constant, not
-//! proportional to the file. The ciphertext is read with `pread`, so the
-//! file's pages stay reclaimable page cache, as they were with the mmap.
-//!
-//! # Layout
+//! The plaintext is cut into fixed [`BLOCK_SIZE`] blocks, each sealed on its own,
+//! because a national artifact is larger than a Raspberry Pi's memory and a query reads
+//! a few KB of it at random offsets. The reader decrypts only the blocks a query
+//! touches, into a bounded LRU ([`DEFAULT_CACHE_BYTES`]).
 //!
 //! ```text
 //! offset              size      contents
 //! 0                   64        container header, plaintext:
-//!                                 0  8  magic b"MIVNAVS1"
-//!                                 8  4  container version (1)
-//!                                12  4  block size (65536)
-//!                                16  8  plaintext length
-//!                                24 16  per-file random nonce seed
-//!                                40 24  reserved, zero
-//! 64 + i*(B+16)       n_i + 16  block i: ciphertext (n_i = B, or less
-//!                               for the last block) + Poly1305 tag
+//!                               0  8  magic b"MIVNAVS1"
+//!                               8  4  container version (1)
+//!                               12  4  block size (65536)
+//!                               16  8  plaintext length
+//!                               24 16  per-file random nonce seed
+//!                               40 24  reserved, zero
+//! 64 + i*(B+16)       n_i + 16  block i: ciphertext (n_i = B, or less for the
+//!                               last block) + Poly1305 tag
 //! ```
 //!
-//! The plaintext is the ordinary `MIVNAV01` file byte for byte
-//! ([`super::format`]), so everything above this layer — sections,
-//! versions, staleness — is unchanged, and no `ArtifactVersions` field
-//! moves: this is a different *container*, with its own magic.
+//! The plaintext is the ordinary `MIVNAV01` file byte for byte ([`super::format`]), so
+//! sections and versions are unaffected.
 //!
-//! # Cipher, nonces, and what each block is bound to
+//! XChaCha20-Poly1305, nonce = `seed (16) ‖ block index (u64 LE)`. The seed is random
+//! per file and each block is sealed exactly once, so no nonce repeats. ChaCha rather
+//! than AES, because the Pi 4 has no AES instructions.
 //!
-//! XChaCha20-Poly1305, nonce = `seed (16) ‖ block index (u64 LE)`. The
-//! XChaCha construction derives a per-file subkey from the key and the
-//! seed (HChaCha20), then runs plain ChaCha20-Poly1305 with the block
-//! index as the nonce — a per-file subkey plus a counter nonce, so no
-//! (key, nonce) pair repeats: the seed is fresh random per file and each
-//! block of a file is sealed exactly once (block 0 is held back and
-//! sealed last, see [`SealedWriter`], but still only once). ChaCha, not
-//! AES, for the same reason as the tile cache: the Pi 4 has no AES
-//! instructions (chacha20 has a NEON backend on aarch64).
-//!
-//! Each block's AAD is the header's fixed part (magic, version, block
-//! size, seed), its index, and a final-block flag. So a block cannot be
-//! moved to another index or another file, the header cannot be edited
-//! (every block would fail), and truncation is caught: the reader checks
-//! the file length against the header's plaintext length and opens the
-//! last block with the final flag set at open time — a file cut at a
-//! block boundary, with the length field patched to match, fails there.
-//! A wrong key (another machine's fingerprint) fails block 0 at open,
-//! which is reported as [`FormatError::WrongKey`] (indistinguishable
-//! from a damaged block 0, and treated the same: the file is useless).
-//!
-//! # Block size: 64 KiB
-//!
-//! A random single-cell read decrypts one whole block, so smaller is
-//! cheaper per miss; larger amortises the per-block tag (16 B) and the
-//! `pread` call over sequential section reads. 64 KiB is 0.02 % overhead
-//! on disk, ~30 µs to decrypt on the dev box, and a query's reads cluster
-//! along its corridor (a 1024-cell tile row of `u16` depths is 2 KiB), so
-//! a block serves many cells. The default cache holds 512 of them.
+//! Each block's AAD is the header's fixed part, its index, and a final-block flag, so
+//! moved blocks, header edits and truncation are detected. A wrong key fails block 0 at
+//! open and is reported as [`FormatError::WrongKey`], which is indistinguishable from a
+//! damaged block 0.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -90,9 +49,8 @@ use chacha20poly1305::{Tag, XChaCha20Poly1305, XNonce};
 
 use super::format::FormatError;
 
-/// A sealed container's magic. A different container generation from
-/// [`super::format::MAGIC`] (`MIVNAV01`, the plaintext layout): an old
-/// chartcore reading a sealed file reports bad magic, never misreads it.
+/// A sealed container's magic. Differs from [`super::format::MAGIC`], so a build that
+/// does not know the container reports bad magic.
 pub const SEALED_MAGIC: &[u8; 8] = b"MIVNAVS1";
 
 /// Bump only with a different block layout, AAD or nonce scheme.
@@ -101,7 +59,8 @@ pub const CONTAINER_VERSION: u32 = 1;
 /// The plaintext container header in front of the first block.
 pub const SEALED_HEADER_LEN: usize = 64;
 
-/// Plaintext bytes per block — see the module docs for the trade.
+/// Plaintext bytes per block. A single-cell read decrypts one whole block; 64 KiB keeps
+/// that cheap while the tags add only 0.02 % on disk.
 pub const BLOCK_SIZE: usize = 64 * 1024;
 
 /// Poly1305 tag after each block's ciphertext.
@@ -111,8 +70,7 @@ pub const TAG_LEN: usize = 16;
 /// file size.
 pub const DEFAULT_CACHE_BYTES: usize = 32 << 20;
 
-/// A 32-byte machine key (from the backend's HKDF over the machine
-/// identity).
+/// A 32-byte key, supplied by the backend.
 pub type ArtifactKey = [u8; 32];
 
 /// Does `prefix` start with a sealed container's magic?
@@ -224,16 +182,13 @@ pub fn sealed_len(plaintext_len: u64) -> u64 {
 // Writer
 // ---------------------------------------------------------------------------
 
-/// A `Write + Seek` that seals what is written through it — the sink
-/// [`super::format::ArtifactWriter`] drives for a sealed publish.
+/// A `Write + Seek` that seals what is written through it, for
+/// [`super::format::ArtifactWriter`].
 ///
-/// The artifact writer streams sections and, at the very end, seeks back
-/// to offset 0 to patch the 64-byte header. So this holds **block 0**
-/// (plaintext) in memory for the whole write and seals it last, at its
-/// fixed slot; every later block is sealed as soon as the next byte
-/// proves it is not the final one. Random writes are allowed inside
-/// block 0 only, anything past it must append — which is all the artifact
-/// writer ever does. Memory: two blocks. Nothing plaintext reaches `W`.
+/// The artifact writer streams sections and at the end seeks back to patch the header,
+/// so this holds block 0 in memory and seals it last. Every later block is sealed as
+/// soon as more data shows it is not the final one. Random writes are allowed inside
+/// block 0 only. Nothing plaintext reaches `W`.
 pub struct SealedWriter<W: Write + Seek> {
     inner: W,
     blocks: Blocks,
@@ -587,7 +542,7 @@ impl SealedFile {
 
     /// An owned copy of `[offset, offset + len)`: the whole-section path.
     /// Blocks already cached are reused, the rest are decrypted straight
-    /// into the result WITHOUT entering the cache, so reading a big
+    /// into the result without entering the cache, so reading a big
     /// section once never evicts what the queries keep hot.
     pub fn read_range(&self, offset: u64, len: usize) -> Result<Vec<u8>, FormatError> {
         use rayon::prelude::*;

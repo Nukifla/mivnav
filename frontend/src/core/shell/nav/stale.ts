@@ -3,7 +3,7 @@ import type { ValueEnv } from "../values/types";
 import type { NavStale } from "./types";
 
 /** Are the numbers old, and why. A dead link comes first: behind it nobody
- * knows about the GPS. This only changes how numbers LOOK. */
+ * knows about the GPS. This only changes how numbers look. */
 export function createStale(
   signalk: Pick<SignalKState, "fixAge" | "fixLost" | "gnssSettings">,
   env: Pick<ValueEnv, "linkAge" | "fixAge">,

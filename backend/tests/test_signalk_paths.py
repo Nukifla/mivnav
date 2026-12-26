@@ -1,15 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Enumerating the boat's SignalK paths for the dashboard widget picker.
+"""Listing the SignalK paths for the dashboard widget picker.
 
-The claims worth proving:
-
-- flattening a SignalK ``vessels/self`` tree yields one entry per leaf that
-  carries a value, with its ``meta.units``, and never a container or an
-  identity string — the rule the combo box searches over;
-- the ``GET /signalk/paths`` route returns that list against a real box, and
-  degrades to an EMPTY list — never an error — when SignalK is disabled or the
-  box does not answer, because "cannot enumerate" and "nothing to enumerate"
-  are one answer to a picker.
+- flattening a SignalK ``vessels/self`` tree yields one entry per leaf that carries a
+  value, with its ``meta.units``, and never a container or an identity string;
+- the ``GET /signalk/paths`` route returns that list, or an empty list (never an error)
+  when SignalK is disabled or does not answer.
 """
 
 from __future__ import annotations
@@ -147,11 +142,9 @@ def api(tmp_path: Path) -> Iterator[Any]:
     from mivnav.api.app import app
     from mivnav.api.deps import get_runtime
 
-    # Restore whatever override was there before (the session `client`
-    # fixture's own, set by conftest.py's autouse `isolated_runtime`) rather
-    # than popping unconditionally — an unconditional pop strands every
-    # later test with no get_runtime override at all (same bug class as
-    # vyvqpxmn; see test_datasets_api.py's `dc` fixture).
+    # Restore the override that was there before (the session's, set by conftest.py's
+    # autouse `isolated_runtime`); a plain pop would leave later tests with no
+    # get_runtime override.
     previous = app.dependency_overrides.get(get_runtime)
     runtimes = []
 

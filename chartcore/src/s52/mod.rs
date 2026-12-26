@@ -1,11 +1,10 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! S-52 presentation-library lookup (LUP) tables — a port of ochartsng's
-//! `findLUPrecord` / `attributeMatch` / `Attribute::equals`. Still live for
-//! `derive::aton`'s `lbl_s` labels and `derive::scamin_exempt`'s
-//! DISPLAYBASE/group-1 bypass, even though ATON symbol resolution itself
-//! moved to `derive::aton`. See docs/architecture/s52-lup-matcher.md.
+//! S-52 presentation-library lookup (LUP) tables: a port of ochartsng's (GPLv2)
+//! `findLUPrecord` / `attributeMatch` / `Attribute::equals` (S52Data.cpp). Used
+//! for `derive::aton`'s labels and for the DISPLAYBASE/group-1 SCAMIN
+//! exemption.
 
 mod parse;
 
@@ -234,10 +233,7 @@ pub fn objnam_format(instruction: &str) -> Option<&str> {
 // Acquisition (mirrors frontend/tools/s52-sprites and crate::oex::download)
 // ---------------------------------------------------------------------------
 
-/// Pinned ochartsng commit the XML files are fetched from — the SAME commit
-/// as the sprite tool (`build-sprites.ts UPSTREAM_COMMIT`), so symbol names
-/// resolved here always exist in the generated sprite sheet (or are aliased
-/// to QUESMRK1 there).
+/// Pinned ochartsng commit the XML files are fetched from.
 pub const UPSTREAM_COMMIT: &str = "ed3972268a728d2b1a1d3eccd7861ce38efbee02";
 
 /// The lookup-bearing XML files (SymbolPatch*.xml contain no lookups).
@@ -280,10 +276,9 @@ pub fn default_cache_dir() -> PathBuf {
         .join("s57data")
 }
 
-/// Ensure the lookup XML files exist in `cache_dir`, downloading whatever
-/// is missing from the pinned ochartsng commit (temp + rename, like
-/// [`crate::oex::download`]). Never called implicitly — only the CLI's
-/// explicit `--fetch-s52` reaches this.
+/// Ensure the lookup XML files exist in `cache_dir`, downloading whatever is
+/// missing from the pinned ochartsng commit (temp + rename). Only the CLI's
+/// `--fetch-s52` calls this.
 pub fn ensure_data(cache_dir: &Path) -> Result<(), DataError> {
     std::fs::create_dir_all(cache_dir)?;
     for file in XML_FILES {

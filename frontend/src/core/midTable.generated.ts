@@ -2,8 +2,7 @@
 // Source: https://www.itu.int/gladapp/Allocation/MIDs (the ITU's Table of MIDs; the ITU assigns them).
 // Regenerate: cd frontend && bun run mids
 //
-// 292 MIDs. Country names are the ITU's own, verbatim — see
-// src/mmsi.ts for why they are not shortened.
+// 292 MIDs. Country names are the ITU's own, verbatim.
 
 /** MID (3 digits, as a string — leading digits are significant) to the ITU's
  * name for the administration that owns it. */

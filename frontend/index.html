@@ -15,24 +15,15 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <!-- PWA. The manifest + icons are injected by vite-plugin-pwa at build.
+    <!-- PWA. The manifest and icons are injected by vite-plugin-pwa at build.
 
          NO theme-color, on purpose. An opaque theme-color paints the OS status
-         bar a solid slab (it was --color-accent blue), which sat OVER the chart
-         instead of letting it run edge-to-edge. theme-color's alpha is ignored
-         by browsers, so it can never be transparent, and no single opaque value
-         can track a chart that shifts day→dusk→night — so the honest answer is
-         to declare none and let the platform draw the content behind the bar:
-           - iOS: `black-translucent` below makes the status bar fully
-             transparent and shifts the web view up under it — the chart shows
-             through (this already worked; viewport-fit=cover is set above).
-           - Android: with no opaque theme-color, recent Chrome / Android 15+
-             renders the installed PWA edge-to-edge — the chart draws under a
-             thin translucent system scrim, matching iOS as closely as the OS
-             allows. Older Android falls back to a neutral system bar rather
-             than the fixed blue; either way the accent slab is gone.
-         The chrome holds itself clear of the bar with env(safe-area-inset-top)
-         (TopBand.tsx, index.css), so a transparent bar hides no widgets. -->
+         bar as a solid slab over the chart; browsers ignore its alpha, and no
+         single value can track a chart that shifts day, dusk and night. With
+         none declared, iOS (`black-translucent` below) and recent Android draw
+         the chart under the bar; older Android falls back to a neutral system
+         bar. The chrome holds itself clear with env(safe-area-inset-top)
+         (TopBand.tsx, index.css). -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="mivnav" />

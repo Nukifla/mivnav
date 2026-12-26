@@ -1,18 +1,18 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Maps `aton.rs`'s numeric symbol-name prefixes (`BOYSHP`, `BCNSHP`,
-//! `TOPSHP`) to a base icon filename under `chartcore/assets/s52-icons/`.
-//! Provenance and shape-id lookup details: docs/architecture/icon-key-addressing.md
+//! Maps `aton.rs`'s numeric symbol-name prefixes (`BOYSHP`, `BCNSHP`, `TOPSHP`)
+//! to a base icon under `chartcore/assets/s52-icons/`. Each drawing of a shape
+//! carries its S-57 shape number as `id="PREFIX_n"`.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use super::recolor::RecolorError;
 
-// `EMBEDDED_ICONS: &[(&str, &str)]` from `chartcore/assets/s52-icons/`,
-// baked in at compile time by build.rs rather than read from
-// `CARGO_MANIFEST_DIR`: the pyo3 wheel on the Pi has no source tree to read at serve time.
+// `EMBEDDED_ICONS: &[(&str, &str)]` from `chartcore/assets/s52-icons/`, baked
+// in at compile time by build.rs: an installed wheel has no source tree to read
+// from.
 include!(concat!(env!("OUT_DIR"), "/s52_icons.rs"));
 
 /// Every base icon's name, in sorted order.
@@ -20,15 +20,13 @@ pub fn icon_names() -> impl Iterator<Item = &'static str> {
     EMBEDDED_ICONS.iter().map(|(name, _)| *name)
 }
 
-/// Is `name` a TEMPORARY placeholder rather than a real drawing?
-/// Always false today; see docs/architecture/aton-icon-loading.md for why
-/// the mechanism is kept anyway.
+/// Is `name` a temporary placeholder rather than a real drawing? Always false
+/// today; a file in `assets/s52-icons/placeholder/` would be one.
 pub fn is_placeholder(name: &str) -> bool {
     PLACEHOLDER_ICONS.contains(&name)
 }
 
-/// Every placeholder's name, sorted — the same worklist, for callers that want
-/// to report on it rather than test one name.
+/// Every placeholder's name, sorted.
 pub fn placeholder_names() -> impl Iterator<Item = &'static str> {
     PLACEHOLDER_ICONS.iter().copied()
 }
@@ -71,15 +69,14 @@ fn embedded_shape_id(svg: &str) -> Option<(String, u32)> {
 
 /// The S-57 attribute class an icon's artwork belongs to (`"BOYSHP"` for
 /// `pillar.svg`, `None` for a free-standing symbol like `caution.svg`).
-/// `composite::geometry` uses it to pick which end of the canvas an
-/// anchor-less icon binds to; see docs/architecture/icon-key-addressing.md.
+/// `composite::geometry` uses it to pick which end of the canvas an anchor-less
+/// icon binds to.
 pub fn embedded_shape_class(svg: &str) -> Option<String> {
     embedded_shape_id(svg).map(|(prefix, _)| prefix)
 }
 
 /// `(prefix, id) -> base icon name`, scanned from every embedded icon
-/// ([`icon_names`]). One drawing per id, the first by name — see
-/// docs/architecture/icon-key-addressing.md.
+/// ([`icon_names`]). One drawing per id, the first by name.
 fn build_table() -> HashMap<(String, u32), String> {
     let mut table = HashMap::new();
     for (name, svg) in EMBEDDED_ICONS {
@@ -99,8 +96,7 @@ fn table() -> &'static HashMap<(String, u32), String> {
 
 /// Mirrors `derive::aton`'s fallback for a missing S-57 attribute
 /// (`BOYSHP`->5/spar, `BCNSHP`->5/pile, `TOPSHP`->3/sphere), reused when the
-/// attribute is present but names a shape id with no drawing —
-/// see docs/architecture/icon-key-addressing.md.
+/// attribute names a shape id with no drawing.
 fn default_id(prefix: &str) -> u32 {
     match prefix {
         "BOYSHP" => 5,

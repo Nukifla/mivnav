@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """o-charts.org shop API client.
 
-Protocol ported from ochartsng (ShopLogin.js, ShopRequestHandler.h) and
-the o-charts_pi plugin (assign, from ochartShop.cpp). See
-docs/architecture/ocharts-shop-protocol.md for the task list and the
-credential-scrubbing/legacy-env-migration rationale.
+Protocol ported from ochartsng (ShopLogin.js, ShopRequestHandler.h) and the
+o-charts_pi plugin (assign, from ochartShop.cpp). Every task is a form-encoded POST
+answered in XML, ``<result>1</result>`` meaning success. Credentials are never
+logged, and error text is scrubbed of them.
 """
 
 from __future__ import annotations
@@ -58,8 +58,9 @@ class Credentials:
 
 
 def load_credentials(path: Path | None = None) -> Credentials | None:
-    """OCHARTS_USER/OCHARTS_PASSWORD from the legacy env file; None if
-    absent. Migration only — see the module docstring."""
+    """OCHARTS_USER/OCHARTS_PASSWORD from the legacy env file; None if absent. For
+    the one-time import into the config only.
+    """
     path = path or legacy_env_path()
     try:
         text = path.read_text()

@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The server's CPA port (:mod:`mivnav.collision.cpa`) against the hand-
-checkable answers ``frontend/src/core/cpa.test.ts`` pins — the alarm moved
-here, so the safety cases have to hold here too. The port was also checked
-differentially against ``cpa.ts`` (20 000 random cases, every branch, zero
-mismatches) when it was written; these are the cases a reader can verify.
+"""The server's CPA port (:mod:`mivnav.collision.cpa`) against the hand-checkable
+answers ``frontend/src/core/cpa.test.ts`` pins: both sides must give the same results.
 """
 
 from __future__ import annotations
@@ -47,8 +44,7 @@ def test_head_on_known_answer() -> None:
     assert r.tcpa_min == pytest.approx(30, rel=1e-6)
     assert r.range_nm == pytest.approx(10, rel=1e-6)
     assert r.aspect == "unknown"
-    # Outside the 20-min red window, on the edge of the (inclusive) 30-min
-    # yellow one: the thresholds talking, not the engine.
+    # Outside the 20-min red window, on the edge of the (inclusive) 30-min yellow one.
     assert r.risk == "yellow"
     wide = Thresholds(2, 45, 3, 60)
     assert computed(compute_cpa(own(), at(0, 10, 180, 10), wide)).risk == "red"

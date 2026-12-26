@@ -1,25 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""HTTP client for the Danish Maritime Authority's Niord server
-(niord.dma.dk; data owner Beredskabsstyrelsen since 2025).
+"""HTTP client for the Danish Maritime Authority's Niord server (niord.dma.dk; data
+owner Beredskabsstyrelsen since 2025).
 
-Endpoints (researched 2026-10-03, see efs.md §1.1; paths from
-github.com/NiordOrg/niord ``niord-web`` REST services):
+Endpoints (paths from github.com/NiordOrg/niord, ``niord-web`` REST services):
 
-* ``/rest/public/v1/messages[?domain=…]`` — the official public feed. NO
-  ``lang`` parameter, deliberately: without one every desc comes back in
-  both Danish and English in one response.
-* ``/rest/public/v1/message/{uuid|shortId}`` — one message, also cancelled
-  or expired ones (for resolving ``references[]``).
-* ``/rest/firing-schedules/search-firing-area-periods?date=<epoch ms>`` —
-  UNOFFICIAL (the editor UI's). ``date`` is a ``Long`` (epoch ms), not an
-  ISO date — ``FiringScheduleRestService.searchFiringAreaPeriods``; an ISO
-  string 404s. The server truncates it to the day in the domain's time
-  zone. Callers must treat any failure here as "no schedule" and fall back
-  to the firing-exercise messages' own dates.
+* ``/rest/public/v1/messages[?domain=…]``: the official public feed. No ``lang``
+  parameter, so every desc comes back in both Danish and English.
+* ``/rest/public/v1/message/{uuid|shortId}``: one message, also cancelled or expired
+  ones (for resolving ``references[]``).
+* ``/rest/firing-schedules/search-firing-area-periods?date=<epoch ms>``: unofficial
+  (the editor UI's). ``date`` is epoch ms; an ISO date gives a 404. The server
+  truncates it to the day in the domain's time zone. Callers treat any failure as
+  "no schedule" and use the firing-exercise messages' own dates.
 * attachments: absolute URLs in ``attachments[].path``.
 
-No gzip, no ETag/Last-Modified upstream (measured), so every refresh is a
-full pull; ~1 MB.
+Upstream has no gzip and no ETag/Last-Modified, so every refresh is a full pull of
+~1 MB.
 """
 
 from __future__ import annotations
@@ -34,14 +30,12 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-USER_AGENT = "mivnav/0.1 (chart plotter; notices to mariners; +https://github.com/mivnav)"
+USER_AGENT = "mivnav/0.1 (chart plotter; notices to mariners; +https://github.com/nukifla/mivnav)"
 
-#: Per request. The main feed is ~1 MB and answers in ~1 s; generous for a
-#: slow boat LAN uplink, still bounded.
+#: Per request. The main feed answers in ~1 s; generous for a slow uplink.
 TIMEOUT_S = 30.0
 
-#: An attachment larger than this is not cached (served through upstream
-#: only). Measured attachments are tens of KB.
+#: An attachment larger than this is not cached. Typical ones are tens of KB.
 MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
 #: The Niord DK domain's time zone — firing days are Danish days.

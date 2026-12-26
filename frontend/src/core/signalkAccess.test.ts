@@ -1,12 +1,11 @@
 /**
  * The access-request controller's state machine: pending → poll → granted /
- * denied / timeout. Driven directly (no DOM), with injected request/poll/wait
- * seams so the flow is deterministic and instant — the same way serverConfig
- * is tested.
+ * denied / timeout. No DOM; the request/poll/wait seams are injected so the
+ * flow is deterministic.
  *
- * The one property that matters most: the token never appears here. The
- * backend stores it and this controller only ever learns *whether* access was
- * granted, so these tests assert on the phase, never on a secret.
+ * The token never appears here: the backend stores it and this controller only
+ * learns whether access was granted, so these tests assert on the phase, never
+ * on a secret.
  *
  * NB: needs `--conditions=browser` (see the `test` script) so solid-js's
  * reactive build runs; bare `bun test` would resolve the SSR build and pass

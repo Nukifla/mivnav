@@ -5,13 +5,11 @@
 //! opened several at once as one mesh, and one per chart set with its charts
 //! ([`super::cells`]).
 //!
-//! Each of them IS a `.mivnav` container ([`crate::mivnav::format`]) with
-//! sections of its own and its own versions, so everything that
-//! container guarantees holds here too: sealed with the same machine key
+//! Each of them is a `.mivnav` container ([`crate::mivnav::format`]) with
+//! sections and versions of its own: sealed with the same machine key
 //! ([`crate::mivnav::sealed`]), no plaintext byte on disk, published by an
-//! atomic rename, refused when built from other charts or by another
-//! version. A mesh holds licensed depths just as a `.mivnav` does; it is
-//! decrypted into memory only.
+//! atomic rename, refused when built from other charts or by another version.
+//! A mesh holds licensed depths, so it is decrypted into memory only.
 //!
 //! The opened mesh and the last boats' [`Layer`]s stay cached until
 //! [`clear_cache`]. One boat's are kept on disk too, square by square, made

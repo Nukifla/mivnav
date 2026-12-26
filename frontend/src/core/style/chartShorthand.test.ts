@@ -1,21 +1,15 @@
 /**
- * CHART SHORTHAND — soundings, the WRECKS "Wk" adjunct and SBDARE's NATSUR
- * letters — draws in plain type with NO glow, and SBDARE alone takes the
- * theme's italic.
- *
- * What these pin:
- *  (a) SBDARE's letters take the theme's italic role where the theme has one
- *      (paper2) and fall back to upright TEXT_FONT where it does not (day) —
- *      seabed nature is conventionally italic on a paper chart;
- *  (b) none of the shorthand layers carry ANY `text-halo-*` paint key, on a
- *      palette that DOES define a halo. Asserting this on paper2 would be
- *      vacuous: `haloPaint` returns no keys at all for the ink-on-paper
- *      family, so every layer would pass before the change too.
- *  (c) the control — the LIGHTS `litdsn` description, deliberately NOT part
- *      of this change (the user named soundings, SBDARE and "Wk" only) —
- *      still has its halo on those same palettes. This is the half that
- *      stops a future `haloPaint` sweep silently re-gilding the shorthand:
- *      without it, deleting `haloPaint` altogether would pass (b).
+ * Chart shorthand (soundings, the WRECKS "Wk" adjunct and SBDARE's NATSUR
+ * letters) draws in plain type with no glow, and SBDARE alone takes the theme's
+ * italic.
+ * - SBDARE's letters take the theme's italic where it has one (paper2) and fall
+ *   back to upright TEXT_FONT where it does not (day): seabed nature is
+ *   conventionally italic on a paper chart.
+ * - None of the shorthand layers carry any `text-halo-*` paint key, checked on
+ *   palettes that do define a halo (on paper2 no layer has one, so it would
+ *   prove nothing).
+ * - The control: the LIGHTS `litdsn` description keeps its halo on those
+ *   palettes, so removing `haloPaint` altogether cannot pass.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -52,8 +46,10 @@ const layer = (palette: "day" | "night" | "paper2", id: string) => {
 const haloKeys = (palette: "day" | "night" | "paper2", id: string) =>
   Object.keys(layer(palette, id).paint ?? {}).filter((k) => k.startsWith("text-halo"));
 
-/** The palettes whose `textHalo` is actually defined — the only ones on which
- * an absence assertion discriminates. */
+/**
+ * The palettes whose `textHalo` is defined: the only ones on which an absence
+ * assertion says anything.
+ */
 const GLOWING = ["day", "night"] as const;
 
 const SHORTHAND = [

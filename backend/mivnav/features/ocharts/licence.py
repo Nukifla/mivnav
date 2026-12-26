@@ -1,37 +1,24 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Startup o-charts licence check, and the disk tile cache's machine key.
 
-Chart data on the server's disk is encrypted and
-bound to the machine (see :mod:`.disk_tiles`, "Encrypted at rest"), and on
-every start mivnav checks that the o-charts licence is still good. If it is,
-nothing happens. If it is not, the stored o-charts data is deleted.
-
-**What "licence valid" means here** — deliberately not the expiry date: *can this machine still decrypt the set?* For each
-installed set with encrypted cells, decode its smallest few cells through
-oexserverd. That works offline (the boat has no internet, so a shop check
-is not an option). ``valid_to`` is never consulted: an o-charts expiry ends
-the update period, not the right to use the edition already installed.
+On every start mivnav checks that this machine can still open each installed
+encrypted set, by decoding its smallest few cells through oexserverd. That works
+offline. ``valid_to`` is not consulted: an o-charts expiry ends the update period,
+not the right to use the edition already installed.
 
 Outcomes per set:
 
-- ``ok`` — a cell decoded.
-- ``refused`` — oexserverd refused (``DecryptError``: wrong key or
-  unregistered fingerprint; ``ExpiredError``: the daemon itself would not
-  decrypt) and nothing decoded. The set is taken out of the union tiles
-  (:meth:`OchartsService.set_refused`), which changes the disk version; the
-  switch below then deletes every stored tile that set reaches — the same
-  carry-over machinery as uninstalling it. It is not repeated on the next
-  start: a still-refused set leaves the version unchanged, so a boot does
-  not re-render hours of tiles each time. A refused set that later decodes
-  (re-registered, new keys) comes back as an added set and is re-rendered.
-- ``unknown`` — oexserverd did not answer. Nothing is decided: the store
-  stays locked (RAM-only serving, nothing read from or written to disk)
-  and the check retries.
-- ``unchecked`` — every probed cell failed for some *other* reason (a
-  corrupt file). Not evidence about the licence; treated as not refused.
+- ``ok``: a cell decoded.
+- ``refused``: oexserverd refused (``DecryptError``, ``ExpiredError``) and nothing
+  decoded. The set is taken out of the union tiles
+  (:meth:`OchartsService.set_refused`) and every stored tile it reaches is deleted.
+  If it decodes on a later start it comes back as an added set.
+- ``unknown``: oexserverd did not answer. Nothing is decided: the disk store stays
+  locked (RAM-only serving) and the check retries.
+- ``unchecked``: every probed cell failed for some other reason (a corrupt file).
+  Not evidence about the licence; treated as not refused.
 
-A different machine needs no check at all: its fingerprint (the stable
-part, :func:`machine_identity`) derives a different key, and :meth:`DiskTileStore.unlock` wipes what it cannot open.
+On a different machine :meth:`DiskTileStore.unlock` wipes the stored tiles.
 """
 
 from __future__ import annotations
@@ -69,23 +56,10 @@ _FPR_UUID = re.compile(r'<UUID\b[^>]*\bI1="([^"]+)"')
 
 
 def machine_identity(fpr_name: str, fpr_hex: str) -> str:
-    """The stable part of an ``oexserverd -g`` fingerprint, as the disk key's
-    input.
-
-    The raw fingerprint is useless as a key: it is a small XML document
-    XOR-ed with the generation time's decimal Unix stamp (the one in the
-    file name, ``oc03L_<stamp>.fpr``), and it carries that time again in a
-    ``<DATE>`` element, so its bytes change every second — every restart
-    derived a new key and wiped the cache (measured on the boat's Pi,
-    2026-11-06). Its ``<NET>`` list is not stable either: it names every
-    interface, docker bridges and veths included, whose names and MACs
-    come and go with containers.
-
-    So the identity is the ``<UUID>`` (a filesystem UUID) plus the
-    globally unique MACs — the locally-administered bit clear, i.e. burned
-    into hardware (the Pi's eth0 and wlan0), not made up by software (docker,
-    veth, an AP interface). ValueError when it does not decode as expected:
-    the caller keeps the store locked rather than wiping it under a bad key.
+    """The disk key's input: only the stable hardware part of the ``oexserverd -g``
+    fingerprint, which otherwise differs per call. ValueError when it does not read
+    as expected: the caller then keeps the store locked rather than wiping it under
+    a bad key.
     """
     stamp = _FPR_STAMP.search(fpr_name)
     if stamp is None:
@@ -109,17 +83,15 @@ def machine_identity(fpr_name: str, fpr_hex: str) -> str:
     return "uuid=" + uuid.group(1).lower() + ";mac=" + ",".join(macs)
 
 
-#: :func:`disk_key`'s default purpose — the disk tile cache's. Its HKDF
-#: salt (``b"mivnav " + purpose``) is the one the tile cache was first
-#: sealed with, so its key stays byte-identical.
+#: :func:`disk_key`'s default purpose, the disk tile cache's. Changing the string
+#: changes the key and drops every stored tile.
 TILE_CACHE_PURPOSE = "disk tile cache"
 
 
 def key_for_identity(identity: str, purpose: str = TILE_CACHE_PURPOSE) -> bytes:
-    """The 32-byte machine key for one ``purpose``, from a
-    :func:`machine_identity`. Each purpose has its own HKDF salt, so the
-    tile cache and, say, the routing plugin's sealed ``.mivnav`` artifacts
-    (purpose ``"routing artifact"``) never share a key."""
+    """The 32-byte machine key for one ``purpose``, from a :func:`machine_identity`.
+    Two purposes never share a key.
+    """
     return HKDF(
         algorithm=hashes.SHA256(),
         length=32,
@@ -268,11 +240,11 @@ class LicenceCheck:
                 sid, results[sid]["detail"],
             )
         svc.set_refused(frozenset(refused))
-        # Move to the version without the refused sets and delete the rest
-        # — without waiting for the pre-render (it may be switched off).
-        # Compare the cells only if there are tiles to save by it: that can
-        # take a minute, and nothing is served from disk until this is done.
-        # Otherwise the warmer completes the manifest in its own time.
+        # Move to the version without the refused sets and delete the rest, without
+        # waiting for the pre-render (it may be switched off). Compare the cells
+        # only if there are tiles to save by it: that can take a minute, and nothing
+        # is served from disk until this is done. Otherwise the warmer completes the
+        # manifest.
         version, manifest = svc.disk_manifest(digests=False)
         if disk.read_manifest(version) is None:
             if disk.sources(version, manifest["base"]):

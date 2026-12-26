@@ -16,9 +16,8 @@ an ISO-8211 S-57 base cell — see mivnav/features/ocharts/fnc.py. It is
 kept under the publisher's own name so the normalisation step has
 something real to act on in the tests.
 
-Why this cell: it is the smallest FNC cell (38 KB) that still carries
-sectored lights (10 SECTR1 attributes). The other committed chart fixture,
-US5OAKIQ, has none at all, so sector work had no real data to test against.
+Why this cell: the smallest FNC cell (38 KB) with sectored lights (10 SECTR1
+attributes); the other chart fixture, US5OAKIQ, has none.
 
 DE6OSBRH.S57 — committed test fixture, redistributed verbatim.
 
@@ -32,8 +31,4 @@ Upstream data: BSH (Geonutzv / dl-de-by-2.0) via the quantenschaum/mapping
           project, same as DE6OSTIM.S57 above.
 
 Why this cell: the smallest FNC cell (34 KB) charting a real fairway
-(NAVLNE + RECTRC, near Barhöft) — `mivnav::portals::Portal::touches_
-fairway`/`chartcore::mivnav::query::TopologyWeights` have no other real
-(non-synthetic) fixture to prove themselves against; DE6OSTIM charts
-neither a NAVLNE/RECTRC/FAIRWY/DWRTPT fairway nor any TSS-family feature
-(confirmed by a direct feature-class scan of both cells).
+(NAVLNE + RECTRC, near Barhöft), for the routing tests; DE6OSTIM has none.

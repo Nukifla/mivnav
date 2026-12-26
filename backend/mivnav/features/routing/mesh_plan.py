@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Planning with the mesh router (``RoutingConfig.engine == "mesh"``).
 
-The search runs on a precomputed triangle mesh of all charts installed, whoever
-made them (:mod:`.chart_map`, ``chartcore/src/routing/mesh``), opened from its
-sealed files under the policy of :mod:`.artifact_seal`. What it finds is only a proposal:
-:func:`plan_on_mesh` then checks every leg against the hard constraints the
-standard router obeys, built from the CURRENT cells of every installed set
-under the route (read from the mesh files, which keep what can stop a boat;
-decoded where there is none). A leg that fails is fed back as a place to avoid and the
-search runs again. A route that still fails is never returned.
+The search runs on a precomputed triangle mesh of all charts installed, whoever made
+them (:mod:`.chart_map`, ``chartcore/src/routing/mesh``), opened from its sealed
+files under the policy of :mod:`.artifact_seal`. What it finds is only a proposal:
+:func:`plan_on_mesh` then checks every leg against the hard constraints the standard
+router obeys, built from the current cells of every installed set under the route
+(read from the mesh files, which keep what can stop a boat; decoded where there is
+none). A leg that fails is fed back as a place to avoid and the search runs again. A
+route that still fails is never returned.
 
 Where two ways that differ in kind (round Skagen, or through the Limfjord)
 are close, it gives both, best first, each checked the same way.
@@ -52,8 +52,8 @@ MAX_WAYS = 3
 #: Searches for a route that is still being dragged about.
 LIVE_ATTEMPTS = 2
 #: What a course change must save, in metres of pleasant water, per unit of
-#: ``turn_cost_weight``: at the default 2.0 about 40 % fewer bends than with
-#: next to nothing, for 0.5 % more of everything else (Danish set).
+#: ``turn_cost_weight``: at the default 2.0 about 40 % fewer bends than with next to
+#: nothing, for 0.5 % more of everything else.
 TURN_M_PER_WEIGHT = 100.0
 MIN_TURN_M = 15.0
 #: How far an end nobody can sail to may be from the water the route goes to
@@ -255,9 +255,10 @@ _routes = 0
 
 @contextmanager
 def _holding_the_map() -> Iterator[None]:
-    """Around all that picks squares and then uses them, maybe more than once:
-    the map kept open does not go meanwhile. One that lost it would open all of
-    it again, for itself, which the Pi has no memory for."""
+    """Around all that picks squares and then uses them, maybe more than once: the map
+    kept open does not go meanwhile. One that lost it would open all of it again,
+    for itself, and there may be no memory for that.
+    """
     global _routes
     with _under_way:
         _routes += 1

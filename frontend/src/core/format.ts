@@ -38,7 +38,7 @@ export function formatDuration(seconds: number): string {
   return `${h}h ${`${m}`.padStart(2, "0")}`;
 }
 
-/** Only for a LOCAL receive age (both ends `Date.now()`) — never a boat/GPS
+/** Only for a local receive age (both ends `Date.now()`) — never a boat/GPS
  * timestamp (`positionAtIso`): no NTP at sea, so clock skew makes it wrong.
  * See `chrome/core.ts`'s `createFixAge`. */
 export function formatAgo(ageSeconds: number): string {
@@ -62,7 +62,7 @@ export function formatClock(seconds: number, nowMs: number = Date.now()): string
 
 /**
  * Speed, sheds the tenth above 10 kn at `helm` density (fits 2 glyphs where
- * 3 don't). Checked on the ROUNDED text, not the raw value — 9.99 kn rounds
+ * 3 don't). Checked on the rounded text, not the raw value — 9.99 kn rounds
  * to "10.0", which is exactly the four-glyph overflow this guards against.
  */
 export const formatSpeedKn = (kn: number, ctx: ReadCtx): string => {
@@ -74,7 +74,7 @@ export const formatSpeedKn = (kn: number, ctx: ReadCtx): string => {
  * CPA distance, sheds the hundredth at `helm` (18 m — inside the AIS position
  * noise `cpa.ts` documents) and the decimal above 10 nm entirely (a CPA that
  * large is green by definition and not read precisely). Threshold checked on
- * ROUNDED text, same reason as `formatSpeedKn`.
+ * rounded text, same reason as `formatSpeedKn`.
  */
 export const formatCpaNm = (nm: number, ctx: ReadCtx): string => {
   const rounded = nm.toFixed(isHelmish(ctx.density) ? 1 : 2);

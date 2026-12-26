@@ -1,150 +1,29 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §8.4's chain-contracted shortcuts, over one band's [`super::portals::Portal`]
-//! set.
+//! Chain-contracted shortcuts over one band's [`super::portals::Portal`] set.
 //!
-//! # What gets contracted, and why
+//! A long unobstructed channel gives a row of portals with no choice between them. Every
+//! maximal run of tiles without real branching collapses into one [`Shortcut`], so the
+//! graph is sized by decision points rather than by tile count. One flat pass is enough
+//! at this scale. The portals themselves are only read; [`super::query`]'s search does
+//! not use shortcuts.
 //!
-//! [`super::portals::detect_portals`] gives one edge per tile-boundary
-//! crossing. A long, straight, unobstructed channel — a river reach, a
-//! buoyed fairway running through a dozen same-rung tiles — produces a
-//! dozen `Portal`s in a row, every one of them a plain pass-through with
-//! nothing to search: enter one side, cross, arrive the other side, with
-//! exactly one way to keep going. §12's topology search over the raw
-//! portal set would re-derive that "no real choice here" fact at every
-//! single hop, for a fraction of the graph that plays no part in any
-//! ACTUAL decision. Chain contraction removes exactly that waste: every
-//! maximal run of tiles with no real branching collapses into one
-//! [`Shortcut`], leaving the query-time search a graph sized by real
-//! decision points (branches, dead ends, capacity changes worth stopping
-//! at) rather than by tile count. This is not a contraction *hierarchy*
-//! (no recursive levels) — §8.4's own scope note applies: the portal
-//! graph is portal-scale (hundreds to low thousands of nodes per band per
-//! region), not road-network-scale, so one flat contraction pass is
-//! enough.
-//!
-//! Original `Portal`s are never touched, let alone deleted — this module
-//! only ever *reads* `built`/`portals` and returns a new, independent
-//! `Vec<Shortcut>`. §12.4's local refinement and any query-time fallback
-//! always have the real per-tile portals to drop back to; a `Shortcut` is
-//! a search-time convenience over them, never the only record.
-//!
-//! # The graph: tiles are nodes, one seam is one edge
-//!
-//! A node is a tile (identified the same way `Portal::tile` already
-//! does: an index into `built.tiles`). An edge is one PHYSICAL seam —
-//! [`physical_edges`] first collapses `Portal`'s own bidirectional pair
-//! (one seam, two `Portal`s, per `portals`' own documented convention)
-//! back into one graph edge, the same way a road has one shape even
-//! though you can drive it both ways. A tile's DEGREE is the number of
-//! distinct physical edges touching it, counting a seam split into
-//! several portals by a mid-run obstruction as that many distinct edges
-//! (they really are separate navigable connections, not one).
-//!
-//! A JUNCTION is any node that is not a plain pass-through: a dead end
-//! (degree 1, nothing to contract past), a real branch or crossroads
-//! (degree 3+), an isolated tile (degree 0, no shortcut touches it at
-//! all) — or, the one case raw degree-counting gets wrong, a tile with
-//! EXACTLY TWO edges that both lead to the SAME neighbour (a seam split
-//! into two disjoint navigable crossings by a mid-run obstruction, e.g.
-//! an islet splitting a strait into two channels). That last shape has
-//! degree 2 but is a real, simultaneous CHOICE between two routes, not
-//! an unbranching corridor — [`is_pass_through`] is the one place this
-//! distinction is made, and every junction/contraction decision in this
-//! module goes through it rather than a bare edge-count check. Every
-//! other node is a genuine pass-through, and it is exactly those nodes —
-//! chains of them, between two junctions — that get contracted.
-//!
-//! # Bidirectional, exactly like `Portal` and `StitchRun`
-//!
-//! One physical chain between two junctions produces TWO `Shortcut`s,
-//! `tile → other_tile` and `other_tile → tile`, each carrying its own
-//! ordered `portal_chain` (the constituent portal ids in TRAVERSAL
-//! order, each one "the portal as seen leaving the node you are AT",
-//! matching `Portal`'s own per-direction identity) — the same convention
-//! `detect_portals` documents for its own output, extended here rather
-//! than broken. This is deliberate even though §7's directional rules
-//! (§11, Phase 7) do not exist yet: when they land, a `Shortcut` already
-//! has a natural per-direction home for them, instead of a second
-//! structural change to retrofit direction onto an object built
-//! direction-less.
-//!
-//! A physical edge missing its mirror `Portal` — the well-formed pipeline
-//! never produces one (`detect_portals` walks both directions of every
-//! `StitchRun`, which `stitch.rs` itself always emits in pairs), so this
-//! can only mean a corrupted or version-skewed file — is dropped from the
-//! graph entirely rather than guessed at asymmetrically. Same defensive
-//! direction `resolve_run_pair` already takes for exactly this class of
-//! input.
-//!
-//! # Capacity: min-aggregated, exactly §8.4's own words
-//!
-//! `max_draft_dm` of a `Shortcut` is the minimum `max_draft_dm` over
-//! every portal in its chain — the shallowest constriction anywhere
-//! along the run is the real ceiling for the whole thing, same
-//! conservative direction `Portal`'s own capacity already takes over
-//! `depth_min`.
-//!
-//! # Cost bounds: distance, not yet the real cost model
-//!
-//! §8.4 asks for "summed lower[,] one recorded upper bound". This module
-//! computes both from GEOMETRY, not from `Portal::lower_bound_cost`
-//! (§8.2's fourth capacity field, still explicitly deferred in
-//! `portals.rs` — there is nothing to sum yet): the per-edge length is
-//! [`super::field::TileEntry::centre_distance_m`], a topology-scale
-//! approximation — not the exact crossing-cell geometry `stitch.rs`
-//! could in principle give — traded deliberately for simplicity at this
-//! layer, since Phase 4/6's corridor-local exact search re-derives the
-//! real geometry anyway once a `Shortcut` has done its job of picking
-//! which corridor to look at. [`super::query`]'s own topology search
-//! uses the identical helper for its admissible heuristic and per-portal
-//! step cost — one distance model, defined once, shared by both.
-//!
-//! Reusing `routing::artifact::cost` (widened to `pub(crate)` for exactly
-//! this, see that module's own comment) rather than a second mm-rounding
-//! implementation:
-//!
-//! * `lower_bound_mm` = [`heuristic_mm`] at [`MIN_MULTIPLIER`] — the most
-//!   PESSIMISTIC (largest-discount) scaling `cost::step_cost_mm`'s own
-//!   §10.1 floor allows. Phase 5 now assigns real per-PORTAL multipliers
-//!   (`query::TopologyWeights`, fairway preference and TSS avoidance —
-//!   see that module's own docs), and `MIN_MULTIPLIER` is exactly what
-//!   those multipliers floor at too, so this stays a true lower bound
-//!   against ANY weight combination they carry, not merely a
-//!   distance-only search — the same admissibility argument
-//!   `heuristic_mm`'s own doc comment makes, just with "the caller's
-//!   smallest multiplier this search could carry" instantiated to "we
-//!   don't know yet, so assume the most generous one possible".
-//! * `upper_bound_mm` = [`step_cost_mm`] at multiplier 1.0 — the NEUTRAL
-//!   reference cost if nothing along this shortcut is ever penalized or
-//!   discounted. This is not a true worst-case bound under arbitrary
-//!   future penalties (a caution-area or against-buoyage penalty could
-//!   still push a real route's cost above it) — it is "the plain
-//!   distance cost", recorded once, consistent with Phase 4's own scope
-//!   note that no soft costs beyond distance exist yet.
-//!
-//! # Canonical numbering
-//!
-//! Same rule as [`super::topology::Components`] and
-//! [`super::portals::Portal`]: not an accident of which junction the
-//! build happened to visit first. A `Shortcut`'s "lowest member" is the
-//! smallest id in its own `portal_chain` (a shortcut has no cell of its
-//! own to rank by, but every constituent portal does, and portal ids are
-//! already canonical) — shortcuts are sorted ascending by that value
-//! before ids are assigned.
-//!
-//! # Pure cycles
-//!
-//! A closed loop with no junction anywhere on it (every tile on the ring
-//! has degree exactly 2 — a channel that circles an island back to
-//! itself) has no natural starting point. [`build_shortcuts`] picks the
-//! lowest tile index anywhere on the ring as a deterministic canonical
-//! start (see [`lowest_node_on_cycle`]), so the result does not depend on
-//! iteration or build order. The resulting `Shortcut` has `tile ==
-//! other_tile` — a real, meaningful object (a self-loop through the
-//! whole ring), not a bug: entering that tile and completing the loop is
-//! a genuine, if unusual, corridor choice.
+//! - Tiles are nodes; one physical seam is one edge ([`physical_edges`] collapses each
+//!   bidirectional pair of `Portal`s). A portal whose mirror is missing, which only a
+//!   corrupted file can have, is dropped.
+//! - A tile is a pass-through when it has exactly two edges leading to two different
+//!   tiles ([`is_pass_through`]); every other tile is a junction.
+//! - One chain between two junctions gives two `Shortcut`s, one per direction, each with
+//!   its `portal_chain` in traversal order.
+//! - `max_draft_dm` is the minimum over the chain. `lower_bound_mm` is the summed
+//!   distance ([`super::field::TileEntry::centre_distance_m`]) through [`heuristic_mm`]
+//!   at [`MIN_MULTIPLIER`], so it holds for any preference weights; `upper_bound_mm` is
+//!   [`step_cost_mm`] at multiplier 1.0, the plain distance cost, not a worst case under
+//!   penalties.
+//! - Ids ascend by the smallest portal id in the chain.
+//! - A closed ring without a junction starts at its lowest tile index
+//!   ([`lowest_node_on_cycle`]) and gives a `Shortcut` with `tile == other_tile`.
 
 use std::collections::BTreeMap;
 
@@ -181,11 +60,8 @@ pub struct Shortcut {
     pub upper_bound_mm: i64,
 }
 
-/// One deduplicated physical seam — `portals`' own bidirectional pair
-/// collapsed back into a single graph edge. `tile_a < tile_b` always
-/// (the pair is stored in a canonical, swap-invariant order so grouping
-/// by key never depends on which direction's `Portal` the walk happened
-/// to see first).
+/// One deduplicated physical seam. `tile_a < tile_b` always, so grouping by key does not
+/// depend on which direction's `Portal` came first.
 struct PhysicalEdge {
     tile_a: usize,
     tile_b: usize,
@@ -197,28 +73,16 @@ struct PhysicalEdge {
     max_draft_dm: u16,
 }
 
-/// A node is a plain pass-through — safe to contract straight through —
-/// only when it has EXACTLY TWO incident edges AND those two edges lead
-/// to two DIFFERENT tiles. Two edges to the SAME tile (a seam split into
-/// two disjoint navigable crossings by a mid-run obstruction — an islet
-/// or shoal splitting a strait into two channels, `portals.rs`'s own
-/// `a_blocked_row_splits_the_seam_into_two_portals` shape one layer
-/// down) is a real, simultaneous CHOICE between two routes, not a single
-/// unbranching corridor — raw edge COUNT alone cannot tell the two
-/// apart, and an earlier version of this function used count alone,
-/// which silently merged a multi-edge tile pair into a bogus
-/// junction-free "pure cycle": one tile vanished as a shortcut endpoint
-/// entirely, and the other reported a doubled cost bound covering both
-/// channels at once (found by code review, reproduced, fixed here; see
-/// `a_multi_edge_seam_stays_a_junction_not_a_pure_cycle` below).
+/// A node can be contracted straight through only when it has exactly two incident edges
+/// that lead to two different tiles. Two edges to the same tile, such as an islet
+/// splitting a strait into two channels, are a choice between two routes, so counting
+/// edges is not enough.
 fn is_pass_through(incident: &[(usize, usize)]) -> bool {
     incident.len() == 2 && incident[0].1 != incident[1].1
 }
 
-/// Every `Shortcut` derivable from `portals` (all bands/components
-/// `portals` itself spans — see the module docs for why the graph
-/// naturally partitions along component boundaries without this function
-/// needing to filter by one explicitly).
+/// Every `Shortcut` derivable from `portals`. No portal joins two components, so the
+/// graph needs no filtering by component.
 pub fn build_shortcuts(built: &BuiltRegion, portals: &[Portal]) -> Vec<Shortcut> {
     let edges = physical_edges(built, portals);
     if edges.is_empty() {
@@ -228,11 +92,8 @@ pub fn build_shortcuts(built: &BuiltRegion, portals: &[Portal]) -> Vec<Shortcut>
     let mut visited = vec![false; edges.len()];
     let mut raw: Vec<Shortcut> = Vec::new();
 
-    // Pass 1: every chain anchored at a real junction — a dead end, a
-    // branch, a multi-edge tile pair (see `is_pass_through`), or an
-    // isolated node. `BTreeMap` keys iterate in ascending tile-index
-    // order already, so this pass alone is deterministic; the per-node
-    // incident list is sorted at construction too.
+    // Pass 1: every chain anchored at a junction. `BTreeMap` keys iterate in ascending
+    // tile order, so the pass is deterministic.
     let junctions: Vec<usize> = adjacency
         .iter()
         .filter(|(_, incident)| !is_pass_through(incident))
@@ -249,10 +110,8 @@ pub fn build_shortcuts(built: &BuiltRegion, portals: &[Portal]) -> Vec<Shortcut>
         }
     }
 
-    // Pass 2: whatever is left must be a pure cycle — see the module
-    // docs. Each cycle is handled once, from its own deterministic
-    // canonical start, regardless of which of its edges happened to
-    // still be unvisited when this pass reaches it.
+    // Pass 2: whatever is left must be a pure cycle. Each is handled once, from its own
+    // canonical start.
     for edge_idx in 0..edges.len() {
         if visited[edge_idx] {
             continue;
@@ -275,24 +134,16 @@ pub fn build_shortcuts(built: &BuiltRegion, portals: &[Portal]) -> Vec<Shortcut>
 // Graph construction
 // ---------------------------------------------------------------------------
 
-/// `(tile, tile_start, tile_end, neighbour_tile, neighbour_start,
-/// neighbour_end)` in the swap-invariant order [`physical_edges`]
-/// groups by — named so clippy's `type_complexity` has something to
-/// point at other than an anonymous 6-tuple, not because it means
-/// anything beyond "the fields that must match for two `Portal`s to be
-/// the same physical seam".
+/// `(tile, tile_start, tile_end, neighbour_tile, neighbour_start, neighbour_end)` in the
+/// swap-invariant order [`physical_edges`] groups by.
 type SeamKey = (u32, u16, u16, u32, u16, u16);
 
-/// Deduplicate `portals`' bidirectional pairs into one [`PhysicalEdge`]
-/// per physical seam, with a straight-line tile-centre-to-tile-centre
-/// length. A seam missing either direction's `Portal` — see the module
-/// docs — is silently dropped, not guessed at.
+/// Deduplicate `portals`' bidirectional pairs into one [`PhysicalEdge`] per physical
+/// seam, with a tile-centre-to-tile-centre length. A seam missing either direction is
+/// dropped.
 fn physical_edges(built: &BuiltRegion, portals: &[Portal]) -> Vec<PhysicalEdge> {
-    // Keyed by the swap-invariant (lower tile, its range, higher tile,
-    // its range) tuple: both of a seam's two `Portal`s produce the
-    // IDENTICAL key, since one's (tile, tile_start, tile_end,
-    // neighbour_tile, neighbour_start, neighbour_end) is exactly the
-    // other's with `tile`/`neighbour_tile` (and their ranges) swapped.
+    // Both of a seam's `Portal`s produce the same key, because one's fields are the
+    // other's with `tile` and `neighbour_tile` swapped.
     let mut by_key: BTreeMap<SeamKey, Vec<&Portal>> = BTreeMap::new();
     for p in portals {
         let key = if p.tile <= p.neighbour_tile {
@@ -350,19 +201,14 @@ fn physical_edges(built: &BuiltRegion, portals: &[Portal]) -> Vec<PhysicalEdge> 
             max_draft_dm,
         });
     }
-    // Deterministic order independent of `BTreeMap`'s own key ordering
-    // (which sorts by cell RANGE before tile id) — downstream adjacency
-    // construction wants edges ordered by the tiles they touch.
+    // Order by the tiles the edges touch; the `BTreeMap` key sorts by cell range before
+    // the second tile id.
     edges.sort_by_key(|e| (e.tile_a, e.tile_b, e.id_from_a));
     edges
 }
 
-/// `tile -> [(edge index into the `edges` slice, the tile at the OTHER
-/// end)]`, sorted, one entry per node PER DIRECTION it can depart in —
-/// i.e. every tile with at least one physical edge gets an entry, even a
-/// degree-0 "isolated" one only reachable via `physical_edges` having
-/// dropped its sole edge (in which case it never appears here at all,
-/// which is correct: nothing shortcuts through a tile with no edges).
+/// `tile -> [(edge index into the `edges` slice, the tile at the other end)]`, sorted. A
+/// tile without edges has no entry.
 fn build_adjacency(edges: &[PhysicalEdge]) -> BTreeMap<usize, Vec<(usize, usize)>> {
     let mut adjacency: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
     for (i, e) in edges.iter().enumerate() {
@@ -389,12 +235,9 @@ struct Walk {
     max_draft_dm: u16,
 }
 
-/// Walk from `start` along `first` (an incident `(edge index, other
-/// tile)` pair) through as many degree-2 pass-through nodes as the graph
-/// offers, stopping at the next junction — or back at `start` itself,
-/// which is what closes a pure cycle (see the module docs). Marks every
-/// edge it consumes as `visited` so no other walk in the same pass can
-/// reuse it.
+/// Walk from `start` along `first` (an incident `(edge index, other tile)` pair) through
+/// pass-through nodes, stopping at the next junction or back at `start`, which closes a
+/// pure cycle. Marks every edge it consumes as `visited`.
 fn walk_chain(
     start: usize,
     first: (usize, usize),
@@ -424,10 +267,8 @@ fn walk_chain(
             .iter()
             .find(|&&(eidx, _)| eidx != prev_edge && !visited[eidx])
         else {
-            // Both incident edges already visited (can only happen at a
-            // degree-2 node that is itself the walk's own start,
-            // reached by wrapping around a tiny cycle from the wrong
-            // side) — stop rather than loop.
+            // Both incident edges already visited, which can only happen when a tiny
+            // cycle wraps around to the walk's own start.
             break;
         };
         edge_idx = next_edge;
@@ -443,10 +284,8 @@ fn walk_chain(
     }
 }
 
-/// The lowest tile index anywhere on the cycle `seed_edge` belongs to —
-/// [`build_shortcuts`]'s pure-cycle pass's deterministic canonical start.
-/// Read-only: does not touch `visited`, so it is safe to call before
-/// deciding how to walk the cycle for real.
+/// The lowest tile index on the cycle `seed_edge` belongs to, the canonical start for
+/// [`build_shortcuts`]'s pure-cycle pass. Does not touch `visited`.
 fn lowest_node_on_cycle(
     seed_edge: usize,
     adjacency: &BTreeMap<usize, Vec<(usize, usize)>>,
@@ -478,9 +317,8 @@ fn lowest_node_on_cycle(
 // Turning a walk into Shortcuts
 // ---------------------------------------------------------------------------
 
-/// The chain's constituent portal ids, forward (`node_path[0] ->
-/// end`) and reverse (`end -> node_path[0]`) — see the module docs for
-/// why each direction uses the OTHER side's own portal id per edge.
+/// The chain's constituent portal ids, forward (`node_path[0] -> end`) and reverse (`end
+/// -> node_path[0]`). Each direction uses the id of the portal leaving that side.
 fn chain_portal_ids(edges: &[PhysicalEdge], walk: &Walk) -> (Vec<u32>, Vec<u32>) {
     let mut forward = Vec::with_capacity(walk.edge_path.len());
     let mut backward_rev = Vec::with_capacity(walk.edge_path.len());
@@ -532,9 +370,8 @@ fn make_shortcut(
     length_m: f64,
     max_draft_dm: u16,
 ) -> Shortcut {
-    // Portal ids are dense `0..n` indices into `portals` itself
-    // (`detect_portals`'s own canonical numbering) — no separate lookup
-    // table needed.
+    // Portal ids are dense `0..n` indices into `portals` itself (`detect_portals`'s
+    // numbering).
     let component = portal_chain
         .first()
         .and_then(|&id| portals.get(id as usize))
@@ -574,7 +411,7 @@ fn canonicalize(mut raw: Vec<Shortcut>) -> Vec<Shortcut> {
 }
 
 // ---------------------------------------------------------------------------
-// §8.4's on-disk form — SectionKind::Topology, one section per band
+// The on-disk form: SectionKind::Topology, one section per band
 // ---------------------------------------------------------------------------
 
 /// Serialized size of one [`Shortcut`] record, bytes.
@@ -593,62 +430,34 @@ fn canonicalize(mut raw: Vec<Shortcut>) -> Vec<Shortcut> {
 ///  40    8  upper_bound_mm  i64
 /// ```
 ///
-/// This record plus its chain-pool slice covers **every** field of
-/// [`Shortcut`]; `a_shortcut_record_covers_every_field_of_the_struct`
-/// below is the test that makes adding one without extending the
-/// encoding fail loudly.
+/// `a_shortcut_record_covers_every_field_of_the_struct` fails if a field of [`Shortcut`]
+/// is left out.
 pub const SHORTCUT_RECORD_LEN: usize = 48;
 
 /// Fixed header length of a [`super::format::SectionKind::Topology`]
 /// payload.
 const SHORTCUTS_HEADER_LEN: usize = BAND_TAG_LEN + 16;
 
-/// Serialize `shortcuts` as the per-band
-/// [`super::format::SectionKind::Topology`] payload for `tag`'s band.
+/// Serialize `shortcuts` as the per-band [`super::format::SectionKind::Topology`]
+/// payload for `tag`'s band.
 ///
 /// ```text
 /// off  len  field
-///   0    8  BandTag
-///   8    4  count           u32  shortcut records
-///  12    4  stride          u32  bytes per record (SHORTCUT_RECORD_LEN today)
-///  16    8  chain_pool_len  u64  u32 entries in the chain pool
-///  24  ...  records: count * stride
-///  ...  ...  chain pool: chain_pool_len * u32, little-endian
+/// 0    8  BandTag
+/// 8    4  count           u32  shortcut records
+/// 12    4  stride          u32  bytes per record (SHORTCUT_RECORD_LEN today)
+/// 16    8  chain_pool_len  u64  u32 entries in the chain pool
+/// 24  ...  records: count * stride
+/// ...  ...  chain pool: chain_pool_len * u32, little-endian
 /// ```
 ///
-/// # Why a fixed record plus a shared pool, and not a length-prefixed one
-///
-/// [`Shortcut`] is the only variable-length product in the artifact —
-/// [`Shortcut::portal_chain`] is however many portals §8.4's chain
-/// contraction swallowed. A length-prefixed variable record would be
-/// simpler to write and would give up two things this file format keeps
-/// everywhere else: random access to record `i` (the whole reason
-/// [`super::field::encode_tile_index`] and
-/// [`super::stitch::encode_stitch`] carry a stride) and the
-/// skip-what-you-do-not-know forward compatibility that stride buys.
-///
-/// Splitting the chain out into a trailing pool of plain `u32`s keeps
-/// both: the record table stays a fixed stride, and the pool is exactly
-/// the flat SoA column shape [`super::format`]'s docs want to read
-/// zero-copy out of an mmap one day. It also deduplicates nothing and
-/// hides nothing — `chain_offset`/`chain_len` are a straightforward
-/// slice of the pool, in the same traversal order the in-memory `Vec`
-/// has.
-///
-/// The pool is written after ALL records, so both regions stay 8-byte
-/// aligned within the section (the section payload itself is 8-aligned
-/// by [`super::format::ArtifactWriter`], the header is 24 bytes and the
-/// stride is a multiple of 8).
+/// [`Shortcut::portal_chain`] has a variable length, so the chains go into a trailing
+/// pool. That keeps the records at a fixed stride, with random access and room for new
+/// fields. `chain_offset`/`chain_len` slice the pool, in traversal order.
 pub fn encode_shortcuts(tag: BandTag, shortcuts: &[Shortcut]) -> Vec<u8> {
     let pool_len: usize = shortcuts.iter().map(|s| s.portal_chain.len()).sum();
-    // `chain_offset` is a `u32`, so a pool of more than `u32::MAX`
-    // entries is not addressable — that needs upwards of four billion
-    // portals in one band of one region, orders of magnitude past
-    // anything §5.3 sizes. It still must not corrupt anything silently
-    // if it ever happened: `chain_pool_len` is written as the true `u64`
-    // regardless, and `decode_shortcuts` refuses any value above the
-    // `u32` bound outright, so such a file fails loudly on read instead
-    // of handing back chains sliced at saturated offsets.
+    // `chain_offset` is a `u32`, so a larger pool is not addressable. No real band gets
+    // near that; the true length is written anyway and `decode_shortcuts` refuses it.
     debug_assert!(
         pool_len <= u32::MAX as usize,
         "chain pool too large to address"
@@ -687,20 +496,11 @@ pub fn encode_shortcuts(tag: BandTag, shortcuts: &[Shortcut]) -> Vec<u8> {
 
 /// Parse a per-band [`SectionKind::Topology`] payload.
 ///
-/// `None` on a structurally impossible payload: short header, a stride
-/// below [`SHORTCUT_RECORD_LEN`], a truncated record table or chain
-/// pool, a chain that runs off the end of the pool, a chain that does
-/// not start where the previous one ended (the chains must PARTITION
-/// the pool in record order — see the comment in the loop for why that
-/// is a memory-safety bound, not a tidiness rule), or an EMPTY chain —
-/// [`Shortcut::portal_chain`]'s own documented invariant is that a
-/// shortcut always spans at least one physical edge, and a decoder that
-/// happily produced a chainless `Shortcut` would hand every downstream
-/// consumer a value the type says cannot exist.
-///
-/// As with [`super::portals::decode_portals`], nothing SEMANTIC is
-/// checked: a `tile` or a chain entry naming something this artifact
-/// does not contain decodes fine and is caught where it is used.
+/// `None` on a structurally impossible payload: short header, a stride below
+/// [`SHORTCUT_RECORD_LEN`], a truncated record table or chain pool, an empty chain, or
+/// chains that do not partition the pool in record order (see the loop for why). A
+/// `tile` or portal id this artifact does not contain decodes fine and is caught where
+/// it is used.
 ///
 /// [`SectionKind::Topology`]: super::format::SectionKind::Topology
 pub fn decode_shortcuts(bytes: &[u8]) -> Option<Vec<Shortcut>> {
@@ -711,9 +511,7 @@ pub fn decode_shortcuts(bytes: &[u8]) -> Option<Vec<Shortcut>> {
     if stride < SHORTCUT_RECORD_LEN {
         return None;
     }
-    // See `encode_shortcuts`: `chain_offset` is a `u32`, so a pool this
-    // large could not have been written by any addressable encoding and
-    // every offset into it would be ambiguous.
+    // `chain_offset` is a `u32`, so offsets into a larger pool would be ambiguous.
     if pool_len > u64::from(u32::MAX) {
         return None;
     }
@@ -732,27 +530,11 @@ pub fn decode_shortcuts(bytes: &[u8]) -> Option<Vec<Shortcut>> {
     };
 
     let mut out = Vec::with_capacity(count);
-    // The chains must PARTITION the pool in record order, exactly as
-    // `encode_shortcuts` writes them. Checking each chain individually
-    // fits inside the pool is NOT enough, and the difference is a
-    // denial of service rather than a nicety: with only a per-chain
-    // bound, every one of `count` records may legally name the WHOLE
-    // pool, so the decoded chains total `count * pool_len` entries out
-    // of a file holding `48 * count + 4 * pool_len` bytes. Maximising
-    // that under an N-byte section gives N^2/192 bytes allocated — a
-    // 1 MB section demands 5.2 GB, and because the chain is collected
-    // from an `ExactSizeIterator` the whole thing is reserved up front,
-    // so on the Pi it is `handle_alloc_error` -> abort(): no unwind, no
-    // error return, the server process simply gone. (Found by code
-    // review of this commit; the encoder never emitted such a file, but
-    // a corrupted or hostile one can.)
-    //
-    // Requiring `chain_offset == cursor` bounds the total decoded
-    // entries by `pool_len`, which `need` already bounds by the file's
-    // own length. A trailing unused pool tail is tolerated rather than
-    // refused — the bytes still had to be present to get this far, so
-    // it costs nothing, and refusing it would be a forward-compatibility
-    // rule this format has no reason to make.
+    // The chains must partition the pool in record order, as `encode_shortcuts` writes
+    // them. If each chain only had to fit inside the pool, every record could name the
+    // whole pool, and a 1 MB section could demand 5.2 GB up front and abort the process.
+    // Requiring `chain_offset == cursor` bounds the total by the file's own length. An
+    // unused pool tail is tolerated.
     let mut cursor = 0usize;
     for i in 0..count {
         let at = SHORTCUTS_HEADER_LEN + i * stride;
@@ -766,9 +548,8 @@ pub fn decode_shortcuts(bytes: &[u8]) -> Option<Vec<Shortcut>> {
         if chain_offset != cursor {
             return None;
         }
-        // Checked add, then a single bound compare: `chain_offset +
-        // chain_len` is two untrusted u32s and would wrap on a 32-bit
-        // target without it.
+        // Checked: `chain_offset + chain_len` is two untrusted u32s and could wrap on a
+        // 32-bit target.
         let chain_end = chain_offset.checked_add(chain_len)?;
         if chain_end > pool_len {
             return None;
@@ -853,9 +634,8 @@ mod tests {
         // 5 tiles in a row -> 4 seams -> 4 portals per direction.
         assert_eq!(fwd.portal_chain.len(), 4);
         assert_eq!(bwd.portal_chain.len(), 4);
-        // The reverse chain must be the exact reverse of the forward one
-        // (mirrored portal ids, matching Portal's own bidirectional
-        // pairing) — not merely the same length.
+        // The reverse chain must be the exact reverse of the forward one, with mirrored
+        // portal ids.
         let fwd_mirrors: Vec<u32> = fwd
             .portal_chain
             .iter()
@@ -878,10 +658,8 @@ mod tests {
 
     #[test]
     fn a_blocked_link_leaves_two_separate_shortcuts_instead_of_one() {
-        // Same 5-tile row, but the middle seam (tiles 1-2) is fully
-        // land, so there is no portal across it at all: the chain must
-        // split into two independent 2-tile shortcuts rather than one
-        // 4-tile one.
+        // Same 5-tile row, but the middle seam (tiles 1-2) is fully land, so the chain
+        // must split into two independent shortcuts.
         use super::super::format::FLAG_LAND;
         let mut built = open_row(5);
         let seam_tile = &built.tiles[1];
@@ -909,17 +687,10 @@ mod tests {
 
     #[test]
     fn a_multi_edge_seam_stays_a_junction_not_a_pure_cycle() {
-        // Two same-rung tiles whose shared seam is split into two
-        // disjoint navigable runs by ONE blocked row in the middle
-        // (`portals.rs`'s own `a_blocked_row_splits_the_seam_into_two_portals`
-        // shape) — a real islet/shoal splitting a strait into two
-        // channels. Both tiles end up with exactly two edges, both
-        // leading to the SAME other tile: a multi-edge pair, not a
-        // pass-through. Regression for the bug code review found: raw
-        // edge-count treated this as a junction-free "pure cycle",
-        // dropping tile 1 as a shortcut endpoint entirely and doubling
-        // the reported cost of what should have been two separate
-        // single-hop crossings.
+        // Two same-rung tiles whose shared seam is split into two navigable runs by one
+        // blocked row, like an islet in a strait. Both tiles have exactly two edges,
+        // both to the same other tile: two crossings, not a pass-through or a pure
+        // cycle.
         use super::super::field::TILE_CELLS;
         use super::super::format::FLAG_LAND;
         let mut built = open_row(2);
@@ -959,13 +730,9 @@ mod tests {
 
     #[test]
     fn a_coarse_fine_seam_split_by_a_block_still_contracts_correctly() {
-        // The same coarse/fine grouped-pairing shape
-        // `portals.rs`'s own `a_mid_run_block_splits_a_coarse_fine_seam_correctly`
-        // test exercises, driven one layer up through `build_shortcuts` —
-        // `physical_edges`' swap-invariant key must still pair up a
-        // coarse/fine seam's two mirrored `Portal`s correctly even when
-        // `expand()`'s ranges are grouped many-fine-to-one-coarse rather
-        // than 1:1.
+        // `physical_edges`' swap-invariant key must pair up a coarse/fine seam's two
+        // mirrored `Portal`s even when `expand()` groups many fine cells to one coarse
+        // cell.
         use super::super::format::FLAG_LAND;
         let l = lattice();
         let p = lat_lon_to_world(LAT, LON);
@@ -1011,10 +778,7 @@ mod tests {
         let portals = super::super::portals::detect_portals(&built, &comps);
         let shortcuts = build_shortcuts(&built, &portals);
 
-        // Every portal must still be used exactly once, mirroring the
-        // real-chart integration test's own invariant, now exercised on
-        // a genuinely mixed-resolution seam rather than only same-rung
-        // ones.
+        // Every portal must still be used exactly once on a mixed-resolution seam.
         let mut used: Vec<u32> = shortcuts
             .iter()
             .flat_map(|s| s.portal_chain.iter().copied())
@@ -1028,10 +792,9 @@ mod tests {
 
     #[test]
     fn a_branch_point_produces_one_shortcut_per_arm() {
-        // A T: a shared centre tile with three same-rung arms, each one
-        // seam long. The centre has degree 3 (a junction), so no
-        // contraction happens at all — three arms, six shortcuts (one
-        // pair each), every chain length 1.
+        // A T: a shared centre tile with three same-rung arms, each one seam long. The
+        // centre has degree 3, so nothing is contracted: six shortcuts, every chain
+        // length 1.
         let l = lattice();
         let p = lat_lon_to_world(LAT, LON);
         let centre = l.tile_at(3, p.x, p.y);
@@ -1086,13 +849,9 @@ mod tests {
 
     #[test]
     fn a_closed_ring_with_no_junction_contracts_to_a_self_loop() {
-        // Four same-rung 2x2 tiles arranged NW/NE/SW/SE — the exact
-        // "quadrants meeting at a point" shape topology.rs's own corner
-        // tests use, which forms a genuine 4-cycle (each tile touches
-        // exactly its two orthogonal neighbours, no diagonal stitch run
-        // exists — see topology.rs's module docs). Every node has
-        // degree exactly 2, so there is NO junction anywhere; the whole
-        // ring contracts into one self-loop shortcut per direction.
+        // Four same-rung 2x2 tiles arranged NW/NE/SW/SE form a 4-cycle. Every node has
+        // degree 2, so there is no junction and the ring contracts into one self-loop
+        // shortcut per direction.
         let mk = |dx: i32, dy: i32, offset: u64| TileEntry {
             origin_x: dx * 200,
             origin_y: dy * 200,
@@ -1191,7 +950,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // §8.4's on-disk form
+    // The on-disk form
     // -----------------------------------------------------------------
 
     fn band_tag() -> BandTag {
@@ -1201,9 +960,8 @@ mod tests {
         }
     }
 
-    /// Distinct values in every field, so a layout that swaps two
-    /// same-width fields is visible — same reasoning as
-    /// `portals::tests::distinct_portal`.
+    /// Distinct values in every field, so a layout that swaps two same-width fields
+    /// shows up.
     fn distinct_shortcut() -> Shortcut {
         Shortcut {
             id: 0x1111_1111,
@@ -1219,10 +977,9 @@ mod tests {
 
     #[test]
     fn a_shortcut_record_covers_every_field_of_the_struct() {
-        // As in `portals.rs`: the destructuring is a COMPILE-time guard
-        // that a new `Shortcut` field cannot be added without this test
-        // being updated, and the per-field comparisons are the run-time
-        // guard that each one actually survives the encoding.
+        // The exhaustive destructuring makes this test stop compiling when a field is
+        // added to `Shortcut`; the comparisons check that each one survives the
+        // encoding.
         let s = distinct_shortcut();
         let Shortcut {
             id,
@@ -1251,9 +1008,7 @@ mod tests {
 
     #[test]
     fn shortcuts_round_trip_with_chains_of_differing_lengths() {
-        // Differing chain lengths are the whole reason the pool exists —
-        // a uniform-length fixture could not catch an offset that is
-        // right only when every chain is the same size.
+        // Differing chain lengths, because equal ones could hide a wrong offset.
         let shortcuts = vec![
             Shortcut {
                 portal_chain: vec![7],
@@ -1311,9 +1066,8 @@ mod tests {
             );
         }
 
-        // A chain running off the end of the pool must be refused, not
-        // silently clamped: a clamped chain is a DIFFERENT route through
-        // the region than the one that was built.
+        // A chain running off the end of the pool must be refused, not clamped into a
+        // different route.
         let mut past_pool = good.clone();
         past_pool[SHORTCUTS_HEADER_LEN + 20..SHORTCUTS_HEADER_LEN + 24]
             .copy_from_slice(&99u32.to_le_bytes());
@@ -1323,9 +1077,7 @@ mod tests {
             .copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(decode_shortcuts(&past_offset), None);
 
-        // An empty chain contradicts `Shortcut::portal_chain`'s own
-        // invariant — a decoder must not manufacture a value the type
-        // says cannot exist.
+        // An empty chain contradicts `Shortcut::portal_chain`'s invariant.
         let mut empty_chain = good.clone();
         empty_chain[SHORTCUTS_HEADER_LEN + 20..SHORTCUTS_HEADER_LEN + 24]
             .copy_from_slice(&0u32.to_le_bytes());
@@ -1350,22 +1102,11 @@ mod tests {
         }
     }
 
-    /// Chains must PARTITION the pool in record order — checking only
-    /// that each one individually fits inside it is not enough.
+    /// Chains must partition the pool in record order; that each one fits inside it is
+    /// not enough. Otherwise every record may name the whole pool, and a small file
+    /// could demand gigabytes of allocation and abort the process.
     ///
-    /// The code-review finding this exists for: with a per-chain bound
-    /// alone, every record may legally name the WHOLE pool, so the
-    /// decoded chains total `count * pool_len` entries out of a file
-    /// holding `48 * count + 4 * pool_len` bytes — `N^2/192` bytes of
-    /// allocation from an `N`-byte section. The chain is collected from
-    /// an `ExactSizeIterator`, so the whole demand is reserved up front:
-    /// on the Pi that is `handle_alloc_error` -> `abort()`, with no
-    /// unwind and no error return.
-    ///
-    /// The payload below is deliberately TINY (it has to be, or the
-    /// test would have to allocate what it is proving cannot be
-    /// allocated). It is the same shape as the megabyte version, at a
-    /// size that is merely wrong rather than fatal.
+    /// The payload below has that shape at a harmless size.
     #[test]
     fn overlapping_chains_are_refused_rather_than_amplified() {
         let pool: Vec<u32> = (0..64).collect();
@@ -1378,7 +1119,7 @@ mod tests {
         for i in 0..count {
             let mut b = [0u8; SHORTCUT_RECORD_LEN];
             b[0..4].copy_from_slice(&(i as u32).to_le_bytes());
-            // EVERY record claims the entire pool: each chain is
+            // Every record claims the entire pool: each chain is
             // individually in bounds, and together they are 8x the pool.
             b[16..20].copy_from_slice(&0u32.to_le_bytes());
             b[20..24].copy_from_slice(&(pool.len() as u32).to_le_bytes());
@@ -1387,9 +1128,7 @@ mod tests {
         for &id in &pool {
             bytes.extend_from_slice(&id.to_le_bytes());
         }
-        // Every individual chain fits inside the pool (offset 0, length
-        // exactly `pool_len`) — which is precisely why a per-chain bound
-        // alone let this through.
+        // Every individual chain fits inside the pool (offset 0, length `pool_len`).
         assert_eq!(
             decode_shortcuts(&bytes),
             None,
@@ -1399,9 +1138,8 @@ mod tests {
             bytes.len()
         );
 
-        // The same payload with the chains actually partitioning the
-        // pool (8 records x 8 entries) is fine — so the rule above
-        // rejects the overlap, not the shape.
+        // The same payload with the chains partitioning the pool (8 records x 8 entries)
+        // is fine.
         let per = pool.len() / count;
         let mut ok = Vec::new();
         ok.extend_from_slice(&band_tag().to_bytes());
@@ -1428,9 +1166,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
 
-        // A chain that merely starts in the wrong PLACE — in bounds,
-        // right length, but not where the previous one ended — is
-        // refused too: the pool is a partition, not a free-for-all.
+        // A chain that starts in the wrong place is refused too, even when in bounds.
         let mut shifted = ok.clone();
         shifted[SHORTCUTS_HEADER_LEN + 16..SHORTCUTS_HEADER_LEN + 20]
             .copy_from_slice(&1u32.to_le_bytes());
@@ -1439,12 +1175,9 @@ mod tests {
 
     #[test]
     fn a_newer_builds_wider_shortcut_record_still_decodes() {
-        // TWO records with DIFFERENT chain lengths, not one: the chain
-        // pool starts after `count * stride` bytes, so a decoder that
-        // computed the pool base from `SHORTCUT_RECORD_LEN` instead of
-        // the file's declared stride would still pass with a single
-        // record whose chain_offset is 0. With two, the second record's
-        // chain lands at the wrong pool entries and the test fails.
+        // Two records with different chain lengths: a decoder that located the pool from
+        // `SHORTCUT_RECORD_LEN` instead of the declared stride would pass with a single
+        // record.
         let a = distinct_shortcut();
         let b = Shortcut {
             id: 77,
@@ -1476,7 +1209,7 @@ mod tests {
             record[24..26].copy_from_slice(&s.max_draft_dm.to_le_bytes());
             record[32..40].copy_from_slice(&s.lower_bound_mm.to_le_bytes());
             record[40..48].copy_from_slice(&s.upper_bound_mm.to_le_bytes());
-            // Bytes only a NEWER build knows the meaning of: an older
+            // Bytes only a newer build knows the meaning of: an older
             // reader must step over them, not choke on them.
             record[SHORTCUT_RECORD_LEN..].copy_from_slice(&[0x5A; 8]);
             bytes.extend_from_slice(&record);
@@ -1490,10 +1223,8 @@ mod tests {
 
     #[test]
     fn real_shortcuts_off_a_real_build_survive_the_round_trip() {
-        // Not a hand-built fixture: the same synthetic-but-real pipeline
-        // the rest of this module's tests drive, so the round trip sees
-        // whatever chain lengths §8.4's contraction actually produces
-        // rather than what a test author imagined.
+        // Shortcuts from the real pipeline rather than hand-built ones, so the round
+        // trip sees the chain lengths contraction produces.
         let built = open_row(5);
         let comps = label_band(&built, 5.0);
         let portals = super::super::portals::detect_portals(&built, &comps);

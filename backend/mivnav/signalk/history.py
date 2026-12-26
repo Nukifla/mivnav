@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The last hour of a few own-ship values, for the dashboard's trend lines.
 
-RAM only: a fixed ring of 10 s steps, lost on a restart by design (no writes
-to the Pi's card per sample). A step holds what was REPORTED during it and
-nothing else, so a dead sensor is ``None`` from the first silent step — the
-same 10 s that :data:`mivnav.signalk.model.STALE_AFTER` calls stale — and a
-last value is never carried forward.
+RAM only: a fixed ring of 10 s steps, lost on a restart (no write to the SD card per
+sample). A step holds only what was reported during it, so a dead sensor is ``None``
+from the first silent step, the same 10 s as
+:data:`mivnav.signalk.model.STALE_AFTER`. A last value is never carried forward.
 
-Steps run on the monotonic clock: a Pi without a clock chip jumps by months
-when it first gets the time, and that must not tear the hour apart.
+Steps run on the monotonic clock: a Raspberry Pi without a clock chip jumps by
+months when it first gets the time.
 """
 
 from __future__ import annotations

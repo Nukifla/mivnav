@@ -48,8 +48,8 @@ def _pick(ocharts, tmp_path: Path):
 
 
 def test_an_overview_cell_from_another_set_does_not_disqualify_the_artifact(tmp_path: Path) -> None:
-    """The Pi case: DK charts the corridor; the one NO overview cell that
-    is in both NO sets touches it too."""
+    """One set charts the corridor; an overview cell that is in both other sets touches
+    it too."""
     oc = _ocharts(
         DK=[_cell("DK1", 12_000), _cell("DK2", 90_000), _cell("DK3", 1_500_000)],
         NOs=[_cell("OC-47-0003A1", 1_500_000)],
@@ -94,8 +94,8 @@ def test_finer_cells_from_several_sets_rebuild_only_when_none_is_built(tmp_path:
 def test_the_dominant_charting_set_is_read_when_others_chart_a_few_cells(
     tmp_path: Path,
 ) -> None:
-    """The Pi's Øresund->Skagen corridor: DK 159 fine cells, NOs 3, NOw 1.
-    DK's artifact guides; the fine search still reads every cell."""
+    """One set charts the corridor with 159 fine cells, the others with 3 and 1. The
+    dominant set's artifact guides; the fine search still reads every cell."""
     oc = _ocharts(
         DK=[_cell(f"DK{i}", 12_000) for i in range(6)],
         NOs=[_cell("NOs1", 3_500), _cell("NOs2", 50_000)],

@@ -1,23 +1,16 @@
 /**
- * The MMSI grammar and the MID table it resolves against.
+ * The MMSI grammar and the MID table it resolves against. Run with `bun run
+ * test`, never bare `bun test`.
  *
- * Run with `bun run test` — never bare `bun test`, which resolves solid-js's
- * SSR build. (Nothing here is reactive, but the rule is the rule.)
- *
- * What is pinned, beyond "219 is Denmark":
- *
- *  - The country comes out of the *right offset for the format*. An AtoN, a
- *    coast station and a ship can all carry MID 219 and all three are Danish;
- *    a first-three-digits reader gets one of the three right.
- *  - A device that has no country shows none. An AIS-SART is a distress
- *    beacon; captioning it "Sweden" because its manufacturer id happened to
- *    look like a MID is the worst failure available here.
- *  - Unassigned MIDs and malformed numbers degrade to `undefined`, never to a
- *    guess and never to the string "undefined".
- *  - The committed table matches the ITU: spot-checked against countries
- *    verified by hand at https://www.itu.int/gladapp/Allocation/MIDs, plus
- *    structural invariants over all ~290 rows that a bad regenerate would
- *    break.
+ * - The country comes out of the right offset for the format. An AtoN, a coast
+ *   station and a ship can all carry MID 219 and all three are Danish.
+ * - A device that has no country shows none. An AIS-SART's manufacturer id may
+ *   look like a MID, but it must not be captioned with a country.
+ * - Unassigned MIDs and malformed numbers degrade to `undefined`, never to a
+ *   guess.
+ * - The committed table matches the ITU: spot-checked against
+ *   https://www.itu.int/gladapp/Allocation/MIDs, plus structural checks over
+ *   all ~290 rows that a bad regenerate would break.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -43,9 +36,9 @@ describe("the MID table", () => {
   });
 
   test("is the whole list, not a sample", () => {
-    // 292 at the 2026-07 regenerate. A table that silently halved — a parse
-    // that matched fewer rows after an ITU redesign — must fail here even
-    // though every spot-check above would still pass.
+    // The table has 292 rows. One that silently shrank, because a parse matched
+    // fewer rows after an ITU redesign, must fail here even though every
+    // spot-check above would still pass.
     expect(Object.keys(MID_TO_COUNTRY).length).toBeGreaterThanOrEqual(280);
   });
 
@@ -73,8 +66,8 @@ describe("the MID table", () => {
 
   test("resolves the shared Dutch Caribbean MID to the state all three share", () => {
     // 306 is listed three times by the ITU (Bonaire/Sint Eustatius and Saba,
-    // Curaçao, Sint Maarten). The MMSI genuinely cannot say which; the
-    // sovereign state is the part that is certain, and it is what we show.
+    // Curaçao, Sint Maarten). The MMSI cannot say which; the sovereign state is
+    // the part that is certain, and it is what we show.
     expect(MID_TO_COUNTRY["306"]).toBe("Netherlands (Kingdom of the)");
   });
 });
@@ -181,14 +174,14 @@ describe("degrading gracefully", () => {
   });
 
   test("isNonVesselStation is true for aids/beacons, false for ships and aircraft", () => {
-    // The one fact the collision path needs: which MMSIs are NOT collision
+    // The one fact the collision path needs: which MMSIs are not collision
     // targets. AtoN, coast station, and the emergency beacons — yes.
     expect(isNonVesselStation("992191234")).toBe(true); // AtoN
     expect(isNonVesselStation("002191000")).toBe(true); // coast station
     expect(isNonVesselStation("970315123")).toBe(true); // AIS-SART
     expect(isNonVesselStation("972315123")).toBe(true); // MOB
     expect(isNonVesselStation("974315123")).toBe(true); // EPIRB-AIS
-    // A ship, and a SAR aircraft (a MOVING target that keeps its risk) — no.
+    // A ship, and a SAR aircraft (a moving target that keeps its risk) — no.
     expect(isNonVesselStation("219000001")).toBe(false); // ship
     expect(isNonVesselStation("111219123")).toBe(false); // SAR aircraft
     // An absent or malformed MMSI is not a station.

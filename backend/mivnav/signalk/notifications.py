@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Acknowledging or silencing a SignalK notification on the SERVER — so every
-display (and the MFD, through the N2K emitter) goes quiet at once, not just
-the screen whose button was tapped. ``POST
-/signalk/v2/api/notifications/{id}/acknowledge`` and ``…/{id}/silence``
-(signalk-server 2.33 ``api/notifications``): ACK empties the notification's
-``method``, silence drops only ``sound`` from it, and either way the server
-re-emits it. Only an *escalation* re-arms either — silence has no timer of
-its own (:mod:`mivnav.collision.publisher` adds one). Same one-attempt
-posture as the anchor and autopilot clients: a human is holding the button.
+"""Acknowledging or silencing a SignalK notification on the server, so every display
+(and the MFD, through the N2K emitter) goes quiet at once, not just the screen whose
+button was tapped. ``POST /signalk/v2/api/notifications/{id}/acknowledge`` and
+``…/{id}/silence`` (signalk-server 2.33 ``api/notifications``): ACK empties the
+notification's ``method``, silence drops only ``sound`` from it, and either way the
+server re-emits it. Only an *escalation* re-arms either — silence has no timer of
+its own (:mod:`mivnav.collision.publisher` adds one). Same one-attempt posture as
+the anchor and autopilot clients: a human is holding the button.
 """
 
 from __future__ import annotations

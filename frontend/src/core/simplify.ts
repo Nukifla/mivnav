@@ -1,4 +1,4 @@
-// Polyline simplification on the sphere, in METRES — Douglas–Peucker over a
+// Polyline simplification on the sphere, in metres — Douglas–Peucker over a
 // local equirectangular projection. Used to turn a recorded track (thousands
 // of fixes) into a route a person can read and edit (tens of waypoints): the
 // ship track's "Make route from track" and a GPX `<trk>` import.
@@ -49,7 +49,7 @@ function meanOrigin(points: readonly LatLon[]): LatLon {
   return { lat: lat / points.length, lon: points[0]!.lon };
 }
 
-/** Squared distance from P to the SEGMENT AB (not the infinite line: a track
+/** Squared distance from P to the segment AB (not the infinite line: a track
  * that doubles back must keep its turning point). */
 function segDist2(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax;
@@ -66,7 +66,7 @@ function segDist2(px: number, py: number, ax: number, ay: number, bx: number, by
  * Douglas–Peucker: the subset of `points` (endpoints always kept, order
  * preserved) such that no dropped point lies further than `toleranceM` from
  * the simplified line. Iterative (an explicit stack), so a 100k-fix track
- * cannot blow the call stack. Returns a new array of the ORIGINAL objects.
+ * cannot blow the call stack. Returns a new array of the original objects.
  */
 export function simplifyPath<T extends LatLon>(points: readonly T[], toleranceM: number): T[] {
   const n = points.length;

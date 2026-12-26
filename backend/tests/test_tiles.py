@@ -31,10 +31,9 @@ def test_catalog_lists_fixture_set(client):
     assert s["max_zoom"] == 16
     assert s["tiles"] == "/tiles/US5OAKIQ/{z}/{x}/{y}"
     assert isinstance(s["sequence"], int) and s["sequence"] > 0
-    # #snyzntrn: a pre-baked PMTiles set, as distinct from an on-demand
-    # o-charts one (see test_ocharts_serving.py's catalog entry test) — the
-    # frontend style generator sorts on this to decide "own MapLibre source"
-    # vs. "fold into chart-all".
+    # A pre-baked PMTiles set, as distinct from an on-demand o-charts one: the frontend
+    # style generator uses this to choose between its own MapLibre source and
+    # "chart-all".
     assert s["kind"] == "pmtiles"
     w, so, e, n = s["bounds"]
     assert -180 <= w < e <= 180 and -90 <= so < n <= 90
@@ -42,11 +41,8 @@ def test_catalog_lists_fixture_set(client):
     # vector_layers from the PMTiles metadata: the style generator's input
     layers = {v["id"] for v in s["vector_layers"]}
     assert {"DEPARE", "DRGARE", "DEPCNT", "LNDARE"} <= layers
-    # no `_nodata`: the cell's M_COVR declares coverage (CATCOV=1) and never
-    # declares an area uncovered (CATCOV=2), so it makes no no-data claim.
-    # It used to advertise the layer because the tiler inferred "no data"
-    # wherever the tile grid overhung the coverage rectangle — an inference
-    # from absent information, and the grey that swamped the chart.
+    # no `_nodata`: the cell's M_COVR declares coverage (CATCOV=1) and never declares an
+    # area uncovered (CATCOV=2), so it makes no no-data claim.
     assert "_nodata" not in layers
     for v in s["vector_layers"]:
         assert v["minzoom"] == s["min_zoom"]
@@ -58,16 +54,12 @@ def test_catalog_lists_fixture_set(client):
 
 
 def test_catalog_etag_is_not_the_pre_kind_digest(client):
-    """The catalog ETag must version on the `kind` field (#snyzntrn), not
-    just id+sequence -- otherwise a client whose stored ETag came from
-    before `kind` existed keeps matching the (unversioned) digest forever,
-    304s indefinitely, and never receives a body carrying `kind` at all. See
-    the digest's own comment in mivnav.api.charts.catalog for the full
-    argument (mirrors TILE_SCHEMA_VERSION's for the tile ETag).
+    """The catalog ETag must version on the `kind` field, not just id+sequence, or a
+    client with an ETag from before `kind` existed would get 304s for ever and never
+    receive it.
 
-    Simulated here by recomputing the OLD (pre-#snyzntrn) digest formula
-    over today's entries and asserting it neither matches today's real ETag
-    nor still 304s."""
+    Recomputes the digest without `kind` and asserts that it neither matches the real
+    ETag nor gets a 304."""
     resp = client.get("/catalog")
     entries = resp.json()["sets"]
     old_digest = hashlib.sha1(
@@ -123,9 +115,8 @@ def test_missing_tile_404_no_body(client):
     resp = client.get(f"/tiles/{s['id']}/{s['max_zoom']}/0/0")
     assert resp.status_code == 404
     assert resp.content == b""
-    # a negative result must not be durably retained: an empty tile can be
-    # transient (re-ingested later), so it is no-store, not the no-cache the
-    # successful tiles carry — otherwise a momentary gap is a permanent hole.
+    # a negative result must not be retained: an empty tile can be transient, so it is
+    # no-store, unlike the no-cache of successful tiles.
     assert resp.headers["cache-control"] == "no-store"
 
 

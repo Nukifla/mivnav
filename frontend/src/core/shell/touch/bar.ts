@@ -4,7 +4,7 @@
 //
 // One number drives it all, the dashboard's own `open`: 1 dashboard, 0 card,
 // `low` (a little under 0) tab. From the card up the edge follows the finger
-// exactly; down to the tab it takes at least MORPH px, as on the route bar.
+// exactly; down to the tab it takes at least morph px, as on the route bar.
 
 import { project } from "../motion/drag";
 import { clamp, FLICK, landAt, lerp, MORPH, ROW_H, TAB_FS, TAB_W, TAB_X, UNIT_EM, UNIT_GAP } from "../nav/layout";

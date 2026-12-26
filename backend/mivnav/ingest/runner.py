@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Shared background-job spine for ingest-bake runners — KERNEL-classified.
+"""Shared background-job spine for bake runners (kernel).
 
-`PoiIngestRunner` and `SatelliteIngestRunner` implement the same job
-spine almost verbatim (one background bake at a time, poll-able status,
-a lock, a daemon thread); this module extracts it. See
-docs/architecture/ingest-runner-spine.md for why typed status subclasses
-over a generic bag, the progress/log-polling design, the cancellation
-protocol (jt lvpkxtsr), and the kernel reclassification.
+One background bake at a time, poll-able status, a lock, a daemon thread. Concrete
+runners supply a typed status subclass.
+
+Cancelling is cooperative: `cancel` sets an event the job checks between steps, and
+calls `_interrupt` for a job blocked in one long call.
 """
 
 from __future__ import annotations
@@ -32,9 +31,8 @@ ST_BAKE = "bake"
 ST_DONE = "done"
 ST_ERROR = "error"
 
-#: Max lines kept in :attr:`BaseJobStatus.log` — a capped ring buffer, oldest
-#: dropped first, appended to the same polled status blob (the settled
-#: design: no separate streaming/paginated log endpoint).
+#: Max lines kept in :attr:`BaseJobStatus.log`, a ring buffer carried in the polled
+#: status itself.
 LOG_CAP = 200
 
 
@@ -45,8 +43,7 @@ class BaseJobStatus:
     error: str = ""
     started: float = 0.0
     finished: float = 0.0
-    # Optional/best-effort: a job that never calls _progress/_log leaves
-    # these at their empty defaults (additive to existing callers/tests).
+    # Optional: a job that never calls _progress/_log leaves these empty.
     task: str = ""  # the current sub-stage, e.g. "fetching", "z12 tiles"
     current: int = 0  # progress numerator within `task`
     total: int = 0  # progress denominator within `task`; 0 = indeterminate
@@ -124,10 +121,9 @@ class IngestRunner(Generic[S]):
                 del buf[:overflow]
 
     def _start(self, detail: str, job: Callable[[], None]) -> None:
-        """Begin a bake under ``detail`` and run ``job`` (a zero-argument
-        closure) in a background daemon thread. Captures the cancel event
-        into a local rather than re-reading it off the instance — see
-        docs/architecture/ingest-runner-spine.md."""
+        """Begin a bake under ``detail`` and run ``job`` (a zero-argument closure)
+        in a background daemon thread.
+        """
         self._begin(detail)
         event = self._cancel_event
         self._thread = threading.Thread(
@@ -140,9 +136,9 @@ class IngestRunner(Generic[S]):
             try:
                 job()
             finally:
-                # A bake or build frees GBs when it ends, but glibc keeps it
-                # (see mivnav.memory); plugins' builds run through here too.
-                # Before the status settles, so "done" comes after it.
+                # A bake frees GBs when it ends, but glibc keeps it (see
+                # mivnav.memory). Before the status settles, so "done" comes after
+                # it.
                 trim_heap(self.job_name)
             if cancel_event.is_set():
                 # Job returned normally but cancel was requested mid-run —
@@ -151,9 +147,8 @@ class IngestRunner(Generic[S]):
                 self._update(state=ST_ERROR, error="cancelled", finished=time.time())
             else:
                 now = time.time()
-                # An explicit last line, so the log itself says the job is
-                # over (every provider's own "done" lines are per-stage —
-                # later stages such as a plugin's detail pass log after them).
+                # An explicit last line, so the log itself says the job is over (a
+                # provider's own "done" lines are per stage).
                 self._log(f"finished in {_duration(now - self._status.started)}")
                 self._update(state=ST_DONE, finished=now)
         except Exception as e:  # noqa: BLE001 — reported via status
@@ -169,8 +164,9 @@ class IngestRunner(Generic[S]):
     # -- cancellation ---------------------------------------------------------
 
     def cancel_requested(self) -> bool:
-        """Whether the current bake was asked to stop — the cooperative
-        half of cancellation; see docs/architecture/ingest-runner-spine.md."""
+        """Whether the current bake was asked to stop; the job body checks it
+        between steps.
+        """
         return self._cancel_event.is_set()
 
     def cancel(self) -> bool:
@@ -188,9 +184,9 @@ class IngestRunner(Generic[S]):
         return True
 
     def _interrupt(self) -> None:
-        """Hook: actively abort whatever blocking call the job body is in
-        right now, for a prompt cancel. No-op by default; see
-        docs/architecture/ingest-runner-spine.md."""
+        """Hook: abort whatever blocking call the job body is in right now, for a
+        prompt cancel. No-op by default.
+        """
 
 
 def _duration(seconds: float) -> str:

@@ -1,16 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Writing deltas INTO SignalK — a second, authenticated stream socket.
+"""Writing deltas into SignalK: a second, authenticated stream socket.
 
-Not the reader's socket (:mod:`mivnav.signalk.service`): that one is keyed
-on the connection config alone and carries no token, so granting or
-revoking write access would otherwise mean re-dialling the boat's one
-read connection. signalk-server accepts a delta frame on its v1 stream from
-any principal with ``readwrite`` (``shouldAllowWrite``, measured in 2.33's
-``interfaces/ws.ts``), labels it ``ws.<device id>``, and drops a refused
-one SILENTLY — so the only proof a write landed is its echo on the read
-stream, which is how :mod:`mivnav.collision` uses it.
+Not the reader's socket (:mod:`mivnav.signalk.service`), which carries no token, so
+granting or revoking write access never re-dials it. signalk-server accepts a delta
+frame on its v1 stream from any principal with ``readwrite`` (``shouldAllowWrite``,
+2.33's ``interfaces/ws.ts``) and drops a refused one silently, so the only proof a
+write landed is its echo on the read stream.
 
-Synchronous on purpose: its one caller is a worker thread that may block.
+Synchronous: its one caller is a worker thread that may block.
 """
 
 from __future__ import annotations

@@ -32,9 +32,9 @@ export interface paths {
         put?: never;
         /**
          * Drop
-         * @description Drop at the BOW — the antenna moved ``sensors.gps.fromBow`` along
-         *     the heading, as the plugin's own drop does, with the depth recorded —
-         *     watching at ``radiusM``, or not yet watching without one.
+         * @description Drop the anchor at the bow (the antenna's position moved
+         *     ``sensors.gps.fromBow`` along the heading), watching at ``radiusM``, or not
+         *     watching yet without one.
          */
         post: operations["drop_anchor_drop_post"];
         delete?: never;
@@ -103,9 +103,8 @@ export interface paths {
         };
         /**
          * Track
-         * @description The swing track since the drop: ``{"fixes": [[lng, lat, time_ms], …]}``,
-         *     one fix per 10 s, recorded on this server while the anchor is down
-         *     (:mod:`mivnav.signalk.anchor`). Empty while it is up.
+         * @description The swing track since the drop: ``{"fixes": [[lng, lat, time_ms], …]}``, one
+         *     fix per 10 s. Empty while the anchor is up.
          */
         get: operations["track_anchor_track_get"];
         put?: never;
@@ -125,9 +124,8 @@ export interface paths {
         };
         /**
          * Get Info
-         * @description What this pilot is and what it supports: ``options`` is the device's
-         *     own vocabulary. The state fields are a curl convenience; a UI should
-         *     watch /signalk/stream for live state instead.
+         * @description What this pilot is and what it supports: ``options`` is the device's own
+         *     vocabulary. For live state use /signalk/stream.
          */
         get: operations["get_info_autopilot_get"];
         put?: never;
@@ -149,7 +147,7 @@ export interface paths {
         put?: never;
         /**
          * Disengage
-         * @description Take the helm back.
+         * @description Disengage the pilot.
          */
         post: operations["disengage_autopilot_disengage_post"];
         delete?: never;
@@ -201,9 +199,8 @@ export interface paths {
         put?: never;
         /**
          * Engage
-         * @description Hand the helm to the pilot. In a bearing mode, we PUT the boat's
-         *     current COG as the target AFTER engage confirms (real-pypilot testing:
-         *     otherwise it steers a stale target). See docs/architecture/autopilot-api.md.
+         * @description Engage the pilot. In a bearing mode the current course over ground is then
+         *     set as the target, so it does not steer to an old one.
          */
         post: operations["engage_autopilot_engage_post"];
         delete?: never;
@@ -223,7 +220,7 @@ export interface paths {
         put?: never;
         /**
          * Gybe
-         * @description Gybe the boat to port or starboard. See :func:`tack`.
+         * @description Gybe to port or starboard. The pilot may refuse.
          */
         post: operations["gybe_autopilot_gybe__direction__post"];
         delete?: never;
@@ -277,9 +274,8 @@ export interface paths {
         put?: never;
         /**
          * Tack
-         * @description Tack the boat to port or starboard. The pilot decides how far/fast,
-         *     and whether it can at all (a non-wind-mode refusal comes back as its own
-         *     400). Direction validated here first, so a typo fails at our edge.
+         * @description Tack to port or starboard. The pilot decides how far and how fast, and may
+         *     refuse (e.g. outside wind mode).
          */
         post: operations["tack_autopilot_tack__direction__post"];
         delete?: never;
@@ -384,12 +380,9 @@ export interface paths {
         };
         /**
          * Cells At
-         * @description The union cells charting (lon, lat), finest first — what the map's
-         *     overscale / "zoom in for detail" badge reads its compilation scale from.
-         *     `free` mirrors `/tiles/free`: licensed sets left out. A screen that may
-         *     not see the licensed sets gets the `free` answer whatever it asked (not
-         *     a 403: the badge keeps working on the free charts). Header data only,
-         *     no decode; not cached (the answer follows the installed sets).
+         * @description The union cells charting (lon, lat), finest first. `free` leaves licensed
+         *     sets out, like `/tiles/free`; a screen that may not see the licensed sets always
+         *     gets the `free` answer. Not cached.
          */
         get: operations["cells_at_cells_at_get"];
         put?: never;
@@ -416,7 +409,7 @@ export interface paths {
         head?: never;
         /**
          * Patch Config
-         * @description Merge a partial config in and persist it.
+         * @description Merge a partial config into the stored one and save it. Takes effect at once.
          */
         patch: operations["patch_config_config_patch"];
         trace?: never;
@@ -451,10 +444,8 @@ export interface paths {
          * Put Layout
          * @description Save a layout under ``name``, creating or replacing it.
          *
-         *     The body *is* the arrangement object (the device's `enabled`/`bands`/
-         *     `dashboard` slice) and is stored verbatim — the backend does not model
-         *     the frontend's widget/band shape and has no opinion about it (see
-         *     mivnav.config.profiles).
+         *     The body is the arrangement object itself (`enabled`/`bands`/`dashboard`),
+         *     stored verbatim and not validated.
          */
         put: operations["put_layout_config_layouts__name__put"];
         post?: never;
@@ -495,9 +486,7 @@ export interface paths {
          * Put Profile
          * @description Save a profile under ``name``, creating or replacing it.
          *
-         *     The body *is* the settings object and is stored verbatim — the backend
-         *     does not model the frontend's display fields and has no opinion about
-         *     them (see mivnav.config.profiles).
+         *     The body is the settings object itself, stored verbatim and not validated.
          */
         put: operations["put_profile_config_profiles__name__put"];
         post?: never;
@@ -518,15 +507,14 @@ export interface paths {
         get?: never;
         /**
          * Set Default Profile
-         * @description Anoint ``name`` as the boat-wide default, replacing any previous
-         *     one. 404 if the profile does not exist — a default cannot dangle.
+         * @description Make ``name`` the boat-wide default, replacing any previous one. 404 if the
+         *     profile does not exist.
          */
         put: operations["set_default_profile_config_profiles__name__default_put"];
         post?: never;
         /**
          * Clear Default Profile
-         * @description Clear the default if ``name`` is the one currently anointed.
-         *     Idempotent — 204 whether or not it was.
+         * @description Clear the default if it is ``name``. Idempotent: 204 either way.
          */
         delete: operations["clear_default_profile_config_profiles__name__default_delete"];
         options?: never;
@@ -545,7 +533,7 @@ export interface paths {
         put?: never;
         /**
          * Reload Config
-         * @description Re-read the config file — for an operator who hand-edited it.
+         * @description Re-read the config file after editing it by hand.
          */
         post: operations["reload_config_config_reload_post"];
         delete?: never;
@@ -563,11 +551,9 @@ export interface paths {
         };
         /**
          * List Datasets
-         * @description Every declared dataset: static config fields plus live disk/job facts
-         *     (walked off disk, so works uniformly for all four dataset-bearing
-         *     providers). Also returns ``providers`` (see ``_provider_catalog``) and
-         *     every ORPHAN poi/satellite set (see ``_orphan_entries``), bundled onto
-         *     this one response since both current consumers fetch nothing else.
+         * @description Every declared dataset: its config fields plus live disk and job facts. Also
+         *     ``providers``, the provider catalog, and every baked poi/satellite set on disk
+         *     without a declaration (``"declared": false``).
          */
         get: operations["list_datasets_datasets_get"];
         put?: never;
@@ -588,17 +574,17 @@ export interface paths {
         get?: never;
         /**
          * Put Dataset
-         * @description Declare a new dataset, or replace an existing one's declaration, by id.
-         *     **Never touches disk** (unlike ``DELETE``), so renaming/rescheduling never
-         *     discards what's baked; replacing ``provider`` orphans the old directory.
+         * @description Declare a dataset, or replace an existing declaration, by id. Never touches
+         *     disk. Changing ``provider`` leaves the old provider's data behind as an
+         *     undeclared set.
          */
         put: operations["put_dataset_datasets__dataset_id__put"];
         post?: never;
         /**
          * Delete Dataset
-         * @description Remove ``dataset_id`` from ``Config.datasets`` AND delete its folder;
-         *     falls back to deleting an ORPHAN poi/satellite set when no declared
-         *     dataset matches. ``provider`` disambiguates an orphan id-collision.
+         * @description Remove ``dataset_id`` from the config and delete its folder. Also deletes an
+         *     undeclared poi/satellite set of that id; ``provider`` tells two sets with the
+         *     same id apart.
          */
         delete: operations["delete_dataset_datasets__dataset_id__delete"];
         options?: never;
@@ -617,9 +603,8 @@ export interface paths {
         put?: never;
         /**
          * Disable Dataset
-         * @description Disable a dataset WITHOUT deleting it: config entry and baked
-         *     directory both survive. 404 unknown id; 409 while actively baking;
-         *     idempotent. o-charts is a documented exception — see docs/architecture/dataset-api.md.
+         * @description Disable a dataset without deleting it: config entry and baked files both
+         *     stay. 404 unknown id; 409 while it is baking; idempotent.
          */
         post: operations["disable_dataset_datasets__dataset_id__disable_post"];
         delete?: never;
@@ -639,9 +624,8 @@ export interface paths {
         put?: never;
         /**
          * Enable Dataset
-         * @description Re-enable a previously-disabled dataset (jt lvpkxtsr) — flips
-         *     ``enabled`` back to ``True`` only, never bakes anything itself. 404
-         *     unknown id; idempotent (already-enabled is a no-op 200).
+         * @description Re-enable a disabled dataset. Does not bake anything. 404 unknown id;
+         *     idempotent.
          */
         post: operations["enable_dataset_datasets__dataset_id__enable_post"];
         delete?: never;
@@ -661,9 +645,9 @@ export interface paths {
         put?: never;
         /**
          * Ingest Dataset
-         * @description Bake ``dataset_id`` using its OWN declared ``region_id``/``params`` —
-         *     no request body. 404 unknown id; 409 no bake path / live-cache mode /
-         *     disabled / already busy; 422 bad params.
+         * @description Bake ``dataset_id`` with its declared region and params; no request body. 404
+         *     unknown id; 409 no bake path, live-cache mode, disabled or already running; 422
+         *     bad params.
          */
         post: operations["ingest_dataset_datasets__dataset_id__ingest_post"];
         delete?: never;
@@ -683,9 +667,8 @@ export interface paths {
         put?: never;
         /**
          * Cancel Ingest
-         * @description Ask a running bake for ``dataset_id`` to stop: the runner settles to
-         *     ``"error"``/``"cancelled"`` rather than the only prior option, killing
-         *     the whole service (which could wedge on a held-open subprocess).
+         * @description Ask a running bake for ``dataset_id`` to stop. It settles to ``"error"`` with
+         *     the message ``"cancelled"``.
          */
         post: operations["cancel_ingest_datasets__dataset_id__ingest_cancel_post"];
         delete?: never;
@@ -703,11 +686,9 @@ export interface paths {
         };
         /**
          * Debug Cells
-         * @description DEBUG: every o-charts cell's coverage as GeoJSON for the client's
-         *     "Cell coverage" overlay toggle. One Feature per cell; not cached, not
-         *     on the serve path. `free` leaves the licensed sets out, as on
-         *     `/cells/at`; they are left out anyway for a screen that may not see
-         *     them (their headers are o-charts data too).
+         * @description Debug: every o-charts cell's coverage as GeoJSON, one Feature per cell. Not
+         *     cached. `free` leaves the licensed sets out; they are left out anyway for a
+         *     screen that may not see them.
          */
         get: operations["debug_cells_debug_cells_get"];
         put?: never;
@@ -750,8 +731,8 @@ export interface paths {
         /**
          * Icon
          * @description Render one ATON symbol as a pivot-centred SVG (key e.g. `BOYSHP/4/1/3,1`).
-         *     `?roles=1` swaps in `#fe00XX` role sentinels. A 404 is ORDINARY — the
-         *     frontend also probes here for non-ATON names; not logged.
+         *     `?roles=1` swaps in `#fe00XX` role sentinels. 404 for a key that names no
+         *     symbol, which is normal: the frontend probes here.
          */
         get: operations["icon_icons__key__get"];
         put?: never;
@@ -771,8 +752,8 @@ export interface paths {
         };
         /**
          * List Ingest Countries
-         * @description The bundled country list for the region dropdown: ``{"countries":
-         *     [{"iso", "name"}, ...]}``, sorted by name.
+         * @description The bundled country list: ``{"countries": [{"iso", "name"}, ...]}``, sorted by
+         *     name.
          */
         get: operations["list_ingest_countries_ingest_countries_get"];
         put?: never;
@@ -792,7 +773,7 @@ export interface paths {
         };
         /**
          * List Satellite Sources
-         * @description UI-picker source list, read live from config (keyless, safe to return).
+         * @description The configured imagery sources, for a picker.
          */
         get: operations["list_satellite_sources_ingest_satellite_sources_get"];
         put?: never;
@@ -1188,14 +1169,13 @@ export interface paths {
         put?: never;
         /**
          * Raise Mob
-         * @description Drop the mark. Never refuses: with no fix anywhere the alarm still
-         *     goes up, without a position. A MOB already up is kept, not moved.
+         * @description Drop the mark. Never refuses: with no fix the alarm still goes up, without a
+         *     position. A MOB already up is kept, not moved.
          */
         post: operations["raise_mob_mob_post"];
         /**
          * Clear Mob
-         * @description End the MOB. If SignalK is steering to the mark, that course ends too
-         *     — left up, the autopilot would keep circling an empty patch of sea.
+         * @description End the MOB. If SignalK is steering to the mark, that course ends too.
          */
         delete: operations["clear_mob_mob_delete"];
         options?: never;
@@ -1214,8 +1194,8 @@ export interface paths {
         put?: never;
         /**
          * Acknowledge Mob
-         * @description Acknowledge ``notifications.mob`` on the SignalK server — quiet on
-         *     every display and the MFD. The MOB itself stays up until cleared.
+         * @description Acknowledge ``notifications.mob`` on the SignalK server: quiet on every
+         *     display. The MOB itself stays up until cleared.
          */
         post: operations["acknowledge_mob_mob_ack_post"];
         delete?: never;
@@ -1235,9 +1215,8 @@ export interface paths {
         put?: never;
         /**
          * Navigate
-         * @description Steer to the mark: SignalK's course destination, which the autopilot
-         *     (nav mode), the MFD and mivnav's own steering cue follow. A followed
-         *     route stops first — it is not the boat's business any more.
+         * @description Steer to the mark: sets SignalK's course destination, which the autopilot
+         *     (nav mode) and the MFD follow. A followed route stops first.
          */
         post: operations["navigate_mob_navigate_post"];
         delete?: never;
@@ -1255,8 +1234,8 @@ export interface paths {
         };
         /**
          * Attachment
-         * @description One message attachment, from the boat's disk cache (fetched through
-         *     once when not held yet).
+         * @description One message attachment, from the server's disk cache (fetched once when not
+         *     held yet).
          */
         get: operations["attachment_notices_attachments__key__get"];
         put?: never;
@@ -1276,8 +1255,8 @@ export interface paths {
         };
         /**
          * Notice List
-         * @description Compact rows of every notice, including EfS A/B and notices with no
-         *     geometry (``lon``/``lat`` null). ``ETag`` = the snapshot version.
+         * @description Compact rows of every notice, including those with no geometry
+         *     (``lon``/``lat`` null). ``ETag`` = the snapshot version.
          */
         get: operations["notice_list_notices_list_get"];
         put?: never;
@@ -1297,8 +1276,8 @@ export interface paths {
         };
         /**
          * Map Geojson
-         * @description Every notice's geometry as one FeatureCollection (efs.md §6).
-         *     ``ETag`` = the snapshot version.
+         * @description Every notice's geometry as one FeatureCollection. ``ETag`` = the snapshot
+         *     version.
          */
         get: operations["map_geojson_notices_map_geojson_get"];
         put?: never;
@@ -1320,9 +1299,8 @@ export interface paths {
         put?: never;
         /**
          * Refresh
-         * @description Update every enabled notices dataset now, whatever its schedule (a
-         *     dataset already updating is left alone); returns the status right after
-         *     kicking them — poll ``/notices/status`` for the result.
+         * @description Update every enabled notices dataset now, whatever its schedule. Returns the
+         *     status right after starting; poll ``/notices/status`` for the result.
          */
         post: operations["refresh_notices_refresh_post"];
         delete?: never;
@@ -1340,9 +1318,8 @@ export interface paths {
         };
         /**
          * Sources
-         * @description The notices source catalog — what a notices dataset can name as its
-         *     ``implementation`` and the regions each offers (``params.regions``).
-         *     Read by the Datasets tab's region picker.
+         * @description The notices sources a dataset can name as its ``implementation``, and the
+         *     regions each offers (``params.regions``).
          */
         get: operations["sources_notices_sources_get"];
         put?: never;
@@ -1362,9 +1339,9 @@ export interface paths {
         };
         /**
          * Status
-         * @description ``{state, version, fetched_at, count, by_family, error}`` over every
-         *     enabled notices dataset. Also starts the FIRST pull of a new dataset on
-         *     an automatic schedule, rather than waiting for the scheduler's poll.
+         * @description ``{state, version, fetched_at, count, by_family, error}`` over every enabled
+         *     notices dataset. Also starts the first pull of a new dataset on an automatic
+         *     schedule.
          */
         get: operations["status_notices_status_get"];
         put?: never;
@@ -1384,10 +1361,9 @@ export interface paths {
         };
         /**
          * Notice
-         * @description One notice in full, both languages, by uuid or shortId (shortIds of
-         *     firing areas contain ``/`` and spaces, hence ``:path``). Not in the
-         *     current feed (e.g. a cancelled reference) → fetched from Niord once and
-         *     kept; 404 when Niord has none, 503 when it can't be asked.
+         * @description One notice in full, both languages, by uuid or shortId (which may contain
+         *     ``/`` and spaces). One not in the current feed is fetched from Niord; 404 when
+         *     Niord has none, 503 when it can't be asked.
          */
         get: operations["notice_notices__ident__get"];
         put?: never;
@@ -1474,7 +1450,7 @@ export interface paths {
         post?: never;
         /**
          * Device Remove
-         * @description Free a slot. Any device may remove any other (see .devices).
+         * @description Free a slot. Any device may remove any other.
          */
         delete: operations["device_remove_ocharts_devices__device_id__delete"];
         options?: never;
@@ -1557,9 +1533,8 @@ export interface paths {
         put?: never;
         /**
          * Enc Install Route
-         * @description Add, update or remove charts of one provider's set, from the cached
-         *     copy of the catalogue (the one the sailor picked from). Refuses more
-         *     than fits on disk.
+         * @description Add, update or remove charts of one provider's set, from the cached copy of
+         *     the catalogue. Refuses more than fits on disk.
          */
         post: operations["enc_install_route_ocharts_enc_install_post"];
         delete?: never;
@@ -1577,10 +1552,9 @@ export interface paths {
         };
         /**
          * Eula
-         * @description One EULA document as the chart set ships it: an installed set's, or
-         *     the one an install is waiting on (not installed yet — it must be read
-         *     before it is). Vendor HTML, so it is served sandboxed: no script, no
-         *     same-origin access. Not device-gated.
+         * @description One EULA document as the chart set ships it: an installed set's, or the one
+         *     an install is waiting on. Served sandboxed: no script, no same-origin access.
+         *     Not device-gated.
          */
         get: operations["eula_ocharts_eula__eula_id__get"];
         put?: never;
@@ -1600,10 +1574,8 @@ export interface paths {
         };
         /**
          * Fnc Catalog
-         * @description The freenauticalchart.net regions, each with what the publisher serves
-         *     now and what is installed here. One HEAD per region — cheap, on demand,
-         *     and never polled: the unattended updater (`updates.py`) asks only about
-         *     the regions that are installed.
+         * @description The freenauticalchart.net regions, each with what the publisher serves now
+         *     and what is installed here. One HEAD request to the publisher per region.
          */
         get: operations["fnc_catalog_ocharts_fnc_catalog_get"];
         put?: never;
@@ -1625,9 +1597,8 @@ export interface paths {
         put?: never;
         /**
          * Fnc Install
-         * @description Download and install one freenauticalchart.net region. No
-         *     credentials/fingerprint/keys needed — the charts are CC0, the way to
-         *     exercise o-charts serving with no subscription.
+         * @description Download and install one freenauticalchart.net region. The charts are CC0: no
+         *     account needed.
          */
         post: operations["fnc_install_ocharts_fnc_install_post"];
         delete?: never;
@@ -1711,9 +1682,8 @@ export interface paths {
         };
         /**
          * Licences
-         * @description Every installed licensed set with its licence agreement and when it
-         *     was accepted — the EULA must be retrievable at any time. Not
-         *     device-gated: an agreement is not chart data.
+         * @description Every installed licensed set with its licence agreement and when it was
+         *     accepted. Available to every device, registered or not.
          */
         get: operations["licences_ocharts_licences_get"];
         put?: never;
@@ -1736,9 +1706,8 @@ export interface paths {
         post?: never;
         /**
          * Delete Set
-         * @description Remove an installed chart set (its directory of encrypted cells
-         *     and license material). The license slot at o-charts.org is untouched
-         *     — the set can be reinstalled from the shop at any time.
+         * @description Remove an installed chart set. The licence slot at o-charts.org is untouched:
+         *     the set can be reinstalled from the shop at any time.
          */
         delete: operations["delete_set_ocharts_sets__set_id__delete"];
         options?: never;
@@ -1794,7 +1763,7 @@ export interface paths {
         put?: never;
         /**
          * Shop Register
-         * @description Register this machine's fingerprint (irreversible; one attempt).
+         * @description Register this machine's fingerprint at the shop. Irreversible; one attempt.
          */
         post: operations["shop_register_ocharts_shop_register_post"];
         delete?: never;
@@ -1915,9 +1884,8 @@ export interface paths {
         };
         /**
          * Catalog
-         * @description ``GET /osm_world/catalog`` — every baked set, plus a synthetic entry
-         *     for the live fallback, and the trigger for the place-name index.
-         *     Overrides ``build_pmtiles_router``'s generic ``/catalog`` by registration order.
+         * @description Every baked set, plus an entry for the live fallback when it is on. Reading
+         *     it also brings the place-name search index up to date.
          */
         get: operations["catalog_osm_world_catalog_get"];
         put?: never;
@@ -1957,9 +1925,8 @@ export interface paths {
         };
         /**
          * Tile All
-         * @description Every known world-basemap set, composited server-side into one tile,
-         *     falling through to the live cache past the baked union's max zoom.
-         *     Registered BEFORE ``/tiles/{set_id}/...`` below for route-order reasons.
+         * @description One tile composited from every world-basemap set, or from the live cache
+         *     where nothing is baked. 503 when the live source can't be reached.
          */
         get: operations["tile_all_osm_world_tiles_all__z___x___y__get"];
         put?: never;
@@ -2097,14 +2064,11 @@ export interface paths {
         };
         /**
          * Place Detail
-         * @description One mivport place as the bake stored it — attributes, OSM attributes,
-         *     reviews, photos (pointing at the boat's copies where downloaded) and the
-         *     data attribution — with the boat's own changes merged over it: ``local``
-         *     (``pending``/``synced``/``failed``) when the place was changed here, and
-         *     reviews/photos still in the outbox. ``set_id`` ``local`` reads a place
-         *     only the boat knows yet. 404 when neither knows the place. ``set_id``
-         *     resolves through the store's scan and ``ref`` is only a bound SQL
-         *     parameter, so neither reaches outside the store.
+         * @description One mivport place as baked: attributes, OSM attributes, reviews, photos
+         *     (local copies where downloaded) and the data attribution, with the boat's own
+         *     changes merged over it: ``local`` (``pending``/``synced``/``failed``) when the
+         *     place was changed here, and reviews/photos still in the outbox. ``set_id``
+         *     ``local`` reads a place known only locally. 404 when neither knows the place.
          */
         get: operations["place_detail_poi_mivport_details__set_id___ref__get"];
         put?: never;
@@ -2124,9 +2088,8 @@ export interface paths {
         };
         /**
          * Local Overlay
-         * @description The places changed on the boat, for their own map layer, and what the
-         *     baked layers must hide. A place's entry goes once a bake that started
-         *     after its upload holds it (``local.droppable``).
+         * @description The places changed on the boat, for their own map layer, and what the baked
+         *     layers must hide.
          */
         get: operations["local_overlay_poi_mivport_local_get"];
         put?: never;
@@ -2186,13 +2149,9 @@ export interface paths {
         };
         /**
          * Tile All
-         * @description Every known POI set, composited server-side into one tile (#wuvqsnxy).
-         *     An OSM point that describes the same place as a plugin source's point is
-         *     dropped and rides on that feature instead (``osm`` prop; poi-merge.md) — only
-         *     a tile holding such a point is decoded and re-encoded.
-         *     Registered BEFORE ``/tiles/{set_id}/{z}/{x}/{y}``: both match the same
-         *     4-segment shape, and a POI set literally named ``all`` is not forbidden
-         *     — see docs/architecture/poi-routes.md.
+         * @description Every known POI set, composited server-side into one tile. An OSM point that
+         *     describes the same place as another source's point is dropped and listed on that
+         *     feature instead (``osm`` prop).
          */
         get: operations["tile_all_poi_tiles_all__z___x___y__get"];
         put?: never;
@@ -2249,8 +2208,8 @@ export interface paths {
         };
         /**
          * List Regions
-         * @description ``builtin`` marks "All charts", which is always listed — with no
-         *     ``bboxes`` while no chart is installed.
+         * @description Every region a dataset can pick. ``builtin`` marks "All charts", which is
+         *     always listed, with no ``bboxes`` while no chart is installed.
          */
         get: operations["list_regions_regions_get"];
         put?: never;
@@ -2270,10 +2229,8 @@ export interface paths {
         };
         /**
          * List Routes
-         * @description Every route and the active leg, from one consistent snapshot — a
-         *     client must never be handed an active leg pointing into a route list it
-         *     was not shown alongside. Unlike a save, a read does not refuse when
-         *     SignalK is unreachable: it serves the in-memory mirror, stale: true.
+         * @description Every route and the active leg, from one consistent snapshot. When SignalK is
+         *     unreachable this serves the last known routes, with ``stale: true``.
          */
         get: operations["list_routes_routes_get"];
         put?: never;
@@ -2294,14 +2251,12 @@ export interface paths {
         get?: never;
         /**
          * Put Active
-         * @description Press GO on a waypoint, or send ``null`` to stop following.
+         * @description Press GO on a waypoint, or send ``null`` to stop following. The new leg is
+         *     published to SignalK, which the autopilot follows; ``publish`` in the answer
+         *     says whether that worked.
          *
-         *     Nothing here advances the leg, and nothing else may on its own say-so
-         *     (invariant #8). See docs/architecture/routes-api-design.md for the
-         *     single-publish-to-SignalK rationale (autopilot hands-off steering).
-         *
-         *     A waypoint the boat cannot be steered to (:meth:`Route.steerable`) is
-         *     answered with the nearest one along the route that it can.
+         *     A waypoint the boat cannot be steered to (on land) is answered with the nearest
+         *     one along the route that it can.
          */
         put: operations["put_active_routes_active_put"];
         post?: never;
@@ -2324,17 +2279,16 @@ export interface paths {
          * Put Route
          * @description Save a route under ``route_id``, creating or replacing it.
          *
-         *     The id is the client's to mint (a uuid); PUT is idempotent so a retry on
-         *     the boat's flaky wifi cannot leave two copies behind. ``rev``/``updated``
-         *     in the body are ignored. If the boat is following this route, the edit
-         *     is re-published to SignalK — see docs/architecture/routes-api-design.md.
+         *     The client makes the id (a uuid), so a retry cannot leave two copies.
+         *     ``rev``/``updated`` in the body are ignored. If the boat is following this
+         *     route, the edit is published to SignalK too.
          */
         put: operations["put_route_routes__route_id__put"];
         post?: never;
         /**
          * Delete Route
-         * @description Delete a route. If the boat was following it, it stops following
-         *     it — see RouteStore._settle_active — and SignalK's course is cleared.
+         * @description Delete a route. If the boat was following it, following stops and SignalK's
+         *     course is cleared.
          */
         delete: operations["delete_route_routes__route_id__delete"];
         options?: never;
@@ -2352,23 +2306,14 @@ export interface paths {
         /**
          * List Mivnav Artifacts
          * @description One entry per installed chart set: whether the chosen router's file
-         *     (``engine``: the ``.mivnav`` artifact, or the routing mesh) exists, whether it may be USED right now, and if not, precisely why.
+         *     (``engine``: the ``.mivnav`` graph, or the routing mesh) exists, whether it may
+         *     be used right now, and if not, why. ``reason`` names the stale part; ``kind`` is
+         *     the same machine-readable
+         *     (``missing``/``unreadable``/``locked``/``chart_set``/``sequence``/``versions``,
+         *     or ``null`` when usable).
          *
-         *     This is the surface that makes the route path's fallback checkable
-         *     rather than merely honest — `_plan_via_mivnav` names its reason on
-         *     every request it serves, but only here can you ask the question
-         *     without planning a route first. ``reason`` is
-         *     ``chartcore::mivnav::Staleness``' own text, which NAMES the stale
-         *     component (schema/derivation/authority/band-ladder/resolution-policy,
-         *     or the chart-set/sequence mismatch); ``kind`` is the same fact
-         *     machine-readable (``missing``/``unreadable``/``chart_set``/
-         *     ``sequence``/``versions``, or ``null`` when usable).
-         *
-         *     Reported against the CURRENT
-         *     ``RoutingConfig.artifact_catzoc_allowance_mode``, because that is what
-         *     a route request would look for — an artifact built under a different
-         *     mode reads as ``missing`` here, which is the honest answer to "is
-         *     there one this boat can use", not a claim that no file exists.
+         *     Reported for the current ``artifact_catzoc_allowance_mode``: a graph built under
+         *     another mode reads as ``missing``.
          */
         get: operations["list_mivnav_artifacts_routing_mivnav_artifacts_get"];
         put?: never;
@@ -2388,42 +2333,26 @@ export interface paths {
         };
         /**
          * Mivnav Build Status
-         * @description The current (or most recent) ``.mivnav`` build's status — the same
-         *     blob ``POST /routing/mivnav/build`` returns, polled.
+         * @description The current (or most recent) ``.mivnav`` build's status, as ``POST
+         *     /routing/mivnav/build`` returns it.
          *
-         *     ``state`` is ``idle`` before the first build of this process,
-         *     ``fetch``/``bake`` while running, ``done``, or ``error`` (with
-         *     ``error`` text; ``"cancelled"`` for a cancelled one). Everything the
-         *     build measured rides on the same blob — see
-         *     :class:`mivnav.features.routing.artifact_build.JobStatus`.
+         *     ``state`` is ``idle`` before the first build of this process, ``fetch``/``bake``
+         *     while running, ``done``, or ``error`` (with ``error`` text; ``"cancelled"`` for
+         *     a cancelled one).
          */
         get: operations["mivnav_build_status_routing_mivnav_build_get"];
         put?: never;
         /**
          * Build Mivnav Artifact
-         * @description Start a background build of one chart set's precomputed ``.mivnav``
-         *     routing artifact, and return the job status immediately. With the mesh
-         *     router chosen (``RoutingConfig.engine``) it builds the set's routing
-         *     mesh instead, about a minute of CPU; the rest is about the graph.
+         * @description Start a background build of one chart set's precomputed ``.mivnav`` routing
+         *     graph (with the mesh router chosen, its routing mesh) and return the job status
+         *     immediately. Takes minutes of CPU; poll ``GET /routing/mivnav/build``.
          *
-         *     The build runs every rung of the band ladder over the WHOLE chart set
-         *     (§6 forbids it knowing any vessel's draft, so it precomputes all bands
-         *     or none) — minutes of CPU, which is exactly why it is a background job
-         *     and never part of a route request. Poll ``GET /routing/mivnav/build``;
-         *     the finished status carries §20's record per run (tile counts, tiles
-         *     per resolution rung, blocked/no-coverage/charted-depth cells), which
-         *     is the only evidence that the build saw the charts it should have.
+         *     The graph is built under ``artifact_catzoc_allowance_mode`` as it is now; a
+         *     route request under another mode will not use it.
          *
-         *     The CATZOC allowance mode is taken from
-         *     ``RoutingConfig.artifact_catzoc_allowance_mode`` at the moment the job
-         *     starts and is part of the artifact's file name — a route request
-         *     running under a different mode will not find this artifact and will
-         *     say so rather than silently use one built under a laxer policy (see
-         *     :mod:`mivnav.features.routing.mivnav_artifact`).
-         *
-         *     409 for an unknown/ambiguous chart set, a set with no readable cells,
-         *     or a build already running; 422 for a chart-set id that cannot be
-         *     turned into a path at all.
+         *     409 for an unknown or ambiguous chart set, a set with no readable cells, or a
+         *     build already running; 422 for an invalid chart-set id.
          */
         post: operations["build_mivnav_artifact_routing_mivnav_build_post"];
         delete?: never;
@@ -2443,11 +2372,8 @@ export interface paths {
         put?: never;
         /**
          * Cancel Mivnav Build
-         * @description Ask a running build to stop. 409 when none is running.
-         *
-         *     The build runs in a child process, which a cancel kills: it stops
-         *     at once, at any stage, and nothing is published. The job settles
-         *     to ``state: "error"``/``error: "cancelled"``.
+         * @description Stop a running build at once; nothing is published. 409 when none is running.
+         *     The job settles to ``state: "error"``, ``error: "cancelled"``.
          */
         post: operations["cancel_mivnav_build_routing_mivnav_build_cancel_post"];
         delete?: never;
@@ -2467,14 +2393,14 @@ export interface paths {
         put?: never;
         /**
          * Plan Route
-         * @description A hazard-avoiding route from ``body.from_`` to ``body.to`` — see the
-         *     module docstring. Always returns something to draw.
+         * @description A hazard-avoiding route from ``from`` to ``to``. Always returns something to
+         *     draw: ``approximate_legs`` and ``warnings`` say what was not checked.
          *
-         *     Asked for as ``text/event-stream`` (``Accept``) it tells how it gets on,
-         *     one JSON object per event: ``{"kind": "ways", "ways": [{"waypoints",
-         *     "checked"}]}`` (the ways so far, the likely best first; one not checked
-         *     may cross anything; none: forget the last ones), and last ``{"kind":
-         *     "done", "plan"}`` or ``{"kind": "error", "status", "detail"}``.
+         *     Asked for as ``text/event-stream`` (``Accept``) it tells how it gets on, one
+         *     JSON object per event: ``{"kind": "ways", "ways": [{"waypoints", "checked"}]}``
+         *     (the ways so far, the likely best first; one not checked may cross anything;
+         *     none: forget the last ones), and last ``{"kind": "done", "plan"}`` or ``{"kind":
+         *     "error", "status", "detail"}``.
          */
         post: operations["plan_route_routing_plan_post"];
         delete?: never;
@@ -2494,9 +2420,9 @@ export interface paths {
         put?: never;
         /**
          * Prepare
-         * @description The route editor opened. The first mesh route after a start, a change
-         *     of settings or a quiet spell waits for the mesh to be opened and the
-         *     boat's water to be worked out on it (seconds on a Pi); do that now.
+         * @description Get ready for a route that is about to be asked for: opens the mesh and works
+         *     out where this boat can go on it, which the first route would otherwise wait for
+         *     (seconds).
          */
         post: operations["prepare_routing_prepare_post"];
         delete?: never;
@@ -2537,24 +2463,10 @@ export interface paths {
         put?: never;
         /**
          * Verify Route
-         * @description Exact per-leg hazard check for a route this app never searched —
-         *     a user-drawn or otherwise already-fixed waypoint chain.
-         *
-         *     Unlike `/plan`, nothing here is routed, simplified, or approximated:
-         *     every leg of `body.waypoints`, EXACTLY as given, is checked against
-         *     the same hard hazard union `/plan` itself builds (same depth/margin/
-         *     air-draft rules — `hazard_indexes_for_bbox`, `_HARD_LATERAL_FLOOR_M`,
-         *     `cfg.air_draft_m`), via chartcore's own exact `verify_route` (no
-         *     `simplify_path` shortcutting, unlike `chartcore.resimplify_route` —
-         *     see that function's own docs for why this endpoint needed its own
-         *     entry point rather than reusing it: renumbering the caller's own legs
-         *     would silently break `flagged_legs`' own "same order as the request"
-         *     contract).
-         *
-         *     Only the HARD hazard union is checked — no TSS/fairway/buoyage/
-         *     caution/survey preference layer (those are soft cost terms for a
-         *     SEARCH to weigh, meaningless for a plain "does this exact line cross
-         *     charted danger" check) — `VerifyResponse.warnings` says so.
+         * @description Check every leg of ``waypoints``, exactly as given, against charted danger at
+         *     this draft: land, too shallow water, obstructions, prohibited areas and, with an
+         *     air draft set, bridges. Nothing is routed or simplified. Traffic lanes, fairways
+         *     and buoyage are not checked; ``warnings`` says so.
          */
         post: operations["verify_route_routing_verify_post"];
         delete?: never;
@@ -2609,9 +2521,8 @@ export interface paths {
         };
         /**
          * List Sources
-         * @description ``{"sources": [...]}`` — every imagery source this boat can draw,
-         *     baked or online, in ONE answer, replacing a client-side join of two
-         *     endpoints. Baked sets come first (offline-wins); see docs/architecture/satellite-routes.md.
+         * @description ``{"sources": [...]}``: every imagery source that can be drawn, baked or
+         *     online. Baked sets come first.
          */
         get: operations["list_sources_satellite_sources_get"];
         put?: never;
@@ -2648,10 +2559,9 @@ export interface paths {
         };
         /**
          * Search
-         * @description ``bbox``, if given, is ``"min_lon,min_lat,max_lon,max_lat"``. ``lat``/
-         *     ``lon``, given together, sort nearest-first from that point (see the
-         *     module docstring). A non-empty ``q`` lists an exact title match, then
-         *     marinas/harbours, ahead of the rest (``_rank_key``).
+         * @description ``bbox``, if given, is ``"min_lon,min_lat,max_lon,max_lat"``.
+         *     ``lat``/``lon``, given together, sort nearest-first from that point. A non-empty
+         *     ``q`` lists an exact title match, then marinas/harbours, ahead of the rest.
          */
         get: operations["search_search_get"];
         put?: never;
@@ -2674,9 +2584,7 @@ export interface paths {
         /**
          * Start Access Request
          * @description Ask the SignalK server for admin access: ``{"state": "PENDING",
-         *     "requestId"}``. ``clientId`` is minted once and persisted so a
-         *     re-request references the same device and SignalK's re-approval
-         *     works.
+         *     "requestId"}``. Approve it in SignalK's admin UI.
          */
         post: operations["start_access_request_signalk_access_request_post"];
         delete?: never;
@@ -2694,10 +2602,9 @@ export interface paths {
         };
         /**
          * Poll Access Request
-         * @description Poll a pending request; on approval, write the token to
-         *     credentials.json (0600) and return ``{"state": "COMPLETED", "approved"}``
-         *     — never the token itself. A 502 (box unreachable/expired) is never
-         *     softened into a 200.
+         * @description Poll a pending request. On approval the token is stored on the server and the
+         *     answer is ``{"state": "COMPLETED", "approved"}``, never the token itself. 502 =
+         *     SignalK unreachable, or the request expired.
          */
         get: operations["poll_access_request_signalk_access_request__request_id__get"];
         put?: never;
@@ -2719,12 +2626,10 @@ export interface paths {
         put?: never;
         /**
          * Acknowledge Collision
-         * @description Acknowledge our closestApproach notifications on the SignalK server,
-         *     so every display and the MFD go quiet (docs/architecture/cpa-backend.md).
-         *     Only ids that are OURS and still unacknowledged in the live snapshot are
-         *     sent: this is not a general "ack anything on the bus" door, and SignalK
-         *     answers a repeat ACK with an error. 503 = config (no SignalK / no write
-         *     access), 502 = the box did not answer, 409 = SignalK said no.
+         * @description Acknowledge our closestApproach notifications on the SignalK server, so every
+         *     display goes quiet. Only ids that are ours and still unacknowledged are sent.
+         *     503 = no SignalK or no write access, 502 = SignalK did not answer, 409 = SignalK
+         *     refused.
          */
         post: operations["acknowledge_collision_signalk_collision_ack_post"];
         delete?: never;
@@ -2744,11 +2649,9 @@ export interface paths {
         put?: never;
         /**
          * Silence Collision
-         * @description Silence our closestApproach notifications on the SignalK server: the
-         *     sound stops on every display, the alarm stays up. SignalK's silence has
-         *     no timer; the collision publisher re-arms it after ``MUTE_S`` (2 min).
-         *     Same filtering and errors as the ACK — an already-silenced or ACKed id
-         *     is skipped, because SignalK refuses a repeat.
+         * @description Silence our closestApproach notifications on the SignalK server: the sound
+         *     stops on every display, the alarm stays up. Re-armed after 2 minutes. Same
+         *     filtering and errors as the acknowledge route.
          */
         post: operations["silence_collision_signalk_collision_silence_post"];
         delete?: never;
@@ -2766,10 +2669,8 @@ export interface paths {
         };
         /**
          * List Paths
-         * @description Enumerate the boat's SignalK paths for the dashboard widget picker
-         *     (the live delta stream only carries already-subscribed paths, so it
-         *     can't supply this catalogue). SignalK disabled/unreachable is an
-         *     EMPTY list, not an error — the picker still accepts freeform paths.
+         * @description The boat's SignalK paths, for the dashboard widget picker. An empty list, not
+         *     an error, when SignalK is disabled or unreachable.
          */
         get: operations["list_paths_signalk_paths_get"];
         put?: never;
@@ -2791,8 +2692,8 @@ export interface paths {
         put?: never;
         /**
          * Acknowledge Shallow
-         * @description Acknowledge our shallow-water notification on the SignalK server
-         *     (:mod:`mivnav.shallow`) — same contract and errors as the collision ACK.
+         * @description Acknowledge our shallow-water notification on the SignalK server. Same errors
+         *     as the collision one.
          */
         post: operations["acknowledge_shallow_signalk_shallow_ack_post"];
         delete?: never;
@@ -2812,8 +2713,8 @@ export interface paths {
         put?: never;
         /**
          * Silence Shallow
-         * @description Silence our shallow-water notification on the SignalK server; re-armed
-         *     by the publisher after ``MUTE_S``, like the collision alarm.
+         * @description Silence our shallow-water notification on the SignalK server. Re-armed after
+         *     2 minutes.
          */
         post: operations["silence_shallow_signalk_shallow_silence_post"];
         delete?: never;
@@ -2831,8 +2732,7 @@ export interface paths {
         };
         /**
          * Get State
-         * @description One-shot snapshot. Not what the app uses — it is what makes the
-         *     connection inspectable with curl from the boat's shell.
+         * @description One-shot snapshot of the live data, for curl and debugging.
          */
         get: operations["get_state_signalk_state_get"];
         put?: never;
@@ -2875,10 +2775,8 @@ export interface paths {
         };
         /**
          * Get Update
-         * @description The newest release and the updater's status — what the Software
-         *     panel polls (every 2 s while an update runs; the lookup is cached, so
-         *     polling never re-asks GitHub). Offline is an ``error`` string, never a
-         *     failed request.
+         * @description The newest release and the updater's status, for polling. The GitHub lookup
+         *     is cached. Offline is an ``error`` string, never a failed request.
          */
         get: operations["get_update_system_update_get"];
         put?: never;
@@ -2942,10 +2840,8 @@ export interface paths {
         };
         /**
          * Text
-         * @description Serve one S-57 external text description (`TXTDSC`/`NTXTDS`) referenced
-         *     by a feature. `name` is chart data, untrusted — see `_resolve_text_file`
-         *     for the path-safety contract. A licensed set's notes are its chart data
-         *     too: registered devices only, like its tiles.
+         * @description Serve one S-57 external text description (`TXTDSC`/`NTXTDS`) referenced by a
+         *     feature. A licensed set's notes are for registered devices only, like its tiles.
          */
         get: operations["text_text__set_id___name__get"];
         put?: never;
@@ -2965,8 +2861,7 @@ export interface paths {
         };
         /**
          * Themes
-         * @description Every theme, in display order. See the module docstring for why this
-         *     is an array.
+         * @description Every theme, as an array in display order.
          */
         get: operations["themes_themes_get"];
         put?: never;
@@ -2986,8 +2881,7 @@ export interface paths {
         };
         /**
          * Themes Css
-         * @description The chrome half, as real CSS — see :mod:`mivnav.features.themes.css`
-         *     for why that half cannot be JSON the client interprets.
+         * @description The interface colours of every theme, as CSS.
          */
         get: operations["themes_css_themes_css_get"];
         put?: never;
@@ -3007,11 +2901,9 @@ export interface paths {
         };
         /**
          * Tile All
-         * @description Composite every subscribed o-charts set into one tile (#qwxtvtwo);
-         *     PMTiles sets stay reachable only via their own `/tiles/{set_id}/...`.
-         *     Registered BEFORE `/tiles/{set_id}/...` or a set named "all" would shadow it.
-         *     403 for a browser that is not a registered device while a licensed set
-         *     is installed — it uses `/tiles/free` instead.
+         * @description One tile composited from every subscribed o-charts set. PMTiles sets have
+         *     their own `/tiles/{set_id}/...`. 403 for a browser that is not a registered
+         *     device while a licensed set is installed; use `/tiles/free` instead.
          */
         get: operations["tile_all_tiles_all__z___x___y__get"];
         put?: never;
@@ -3031,11 +2923,9 @@ export interface paths {
         };
         /**
          * Tile Free
-         * @description Like `/tiles/all`, over the sets that are not licensed (the CC0
-         *     freenauticalchart.net ones) — what an unregistered device draws. A
-         *     separate URL, not a per-cookie answer at `/tiles/all`: URL-keyed tile
-         *     caches (the Service Worker's) would otherwise keep one device's answer
-         *     for the other. Same shadowing rule as `/tiles/all`.
+         * @description Like `/tiles/all`, over the sets that are not licensed: what an unregistered
+         *     device draws. A separate URL, so URL-keyed tile caches never keep one device's
+         *     answer for another.
          */
         get: operations["tile_free_tiles_free__z___x___y__get"];
         put?: never;
@@ -3072,10 +2962,9 @@ export interface paths {
         };
         /**
          * Track
-         * @description The vessel's track over the last ``hours`` (or, with ``all=true``,
-         *     all of it) as separate lines, oldest first — a line ends wherever the
-         *     record has a hole. ``complete: false`` means past days are still being
-         *     fetched: ask again. See docs/architecture/track-route.md.
+         * @description The vessel's track over the last ``hours`` (or, with ``all=true``, all of it)
+         *     as separate lines, oldest first; a line ends where the record has a hole.
+         *     ``complete: false`` means past days are still being fetched: ask again.
          */
         get: operations["track_track_get"];
         put?: never;
@@ -3095,9 +2984,9 @@ export interface paths {
         };
         /**
          * Providers
-         * @description The history providers the SignalK box has registered, for the
-         *     settings dropdown, and which one ``track.history_provider`` names
-         *     (``null`` = SignalK's default). Same status codes as ``GET /track``.
+         * @description The history providers SignalK has registered, and which one
+         *     ``track.history_provider`` names (``null`` = SignalK's default). Same status
+         *     codes as ``GET /track``.
          */
         get: operations["providers_track_providers_get"];
         put?: never;
@@ -3142,8 +3031,6 @@ export interface components {
         /**
          * ActiveLeg
          * @description What the boat is following: a route, and the waypoint ``GO`` selected.
-         *     No ``mode`` field (#yprzuqtt) — SignalK derives the target/line
-         *     distinction from the waypoint's index alone; see docs/architecture/route-storage-signalk.md.
          */
         ActiveLeg: {
             /** Route Id */
@@ -3232,9 +3119,8 @@ export interface components {
         };
         /**
          * DatasetPutBody
-         * @description The declared side of a dataset. ``dataset_id`` comes from the path,
-         *     not the body. ``params`` is validated below against that provider's
-         *     ``IngestSpec.params_model``.
+         * @description The declared side of a dataset. ``params`` is validated against the
+         *     provider's own model.
          */
         DatasetPutBody: {
             /** Implementation */

@@ -18,9 +18,8 @@ settings profiles.
     PUT    /config/layouts/{name}   save (create or replace)
     DELETE /config/layouts/{name}
 
-See docs/architecture/config-api-design.md for why PATCH not PUT, secret
-handling, why config changes apply without a restart, and why layouts have
-no `/default` sub-resource the way profiles do.
+PATCH, not PUT: a client sends only what it changes. Config changes apply without a
+restart.
 """
 
 from __future__ import annotations
@@ -76,20 +75,21 @@ def get_config(runtime: Runtime = Depends(get_runtime)) -> dict:
 def patch_config(
     patch: dict[str, Any] = Body(...), runtime: Runtime = Depends(get_runtime)
 ) -> dict:
-    """Merge a partial config in and persist it."""
+    """Merge a partial config into the stored one and save it. Takes effect at once."""
     try:
         config = runtime.patch_config(patch)
     except ConfigInUse as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     except ConfigError as e:
-        # Shape/range complaints only; never echo the patch itself, on principle.
+        # Shape/range complaints only; never echo the patch itself, which may hold a
+        # secret.
         raise HTTPException(status_code=422, detail=str(e)) from e
     return _payload(runtime, config)
 
 
 @router.post("/reload")
 def reload_config(runtime: Runtime = Depends(get_runtime)) -> dict:
-    """Re-read the config file — for an operator who hand-edited it."""
+    """Re-read the config file after editing it by hand."""
     try:
         config = runtime.reload_config()
     except ConfigError as e:
@@ -125,9 +125,7 @@ def put_profile(
 ) -> dict:
     """Save a profile under ``name``, creating or replacing it.
 
-    The body *is* the settings object and is stored verbatim — the backend
-    does not model the frontend's display fields and has no opinion about
-    them (see mivnav.config.profiles).
+    The body is the settings object itself, stored verbatim and not validated.
     """
     try:
         return runtime.profiles.save(name, settings)
@@ -142,15 +140,15 @@ def delete_profile(name: str, runtime: Runtime = Depends(get_runtime)) -> Respon
     return Response(status_code=204)
 
 
-# `/{name}/default`, not a sibling `/config/profiles/default`: a profile may
-# be *named* "default", which would collide with a sibling route. See
-# docs/architecture/config-api-design.md.
+# `/{name}/default`, not a sibling `/config/profiles/default`: a profile may be
+# named "default".
 
 
 @router.put("/profiles/{name}/default")
 def set_default_profile(name: str, runtime: Runtime = Depends(get_runtime)) -> dict:
-    """Anoint ``name`` as the boat-wide default, replacing any previous
-    one. 404 if the profile does not exist — a default cannot dangle."""
+    """Make ``name`` the boat-wide default, replacing any previous one. 404 if the
+    profile does not exist.
+    """
     if not runtime.profiles.set_default(name):
         raise HTTPException(status_code=404, detail=f"unknown profile {name!r}")
     return {"default": name}
@@ -158,15 +156,13 @@ def set_default_profile(name: str, runtime: Runtime = Depends(get_runtime)) -> d
 
 @router.delete("/profiles/{name}/default")
 def clear_default_profile(name: str, runtime: Runtime = Depends(get_runtime)) -> Response:
-    """Clear the default if ``name`` is the one currently anointed.
-    Idempotent — 204 whether or not it was."""
+    """Clear the default if it is ``name``. Idempotent: 204 either way."""
     runtime.profiles.clear_default(name)
     return Response(status_code=204)
 
 
-# -- dashboard/band widget layouts -----------------------------------------
-# Profiles' twin: same NamedBlobStore, same verbs, no /default (see
-# docs/architecture/config-api-design.md).
+# -- dashboard/band widget layouts ----------------------------------------- Same
+# NamedBlobStore and verbs as profiles, without a default.
 
 
 @router.get("/layouts")
@@ -190,10 +186,8 @@ def put_layout(
 ) -> dict:
     """Save a layout under ``name``, creating or replacing it.
 
-    The body *is* the arrangement object (the device's `enabled`/`bands`/
-    `dashboard` slice) and is stored verbatim — the backend does not model
-    the frontend's widget/band shape and has no opinion about it (see
-    mivnav.config.profiles).
+    The body is the arrangement object itself (`enabled`/`bands`/`dashboard`),
+    stored verbatim and not validated.
     """
     try:
         return runtime.layouts.save(name, arrangement)

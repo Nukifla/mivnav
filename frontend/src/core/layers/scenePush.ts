@@ -1,17 +1,18 @@
-// Per-frame coalescing + dedup + a target-rate throttle for the SignalK push.
+// Per-frame coalescing, dedup and a target-rate throttle for the SignalK push.
 // Without these, ~73 targets put 73% of scripting time under
-// `socket.onmessage` (measured). See docs/architecture/scene-push-throttle.md.
-//
-// Lives apart from the canvas/DOM-touching `signalkShips.ts` so it is
-// unit-testable directly (bun shares one module registry per run).
+// `socket.onmessage`.
+// Apart from the canvas/DOM-touching `signalkShips.ts` so it is unit-testable
+// directly.
 
 import type { Map as MLMap } from "maplibre-gl";
 import type { FeatureCollection } from "geojson";
 import { whenCalm } from "../shell/motion/busy";
 
-/** Minimum interval between two pushes of the big ~73-target source, in ms.
- * ~2.5 Hz: AIS targets move slowly, and it's > the 300ms MapLibre symbol
- * fade so a fade always finishes before the next push. */
+/**
+ * Minimum interval between two pushes of the big target source, in ms. ~2.5 Hz:
+ * AIS targets move slowly, and it is longer than the 300ms MapLibre symbol
+ * fade, so a fade always finishes before the next push.
+ */
 export const AIS_TARGET_THROTTLE_MS = 400;
 
 /** How a frame is scheduled. Injected in tests for a deterministic frame. */
@@ -24,8 +25,10 @@ export const defaultScheduler: FrameScheduler = (cb) => {
   else setTimeout(cb, 0);
 };
 
-/** A monotonic-ish millisecond clock. Injected in tests to control the throttle
- * without real time. */
+/**
+ * A millisecond clock. Injected in tests to control the throttle without real
+ * time.
+ */
 export type Clock = () => number;
 
 /** performance.now where there is one, Date.now otherwise. */
@@ -48,16 +51,19 @@ export interface DataSource {
   setData(data: FeatureCollection): void;
 }
 
-/** What one frame draws, built ONCE per frame from the latest state: the two
+/**
+ * What one frame draws, built once per frame from the latest state: the two
  * sources (absent while a style reload is mid-flight) and the collections to
- * put in them, plus an optional side effect (the SAR rotor start/stop). */
+ * put in them, plus an optional side effect (the SAR rotor start/stop).
+ */
 export interface ScenePayload {
   own: DataSource | undefined;
   tgt: DataSource | undefined;
-  /** The small CPA-figure source, deduped INDEPENDENTLY of `tgt`: it changes
-   * at own-ship (GPS) rate while `tgt` changes only at AIS rate, so a busy
-   * own-ship fix can re-push just this handful and skip the ~73-feature `tgt`
-   * reparse entirely. Optional so unit doubles can omit it. */
+  /**
+   * The small CPA-figure source, deduped independently of `tgt`: it changes at
+   * own-ship (GPS) rate while `tgt` changes only at AIS rate. Optional so unit
+   * doubles can omit it.
+   */
   cpa?: DataSource | undefined;
   ownData: FeatureCollection;
   /** This and `cpaData` may be getters: they are read only when pushed. */
@@ -88,7 +94,7 @@ interface PushState {
   urgent: boolean;
   /** Clock time of the last target `setData`; the throttle measures from here. */
   tgtFlushAt: number;
-  /** A trailing target flush is already scheduled — don't stack another. */
+  /** A trailing target flush is already scheduled: don't stack another. */
   tgtTrailing: boolean;
   clock: Clock;
   timer: TimerScheduler;
@@ -96,10 +102,12 @@ interface PushState {
 
 const states = new WeakMap<MLMap, PushState>();
 
-/** Forget the last-pushed GeoJSON so the next flush refills the sources even
- * when unchanged — called when a style reload re-creates the sources EMPTY,
- * else a stale "already pushed this" leaves the chart bare until something
- * next moves. Also resets the target throttle so the refill isn't deferred. */
+/**
+ * Forget the last-pushed GeoJSON so the next flush refills the sources even
+ * when unchanged. Called when a style reload re-creates the sources empty;
+ * otherwise the chart stays bare until something next moves. Also resets the
+ * target throttle so the refill isn't deferred.
+ */
 export function invalidateScenePush(map: MLMap): void {
   const s = states.get(map);
   if (s) {
@@ -144,16 +152,18 @@ function flush(s: PushState): void {
   });
 }
 
-/** Push the CPA figures and, rate limited to one push per
- * `AIS_TARGET_THROTTLE_MS`, the big target source, with a single trailing timer
- * armed to flush the LATEST snapshot at the window boundary if one lands
- * inside it. */
+/**
+ * Push the CPA figures and, rate limited to one push per
+ * `AIS_TARGET_THROTTLE_MS`, the big target source. A push landing inside the
+ * window arms a single trailing timer that flushes the latest snapshot at the
+ * boundary.
+ */
 function pushRest(s: PushState): void {
   const payload = s.rest;
   s.rest = undefined;
   if (!payload?.tgt) return;
 
-  // Deduped on its own key: on an own-ship-only move this is the ONLY source
+  // Deduped on its own key: on an own-ship-only move this is the only source
   // that changes, so the big `tgt` source below skips.
   if (payload.cpa && payload.cpaData) {
     const cpaJson = JSON.stringify(payload.cpaData);
@@ -173,8 +183,8 @@ function pushRest(s: PushState): void {
       s.tgtFlushAt = now;
       s.urgent = false;
     } else if (!s.tgtTrailing) {
-      // Inside the window: arm ONE trailing flush at the boundary, re-running
-      // the latest producer for whatever the freshest snapshot is by then.
+      // Inside the window: arm one trailing flush at the boundary, re-running
+      // the latest producer.
       s.tgtTrailing = true;
       const wait = AIS_TARGET_THROTTLE_MS - (now - s.tgtFlushAt);
       s.timer(() => {
@@ -189,13 +199,14 @@ function pushRest(s: PushState): void {
   payload.after?.();
 }
 
-/** Queue a scene push, coalesced to at most one build + push per frame,
- * deduped against the last-drawn collections, target source throttled per
+/**
+ * Queue a scene push, coalesced to at most one build + push per frame, deduped
+ * against the last-drawn collections, target source throttled per
  * `AIS_TARGET_THROTTLE_MS`. `produce` runs at most once per frame, on the
- * LATEST call's closure, so a superseded delta is never built.
- *
+ * latest call's closure, so a superseded delta is never built.
  * `scheduler`/`clock`/`timer` are injectable so tests can drive frames and
- * timing deterministically. */
+ * timing.
+ */
 export function scheduleScenePush(
   map: MLMap,
   produce: () => ScenePayload,

@@ -6,14 +6,12 @@ import { paletteColors } from "./colors";
 import { poly, type AddLayer, type ChartLayer } from "./expr";
 import { DEFAULT_SETTINGS } from "./settings";
 
-// WRECKS' icon-image/text-field pick (S2, S52CondRules.cpp:525-616): a baked
-// `sym` (wreck-non-dangerous/wreck-hull_showing, foul) wins; otherwise depth_value (ALWAYS baked
-// by chartcore — real VALSOU, or its own CATWRK/WATLEV default table when
-// VALSOU is absent) picks DANGER51/52, with 'Wk' alongside. tyvwupuk: keying
-// the depth pick on `has(VALSOU)` instead of `!has(sym)` left wrecks with
-// neither a resolvable sym (its CATWRK/WATLEV pair didn't match one — D1,
-// chartcore/src/derive/hazards.rs) nor a real VALSOU with an empty icon-image
-// AND an empty text-field — invisible on the chart.
+// WRECKS' icon-image/text-field pick (ochartsng (GPLv2)
+// S52CondRules.cpp:525-616): a baked `sym`
+// (wreck-non-dangerous/wreck-hull_showing, foul) wins; otherwise depth_value
+// picks DANGER51/52, with 'Wk' alongside. chartcore always bakes depth_value:
+// the VALSOU, or its own CATWRK/WATLEV default when that is absent. Keyed on
+// `!has(sym)`, not `has(VALSOU)`, so a wreck with neither still gets a symbol.
 
 function wrecksSymLayer(): ChartLayer {
   let layer: ChartLayer | undefined;
@@ -62,7 +60,7 @@ function evalNumber(expr: unknown, props: Record<string, unknown>): number {
   return r.value.evaluate({ zoom: 12 } as never, { properties: props } as never) as unknown as number;
 }
 
-describe("WRECKS symbol pick — every variant gets SOME icon, none get icon-less text", () => {
+describe("WRECKS symbol pick — every variant gets some icon, none get icon-less text", () => {
   const layer = wrecksSymLayer();
   const icon = layer.layout!["icon-image"];
   const text = layer.layout!["text-field"];
@@ -83,7 +81,7 @@ describe("WRECKS symbol pick — every variant gets SOME icon, none get icon-les
     expect(evalText(text, deep)).toBe("Wk");
   });
 
-  test("the previously-invisible gap: no sym AND no VALSOU still gets DANGER51/52 + 'Wk', via chartcore's always-baked depth_value fallback", () => {
+  test("no sym and no VALSOU still gets DANGER51/52 + 'Wk', via chartcore's always-baked depth_value fallback", () => {
     const props = { depth_value: -15 }; // chartcore's CATWRK/WATLEV-fallback default
     expect(evalIcon(icon, props)).not.toBe("");
     expect(evalIcon(icon, props)).toBe("DANGER51");
@@ -96,47 +94,27 @@ describe("WRECKS symbol pick — every variant gets SOME icon, none get icon-les
     expect(evalText(text, props)).toBe("");
   });
 
-  // lppokvtq: QUASOU=7 ("depth unknown") used to add a separate WRECKS07
-  // overbar layer stacked on whatever else the wreck drew. That symbol was a
-  // raster bar sitting at the top of a 32x24 canvas, so once free-standing
-  // artwork became centre-anchored it floated detached ABOVE the 16x6/16x16
-  // wreck it was meant to overline. User decision: drop the bar and let the
-  // wreck wear the dangerous-wreck symbol instead — which is also
-  // what the CATWRK default does.
+  // A wreck of unknown depth (QUASOU=7) wears the dangerous-wreck symbol, which
+  // is also what the CATWRK default does.
   test("QUASOU=7 wears wreck-dangerous, outranking any baked sym", () => {
     const props = { quasou7: 1, sym: "wreck-hull_showing", depth_value: -15 };
     expect(evalIcon(icon, props)).toBe("wreck-dangerous");
   });
 
   test("a QUASOU=7 wreck that would otherwise promote gets wreck-dangerous, not ISODGR51", () => {
-    // The danger arm is written FIRST, but WRECKS' own predicate already
-    // vetoes on quasou7 (isolatedDanger.ts: "a wreck of unknown depth is not
-    // an isolated danger"), so the two arms cannot both be live. Pinning it
-    // here because the arm order alone looks like the opposite claim.
+    // The danger arm is written first, but WRECKS' own predicate already vetoes
+    // on quasou7 (isolatedDanger.ts: a wreck of unknown depth is not an
+    // isolated danger), so the two arms cannot both be live.
     const props = { quasou7: 1, depth_value: 3, encl_drval1: 10, VALSOU: 3 };
     expect(evalIcon(icon, props)).toBe("wreck-dangerous");
   });
 });
 
-// yqxkluqv: a small light with a baked `sym` (flare/QUESMRK1 — VALNMR<10, or
-// directional; chartcore derive/lights.rs) draws a real S-52 SVG symbol
-// again, NOT the annulus rkmzlpxy replaced it with and NOT the old raster
-// atlas crop either.
-//
-// wvrlupqx retargeted the flare from the old IHO-extracted chartsymbols.xml
-// vectors onto chartcore's icon catalogue (`sym` = `light/<colourword>`).
-// `icon-image` used to BRANCH on top of that — QUESMRK1 (directional) had no
-// equivalent and was routed to a second, static-SVG loader under an
-// `s52svg_` id namespace — and the whole thing was then palette-prefixed.
-//
-// Both are gone. chartcore serves QUESMRK1 as a placeholder, so there is one
-// loader and one id namespace; and ids are palette-neutral, so there is no
-// prefix. THE REGRESSION THIS BLOCK USED TO FLAG IS FIXED: `dusk_light/red`
-// used to be produced by the style and then explicitly REFUSED by
-// `isAtonIconCandidate`, so the flare drew nothing at all on the palette a
-// mariner actually uses at night. The id is now `light/red` on every palette
-// and the theme supplies the colour (colors.ts's `iconRoleColors` ->
-// atonIcons.ts's role substitution).
+// A small light with a baked `sym` (flare/QUESMRK1: VALNMR<10, or directional;
+// chartcore derive/lights.rs) draws its S-52 symbol from chartcore's icon
+// catalogue (`sym` = `light/<colourword>`). One loader and one id namespace;
+// ids are palette-neutral and the theme supplies the colour (colors.ts's
+// `iconRoleColors` -> atonIcons.ts's role substitution).
 function lightsSymLayer(settings = DEFAULT_SETTINGS): ChartLayer {
   let layer: ChartLayer | undefined;
   const add: AddLayer = (_prio, sourceLayer, l) => {
@@ -153,7 +131,7 @@ describe("-lights-sym: one chartcore id, unchanged by the palette", () => {
     expect(evalIcon(icon, { sym: "light/red" })).toBe("light/red");
   });
 
-  test("QUESMRK1 is no longer special-cased into a second loader's namespace", () => {
+  test("QUESMRK1 is not special-cased into a second loader's namespace", () => {
     const icon = lightsSymLayer().layout!["icon-image"];
     expect(evalIcon(icon, { sym: "QUESMRK1" })).toBe("QUESMRK1");
   });
@@ -164,22 +142,17 @@ describe("-lights-sym: one chartcore id, unchanged by the palette", () => {
       for (const sym of ["light/generic", "light/yellow", "QUESMRK1"]) {
         const id = evalIcon(icon, { sym });
         expect(id).toBe(sym);
-        // The other half of the fix: the id the style emits is one the loader
-        // will actually fetch. It was the pair — a prefixed id AND a
-        // predicate that rejected prefixed ids — that made the symbol vanish.
+        // The id the style emits is one the loader will fetch.
         expect(isAtonIconCandidate(id as string)).toBe(true);
       }
     }
   });
 });
 
-// szrwnlum: `-lights-star`, the position star for the converse population —
-// the lights that draw NO icon of their own (all-round range ring, sector
-// arc), whose position was previously marked by nothing at all. chartcore
-// bakes the pick as `sym_star` (derive/lights.rs); this layer only has to
-// draw it, centred and upright. What this test actually guards is that it did
-// NOT get folded into `-lights-sym`, which rotates and offsets its icon like
-// the flare it was built for.
+// `-lights-star`: the position star for lights that draw no icon of their own
+// (all-round range ring, sector arc). chartcore bakes the pick as `sym_star`
+// (derive/lights.rs); this layer draws it, centred and upright. It must stay
+// separate from `-lights-sym`, which rotates and offsets its icon.
 describe("-lights-star: the ring/arc position star", () => {
   function lightsStarLayer(settings = DEFAULT_SETTINGS): ChartLayer {
     let layer: ChartLayer | undefined;
@@ -196,16 +169,15 @@ describe("-lights-star: the ring/arc position star", () => {
     expect(layer.filter).toEqual(["has", "sym_star"]);
     for (const sym_star of ["light-major", "light-minor"]) {
       expect(evalIcon(layer.layout!["icon-image"], { sym_star })).toBe(sym_star);
-      // and the id is one the on-demand /api/icons loader will actually fetch
+      // and the id is one the on-demand /api/icons loader will fetch
       expect(isAtonIconCandidate(sym_star)).toBe(true);
     }
   });
 
   test("centred and upright — no flare rotation, offset or anchor", () => {
-    // The star needs none of
-    // these; `-lights-sym` declares all three, which is exactly why the star
-    // cannot ride that layer. `icon-anchor` absent = MapLibre's "center",
-    // which is also where chartcore anchors free-standing artwork.
+    // The star needs none of these; `-lights-sym` declares all three.
+    // `icon-anchor` absent = MapLibre's "center", which is also where chartcore
+    // anchors free-standing artwork.
     const layout = lightsStarLayer().layout!;
     expect(layout["icon-rotate"]).toBeUndefined();
     expect(layout["icon-offset"]).toBeUndefined();
@@ -220,11 +192,9 @@ describe("-lights-star: the ring/arc position star", () => {
   });
 });
 
-// xlvpzzmn: `icon-rotate`. ORIENT wins outright; otherwise the middle of the
-// sector; otherwise a fixed angle per colour, the common case.
-// COLOUR arrives on the wire as a string always (chartcore's
-// `AttrValue::StrList`, verified against a real ingested tile, not just unit
-// tests); a number works too.
+// `icon-rotate`: ORIENT wins outright; otherwise the middle of the sector;
+// otherwise a fixed angle per colour, the common case. COLOUR arrives as a
+// string (chartcore's `AttrValue::StrList`); a number works too.
 describe("-lights-sym: icon-rotate", () => {
   const rotate = () => lightsSymLayer().layout!["icon-rotate"];
 
@@ -254,22 +224,14 @@ describe("-lights-sym: icon-rotate", () => {
   test("no ORIENT/SECTR, no COLOUR (or any other colour, or a multi-colour list): 45", () => {
     expect(evalNumber(rotate(), { sym: "light/generic" })).toBe(45);
     expect(evalNumber(rotate(), { sym: "light/yellow", COLOUR: "1" })).toBe(45);
-    // Multi-colour list, comma-joined on the wire (chartcore's join_list) —
-    // matches neither the "3" nor "4" check, same as the reference.
+    // Multi-colour list, comma-joined (chartcore's join_list): matches neither
+    // the "3" nor "4" check, same as the reference.
     expect(evalNumber(rotate(), { sym: "light/generic", COLOUR: "1,3" })).toBe(45);
   });
 });
 
-// The restricted-group boundary `bcol` match (PRIO.RESTRICTED_BOUNDARY):
-// CHGRD (FAIRWY/MARCUL, and PIPARE's pre-existing benign-product case) and
-// CHBLK (FERYRT's CATFRY=2 case) were both missing at first — silently
-// falling through to the CHMGD default. Locked in here since no test
-// previously exercised this match at all. TRFCF (PILBOP's own Plain-row dash
-// colour) added the same way, this task's own slice.
-//
-// (De-duplicated: this file briefly carried this exact describe block twice,
-// a mechanical land-time artifact from two divergent history branches
-// wanting the identical suite — see plkptvku's own "Slice 9 attempt" note.)
+// The restricted-group boundary `bcol` match (PRIO.RESTRICTED_BOUNDARY): each
+// colour needs its own arm, or it silently falls through to the CHMGD default.
 function restrictedBdyLayer(): ChartLayer {
   let layer: ChartLayer | undefined;
   const add: AddLayer = (_prio, sourceLayer, l) => {
@@ -319,20 +281,18 @@ describe("restricted-group boundary bcol -> line-color match", () => {
     }
   });
 
-  test("filter is poly, not '!= Point' — MARCUL/FERYRT also have a genuine Line row (./waterways.ts), which must NOT double-draw here", () => {
+  test("filter is poly, not '!= Point' — MARCUL/FERYRT also have a Line row (./waterways.ts), which must not double-draw here", () => {
     expect(restrictedBdyLayer().filter).toEqual(poly);
     expect(pilbopBdyLayer().filter).toEqual(poly);
   });
 });
 
-// FAIRWY's centred symbol is the one member of the restricted-group symbol
-// loop whose LUP passes a bearing to the symbol: `SY(FAIRWY51,ORIENT)`
-// (TRAFIC 1-3) / `SY(FAIRWY52,ORIENT)` (TRAFIC 4), chartsymbols.xml RCID
-// 32090-32093. chartcore only bakes `sym` when ORIENT is present at all
-// (derive::restricted::fairway_sym), and ORIENT rides the tile untouched
-// (no `render_only_keep` arm for FAIRWY, and the synthetic label point
-// carries the same tags) — so the whole rotation was lost in the style,
-// which emitted icon-image only. Regression guard for that.
+// FAIRWY's centred symbol is the one member of the restricted-group symbol loop
+// whose LUP passes a bearing to the symbol: `SY(FAIRWY51,ORIENT)` (TRAFIC 1-3)
+// / `SY(FAIRWY52,ORIENT)` (TRAFIC 4), chartsymbols.xml RCID 32090-32093.
+// chartcore only bakes `sym` when ORIENT is present
+// (derive::restricted::fairway_sym), and ORIENT reaches the tile untouched, so
+// the style must rotate the icon.
 function symLayer(cls: string): ChartLayer {
   let layer: ChartLayer | undefined;
   const add: AddLayer = (_prio, sourceLayer, l) => {
@@ -348,8 +308,8 @@ describe("FAIRWY centred symbol honours ORIENT", () => {
     const rotate = symLayer("FAIRWY").layout!["icon-rotate"];
     expect(evalNumber(rotate, { sym: "FAIRWY51", ORIENT: 135 })).toBe(135);
     expect(evalNumber(rotate, { sym: "FAIRWY52", ORIENT: 47.5 })).toBe(47.5);
-    // no ORIENT means chartcore baked no `sym` either, so nothing draws —
-    // but the expression must still evaluate rather than error
+    // no ORIENT means no baked `sym` either, so nothing draws, but the
+    // expression must still evaluate
     expect(evalNumber(rotate, { sym: "FAIRWY51" })).toBe(0);
   });
 

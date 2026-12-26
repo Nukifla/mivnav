@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""/catalog and /tiles — serve pre-baked PMTiles chart sets.
+"""/catalog and /tiles: serve pre-baked PMTiles chart sets and on-demand o-charts
+sets.
 
-See docs/architecture/chart-tiles-serving.md for the caching model,
-404-vs-missing semantics, and the /tiles/all union route.
+Free tiles carry an ETag; licensed ones are never stored. An address with no tile is
+a cacheable empty answer, an unknown set a 404.
 """
 
 from __future__ import annotations
@@ -50,11 +51,10 @@ CACHE_CONTROL = "public, no-cache"
 # A cached negative (empty tile, unknown set) becomes a tile-shaped hole that
 # outlives a transient condition; `no-store` forbids caching it at all.
 NO_STORE = "no-store"
-# Licensed o-charts content (o-charts policy: no unencrypted copies at rest).
-# `private, no-store` keeps it out of the browser's HTTP cache and the Service
-# Worker's tile cache (tileCache.ts refuses `no-store`), so the only client
-# copy is MapLibre's RAM cache. No ETag/304 either: a 304 implies the client
-# kept a copy. See docs/ocharts-licence-compliance-plan.md, W2.
+# Licensed o-charts content must not be stored unencrypted. `private, no-store`
+# keeps it out of the browser's HTTP cache and the Service Worker's tile cache
+# (tileCache.ts refuses `no-store`). No ETag/304 either: a 304 implies the client
+# kept a copy.
 LICENSED_NO_STORE = "private, no-store"
 MVT_CONTENT_TYPE = "application/vnd.mapbox-vector-tile"
 TEXT_SUFFIX = ".TXT"
@@ -140,9 +140,8 @@ def _accepts_gzip(request: Request) -> bool:
     return accepts_gzip_header(request.headers.get("accept-encoding", ""))
 
 
-# poi/satellite serve-side surface factored out of duplicated code; lives
-# here (not kernel-level mivnav.feature) since .importlinter forbids kernel
-# importing mivnav.api. See docs/architecture/chart-tiles-serving.md.
+# The poi/satellite serving surface. Lives here, not in mivnav.feature, since the
+# kernel may not import mivnav.api (.importlinter).
 
 _T = TypeVar("_T")
 
@@ -176,10 +175,10 @@ def build_pmtiles_router(
     catalog_salt: Callable[[], str] = lambda: "",
     include_catalog: bool = True,
 ) -> APIRouter:
-    """Build ``GET <prefix>/catalog``, ``/tiles/{id}/{z}/{x}/{y}`` and
-    ``DELETE <prefix>/sets/{id}``. ``store_dep`` MUST be passed unwrapped —
-    tests key ``app.dependency_overrides`` off that exact object. See
-    docs/architecture/chart-tiles-serving.md."""
+    """Build ``GET <prefix>/catalog``, ``/tiles/{id}/{z}/{x}/{y}`` and ``DELETE
+    <prefix>/sets/{id}``. ``store_dep`` must be passed unwrapped: tests key
+    ``app.dependency_overrides`` off that exact object.
+    """
     router = APIRouter(prefix=prefix)
 
     if include_catalog:
@@ -281,9 +280,8 @@ def catalog(
             "sequence": cs.sequence,
             "tiles": f"/tiles/{cs.id}/{{z}}/{{x}}/{{y}}",
             "vector_layers": cs.metadata.get("vector_layers", []),
-            # Tells the frontend a pmtiles vs on-demand o-charts set apart —
-            # own MapLibre source vs shared /tiles/all union. See
-            # docs/architecture/chart-tiles-serving.md#catalog-kind-field
+            # A pmtiles set gets its own MapLibre source; on-demand o-charts sets
+            # share /tiles/all.
             "kind": "pmtiles",
         }
         for cs in sets.values()
@@ -295,10 +293,8 @@ def catalog(
         entries.extend(e for e in ocharts.catalog_entries() if e["id"] not in taken)
     except Exception:  # noqa: BLE001
         log.exception("o-charts catalog scan failed")
-    # `kind` must be folded into the digest, not just the body, or a client
-    # cached from before `kind` existed 304s forever onto a pre-`kind`
-    # response — see docs/architecture/chart-tiles-serving.md#catalog-kind-field
-    # `licensed` likewise (it arrived later than `kind`, same hazard).
+    # `kind` and `licensed` must be in the digest, not just the body, or a client
+    # that cached the response before those fields existed gets 304s forever.
     digest = hashlib.sha1(
         ";".join(
             f"{e['id']}:{e['sequence']}:{e['kind']}:{e.get('licensed', False)}" for e in entries
@@ -341,12 +337,10 @@ def cells_at(
     ocharts: OchartsService = Depends(get_ocharts),
     gate: DeviceGate = Depends(get_device_gate),
 ) -> CellsAt:
-    """The union cells charting (lon, lat), finest first — what the map's
-    overscale / "zoom in for detail" badge reads its compilation scale from.
-    `free` mirrors `/tiles/free`: licensed sets left out. A screen that may
-    not see the licensed sets gets the `free` answer whatever it asked (not
-    a 403: the badge keeps working on the free charts). Header data only,
-    no decode; not cached (the answer follows the installed sets)."""
+    """The union cells charting (lon, lat), finest first. `free` leaves licensed
+    sets out, like `/tiles/free`; a screen that may not see the licensed sets always
+    gets the `free` answer. Not cached.
+    """
     if not free and _licensed_refusal(gate, ocharts, request) is not None:
         free = True
     response.headers["Cache-Control"] = NO_STORE
@@ -360,11 +354,10 @@ def debug_cells(
     ocharts: OchartsService = Depends(get_ocharts),
     gate: DeviceGate = Depends(get_device_gate),
 ) -> Response:
-    """DEBUG: every o-charts cell's coverage as GeoJSON for the client's
-    "Cell coverage" overlay toggle. One Feature per cell; not cached, not
-    on the serve path. `free` leaves the licensed sets out, as on
-    `/cells/at`; they are left out anyway for a screen that may not see
-    them (their headers are o-charts data too)."""
+    """Debug: every o-charts cell's coverage as GeoJSON, one Feature per cell. Not
+    cached. `free` leaves the licensed sets out; they are left out anyway for a
+    screen that may not see them.
+    """
     show_licensed = not free and _licensed_refusal(gate, ocharts, request) is None
     features: list[dict] = []
     for cs in ocharts.sets().values():
@@ -413,11 +406,10 @@ def tile_all(
     ocharts: OchartsService = Depends(get_ocharts),
     gate: DeviceGate = Depends(get_device_gate),
 ) -> Response:
-    """Composite every subscribed o-charts set into one tile (#qwxtvtwo);
-    PMTiles sets stay reachable only via their own `/tiles/{set_id}/...`.
-    Registered BEFORE `/tiles/{set_id}/...` or a set named "all" would shadow it.
-    403 for a browser that is not a registered device while a licensed set
-    is installed — it uses `/tiles/free` instead."""
+    """One tile composited from every subscribed o-charts set. PMTiles sets have
+    their own `/tiles/{set_id}/...`. 403 for a browser that is not a registered
+    device while a licensed set is installed; use `/tiles/free` instead.
+    """
     _require_device(gate, ocharts, request)
     return _ocharts_tile_all(ocharts, z, x, y, request)
 
@@ -430,11 +422,10 @@ def tile_free(
     request: Request,
     ocharts: OchartsService = Depends(get_ocharts),
 ) -> Response:
-    """Like `/tiles/all`, over the sets that are not licensed (the CC0
-    freenauticalchart.net ones) — what an unregistered device draws. A
-    separate URL, not a per-cookie answer at `/tiles/all`: URL-keyed tile
-    caches (the Service Worker's) would otherwise keep one device's answer
-    for the other. Same shadowing rule as `/tiles/all`."""
+    """Like `/tiles/all`, over the sets that are not licensed: what an unregistered
+    device draws. A separate URL, so URL-keyed tile caches never keep one device's
+    answer for another.
+    """
     return _ocharts_tile_union(ocharts, z, x, y, request, free_only=True)
 
 
@@ -531,8 +522,9 @@ def _contained(base: Path, candidate: Path, depth: int) -> bool:
 
 def _resolve_text_file(directory: Path, name: str) -> Path | None:
     """Map an untrusted ``TXTDSC``/``NTXTDS`` filename onto a path inside
-    `directory`, or `None` if not a plain ``*.TXT`` file within the set.
-    See docs/architecture/chart-tiles-serving.md for the path-safety contract."""
+    `directory`, or `None` if not a plain ``*.TXT`` file within the set. Symlinks
+    that leave the set are refused.
+    """
     if name != Path(name).name:  # separators, parent refs, or an absolute path
         return None
     if Path(name).suffix.upper() != TEXT_SUFFIX:
@@ -567,10 +559,9 @@ def text(
     ocharts: OchartsService = Depends(get_ocharts),
     gate: DeviceGate = Depends(get_device_gate),
 ) -> Response:
-    """Serve one S-57 external text description (`TXTDSC`/`NTXTDS`) referenced
-    by a feature. `name` is chart data, untrusted — see `_resolve_text_file`
-    for the path-safety contract. A licensed set's notes are its chart data
-    too: registered devices only, like its tiles."""
+    """Serve one S-57 external text description (`TXTDSC`/`NTXTDS`) referenced by a
+    feature. A licensed set's notes are for registered devices only, like its tiles.
+    """
     licensed = False
     if store.get(set_id) is None:
         ocs = ocharts.get(set_id)
@@ -609,9 +600,8 @@ def text(
     )
 
 
-# /icons: ATON symbols rendered on demand, replacing a pre-baked spritesheet
-# — see chartcore's icons::pack doc and docs/architecture/chart-tiles-serving.md
-# (incl. why the ETag hashes the SVG, not chartcore's crate version).
+# /icons: ATON symbols rendered on demand (chartcore's icons::pack). The ETag hashes
+# the SVG itself, so it changes whenever the drawing does.
 ICON_CONTENT_TYPE = "image/svg+xml"
 # Revalidate via ETag every request, not a blind max-age: the browser's own
 # HTTP cache is unreachable from JS, so a stale max-age can't be busted.
@@ -636,8 +626,9 @@ def _render_icon(key: str, roles: bool = False) -> tuple[str, str] | None:
 @router.get("/icons/{key:path}")
 def icon(key: str, request: Request, roles: bool = False) -> Response:
     """Render one ATON symbol as a pivot-centred SVG (key e.g. `BOYSHP/4/1/3,1`).
-    `?roles=1` swaps in `#fe00XX` role sentinels. A 404 is ORDINARY — the
-    frontend also probes here for non-ATON names; not logged."""
+    `?roles=1` swaps in `#fe00XX` role sentinels. 404 for a key that names no
+    symbol, which is normal: the frontend probes here.
+    """
     key = key.removesuffix(".svg")
     if not key or len(key) > ICON_KEY_MAX_LEN:
         raise HTTPException(status_code=404, detail="no such icon")
@@ -708,13 +699,12 @@ def _ocharts_tile_all(service: OchartsService, z: int, x: int, y: int, request: 
 def _ocharts_tile_union(
     service: OchartsService, z: int, x: int, y: int, request: Request, free_only: bool
 ) -> Response:
-    """Serve the unified `/tiles/all` (or `/tiles/free`) tile. `/tiles/all` is
-    always `private, no-store`, even with no licensed set installed: it is the
-    licensed union by definition, the server RAM cache absorbs the re-fetches,
-    and one rule is simpler than a per-install one. `/tiles/free` keeps its
-    ETag, which versions on service.union_version() (every subscribed set's
-    id+sequence), kept in lockstep with the RAM tile-cache key in
-    OchartsService._tile_all/_tile_free."""
+    """Serve the unified `/tiles/all` (or `/tiles/free`) tile. `/tiles/all` is always
+    `private, no-store`, even with no licensed set installed: it is the licensed
+    union by definition. `/tiles/free` keeps its ETag, which versions on
+    service.union_version() (every subscribed set's id+sequence), kept in lockstep
+    with the RAM tile-cache key in OchartsService._tile_all/_tile_free.
+    """
     digest = hashlib.sha1(
         ";".join(f"{set_id}-{seq}" for set_id, seq in service.union_version(free_only)).encode()
     ).hexdigest()[:16]

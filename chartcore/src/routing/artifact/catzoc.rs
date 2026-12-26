@@ -1,81 +1,44 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §3.4 — `CATZOC` as a HORIZONTAL and a VERTICAL allowance, not only a
-//! soft cost.
+//! `CATZOC` as a horizontal and a vertical allowance.
 //!
-//! The existing algorithms (`routing::preference::
-//! build_low_confidence_survey_union`) read `M_QUAL`/`CATZOC` purely as a
-//! soft "prefer better-surveyed water" term. v3 §3.4's complaint is that
-//! this throws away the half of the information that is a HARD constraint
-//! input: a zone-of-confidence grade is a stated position and depth
-//! uncertainty, so a charted hazard inside a CATZOC-C zone may genuinely
-//! be up to 500m away from where it is drawn, and a charted depth may be
-//! up to `2.00m + 5%` shallower than printed.
+//! A zone-of-confidence grade states a position and depth uncertainty: a
+//! charted hazard in a CATZOC-C zone may be 500 m from where it is drawn, and
+//! a charted depth up to `2.00 m + 5%` shallower than printed.
+//! `super::constraints` buffers hard-blocking geometry by
+//! [`CatzocAllowance::horizontal_m`] and applies
+//! [`CatzocAllowance::effective_depth_m`] before every depth comparison.
 //!
-//! This module owns that table and nothing else. [`ArtifactConstraints`]
-//! (`super::constraints`) applies [`CatzocAllowance::horizontal_m`] as a
-//! real per-feature BUFFER on hard-blocking geometry, and
-//! [`CatzocAllowance::effective_depth_m`] before every
-//! `required_depth` comparison.
+//! Where the IHO table gives no figure:
 //!
-//! # Judgment calls (v3 leaves these open — §3.4's table says only
-//! "worse than C" for D, and "treat as D" for U)
-//!
-//! * **D / U / absent horizontal = 1000m** — twice C's 500m. There is no
-//!   IHO figure for D at all (the S-57 ZOC table's D row is literally
-//!   "worse than C"), so any number here is a choice; 2×C is the smallest
-//!   choice that is still unambiguously "worse than C" rather than
-//!   "C with extra steps". **This is large enough to close a great deal of
-//!   real inshore water at `Full`** — which is exactly what v3 §25 open
-//!   decision #1 warns about ("Full application ... will close a great
-//!   deal of Danish inshore water where CATZOC is B or worse"), not a bug
-//!   in this table. `Half`/`DepthOnly`/`Off` exist for that.
-//! * **D / U / absent depth allowance = C's numbers** (`2.00m + 5%`),
-//!   NOT a further-inflated figure. Depth allowance is subtracted from a
-//!   charted depth, and inflating it without evidence would start
-//!   rejecting deep, perfectly safe water on a chart that merely never
-//!   recorded its survey grade — a far more common case than a genuinely
-//!   D-grade survey. The horizontal figure has no such failure mode (it
-//!   only ever grows a hazard that is already charted), which is why the
-//!   two are treated differently rather than both scaled together.
-//! * **Absent `M_QUAL` is treated as `U`**, not as "no allowance" — the
-//!   same "absence is not evidence of the safe case" posture
-//!   `routing::hazards`' own missing-`VERCLR` rule and
-//!   `routing::preference`'s own `CATZOC`-less `M_QUAL` rule already take.
+//! - D, U and absent, horizontal: 1000 m, twice C's. Large enough to close a
+//!   lot of inshore water at `Full`; `Half`/`DepthOnly`/`Off` exist for that.
+//! - D, U and absent, depth: C's figure. Inflating it would reject deep, safe
+//!   water on a chart that merely never recorded its survey grade.
+//! - No `M_QUAL` at all counts as `U`, not as "no allowance".
 
-/// How much of §3.4's allowance actually gets applied — v3 §25 open
-/// decision #1, exposed as a query option (`RoutingConfig.
-/// artifact_catzoc_allowance_mode`) rather than decided here.
+/// How much of the allowance gets applied
+/// (`RoutingConfig.artifact_catzoc_allowance_mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatzocMode {
-    /// Both the horizontal buffer and the depth allowance, at the table's
-    /// own figures. The default — the doc's own lean, and the safer
-    /// default for an algorithm whose whole selling point is a stricter
-    /// hard-constraint set.
+    /// Both the horizontal buffer and the depth allowance, at the table's own
+    /// figures.
     Full,
     /// Both, halved.
     Half,
-    /// The depth allowance only; no horizontal buffering at all. The
-    /// cheapest mode by a wide margin — buffering every hard-blocking
-    /// polygon by hundreds of metres is real geometry work, a depth
-    /// subtraction is one float op.
+    /// The depth allowance only; no horizontal buffering at all. The cheapest
+    /// mode by a wide margin, as it does no geometry work.
     DepthOnly,
-    /// Neither — matches what the existing `raster`/`graph` algorithms do
-    /// today (CATZOC as a soft cost only).
+    /// Neither.
     Off,
 }
 
 impl CatzocMode {
     /// Parse the wire value (`RoutingConfig.artifact_catzoc_allowance_mode`'s
-    /// `Literal["full", "half", "depth_only", "off"]`). Anything
-    /// unrecognised falls back to [`CatzocMode::Full`] — the permissive-
-    /// default posture `Cell::buoyage_penalty`'s own `parse_iala_region`
-    /// already established for an enum the Python side's own `Literal`
-    /// validates before this is ever reached, except that here the
-    /// fallback is deliberately the *strictest* option rather than the
-    /// most common one: a typo must never silently weaken a safety
-    /// constraint.
+    /// `Literal["full", "half", "depth_only", "off"]`). Anything unrecognised
+    /// falls back to [`CatzocMode::Full`], the strictest: a typo must not
+    /// weaken a safety constraint.
     pub fn parse(s: &str) -> CatzocMode {
         match s {
             "half" => CatzocMode::Half,
@@ -124,26 +87,20 @@ impl CatzocAllowance {
         depth_fraction: 0.0,
     };
 
-    /// The charted depth a `required_depth` comparison should actually
-    /// use: `charted - (fixed + fraction × charted)`.
+    /// The charted depth a `required_depth` comparison should use: `charted -
+    /// (fixed + fraction × charted)`.
     ///
-    /// The proportional term is taken on the charted depth's own
-    /// magnitude clamped at zero, so a NEGATIVE charted depth (a drying
-    /// height, which S-57 does encode — see `derive::hazards`' own
-    /// `depth_value` defaults, which produce `-15.0` for an "unknown,
-    /// assume dangerous" wreck) is made no *shallower* by the percentage
-    /// term than it already is. Without the clamp, `-15.0` at 5% would be
-    /// nudged 0.75m DEEPER, i.e. safer — exactly the wrong direction for
-    /// an allowance whose whole job is conservatism.
+    /// The proportional term uses the charted depth clamped at zero. A
+    /// negative depth is a drying height (`derive::hazards` gives `-15.0` to a
+    /// wreck of unknown depth), and without the clamp the percentage would
+    /// make it deeper.
     pub fn effective_depth_m(&self, charted_depth_m: f64) -> f64 {
         charted_depth_m - (self.depth_fixed_m + self.depth_fraction * charted_depth_m.max(0.0))
     }
 }
 
-/// The base (unscaled) table, keyed by the S-57 `CATZOC` enumeration:
-/// `1`=A1, `2`=A2, `3`=B, `4`=C, `5`=D, `6`=U — the same domain
-/// `routing::preference::CATZOC_LOW_CONFIDENCE_MIN` already documents as
-/// checked directly against the real `s57expectedinput.csv` table.
+/// The base (unscaled) table, keyed by the S-57 `CATZOC` enumeration: `1`=A1,
+/// `2`=A2, `3`=B, `4`=C, `5`=D, `6`=U.
 fn base_allowance(catzoc: Option<i64>) -> CatzocAllowance {
     match catzoc {
         Some(1) => CatzocAllowance {
@@ -277,9 +234,8 @@ mod tests {
 
     #[test]
     fn a_drying_height_is_never_made_deeper_by_the_percentage_term() {
-        // -15.0 is a real value `derive::hazards` emits for an
-        // unknown-depth wreck. A naive `charted * fraction` would ADD
-        // 0.75m of depth to it.
+        // `derive::hazards` emits -15.0 for an unknown-depth wreck. A naive
+        // `charted * fraction` would add 0.75 m of depth to it.
         let c = allowance(Some(4), CatzocMode::Full);
         let eff = c.effective_depth_m(-15.0);
         assert!(eff <= -15.0, "must not get deeper: {eff}");

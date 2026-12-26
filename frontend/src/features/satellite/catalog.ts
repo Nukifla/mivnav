@@ -1,6 +1,6 @@
-// `fetchSatelliteSourceList` is CONSUMPTION (unified baked+online, see
-// docs/architecture/satellite-routes.md); `fetchSatelliteSources` is
-// CONFIGURATION, read only by the dataset-declare form.
+// `fetchSatelliteSourceList` is consumption (baked and online in one list);
+// `fetchSatelliteSources` is configuration, read only by the dataset-declare
+// form.
 
 import { createSignal, onCleanup, type Accessor } from "solid-js";
 import type { SatelliteSource, SatelliteSourceInfo } from "./sources";

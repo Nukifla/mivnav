@@ -7,17 +7,16 @@ import {
   type HazardClass,
 } from "./isolatedDanger";
 
-// The predicate lives once and is consumed two ways — plain TS in the info
-// panel, a MapLibre expression in the style. The point of the shared definition
-// is that the two can NEVER disagree, so the load-bearing test evaluates both
-// forms over the same inputs and asserts they always give the same answer.
+// The predicate is consumed two ways: plain TS in the info panel, a MapLibre
+// expression in the style. This evaluates both forms over the same inputs and
+// asserts they always give the same answer.
 
-/** A minimal evaluator for exactly the expression nodes isolatedDangerExpr
- * emits (`all`, `has`, `get`, `<=`, `>=`, `to-boolean`, `!`). It stands in for
- * MapLibre's own — small enough to trust, and its whole job is to reproduce
- * MapLibre's "missing get is absent, comparison over it is false" semantics so
- * the cross-check is honest. Anything unexpected throws, so a changed shape
- * fails loudly rather than passing vacuously. */
+/**
+ * A minimal evaluator for the expression nodes isolatedDangerExpr emits (`all`,
+ * `has`, `get`, `<=`, `>=`, `to-boolean`, `!`). It reproduces MapLibre's
+ * "missing get is absent, comparison over it is false" semantics. Anything
+ * unexpected throws, so a changed shape can't pass vacuously.
+ */
 function evalExpr(node: Expr | number | string | boolean, props: Record<string, unknown>): unknown {
   if (!Array.isArray(node)) return node;
   const [op, ...args] = node;

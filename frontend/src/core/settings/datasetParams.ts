@@ -1,4 +1,4 @@
-// see docs/architecture/dataset-list.md (`datasetParams.ts`: the per-provider params contract)
+// The contract for a provider's own params form in the dataset editor.
 import type { Component } from "solid-js";
 import type { Region } from "./regions";
 
@@ -7,14 +7,12 @@ import type { Region } from "./regions";
  * provider's own message, same posture as `regions.tsx`'s `RegionForm`. */
 export interface DatasetParamsProps {
   provider: string;
-  /** Reactive `DatasetConfig.mode`; see docs/architecture/dataset-list.md. */
+  /** Reactive `DatasetConfig.mode`. */
   mode: "bake" | "live-cache";
-  /** Which backing of a multi-backing provider (`null` if only one);
-   * see docs/architecture/dataset-list.md. */
+  /** Which backing of a multi-backing provider (`null` if only one). */
   implementation: string | null;
   onImplementationChange: (value: string | null) => void;
-  /** Reactive selected region, `undefined` if none;
-   * see docs/architecture/dataset-list.md. */
+  /** Reactive selected region, `undefined` if none. */
   region?: Region;
   value: Record<string, unknown>;
   onChange: (value: Record<string, unknown>) => void;

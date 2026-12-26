@@ -1,17 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """freenauticalchart.net as a chart source.
 
-Everything here is offline: the version check and the download both run
-through an ``httpx.MockTransport`` serving a zip built from the committed
-fixture cell (``backend/data/fnc/DE6OSTIM.S57``, CC0 — see that
-directory's ``SOURCE.txt``), so the suite never touches the network.
+Offline: the version check and the download both run through an ``httpx.MockTransport``
+serving a zip built from the committed fixture cell (``backend/data/fnc/DE6OSTIM.S57``,
+CC0 — see that directory's ``SOURCE.txt``).
 
-The fixture is a *real* published cell rather than a synthesized one
-(``senc_fixture.py`` covers that case) precisely because the two things
-worth pinning here are facts about the real archive: that the ``.S57``
-files are OSENC underneath, and that renaming them is what makes the
-existing o-charts serving path able to open them at all.
-"""
+The fixture is a published cell rather than a synthesized one, because the tests pin
+facts about the real archive: its ``.S57`` files are OSENC underneath, and have to be
+renamed before the o-charts serving path can open them. """
 
 from __future__ import annotations
 
@@ -71,8 +67,7 @@ def service(tmp_path: Path) -> OchartsService:
         sets_dir=tmp_path / "sets",
         daemon_dir=tmp_path / "daemon",
         work_dir=tmp_path / "work",
-        # No S-52 lookup data (#P0-S52-AMBIENT), matching the other o-charts
-        # fixtures — nothing here renders.
+        # No S-52 lookup data, like the other o-charts fixtures: nothing here renders.
         s52_path=tmp_path / "no-s52-data",
         warm_overview=False,
     )
@@ -107,9 +102,8 @@ def install(
 
 
 def test_published_cell_is_osenc_under_an_s57_name(tmp_path: Path) -> None:
-    """The whole integration rests on this: FNC's ``.S57`` files are SENC
-    streams, so chartcore can read them — but only once renamed, because it
-    classifies cells by extension (``ChartKind::from_path``)."""
+    """FNC's ``.S57`` files are SENC streams that chartcore can read, but only once
+    renamed, because it classifies cells by extension (``ChartKind::from_path``)."""
     assert fnc.is_osenc(FIXTURE)
     assert chartcore.chart_kind(str(FIXTURE)) is None, "an .S57 name is not a kind chartcore knows"
 
@@ -127,22 +121,19 @@ def test_published_cell_is_osenc_under_an_s57_name(tmp_path: Path) -> None:
 
 
 def test_fixture_carries_sectored_lights() -> None:
-    """Why this cell was chosen. The other committed chart fixture,
-    US5OAKIQ, has zero sectored lights (CLAUDE.md), which left sector work
-    with no real data to test against.
+    """The other committed chart fixture, US5OAKIQ, has no sectored lights, so this cell
+    covers them.
 
-    Counted at the OSENC record level — ``FEATURE_ATTRIBUTE`` (65) of
-    length 17 carrying SECTR1 (attribute 136) as an f64 (value type 2).
-    That deliberately stops at "the cell contains sector data": asserting
-    rendered arcs needs S-52 lookup data and belongs in the serving tests.
-    """
+    Counted at the OSENC record level — ``FEATURE_ATTRIBUTE`` (65) of length 17 carrying
+    SECTR1 (attribute 136) as an f64 (value type 2). Rendered arcs need S-52 lookup data
+    and belong in the serving tests. """
     record = struct.pack("<HIHB", 65, 17, 136, 2)
     assert FIXTURE.read_bytes().count(record) >= 5
 
 
 def test_normalize_leaves_a_non_osenc_s57_alone(tmp_path: Path) -> None:
-    """A genuine ISO-8211 cell under the same extension must not be
-    renamed into a SENC it is not — it stays put and is simply not a cell."""
+    """A real ISO-8211 cell under the same extension must not be renamed into a SENC; it
+    stays put and is not a cell."""
     chart_dir = tmp_path / "fnc-de"
     chart_dir.mkdir()
     (chart_dir / "REAL.S57").write_bytes(b"00123 3LE1 0900073   " + b"\x00" * 64)
@@ -223,15 +214,12 @@ def test_update_retires_the_superseded_edition(service: OchartsService) -> None:
 def test_newest_edition_wins_even_when_a_retire_failed(
     service: OchartsService, monkeypatch
 ) -> None:
-    """``retire_previous`` only warns when a directory will not delete, so
-    two editions *can* end up installed. The update check must still read
-    the newest one's ETag — reading a stale one makes ``update_available``
-    permanently false, and the boat silently stops being offered updates.
+    """``retire_previous`` only warns when a directory will not delete, so two editions
+    can end up installed. The update check must read the newest one's ETag, or
+    ``update_available`` would never be true again.
 
-    Pinned with a date whose *name* sorts before the older edition's, so an
-    ordering by directory name would fail this and an ordering by the
-    marker's own date passes.
-    """
+    The newer edition's directory name sorts before the older one's here, so ordering by
+    name fails and ordering by the marker's date passes. """
     install(service, make_zip("2026-07-19"))
     monkeypatch.setattr(fnc.shutil, "rmtree", _refuse)
     install(service, make_zip("2026-01-05"), etag=ETAG_2, last_modified=LM_2)
@@ -255,8 +243,8 @@ def _refuse(*_a, **_kw):
 def test_failed_update_leaves_the_installed_edition_intact(
     service: OchartsService,
 ) -> None:
-    """A broken download must not cost the boat its working charts — the
-    old set is retired only after the new one passes its header scan."""
+    """A broken download must not remove working charts: the old set is retired only
+    after the new one passes its header scan."""
     install(service, make_zip("2026-07-19"))
 
     buf = io.BytesIO()
@@ -272,8 +260,8 @@ def test_failed_update_leaves_the_installed_edition_intact(
 
 
 def test_reinstalling_the_same_edition_is_refused(service: OchartsService) -> None:
-    """The installer's no-overwrite invariant still holds — the dated name
-    is what keeps successive editions from tripping it, not a bypass."""
+    """The installer never overwrites; the dated names keep successive editions
+    apart."""
     install(service, make_zip())
     st = install(service, make_zip())
     assert st["state"] == "error"
@@ -285,9 +273,9 @@ def test_reinstalling_the_same_edition_is_refused(service: OchartsService) -> No
 
 @pytest.fixture()
 def offline(monkeypatch) -> None:
-    """No route in this suite may reach freenauticalchart.net: pin the
-    client the routes construct to a mock transport that only knows the DE
-    zip, so an NL HEAD fails the way an unreachable publisher would."""
+    """No route in this suite may reach freenauticalchart.net: the routes' client gets a
+    mock transport that only knows the DE zip, so an NL HEAD fails like an unreachable
+    publisher."""
     zip_bytes = make_zip()
 
     def handler(request: httpx.Request) -> httpx.Response:

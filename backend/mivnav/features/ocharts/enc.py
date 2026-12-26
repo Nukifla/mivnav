@@ -1,26 +1,22 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Free official ENC (S-57) charts from the public catalogues OpenCPN's
-chart downloader uses — the catalogue half: which catalogues exist, what
-charts each lists, fetched when the sailor browses them (downloading
-charts needs the internet anyway; a short-lived cache only saves refetching
-while browsing). Installing them is :mod:`.enc_install`.
+"""Free official ENC (S-57) charts from the public catalogues OpenCPN's chart
+downloader uses: which catalogues exist and what charts each lists, fetched when
+someone browses them. Installing them is :mod:`.enc_install`.
 
 The list of catalogues is OpenCPN's own ``chart_sources.xml``
-(plugins/chartdldr_pi/data/, GPLv2), fetched on demand. Only ENC catalogues are offered (no raster, CM93,
-S-63 or anything encrypted).
+(plugins/chartdldr_pi/data/, GPLv2), fetched on demand. Only ENC catalogues are
+offered (no raster, CM93, S-63 or anything encrypted).
 
-The catalogue XML comes in three shapes, all handled the way chartdldr_pi
-reads them (src/chartcatalog.cpp, ``ChartCatalog::ParseNoaaFullXml``):
+The catalogue XML comes in three shapes, all handled the way chartdldr_pi reads them
+(src/chartcatalog.cpp, ``ChartCatalog::ParseNoaaFullXml``):
 
-- ``EncProductCatalog*`` — NOAA: one ``<cell>`` per ENC cell, with
-  edition/update numbers, zip size and coverage polygons.
-- ``RncProductCatalog*`` — the chartcatalogs project (European inland
-  ENCs, …): one ``<chart>`` per zip, which may hold many cells; only a
-  zip date to tell versions apart, no size, no coverage.
-- ``IENC*ProductCatalog`` — US Army Corps of Engineers inland ENCs: one
-  ``<Cell>`` per cell, an edition, a posting date and a bounding box.
-
-See docs/architecture/enc-catalogues.md.
+- ``EncProductCatalog*``: NOAA. One ``<cell>`` per ENC cell, with edition/update
+  numbers, zip size and coverage polygons.
+- ``RncProductCatalog*``: the chartcatalogs project (European inland ENCs, …). One
+  ``<chart>`` per zip, which may hold many cells; only a zip date to tell versions
+  apart, no size, no coverage.
+- ``IENC*ProductCatalog``: US Army Corps of Engineers inland ENCs. One ``<Cell>``
+  per cell, an edition, a posting date and a bounding box.
 """
 
 from __future__ import annotations

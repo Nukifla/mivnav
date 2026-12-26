@@ -1,16 +1,10 @@
 /**
- * `mivnavBuild.ts` — the pure status helpers, and the build controller's
- * poll loop.
+ * `mivnavBuild.ts`: the pure status helpers, and the build controller's poll
+ * loop, driven directly (no DOM) with injected seams so it is deterministic
+ * and instant.
  *
- * The controller is driven directly (no DOM) with injected seams so the
- * poll loop is deterministic and instant, the same way `signalkAccess` /
- * `serverConfig` are tested. The build panel component itself
- * (`routing.tsx`'s `MivnavBuild`) is a thin fetch-driven renderer,
- * exercised through the app like its `DatasetList` / `PoiData` siblings.
- *
- * NB: needs `--conditions=browser` (the `test` script passes it) so
- * solid-js's reactive build runs — a bare `bun test` would resolve the
- * SSR build and pass vacuously.
+ * NB: needs `--conditions=browser` (the `test` script passes it): a bare `bun
+ * test` would resolve solid-js's SSR build and pass vacuously.
  */
 
 import { describe, expect, test } from "bun:test";

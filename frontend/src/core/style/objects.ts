@@ -1,5 +1,5 @@
-// Every chart object the other modules don't draw — racons, leading lines,
-// pontoons, lakes, … — from one tile layer. What each looks like is decided in
+// Every chart object the other modules don't draw (racons, leading lines,
+// pontoons, lakes, …) from one tile layer. What each looks like is decided in
 // chartcore (derive/objects.rs); here its plain facts are only painted.
 
 import type { ExpressionSpecification as Expr } from "maplibre-gl";

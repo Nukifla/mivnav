@@ -2,13 +2,9 @@
 // detail record (GET /api/poi/mivport/details/{set}/{ref}), merging mivport's
 // own attributes over OpenStreetMap's, and turning them into the sections,
 // rows, chips, wind-protection rose, reviews and photo credits the panel
-// shows. No DOM, no Solid — ./MivportDetail.tsx renders what this builds.
+// shows. No DOM, no Solid; ./MivportDetail.tsx renders what this builds.
 //
-// The presentation (sections, labels, units, value wording, fuel prices with
-// the date they were set, the graded rose) follows the poi-testclient's
-// place details (form.js `placeDetails`, `rowText`, `roseSvg`).
-//
-// Every value is user-edited data: it only ever reaches a TEXT node, and only
+// Every value is user-edited data: it only ever reaches a text node, and only
 // http(s) URLs (plus tel:/mailto: built here) become links.
 
 import type { MivportPhoto, MivportPlaceDetail, MivportReview } from "./types";
@@ -23,7 +19,7 @@ export function mivportDetailUrl(setId: string, ref: string): string {
 }
 
 /**
- * Read one place's baked detail. Offline-first: served from the boat's own
+ * Read one place's baked detail. Offline-first: served from the server's own
  * bake. Rejects with prose fit for the panel (`InfoNote.load` contract): the
  * panel shows the message verbatim.
  */
@@ -416,11 +412,11 @@ function plain(key: string, v: unknown): string | undefined {
 }
 
 /**
- * The place's details, grouped like the mivport test client: Berthing /
- * Anchoring (depth, length, bottom, holding, the shelter rose), Facilities /
- * Fuel (yes/no chips, prices with currency and set date), Fees & payment,
- * Access, Contact & hours, and More (OSM's chart note, capacity, reference
- * links, any attribute added since). Empty sections are left out.
+ * The place's details, grouped: Berthing / Anchoring (depth, length, bottom,
+ * holding, the shelter rose), Facilities / Fuel (yes/no chips, prices with
+ * currency and set date), Fees & payment, Access, Contact & hours, and More
+ * (OSM's chart note, capacity, reference links, any attribute not listed).
+ * Empty sections are left out.
  */
 export function mivportSections(d: MivportPlaceDetail, opts: FormatOpts = {}): DetailSection[] {
   const a = placeAttrs(d);
@@ -529,9 +525,9 @@ export function reviewMeta(r: MivportReview, opts: FormatOpts = {}): string | un
 }
 
 /**
- * Where to load a photo from: the boat's copy (a path relative to the API
+ * Where to load a photo from: the server's copy (a path relative to the API
  * root, served under `/api` like every backend path), else a remote http(s)
- * URL (`remote: true` — only loads while online). Anything else → undefined.
+ * URL (`remote: true`; only loads while online). Anything else → undefined.
  */
 export function photoSrc(url: unknown): string | undefined {
   const t = text(url);

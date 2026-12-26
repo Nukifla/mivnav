@@ -9,7 +9,7 @@
 The shapes follow the public conventions: INT 1 / IHO S-4 for the symbols,
 the IALA system for buoys and topmarks, S-57 for the shape numbers. Nothing
 is traced. The symbols traced from OpenCPN's chartsymbols.xml (they carry
-`data-source="official-plib"`) and the few written by hand are left alone.
+`data-source="opencpn-chartsymbols"`) and the few written by hand are left alone.
 
 Two kinds of drawing:
 

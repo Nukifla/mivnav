@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Notices as a dataset provider, config side: the first-start seed, the
-migration of the retired ``notices`` slice keys (``enabled``,
-``refresh_s``, ``include_greenland``) into a dataset, and the generic
-``PUT /datasets/{id}`` validating a notices dataset's regions/source."""
+"""Notices as a dataset provider, config side: the first-start seed, the migration of
+old ``notices`` keys (``enabled``, ``refresh_s``, ``include_greenland``) into a dataset,
+and ``PUT /datasets/{id}`` validating a notices dataset's regions/source."""
 
 from __future__ import annotations
 
@@ -79,7 +78,7 @@ def test_a_deleted_notices_dataset_stays_deleted(tmp_path):
     _write(path, {"notices": {"enabled": True, "refresh_s": 1800, "include_greenland": True}})
     store = ConfigStore(path)
     assert _notices(store)
-    store.patch({"datasets": []})  # the sailor deletes it (a write)
+    store.patch({"datasets": []})  # the user deletes it (a write)
     on_disk = json.loads(path.read_text())
     assert set(on_disk["notices"]) == {"base_url", "include_firing_areas", "cache_attachments"}
     assert _notices(ConfigStore(path)) == []

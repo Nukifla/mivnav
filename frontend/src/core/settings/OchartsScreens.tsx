@@ -1,6 +1,6 @@
-// Settings → Charts → Screens: which devices may show the boat's licensed
-// o-charts (at most five — core/ochartsDevice.ts), this screen's place among
-// them, and the way back into the registration prompt after it was closed.
+// Settings → Charts → Screens: which devices may show the licensed o-charts (at
+// most five — core/ochartsDevice.ts), this screen's place among them, and the
+// way back into the registration prompt after it was closed.
 
 import { Show, type Component } from "solid-js";
 import MonitorSmartphone from "lucide-solid/icons/monitor-smartphone";

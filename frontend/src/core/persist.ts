@@ -1,6 +1,6 @@
-// localStorage-backed signals for this device's preferences. Per-device,
-// deliberately: facts about the *boat* (SignalK location, installed charts)
-// belong to the always-on server instead, via serverConfig.ts.
+// localStorage-backed signals for this device's preferences. Facts about the
+// boat (SignalK location, installed charts) belong to the server instead, via
+// serverConfig.ts.
 
 import { createEffect, createSignal, type Accessor, type Setter } from "solid-js";
 
@@ -29,16 +29,18 @@ export function storedJson(key: string): unknown {
 
 export interface DeviceSettingOptions<T> {
   /** Turn stored JSON (or `undefined`, if missing/corrupt/migrate threw) into
-   * a valid `T`, field by field. MUST be total — not wrapped in a `try` on
+   * a valid `T`, field by field. Must be total — not wrapped in a `try` on
    * the happy path, so a throw here takes the app down with it. */
   coerce: (raw: unknown) => T;
-  /** Bump ONLY for a structural change `coerce` can't express alone (a
+  /** Bump only for a structural change `coerce` can't express alone (a
    * renamed/relocated field) — adding a field is already handled by `coerce`.
    * Defaults to 0 (unversioned); the sidecar is written only when > 0. */
   version?: number;
-  /** Reshape a payload from an older `version` before `coerce` sees it. A
-   * throw is swallowed and falls back to `coerce(undefined)` — a migration
-   * bug degrades to defaults, it doesn't brick the plotter. */
+  /**
+   * Reshape a payload from an older `version` before `coerce` sees it. A throw
+   * is swallowed and falls back to `coerce(undefined)` — a failed migration
+   * degrades to defaults.
+   */
   migrate?: (raw: unknown, from: number) => unknown;
 }
 
@@ -91,7 +93,7 @@ export function coerceBoolean(raw: unknown, fallback: boolean): boolean {
   return typeof raw === "boolean" ? raw : fallback;
 }
 
-/** A stored FINITE number, or `fallback` — `null`/`NaN`/`"12"` all fall back.
+/** A stored finite number, or `fallback` — `null`/`NaN`/`"12"` all fall back.
  * `Number.isFinite` is the floor of trust: a `jumpTo({ zoom: null })` is a
  * black screen, so a non-number on the way in becomes the default, not a crash. */
 export function coerceFiniteNumber(raw: unknown, fallback: number): number {

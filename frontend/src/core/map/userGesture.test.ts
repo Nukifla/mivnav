@@ -1,7 +1,6 @@
-// The map-gesture policy (docs/architecture/map-gesture-policy.md): 2+ fingers
-// is always MapLibre's pinch, and no background camera move may fire while a
-// person is touching or gesturing the chart (MapLibre's easeTo cancels every
-// in-flight gesture — the "can't pinch on the route / course line" bug).
+// The map-gesture policy: 2+ fingers is always MapLibre's pinch, and no
+// background camera move may fire while a person is touching or gesturing the
+// chart, because MapLibre's easeTo cancels every in-flight gesture.
 
 import { describe, expect, test } from "bun:test";
 import {
@@ -103,11 +102,10 @@ describe("createUserGestureState", () => {
     expect(s.active()).toBe(false);
   });
 
-  // MapLibre zooms on the render frame AFTER a wheel event (and after up to
-  // 40 ms of wheel-vs-trackpad detection); only that frame fires movestart. A
-  // follow recentre in between reset the scroll handler and the notch was
-  // lost — measured: `wheel`, the recentre's easeTo 43 ms later, no zoom.
-  test("a wheel event holds it BEFORE the zoom has started, then lets go by itself", () => {
+  // MapLibre zooms on the render frame after a wheel event (and after up to 40
+  // ms of wheel-vs-trackpad detection); only that frame fires movestart. A
+  // follow recentre in between resets the scroll handler and the notch is lost.
+  test("a wheel event holds it before the zoom has started, then lets go by itself", () => {
     let t = 1000;
     const s = createUserGestureState(() => t);
     expect(s.active()).toBe(false);
@@ -117,7 +115,7 @@ describe("createUserGestureState", () => {
     expect(s.active()).toBe(true);
     t += 1;
     expect(s.active()).toBe(false); // a wheel that moved nothing can't stick
-    // A running zoom is held by its own movestart…moveend, as before.
+    // A running zoom is held by its own movestart…moveend.
     s.wheel();
     s.movestart({ originalEvent: {} });
     t += 10 * WHEEL_HOLD_MS;
@@ -126,9 +124,9 @@ describe("createUserGestureState", () => {
     expect(s.active()).toBe(false);
   });
 
-  // The lost notch, measured: a wheel event 39 ms before the PREVIOUS notch's
-  // zoom ended. That moveend re-anchors the follow, whose recentre reset the
-  // scroll handler before the new notch had a frame.
+  // A wheel event can arrive just before the previous notch's zoom ends. That
+  // moveend re-anchors the follow, whose recentre would reset the scroll
+  // handler before the new notch had a frame.
   test("a moveend does not release the wheel hold: the next notch may already be waiting", () => {
     let t = 0;
     const s = createUserGestureState(() => t);
@@ -143,11 +141,10 @@ describe("createUserGestureState", () => {
     expect(s.active()).toBe(false);
   });
 
-  // "on pc when the "follow boat" button is on sometimes i cannot drag the
-  // screen around": MapLibre's drag-pan is only ARMED by the press; it fires
-  // no dragstart/movestart until the pointer moves, and a recentre in that
-  // gap reset it. The press itself has to hold the chart.
-  test("a pressed mouse button holds it BEFORE any drag has started", () => {
+  // MapLibre's drag-pan is only armed by the press; it fires no
+  // dragstart/movestart until the pointer moves, and a recentre in that gap
+  // resets it. So the press itself has to hold the chart.
+  test("a pressed mouse button holds it before any drag has started", () => {
     const s = createUserGestureState();
     s.press(mouse(1));
     expect(s.active()).toBe(true); // no movestart yet — the gap that lost drags
@@ -174,7 +171,7 @@ describe("createUserGestureState", () => {
     expect(s.active()).toBe(false);
   });
 
-  test("only the primary button holds; a moving pointer never TAKES the hold", () => {
+  test("only the primary button holds; a moving pointer never takes the hold", () => {
     const s = createUserGestureState();
     s.press(mouse(2)); // secondary: context menu, its mouseup may never arrive
     expect(s.active()).toBe(false);
@@ -252,14 +249,16 @@ describe("trackUserGestures", () => {
     expect(w.count()).toBe(0);
   });
 
-  test("a map with no tracker is never 'gesturing' (test doubles keep old behaviour)", () => {
+  test("a map with no tracker is never 'gesturing' (e.g. a test double)", () => {
     expect(userGestureActive({})).toBe(false);
   });
 });
 
 describe("background camera moves stand down during a gesture", () => {
-  /** A map whose projection puts every point far off screen, so the reveal
-   * warp WOULD fire. */
+  /**
+   * A map whose projection puts every point far off screen, so the reveal warp
+   * would fire.
+   */
   function warpMap() {
     const m = fakeMap();
     const eases: unknown[] = [];

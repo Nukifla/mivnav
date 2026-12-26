@@ -1,8 +1,8 @@
-# Deploying mivnav to the boat's Raspberry Pi (native arm64)
+# Deploying mivnav to a Raspberry Pi
 
 There are two kinds of install. Both run the same `mivnav.service` (backend +
-web UI on :8230) as the installing user, natively — no Docker, no GDAL, no
-qemu — and use the same config and data paths, so you can switch between them.
+web UI on :8230) as the installing user, without a container, and use the same
+config and data paths, so you can switch between them.
 
 | | Release install | Source install |
 |---|---|---|
@@ -13,7 +13,7 @@ qemu — and use the same config and data paths, so you can switch between them.
 | Updates | `update.sh` / Settings → Software, with automatic rollback | `git pull` + re-run, or `just deploy` again |
 
 The steps both share (S-52 tables, oexserverd, config bootstrap, unit
-rendering) live in `deploy/lib.sh`, so the two can't drift.
+rendering) live in `deploy/lib.sh`.
 
 ## Release installs
 
@@ -109,225 +109,142 @@ users must re-run the install one-liner once.
 
 ## Source installs
 
-`just deploy [target]` builds the frontend **on the dev box**, rsyncs the repo
-(backend + chartcore source + the built `frontend/dist`) to the Pi, builds the
-chartcore wheel **natively on the Pi** with `uv sync`, and installs one boot
-service that runs the backend directly. No Docker, no GDAL, no qemu.
+`just deploy [target]` builds the web UI on your computer, rsyncs the repo to
+the Pi, builds the chartcore wheel there and installs the service:
 
-    just deploy                 # default target pi@boat.local
-    just deploy pi@<host>       # override target
+    just setup-pi-deps pi@<host>    # once per Pi, before the first deploy
+    just deploy pi@<host>
 
-Idempotent: safe to run repeatedly. A second `just deploy` re-syncs, rebuilds
-the wheel (incrementally), and restarts the service — boat data is untouched
-(it all lives in native host paths, below).
+Without a target both use `deploy_target` from the `justfile`.
 
-There is also a second path that needs no dev box:
-`deploy/install-from-source.sh`, run on the Pi from a git clone, which installs
-bun, builds the frontend there, and then runs the same steps. Both paths
-finish with `deploy/install-service.sh` (wheel build, S-52 tables, oexserverd,
-config bootstrap, systemd unit), so the two can't drift.
+`deploy/install-from-source.sh` needs no second computer: run on the Pi from a
+git clone, it installs the build tools and bun, builds the web UI there, and
+then runs the same steps.
 
-**First time on a Pi, run the one-time host setup first:**
+Both finish with `deploy/install-service.sh` and are safe to repeat: a second
+run rebuilds the wheel incrementally and restarts the service, and leaves
+config and data alone.
 
-    just setup-pi-deps          # install Rust + uv + a C compiler (no Docker/GDAL/libgeos/cmake)
-    just deploy                 # ship + build on the Pi + install the service
+### What the Pi needs
 
-## Why native (the old container is gone, #GD3)
+`just setup-pi-deps` runs `deploy/install-deps.sh` on the Pi over ssh. A second
+run is a no-op. It installs:
 
-The deploy used to be a container for two reasons, both now void:
+- **Rust** via rustup (stable, minimal, in `~/.cargo/bin`); Bookworm's apt Rust
+  is too old. Only the build needs it, not the service.
+- **uv** and **pmtiles** in `/usr/local/bin`, where the systemd unit finds them.
+- **build-essential**, **pkg-config** and **libusb-0.1-4** from apt.
 
-- **GDAL version floor.** chartcore once pinned the `gdal` crate (build.rs
-  hard-panic below 3.8) and OpenPlotter's apt GDAL was 3.6 — so the deploy ran
-  `FROM osgeo/gdal` to get 3.13. **GDAL is now gone from the build**: serve-time
-  geometry is **pure Rust** (`geo` + `i_overlay`, #GD-PURE) and the S-57 ingest
-  path is feature-gated out of the wheel (#GD2). No C geometry library is
-  linked at all — no libgdal, no libgeos, and (superseding the earlier
-  vendored-static-GEOS approach, #GD1) **no cmake to build one**. That is what
-  makes it deploy on Bookworm, whose apt can install neither `libgeos-dev` nor,
-  on the target Pi, cmake. No GDAL floor, no geometry C lib, no container.
-- **oexserverd was x86_64-only.** The o-charts DRM daemon `oexserverd` is a
-  closed vendor binary; chartcore only knew the x86_64 build, so the image was
-  `linux/amd64` and ran under **qemu emulation** on the arm64 Pi. chartcore now
-  fetches and runs the **native arm64** `oexserverd`
-  (`o-charts_pi/libs/oeserverd/linuxarm64`, #GD3) — no emulation.
+You have to provide `sudo` for the user yourself: it is used for apt,
+`/usr/local/bin`, `/var/lib/mivnav` and the unit file.
 
-**And running natively keeps the Pi's real o-charts fingerprint.** Docker
-changes the DRM fingerprint, which **burns an o-charts licence seat** — the
-reason the container was rejected. The native deploy runs `oexserverd` on the
-Pi's real machine identity, so the registered seat stays registered.
+### What `just deploy` does
 
-## On-device build (not cross-build)
+1. `just build`: the web UI, into `frontend/dist`.
+2. Rsyncs `backend/`, `chartcore/`, `plugins/`, `frontend/dist` and the needed
+   files from `deploy/` to `/home/pi/mivnav/` on the Pi.
+3. Runs `deploy/install-service.sh` there:
+   - `uv sync --frozen` in `backend/`, which builds the chartcore wheel;
+   - fetches the S-52 tables and `oexserverd` if they are missing;
+   - writes the default config if there is none;
+   - installs `mivnav.service`, enables it and restarts it.
 
-The chartcore wheel is a pyo3/maturin native extension. Cross-compiling it for
-arm64 from the dev box is fragile (native deps, linkers, the pyo3 C ABI). Since the
-Pi has Rust + uv (from `just setup-pi-deps`), the wheel is simply **built on the
-Pi** by `uv sync` — the "#88" on-device model. Only the frontend is built on the
-dev box (it's plain JS — `bun run build` → `frontend/dist` — no arch concern),
-then shipped.
+The wheel is built on the Pi because cross-compiling a Python extension for
+arm64 is fragile.
 
-**Rust: rustup, not apt.** Bookworm's apt Rust is too old for chartcore, so
-`install-deps.sh` installs **rustup** (stable, minimal) — matching the dev box.
-The systemd unit does **not** need Rust; it only runs the already-built venv.
+## Why native
 
-## One service
+mivnav runs directly on the Pi, not in a container. o-charts licences are bound
+to the system fingerprint, and a container would count as a different system.
+Nothing needs a container either: the chart engine is pure Rust without GDAL,
+and `oexserverd` has a native arm64 build.
 
-**`mivnav.service`** (shipped: `deploy/mivnav.service`) runs the backend
-directly as the `pi` user:
+## The service
+
+`deploy/mivnav.service` runs the already-built backend as the installing user
+(`pi` in the shipped file):
 
     ExecStart=/usr/local/bin/uv run --no-sync fastapi run main.py --host 0.0.0.0 --port 8230
 
-`Restart=always`, `WantedBy=multi-user.target`, `--no-sync` so boot never
-rebuilds (deploy already ran `uv sync`). The backend serves **both** the web UI
-(built SPA at `/`) and the API (under `/api`) on **port 8230**. It binds `:8230`
-directly (plain HTTP) and reaches OpenPlotter's SignalK at `localhost:3000` (the
-config default). 8230 is unprivileged, so no `CAP_NET_BIND_SERVICE`.
+It starts at boot, restarts on failure, and never rebuilds (`--no-sync`). The
+backend serves the web UI at `/` and the API under `/api`, over plain HTTP on
+port 8230, and reaches Signal K at `localhost:3000` (the config default). Open
+`http://<pi>:8230/` on the boat's network.
 
-### Reverse proxy (HTTPS + domain) — external, not configured here
+### Reverse proxy (HTTPS), optional
 
-An **external, user-managed reverse proxy** on the Pi terminates HTTPS and
-serves the app at a local DNS name (e.g. **`https://nav.example.org`**), forwarding to
-the backend over plain HTTP on **`:8230`**. That proxy (and its
-DNS name and its TLS cert) is **not** set up by this deploy — mivnav only serves
-plain HTTP on 8230. The UI and its `/api` are same-origin behind the proxy, so
-no frontend change is needed.
-
-Open that name in a browser on the boat's network (or, bypassing the
-proxy, `http://<pi>:8230/` directly).
+To serve mivnav over HTTPS under a name such as `https://nav.example.org`, run
+your own reverse proxy in front of `:8230`. The installers don't set one up. The
+UI and its API share one origin, so mivnav needs no change.
 
 **The proxy must append `X-Forwarded-For`.** Licensed o-charts content is
 served to the boat network only (LAN and tailnet). Behind a proxy on the same
 host every request arrives from loopback, so the backend takes the client
-from the rightmost `X-Forwarded-For` entry — and trusts that header only
+from the rightmost `X-Forwarded-For` entry, and trusts that header only
 from a loopback peer. A proxy that doesn't set it makes every client look
 like loopback, i.e. on the boat network, and the check does nothing. Caddy's
 `reverse_proxy` appends it by default; nginx needs
 
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
-## Data locations (native host paths — survive redeploys)
+## Data locations
 
-Boat data lives on the host, so a redeploy can never wipe it:
+Config and data live outside the code, so installs and updates don't touch them:
 
-| What | Path on the Pi | Deployed? |
+| What | Path on the Pi | Written by |
 |------|----------------|-----------|
-| App code + built wheel/venv | source: `/home/pi/mivnav/` (`backend/.venv`, `chartcore/`, `frontend/dist`); release: `/opt/mivnav/` | yes — rsynced + built each deploy / unpacked each update |
-| Updater status + log | `/var/lib/mivnav/update/` (release installs) | no — written by `update.sh` |
-| Config + secrets | `/home/pi/.config/mivnav/{config,credentials,profiles,routes}.json` | no — bootstrapped once, then owned by the UI |
-| Charts + installed o-charts cells | `/var/lib/mivnav/` (`charts/`, `ocharts/sets/`) | no — persists |
-| S-52 symbology | `/var/lib/mivnav/s57data` | yes — fetched once (see below) |
-| oexserverd binary + its libs (nothing else) | `/var/cache/mivnav/oexserverd` | yes — fetched once (see below) |
-| Decode work dir (response FIFOs only) | `/run/mivnav/oex` | no — tmpfs, removed when the service stops |
+| App code + venv | source: `/home/pi/mivnav/`; release: `/opt/mivnav/` | each deploy or update |
+| Updater status + log | `/var/lib/mivnav/update/` (release installs) | `update.sh` |
+| Config + secrets | `/home/pi/.config/mivnav/{config,credentials,profiles,routes}.json` | the first install, then the UI |
+| Charts + installed o-charts cells | `/var/lib/mivnav/` (`charts/`, `ocharts/sets/`) | the app |
+| S-52 tables | `/var/lib/mivnav/s57data` | the first install |
+| `oexserverd` + its libs (nothing else) | `/var/cache/mivnav/oexserverd` | the first install |
+| Pre-drawn charts (encrypted) | `~/.cache/mivnav/tiles` | the app |
+| Decode work dir (response FIFOs only) | `/run/mivnav/oex` | the app; tmpfs, removed when the service stops |
 
-The unit's `ExecStartPre` creates the data dirs (owned by `pi`) on every start;
-`/run/mivnav` is the unit's `RuntimeDirectory=`, so systemd creates it (0700)
-and deletes it on stop. Decoded chart data is only ever in RAM: the unit sets
-`MemorySwapMax=0` (the service's memory never goes to swap; the rest of the
-system keeps it) and `LimitCORE=0` (no core dumps). The one on-disk tile
-cache (`~/.cache/mivnav/tiles`) is encrypted. `MemorySwapMax=` needs the
-cgroup v2 memory controller — after a start,
+The unit creates the data dirs on every start.
+
+**Decoded chart data stays in RAM.** The one on-disk tile cache is encrypted, and
+the unit sets `MemorySwapMax=0` (the service never swaps; the rest of the system
+still can) and `LimitCORE=0` (no core dumps). `MemorySwapMax=` needs the cgroup
+v2 memory controller. After a start,
 `cat /sys/fs/cgroup/system.slice/mivnav.service/memory.swap.max` should read
 `0`; if the file is missing, the memory controller is disabled on the kernel
 command line and swap is not limited.
-With swap off for the service, it also has `MemoryHigh=5632M` / `MemoryMax=6G`
-and `OOMPolicy=continue`: running out of memory OOM-kills inside mivnav's own
-cgroup (a build child first, then the server, which `Restart=always` brings
-back) instead of letting the kernel pick SignalK. The sizing reasoning is in
-the unit file.
-The service runs as `pi` (a native host install runs `oexserverd` as the user —
-the DRM fingerprint is the machine's, not the uid's).
 
-### Config is bootstrapped, never clobbered
+**Memory limits.** The unit sets `MemoryHigh=5632M`, `MemoryMax=6G` and
+`OOMPolicy=continue`, so running out of memory stops mivnav (a running build
+first, then the server, which restarts) and not Signal K. The unit file explains
+the sizes, which are for a Pi with 8 GB.
 
-`just deploy` writes `deploy/config.default.json` to the Pi's
-`~/.config/mivnav/config.json` **only if no config exists there**. It points
-`charts.dir` / `ocharts.sets_dir` / `ocharts.daemon_dir` / `ocharts.work_dir` /
-`ocharts.s52_path` at the native host paths:
+### Config
 
-    {
-      "charts":  { "dir": "/var/lib/mivnav/charts" },
-      "ocharts": {
-        "sets_dir":   "/var/lib/mivnav/ocharts/sets",
-        "daemon_dir": "/var/cache/mivnav/oexserverd",
-        "work_dir":   "/run/mivnav/oex",
-        "s52_path":   "/var/lib/mivnav/s57data"
-      }
-    }
-
-If a config already exists it is left exactly as is — and `credentials.json`
-(0600 secrets) is never read or written by the deploy.
+The installers write `deploy/config.default.json` to
+`~/.config/mivnav/config.json` **only if there is none**. It points the chart,
+o-charts and S-52 paths at the locations above. An existing config is left as it
+is, and `credentials.json` is never read or written.
 
 ## o-charts: the Pi is its own registered system
 
 One mivnav server is one o-charts install: the shop licenses a set to the
-`oexserverd` fingerprint of the machine it runs on, and browsers are clients
-of that server, not installs. Register the Pi in the o-charts shop as its own
-system (mivnav's o-charts shop window registers the Pi's fingerprint). Re-imaging the
-SD card or moving to another Pi means registering that system again and
-re-downloading the sets for it — never copy installed sets or a cloned card
-across: the cells are bound to the machine, won't decrypt elsewhere, and
-copying them is not an install the licence allows.
+system fingerprint of the machine it runs on, and browsers are clients of that
+server, not installs. Register the Pi as its own system in mivnav's o-charts
+shop window. Re-imaging the SD card or moving to another Pi means registering
+that system again and re-downloading the sets for it. Never copy installed sets
+or a cloned card across: the cells are bound to the machine, and copying them is
+not an install the licence allows.
 
-## S-52 symbology — fetched onto the Pi
+`oexserverd`, the o-charts decoder, is a closed vendor binary and not part of
+this repo. The installer downloads it once, for the Pi's architecture, and fails
+if it is missing and can't be fetched. If its directory is emptied later, mivnav
+fetches it again when it needs it. Unencrypted sets don't use it.
 
-o-charts cells render with **no symbols** (buoys, beacons, lights invisible)
-without the S-52 presentation-library lookup tables. These are five XML files
-from a pinned ochartsng commit. `just deploy` fetches them into
-`/var/lib/mivnav/s57data` on the Pi (skipped if already present), and
-`config.default.json` points `ocharts.s52_path` there. Needs network **once**;
-after that it works offline forever.
+## S-52 tables
 
-(`S52_COMMIT` in `deploy/lib.sh` **must stay in sync** with
-`chartcore/src/s52/mod.rs::UPSTREAM_COMMIT`; `just check-s52-sync` enforces it.)
+Without the S-52 presentation-library tables o-charts cells render with **no
+symbols** (buoys, beacons and lights are invisible). They are five XML files from
+a pinned ochartsng (GPLv2) commit, downloaded once by the installer; after that
+they work offline.
 
-## oexserverd — fetched once by `just deploy` (now arm64)
-
-`oexserverd` (the vendor binary) is **not** shipped in the repo; `just deploy`
-downloads it (and its dongle-support lib) into `/var/cache/mivnav/oexserverd`.
-On the arm64 Pi this fetches the **native arm64** build
-(`o-charts_pi/libs/oeserverd/linuxarm64`: `oexserverd` +
-`libsglarm64-2.31.0.0.so`; upstream ships no `libusb` there). Files already
-present are never re-fetched and deploys don't touch that directory, so this
-needs network **once**; if the files are missing and can't be fetched, the
-deploy fails. chartcore still fetches them on demand if the directory is
-emptied later, which needs network. Plain `.senc`/unencrypted sets never touch
-it.
-
-## Pi prerequisites (one-time) — `just setup-pi-deps`
-
-Run this **before** `just deploy`, once per Pi:
-
-    just setup-pi-deps          # default target pi@boat.local
-
-It ssh's `deploy/install-deps.sh` to the Pi and installs the native build
-toolchain:
-
-- **Rust** — via rustup (stable, minimal); cargo lands in `~/.cargo/bin`. apt's
-  Rust is too old.
-- **uv** — installed to `/usr/local/bin` (so the systemd unit resolves it by
-  path). Builds the wheel and resolves the venv.
-- **build-essential + pkg-config** — the C linker/toolchain the pyo3 wheel
-  needs. Serve-time geometry is pure Rust (`geo` + `i_overlay`), so there is no
-  geometry C library to build: no libgeos, and no cmake. Only a C compiler.
-
-The script is idempotent (`command -v` / `dpkg -s` checks, `set -euo pipefail`),
-so re-running is a clean no-op.
-
-Still required, and **not** set up by the script:
-
-- Passwordless (or interactive) **sudo** for `pi` — used for apt, the
-  `/usr/local/bin` uv install, `/var/lib/mivnav`, and the unit file.
-
-## What `just deploy` does, step by step
-
-1. `just build` — `bun run build` locally → `frontend/dist` (static).
-2. `rsync` `backend/` + `chartcore/` (source) and `frontend/dist` to
-   `pi@host:/home/pi/mivnav/`, plus the two deploy assets (`mivnav.service`,
-   `config.default.json`).
-3. Over ssh on the Pi:
-   - `uv sync --frozen` in `backend/` — builds the chartcore wheel natively
-     (arm64, gdal-free) and resolves the venv;
-   - fetch the S-52 tables into `/var/lib/mivnav/s57data` (iff absent);
-   - bootstrap `~/.config/mivnav/config.json` **iff** absent (never clobbered);
-   - install `deploy/mivnav.service`, `daemon-reload`, `enable`, `restart`.
-
-No Docker. No qemu. No GDAL.
+`S52_COMMIT` in `deploy/lib.sh` must match `UPSTREAM_COMMIT` in
+`chartcore/src/s52/mod.rs`; `just check-s52-sync` checks it.

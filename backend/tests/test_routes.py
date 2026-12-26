@@ -1,33 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The route store: the data model the backend does enforce, the active
-leg that nothing may infer, and — since #vozswkrl — the fact that SignalK
-is the only place any of it is kept.
+"""The route store: the data model the backend enforces, the active leg that nothing may
+infer, and SignalK as the only place any of it is kept.
 
-The load-bearing tests here are still the invariant-#8 ones —
-`test_editing_a_route_never_moves_the_active_leg` and
-`test_deleting_the_active_waypoint_clears_the_leg_rather_than_guessing`.
-Nothing auto-advances a route: `GO` picks the active waypoint outright.
-A store that quietly slid the leg to a neighbour when a waypoint moved
-would break that invariant from underneath a frontend that honours it.
-That survived the move to SignalK on purpose: only persistence went to
-SignalK, not mivnav's editing semantics, so the leg still points at a
-waypoint *id* and not at SignalK's own `pointIndex`.
+- Nothing advances a route by itself: `GO` picks the active waypoint, and the leg points
+  at a waypoint id, not at SignalK's `pointIndex`.
+- A write while SignalK is unreachable raises and changes nothing locally. Accepting it
+  to reconcile later could lose work silently.
+- A route drawn in another app is an ordinary mivnav route.
+- Nothing is written to disk.
 
-Three new claims this file carries after the move:
-
-- **Refusing, not queueing.** A write while the box is unreachable raises
-  and changes NOTHING locally (`test_a_write_while_signalk_is_down_...`).
-  The alternative — accept it, keep it here, reconcile later — is how work
-  goes missing quietly, and was rejected outright.
-- **Import.** A route drawn in another app is an ordinary mivnav route
-  (`test_a_foreign_route_...`), because it arrives in the same resource
-  list.
-- **Nothing is written to disk.** There is no `routes.json` to write.
-
-Store semantics run against `MemoryRouteResources` (a dict box — see
-conftest); the actual HTTP wire is pinned in test_course.py against a real
-loopback server.
-"""
+Store semantics run against `MemoryRouteResources` (a dict, see conftest); the HTTP wire
+is tested in test_course.py against a loopback server. """
 
 from __future__ import annotations
 
@@ -70,12 +53,8 @@ def store(box: MemoryRouteResources) -> RouteStore:
 
 
 def reopened(box: MemoryRouteResources) -> RouteStore:
-    """A fresh store against the same box — i.e. the boat's server rebooted.
-
-    It has to `refresh()` to see anything: routes are on SignalK, and this
-    process has not looked yet. That IS the restart path (the nav watcher
-    does exactly this on subscribe).
-    """
+    """A fresh store against the same SignalK, as after a server restart. It sees
+    nothing until `refresh()`, which the nav watcher calls on subscribe. """
     store = memory_route_store(box)[0]
     store.refresh()
     return store
@@ -112,20 +91,16 @@ def test_routes_round_trip_through_signalk(store: RouteStore, box) -> None:
 
 
 def test_the_active_leg_is_memory_only_and_signalk_restores_it(store: RouteStore, box) -> None:
-    """The one thing that does NOT round-trip through the resource store.
-
-    The leg is published as SignalK's own `activeRoute` instead (see
-    publish.py), and read back by the watcher's course adoption — so a fresh
-    store legitimately starts with nothing followed rather than inventing
-    one, which is invariant #8 again: nothing may INFER the active leg.
-    """
+    """The leg does not round-trip through the resource store. It is published as
+    SignalK's own `activeRoute` (see publish.py) and read back by the watcher, so a
+    fresh store starts with nothing followed. """
     store.save("r1", HOME)
     store.set_active(ActiveLeg(route_id="r1", waypoint_id="w2"))
     assert store.active() == ActiveLeg(route_id="r1", waypoint_id="w2")
 
     assert reopened(box).active() is None
-    # ...and nothing about the leg leaked into the stored resource, which
-    # would be a second, disagreeing copy of who is following what.
+    # ...and nothing about the leg is in the stored resource, where it would be a second
+    # copy that could disagree.
     stored = box.resources["r1"]["feature"]["properties"][MIVNAV_PROPERTY]
     assert set(stored) == {"version", "waypoints", "plan_speed_kn", "rev", "updated"}
 
@@ -160,9 +135,8 @@ def test_saving_an_existing_id_replaces_it_and_bumps_the_rev(store: RouteStore) 
 
 
 def test_positions_are_validated(store: RouteStore) -> None:
-    """Unlike a profile's blob, a waypoint is stable data the server can
-    meaningfully check — and the cost of not checking is a course drawn to
-    a position that does not exist."""
+    """Unlike a profile's blob, a waypoint is data the server can check, and an
+    unchecked one would draw a course to a position that does not exist."""
     for bad in (
         {"id": "w1", "lat": 91.0, "lon": 0.0},
         {"id": "w1", "lat": -90.1, "lon": 0.0},
@@ -179,8 +153,8 @@ def test_positions_are_validated(store: RouteStore) -> None:
 
 
 def test_unknown_fields_are_refused(store: RouteStore) -> None:
-    """Deliberately unlike ProfileStore: this model is the contract with
-    the editor, so a typo'd key is a bug to report, not a blob to keep."""
+    """Unlike ProfileStore: this model is the contract with the editor, so a mistyped
+    key is an error, not something to keep."""
     with pytest.raises(RouteError):
         store.save("r1", {"name": "X", "waypoints": [], "colour": "red"})
     with pytest.raises(RouteError):
@@ -204,9 +178,8 @@ def test_ids_are_url_safe_bounded_tokens(store: RouteStore) -> None:
 
 
 def test_a_route_id_never_needs_quoting_in_a_url(store: RouteStore, box) -> None:
-    """The id goes into a path segment on THIS API and on SignalK's, both
-    times unquoted. `.` stays refused specifically so `..` can never be one
-    of those segments."""
+    """The id goes unquoted into a path segment on this API and on SignalK's. `.` is
+    refused so that `..` can never be one of those segments."""
     from urllib.parse import quote
 
     for bad in ("a.b", "..", "."):
@@ -218,9 +191,8 @@ def test_a_route_id_never_needs_quoting_in_a_url(store: RouteStore, box) -> None
 
 
 def test_the_id_active_is_reserved_because_the_api_owns_that_url(store: RouteStore) -> None:
-    # PUT /routes/active sets the active leg, so a route with that id
-    # would be shadowed by it — refuse the id rather than ship an API with
-    # a word it cannot round-trip
+    # PUT /routes/active sets the active leg, so a route with that id would be shadowed
+    # by it
     with pytest.raises(RouteError):
         store.save("active", HOME)
 
@@ -232,9 +204,8 @@ def test_the_body_id_may_round_trip_but_may_not_contradict_the_path(store: Route
 
 
 def test_server_owned_fields_in_the_body_are_ignored(store: RouteStore) -> None:
-    """A client that GETs a route and PUTs it back sends rev/updated too.
-    They are the server's; taking them from a body would let a client
-    forge its way past the concurrency check."""
+    """A client that GETs a route and PUTs it back sends rev/updated too. They are the
+    server's; taking them from a body would bypass the concurrency check."""
     store.save("r1", HOME)
     saved = store.save("r1", {**HOME, "rev": 99, "updated": 1.0})
     assert saved.rev == 2  # not 99
@@ -280,8 +251,8 @@ def test_counts_are_capped(store: RouteStore) -> None:
 def test_plan_speed_defaults_and_round_trips(store: RouteStore, box) -> None:
     # A route drawn without a planning speed gets the default...
     assert store.save("r1", HOME).plan_speed_kn == DEFAULT_PLAN_SPEED_KN
-    # ...and one drawn WITH a speed keeps it, across a restart. SignalK's own
-    # route schema has no slot for it — it survives in feature.properties.
+    # ...and one drawn with a speed keeps it, across a restart. SignalK's route schema
+    # has no field for it, so it is kept in feature.properties.
     saved = store.save("r2", {**HOME, "plan_speed_kn": 6.5})
     assert saved.plan_speed_kn == 6.5
     assert reopened(box).get("r2").plan_speed_kn == 6.5
@@ -330,16 +301,15 @@ def test_an_unreadable_stored_depart_at_reads_as_none(store: RouteStore, box) ->
     assert [w.id for w in fresh.waypoints] == ["w1", "w2", "w3"]
 
 
-# -- the active leg: invariant #8 -----------------------------------------
+# -- the active leg: nothing may infer or advance it -----------------------
 
 
 def test_go_selects_a_waypoint_outright(store: RouteStore) -> None:
     store.save("r1", HOME)
     assert store.active() is None  # nothing is followed until a human says so
 
-    # the *last* waypoint, with the boat nowhere near it: "nearest" and
-    # "next un-passed" would both pick something else. The store must not
-    # have an opinion at all.
+    # the last waypoint, with the vessel nowhere near it: "nearest" and "next un-passed"
+    # would both pick something else.
     assert store.set_active(ActiveLeg(route_id="r1", waypoint_id="w3")) == ActiveLeg(
         route_id="r1", waypoint_id="w3"
     )
@@ -358,18 +328,9 @@ def test_an_active_leg_must_address_something_real(store: RouteStore) -> None:
 
 
 def test_editing_a_route_never_moves_the_active_leg(store: RouteStore) -> None:
-    """Invariant #8, at the point it is most tempting to break.
-
-    The leg points at a waypoint *id*, not an index, so reordering the
-    route leaves the boat pointed at the same physical waypoint. Had this
-    been an index, inserting a waypoint at the head would silently
-    redirect the boat at whatever now occupied slot two — a plotter
-    guessing the leg is exactly what makes people distrust it.
-
-    This is also why mivnav did NOT adopt SignalK's own `{href, pointIndex}`
-    model when its routes moved there (#vozswkrl): an index is what SignalK
-    activates, and an id is what mivnav edits against.
-    """
+    """The leg points at a waypoint id, not an index, so reordering the route or
+    inserting a waypoint leaves the same physical waypoint active. SignalK's own `{href,
+    pointIndex}` model would not. """
     store.save("r1", HOME)
     store.set_active(ActiveLeg(route_id="r1", waypoint_id="w2"))
 
@@ -396,10 +357,8 @@ def test_editing_a_route_never_moves_the_active_leg(store: RouteStore) -> None:
 def test_deleting_the_active_waypoint_clears_the_leg_rather_than_guessing(
     store: RouteStore,
 ) -> None:
-    """Invariant #8 again: with the chosen waypoint gone, the server has
-    no basis to choose another, and sliding to a neighbour is precisely
-    the guess the invariant forbids. So: nothing is being followed, and
-    the UI must say so."""
+    """With the chosen waypoint gone the server has no basis to choose another, so
+    nothing is being followed and the UI must say so."""
     store.save("r1", HOME)
     store.set_active(ActiveLeg(route_id="r1", waypoint_id="w2"))
 
@@ -408,7 +367,7 @@ def test_deleting_the_active_waypoint_clears_the_leg_rather_than_guessing(
 
 
 def test_deleting_the_active_route_clears_the_leg(store: RouteStore) -> None:
-    # following a route that does not exist is not a state the boat can be in
+    # following a route that does not exist is not a valid state
     store.save("r1", HOME)
     store.save("r2", HOME)
     store.set_active(ActiveLeg(route_id="r1", waypoint_id="w1"))
@@ -422,10 +381,8 @@ def test_deleting_the_active_route_clears_the_leg(store: RouteStore) -> None:
 def test_a_refresh_that_loses_the_active_waypoint_clears_the_leg(
     store: RouteStore, box
 ) -> None:
-    """The same rule, now reachable from a direction it was not before:
-    another app can edit the route mivnav is following. When the refresh
-    brings back a route without the chosen waypoint, the leg goes — it is
-    not slid to a neighbour."""
+    """Another app can edit the route mivnav is following. When a refresh brings it back
+    without the chosen waypoint, the leg is cleared, not moved to a neighbour."""
     store.save("r1", HOME)
     store.set_active(ActiveLeg(route_id="r1", waypoint_id="w2"))
 
@@ -451,9 +408,8 @@ def test_snapshot_is_consistent(store: RouteStore) -> None:
 
 
 def test_if_match_refuses_to_clobber_a_concurrent_edit(store: RouteStore) -> None:
-    """Two devices, one route, both editing. The phone's five minutes of
-    work must not vanish without an error because the nav station saved
-    last."""
+    """Two devices editing one route: the later save must not silently overwrite the
+    earlier one."""
     phone_saw = store.save("r1", HOME)  # rev 1, both devices fetched this
 
     store.save("r1", {"name": "nav station's edit"}, if_match=phone_saw.rev)  # rev 2
@@ -468,10 +424,9 @@ def test_if_match_refuses_to_clobber_a_concurrent_edit(store: RouteStore) -> Non
 
 
 def test_the_rev_survives_the_trip_to_signalk(store: RouteStore, box) -> None:
-    """`rev` is the whole optimistic-lock, and SignalK's route schema has
-    nowhere to put it — so if the properties round trip were broken, every
-    restart would silently reset the lock to 0 and the FIRST guarded save
-    after it would be refused with a 409 nobody could explain."""
+    """`rev` is the optimistic lock, and SignalK's route schema has no field for it. If
+    it were lost in the round trip, every restart would reset it to 0 and the next
+    guarded save would get a 409."""
     store.save("r1", HOME)
     store.save("r1", {"name": "again"})
     fresh = reopened(box)
@@ -480,11 +435,9 @@ def test_the_rev_survives_the_trip_to_signalk(store: RouteStore, box) -> None:
 
 
 def test_the_stop_flags_survive_the_trip_to_signalk(store: RouteStore, box) -> None:
-    """`Waypoint.stop` tags which points the mariner chose (From/stops/To)
-    vs. the router's bends; the editor rebuilds its From/Stop/To list from it
-    on reopen. SignalK's schema has nowhere for it, so it rides in the
-    mivnav properties like `rev` — a broken round trip would turn every
-    reopened route into one long From→To with no stops, silently."""
+    """`Waypoint.stop` marks the points a person chose (From/stops/To) as opposed to the
+    router's bends; the editor rebuilds its list from it on reopen. SignalK's schema has
+    no field for it, so it is kept in the mivnav properties like `rev`."""
     route = {
         "name": "Mixed",
         "waypoints": [
@@ -510,9 +463,8 @@ def test_a_route_saved_before_the_stop_key_existed_reads_as_no_stops(
 
 
 def test_the_approximate_flags_survive_the_trip_to_signalk(store: RouteStore, box) -> None:
-    """`Waypoint.approximate` marks a leg the planner could only guess at
-    ("verify manually"). Dropping it on the way to SignalK made every
-    reopened route render that guess as a trusted leg."""
+    """`Waypoint.approximate` marks a leg the planner could only guess at ("verify
+    manually"). Losing it would show that guess as a trusted leg."""
     route = {
         "name": "Guessed",
         "waypoints": [
@@ -540,7 +492,7 @@ def test_stays_and_straight_legs_survive_the_trip_to_signalk(store: RouteStore, 
         return [(w.stay_min, w.straight) for w in reopened(box).get("r1").waypoints]
 
     assert read() == [(0, False), (90, True), (0, False)]
-    # Another program's nonsense costs the value, not the route.
+    # Another program's invalid value costs the value, not the route.
     stored[0]["stay_min"], stored[1]["stay_min"], stored[2]["straight"] = "long", 10**9, "yes"
     assert read() == [(0, False), (10080, True), (0, False)]
     for bad in (-1, 10081):
@@ -578,25 +530,22 @@ def test_if_match_on_a_create_and_on_a_delete(store: RouteStore) -> None:
 
 
 def test_pressing_go_is_last_write_wins_by_design(store: RouteStore) -> None:
-    """No token, deliberately: GO is one deliberate act by whoever is at
-    the helm, not an edit session that can be lost, and the person who
-    pressed it most recently is the one who means it. A 409 here would be
-    an obstacle at exactly the wrong moment."""
+    """No token on purpose: GO is a single act, not an edit session that can be lost,
+    and the most recent press is the one that counts."""
     store.save("r1", HOME)
     store.set_active(ActiveLeg(route_id="r1", waypoint_id="w1"))
     store.set_active(ActiveLeg(route_id="r1", waypoint_id="w3"))
     assert store.active().waypoint_id == "w3"
 
 
-# -- SignalK is the only store (#vozswkrl) --------------------------------
+# -- SignalK is the only store --------------------------------------------
 
 
 def test_a_write_while_signalk_is_down_is_refused_and_changes_nothing(
     store: RouteStore, box
 ) -> None:
-    """The offline policy, decided outright: refuse the edit and surface the
-    error. No write-through cache, no queue, no reconcile-on-reconnect — the
-    failure modes of those are silent, and this one is not."""
+    """Offline, an edit is refused with an error: no write-through cache, no queue, no
+    reconcile on reconnect, as those can fail silently."""
     store.save("r1", HOME)
     box.down = True
 
@@ -607,7 +556,7 @@ def test_a_write_while_signalk_is_down_is_refused_and_changes_nothing(
     with pytest.raises(RouteStorageUnavailable):
         store.delete("r1")
 
-    # Nothing local moved: the mirror still holds exactly what the box has.
+    # Nothing local moved: the mirror still holds exactly what SignalK has.
     assert store.get("r1").name == "Home"
     assert store.get("r1").rev == 1
     assert store.get("r2") is None
@@ -616,8 +565,8 @@ def test_a_write_while_signalk_is_down_is_refused_and_changes_nothing(
 def test_the_boat_keeps_navigating_from_memory_while_signalk_is_down(
     store: RouteStore, box
 ) -> None:
-    """The other half of refusing: the route being FOLLOWED is in memory, so
-    a box that goes away mid-passage costs you editing, never the plot."""
+    """The followed route is in memory, so losing SignalK mid-passage stops editing but
+    not the plot."""
     store.save("r1", HOME)
     store.set_active(ActiveLeg(route_id="r1", waypoint_id="w2"))
     box.down = True
@@ -629,7 +578,7 @@ def test_the_boat_keeps_navigating_from_memory_while_signalk_is_down(
 
 
 def test_no_signalk_configured_at_all_is_the_same_refusal() -> None:
-    # `enabled: false` means there is nowhere to put a route, full stop.
+    # `enabled: false` means there is nowhere to put a route.
     store = RouteStore()
     with pytest.raises(RouteStorageUnavailable):
         store.save("r1", HOME)
@@ -639,10 +588,8 @@ def test_no_signalk_configured_at_all_is_the_same_refusal() -> None:
 
 
 def test_a_foreign_route_is_an_ordinary_mivnav_route(store: RouteStore, box) -> None:
-    """Import, which is the point of the move as much as export is: a route
-    drawn in Freeboard or AvNav has no mivnav properties at all — just a
-    name and a LineString — and must still show up, be followable, and be
-    editable."""
+    """A route drawn in Freeboard or AvNav has no mivnav properties, just a name and a
+    LineString. It must still be listed, followable and editable."""
     box.resources["freeboard-route"] = {
         "name": "Drawn in Freeboard",
         "feature": {
@@ -659,8 +606,8 @@ def test_a_foreign_route_is_an_ordinary_mivnav_route(store: RouteStore, box) -> 
     imported = store.get("freeboard-route")
     assert imported.name == "Drawn in Freeboard"
     assert [(w.lat, w.lon) for w in imported.waypoints] == [(37.795, -122.28), (37.80, -122.30)]
-    # Ids are synthesised positionally, so they are stable across refreshes —
-    # which is what lets an active leg on an imported route survive a re-read.
+    # Ids are synthesised by position, so they are stable across refreshes and an active
+    # leg on an imported route survives a re-read.
     assert [w.id for w in imported.waypoints] == ["p0", "p1"]
     store.set_active(ActiveLeg(route_id="freeboard-route", waypoint_id="p1"))
     store.refresh()
@@ -669,8 +616,8 @@ def test_a_foreign_route_is_an_ordinary_mivnav_route(store: RouteStore, box) -> 
 
 
 def test_one_unreadable_resource_costs_one_route(store: RouteStore, box) -> None:
-    """The list is half other apps' work; a single entry this app cannot
-    make sense of must not take the rest of the routes with it."""
+    """Other apps write to the same list; one entry mivnav cannot read must not take the
+    rest of the routes with it."""
     store.save("good", HOME)
     box.resources["a-waypoint-not-a-route"] = {
         "name": "not a route",
@@ -690,8 +637,6 @@ def test_a_failed_refresh_leaves_the_previous_mirror_standing(store: RouteStore,
 
 
 def test_the_store_has_no_file_to_write(store: RouteStore) -> None:
-    """There is no routes.json any more, and nothing replaced it — not even
-    a path to one. Pinned because a "just cache it locally too" would start
-    exactly here, and that is the write-through cache the offline policy
-    ruled out."""
+    """There is no routes file, nor a path to one: a local copy would be the
+    write-through cache that the offline policy excludes."""
     assert not hasattr(store, "path")

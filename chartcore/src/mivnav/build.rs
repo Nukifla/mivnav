@@ -1,109 +1,31 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §20's build pipeline: region-wide authority, the per-tile resolution
-//! choice, rasterization and stitching, driven over a whole region and
-//! written out as a `.mivnav` file.
+//! The build pipeline: region-wide authority, per-tile resolution choice, rasterization
+//! and stitching over a whole region.
 //!
-//! # The circularity [`super::field`]'s docs promise this module resolves
+//! [`super::field::choose_tile_resolution`] says how fine an extent should be, but a
+//! tile's extent depends on that answer. [`build_region`] resolves this with a top-down
+//! quadtree refine:
 //!
-//! [`super::field::choose_tile_resolution`] answers "how fine should THIS
-//! extent be" — but a tile's extent is `TILE_CELLS` cells at whatever
-//! resolution gets chosen, so the extent to ask about is not known until
-//! the question is answered. [`build_region`] breaks the circularity with
-//! a top-down recursive refine, exactly the shape a quadtree build always
-//! takes:
+//! 1. Cover the region with candidate tiles at the ladder's coarsest rung (1024 m).
+//! 2. Ask `choose_tile_resolution` over each candidate's own extent. If the answer is no
+//!    finer than its current rung, it is a leaf: rasterize it.
+//! 3. Otherwise split it into `(ratio)²` children at the next finer rung (`ratio` is 2,
+//!    except 4 for the 256→1024 m step) and recurse.
 //!
-//! 1. Cover the whole region with CANDIDATE tiles at the ladder's
-//!    coarsest rung (1024 m).
-//! 2. For each candidate, ask `choose_tile_resolution` over its OWN
-//!    extent. If the answer is no finer than the candidate's current
-//!    rung — including every candidate already at the finest rung, which
-//!    cannot refine further regardless of the answer — the candidate is
-//!    a LEAF: rasterize it as-is.
-//! 3. Otherwise the candidate's own extent contains something that needs
-//!    a finer grid than the candidate itself is. Split it into
-//!    `(ratio)²` children at the next-finer rung (`ratio` is the ladder
-//!    step's own cell-size ratio — 2 for every step except the anomalous
-//!    256→1024 m one, which is 4), and recurse into each.
+//! A child is never merged back into something coarser, even when only its sibling
+//! needed the refinement; that costs at most one unneeded step at the border of a
+//! detailed region.
 //!
-//! Recursion is well-founded (rung strictly decreases, bounded by the
-//! ladder's own length) and each child's resolution is re-asked over ITS
-//! OWN, smaller extent — so a child that turns out to be, say, pure open
-//! water next to a harbour correctly settles back to a coarse leaf a
-//! level or two down, rather than inheriting its sibling's fine rung.
+//! Constraint geometry dominates the cost, so it is reused in ways that never change the
+//! output, all keyed on the ordered `kept` cell set: candidates run in parallel and
+//! [`finish`] sorts them, each cell is decoded once ([`constraints::build_one_cell`]), a
+//! child with its parent's `kept` set reuses the parent's constraints, and
+//! [`memoed_combine`] shares the unions between all other nodes.
 //!
-//! ## Judgment call: no re-coarsening
-//!
-//! A child is never merged back into something COARSER than the rung it
-//! was created at, even when its own resolution answer turns out to want
-//! that (a child created only because a SIBLING needed refinement, whose
-//! own extent has nothing in it). Re-merging needs the sibling group's
-//! agreement and is real complexity for a bounded cost: at most one
-//! unnecessary refinement step at the border of a detailed region, not
-//! unbounded over-refinement, because that same child's own children (if
-//! it were split again) would immediately see no trigger and stop. This
-//! is the tree taking one extra step it didn't strictly need, not a
-//! correctness problem — noted rather than optimised away in Phase 2.
-//!
-//! ## The per-node geometry rebuild, and the four levers that tamed it
-//!
-//! Each recursion step re-runs [`region_authority`] and derives a
-//! constraint set over its own (narrowed — see [`build_region`]'s
-//! candidate-scope inheritance) cell set. Done naively — a full
-//! [`constraints::build`] per quadtree node — a real region with deep
-//! local refinement re-decodes and re-unions the same ground at every
-//! level, and that was measured (not guessed) to be minutes-to-hours of
-//! work on a 314-cell German set: the original Phase 2 shape. Four
-//! byte-identical levers brought a full national `build_region` down to
-//! tens of seconds on a desktop:
-//!
-//! 1. **`rayon` over the frontier** — every candidate in a level is
-//!    independent, [`finish`] sorts leaves into canonical order, so a
-//!    parallel build is byte-identical to the old depth-first one.
-//! 2. **Parent→child constraint reuse** — a child whose ordered `kept`
-//!    set equals its parent's reuses the parent's `Arc<ArtifactConstraints>`
-//!    verbatim (the `inherited` fast-path in [`refine_candidate`]).
-//! 3. **Per-cell constraint decode cache** — [`constraints::build`] has
-//!    no cross-cell interaction, so each cell's feature decode + buffer
-//!    runs once ([`constraints::build_one_cell`]) and every node
-//!    `combine`s the subset its `kept` set names, never re-decoding.
-//! 4. **Build-wide `combine` memo** — [`constraints::combine`]'s
-//!    `rings_of` polygon union (measured as ~80 % of `build_region` at
-//!    national density once 1–3 landed) is itself memoised on the
-//!    ordered `kept` key, so siblings, cousins and the many scattered
-//!    open-water nodes that resolve to the same one or two overview
-//!    cells all share one union. See [`memoed_combine`]. A union no node
-//!    has used for a refine pass is dropped ([`MEMO_KEEP_PASSES`]): kept
-//!    for the whole build the memo held ~650 MB on FNC-DE for ~3 % speed.
-//!
-//! All four are pure-function reuses keyed on the ordered `kept` set, so
-//! each is byte-identical, not an approximation
-//! (`a_reused_constraint_set_is_byte_identical_to_a_rebuilt_one` and
-//! `the_build_wide_combine_memo_is_byte_identical_to_a_full_rebuild`
-//! pin it against [`build_region_no_reuse`]'s full per-tile rebuild).
-//! The build is still a MANUAL, once-per-chart-set trigger (CLAUDE.md /
-//! the user's own "manual trigger for now"), off every interactive and
-//! query-time path.
-//!
-//! **National-scale band pass:** [`super::persist::build_all_bands`] is
-//! `O(bands × region cells)` and each band's labelling column (4 B/cell)
-//! over a ~10⁹-cell national region is several GB — running all ten through the full-width `rayon` pool
-//! needs more RAM than a 16 GB box has (`MIVNAV_NEXT_TASKS.md` measured
-//! it swap-killed). [`super::persist::build_all_bands_reporting`] now
-//! caps band concurrency to a `/proc/meminfo` budget
-//! ([`super::persist`]'s `band_pass_concurrency`), floored at one band
-//! at a time; fixture-scale regions still fan out unchanged. The output
-//! is byte-identical at any concurrency (indexed `map` → `collect`).
-//!
-//! ## Judgment call: the topology-bottleneck trigger is NOT this module's
-//!
-//! [`super::field::TRIGGER_TOPOLOGY_BOTTLENECK`] needs Phase 3's
-//! component sweep to even know what a bottleneck is — this module
-//! builds the region in one pass over [`TRIGGERS_IMPLEMENTED`] only.
-//! Phase 3 is expected to run a second, TARGETED re-rasterization of
-//! whatever tiles its own sweep flags, not to route back through this
-//! whole top-down refine again.
+//! [`super::field::TRIGGER_TOPOLOGY_BOTTLENECK`] is not evaluated here; this module
+//! refines on [`TRIGGERS_IMPLEMENTED`] only.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -125,26 +47,18 @@ use super::stitch::{compute_stitch, StitchRun};
 use crate::coverage::Coverage;
 use crate::mvt::select::CellDesc;
 
-/// Coarse build-phase progress, for a caller that runs [`build_region`] /
-/// [`super::persist::build_artifact`] with the GIL (or any lock)
-/// released and wants to surface "what is the bake doing" while it runs.
+/// Coarse build-phase progress, for a caller that wants to show what the build is doing.
 ///
-/// Called from [`build_region`] between quadtree refine passes, from
-/// [`super::persist::build_all_bands`] as each band finishes, and once
-/// around the file write — a few dozen calls for a whole national build,
-/// **never per tile** — so an implementation that re-acquires a lock or
-/// the Python GIL per call is fine. `total == 0` means "size unknown,
-/// show an indeterminate bar". A `note` is a one-line human log message
-/// (only some calls carry one; the frequent bar-only updates do not, so
-/// a capped log is not flooded). It must not panic or block for long.
+/// Called a few dozen times per build (between refine passes, per band, around the file
+/// write), never per tile, so an implementation may take a lock or the Python GIL.
+/// `total == 0` means the size is unknown. A `note` is a one-line log message that only
+/// some calls carry. It must not panic or block for long.
 pub trait BuildProgress: Sync {
     fn report(&self, phase: &str, done: u64, total: u64, note: Option<&str>);
 }
 
-/// Fire `p.report(...)` iff a progress sink is present. `note` is a
-/// closure so its `format!` never runs on the sink-less path — every
-/// serve-time and test caller goes through the non-reporting entry
-/// points with `prog == None`, and this is called once per ladder rung.
+/// Fire `p.report(...)` if a progress sink is present. `note` is a closure so its
+/// `format!` never runs without one.
 fn progress(
     p: Option<&dyn BuildProgress>,
     phase: &str,
@@ -168,9 +82,9 @@ const COARSEST_RUNG: u8 = (RESOLUTION_LADDER_M.len() - 1) as u8;
 /// tiles.
 #[derive(Debug, Clone, Default)]
 pub struct BuiltRegion {
-    /// Sorted `(origin_y, origin_x)`, per [`super::field::encode_tile_index`]'s
-    /// own documented on-disk order — `StitchRun::tile`/`neighbour_tile`
-    /// and every `payload_offset` are positions into THIS order.
+    /// Sorted `(origin_y, origin_x)`, the on-disk order of
+    /// [`super::field::encode_tile_index`] — `StitchRun::tile`/`neighbour_tile` and
+    /// every `payload_offset` are positions into this order.
     pub tiles: Vec<TileEntry>,
     pub depth_min: Vec<u16>,
     pub depth_max: Vec<u16>,
@@ -179,8 +93,7 @@ pub struct BuiltRegion {
     pub report: BuildReport,
 }
 
-/// §20's "record per run": the numbers a real build should print, not
-/// just the bytes it writes.
+/// The numbers a build should print, not just the bytes it writes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BuildReport {
     pub tile_count: u32,
@@ -189,46 +102,24 @@ pub struct BuildReport {
     pub blocked_cells: u64,
     pub no_coverage_cells: u64,
     pub charted_depth_cells: u64,
-    /// Tiles at each rung, indexed by rung (`[0]` is 2 m, `[8]` is
-    /// 1024 m) — §20's "area per ladder level", in tile counts rather
-    /// than area since every tile is the same cell count
-    /// ([`TILE_CELLS`]).
+    /// Tiles at each rung, indexed by rung (`[0]` is 2 m, `[8]` is 1024 m). Every tile
+    /// has the same cell count ([`TILE_CELLS`]).
     pub tiles_per_rung: [u32; RESOLUTION_LADDER_M.len()],
 }
 
-/// Build a region's spatial field: authority, resolution, rasterization
-/// and stitching, over every chart cell in `cells` that reaches
-/// `region_extent`.
+/// Build a region's spatial field (authority, resolution, rasterization, stitching) over
+/// every chart cell in `cells` that reaches `region_extent`. Overlapping charts are
+/// fine: authority is resolved per candidate tile.
 ///
-/// `cells` should already be whatever the caller considers "this chart
-/// set" — [`build_region`] does its OWN region-wide authority resolution
-/// per candidate tile (§3.2), so passing overlapping charts in is
-/// correct, not a caller error.
-///
-/// # Vessel-independence (§6) is enforced HERE, not trusted from the caller
-///
-/// `catzoc_mode` is the one legitimate build-time knob
-/// [`ConstraintParams`] carries — a survey-confidence POLICY fixed for
-/// the whole artifact, not a property of any one boat. Every other field
-/// (`required_depth_m`, `required_air_draft_m`, `lateral_margin_m`,
-/// `allow_restricted_entry`) is a vessel or per-query permission, and §6
-/// forbids the build from depending on any of them — [`super::field`]'s
-/// own docs already say so ("the build calls it at `required_depth_m =
-/// 0.0`"). Taking a bare `CatzocMode` here, rather than a whole
-/// `ConstraintParams` a future caller could hand in with real vessel
-/// figures already set, makes the wrong call impossible to write instead
-/// of merely documented against — `constraints::build`/
-/// `choose_tile_resolution_with`/`rasterize_tile_with` below always see
-/// the fixed, neutral params this function constructs itself.
+/// `catzoc_mode` is a survey-confidence policy fixed for the whole artifact. The other
+/// [`ConstraintParams`] fields belong to a vessel or a query, and the build must not
+/// depend on them, so this takes a bare `CatzocMode` and builds neutral params itself.
 pub fn build_region(cells: &[Cell], region_extent: Extent, catzoc_mode: CatzocMode) -> BuiltRegion {
     build_region_impl(cells, region_extent, catzoc_mode, true, None)
 }
 
-/// [`build_region`] with the parent→child constraint reuse forced OFF —
-/// every quadtree node re-decodes its own `constraints::build`. Only a
-/// test uses this, to prove the reuse path is byte-identical to the
-/// from-scratch one on real multi-cell chart data
-/// (`a_reused_constraint_set_is_byte_identical_to_a_rebuilt_one`).
+/// [`build_region`] with constraint reuse forced off, so a test can prove the reuse path
+/// is byte-identical (`a_reused_constraint_set_is_byte_identical_to_a_rebuilt_one`).
 #[cfg(test)]
 pub(crate) fn build_region_no_reuse(
     cells: &[Cell],
@@ -264,22 +155,14 @@ pub(super) fn build_region_impl(
     finish(built)
 }
 
-/// The quadtree refine itself, handing each finished leaf through
-/// `prepare` (on the worker that built it) to `sink` (on the calling
-/// thread) instead of keeping it: [`build_region_impl`] collects them all
-/// (and [`finish`]es them in memory); the bounded build
-/// ([`super::bounded`]) encodes each raster on its worker and spills it as
-/// it arrives, so at most `in_flight` prepared leaves (plus one per busy
-/// worker) are ever resident at once.
+/// The quadtree refine itself, handing each finished leaf through `prepare` (on the
+/// worker that built it) to `sink` (on the calling thread). [`build_region_impl`]
+/// collects them all; the bounded build ([`super::bounded`]) spills each raster as it
+/// arrives, so at most `in_flight` prepared leaves (plus one per busy worker) are
+/// resident.
 ///
-/// That changes only WHEN and in what order a leaf reaches the sink,
-/// never which leaves exist or what they hold: every candidate is
-/// independent (see the comment at the frontier loop), the next frontier
-/// keeps the old order (splits are re-sorted by candidate index), and
-/// every consumer sorts the leaves canonically anyway.
-///
-/// Must not be called from inside a `rayon` pool: this thread blocks on
-/// the channel while the pool fills it.
+/// Leaves arrive in no fixed order; every consumer sorts them. Must not be called from
+/// inside a `rayon` pool: this thread blocks on the channel while the pool fills it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn refine_region<T: Send>(
     cells: &[&Cell],
@@ -294,18 +177,16 @@ pub(super) fn refine_region<T: Send>(
     let in_flight = in_flight.max(1);
     let params = ConstraintParams {
         required_depth_m: 0.0,
-        // The bake is vessel-independent (§6): it stores raw depth, not a
-        // draft verdict, so the query-time soft-depth tiers are OFF here.
+        // The build stores raw depth, not a draft verdict, so the query-time soft-depth
+        // tiers are off.
         avoid_depth_m: 0.0,
         soft_prefer_depth_m: 0.0,
         required_air_draft_m: 0.0,
         lateral_margin_m: 0.0,
         catzoc_mode,
         allow_restricted_entry: false,
-        // The bake never reads `charted_depth`; unioning every DEPARE a
-        // second time (the `rings_of` union is already ~80 % of
-        // `build_region`) roughly doubled DK build time. Only the
-        // fine-search path (`artifact_route`) sets this.
+        // The build never reads `charted_depth`, and unioning every DEPARE a second time
+        // is expensive. Only the fine search sets this.
         build_charted_depth: false,
         split_depth_band: false,
     };
@@ -316,48 +197,22 @@ pub(super) fn refine_region<T: Send>(
     let descs = cell_descs(&region_cells);
     let all_idx: Vec<usize> = (0..cells.len()).collect();
 
-    // Decode + per-feature buffer each cell's constraint geometry ONCE,
-    // ring-clipped against every finer overlapping cell's coverage (the
-    // fine search's §3.2 partial-authority rule, applied set-wide). A
-    // tile's constraints are then `constraints::combine` over just the
-    // cells its own authority resolution kept, and neither the decode
-    // nor the clip ever repeats.
+    // Decode + per-feature buffer each cell's constraint geometry once, ring-clipped
+    // against every finer overlapping cell's coverage (the fine search's
+    // partial-authority rule, applied set-wide). A tile's constraints are then
+    // `constraints::combine` over just the cells its own authority resolution kept, and
+    // neither the decode nor the clip ever repeats.
     let cell_constraints = constraints::build_cells_ring_clipped(cells, params);
 
-    // Level-synchronous BFS refine, one ladder rung per pass. Every
-    // candidate in a frontier is INDEPENDENT — its resolution decision
-    // and raster depend only on its own extent and its inherited cell
-    // scope, never on a sibling's result — so the per-candidate work
-    // (the expensive part: `region_authority` + `constraints::build` +
-    // `rasterize_tile_with`, which the module docs call out as the
-    // build's dominant cost) is fanned out with `rayon`. Output is
-    // order-independent: `finish` sorts the leaves into the canonical
-    // `(origin_y, origin_x)` order regardless of the order they were
-    // produced in, so a parallel build is byte-identical to the old
-    // depth-first one (pinned by `mivnav_persist_de6ostim.rs`'s
-    // round-trip and `mivnav_build_de6ostim.rs`'s determinism checks).
+    // Level-synchronous breadth-first refine, one ladder rung per pass. Every candidate
+    // depends only on its own extent and inherited cell scope, so a frontier runs in
+    // parallel, and `finish` sorts the leaves so the output does not depend on order.
     //
-    // Each candidate also carries what its PARENT resolved: the parent's
-    // `kept` cell set and the `ArtifactConstraints` built from it. A
-    // child whose own authority-resolved `kept` is byte-identical to its
-    // parent's reuses that constraint set instead of re-decoding hazard
-    // geometry — `constraints::build` is a pure function of its cells, so
-    // same cells in means same constraints out, and this is
-    // byte-identical, not an approximation. The hit rate is highest
-    // exactly where it costs the most: a large extent covered by one or
-    // two overview cells splits into four children with the same `kept`,
-    // all the way down until finer cells actually partition the ground.
-    //
-    // The parent→child check only catches a node identical to its OWN
-    // parent. A build-wide memo keyed on the ordered `kept` set catches
-    // every other repeat too — siblings, cousins, and the many
-    // scattered open-water nodes that all resolve to the same one or two
-    // overview cells. `constraints::combine` is a pure function of its
-    // ordered parts (measured as ~80 % of `build_region` at national
-    // density — the `rings_of` polygon union per ring class), so a memo
-    // on `kept` returns the byte-identical set, exactly like the parent
-    // fast-path does. A racing double-compute is possible and harmless
-    // (identical result); the expensive `combine` runs OUTSIDE the lock.
+    // Each candidate carries its parent's `kept` cell set and constraints.
+    // `constraints::build` is a pure function of its cells, so a child with the same
+    // `kept` reuses them. The build-wide memo keyed on the ordered `kept` set does the
+    // same for all other repeats. A racing double compute is harmless: the results are
+    // identical.
     let combine_memo: CombineMemo = Mutex::new(MemoMap::default());
     let mut frontier: Vec<(TileEntry, Option<Arc<Inherited>>)> =
         root_tiles(&lattice, region_extent)
@@ -387,7 +242,7 @@ pub(super) fn refine_region<T: Send>(
         );
         // The candidates fan out over `rayon` from a scoped thread; each
         // finished leaf goes through `prepare` on its worker and then a
-        // `sync_channel` of `in_flight` slots to `sink` on THIS thread. A
+        // `sync_channel` of `in_flight` slots to `sink` on this thread. A
         // full channel blocks the workers, which is what bounds how many
         // leaves exist at once — without a barrier per slice, so a slow
         // candidate never idles the rest of the pool.
@@ -475,11 +330,8 @@ enum TileOutcome {
     Split(Vec<(TileEntry, Option<Arc<Inherited>>)>),
 }
 
-/// Build-wide `constraints::combine` memo, keyed on the ordered
-/// authority-resolved `kept` cell-index set, forgetting unions unused for
-/// more than [`MEMO_KEEP_PASSES`] refine passes. See the comment at the
-/// frontier loop for why keying on `kept` is byte-identical (and so why
-/// forgetting an entry can only cost time, never change the output).
+/// Build-wide `constraints::combine` memo, keyed on the ordered `kept` cell-index set,
+/// forgetting unions unused for more than [`MEMO_KEEP_PASSES`] refine passes.
 type CombineMemo = Mutex<MemoMap>;
 
 /// The memo's map: each union plus the refine pass that last used it.
@@ -499,21 +351,14 @@ impl MemoMap {
     }
 }
 
-/// How many refine passes back a memoised union is kept after its last
-/// use. The memo used to live for the whole build — ~650 MB of unions on
-/// FNC-DE, held to the end; nearly every reuse is a sibling or cousin in
-/// the same or the next pass, so keeping one pass of history costs ~1 s of
-/// a 43 s refine (measured: 0 passes +11 s, 1 pass +1.5 s, 2 passes +0.9
-/// s) and leaves ~50 unions resident at the end instead of ~1 100.
+/// How many refine passes a memoised union is kept after its last use. Nearly every
+/// reuse is a sibling or cousin in the same or next pass: one pass keeps the memo small
+/// and costs ~1 s of a 43 s refine, while zero costs 11 s.
 const MEMO_KEEP_PASSES: u64 = 1;
 
-/// `constraints::combine` over `kept`'s per-cell precompute, memoised in
-/// `memo` on the ordered `kept` key. The lock is taken only for the
-/// map lookup and the insert — never across the `combine` call itself
-/// (each `lock()` guard is confined to its own `{}` block, both so a
-/// racing thread can compute in parallel and so this cannot re-enter the
-/// non-reentrant mutex). A lost race just means two threads compute the
-/// same (byte-identical) union and the second insert wins harmlessly.
+/// `constraints::combine` over `kept`'s per-cell precompute, memoised in `memo`. The
+/// lock is held only for the lookup and the insert, never across `combine`, so threads
+/// can compute in parallel.
 fn memoed_combine(
     memo: &CombineMemo,
     kept: &[usize],
@@ -535,9 +380,8 @@ fn memoed_combine(
     ));
     let mut m = memo.lock().unwrap();
     let pass = m.pass;
-    // A racing thread may have inserted first — keep whichever landed, so
-    // every node with this `kept` shares one `Arc` (both are the same
-    // union, so this is a memory tidy, not a correctness point).
+    // A racing thread may have inserted first; keep whichever landed, so every node
+    // shares one `Arc`.
     Arc::clone(&m.map.entry(kept.to_vec()).or_insert((built, pass)).0)
 }
 
@@ -557,12 +401,8 @@ fn refine_candidate(
     reuse_constraints: bool,
 ) -> TileOutcome {
     let extent = candidate.extent();
-    // The parent's own candidate set is already a superset of anything
-    // that can matter here — every cell that reaches THIS extent also
-    // reached the parent's larger one — so re-scanning only that (not all
-    // of `cells`) is exact, not an approximation, and keeps a deep local
-    // refinement from re-doing an O(total cells) scan at every level. A
-    // root has no parent and scans everything.
+    // Every cell that reaches this extent also reached the parent's, so scanning the
+    // parent's candidate set is exact. A root has no parent and scans everything.
     let scope: &[usize] = inherited.map_or(all_idx, |i| &i.scope_idx);
     let candidate_idx: Vec<usize> = scope
         .iter()
@@ -572,17 +412,12 @@ fn refine_candidate(
     let (kept, _redundant) = region_authority(descs, &candidate_idx, extent);
     let kept_cells: Vec<&Cell> = kept.iter().map(|&i| cells[i]).collect();
 
-    // Four ways to get this node's constraints, cheapest first:
-    //  1. the parent's, verbatim, when this node resolved to the exact
-    //     same cells (ordered — `constraints::build`'s only
-    //     order-sensitivity is its first-match `M_QUAL` lookup);
-    //  2. the build-wide `combine_memo`, when some earlier node anywhere
-    //     in the tree already unioned this exact ordered `kept` set;
-    //  3. `combine` over the per-cell precompute for just this node's
-    //     `kept` set — no feature re-decode, but the `rings_of` union is
-    //     still run, so its result goes into the memo;
-    //  4. the reference path (`!reuse_constraints`) — a fresh `combine`
-    //     for every node, kept so a test can prove 1–2 identical.
+    // Ways to get this node's constraints, cheapest first:
+    // 1. the parent's, when this node resolved to the same cells;
+    // 2. the `combine_memo`;
+    // 3. `combine` over the per-cell precompute, stored in the memo;
+    // 4. the reference path (`!reuse_constraints`), a fresh `combine` for every node, so
+    //    a test can prove the others identical.
     let constraints: Arc<constraints::ArtifactConstraints> = if !reuse_constraints {
         Arc::new(constraints::combine(
             kept.iter().map(|&i| &cell_constraints[i]),
@@ -599,15 +434,9 @@ fn refine_candidate(
         let mut leaf = *candidate;
         leaf.triggers = resolution.triggers;
         if resolution.triggers == 0 && candidate.rung < COARSEST_RUNG {
-            // This leaf's own content triggered nothing — an independent
-            // build of this exact extent would have settled at
-            // COARSEST_RUNG (see `choose_tile_resolution_with`:
-            // `triggers == 0` and "no trigger" are the same branch, and
-            // that branch always answers the coarsest rung). It is finer
-            // than that only because a SIBLING inside the same split
-            // needed it — the "no re-coarsening" judgment call. Record
-            // that so §18's overlay never reads this as an unexplained
-            // fine tile.
+            // Nothing in this leaf asked for a finer grid; it is only finer than
+            // COARSEST_RUNG because a sibling in the same split needed it. Record that,
+            // so the tile's rung stays explained.
             leaf.triggers |= TRIGGER_INHERITED_FROM_SPLIT;
         }
         leaf.tile_flags = if raster.report.vector_required {
@@ -683,10 +512,9 @@ pub(super) fn accumulate(report: &mut BuildReport, tile: &TileEntry, tr: &TileRe
     }
 }
 
-/// Cover `region_extent` with candidate tiles at [`COARSEST_RUNG`],
-/// anchored to `lattice`'s own grid at that rung (so two overlapping
-/// build regions produce identical root tiles wherever they overlap —
-/// §13's determinism applies to the build, not only the query).
+/// Cover `region_extent` with candidate tiles at [`COARSEST_RUNG`], anchored to
+/// `lattice`'s own grid, so overlapping build regions produce identical root tiles where
+/// they overlap.
 fn root_tiles(lattice: &RegionLattice, region_extent: Extent) -> Vec<TileEntry> {
     let tw = lattice.tile_world(COARSEST_RUNG);
     if tw <= 0 || !region_extent.valid {
@@ -721,11 +549,9 @@ fn root_tiles(lattice: &RegionLattice, region_extent: Extent) -> Vec<TileEntry> 
     out
 }
 
-/// Split `parent` into the `(ratio)²` children one ladder step finer,
-/// where `ratio` is that step's own cell-size ratio (2, except the one
-/// 256→1024 m step, which is 4) — see [`super::field::RegionLattice`]'s
-/// own docs on why every ratio here comes from cell sizes, never from a
-/// rung-index difference.
+/// Split `parent` into the `(ratio)²` children one ladder step finer. `ratio` comes from
+/// the cell sizes, never from a rung-index difference (see
+/// [`super::field::RegionLattice`]).
 fn quadtree_children(lattice: &RegionLattice, parent: &TileEntry) -> Vec<TileEntry> {
     debug_assert!(parent.rung > 0);
     let child_rung = parent.rung - 1;
@@ -767,17 +593,12 @@ pub fn encode_u16_column(values: &[u16]) -> Vec<u8> {
     out
 }
 
-/// Parse a `u16` SoA column back out of a section payload —
-/// [`encode_u16_column`]'s inverse.
+/// Parse a `u16` SoA column back out of a section payload, [`encode_u16_column`]'s
+/// inverse.
 ///
-/// `expected` is the number of values the tile index says this column
-/// must hold, and it is checked EXACTLY, not as a lower bound. The three
-/// SoA columns are addressed by a shared flat index
-/// (`tile.payload_offset + tile.index(col, row)`, see
-/// [`super::field::TileEntry`]), so a column even one value short of the
-/// tile index does not fail where it is used — it quietly returns the
-/// NEXT tile's depths for every cell past the discrepancy. Rejecting the
-/// whole column here is the only place that can still be loud about it.
+/// `expected` is the number of values the tile index says this column holds, and is
+/// checked exactly. The columns share a flat index, so a column one value short would
+/// silently return the next tile's depths.
 pub fn decode_u16_column(bytes: &[u8], expected: usize) -> Option<Vec<u16>> {
     if bytes.len() != expected.checked_mul(2)? {
         return None;
@@ -857,12 +678,9 @@ mod tests {
 
     #[test]
     fn a_reused_constraint_set_is_byte_identical_to_a_rebuilt_one() {
-        // The parent→child `constraints::build` reuse is only a speedup
-        // if it never changes the output. Two feature-carrying cells far
-        // apart in a large region: the empty ground between them makes
-        // every split inherit an unchanged (empty) `kept` — reuse fires
-        // at every level — and the ground around each cell exercises the
-        // "same single cell, unchanged `kept`" reuse too.
+        // Reuse must never change the output. Two cells far apart in a large region: the
+        // empty ground between them makes every split inherit an unchanged (empty)
+        // `kept`, and the ground around each cell exercises the same-single-cell reuse.
         let far_lat = LAT + 1.5;
         let far_lon = LON + 2.0;
         let harbour = |lat: f64, lon: f64| {
@@ -903,8 +721,7 @@ mod tests {
             assert_eq!(reused.flags, rebuilt.flags, "{mode:?}: flags");
             assert_eq!(reused.stitch, rebuilt.stitch, "{mode:?}: stitch");
             assert_eq!(reused.report, rebuilt.report, "{mode:?}: report");
-            // And it actually refined — otherwise the quadtree never
-            // recursed and there was nothing to reuse.
+            // It must have refined, otherwise there was nothing to reuse.
             assert!(
                 reused.tiles.len() > 4,
                 "{mode:?}: region did not refine, test proves nothing"
@@ -914,15 +731,10 @@ mod tests {
 
     #[test]
     fn the_build_wide_combine_memo_is_byte_identical_to_a_full_rebuild() {
-        // The parent→child fast-path only catches a node identical to its
-        // OWN parent. The `combine_memo` also collapses siblings and
-        // cousins that resolve to the same ordered `kept` set — a repeat
-        // the parent check never sees. Two large OVERLAPPING cells of
-        // different compilation scale, each carrying its own hazard, so
-        // authority keeps BOTH across the whole overlap and the
-        // two-element `kept` recurs at every refined node in the tree,
-        // exercised against `build_region_no_reuse`'s full per-tile
-        // `constraints::build`.
+        // The parent→child path only catches a node identical to its own parent; the
+        // memo also catches siblings and cousins. Two large overlapping cells of
+        // different scale, each with its own hazard, so the two-element `kept` recurs
+        // across the tree, compared against `build_region_no_reuse`.
         let coarse = cell_of(
             vec![
                 area(
@@ -1006,8 +818,7 @@ mod tests {
             crate::coords::worldy_to_lat(mid.y),
             crate::coords::worldx_to_lon(mid.x),
         );
-        // A small, real breakwater near the centre — small enough that
-        // most of the region is genuinely open water around it.
+        // A small breakwater near the centre, with open water around it.
         let c = cell_of(
             vec![
                 area("M_COVR", lat, lon, 800.0, &[("CATCOV", AttrValue::Int(1))]),
@@ -1024,26 +835,21 @@ mod tests {
         );
         let built = build_region(&[c], extent, CatzocMode::Off);
 
-        // More than one tile: the region did NOT stay uniformly coarse.
+        // More than one tile: the region did not stay uniformly coarse.
         assert!(built.tiles.len() > 1, "must have refined somewhere");
         // At least one tile is fine enough to see the breakwater at all.
         assert!(built.tiles.iter().any(|t| t.rung < COARSEST_RUNG));
-        // Refinement was LOCAL, not a blanket refine of the whole region:
-        // some tiles end up strictly coarser than others. (The coarsest
-        // ROOT tile is ~262 km — this whole test region sits inside a
-        // single one of those — so once it needs any refinement at all,
-        // none of its own children can land back at COARSEST_RUNG itself;
-        // see the module docs' "no re-coarsening" judgment call. The real
-        // invariant this test wants is variety, not a specific rung.)
+        // Refinement was local: some tiles end up strictly coarser than others. (The
+        // whole region sits inside one ~262 km root tile, so no child lands back at
+        // COARSEST_RUNG; variety is what matters.)
         let min_rung = built.tiles.iter().map(|t| t.rung).min().unwrap();
         let max_rung = built.tiles.iter().map(|t| t.rung).max().unwrap();
         assert!(
             max_rung > min_rung,
             "refinement must be local: got a uniform rung {min_rung} everywhere"
         );
-        // At least one fine tile has nothing of its own to trigger it —
-        // it only refined because a sibling in the same split did — and
-        // that must be recorded, not silently read back as "no reason".
+        // At least one fine tile only refined because a sibling did, and that is
+        // recorded.
         assert!(
             built
                 .tiles
@@ -1091,14 +897,9 @@ mod tests {
 
     #[test]
     fn a_shallow_depare_never_hard_blocks_regardless_of_any_vessels_draft() {
-        // §6: the artifact stores physical facts, never a vessel's own
-        // threshold. build_region does not even take a required_depth_m
-        // any more (see its own docs) — this proves the CONSEQUENCE: a
-        // charted 1 m DEPARE, which `routing::artifact::constraints`
-        // would hard-block for any boat drawing more than 1 m, must
-        // never show up as FLAG_HARD_HAZARD here, only as a real
-        // depth_min/depth_max value for the query layer to threshold
-        // later.
+        // The artifact stores physical facts, never a vessel's threshold: a charted 1 m
+        // DEPARE must not show up as FLAG_HARD_HAZARD, only as a depth value for the
+        // query layer.
         let extent = small_region_extent();
         let mid = extent.midpoint();
         let (lat, lon) = (
@@ -1135,7 +936,7 @@ mod tests {
             "a real ~1 m depth value must be stored"
         );
         // Land/hard-hazard classes still block as normal — this is
-        // specifically about a DEPTH gate, not every hazard.
+        // specifically about a depth gate, not every hazard.
         assert_eq!(
             built.report.blocked_cells, 0,
             "a bare shallow DEPARE must not hard-block at build time"
@@ -1144,11 +945,10 @@ mod tests {
 
     #[test]
     fn an_overview_cells_land_does_not_block_water_a_finer_cell_charts() {
-        // The Danish 1:180000 overview draws the western Limfjord as
-        // LNDARE (a RIVERS area on top); the 1:22000 cells chart it as
-        // 6–10 m water. The finer cell covers only part of the region, so
-        // the overview stays authoritative for the tile and used to stamp
-        // its land over the finer cell's water.
+        // A 1:180000 overview draws a sound as LNDARE while the 1:22000 cells chart it
+        // as 6–10 m water. The finer cell covers only part of the region, so the
+        // overview stays authoritative for the tile, but must not stamp its land over
+        // the finer cell's water.
         let extent = small_region_extent();
         let mid = extent.midpoint();
         let (lat, lon) = (
@@ -1230,10 +1030,8 @@ mod tests {
         // force multiple roots with a region several tiles wide instead.
         let l = RegionLattice::for_region(small_region_extent());
         let tw = l.tile_world(COARSEST_RUNG);
-        // Grid-ALIGNED bounds: an arbitrary start could straddle a tile
-        // boundary and legitimately need one extra row/column, which
-        // would make the exact count below a fixture bug, not a real
-        // assertion. Aligning removes that ambiguity.
+        // Grid-aligned bounds: an arbitrary start could straddle a tile boundary and
+        // need one extra row or column, which would break the exact count below.
         let aligned_x = i64::from(small_region_extent().xmin).div_euclid(tw) * tw;
         let aligned_y = i64::from(small_region_extent().ymin).div_euclid(tw) * tw;
         let wide = Extent::new(
@@ -1295,9 +1093,7 @@ mod tests {
         assert_eq!(decode_u16_column(&bytes, 3), Some(vec![7, 8, 9]));
         // Short of what the tile index promised...
         assert_eq!(decode_u16_column(&bytes, 4), None);
-        // ...and longer than it, which is just as wrong: a column with
-        // an extra value means the writer and the tile index disagree,
-        // and every index past the discrepancy would be silently off.
+        // ...and longer than it, which is just as wrong: every later index would be off.
         assert_eq!(decode_u16_column(&bytes, 2), None);
         // An odd byte count can never be a u16 column.
         assert_eq!(decode_u16_column(&bytes[..5], 3), None);

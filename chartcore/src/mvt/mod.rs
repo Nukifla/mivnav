@@ -1,9 +1,14 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Feature model → Mapbox Vector Tiles. See docs/architecture/mvt-tiling-overview.md
-//! (algorithm, antimeridian, attributes) and docs/architecture/mvt-nodata-claim.md
-//! (what `_nodata` may claim; frontend stopped painting it, docs/architecture/nodata-not-painted.md).
+//! Feature model → Mapbox Vector Tiles.
+//!
+//! Each feature is simplified per zoom, assigned to the tiles its extent
+//! reaches, projected to tile-local units and clipped with a [`BUFFER`] margin.
+//! Geometry crossing ±180° is unwrapped first. A cell with an M_COVR coverage
+//! emits content only into tiles it covers; [`NODATA_LAYER`] holds only areas
+//! the producer declared uncovered (CATCOV=2), or the set-level claim of
+//! [`nodata_tile`].
 
 mod clip;
 pub mod decode;
@@ -42,7 +47,7 @@ use tags::CellTags;
 /// label anchors at tile seams.
 pub const BUFFER: i64 = 64;
 
-/// Name of the synthetic no-data layer (see module docs).
+/// Name of the synthetic no-data layer (see [`nodata_tile`]).
 pub const NODATA_LAYER: &str = "_nodata";
 
 /// log2 of the whole world in world units (2^29).
@@ -62,14 +67,13 @@ pub struct Tileset {
     pub max_zoom: u8,
 }
 
-/// OGC/OSM z0 scale denominator for a **256 px** tile — what
-/// [`zoom_range_for_scale`] keys off. NOT the SCAMIN gate's denominator, see
-/// [`RENDER_SCALE_DENOM_Z0`] and docs/architecture/scamin-render-gate.md.
+/// OGC/OSM z0 scale denominator for a 256 px tile, used by
+/// [`zoom_range_for_scale`]. The SCAMIN gate uses [`RENDER_SCALE_DENOM_Z0`].
 pub const SCALE_DENOM_Z0: f64 = 559_082_264.0;
 
-/// Z0 denominator **as actually rendered** (512 CSS px), exactly half
-/// [`SCALE_DENOM_Z0`] — what the SCAMIN gate keys off (#kyxkoonq), mirrored
-/// bit-for-bit by the frontend's same-named constant.
+/// Z0 denominator as rendered (MapLibre draws a tile at 512 CSS px), exactly
+/// half [`SCALE_DENOM_Z0`]. The SCAMIN gate uses it; the frontend's same-named
+/// constant must match it exactly.
 pub const RENDER_SCALE_DENOM_Z0: f64 = SCALE_DENOM_Z0 / 2.0;
 
 /// Map scale denominator at integer zoom `z`, 256 px pyramid convention
@@ -79,15 +83,15 @@ pub fn scale_denom(z: u8) -> f64 {
     SCALE_DENOM_Z0 / 2f64.powi(z as i32)
 }
 
-/// The scale denominator a tile at integer zoom `z` is actually *displayed*
-/// at ([`RENDER_SCALE_DENOM_Z0`]) — what every SCAMIN gate compares against.
+/// The scale denominator a tile at integer zoom `z` is displayed at
+/// ([`RENDER_SCALE_DENOM_Z0`]), which every SCAMIN gate compares against.
 pub fn display_scale_denom(z: u8) -> f64 {
     RENDER_SCALE_DENOM_Z0 / 2f64.powi(z as i32)
 }
 
-/// Sane bounds on the three SCAMIN-bias numbers. Last-line defence (mirrors
-/// backend `OchartsConfig` validation) so a hand-edited `config.json` can't
-/// feed an absurd or non-finite value into the drop.
+/// Bounds on the three SCAMIN-bias numbers (as in the backend's `OchartsConfig`
+/// validation), so that a hand-edited `config.json` can't feed an absurd or
+/// non-finite value into the drop.
 pub const CHART_DETAIL_MIN: f64 = 0.1;
 pub const CHART_DETAIL_MAX: f64 = 10.0;
 pub const SCAMIN_SPREAD_MIN: f64 = 0.1;
@@ -100,9 +104,9 @@ pub const SCAMIN_ANCHOR_MAX: f64 = 10_000_000.0;
 pub const DEFAULT_SCAMIN_ANCHOR: f64 = 350_000.0;
 
 /// How a charted `scamin` is transformed before comparison against
-/// [`display_scale_denom`] (#qqlzrkkn): `detail` uniformly multiplies;
-/// `spread` warps around `anchor` instead (preserves ordering). `spread==1`
-/// is an exact no-op. Mirrored by frontend's `scaminLimit`/`effectiveScamin` — see docs/architecture/scamin-render-gate.md.
+/// [`display_scale_denom`]: `detail` multiplies uniformly; `spread` warps
+/// around `anchor` and preserves ordering. `spread == 1` is an exact no-op.
+/// Mirrored by the frontend's `scaminLimit`/`effectiveScamin`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScaminBias {
     pub detail: f64,
@@ -122,7 +126,7 @@ impl Default for ScaminBias {
 
 impl ScaminBias {
     /// Clamp each number into its band, substituting the neutral default for a
-    /// non-finite one — the last-line defence described on the MIN/MAX consts.
+    /// non-finite one.
     pub fn new(detail: f64, spread: f64, anchor: f64) -> Self {
         let d = Self::default();
         Self {
@@ -144,9 +148,9 @@ impl ScaminBias {
         }
     }
 
-    /// The gate a feature charted at `scamin` is actually compared against.
-    /// `spread == 1` returns `scamin * detail` EXACTLY (no `powf` round-trip),
-    /// which is what keeps the default byte-identical.
+    /// The gate a feature charted at `scamin` is compared against. `spread ==
+    /// 1` returns `scamin * detail` exactly (no `powf` round-trip), which keeps
+    /// the default byte-identical.
     pub fn effective(self, scamin: f64) -> f64 {
         if self.spread == 1.0 {
             return scamin * self.detail;
@@ -177,10 +181,10 @@ fn feature_scamin(f: &MvtFeature) -> Option<i64> {
         })
 }
 
-/// Drop every feature the client would already hide by SCAMIN at integer
-/// display zoom `z` (moves declutter off the wire): exactly the frontend's
-/// `scaminVisible` (strict `<`, matching its `<=` show rule), except
-/// `z >= max_zoom` drops nothing — see docs/architecture/scamin-render-gate.md.
+/// Drop every feature the client would hide by SCAMIN at integer display zoom
+/// `z`: the frontend's `scaminVisible` (strict `<`, matching its `<=` show
+/// rule). `z >= max_zoom` drops nothing, because MapLibre overzooms that tile
+/// and may show the feature further in.
 fn drop_scamin_hidden(
     layers: &mut BTreeMap<String, Vec<MvtFeature>>,
     z: u8,
@@ -219,10 +223,9 @@ pub fn drop_scamin_hidden_tile(
     Ok(encode_tile(&layers))
 }
 
-/// On-demand single-tile cutter for one decoded cell — the RAM-only
-/// counterpart of [`build_tileset`] for the o-charts path, where nothing
-/// derived from decrypted data may be persisted: never touches the
-/// filesystem, no caching (the backend owns that).
+/// On-demand single-tile cutter for one decoded cell, the RAM-only counterpart
+/// of [`build_tileset`] for o-charts cells, whose decoded data must not be
+/// stored: it never touches the filesystem. Caching is up to the backend.
 pub struct CellTiler {
     cell: Cell,
     /// Every feature's tags, sorted by key, interned once per cell.
@@ -562,8 +565,8 @@ pub struct CutTask<'a> {
 }
 
 /// Process-global, size-keyed cache of bounded rayon thread pools, shared by
-/// every in-flight tile request so concurrent requests work-steal within one
-/// bounded pool instead of oversubscribing the Pi's cores. See docs/architecture/mvt-cut-pool.md.
+/// every in-flight tile request so that concurrent requests work-steal within
+/// one pool instead of oversubscribing the cores.
 fn cut_pool(threads: usize) -> std::sync::Arc<rayon::ThreadPool> {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
@@ -584,8 +587,8 @@ fn cut_pool(threads: usize) -> std::sync::Arc<rayon::ThreadPool> {
 }
 
 /// Cut every task against tile `zoom`/`x`/`y`, preserving task order
-/// (`tasks[i]` → `result[i]`) regardless of `parallelism` — see
-/// docs/architecture/mvt-cut-pool.md. `parallelism <= 1` runs serial, never touches rayon.
+/// (`tasks[i]` → `result[i]`) regardless of `parallelism`. `parallelism <= 1`
+/// runs serially and never touches rayon.
 pub fn cut_tiles(
     tasks: &[CutTask<'_>],
     zoom: u8,
@@ -699,9 +702,9 @@ pub fn build_tileset(cell: &Cell, min_zoom: u8, max_zoom: u8) -> Tileset {
         }
     }
 
-    // Move SCAMIN declutter off the wire at bake time too, applied to the
-    // encoded bytes (not the layer map) so a baked pmtiles tile and the live
-    // single-cell-serve tile go through the identical byte-level drop.
+    // Apply the SCAMIN drop at bake time too, on the encoded bytes, so that a
+    // baked tile and a live single-cell tile go through the same byte-level
+    // drop.
     let tiles = acc
         .into_iter()
         .filter_map(|(key, layers)| {
@@ -796,9 +799,9 @@ const BUFFERED_RECT: ClipRect = ClipRect {
 };
 
 /// A tile whose only content is a whole-tile [`NODATA_LAYER`] polygon: the
-/// **set-level** no-data claim, made by the backend's per-tile cell
-/// selection (which has enumerated the whole set) — deliberately not
-/// something a [`CellTiler`] can emit itself. See docs/architecture/mvt-nodata-claim.md.
+/// set-level no-data claim, made by the backend's per-tile cell selection,
+/// which has seen the whole set. A [`CellTiler`] knows only its own cell and
+/// cannot make it.
 pub fn nodata_tile() -> Vec<u8> {
     let mut layers: BTreeMap<String, Vec<MvtFeature>> = BTreeMap::new();
     layers.insert(
@@ -828,7 +831,7 @@ fn whole_tile_ring() -> Vec<(i32, i32)> {
     .collect()
 }
 
-/// Coverage state of one tile at one zoom (see module docs).
+/// Coverage state of one tile at one zoom.
 struct TileCov {
     /// Does the tile's nominal square contain any chart data coverage?
     /// Feature content is only emitted into covered tiles.
@@ -840,8 +843,8 @@ struct TileCov {
 
 /// Coverage rings simplified for `zoom`. `None` below one MVT unit (callers
 /// fall back to extent-based assignment). A negative (no-coverage) ring that
-/// fails to simplify to >= 4 points is kept UNSIMPLIFIED — dropping it would
-/// erase a declared hole and mask another cell's chart (task kkkqkumv, docs/architecture/mvt-nodata-claim.md).
+/// fails to simplify to >= 4 points is kept unsimplified: dropping it would
+/// erase a declared hole and mask another cell's chart.
 fn cov_rings_at_zoom(cov: &Coverage, zoom: u8) -> Option<Vec<Vec<WorldXy>>> {
     (!below_one_unit(cov, zoom)).then(|| simplified_rings(cov, zoom))
 }
@@ -879,10 +882,10 @@ const NOMINAL_RECT: ClipRect = ClipRect {
     y1: EXTENT as i64,
 };
 
-/// Twice the clipped area of a coverage ring set within the nominal square:
-/// `pos`/`neg` kept separate (not one signed sum) because a disjoint
-/// CATCOV=2/CATCOV=1 partition can make a single winding-signed sum go
-/// negative. See docs/architecture/mvt-nodata-claim.md.
+/// Twice the clipped area of a coverage ring set within the nominal square.
+/// `pos`/`neg` are kept separate because with disjoint CATCOV=1/CATCOV=2 areas
+/// a single winding-signed sum can go negative although the cell charts part of
+/// the tile.
 struct ClippedAreas {
     pos: i64,
     neg: i64,
@@ -902,16 +905,16 @@ impl ClippedAreas {
         a
     }
 
-    /// Whether any positively-wound area survived the clip — i.e. whether
-    /// the cell charts *any* of the square. Independent of how much
-    /// no-data it also declares here.
+    /// Whether any positively-wound area survived the clip, i.e. whether the
+    /// cell charts any of the square. Independent of how much no-data it also
+    /// declares here.
     fn charts_anything(&self) -> bool {
         self.pos > 0
     }
 
     /// Whether the cell charts the whole square, making it the tile's sole
-    /// authority. Conservative under both ring semantics (true charted area
-    /// is always >= `pos - neg`), so this can only *under*-claim fullness.
+    /// authority. Conservative under both ring semantics (true charted area is
+    /// always >= `pos - neg`), so this can only under-claim fullness.
     fn charts_everything(&self) -> bool {
         ((self.pos - self.neg) as f64) >= FULL_TILE_AREA2 as f64 * FULL_COVERAGE_FRACTION
     }
@@ -920,8 +923,7 @@ impl ClippedAreas {
 /// Classify one tile against the (zoom-simplified) coverage ring set.
 fn classify_tile(rings: &[Vec<WorldXy>], origin: (i64, i64), zoom: u8) -> TileCov {
     // Declared no-data: negative rings only, clipped and flipped to MVT
-    // exteriors. No tile rectangle here for positive rings to subtract from
-    // — see docs/architecture/mvt-nodata-claim.md.
+    // exteriors. Ground the cell merely does not cover is not claimed.
     let mut declared: Vec<Vec<(i32, i32)>> = Vec::new();
     for ring in rings {
         let b = ring_to_tile(ring, origin, zoom, &BUFFERED_RECT);
@@ -935,9 +937,8 @@ fn classify_tile(rings: &[Vec<WorldXy>], origin: (i64, i64), zoom: u8) -> TileCo
     }
 }
 
-/// How much of one tile a [`Coverage`] charts — the question tile *serving*
-/// asks before deciding to decode a cell at all (see
-/// [`coverage_tile_state`]).
+/// How much of one tile a [`Coverage`] charts, which tile serving asks before
+/// decoding a cell (see [`coverage_tile_state`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TileState {
     /// No coverage in the tile's nominal square: the cell charts nothing
@@ -955,8 +956,8 @@ const FULL_TILE_AREA2: i64 = 2 * (EXTENT as i64) * (EXTENT as i64);
 
 /// Fraction of the nominal square that must be charted to call a tile
 /// [`TileState::Full`]. Not 1.0: zoom-simplified rings can shave ~1 MVT unit
-/// off an edge, which would otherwise read a blanketing cell as `Partial`
-/// and drag coarser cells back into the tile (redundant-bands bug).
+/// off an edge, which would read a blanketing cell as `Partial` and pull
+/// coarser cells into the tile.
 const FULL_COVERAGE_FRACTION: f64 = 0.999;
 
 /// How much of tile `zoom`/`x`/`y` this coverage charts — lets serving
@@ -1092,8 +1093,8 @@ const COARSE_ZOOMS: std::ops::RangeInclusive<u8> = 5..=7;
 const COARSE_UNITS: f64 = 4.0;
 
 /// The layers that get [`COARSE_UNITS`]: terrain and depth geometry, 92% of a
-/// z7 tile's vertices. Hazards, restricted areas and routeing measures stay
-/// at one unit, so their tile geometry is exactly what it was.
+/// z7 tile's vertices. Hazards, restricted areas and routeing measures stay at
+/// one unit.
 fn is_coarse_layer(feature: &Feature) -> bool {
     matches!(
         layer_name(feature),
@@ -1104,9 +1105,8 @@ fn is_coarse_layer(feature: &Feature) -> bool {
 /// How one feature's lines and rings get simplified at one zoom.
 ///
 /// Each feature is simplified alone, so neighbours can disagree along a shared
-/// edge by up to the tolerance. Keeping them in step by pinning the cell's
-/// junctions was tried and measured: they crowd the coast so densely that
-/// cells kept 54-176% of today's vertices, against 44-49% for this.
+/// edge by up to the tolerance. Pinning the cell's junctions would keep them in
+/// step, but they crowd the coast so densely that little is saved.
 struct Simplifier {
     fine: f64,
     coarse: Option<f64>,
@@ -1235,9 +1235,9 @@ fn prepared_extent(p: &Prepared) -> Option<(i64, i64, i64, i64)> {
 }
 
 /// The MVT feature id is `(cell_namespace(name) << 32) | rcid`. RCID alone
-/// collides across cells merged into one tile (measured ~1 in 10 on the
-/// Danish set); namespace hashes the cell's stable *name* (not merge
-/// position) so `frontend/src/info/highlight.ts` matches one id everywhere. See docs/architecture/mvt-feature-ids.md.
+/// collides across cells merged into one tile (about 1 in 10 measured on real
+/// cells). The namespace hashes the cell's stable name, not its merge position,
+/// so the frontend's highlight matches one id in every tile.
 pub fn cell_namespace(name: &str) -> u32 {
     // FNV-1a over the name's bytes, folded to 21 bits.
     let mut h: u32 = 0x811c_9dc5;
@@ -1471,10 +1471,10 @@ fn oriented(mut ring: Vec<ClipPt>, area2: i64, exterior: bool) -> Vec<(i32, i32)
     ring.into_iter().map(to_i32).collect()
 }
 
-/// MVT source-layer a feature lands in: its acronym, with three exceptions —
-/// everything `derive::objects` draws shares its one layer,
-/// line-primitive DEPARE goes into `DEPCNT`, and every buoy/beacon class
-/// (BOY\*, BCN\*) shares one `ATON` layer (one LUP symbol schema, specs-12.md §1.1).
+/// MVT source-layer a feature lands in: its acronym, with three exceptions.
+/// Everything `derive::objects` draws shares its one layer, line-primitive
+/// DEPARE goes into `DEPCNT`, and every buoy/beacon class (BOY\*, BCN\*) shares
+/// one `ATON` layer.
 fn layer_name(feature: &Feature) -> &str {
     if feature.acronym == "DEPARE" && matches!(feature.geometry, Some(Geometry::Lines(_))) {
         "DEPCNT"
@@ -1487,9 +1487,9 @@ fn layer_name(feature: &Feature) -> &str {
     }
 }
 
-/// Classes whose *area* features get a derived label point (specs-12.md
-/// §1.5), one per zoom at the bbox midpoint tile, so MapLibre doesn't repeat
-/// a centred symbol/name across every clipped tile. Per-class rules: docs/architecture/mvt-label-points.md.
+/// Classes whose area features get a derived label point, one per zoom in the
+/// bbox midpoint's tile, so MapLibre doesn't repeat a centred symbol or name in
+/// every clipped tile.
 fn wants_label_point(feature: &Feature) -> bool {
     if !matches!(feature.geometry, Some(Geometry::Areas(_))) {
         return false;
@@ -1513,10 +1513,10 @@ fn wants_label_point(feature: &Feature) -> bool {
     }
 }
 
-/// Render-only classes (#IAP-STRUCTURAL-STRIP): SLCONS/COALNE/LNDARE carry no
-/// useful info at point, so tags are stripped to exactly what
-/// `frontend/src/core/style/chartStyle.ts` filters on (plus `scamin`); the
-/// frontend also excludes these layers from info-at-point (`core/info/chartProvider.ts`).
+/// Render-only classes: SLCONS/COALNE/LNDARE carry no useful info at a point,
+/// so their tags are stripped to what the frontend's `chartStyle.ts` filters on
+/// (plus `scamin`). The frontend leaves these layers out of its info-at-point
+/// query.
 fn render_only_keep(acronym: &str) -> Option<&'static [&'static str]> {
     match acronym {
         // filter on CATCOA (dashed categories), CONRAD (radar glow), quapos
@@ -1624,10 +1624,9 @@ mod tests {
         assert_eq!(attr_to_tag(&AttrValue::Float(1.5)), TagValue::Double(1.5));
     }
 
-    /// #IAP-STRUCTURAL-STRIP: SLCONS/COALNE are render-only. Their tags keep
-    /// only the attributes the chart style filters on; the info attributes
-    /// (OBJNAM/INFORM/…) are dropped so a query returns nothing useful and the
-    /// tiles shrink. A non-structural class keeps all of its attributes.
+    /// SLCONS/COALNE are render-only: their tags keep only the attributes the
+    /// chart style filters on, and the info attributes (OBJNAM/INFORM/…) are
+    /// dropped to shrink the tiles. Other classes keep all of their attributes.
     #[test]
     fn render_only_classes_strip_info_attributes() {
         let make = |acronym: &str| {
@@ -1725,13 +1724,10 @@ mod tests {
         }
     }
 
-    /// Determinism guarantee for #PERF-CHARTCORE: cutting the same batch of
-    /// per-cell tasks serially (`parallelism = 1`) and across the shared bounded
-    /// pool (`parallelism = N`) must produce a **byte-identical** result vector,
-    /// in the same task order, so the tileset is independent of the knob. The
-    /// serial branch is the current code path; the parallel branch only reorders
-    /// *when* each independent cut runs, never *which* result lands at which
-    /// index (`par_iter().collect()` is index-preserving).
+    /// Cutting the same batch of per-cell tasks serially (`parallelism = 1`)
+    /// and across the shared pool must produce a byte-identical result vector
+    /// in the same task order. The parallel branch only changes when each
+    /// independent cut runs (`par_iter().collect()` is index-preserving).
     #[test]
     fn cut_tiles_parallel_matches_serial() {
         // The z16 tile the cell's anchor lands in (same derivation as merge.rs).
@@ -1742,8 +1738,8 @@ mod tests {
         let x = ((anchor.x as i64 - min) / wpt) as u32;
         let y = ((anchor.y as i64 - min) / wpt) as u32;
         // Eight overlapping cells at the same tile, coarse→fine, each masked by
-        // the coverage of every later (finer) cell — the real serve_tile shape,
-        // so the parallel cuts do genuine overlay work, not just no-op passes.
+        // the coverage of every later (finer) cell, as when serving, so the
+        // parallel cuts do real overlay work.
         let n = 8i64;
         let tilers: Vec<CellTiler> = (0..n)
             .map(|k| CellTiler::new(nudged_cell((k * 4) as i32, k)))
@@ -2037,8 +2033,8 @@ mod tests {
     }
 
     /// The set-level claim: one whole-tile `_nodata` exterior, no cell
-    /// involved, and the same bytes for every tile (see [`nodata_tile`] —
-    /// which is why the backend can build it once and merge it in).
+    /// involved, and the same bytes for every tile, so the backend can build it
+    /// once and merge it in.
     #[test]
     fn nodata_tile_is_a_whole_tile_claim() {
         let bytes = nodata_tile();
@@ -2072,8 +2068,7 @@ mod tests {
     }
 
     /// The claim merges like any other cut, and a cell's own fills draw over
-    /// it — which is what lets the set over-claim the whole tile instead of
-    /// paying a polygon boolean per tile to subtract coverage back out.
+    /// it, so the set can claim the whole tile without subtracting coverage.
     #[test]
     fn nodata_tile_merges_under_a_cell_cut() {
         let cell = tiny_cell();
@@ -2088,16 +2083,10 @@ mod tests {
         assert_eq!(tile.layer(NODATA_LAYER).unwrap().features.len(), 1);
     }
 
-    /// Regression: partial coverage used to emit "buffered tile rect minus
-    /// coverage" as `_nodata` — asserting AC(NODTA) over every part of the
-    /// tile the cell merely says nothing about. Only declared no-coverage
-    /// earns the claim, and a cell that simply stops has declared nothing.
-    ///
-    /// Still true, and not in tension with [`nodata_tile`]: that rect is the
-    /// *set's*, made where every cell of the set has been enumerated and
-    /// none of them charts the tile. This one was a single cell's, made from
-    /// its own coverage merely ending — which is not evidence of anything
-    /// (see "Whose claim is it" in the module docs).
+    /// Partial coverage makes no `_nodata` claim: only declared no-coverage
+    /// does, and a cell that merely stops has declared nothing. (The whole-tile
+    /// claim of [`nodata_tile`] is the set's, made where none of its cells
+    /// charts the tile.)
     #[test]
     fn partial_coverage_claims_no_nodata() {
         // coverage == the DEPARE square: a quarter of the z16 tile, so the
@@ -2121,12 +2110,9 @@ mod tests {
         assert!(tile.layer("DEPARE").is_some());
     }
 
-    /// Regression (the shape the user kept seeing): a tile inside the
-    /// coverage extent's bounding box but touching no coverage ring. The
-    /// bbox is an artefact of coverage being non-rectangular, not evidence
-    /// about the world — over a chart set bounding a country it is mostly
-    /// dry land. It used to yield the tile rect with nothing subtracted:
-    /// one wholly grey tile, hard tile-shaped edges and all.
+    /// A tile inside the coverage extent's bounding box but touching no
+    /// coverage ring gets no `_nodata` claim: the bbox only reflects that
+    /// coverage is not rectangular.
     #[test]
     fn tile_inside_coverage_bbox_but_uncovered_is_not_emitted() {
         // two coverage squares on opposite corners of the bbox …
@@ -2151,8 +2137,8 @@ mod tests {
         );
         let ts = build_tileset(&cell, 16, 16);
         assert!(!ts.layers.contains(NODATA_LAYER), "{:?}", ts.layers);
-        // … and every emitted tile really does hold coverage: no tile
-        // exists solely to assert grey
+        // … and every emitted tile holds coverage: none exists solely to claim
+        // no-data
         assert!(!ts.tiles.is_empty());
         for (key, bytes) in &ts.tiles {
             let tile = decode::decode_tile(bytes).unwrap();
@@ -2203,8 +2189,7 @@ mod tests {
         let ts = build_tileset(&cell, 16, 16);
         let (_, bytes) = ts.tiles.iter().next().unwrap();
         // one solid island (+), MVT-exterior wound: the declared area and
-        // nothing else. This is the claim PLAN.md's AC(NODTA) is for — the
-        // producer said "no coverage here", so the mariner is told so.
+        // nothing else
         assert_eq!(ring_signs(bytes, NODATA_LAYER), vec![true]);
         let tile = decode::decode_tile(bytes).unwrap();
         let nd = &tile.layer(NODATA_LAYER).unwrap().features[0];
@@ -2216,9 +2201,8 @@ mod tests {
             .all(|p| p.0 > 0 && p.0 < EXTENT as i32 && p.1 > 0 && p.1 < EXTENT as i32));
     }
 
-    /// Regression (finding #2): a feature crossing ±180° used to get a
-    /// world-spanning extent (lon normalized to [-180, 180]) — ~1.4M tile
-    /// iterations per feature and garbage polygon bands in mid-ocean tiles.
+    /// A feature crossing ±180° must not get a world-spanning extent, which
+    /// would iterate ~1.4M tiles and emit garbage in mid-ocean.
     #[test]
     fn antimeridian_crossing_feature_stays_at_seam() {
         // a small square straddling the antimeridian at ~38N
@@ -2247,7 +2231,7 @@ mod tests {
         };
 
         let ts = build_tileset(&cell, 8, 8);
-        // no tile bomb, no mid-ocean garbage: only the two seam columns
+        // only the two seam columns
         let xs: std::collections::BTreeSet<u32> = ts.tiles.keys().map(|(_, x, _)| *x).collect();
         assert_eq!(xs, [0u32, 255].into(), "tiles: {:?}", ts.tiles.keys());
         assert!(ts.tiles.len() <= 4, "{} tiles", ts.tiles.len());
@@ -2267,8 +2251,8 @@ mod tests {
         }
     }
 
-    /// Regression (finding #2, coverage side): M_COVR crossing the seam
-    /// used to invert the coverage classification and drop real content.
+    /// M_COVR crossing the seam must not invert the coverage classification and
+    /// drop content.
     #[test]
     fn antimeridian_coverage_gates_at_seam() {
         // coverage straddles the seam; the DEPARE square sits just west of it
@@ -2509,17 +2493,11 @@ mod tests {
         ]
     }
 
-    /// A cell whose declared no-coverage is *disjoint* from its coverage —
-    /// the normal S-57 M_COVR partition — and whose CATCOV=2 area exceeds
-    /// its CATCOV=1 area in the tile. Classifying by the scalar sum of
-    /// winding-signed clipped areas computes `covered − uncovered`, which
-    /// goes negative here and reads the tile as charting nothing, though
-    /// 45% of it is positively charted.
-    ///
-    /// Measured from OC-45-C94902 at z13/4374/2540 (~55% NOCOVR, ~45%
-    /// COVR): the whole Øresund chart family flipped to `Uncovered` at
-    /// once, `_charting_cells` returned `[]`, and the backend served a
-    /// whole-tile `_nodata` grey over charted water.
+    /// A cell whose declared no-coverage is disjoint from its coverage (the
+    /// normal S-57 M_COVR partition) and whose CATCOV=2 area exceeds its
+    /// CATCOV=1 area in the tile. A sum of winding-signed clipped areas would
+    /// go negative here and read the tile as charting nothing, though 45% of it
+    /// is charted.
     #[test]
     fn disjoint_nocovr_larger_than_covr_is_partial_not_uncovered() {
         let (zoom, tx, ty) = (13u8, 4374i64, 2540i64);
@@ -2538,17 +2516,14 @@ mod tests {
         );
 
         // and the same question asked by the cut path, which gates feature
-        // emission (`cut_masked`): a false `covered` would swap the lying
-        // grey for an equally lying empty tile
+        // emission (`cut_masked`): a false `covered` would give an empty tile
         let rings = cov_rings_at_zoom(&cov, zoom).expect("rings at zoom");
         let tc = classify_tile(&rings, tile_origin(tx, ty, zoom), zoom);
         assert!(tc.covered, "positively-charted area must count as covered");
     }
 
-    /// The control the fix must not break: no positively-wound area
-    /// surviving the clip really is `Uncovered`, and a blanketing cell
-    /// really is `Full` — whole-tile authority must not start dropping
-    /// chart.
+    /// The control: no positively-wound area surviving the clip is `Uncovered`,
+    /// and a blanketing cell is `Full`.
     #[test]
     fn coverage_tile_state_endpoints_unchanged() {
         let (zoom, tx, ty) = (13u8, 4374i64, 2540i64);
@@ -2686,10 +2661,9 @@ mod scamin_drop_tests {
             .map_or(0, |l| l.features.len())
     }
 
-    /// (a) The strict-`<` boundary, pinned against the exact denominator: a
-    /// feature whose scamin is JUST below `display_scale_denom(z)` (client hides
-    /// it at z) is dropped, while one exactly at/above the denominator (client
-    /// shows it) is kept. Getting `<` vs `<=` wrong flips this.
+    /// The strict-`<` boundary, against the exact denominator: a feature whose
+    /// scamin is just below `display_scale_denom(z)` (client hides it at z) is
+    /// dropped, one at or above it (client shows it) is kept.
     #[test]
     fn drops_below_denominator_keeps_at_or_above() {
         let z = 12u8;
@@ -2707,9 +2681,9 @@ mod scamin_drop_tests {
         );
     }
 
-    /// (a, cont.) The SAME feature is dropped at a coarse zoom but kept at a
-    /// finer one, where the smaller denominator no longer exceeds its scamin —
-    /// exactly the zoom band the frontend would reveal it in.
+    /// The same feature is dropped at a coarse zoom but kept at a finer one,
+    /// where the smaller denominator no longer exceeds its scamin: the zoom
+    /// band in which the frontend would reveal it.
     #[test]
     fn same_feature_kept_at_finer_zoom() {
         let scamin = display_scale_denom(11).floor() as i64; // < denom(11), >= denom(13)
@@ -2726,7 +2700,7 @@ mod scamin_drop_tests {
         );
     }
 
-    /// (b) A feature with NO scamin (S-57 always-show) is never dropped, at any
+    /// A feature with no scamin (S-57 always-show) is never dropped, at any
     /// zoom below max.
     #[test]
     fn no_scamin_is_never_dropped() {
@@ -2740,9 +2714,9 @@ mod scamin_drop_tests {
         }
     }
 
-    /// (c) The finest (overzoomed) tile drops nothing and its bytes are
-    /// returned untouched — even a scamin the client hides at exactly this zoom
-    /// must survive, because MapLibre overzooms this tile and re-shows it above.
+    /// The finest (overzoomed) tile drops nothing and its bytes are returned
+    /// untouched. Even a scamin the client hides at exactly this zoom must
+    /// survive, because MapLibre overzooms this tile and shows it further in.
     #[test]
     fn max_zoom_tile_drops_nothing() {
         let bytes = tile(vec![feat(Some(1)), feat(None)]);
@@ -2784,10 +2758,10 @@ mod scamin_drop_tests {
     }
 
     /// The chart-detail bias `B` shifts the drop boundary: a feature whose
-    /// `display_scale_denom(z)` sits strictly between its `scamin S` and `S·B` is dropped
-    /// at `B = 1.0` and kept at `B > 1` (more detail); symmetrically `B < 1`
-    /// drops a feature that `B = 1.0` would keep. Asserted directly on
-    /// [`drop_scamin_hidden`] so the boundary math is pinned, not the codec.
+    /// `display_scale_denom(z)` sits strictly between its `scamin S` and `S·B`
+    /// is dropped at `B = 1.0` and kept at `B > 1` (more detail); symmetrically
+    /// `B < 1` drops a feature that `B = 1.0` would keep. Asserted directly on
+    /// [`drop_scamin_hidden`], without the codec.
     #[test]
     fn chart_detail_bias_shifts_the_drop_boundary() {
         // B > 1 keeps a feature the neutral gate drops.
@@ -2824,9 +2798,9 @@ mod scamin_drop_tests {
         assert_eq!(m["ATON"].len(), 1, "z >= max_zoom drops nothing, any bias");
     }
 
-    /// `spread = 1` is a bit-for-bit no-op (#qqlzrkkn): the whole point of the
-    /// default is that adding the knob changed no tile byte. Pinned on values
-    /// where `A·(S/A)^1` would NOT round-trip exactly through `powf`.
+    /// `spread = 1` is a bit-for-bit no-op, so the default changes no tile
+    /// byte. Checked on values where `A·(S/A)^1` would not round-trip exactly
+    /// through `powf`.
     #[test]
     fn neutral_spread_is_exactly_the_old_multiplier() {
         let b = ScaminBias::default();
@@ -2842,17 +2816,15 @@ mod scamin_drop_tests {
         }
     }
 
-    /// BEHAVIOUR, not arithmetic: the turn-on zoom each measured chart value
-    /// moves to under a compressing spread (#qqlzrkkn). The left column is the
-    /// real fnc-de CBLSUB/WRECKS/UWTROC distribution the user's "submarine
-    /// cables arrive too late" report is about; `k = 0.5` about the 1:350k
-    /// anchor halves every feature's distance from it, in zoom space.
+    /// The zoom each charted value first shows at under a compressing spread.
+    /// The left column is the CBLSUB/WRECKS/UWTROC distribution of the German
+    /// freenauticalchart cells; `k = 0.5` about the 1:350k anchor halves every
+    /// feature's distance from it, in zoom space.
     ///
-    /// What this pins, and what the frontend's mirror of it must reproduce:
-    /// ordering is preserved (monotonic), the coarse end barely moves (350_000
-    /// IS the anchor and does not move at all), and the late features arrive
-    /// markedly earlier — which a `chart_detail` multiplier cannot do without
-    /// dragging the coarse end with it.
+    /// Ordering is preserved, the coarse end barely moves (350_000 is the
+    /// anchor and does not move at all), and the late features arrive earlier,
+    /// which a `chart_detail` multiplier cannot do without moving the coarse
+    /// end too. The frontend's mirror must reproduce this.
     #[test]
     fn spread_compresses_the_turn_on_range_toward_the_anchor() {
         let k = ScaminBias {
@@ -2891,8 +2863,7 @@ mod scamin_drop_tests {
 
     /// The spread is monotonic, so it never reorders two features: whatever the
     /// spread, a coarser-gated feature still turns on no later than a
-    /// finer-gated one. That is the property `kyxkoonq`'s commit message worried
-    /// a non-linear warp would cost, and it is preserved.
+    /// finer-gated one.
     #[test]
     fn spread_preserves_the_cartographers_ordering() {
         for k in [0.1, 0.25, 0.5, 0.9, 1.0, 1.5, 2.0] {
@@ -2909,8 +2880,8 @@ mod scamin_drop_tests {
         }
     }
 
-    /// Every number is clamped into its band, and a non-finite one falls back to
-    /// neutral — the last-line defence against a hand-edited `config.json`.
+    /// Every number is clamped into its band, and a non-finite one falls back
+    /// to neutral.
     #[test]
     fn scamin_bias_clamps_out_of_band_config() {
         let b = ScaminBias::new(1e9, -3.0, 0.0);
@@ -2921,19 +2892,12 @@ mod scamin_drop_tests {
         assert_eq!(b, ScaminBias::default());
     }
 
-    /// BEHAVIOUR, not arithmetic (#kyxkoonq): the integer zoom at which each
-    /// SCAMIN value actually appears on a real chart. The left column is the
-    /// SCAMIN distribution measured on the US5OAKIQ fixture (`ogrinfo`: 94x
-    /// 17999, 85x 21999, 75x 29999, 24x 44999 — the whole cell), plus the two
-    /// synthetic defaults the derive pass invents (`DEFAULT_POINT_SCAMIN`,
-    /// `DEFAULT_AREA_SYMBOL_SCAMIN`).
-    ///
-    /// Every one of these used to turn on exactly ONE zoom later, because the
-    /// gate compared against the 256 px pyramid denominator while MapLibre
-    /// draws the tile at 512 CSS px: the bulk of that cell only lit at z15,
-    /// where a phone viewport covers under a kilometre. If a future change
-    /// re-breaks the display scale, these numbers move and this test says so —
-    /// restating the formula would not.
+    /// The integer zoom at which each SCAMIN value appears. The left column is
+    /// the SCAMIN distribution of the US5OAKIQ fixture (`ogrinfo`: 94x 17999,
+    /// 85x 21999, 75x 29999, 24x 44999) plus the two defaults the derive pass
+    /// sets (`DEFAULT_POINT_SCAMIN`, `DEFAULT_AREA_SYMBOL_SCAMIN`). It guards
+    /// the display scale: with the 256 px denominator every one would turn on
+    /// one zoom later.
     #[test]
     fn scamin_turn_on_zooms_on_real_chart_values() {
         // (scamin, last zoom it is HIDDEN at, first zoom it is SHOWN at)
@@ -2964,10 +2928,8 @@ mod scamin_drop_tests {
         }
     }
 
-    /// The whole point of the render denominator: it is exactly half the
-    /// pyramid one, i.e. a uniform one-zoom-earlier shift for EVERY gated
-    /// feature — no reordering of the cartographer's relative judgement, which
-    /// is what a non-linear SCAMIN warp would have cost.
+    /// The render denominator is exactly half the pyramid one: a uniform
+    /// one-zoom-earlier shift for every gated feature, with no reordering.
     #[test]
     fn render_denominator_is_a_uniform_one_zoom_shift() {
         assert_eq!(RENDER_SCALE_DENOM_Z0, 279_541_132.0);

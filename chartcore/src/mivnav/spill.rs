@@ -4,27 +4,15 @@
 //! Sealed, self-deleting scratch files for the bounded-memory build
 //! ([`super::bounded`]).
 //!
-//! The bounded build keeps per-cell columns on disk instead of in RAM.
-//! Those columns are chart-derived data, and the o-charts licence forbids
-//! chart-derived data unencrypted on any medium
-//! (`docs/ocharts-licence-compliance-plan.md` R9) — so a spill is written
-//! through the same [`super::sealed`] container the published artifact
-//! uses, under a **per-spill random key** that only ever lives in this
-//! process's memory. Nothing else could open it even if the file
-//! survived; it does not survive anyway:
+//! The spilled columns are chart-derived data, and chart-derived data is kept encrypted
+//! at rest, so a spill is written through the same [`super::sealed`] container as the
+//! published artifact, under a random key held only in this process's memory. The file
+//! is unlinked right after it is created, so the kernel frees it when the descriptor
+//! closes, also on a crash; if the unlink fails, [`SpillWriter`] / [`SpillReader`]
+//! remove the path on drop.
 //!
-//! - the file is unlinked right after it is created, so it has no name
-//!   for its whole life and the kernel frees it when the descriptor
-//!   closes — on success, on error, on panic, and on `SIGKILL`/OOM alike;
-//! - if the unlink fails (an odd filesystem), [`SpillWriter`] /
-//!   [`SpillReader`] remove the path on drop instead.
-//!
-//! Append-only while writing ([`SpillWriter::append`] hands back the
-//! plaintext offset), random reads afterwards ([`SpillReader`], via
-//! [`SealedFile`]'s pread + decrypt). Reads use
-//! [`SealedFile::read_range`], which decrypts straight into the result
-//! without filling the block cache, so the reader's own resident memory is
-//! just its (small) cache.
+//! Append-only while writing ([`SpillWriter::append`] returns the plaintext offset),
+//! random reads afterwards through [`SealedFile::read_range`].
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Write};

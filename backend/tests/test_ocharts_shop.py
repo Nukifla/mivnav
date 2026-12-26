@@ -17,7 +17,7 @@ from mivnav.features.ocharts.shop import (
 
 CREDS = Credentials(user="sailor@example.com", password="hunter2!")
 
-# shape observed live 2026-07 + the reference's slot nesting
+# response shape as the shop answers, with the reference's slot nesting
 GETLIST_XML = """<?xml version="1.0" encoding="utf-8"?>
 <response>
   <result>1</result>

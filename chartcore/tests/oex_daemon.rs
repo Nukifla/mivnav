@@ -1,14 +1,11 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! oexserverd client tests.
-//!
-//! Two independent axes, neither needing o-charts credentials:
-//! * a **mock daemon** (plain Rust thread speaking the raw-FIFO protocol)
-//!   validates our client bytes, framing and both license-failure verdicts;
-//! * the **real vendor binary** (public download, `#[ignore]`d so offline
-//!   CI stays green — run with `cargo test -- --ignored`) validates
-//!   launch, ping and clean shutdown against the actual closed-source code.
+//! oexserverd client tests, neither kind needing o-charts credentials:
+//! - a mock daemon (plain Rust thread speaking the raw-FIFO protocol) checks
+//!   our client bytes, framing and both failure verdicts;
+//! - the real vendor binary (public download, `#[ignore]`d so an offline run
+//!   stays green) checks launch, ping and clean shutdown.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -142,9 +139,8 @@ fn mock_daemon_ping_and_message_bytes() {
 }
 
 /// Full chart request: the mock streams a synthetic OSENC cell (leading
-/// SERVER_STATUS like the real daemon) and the response decodes through
-/// the real OSENC decoder — client framing, FIFO plumbing and decoder all
-/// exercised together.
+/// SERVER_STATUS like the real daemon) and the response goes through the OSENC
+/// decoder.
 #[test]
 fn mock_daemon_chart_stream_decodes() {
     let dir = TestDir::new("chart");

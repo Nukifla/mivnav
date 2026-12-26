@@ -1,6 +1,6 @@
-// Satellite imagery sources — ONE list from `GET /api/satellite/sources`
-// (jt zsukvvxq unified the old baked/online tiers). Ids are opaque: nothing
-// here parses one or infers locality; `requires_network` is the machine fact.
+// Satellite imagery sources: one list from `GET /api/satellite/sources`. Ids
+// are opaque: nothing here parses one or infers locality; `requires_network`
+// is the machine fact.
 
 /** The MapLibre source AND layer id for the single imagery underlay. One layer,
  * whatever the active source — a swap tears it down and re-adds it (see
@@ -27,9 +27,10 @@ export interface SatelliteSourceInfo {
   sequence: number;
 }
 
-/** CONFIGURED imagery upstream (`GET /api/ingest/satellite/sources`) — the
- * bake-FROM configuration surface, not consumption (decision D1,
- * the weather plugin's `docs/weather-sources-design.md`). The map/overlay never reads this. */
+/**
+ * Configured imagery upstream (`GET /api/ingest/satellite/sources`): the
+ * bake-from configuration surface. The map/overlay never reads this.
+ */
 export interface SatelliteSource {
   id: string;
   name: string;
@@ -75,8 +76,10 @@ function resolve(src: SatelliteSourceInfo): ResolvedSatellite {
   };
 }
 
-/** What the map may draw: only imagery baked on the boat while it is saving
- * data. The picker still lists every source. */
+/**
+ * What the map may draw: only imagery baked on the server while it is saving
+ * data. The picker still lists every source.
+ */
 export function drawableSources(
   sources: SatelliteSourceInfo[],
   savingData: boolean,

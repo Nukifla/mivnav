@@ -1,6 +1,5 @@
-// SEAARE (bay/sound/channel/river names): text-only, nothing baked in tiles
-// (CHBLK/lup_tables resolution: docs/architecture/style-draw-order-bands.md).
-// Point-only label geometry avoids repeating a name per crossed tile.
+// SEAARE (bay/sound/channel/river names): text only, coloured CHBLK. Point-only
+// label geometry avoids repeating a name per crossed tile.
 
 import { point, PRIO, TEXT_FONT, type AddLayer } from "./expr";
 import { haloPaint, paletteColors, themeFonts } from "./colors";

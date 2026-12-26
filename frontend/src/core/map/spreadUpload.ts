@@ -1,12 +1,10 @@
 // A tile that comes in while the chart moves gets ready a few ms per frame.
-//
 // MapLibre hands a new tile to the GPU whole, in the first frame that shows it:
 // every buffer, plus its sheet of symbol images, premultiplied one pixel at a
-// time. On a phone that is a 40 ms frame in the middle of a flick. Here such a
-// tile counts as not loaded yet (so its stand-in stays, see tileAhead.ts) until
-// its parts are over, and at most one tile joins the chart per frame.
-//
-// Not public API; see docs/architecture/smooth-map.md.
+// time, a 40 ms frame on a phone. Here such a tile counts as not loaded yet (so
+// its stand-in stays, see tileAhead.ts) until its parts are over, and at most
+// one tile joins the chart per frame.
+// Uses MapLibre internals.
 
 /** GPU work per frame while the chart moves. One part may run over. */
 const FRAME_MS = 3;

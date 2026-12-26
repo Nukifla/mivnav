@@ -1,5 +1,4 @@
-// Buddies: the wire shape and everything pure about reading it. See
-// docs/architecture/buddies.md.
+// Buddies: the wire shape and everything pure about reading it.
 
 import type { Feature, FeatureCollection } from "geojson";
 import type { AisVessel } from "../../core/info/vessel";

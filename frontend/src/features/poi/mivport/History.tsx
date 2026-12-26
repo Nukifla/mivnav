@@ -1,6 +1,5 @@
-// A mivport place's revisions, newest first — online only (the boat keeps
-// no history). After the poi-testclient's history view, without the
-// moderators' revert.
+// A mivport place's revisions, newest first. Online only: the server keeps no
+// history.
 
 import { createResource, For, Show, type Component } from "solid-js";
 import { formatDate } from "./detail";

@@ -1,44 +1,24 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §23's regression suite: the `mivnav` pipeline versus the §14
-//! finest-everywhere reference solver, on real chart data, per case-shape
-//! from the architecture doc's own list.
+//! Regression suite: the `mivnav` pipeline against the finest-everywhere reference
+//! solver, on real chart data.
 //!
-//! # What each case checks
+//! For each `(fixture, from, to, params, weights)` case:
 //!
-//! For a `(fixture, from, to, params, weights)` case:
+//! * **legality**: neither route crosses the hard-constraint union, which is already
+//!   margin- and CATZOC-buffered and gated at `required_depth_m`.
+//! * **cost parity**: the pipeline's cost is within `COST_TOL` of the reference's, both
+//!   ways.
+//! * **optimality gap**: `RouteResult::optimality_gap` is `≥ 0` and, where the
+//!   straight-line bound is tight, under `GAP_CEILING`.
+//! * **topology bound**: the landmark lower bound does not exceed the topology cost it
+//!   bounds.
 //!
-//!  * **legality** — neither the pipeline route nor the reference route
-//!    crosses the hard-constraint union (§16's exact verifier reports no
-//!    `approximate_legs`). That union is already `lateral_margin_m`- and
-//!    CATZOC-buffered and the grid is gated at `required_depth_m`, so a
-//!    clean result subsumes "minimum clearance ≥ margin" and "minimum
-//!    depth ≥ required" for a route the search produced.
-//!  * **cost parity** — the pipeline's integrated cost is within
-//!    `COST_TOL` of the reference's, both ways. The pipeline runs the
-//!    production (corridor-coarsened) resolution; the reference is a
-//!    genuine finest-everywhere brute force. They should agree closely;
-//!    a large divergence is a regression in one of the layers `mivnav`
-//!    adds on top of the shared fine search.
-//!  * **optimality gap** — `RouteResult::optimality_gap` for the pipeline
-//!    route is `≥ 0` and, for a passage where the straight-line bound is
-//!    tight, under `GAP_CEILING`. The gap is an UPPER bound on the true
-//!    gap (the denominator is itself only a lower bound), so a small
-//!    value is a real "provably near-optimal" statement.
-//!  * **topology bound** — where the topology layer finds a route, its
-//!    ALT landmark lower bound does not exceed the topology cost it
-//!    bounds (a second, independent check on `mivnav::landmarks`).
-//!
-//! # The fixture ceiling
-//!
-//! The repo has two OSENC cells with the geometry this suite needs
-//! (`DE6OSTIM.S57` — a real harbour with moles and a narrow channel;
-//! `DE6OSBRH.S57` — a real charted fairway). Neither charts a passage the
-//! raster genuinely *closes*, an `UNSARE`, or a `RESARE` restricted area,
-//! and the one compact real TSS cell (`US5OAKEE.000`) is S-57. Those
-//! §23 shapes are `#[ignore]`d stubs here with a one-line reason each;
-//! the TSS case runs in `mivnav_regression_us5oakee.rs`.
+//! The OSENC fixtures (`DE6OSTIM.S57`, a harbour with moles and a narrow channel;
+//! `DE6OSBRH.S57`, a charted fairway) chart no passage the raster closes, no `UNSARE`
+//! and no `RESARE`, so those cases are `#[ignore]`d stubs. The TSS case runs in
+//! `mivnav_regression_us5oakee.rs`.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -55,20 +35,13 @@ use chartcore::routing::artifact::{
     artifact_route_lonlat, ArtifactParams, ArtifactRoute, ArtifactWeights, CatzocMode,
 };
 
-/// The pipeline cost may differ from the finest-everywhere reference by
-/// this fraction either way — corridor coarsening vs a finest brute
-/// force on the same real cells. Generous: the point is to catch a layer
-/// that blew the route out, not to freeze an exact number.
+/// The pipeline cost may differ from the reference by this fraction either way.
+/// Generous: it should catch a layer that ruins the route, not freeze an exact number.
 const COST_TOL: f64 = 0.30;
 
-/// `optimality_gap` ceiling. The bound is the straight-line great-circle
-/// distance, so a route forced to detour (around a breakwater, into a
-/// basin) legitimately shows a gap in the 0.1–0.5 range — that is "we
-/// cannot cheaply prove the detour is unnecessary", not suboptimality.
-/// This ceiling is set to catch a real BLOWOUT (a layer bug tripling the
-/// route), not to assert every route is near-straight. Cases that set
-/// `fairway_preference_weight > 0` opt out entirely — see
-/// `Case::gap_ceiling` — because the discount deflates the bound's floor.
+/// `optimality_gap` ceiling. The bound is the straight-line distance, so a route forced
+/// to detour legitimately shows a gap of 0.1–0.5. Cases with `fairway_preference_weight
+/// > 0` opt out, because the discount lowers the bound's floor; see `Case::gap_ceiling`.
 const GAP_CEILING: f64 = 0.6;
 
 fn fixture(name: &str) -> PathBuf {
@@ -94,8 +67,7 @@ fn de6osbrh() -> &'static Cell {
     C.get_or_init(|| decode("DE6OSBRH.S57"))
 }
 
-/// The cell's own extent plus a quarter-width margin — the same region
-/// every `mivnav_*` integration test builds.
+/// The cell's own extent plus a quarter-width margin.
 fn region_extent(cell: &Cell) -> Extent {
     let e = cell.extent;
     let pad = (e.xmax - e.xmin) / 4;
@@ -112,10 +84,8 @@ struct Case {
 }
 
 impl Case {
-    /// A case that discounts preferred water deflates the straight-line
-    /// bound (its floor drops to MIN_MULTIPLIER), so the gap is
-    /// legitimately looser there — only assert it is finite and
-    /// non-negative.
+    /// A case that discounts preferred water lowers the straight-line bound, so the gap
+    /// is looser there; only assert it is finite and non-negative.
     fn gap_ceiling(&self) -> f64 {
         if self.weights.fairway_preference_weight > 0.0 {
             f64::INFINITY
@@ -148,10 +118,9 @@ fn base_params(catzoc: CatzocMode, grace_m: f64, required_depth_m: f64) -> Artif
 fn run(case: &Case) {
     let cells = [case.cell];
 
-    // --- the mivnav pipeline (beam 0, no directional rules) is exactly
-    // artifact_route_lonlat over the caller's cells: the corridor is
-    // diagnostics-only (deliberately unwired, see mivnav::query), and the
-    // beam/refine path is off. ---
+    // The mivnav pipeline (beam 0, no directional rules) is artifact_route_lonlat over
+    // the caller's cells: the corridor is only used for diagnostics, and the refine path
+    // is off.
     let pipeline: ArtifactRoute = artifact_route_lonlat(
         case.from.0,
         case.from.1,
@@ -191,10 +160,8 @@ fn run(case: &Case) {
             );
         }
         None => {
-            // The only benign None is "corridor too large to brute force
-            // at finest" — a real answer for a bigger cell, not a bug.
-            // Everything in this suite is a small cell, so this should not
-            // fire; if it does, the message says which case to shrink.
+            // `None` can also mean the corridor is too large to brute-force at the
+            // finest rung. Every cell in this suite is small, so this should not fire.
             eprintln!(
                 "{}: reference_route returned None (region too large for a finest brute \
                  force?) — cost parity not checked",
@@ -306,15 +273,10 @@ fn marina_approach_with_endpoint_grace() {
 
 #[test]
 fn fairway_preference_reaches_the_topology_cost() {
-    // §23's "buoyed-channel preference" shape. The FINE route on
-    // DE6OSBRH's charted fairway is a long grace-heavy detour (the NAVLNE
-    // endpoints do not sit over charted deep water — see
-    // test_routing_mivnav.py), which makes it a poor fine-route
-    // regression case; the mechanism is already proven fine-side by
-    // `mivnav_fairway_de6osbrh.rs` and over HTTP. Here we check only that
-    // the preference term reaches the TOPOLOGY cost — a real charted
-    // fairway's topology route must get cheaper as the weight rises,
-    // never more expensive.
+    // Buoyed-channel preference. The fine route on DE6OSBRH's fairway is a long detour
+    // (the NAVLNE endpoints do not sit over charted deep water), so only the topology
+    // cost is checked: it must get cheaper as the weight rises.
+    // `mivnav_fairway_de6osbrh.rs` covers the rest.
     let cell = de6osbrh();
     let built = build_region(
         std::slice::from_ref(cell),
@@ -356,9 +318,8 @@ fn fairway_preference_reaches_the_topology_cost() {
 
 #[test]
 fn routes_are_direction_symmetric() {
-    // §13.2: route(A, B) is route(B, A) reversed, cost identical. Checked
-    // on the breakwater-detour case (the one with real bends, so a
-    // tie-breaking asymmetry would actually show).
+    // route(A, B) is route(B, A) reversed, at the same cost. Checked on the
+    // breakwater-detour case, whose bends would show a tie-breaking asymmetry.
     let cells = [de6ostim()];
     let params = base_params(CatzocMode::Off, 150.0, 1.0);
     let w = ArtifactWeights::default();
@@ -395,12 +356,11 @@ fn routes_are_direction_symmetric() {
 }
 
 // ---------------------------------------------------------------------------
-// §23 shapes with no OSENC fixture in the repo — stubbed, not silently
-// missing. See the module docs.
+// Cases with no OSENC fixture in the repo, see the module docs
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "no repo fixture charts a passage the raster genuinely CLOSES — \
+#[ignore = "no repo fixture charts a passage the raster closes — \
             refine.rs's synthetic diagonal-wall unit test covers the raster-closure case"]
 fn raster_closed_passage() {}
 

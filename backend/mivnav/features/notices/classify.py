@@ -3,23 +3,18 @@
 
 Two sources, in order:
 
-1. ``categories[]`` — authoritative when present, but Niord DK only puts
-   categories on warnings and firing exercises (48 of 277 messages on
-   2026-10-03). Mapped by category NAME (English, else Danish), never by id:
-   ids differ between Niord installs. The tree is Niord DK's own
+1. ``categories[]``, authoritative when present, but Niord DK only puts categories
+   on warnings and firing exercises. Mapped by category name (English, else Danish),
+   never by id: ids differ between Niord installs. The tree is Niord DK's own
    (``/rest/categories``, mirrored in :data:`CATEGORY_TABLE`).
-2. A regex table over the message's SUBJECT text — the Danish part
-   subjects ("Fyr slukket", "Anlægsarbejde. Arbejdsområde oprettet"), else
-   the Danish title with its area/locality prefix stripped; English as a
-   fallback when Danish is missing. Titles are very regular
-   ("Country. Area. Locality. Subject."), so the subject sentences carry
-   the meaning and the locality must NOT be searched ("Kong Frederik IX's
-   Bro. Anlægsarbejde." is works, not a bridge notice).
+2. A regex table over the message's subject text: the Danish part subjects ("Fyr
+   slukket"), else the Danish title with its area/locality prefix stripped; English
+   when Danish is missing. The locality must not be searched: "Kong Frederik IX's
+   Bro. Anlægsarbejde." is works, not a bridge notice.
 
-The first SENTENCE that matches any rule decides the class (rules tried in
-table order within a sentence), because Niord writes the primary subject
-first: "Tilsanding. Havn lukket for anløb. Afmærkning inddraget." is a
-depth notice that also withdrew buoys.
+The first sentence that matches any rule decides the class, because Niord writes the
+primary subject first: "Tilsanding. Havn lukket for anløb. Afmærkning inddraget." is
+a depth notice that also withdrew buoys.
 """
 
 from __future__ import annotations
@@ -100,7 +95,7 @@ for _da, _en, _cls, _sub in CATEGORY_TABLE:
 
 def classify_category(path_names: Sequence[Sequence[str]]) -> tuple[str, str | None] | None:
     """``path_names`` is one entry per category, each its names (any
-    language) from the LEAF up to the root. The first category with a known
+    language) from the leaf up to the root. The first category with a known
     leaf (else known ancestor) wins."""
     for names_by_level in path_names:
         for name in names_by_level:

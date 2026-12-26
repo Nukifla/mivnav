@@ -1,8 +1,7 @@
 /**
- * The icon resolver's fallback chain, the one behaviour the registry adds for
- * icons: per-hit `icon` → provider `defaultIcon` → nothing (the panel's chip).
- * Pure routing over `providerId`, so it needs no DOM — the components are opaque
- * identities here, and what is asserted is *which* one comes back.
+ * The icon resolver's fallback chain: per-hit `icon` → provider `defaultIcon` →
+ * nothing (the panel's chip). Pure routing over `providerId`, so it needs no
+ * DOM.
  */
 
 import { describe, expect, test } from "bun:test";

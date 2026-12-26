@@ -1,12 +1,11 @@
 // The SignalK access-request flow, client side. The backend owns the token
-// secret end to end; this controller only learns whether access was
-// granted. See docs/architecture/signalk-access-request.md.
+// secret end to end; this controller only learns whether access was granted.
 
 import { createSignal, onCleanup, type Accessor } from "solid-js";
 
 const BASE = "/api/signalk/access-request";
 
-/** The backend's answer to "start a request": a PENDING state and the id to
+/** The backend's answer to "start a request": a pending state and the id to
  * poll. */
 export interface AccessRequestStarted {
   state: string;
@@ -68,11 +67,10 @@ export interface AccessOptions {
   /** Poll cadence and how long to keep trying before giving up. */
   intervalMs?: number;
   timeoutMs?: number;
-  /** The message shown on `granted` — defaults to the autopilot's own wording
-   * (this controller's first caller), since most existing call sites rely on
-   * the default. A caller granting a DIFFERENT capability must override this: the default text
-   * names the autopilot specifically and would misdescribe what was actually
-   * granted. */
+  /**
+   * The message shown on `granted`, defaulting to the autopilot's wording. A
+   * caller granting a different capability must override it.
+   */
   grantedMessage?: string;
 }
 

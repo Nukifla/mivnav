@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Per-set sidecar metadata for the extracted world basemap.
-
-Built on the shared helpers in :mod:`mivnav.sidecar`. See
-docs/architecture/sidecar-shared-plumbing.md's `osm_world/sidecar.py`
-section for the field meanings and why this isn't shared code."""
+"""Per-set sidecar metadata for the extracted world basemap, built on the shared
+helpers in :mod:`mivnav.sidecar`.
+"""
 
 from __future__ import annotations
 
@@ -41,9 +39,9 @@ def write_sidecar(
     max_zoom: int,
     boxes: Sequence[tuple[float, float, float, float]] = (),
 ) -> None:
-    """Write ``<root>/<set_id>.json`` atomically, stamping ``updated_at``
-    with the current UTC time. ``boxes`` becomes the ENCLOSING bbox — see
-    docs/architecture/sidecar-shared-plumbing.md."""
+    """Write ``<root>/<set_id>.json`` atomically, stamping ``updated_at`` with the
+    current UTC time. ``boxes`` becomes the one enclosing bbox.
+    """
     write_sidecar_fields(
         root,
         set_id,

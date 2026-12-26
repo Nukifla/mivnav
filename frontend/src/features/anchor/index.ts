@@ -1,12 +1,11 @@
-// Anchor watch — a front-end to SignalK's anchoralarm plugin (anchor.md).
-// The plugin watches (on the always-on box, alarms reach the MFD with every
-// browser closed); this feature shows its state on the chart, puts its alarm
-// in the reserved band, and commands it from the anchor mode's sheet.
+// Anchor watch: a front-end to SignalK's anchoralarm plugin. The plugin
+// watches on the server, so alarms reach the MFD with every browser closed;
+// this feature shows its state on the chart, puts its alarm in the reserved
+// band, and commands it.
 //
-// Contributes: the `anchor.watch` rail readout (alarm-grade — the plugin's
-// notification decides urgency, never our own arithmetic), the chart
-// overlay, the `anchor` mode, the hidden `anchor-place` mode and palette
-// commands.
+// Contributes: the `anchor.watch` rail readout (alarm-grade; the plugin's
+// notification decides urgency, never our own arithmetic), the chart overlay,
+// the `anchor` mode, the hidden `anchor-place` mode and palette commands.
 //
 // In the new dashboard the `anchor` mode is only for an anchor that is up: a
 // tool pill with Drop. Once it is down everything is in the bar at the top
@@ -222,14 +221,14 @@ export function createAnchor(deps: AnchorDeps): AnchorFeature {
     urgency: (): Urgency => anchorUrgency(signalk.anchor()),
     read: () => anchorReading(signalk.anchor()),
     alertText: () => anchorAlertText(signalk.anchor()),
-    // The strip's ACK acknowledges on the SERVER: quiet on every display and
-    // the MFD too (Q5). The local ack still hides it here at once.
+    // The strip's ACK acknowledges on the server: quiet on every display and
+    // the MFD too. The local ack still hides it here at once.
     onAck: () => {
       const alarm = signalk.anchor()?.alarm;
       if (alarm?.id && !alarm.acknowledged && alarm.canAcknowledge !== false) void controller.ack(alarm.id);
     },
     // SignalK's own method decides: an unACKed anchor emergency sounds even
-    // with the collision-alarm opt-in off (Q3: "sound and visual").
+    // with the collision-alarm opt-in off.
     alertCritical: true,
     alertSound: () => {
       const alarm = signalk.anchor()?.alarm;
@@ -247,7 +246,7 @@ export function createAnchor(deps: AnchorDeps): AnchorFeature {
       {
         id: ANCHOR_MODE_ID,
         label: "Anchor",
-        // With the old sheet it is solo like weather: the helm tiles step
+        // With the old sheet it is solo: the helm tiles step
         // aside. No onClick — a tap still asks "what is here?".
         get solo() {
           return !bar.on();

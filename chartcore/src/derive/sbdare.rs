@@ -1,10 +1,9 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! SBDARE (seabed area) seabed-nature label ("fine sand", not the S-4 letter
-//! code "fS" — a deliberate 2026-07-29 divergence). See
-//! docs/architecture/sbdare-seabed-labels.md for the full chartsymbols.xml
-//! selection rules.
+//! SBDARE (seabed area) seabed-nature label, spelled out ("fine sand") rather
+//! than as the S-4 letter code ("fS"). Which rows carry a label follows
+//! chartsymbols.xml.
 
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 
@@ -28,7 +27,7 @@ pub fn apply(cell: &mut Cell) {
 }
 
 /// Area-row gate: `WATLEV` must be 3 or 4, and a `WATLEV`=4 rock/lava/coral
-/// feature draws the deferred `AP(RCKLDG01)` pattern instead of text.
+/// feature has the `AP(RCKLDG01)` pattern (not drawn) instead of text.
 fn area_wants_label(f: &Feature) -> bool {
     let watlev = f.attr("WATLEV").and_then(AttrValue::as_int);
     if !matches!(watlev, Some(3) | Some(4)) {
@@ -40,7 +39,7 @@ fn area_wants_label(f: &Feature) -> bool {
             .and_then(AttrValue::as_int_list)
             .unwrap_or_default();
         if [9, 11, 14].iter().any(|v| natsur.contains(v)) {
-            return false; // AP(RCKLDG01) pattern deferred, no label
+            return false; // AP(RCKLDG01) pattern not drawn, no label
         }
     }
     true
@@ -157,8 +156,8 @@ mod tests {
 
     #[test]
     fn fine_sand_is_spelled_out() {
-        // The user-facing ask: NATQUA=1 (fine) + NATSUR=4 (sand) reads
-        // "fine sand", NOT the S-4 letter code "fS".
+        // NATQUA=1 (fine) + NATSUR=4 (sand) reads "fine sand", not the S-4
+        // letter code "fS".
         let f = derive(pt(&[
             ("NATQUA", AttrValue::IntList(vec![1])),
             ("NATSUR", AttrValue::IntList(vec![4])),
@@ -238,9 +237,8 @@ mod tests {
 
     #[test]
     fn longest_possible_label_is_two_words() {
-        // Worst case: "calcareous boulder", 18 chars — the ceiling the
-        // module doc claims. MapLibre's default text-max-width (10 em)
-        // wraps it to two lines rather than overflowing.
+        // Longest label: "calcareous boulder", 18 chars. MapLibre's default
+        // text-max-width (10 em) wraps it to two lines.
         let f = derive(pt(&[
             ("NATQUA", AttrValue::IntList(vec![9])),
             ("NATSUR", AttrValue::IntList(vec![18])),
@@ -250,8 +248,7 @@ mod tests {
 
     #[test]
     fn single_attribute_has_no_stray_space() {
-        // NATQUA alone: no trailing space. NATSUR alone: no LEADING space —
-        // the case the old bare concatenation got for free.
+        // NATQUA alone: no trailing space. NATSUR alone: no leading space.
         let q = derive(pt(&[("NATQUA", AttrValue::IntList(vec![6]))]));
         assert_eq!(s(&q, "txt").as_deref(), Some("soft"));
         let s_only = derive(pt(&[("NATSUR", AttrValue::IntList(vec![4]))]));
@@ -272,7 +269,7 @@ mod tests {
 
     #[test]
     fn area_no_watlev_bakes_nothing() {
-        // The "No data" row (RCID 32212/32553) — WATLEV absent.
+        // The "No data" row (RCID 32212/32553): WATLEV absent.
         let f = derive(area(&[("NATSUR", AttrValue::IntList(vec![4]))]));
         assert!(f.attr("txt").is_none());
     }
@@ -308,7 +305,7 @@ mod tests {
 
     #[test]
     fn area_watlev4_pattern_natsur_bakes_nothing() {
-        // RCID 32207/32208/32209 — AP(RCKLDG01), pattern deferred.
+        // RCID 32207/32208/32209: AP(RCKLDG01), pattern not drawn.
         for natsur in [9, 11, 14] {
             let f = derive(area(&[
                 ("WATLEV", AttrValue::Int(4)),
@@ -320,9 +317,8 @@ mod tests {
 
     #[test]
     fn area_watlev3_pattern_natsur_still_labels() {
-        // The WATLEV=3 branch has no rock/lava/coral special case at all
-        // (RCID 32210 is the only WATLEV3 row) — only WATLEV=4 defers to
-        // the pattern fill.
+        // The WATLEV=3 branch has no rock/lava/coral special case (RCID 32210
+        // is the only WATLEV3 row): only WATLEV=4 defers to the pattern fill.
         let f = derive(area(&[
             ("WATLEV", AttrValue::Int(3)),
             ("NATSUR", AttrValue::IntList(vec![9])),

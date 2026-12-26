@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``satellite`` feature's ``/providers`` descriptor.
-
-See docs/architecture/satellite-provider-shape.md for cross-references
-into the ``poi`` feature this mirrors.
-"""
+"""The ``satellite`` feature's ``/providers`` descriptor."""
 
 from __future__ import annotations
 
@@ -33,7 +29,8 @@ class SatelliteDatasetParams(BaseModel):
 def _satellite_runner_factory(dataset_dir: Path) -> SatelliteIngestRunner:
     """Declarative counterpart of ``SatelliteRuntime.ingest_runner``. Passes
     ``dataset_dir.name`` as ``dataset_id`` so the archive is named after the
-    dataset, not the region/source name ``ingest`` would slugify (wptyyquu)."""
+    dataset, not the region/source name ``ingest`` would slugify.
+    """
     return SatelliteIngestRunner(SatelliteStore(dataset_dir), dataset_id=dataset_dir.name)
 
 
@@ -43,9 +40,9 @@ def _satellite_trigger(
     params: BaseModel | None,
     implementation: str | None = None,
 ) -> None:
-    """``POST /datasets/{id}/ingest`` trigger. Unlike POI, always bakes
-    boxes (an XYZ tile source has no polygon clip) — ``region.iso``
-    is never read. See docs/architecture/satellite-provider-shape.md."""
+    """``POST /datasets/{id}/ingest`` trigger. Unlike POI, always bakes boxes: an
+    XYZ tile source has no polygon clip, so ``region.iso`` is not read.
+    """
     del implementation
     if region is None:
         raise ValueError(
@@ -62,9 +59,7 @@ def _satellite_trigger(
 
 
 def satellite_data_provider(config: Config, runtime: SatelliteRuntime) -> DataProvider:
-    """The pre-baked satellite-imagery overlay module (``data_root/satellite``
-    — M-DATA-3: no more dedicated ``satellite.dir`` field), same shape as
-    ``poi_data_provider``. See docs/architecture/satellite-provider-shape.md."""
+    """The pre-baked satellite-imagery overlay (``data_root/satellite``)."""
     store = runtime.store()
 
     def stats() -> dict:

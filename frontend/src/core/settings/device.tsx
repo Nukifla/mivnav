@@ -30,9 +30,8 @@ import {
   type SettingsSection,
 } from "./registry";
 
-// The DEVICE settings declaration — the `chrome/widgets.ts` twin. Full
-// structure, the layer-options-vs-settings split (task woqknwzy/xpstmort)
-// and category ordering rationale: docs/architecture/device-settings.md.
+// The device settings declaration: which settings this screen has, in which
+// category, and how each reads and writes its signal.
 
 // `DeviceCtx`/`SettingsCtx` (./ctx.ts) span both device and boat halves so
 // one registry can hold both. Re-exported here — where readers look for it.
@@ -41,11 +40,12 @@ export type { DeviceCtx, SettingsCtx };
 const DEPTH = "depth";
 const DISPLAY = "display";
 export const DIAGNOSTICS = "diagnostics";
-/** The "Appearance" CATEGORY (task xpstmort) — Depth/Display/Dashboard
- * all answer "how does this screen draw": one pane, three
- * subsections rendered flat and always open, never a collapsed accordion. */
+/**
+ * The "Appearance" category: Depth/Display/Dashboard all answer "how does this
+ * screen draw". One pane, three subsections, always open.
+ */
 export const APPEARANCE = "appearance";
-/** The "Data on this chart" CATEGORY — two sections (Chart sets here, and the
+/** The "Data on this chart" category — two sections (Chart sets here, and the
  * satellite feature's own source-picker section) answer the one question. */
 export const CHART_DATA = "chart-data";
 
@@ -109,9 +109,7 @@ const themeOptions = (): string[] => PALETTES.flatMap((p) => (p === DAY ? [p, "s
 
 const metres = (v: number) => `${v} m`;
 
-// ODbL attribution note — display-only custom control. Not a setting: the
-// on-chart badge is hidden on the boat deployment, so the credit rides
-// here, at the foot of Display (the pane that draws the basemap it's for).
+// ODbL attribution in full, at the foot of Display; the map shows a short form.
 const AttributionNote: Component = () => (
   <p class="mt-1 text-[11px] leading-snug text-fg-3">
     Basemap data © OpenStreetMap contributors and © OpenSeaMap contributors, under
@@ -119,7 +117,7 @@ const AttributionNote: Component = () => (
   </p>
 );
 
-// Depth-shading trust note — the safety contour/depth sliders LOOK like a
+// Depth-shading trust note — the safety contour/depth sliders look like a
 // shallow-water alarm, and the app ships none. `Slider` has no `help` line
 // (unlike `Toggle`), so this rides the same `custom` escape hatch instead.
 const DepthNote: Component = () => (
@@ -128,7 +126,7 @@ const DepthNote: Component = () => (
   </p>
 );
 
-// Each mounts an existing bespoke section UNCHANGED, wiring props from ctx —
+// Each mounts an existing bespoke section unchanged, wiring props from ctx —
 // this is only where they slot into the registry's ordering.
 const renderAis: Component<{ ctx: SettingsCtx }> = (props) => (
   <AisSection settings={props.ctx.settings} onSettings={props.ctx.onSettings} />
@@ -152,15 +150,14 @@ const renderProfiles: Component<{ ctx: SettingsCtx }> = (props) => (
     applyLayout={props.ctx.applyLayout}
   />
 );
-// Theme editor only needs WHICH theme is showing — it reads/writes its own
+// Theme editor only needs which theme is showing — it reads/writes its own
 // session-only override signal directly, not `ChartSettings`.
 const renderThemeEditor: Component<{ ctx: SettingsCtx }> = (props) => (
   <ThemeEditorSection palette={props.ctx.settings.palette} />
 );
 
-// One entry per rail row, declared explicitly so the device tab's
-// navigation is visible in one place. PROFILES IS FIRST (task xpstmort) —
-// a saved snapshot, not one config slice. See docs/architecture/device-settings.md.
+// One entry per rail row, so the device tab's navigation is visible in one
+// place.
 export const DEVICE_CATEGORIES: readonly SettingsCategory[] = [
   defineSettingsCategory({ id: "profiles", title: "Profiles", icon: Bookmark, group: "device", order: 5,
     blurb: "Save this screen's look under a name — optionally with a dashboard layout — and switch back to it in one tap." }),
@@ -171,8 +168,8 @@ export const DEVICE_CATEGORIES: readonly SettingsCategory[] = [
   // Display only — the collision alarm itself is boat-wide (Server settings → Alarms).
   defineSettingsCategory({ id: "ais", title: "Vessels", icon: Ship, group: "device", order: 30,
     blurb: "How other vessels draw on this screen." }),
-  // The theme editor (task mnsyyonx) lives here too: a session-only tool for
-  // writing theme files, not a setting anyone needs at sea.
+  // The theme editor lives here too: a session-only tool for writing theme
+  // files, not a setting anyone needs at sea.
   defineSettingsCategory({ id: DIAGNOSTICS, title: "Developer", icon: FlaskConical, group: "device", order: 90,
     blurb: "Debug overlays and tools for working on mivnav. Leave these off at sea." }),
 ];
@@ -190,22 +187,18 @@ export const DEVICE_SECTIONS: readonly SettingsSection<SettingsCtx>[] = [
 ];
 
 export const DEVICE_SETTINGS: readonly Setting<SettingsCtx>[] = [
-  // Depth — the three blue shading bands as "levels", shallowest first (user,
-  // 2026-09-27: these replace the old Safety contour / Safety depth pair).
-  // Typed number fields, not sliders (user, 2026-09-27: "just have a number
-  // input field to write the depth") — so the range is wide, not slider-sized.
-  // The field ignores `format`, hence the unit in the label.
-  // Each value is the band's DEEP edge: level 1 is 0..shallowDepth (DEPVS),
-  // level 2 shallowDepth..safetyContour (DEPMS), level 3
-  // safetyContour..deepDepth (DEPMD), white (DEPDW) beyond. The safety-contour
-  // line is level 2's deep edge. Entering one past another is harmless:
-  // `normalizedContours` keeps the ramp ordered.
+  // Depth: the three blue shading bands as "levels", shallowest first. Number
+  // fields, not sliders, so the range is wide; a field ignores `format`, hence
+  // the unit in the label. Each value is the band's deep edge: level 1 is
+  // 0..shallowDepth (DEPVS), level 2 shallowDepth..safetyContour (DEPMS), level
+  // 3 safetyContour..deepDepth (DEPMD), white (DEPDW) beyond. The
+  // safety-contour line is level 2's deep edge. Entering one past another is
+  // harmless: `normalizedContours` keeps the ramp ordered.
   chartSlider("shallowDepth", { label: "Level 1 (shallowest) up to (m)", group: DEPTH, order: 10, min: 0, max: 100, step: 0.1, format: metres, as: "field" }),
   {
     ...chartSlider("safetyContour", { label: "Level 2 up to — safety contour (m)", group: DEPTH, order: 20, min: 0, max: 100, step: 0.1, format: metres, as: "field" }),
-    // Safety depth (sounding emphasis) no longer has its own slider: it
-    // follows the safety contour, so the bold soundings and the contour line
-    // always mark the same depth.
+    // Safety depth (sounding emphasis) follows the safety contour, so the bold
+    // soundings and the contour line always mark the same depth.
     write: (c, v) => c.onSettings({ safetyContour: v as number, safetyDepth: v as number }),
   },
   chartSlider("deepDepth", { label: "Level 3 up to (m)", group: DEPTH, order: 30, min: 0, max: 100, step: 0.1, format: metres, as: "field" }),
@@ -256,8 +249,8 @@ export const DEVICE_SETTINGS: readonly Setting<SettingsCtx>[] = [
     step: 0.1,
     format: (v) => `${v.toFixed(1)}×`,
   }),
-  // Screen Wake Lock (core/wakeLock.ts). The browser only offers it over
-  // HTTPS, so the help says so — on the stock http:// install it's inert.
+  // Screen Wake Lock (core/wakeLock.ts). The browser only offers it over HTTPS,
+  // so the help says so — over plain http it does nothing.
   chartToggle("keepScreenOn", {
     label: "Keep screen on",
     help: wakeLockSupported()
@@ -329,6 +322,6 @@ export const DEVICE_SETTINGS: readonly Setting<SettingsCtx>[] = [
   }),
 ];
 
-// Not a module-const registry (C4): App.tsx builds it from these plus other
-// features' contributions via `createSettingsRegistry` — a singleton
-// couldn't gather other features' settings or escape import-order.
+// Not a module-const registry: App.tsx builds it from these plus other
+// features' contributions via `createSettingsRegistry` — a singleton couldn't
+// gather other features' settings or escape import-order.

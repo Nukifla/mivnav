@@ -1,16 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""S-52 LUP wiring on the o-charts on-demand decode path: cells opened by
-the service resolve ATON LABELS (lbl_*) from the lookup data when it is
-available, degrade gracefully when it is not, and the availability is
-visible in the service status.
+"""S-52 LUP wiring on the o-charts on-demand decode path: cells opened by the service
+resolve ATON labels (lbl_*) from the lookup data when it is available, degrade
+gracefully when it is not, and the service status shows which.
 
-The SYMBOLS (`sym_s`) no longer come from here. jt task uzosnxzs
-moved the S-57-attribute -> symbol selection into chartcore's
-`derive::aton`, replacing chartsymbols.xml LUP resolution for ATON
-outright, so an ATON symbol is now derived from the feature's own
-attributes and is present whether or not any S-52 lookup data loaded. These
-expectations were still the pre-uzosnxzs ones (`BOYLAT24`/`BOYSPR01`); a
-stale installed chartcore wheel hid that until qkmvmwps rebuilt it."""
+The symbols (`sym_s`) do not come from here: chartcore's `derive::aton` derives them
+from the feature's own attributes, with or without S-52 lookup data."""
 
 import math
 from pathlib import Path
@@ -71,11 +65,9 @@ def aton_tags(service: OchartsService) -> list[dict]:
 
     cs = service.get("oeuSENC-ATON")
     assert cs is not None
-    # Serve at z14, not z12: the fixture buoy carries no charted SCAMIN, so the
-    # derive pass now assigns it the synthetic point-symbol default (1:45000),
-    # which the server-side drop hides at coarse overview zooms. z14
-    # (scale_denom ≈ 34124 ≤ 45000) is inside its visible band, so the ATON
-    # symbol-resolution assertions below still see the buoy.
+    # z14, not z12: the fixture buoy has no charted SCAMIN, so it gets the default for
+    # point symbols (1:45000) and is hidden at coarse zooms. z14 (scale_denom ≈ 34124)
+    # is inside its visible band.
     x, y = tile_of(54.1, 11.1, 14)
     tile = service.tile(cs, 14, x, y)
     assert tile is not None
@@ -87,13 +79,11 @@ def test_tile_carries_resolved_aton_symbols(tmp_path: Path) -> None:
     s52_file.write_text(LUPS_XML)
     service = service_for(tmp_path, s52_path=s52_file)
     (buoy,) = aton_tags(service)
-    # The fixture buoy has COLOUR=4 (green) and no BOYSHP, so `boyshp_symbol`
-    # falls to its documented default shape 5 (spar) with COLPAT 0 — the same
-    # key chartcore's own icons::pack test pins. One key only: the ported
-    # source has no Paper/Simplified split, so the `sym_p` twin is gone.
+    # The fixture buoy has COLOUR=4 (green) and no BOYSHP, so `boyshp_symbol` falls to
+    # its default shape 5 (spar) with COLPAT 0. There is no Paper/Simplified split,
+    # hence one key.
     assert buoy["sym_s"] == "BOYSHP/5/0/4"
-    # The LABEL still comes from this file's TE(...) instruction — that half of
-    # the LUP wiring is what this module is actually testing now.
+    # The label comes from this file's TE(...) instruction.
     assert buoy["lbl_s"] == "by No 7"
     s52 = service.status()["s52"]
     assert s52 == {
@@ -105,9 +95,7 @@ def test_tile_carries_resolved_aton_symbols(tmp_path: Path) -> None:
 
 
 def test_configured_s52_path_resolves_s52_data(tmp_path: Path) -> None:
-    # was test_env_var_resolves_s52_data: MIVNAV_S57DATA is gone with every
-    # other config env var, so the path now arrives as what it always
-    # really was — a constructor argument, fed from config `ocharts.s52_path`
+    # the path is a constructor argument, fed from config `ocharts.s52_path`
     s52_file = tmp_path / "chartsymbols.xml"
     s52_file.write_text(LUPS_XML)
     service = service_for(tmp_path, s52_path=s52_file)
@@ -123,8 +111,7 @@ def test_missing_s52_data_degrades_gracefully(tmp_path: Path) -> None:
     assert s52["available"] is False
     assert s52["error"]
     (buoy,) = aton_tags(service)  # tile still serves
-    # No LUP data -> no label. The SYMBOL survives, because it never came from
-    # the LUPs (see the module docstring) — which is the point of having ported
-    # the selection logic: a boat with no chartsymbols.xml still gets buoys.
+    # No LUP data -> no label. The symbol survives, because it never came from the LUPs
+    # (see the module docstring).
     assert "lbl_s" not in buoy
     assert buoy["sym_s"] == "BOYSHP/5/0/4"

@@ -1,18 +1,10 @@
 /**
- * The selection highlight: which features it selects, and when the layers exist.
- *
- * Driven against a HighlightMap-shaped double — no WebGL, no DOM, no
- * mock.module (bun shares one module registry per run and mocks leak across
- * files; nothing here needs one, because createInfoHighlight takes its map as
- * an argument, the same bargain marker.ts and MapView's wireMap strike).
- *
- * What a unit test *cannot* say is that the thing looks right or that it spans
- * a tile seam — that claim is a browser's, and experiments/infoHighlight.ts
- * makes it. This pins the rules underneath it.
- *
- * NB: needs `--conditions=browser` (the `test` script). Bare `bun test` resolves
- * solid-js's `node` export — the SSR build, whose createEffect never runs, so
- * every reactive assertion here would pass vacuously.
+ * The selection highlight: which features it selects, and when the layers
+ * exist. Driven against a HighlightMap-shaped double: no WebGL, no DOM, no
+ * mock.module. How it looks and whether it spans a tile seam needs a browser.
+ * Needs `--conditions=browser` (the `test` script): solid-js's `node` export
+ * never runs createEffect, so every reactive assertion here would pass
+ * vacuously.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -66,8 +58,10 @@ class FakeMap {
   /** No style object at all (before the first setStyle, after map.remove()):
    * MapLibre's layer/source calls dereference `this.style` and throw. */
   hasStyle = true;
-  /** Style.loaded() is false while any source has tiles in flight, and for
-   * the frame after any layer change — the style is fully usable throughout. */
+  /**
+   * Style.loaded() is false while any source has tiles in flight, and for the
+   * frame after any layer change; the style is usable throughout.
+   */
   tilesLoading = false;
   private handlers: (() => void)[] = [];
 
@@ -101,9 +95,11 @@ class FakeMap {
     this.handlers = this.handlers.filter((h) => h !== fn);
   }
 
-  /** What setStyle(diff) does to a layer the generated style has never heard
-   * of: removes it, then fires 'style.load' — synchronously, as MapLibre does
-   * from inside Style.setState. */
+  /**
+   * What setStyle(diff) does to a layer the generated style doesn't have:
+   * removes it, then fires 'style.load' synchronously, as MapLibre does from
+   * inside Style.setState.
+   */
   reStyle() {
     this.layers.clear();
     for (const fn of [...this.handlers]) fn();
@@ -123,11 +119,10 @@ function withHighlight(
   const state = createInfoState();
   const map = new FakeMap();
   const [palette, setPalette] = createSignal<Palette>("day");
-  // The body runs *outside* the root, the same trap ./marker.test.ts documents:
-  // Solid flushes the effects a root creates when the root's body returns, so a
-  // body inside it would do all its work before the install effect had ever run
-  // once — and prove nothing. Out here, every signal write flushes on its own,
-  // as it does in the app.
+  // The body runs outside the root: Solid flushes the effects a root creates
+  // when the root's body returns, so a body inside it would finish before the
+  // install effect had run once. Out here every signal write flushes on its
+  // own, as in the app.
   const dispose = createRoot((dispose) => {
     createInfoHighlight({ state, map, palette });
     return dispose;
@@ -151,19 +146,17 @@ describe("highlightFilter — which features are *this* object", () => {
   });
 
   test("the attributes are kept as a backstop to the namespaced id", () => {
-    // chartcore now namespaces the id per cell ((cell_namespace << 32) | rcid,
-    // mvt::cell_namespace), so an object is unique within a merged tile without
-    // the attributes. They stay because the 21-bit namespace is a hash with a
-    // small residual collision chance, and because they align this predicate
-    // with chartProvider `hitId` — so the filter still carries all three terms.
+    // chartcore namespaces the id per cell ((cell_namespace << 32) | rcid,
+    // mvt::cell_namespace), so an object is unique within a merged tile. The
+    // attributes stay in the filter because the 21-bit namespace is a hash with
+    // a small collision chance.
     const filter = highlightFilter(chartHitPayload(chartHit("a"))!) as unknown[];
     expect(filter.filter((t) => Array.isArray(t) && t[0] === "==")).toHaveLength(3);
   });
 
   test("no id and no attributes is no predicate, not a predicate matching everything", () => {
-    // `_nodata` — the synthetic coverage-gap polygon, with no S-57 object
-    // behind it. A filter of ["all"] is *true*, which would halo every gap on
-    // the chart.
+    // `_nodata`, the synthetic coverage-gap polygon with no S-57 object behind
+    // it. A filter of ["all"] is true, which would halo every gap on the chart.
     expect(
       highlightFilter({ sourceLayer: "_nodata", source: "chart-DK", props: {}, danger: false }),
     ).toBeUndefined();
@@ -176,10 +169,8 @@ describe("highlightFilter — which features are *this* object", () => {
 
   test("many same-attribute objects under one tap: the id is the disambiguator", () => {
     // A marina's pontoon SLCONS lines share attributes (`catgeo: 2`, or
-    // `CATSLC: 3, catgeo: 2`), so an attribute-only filter would light every one
-    // of them. The namespaced id keys the filter on the tapped object; the shared
-    // attributes only narrow the residual namespace-hash collision (see
-    // `highlightFilter`). So the tapped pontoon is selected, not the whole run.
+    // `CATSLC: 3, catgeo: 2`), so an attribute-only filter would light every
+    // one of them. The namespaced id keys the filter on the tapped object.
     const filter = highlightFilter(
       chartHitPayload(
         chartHit("a", { sourceLayer: "SLCONS", rcid: 8050405095244067, props: { CATSLC: 3, catgeo: 2 } }),
@@ -194,16 +185,13 @@ describe("highlightFilter — which features are *this* object", () => {
   });
 });
 
-describe("highlightFilter — reaching a sibling copy across a cell seam (lnzwzyww)", () => {
-  // A real-world object spanning two adjoining S-57 cells has one RCID-copy
-  // per cell, so the namespaced id (unlike at ordinary tile seams) can never
-  // equal across them by construction — two different cell namespaces make
-  // two unrelated numbers. Below, a rich-enough attribute set (as a real
-  // RESARE carries: CATREA, RESTRN, sym/lc/bcol/bwid/dpri — see
-  // chartcore/src/derive/restricted.rs) is the only thing that *can* bridge
-  // the seam, so the filter widens to match on attributes alone once there
-  // are enough of them, per-`scamin` excluded (chartcore bakes a different
-  // SCAMIN per cell for the same object).
+describe("highlightFilter — reaching a sibling copy across a cell seam", () => {
+  // An object spanning two adjoining S-57 cells has one copy per cell under
+  // unrelated namespaced ids. A rich attribute set (as a RESARE carries:
+  // CATREA, RESTRN, sym/lc/bcol/bwid/dpri, see
+  // chartcore/src/derive/restricted.rs) can bridge that seam, so with enough
+  // attributes the filter also matches on them alone. `scamin` is excluded: it
+  // differs per cell for the same object.
 
   const richProps = {
     CATREA: 1,
@@ -259,17 +247,16 @@ describe("highlightFilter — reaching a sibling copy across a cell seam (lnzwzy
     ]);
   });
 
-  test("that widened filter lights the tapped copy AND the neighbouring cell's copy", () => {
+  test("that widened filter lights the tapped copy and the neighbouring cell's copy", () => {
     const filter = highlightFilter(
       chartHitPayload(chartHit("a", { sourceLayer: "RESARE", rcid: 111, props: richProps }))!,
     )!;
     const tapped = { id: 111, properties: richProps };
-    // Adjoining cell's copy: unrelated namespaced id, and its OWN scamin
-    // (merge.rs: SevenCs bakes a different one per cell) — everything else
-    // that describes the *charted object* agrees.
+    // Adjoining cell's copy: unrelated namespaced id and its own scamin;
+    // everything that describes the charted object agrees.
     const sibling = { id: 8_050_405_095_244_067, properties: { ...richProps, scamin: 17999 } };
-    // An unrelated RESARE elsewhere that merely shares the class but not the
-    // attributes must NOT light up.
+    // An unrelated RESARE that shares the class but not the attributes must not
+    // light up.
     const unrelated = { id: 222, properties: { ...richProps, CATREA: 27 } };
     expect(evalFilter(filter, tapped)).toBe(true);
     expect(evalFilter(filter, sibling)).toBe(true);
@@ -277,11 +264,9 @@ describe("highlightFilter — reaching a sibling copy across a cell seam (lnzwzy
   });
 
   test("thin attributes (below the bar) stay id-anchored — no map-wide widening", () => {
-    // A plain DEPARE's two depth values are not enough to trust as an
-    // identity on their own (they recur constantly across a chart), so the
-    // default two-attribute fixture must NOT gain an OR-branch: doing so
-    // would highlight every same-band depth area in view, not just the
-    // tapped one's cross-cell siblings.
+    // A plain DEPARE's two depth values recur constantly across a chart, so the
+    // default two-attribute fixture must not gain an OR-branch: it would
+    // highlight every same-band depth area in view.
     const filter = highlightFilter(chartHitPayload(chartHit("a"))!);
     expect(filter).toEqual([
       "all",
@@ -301,24 +286,25 @@ describe("highlightTarget", () => {
   });
 
   test("a hit that is not the chart provider's has nothing to outline", () => {
-    // Routed on providerId, like every lookup in the seam — a vessel is a point
-    // with no extent and no chart source, and it is already marked.
+    // Routed on providerId: a vessel is a point with no extent and no chart
+    // source, and it is already marked.
     expect(highlightTarget(vesselHit)).toBeUndefined();
     expect(highlightTarget(undefined)).toBeUndefined();
   });
 
   test("a merged Depth hit outlines the primary band, ignoring its components", () => {
-    // The composite Depth hit's payload IS the primary area's, with a
-    // `components` array bolted on (the folded-in contours). ./highlight.ts
-    // reads only the primary — the band the mariner is standing in — so the
-    // wash and glow trace the DEPARE polygon, not the contour lines.
+    // The composite Depth hit's payload is the primary area's, plus a
+    // `components` array (the folded-in contours). ./highlight.ts reads only
+    // the primary, so the wash and glow trace the DEPARE polygon, not the
+    // contour lines.
     const merged = chartHit("depth", {
       components: [
         { sourceLayer: "DEPCNT", source: "chart-DK", props: { VALDCO: 6 }, danger: false, rcid: 20 },
       ],
     });
     expect(highlightTarget(merged)).toMatchObject({ source: "chart-DK", sourceLayer: "DEPARE" });
-    // The filter keys on the primary band's id + attrs — no contour term leaks in.
+    // The filter keys on the primary band's id + attrs; no contour term leaks
+    // in.
     const filter = highlightFilter(chartHitPayload(merged)!) as unknown[];
     expect(filter).toContainEqual(["==", ["id"], 838]);
     expect(JSON.stringify(filter)).not.toContain("VALDCO");
@@ -333,9 +319,8 @@ describe("createInfoHighlight — the layers track the selection", () => {
   });
 
   test("selecting a chart object installs the wash, then the glow, then the line", () => {
-    // Order is the design, not an accident: the wash is bottom so the outline's
-    // white halo reads over it rather than under it, and every layer selects the
-    // same one object off the same source.
+    // The wash is at the bottom so the outline's white halo reads over it, and
+    // every layer selects the same one object off the same source.
     withHighlight(({ state, map }) => {
       state.show([chartHit("depare")]);
       expect(map.ids).toEqual([
@@ -353,11 +338,10 @@ describe("createInfoHighlight — the layers track the selection", () => {
   });
 
   test("the wash is a tint, not a cover, and has no crisp edge of its own", () => {
-    // Two ways the fill could quietly become a charted fact: opaque enough to
-    // replace the depth shade rather than tint it (see highlightFill.test.ts for
-    // the measurement), or wearing MapLibre's 1 px `fill-outline-color`
-    // hairline, which is exactly the crisp magenta chart-limit lookalike the
-    // blurred glow exists to avoid.
+    // The fill must not look like a charted fact: neither opaque enough to
+    // replace the depth shade (see highlightFill.test.ts) nor wearing
+    // MapLibre's 1 px `fill-outline-color` hairline, which looks like a magenta
+    // chart limit.
     withHighlight(({ state, map }) => {
       state.show([chartHit("depare")]);
       const fill = map.getLayer(HIGHLIGHT_FILL_LAYER_ID) as any;
@@ -369,10 +353,9 @@ describe("createInfoHighlight — the layers track the selection", () => {
   });
 
   test("the wash and the outline pick out the same object", () => {
-    // A wash over one polygon and an outline round another would be worse than
-    // either alone. The glow and the outline share the exact selection filter;
-    // the wash is that same selection ANDed with the polygon gate (so a line is
-    // never earcut-filled — see the marina-basin test below), and nothing more.
+    // The glow and the outline share the exact selection filter; the wash is
+    // that selection ANDed with the polygon gate (so a line is never
+    // earcut-filled, see the marina-basin test below), and nothing more.
     withHighlight(({ state, map }) => {
       state.show([chartHit("depare")]);
       const sel = (map.getLayer(HIGHLIGHT_LINE_LAYER_ID) as any).filter;
@@ -385,14 +368,12 @@ describe("createInfoHighlight — the layers track the selection", () => {
     });
   });
 
-  test("the wash is gated to area geometry; the marina basin line bug", () => {
-    // The regression: an SLCONS run of pontoon fingers is charted as ONE
-    // multi-part LINE (catgeo 2). MapLibre's fill bucket earcut-triangulates a
-    // line's vertices into a filled blob, so the wash — installed for every
-    // selection — painted magenta over the whole marina basin. The fill layer's
-    // filter now carries `geometry-type == Polygon`, which a line cannot pass, so
-    // the wash renders nothing for it; the glow and outline still trace the line
-    // (they carry no such gate — a line must glow, and a polygon's boundary too).
+  test("the wash is gated to area geometry", () => {
+    // An SLCONS run of pontoon fingers is charted as one multi-part line.
+    // MapLibre's fill bucket would earcut-triangulate its vertices into a blob
+    // over the whole basin, so the fill layer's filter carries `geometry-type
+    // == Polygon`. The glow and outline carry no such gate and still trace the
+    // line.
     withHighlight(({ state, map }) => {
       state.show([
         chartHit("slcons", { sourceLayer: "SLCONS", rcid: 8050405095244067, props: { catgeo: 2 } }),
@@ -436,9 +417,8 @@ describe("createInfoHighlight — the layers track the selection", () => {
   });
 
   test("a merged Depth hit installs the area highlight and clears on close", () => {
-    // The composite Depth hit (a band + its contours) must light + clear exactly
-    // like a lone area — the primary is the DEPARE polygon, so the same three
-    // layers select it, and closing removes them.
+    // The composite Depth hit (a band + its contours) must light and clear
+    // exactly like a lone area.
     withHighlight(({ state, map }) => {
       state.show([
         chartHit("depth", {
@@ -467,8 +447,7 @@ describe("createInfoHighlight — the layers track the selection", () => {
   });
 
   test("a hit whose chart set is no longer in the style does not install", () => {
-    // addLayer against a missing source throws. The panel can still answer from
-    // the payload it captured; it just cannot point at a chart nobody draws.
+    // addLayer against a missing source throws.
     withHighlight(({ state, map }) => {
       map.sources.delete("chart-DK");
       state.show([chartHit("depare")]);
@@ -494,13 +473,10 @@ describe("createInfoHighlight — the layers track the selection", () => {
 });
 
 describe("createInfoHighlight — converges while isStyleLoaded() is false", () => {
-  // The flaky-highlight regression. `install` used to open with
-  // `if (!map.isStyleLoaded()) return`, and Style.loaded() is false not only
-  // before the style JSON arrives but whenever a source has tiles in flight
-  // and for the frame after ANY layer change — including this module's own
-  // addLayer, which marks the chart source for reload. In that window install
-  // did nothing at all, and nothing retried: 'style.load' only fires on a
-  // style (re)build. All three tests fail against that guard.
+  // Style.loaded() is false whenever a source has tiles in flight and for the
+  // frame after any layer change, including this module's own addLayer.
+  // 'style.load' only fires on a style (re)build, so an install gated on
+  // isStyleLoaded() would be skipped with nothing to retry it.
   test("a tap while tiles are loading still highlights", () => {
     withHighlight(({ state, map }) => {
       map.tilesLoading = true;
@@ -537,7 +513,7 @@ describe("createInfoHighlight — converges while isStyleLoaded() is false", () 
   });
 
   test("no style at all: hands off, and 'style.load' installs once there is one", () => {
-    // The one case the guard is still for — every layer call would throw.
+    // The one case the guard is for: every layer call would throw.
     withHighlight(({ state, map }) => {
       map.hasStyle = false;
       expect(() => state.show([chartHit("depare")])).not.toThrow();
@@ -551,7 +527,7 @@ describe("createInfoHighlight — converges while isStyleLoaded() is false", () 
   test("a replaced style whose JSON is still loading: waits for its 'style.load'", () => {
     // setStyle without a diff: a fresh Style, not loaded, with no layers and no
     // sources yet. The getters answer empty rather than throw, so nothing is
-    // attempted, and the new style's own 'style.load' does the install.
+    // attempted, and the new style's 'style.load' does the install.
     withHighlight(({ state, map }) => {
       map.layers.clear();
       map.sources.clear();
@@ -580,9 +556,8 @@ describe("createInfoHighlight — converges while isStyleLoaded() is false", () 
 describe("createInfoHighlight — surviving a settings change", () => {
   test("a diffing setStyle removes the layers; 'style.load' puts them back", () => {
     // The layers are not in the generated style (chartStyle.ts is a pure
-    // function of catalog+settings and this is a function of the last tap), so
-    // setStyle(diff) removes them. Without the re-install a settings change
-    // would silently un-answer "which one?".
+    // function of catalog+settings), so setStyle(diff) removes them. Without
+    // the re-install a settings change would drop the highlight.
     withHighlight(({ state, map }) => {
       state.show([chartHit("depare")]);
       map.reStyle();
@@ -596,13 +571,10 @@ describe("createInfoHighlight — surviving a settings change", () => {
 
   test("re-installing does not subscribe the caller to the selection", () => {
     /**
-     * The regression MapView.tsx's `ensureOverlays` documents, one file over.
      * MapLibre fires 'style.load' synchronously from inside setStyle(diff), so
-     * the re-install runs in the tracking scope of MapView's style effect.
-     * Tracked, its read of state.current() would subscribe that effect to the
-     * panel: every tap would rebuild the style, whose diff removes and re-adds
-     * the SignalK sources — the symbol flash, from a new direction.
-     *
+     * the re-install runs in the tracking scope of MapView's style effect. If
+     * its read of state.current() were tracked, every tap would rebuild the
+     * style and make the SignalK symbols flash.
      * So: run the 'style.load' handler inside a tracked computation, then
      * change the selection, and assert the computation did not re-run.
      */
@@ -626,12 +598,8 @@ describe("createInfoHighlight — surviving a settings change", () => {
 });
 
 describe("createInfoHighlight — the magenta is the THEME's, not a literal", () => {
-  // The regression this exists for: `MARKER_MAGENTA = "#c800c8"` was a
-  // day-palette literal that stayed day magenta under all twelve themes, and
-  // the user reported it against the selected-area overlay specifically. A
-  // colour equal to `paletteColors(p).CHMGD` is the whole fix; a hardcoded hex
-  // would pass that assertion for exactly one palette and fail it for eleven,
-  // which is what the second test below refuses to let regress silently.
+  // The highlight must follow the theme: a hardcoded hex would match one
+  // palette and fail the rest.
   test("every theme washes and outlines in its own CHMGD", () => {
     withHighlight(({ state, map, setPalette }) => {
       state.show([chartHit("depare")]);
@@ -646,9 +614,8 @@ describe("createInfoHighlight — the magenta is the THEME's, not a literal", ()
   });
 
   test("...and the themes do not all agree, so a literal cannot fake this", () => {
-    // The teeth. `toBe(paletteColors(p).CHMGD)` alone is satisfiable by a
-    // constant if every theme happens to share one magenta; this says they do
-    // not, so the only way to pass both is to actually read the table.
+    // The assertion above is satisfiable by a constant if every theme shares
+    // one magenta; this says they do not.
     const seen = new Set<string>();
     withHighlight(({ state, map, setPalette }) => {
       state.show([chartHit("depare")]);
@@ -662,10 +629,9 @@ describe("createInfoHighlight — the magenta is the THEME's, not a literal", ()
   });
 
   test("switching theme with a selection open repaints it — no re-tap needed", () => {
-    // `install` is wrapped in `untrack`, so a read of the palette INSIDE it
+    // `install` is wrapped in `untrack`, so a read of the palette inside it
     // would never re-run. The theme is a dependency of the effect's own `on`
-    // instead; this is what proves that, and it is the difference between the
-    // fix working and it working only for selections made after the switch.
+    // instead, so a live selection is recoloured on a theme switch.
     withHighlight(({ state, map, setPalette }) => {
       state.show([chartHit("depare")]);
       const before = (map.getLayer(HIGHLIGHT_LINE_LAYER_ID) as any).paint["line-color"];

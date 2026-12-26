@@ -1,11 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """/config over HTTP.
 
-The load-bearing test here is `test_a_config_change_is_observed_by_the_next_request`:
-the singletons were memoised with @lru_cache and built once from the
-environment, so a config UI that reports success and changes nothing until
-a restart is the natural failure of this whole feature — and a silent one.
-"""
+`test_a_config_change_is_observed_by_the_next_request` guards the main risk: a config UI
+that reports success but changes nothing until a restart. """
 
 from __future__ import annotations
 
@@ -33,8 +30,7 @@ NIGHT = {"colorScheme": "night", "safetyContour": 3}
 
 @pytest.fixture()
 def runtime(tmp_path: Path) -> Runtime:
-    """A Runtime of this test's own — real config and profile files under
-    tmp, every path isolated from the developer's real charts, and every
+    """A Runtime of this test's own: real config and profile files under tmp, and every
     derived object built from them for real."""
     return isolated_runtime_at(tmp_path)
 
@@ -42,7 +38,7 @@ def runtime(tmp_path: Path) -> Runtime:
 @pytest.fixture()
 def client(runtime: Runtime) -> Iterator[TestClient]:
     saved = dict(app.dependency_overrides)
-    # only get_runtime: the point is that the whole graph follows from it
+    # only get_runtime: the whole graph follows from it
     app.dependency_overrides[get_runtime] = lambda: runtime
     with TestClient(app) as c:
         yield c
@@ -57,9 +53,8 @@ def client(runtime: Runtime) -> Iterator[TestClient]:
 def test_get_config_returns_the_config_and_its_meta(client: TestClient, runtime: Runtime) -> None:
     body = client.get("/config").json()
     assert body["config"]["signalk"] == {
-        # False, not the shipped default: this runtime must dial nothing
-        # (conftest.isolated_runtime_at). The default itself is a config
-        # model fact, and test_config.py is where it belongs.
+        # False, not the shipped default: this runtime must not connect to anything
+        # (conftest.isolated_runtime_at). test_config.py covers the default.
         "enabled": False,
         "host": "localhost",
         "port": 3000,
@@ -75,12 +70,9 @@ def test_get_config_returns_the_config_and_its_meta(client: TestClient, runtime:
 def test_boot_id_is_stable_within_a_process_and_never_persisted(
     client: TestClient, runtime: Runtime
 ) -> None:
-    """The client's restart-detection (frontend serverConfig.ts's `accept()`)
-    relies on `meta.boot_id` staying put across requests to the SAME process
-    and only ever changing when the process itself does — so it must be
-    minted once in Runtime.__init__, not per-request, and never written to
-    the config file (that would make it survive a restart, defeating its
-    only purpose)."""
+    """The client's restart detection (frontend serverConfig.ts's `accept()`) needs
+    `meta.boot_id` to stay the same within one process and to change with it, so it is
+    minted once in Runtime.__init__ and never written to the config file."""
     first = client.get("/config").json()["meta"]["boot_id"]
     assert first  # non-empty
     assert client.patch("/config", json={}).json()["meta"]["boot_id"] == first
@@ -129,8 +121,7 @@ def test_the_password_goes_in_and_never_comes_out(client: TestClient) -> None:
         json={"credentials": {"ocharts": {"user": "sailor@example.com", "password": PASSWORD}}},
     )
     response = client.get("/config")
-    # the blunt version of the check: not anywhere in the bytes, in any
-    # encoding or nesting we might not have thought of
+    # not anywhere in the bytes, whatever the encoding or nesting
     assert PASSWORD not in response.text
     body = response.json()
     assert body["config"]["credentials"]["ocharts"]["password"] is None
@@ -145,8 +136,7 @@ def test_the_password_goes_in_and_never_comes_out(client: TestClient) -> None:
 def test_a_password_written_over_http_never_lands_in_the_primary_config(
     client: TestClient, runtime: Runtime
 ) -> None:
-    """The whole point of the two-file split, asserted at the surface that
-    actually writes the secret."""
+    """The two-file split, asserted at the surface that writes the secret."""
     client.patch(
         "/config",
         json={"credentials": {"ocharts": {"user": "sailor", "password": PASSWORD}}},
@@ -187,26 +177,19 @@ def test_credentials_presence_is_reported_to_the_ocharts_status(client: TestClie
     assert client.get("/ocharts/status").json()["credentials_present"] is False
 
 
-# -- the invalidation, which is the whole point ---------------------------
+# -- the invalidation ------------------------------------------------------
 
 
 def test_a_config_change_is_observed_by_the_next_request(
     client: TestClient, runtime: Runtime, tmp_path: Path
 ) -> None:
-    """A config change must take effect on the next request, with no
-    restart. The old @lru_cache factories built each singleton once and
-    forever; this is the regression that would make the config UI a lie.
-
-    Asserted through the HTTP surface — what a request actually observes —
-    rather than on the Derived in isolation, because the bug would live in
-    the wiring, not the mechanism.
-    """
+    """A config change must take effect on the next request, with no restart. Asserted
+    over HTTP rather than on the Derived in isolation, because a mistake would be in the
+    wiring. """
     before = client.get("/ocharts/status").json()["sets_dir"]
     assert before == str(runtime.config.get().data_root / "ocharts")
 
-    # M-DATA-3: there is no more per-provider `ocharts.sets_dir` field — the
-    # one boat-wide `data_root` is what moves it (and every other provider's
-    # own dir along with it).
+    # `data_root` moves every provider's own directory.
     moved = tmp_path / "elsewhere"
     assert client.patch("/config", json={"data_root": str(moved)}).status_code == 200
 
@@ -216,10 +199,9 @@ def test_a_config_change_is_observed_by_the_next_request(
 def test_the_charts_dir_change_is_observed_by_the_catalog(
     client: TestClient, charts_dir: Path, tmp_path: Path
 ) -> None:
-    """The same property for the PMTiles store: it holds open mmaps and
-    was the other @lru_cache singleton. M-DATA-3: `charts.dir` is gone —
-    the chart-set directory is now `data_root/charts`
-    (mivnav.config.base.provider_root), so `data_root` is what moves it."""
+    """The same property for the PMTiles store, which holds open mmaps. The chart-set
+    directory is `data_root/charts` (mivnav.config.base.provider_root), so `data_root`
+    is what moves it."""
     empty = tmp_path / "empty"
     empty.mkdir()
     client.patch("/config", json={"data_root": str(empty)})
@@ -243,11 +225,9 @@ def test_the_charts_dir_change_is_observed_by_the_catalog(
 def test_an_unrelated_change_does_not_rebuild_the_chart_service(
     client: TestClient, runtime: Runtime
 ) -> None:
-    """The converse, and the reason Derived keys on a config *slice*
-    rather than a generation counter: rebuilding the o-charts service
-    stops its daemon and throws away its decoded-cell cache (up to half a
-    gigabyte). Changing the SignalK host, or the shop password, must not
-    do that."""
+    """Derived keys on a config *slice* because rebuilding the o-charts service stops
+    its daemon and drops its decoded-cell cache (up to half a gigabyte). Changing the
+    SignalK host or the shop password must not do that."""
     service = runtime.feature("ocharts").service()
 
     client.patch("/config", json={"signalk": {"host": "sk.local", "port": 3001}})
@@ -266,12 +246,9 @@ def test_an_unrelated_change_does_not_rebuild_the_chart_service(
 
 
 def test_prefetch_is_a_live_config_knob(client: TestClient, runtime: Runtime) -> None:
-    """Turning the prefetch (overview-warming) knob off must actually stop the
-    warming thread, not just
-    change a number in a file. It is a behavioural tunable of the o-charts
-    service, so it lives in the slice the service is built from — which is
-    what makes the rebuild carry it, and what makes forgetting to invalidate
-    unreachable (see mivnav.config.derived)."""
+    """Turning the prefetch (overview-warming) knob off must stop the warming thread.
+    The knob lives in the slice the o-charts service is built from, so the rebuild
+    carries it (see mivnav.config.derived)."""
     assert runtime.config.get().ocharts.prefetch is True
     warming = runtime.feature("ocharts").service()
     assert warming.status()["warm"]["state"] != "disabled"
@@ -288,9 +265,8 @@ def test_prefetch_is_a_live_config_knob(client: TestClient, runtime: Runtime) ->
 def test_chart_detail_serving_knobs_are_live(
     client: TestClient, runtime: Runtime
 ) -> None:
-    """The reference-scale serving knobs are behavioural tunables of the
-    o-charts service, so they live in its config slice: PATCHing one rebuilds
-    the service carrying the new value, no restart."""
+    """The reference-scale serving knobs live in the o-charts service's config slice:
+    PATCHing one rebuilds the service with the new value, no restart."""
     service = runtime.feature("ocharts").service()
     assert service.over_zoom == 8
     assert service.under_zoom == 2
@@ -321,9 +297,8 @@ def test_chart_detail_serving_knobs_are_live(
 def test_a_superseded_service_is_closed_not_orphaned(
     client: TestClient, runtime: Runtime
 ) -> None:
-    """A rebuilt service must be shut down: it owns an oexserverd
-    subprocess, and dropping the reference without stopping it leaves the
-    process orphaned (holding its FIFOs) until someone reaps it by hand."""
+    """A rebuilt service must be shut down: it owns an oexserverd subprocess, which
+    would otherwise be left orphaned."""
     service = runtime.feature("ocharts").service()
     closed = []
     service.close = lambda: closed.append(True)  # type: ignore[method-assign]
@@ -349,13 +324,10 @@ def test_the_installer_never_holds_a_superseded_service(
 def test_a_patch_racing_the_first_installer_build_does_not_deadlock(
     runtime: Runtime,
 ) -> None:
-    """Lock-order regression. A patch runs its guard while holding the
-    config store's lock and needs the installer lock; building an
-    installer needs a service, which needs the config store. Acquire those
-    in the wrong order and a PATCH landing on the same tick as the first
-    install-status poll hangs both threads forever — a lost worker thread
-    each time, and no error to show for it.
-    """
+    """Lock order. A patch runs its guard while holding the config store's lock and
+    needs the installer lock; building an installer needs a service, which needs the
+    config store. Taken in the wrong order, a PATCH during the first install-status poll
+    would hang both threads. """
     real_guard = runtime._guard
     in_guard = threading.Event()
 
@@ -386,9 +358,8 @@ def test_a_patch_racing_the_first_installer_build_does_not_deadlock(
     )
     patch.start()
     assert in_guard.wait(5), "the guard never ran"
-    # now, with the config store's lock held, build an installer: it needs
-    # the config to resolve its service. If that happened under the
-    # installer lock, the two orders would invert and both threads hang.
+    # now, with the config store's lock held, build an installer: resolving its service
+    # needs the config, so it must not happen under the installer lock
     build = threading.Thread(
         target=run, args=(runtime.feature("ocharts").installer,), daemon=True
     )
@@ -405,9 +376,8 @@ def test_a_patch_racing_the_first_installer_build_does_not_deadlock(
 def test_chart_config_cannot_change_under_a_running_install(
     client: TestClient, runtime: Runtime
 ) -> None:
-    """Refused, rather than applied and left to strand the install: the
-    install's background thread holds the service, and its status lives on
-    the installer, so a rebuild of either would lose it."""
+    """Refused, because the install's background thread holds the service and its status
+    lives on the installer; a rebuild of either would lose it."""
     runtime.feature("ocharts").installer()._status.state = "download"
     runtime.feature("ocharts").installer().busy = lambda: True  # type: ignore[method-assign]
 
@@ -516,11 +486,9 @@ def test_profiles_and_config_are_separate_files(client: TestClient, runtime: Run
 
 
 # -- layouts -----------------------------------------------------------------
-# Profiles' twin (mivnav.config.profiles.NamedBlobStore, "layout" kind): same
-# CRUD verbs, no `/default` (a new device just starts from `DEFAULT_CHROME`
-# locally). The blob is a `{enabled, bands, dashboard}` arrangement on the
-# real frontend, but the backend never looks inside it — a plain dict here
-# proves that as directly as NIGHT does for a profile's ChartSettings.
+# Same CRUD verbs as profiles (mivnav.config.profiles.NamedBlobStore, "layout" kind),
+# but no `/default`. The backend never looks inside the blob, so a plain dict will do
+# here.
 
 ARRANGEMENT = {"enabled": {}, "bands": {"rail": {"order": ["nav.sog"]}, "top": {"order": []}}}
 
@@ -546,8 +514,7 @@ def test_layout_crud_over_http(client: TestClient) -> None:
 
 
 def test_layouts_have_no_default_route(client: TestClient) -> None:
-    # unlike a profile, a layout has no boat-wide default to anoint/clear —
-    # the sub-resource simply does not exist
+    # unlike a profile, a layout has no default to set or clear
     client.put("/config/layouts/Passage", json=ARRANGEMENT)
     assert client.put("/config/layouts/Passage/default").status_code == 404
     assert client.delete("/config/layouts/Passage/default").status_code == 404

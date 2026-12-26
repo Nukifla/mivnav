@@ -1,11 +1,10 @@
 /**
- * `applySatelliteSource` — the reconcile: inert-when-off (the mandatory
- * requirement — no source added when the feature is off, so MapLibre requests
- * ZERO tiles), the online/offline add path with the correct over-chart
- * `beforeId` (above the chart + seamarks band, below any existing overlay), the
- * in-place opacity nudge, and the tear-down/re-add on a source swap. Against a
- * recording map double modelled on the weather-overlay FakeMap, extended with
- * `getStyle` so the insertion position can be asserted.
+ * `applySatelliteSource`, the reconcile: inert when off (no source, so
+ * MapLibre requests zero tiles), the online/offline add path with the correct
+ * over-chart `beforeId` (above the chart + seamarks band, below any existing
+ * overlay), the in-place opacity nudge, and the tear-down/re-add on a source
+ * swap. Against a recording map double with `getStyle`, so the insertion
+ * position can be asserted.
  */
 
 import { describe, expect, test } from "bun:test";

@@ -1,7 +1,7 @@
-// The notices info provider: scoped to the overlay's own layers, ONE hit per
+// The notices info provider: scoped to the overlay's own layers, one hit per
 // message, hazard vs regulated priority, and the detail mapping (sections,
-// references, Danish primary / English alt) — against a
-// `queryRenderedFeatures` double and a detail-loader seam, no network.
+// references, English primary / Danish alt), against a `queryRenderedFeatures`
+// double and a detail-loader seam, no network.
 
 import { describe, expect, test } from "bun:test";
 import type { MapGeoJSONFeature } from "maplibre-gl";
@@ -123,13 +123,10 @@ describe("queryAt", () => {
   });
 });
 
-// Two user asks, both honoured: "when clicking in the middle of a area the
-// notice for mariners should also show up" — and, earlier, "when i click on
-// one i should still have the ability to switch to other poi near it like i
-// normally can eg weather or depth". So a tap merely INSIDE a notice area
-// (the invisible `notices-area-hit` fill) answers with the notice, but in the
-// chart's background-area tier (DEPARE's `area`), not its own hazard/
-// regulated priority: it joins depth and weather instead of heading them.
+// A tap merely inside a notice area (the invisible `notices-area-hit` fill)
+// answers with the notice, but in the chart's background-area tier (DEPARE's
+// `area`), not its own hazard/regulated priority: it joins depth and weather
+// instead of heading them.
 describe("a tap INSIDE a notice area, away from its boundary and icon", () => {
   const area = { msg: "nm871", sid: "NM-871-26", fam: "nm-t", cls: "survey", role: "area" };
   const fe = { msg: "fe1", sid: null, fam: "fe", cls: "firing", role: "area", ft: true, name_en: "EK D 396 Hullebæk" };
@@ -238,7 +235,7 @@ describe("detail", () => {
   const NOW = Date.UTC(2026, 9, 3, 12);
 
   test("header: English vicinity as title, sid + family badge as subtitle", () => {
-    // User: "chose english as language".
+    // English first.
     expect(noticeHeader(DETAIL)).toEqual({ title: "Femern Belt. Route Tango", subtitle: "NM-053-26 · Temporary (T)" });
   });
 
@@ -388,9 +385,8 @@ describe("detail", () => {
   });
 });
 
-// User: "the firing areas all have two "tabs" in the poi list, like there are
-// two areas, check out why and if we can remove one or merge them" — then,
-// shown the two causes, "do A and B plus the name title".
+// Niord describes a firing range twice, and the chart draws it once more: one
+// entry per range, titled by the area's name.
 describe("firing areas: one entry per range", () => {
   const NOW = Date.UTC(2026, 9, 4, 12);
   const MRN = "urn:mrn:iho:fa:dk:ek-r-45";
@@ -678,7 +674,7 @@ describe("firing areas: one entry per range", () => {
     });
 
     test("a tap on the charted boundary or centred symbol keeps the chart entry", () => {
-      // the user pointed at the charted object
+      // A tap on the charted object itself.
       const onBoundary = chartOver([mipare(FIRING, BOUNDARY), mipare(FIRING, INTERIOR)]);
       expect(classes(queryInfoAt([onBoundary, provider([inside(FA)])], QUERY))).toEqual(["MIPARE", "EK R 45 Hevring"]);
       const symbol = { ...mipare(FIRING, "chart-all-mipare-sym"), id: undefined, geometry: { type: "Point", coordinates: [10.5, 56.6] } } as unknown as MapGeoJSONFeature;

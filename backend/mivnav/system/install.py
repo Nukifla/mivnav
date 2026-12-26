@@ -109,7 +109,7 @@ def git_commit(repo: Path) -> str | None:
 
 
 def install_info(paths: SystemPaths) -> InstallInfo:
-    """``can_update`` needs both a release install AND the updater unit:
+    """``can_update`` needs both a release install and the updater unit:
     a release unpacked by hand, without ``install.sh``, has nothing to
     hand the update to."""
     release = _is_release_install(paths)

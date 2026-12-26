@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``/notices/*`` through the real FastAPI app (efs.md §6 contract), over
-an isolated runtime whose notices dataset talks to the fake Niord."""
+"""``/notices/*`` through the real FastAPI app, over an isolated runtime whose notices
+dataset talks to the fake Niord."""
 
 from __future__ import annotations
 
@@ -113,8 +113,8 @@ def test_sources_catalog(c):
 
 
 def test_first_status_kicks_the_first_update(tmp_path):
-    """A fresh boat: the seeded ttl dataset is pulled on the first status
-    request, not after the scheduler's first 5-min poll."""
+    """The seeded ttl dataset is pulled on the first status request, not after the
+    scheduler's first 5-min poll."""
     fake = FakeNiord()
     runtime = notices_api_runtime(tmp_path, fake)
     previous = _client(runtime)

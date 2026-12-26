@@ -3,20 +3,13 @@
 
 Three passes, in this order, over one day's fixes (oldest first):
 
-1. :func:`collapse_stays` — hours at anchor, in a berth or on the hard
-   become one point. That is noise for "where have I been", and it is most
-   of a cruising boat's fixes. Run FIRST, on the whole day: a parked GPS
-   with poor sky view drops out and scatters, and cutting at those
-   dropouts before this pass would leave pieces too short to recognise.
-2. :func:`split_gaps` — a line never bridges a stretch with no fixes that
-   also moved the boat somewhere else. A track is a record of water the
-   boat has actually been in; a straight line across a data gap would
-   claim water nobody sailed.
-3. :func:`simplify` — Douglas–Peucker at a metre: points on a
-   straight leg go, every turn stays, and no part of the line moves more
-   than the tolerance off the fixes.
-
-See docs/architecture/track-route.md for why each threshold is what it is.
+1. :func:`collapse_stays`: hours at anchor or in a berth become one point. Run
+   first, on the whole day: a parked GPS with poor sky view drops out and scatters,
+   and cutting at the dropouts first would leave pieces too short to recognise.
+2. :func:`split_gaps`: a line never bridges a stretch with no fixes that also moved
+   the boat; a straight line there would claim water nobody sailed.
+3. :func:`simplify`: Douglas–Peucker at a metre. Every turn stays, and the line
+   moves no more than the tolerance off the fixes.
 """
 
 from __future__ import annotations
@@ -40,46 +33,37 @@ GAP_M = 100.0
 MAX_SPEED_MS = 30 * 1852 / 3600
 GLITCH_MIN_M = 50.0
 
-#: Stationarity is judged on positions smoothed by a running median over
-#: ±this many seconds. Measured on the boat parked on the hard with poor
-#: sky view (2026-02-12): raw fixes p90 39 m, p99 113 m, max 287 m off —
-#: single bad fixes that a raw extent test cannot see past.
+#: Stationarity is judged on positions smoothed by a running median over ±this many
+#: seconds. With poor sky view single fixes land up to ~300 m off, and a raw extent
+#: test cannot see past them.
 SMOOTH_S = 60.0
 
-#: A stay: smoothed positions within this radius of the stay's first one
-#: for at least :data:`STAY_MIN_S`. Measured from ONE anchor point, never
-#: chained window to window — a chained test swallowed a 220 m travel-lift
-#: move between two stays (2025-11-12, 2026-03-13) and drew it as hours-
-#: long straight lines over land. 20 m, not the first 60 m: 60 m folded
-#: slow harbour manoeuvring into the berth, 30-77 m off where the boat
-#: really went (2026-07-17, 09-25, 09-27). At 20 m those days are within
-#: 7-18 m worst case (p99 ~1 m), while hall, berth and anchorage days
-#: (2026-02-12, 04-08, 08-26) still collapse to their 2 points — the
-#: excursion rule below, not the radius, is what holds a scattering GPS.
+#: A stay: smoothed positions within this radius of the stay's first one for at
+#: least :data:`STAY_MIN_S`. Measured from one anchor point, never chained window to
+#: window: a chained test swallows a slow move between two stays. 20 m keeps slow
+#: harbour manoeuvring in the track, where 60 m folds it into the berth; a
+#: scattering GPS is handled by the excursion rule below, not by the radius.
 STAY_RADIUS_M = 20.0
 
 #: Long enough that 0.1 kn of real movement leaves the radius first.
 STAY_MIN_S = 600.0
 
-#: A stay survives an excursion outside its radius if the boat is back
-#: inside within this long and never went further than
-#: :data:`EXCURSION_M`. A GPS under a roof wanders out for many minutes at a
-#: time even after smoothing — measured in a boat hall, 2026-01-20 to
-#: 02-16: hourly medians steady, excursions of 150-300 m for up to ~10
-#: min. A real departure goes further, or does not come back this soon.
+#: A stay survives an excursion outside its radius if the boat is back inside within
+#: this long and never went further than :data:`EXCURSION_M`. Under a roof a GPS
+#: wanders 150-300 m for up to ~10 min even after smoothing. A real departure goes
+#: further, or does not come back this soon.
 EXCURSION_S = 900.0
 EXCURSION_M = 300.0
 
 #: Two stays at the same place (centres within :data:`STAY_RADIUS_M`) with
-#: everything between them inside :data:`EXCURSION_M` are one stay if the
-#: second starts within this long of the first ending. Needed because the
-#: same hall's GPS also drops out for 30-70 min at a time, so an excursion
-#: straddling a dropout cannot "come back within EXCURSION_S" by the clock.
+#: everything between them inside :data:`EXCURSION_M` are one stay if the second
+#: starts within this long of the first ending. Under a roof a GPS also drops out
+#: for 30-70 min at a time, and an excursion across a dropout cannot come back
+#: within EXCURSION_S.
 REJOIN_S = 7200.0
 
-#: Douglas–Peucker tolerance: no drawn line is further than this from the
-#: fixes it replaces. 1 m, not 5: the track is read for "exactly where did
-#: I go", and a sailing day is still only ~500 points.
+#: Douglas–Peucker tolerance: no drawn line is further than this from the fixes it
+#: replaces. At 1 m a day under way is still only ~500 points.
 SIMPLIFY_M = 1.0
 
 _EARTH_M = 6_371_008.8
@@ -101,7 +85,7 @@ def distance_m(a: Fix, b: Fix) -> float:
 
 
 def is_break(a: Fix, b: Fix, gap_s: float = GAP_S) -> bool:
-    """Whether the line must NOT be drawn from ``a`` to ``b``."""
+    """Whether the line must not be drawn from ``a`` to ``b``."""
     dt = b.t - a.t
     d = distance_m(a, b)
     if dt > gap_s and d > GAP_M:

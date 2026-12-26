@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """World-basemap-set registry: extracted PMTiles archives in a directory.
 
-Every set under this root must share ONE schema (Protomaps' basemap layers)
-since the cross-set merge in `/osm_world/tiles/all` assumes it — see
-docs/architecture/osm-world-basemap.md (task unqqplrl).
+Every set under this root must share one schema (Protomaps' basemap layers), since
+the merge in `/osm_world/tiles/all` assumes it.
 """
 
 from __future__ import annotations

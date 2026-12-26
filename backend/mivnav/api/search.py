@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``GET /search`` — query the shared search index (:mod:`mivnav.search`),
-merged with live AIS targets.
-
-See docs/architecture/search-route.md for the AIS "ais:<id>" wire-format
-convention and the nearest-first sort contract.
+"""``GET /search``: query the shared search index (:mod:`mivnav.search`), merged
+with live AIS targets, whose ids are ``ais:<id>``.
 """
 
 from __future__ import annotations
@@ -29,17 +26,15 @@ __all__ = ["get_search_index", "router"]
 _NEAR_CANDIDATE_FACTOR = 5
 _NEAR_CANDIDATE_MAX = 200
 
-#: Categories a text search lists first (user: "the search should show
-#: marinas first"). A pure nearest-first sort buried them: a harbour sits at
-#: the waterfront, so the town's cafés and shops named after it are nearer the
-#: view centre and filled the top of the list.
+#: Categories a text search lists first. In a pure nearest-first sort a harbour is
+#: buried under the cafés and shops named after it.
 _PRIORITY_CATEGORIES = ("marina", "harbour")
 
 
 def _ais_results(targets: list[dict[str, Any]], bbox: tuple[float, ...] | None) -> list[dict]:
-    """AIS wire targets (`SignalKService.search_targets`), reshaped into the
-    same envelope :class:`SearchIndex` rows use, so the frontend's one
-    `SearchResult` type covers both without knowing AIS is not indexed."""
+    """AIS wire targets (`SignalKService.search_targets`), reshaped like
+    :class:`SearchIndex` rows, so the frontend needs one `SearchResult` type.
+    """
     now = time.time()
     results = []
     for t in targets:
@@ -99,10 +94,10 @@ def search(
     index: SearchIndex = Depends(get_search_index),
     signalk: SignalKService = Depends(get_signalk),
 ) -> dict:
-    """``bbox``, if given, is ``"min_lon,min_lat,max_lon,max_lat"``. ``lat``/
-    ``lon``, given together, sort nearest-first from that point (see the
-    module docstring). A non-empty ``q`` lists an exact title match, then
-    marinas/harbours, ahead of the rest (``_rank_key``)."""
+    """``bbox``, if given, is ``"min_lon,min_lat,max_lon,max_lat"``.
+    ``lat``/``lon``, given together, sort nearest-first from that point. A non-empty
+    ``q`` lists an exact title match, then marinas/harbours, ahead of the rest.
+    """
     parsed_bbox = None
     if bbox is not None:
         parts = bbox.split(",")

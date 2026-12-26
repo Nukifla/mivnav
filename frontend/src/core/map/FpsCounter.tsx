@@ -1,6 +1,6 @@
-// TEMPORARY dev tool. Hooks MapLibre's `render` event (fires after every
-// drawn frame, incl. custom layers) rather than its own rAF loop, so the
-// number matches actual render cadence. Gated by DEV or the "FPS counter" setting.
+// Developer tool, switched on in Settings > Diagnostics. Hooks MapLibre's
+// `render` event (fires after every drawn frame, incl. custom layers) rather
+// than its own rAF loop, so the number matches the actual render cadence.
 
 import { createSignal, onCleanup, onMount, type Component } from "solid-js";
 import type { Map as MLMap } from "maplibre-gl";
@@ -30,7 +30,7 @@ export const FpsCounter: Component<{ map: MLMap }> = (props) => {
   onCleanup(() => props.map.off("render", onRender));
 
   return (
-    // Solid bg + drop-shadow (no blur, per the UI rule).
+    // Solid bg + drop-shadow, no blur: blurring over the map costs frames.
     <div class="pointer-events-none absolute left-2 top-2 z-50 select-none rounded-md bg-neutral-900 px-2 py-1 font-mono text-xs text-on-scrim shadow-lg">
       {fps()} fps · {frameMs()} ms
     </div>

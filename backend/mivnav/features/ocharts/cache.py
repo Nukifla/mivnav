@@ -2,12 +2,13 @@
 """RAM-only caches for the on-demand o-charts path.
 
 Port of ochartsng's ChartCache/TileCache design (provider/src/ChartCache.cpp,
-TileCache.cpp): one generic byte-budgeted LRU with single-flight loading and
-error memoization serves both the decoded-cell cache and the encoded-tile
-cache. Nothing here ever touches the filesystem. See
-docs/architecture/ocharts-single-flight-cache.md — in particular why a
-``TimeoutError`` from ``get()`` is NEVER memoized (#lsyvyxww): it caused a
-real 503-storm incident when it was.
+TileCache.cpp): one generic byte-budgeted LRU with single-flight loading and error
+memoization serves both the decoded-cell cache and the encoded-tile cache. Nothing
+here touches the filesystem.
+
+A ``TimeoutError`` from ``get()`` is never memoized: it says another load was slow,
+not that the key is broken, and remembering it would keep the tile failing after the
+load finished.
 """
 
 from __future__ import annotations
@@ -23,14 +24,11 @@ _WAIT_TIMEOUT = 30.0  # like the reference's waiter timeout, scaled for slow dec
 
 
 class _Entry(Generic[V]):
-    """One key's slot. ``done`` marks it resolved (value or error); ``event``
-    exists only while someone is waiting on an in-flight load.
-
-    No per-entry ``threading.Event``: one costs ~1.1 KB (a Condition, its
-    lock and a waiter deque) and the tile cache holds up to ~1M entries, so
-    on the boat it was ~1 GB of bookkeeping the byte budget never saw.
-    Waiters create the event lazily, under the cache lock; the loader sets
-    and drops it when it resolves the entry.
+    """One key's slot. ``done`` marks it resolved (value or error); ``event`` exists
+    only while someone is waiting on an in-flight load. An Event per entry would
+    cost ~1.1 KB, and the tile cache can hold a million entries. Waiters create it
+    lazily, under the cache lock; the loader sets and drops it when it resolves the
+    entry.
     """
 
     __slots__ = ("done", "event", "value", "size", "error")
@@ -59,9 +57,8 @@ class SingleFlightLRU(Generic[V]):
         self.entry_overhead = entry_overhead
         self._lock = threading.Lock()
         self._entries: OrderedDict[Hashable, _Entry[V]] = OrderedDict()
-        # Kept in step incrementally so eviction/stats are O(1); invariant
-        # and mirrored frontend counter documented in
-        # docs/architecture/ocharts-single-flight-cache.md.
+        # Always the sum of every entry's ``size``, kept in step under the lock so
+        # eviction and stats are O(1).
         self._bytes = 0
         # counters, for /ocharts/status and tests
         self.hits = 0
@@ -92,9 +89,9 @@ class SingleFlightLRU(Generic[V]):
                     if entry.error is not None:
                         raise entry.error
                     self.hits += 1
-                    # `done` is the loaded signal, NOT a non-None check: a
-                    # loaded entry may legitimately hold None (an empty
-                    # o-charts tile — OchartsService._tile).
+                    # `done` is the loaded signal, not a non-None check: a loaded
+                    # entry may hold None (an empty o-charts tile,
+                    # OchartsService._tile).
                     return entry.value
                 if entry is None:
                     entry = _Entry()
@@ -122,8 +119,8 @@ class SingleFlightLRU(Generic[V]):
             try:
                 value, size = loader()
             except TimeoutError:
-                # Not a fact about `key` — un-claim the entry for a clean
-                # retry instead of memoizing (see module docstring, #lsyvyxww).
+                # Not a fact about `key`: un-claim the entry for a clean retry
+                # instead of memoizing (see the module docstring).
                 with self._lock:
                     if self._entries.get(key) is entry:
                         del self._entries[key]
@@ -162,10 +159,8 @@ class SingleFlightLRU(Generic[V]):
             event.set()
 
     def _set_size_locked(self, entry: _Entry[V], size: int) -> None:
-        """Assign ``entry.size`` and keep ``_bytes`` in step (caller holds
-        lock). Charges the delta (old size may be nonzero on overwrite),
-        keeping the invariant intact even though ``get`` today only ever
-        resolves a fresh size-0 entry.
+        """Assign ``entry.size`` and keep ``_bytes`` in step (caller holds lock).
+        Charges the delta, as the old size may be nonzero on overwrite.
         """
         self._bytes += size - entry.size
         entry.size = size
@@ -184,12 +179,9 @@ class SingleFlightLRU(Generic[V]):
             self.evictions += 1
 
     def touch(self, key: Hashable) -> bool:
-        """Is `key` already resolved? If so, make it most-recently-used.
-
-        The "do I need to load this at all" question asked without loading
-        it — `get` cannot answer that without loading. Used by the
-        background warmer (:mod:`.warm`) to skip and bump already-cached
-        cells for free. Not a hit — hits count requests served.
+        """Is `key` already resolved? If so, make it most-recently-used. Never
+        loads. Used by the background warmer (:mod:`.warm`). Not counted as a hit:
+        hits count requests served.
         """
         with self._lock:
             entry = self._entries.get(key)
@@ -204,11 +196,10 @@ class SingleFlightLRU(Generic[V]):
             return [e.value for e in self._entries.values() if e.done and e.error is None]
 
     def peek_error(self, key: Hashable) -> BaseException | None:
-        """The memoized error for `key`, or ``None`` if it isn't one (no
-        entry, still in flight, or resolved successfully). No side effect
-        (unlike `touch`) — lets a caller check "is this key known-broken"
-        before it, e.g. so one bad cell doesn't abort a whole multi-cell
-        tile. See docs/architecture/ocharts-single-flight-cache.md.
+        """The memoized error for `key`, or ``None`` if it isn't one (no entry,
+        still in flight, or resolved successfully). No side effect (unlike `touch`).
+        Lets a caller leave out a known-broken cell instead of failing a whole
+        multi-cell tile.
         """
         with self._lock:
             entry = self._entries.get(key)

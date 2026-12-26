@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``autopilot`` feature's runtime: a fresh :class:`AutopilotClient` per
-call, deliberately NOT a :class:`~mivnav.config.derived.Derived` — see
-docs/architecture/autopilot-client-lifecycle.md for why."""
+"""The ``autopilot`` feature's runtime: a fresh :class:`AutopilotClient` per call,
+not a :class:`~mivnav.config.derived.Derived`: credentials are in no config slice,
+so reading the token per call makes an edit take effect.
+"""
 
 from __future__ import annotations
 
@@ -21,9 +22,9 @@ def build_autopilot_client(config: Config) -> AutopilotClient:
 
 
 class AutopilotRuntime:
-    """This feature's one piece of "runtime": a config handle to build a
-    fresh :class:`AutopilotClient` from. No store, no service, nothing to
-    close — see docs/architecture/autopilot-client-lifecycle.md."""
+    """A config handle to build a fresh :class:`AutopilotClient` from. No store, no
+    service, nothing to close.
+    """
 
     def __init__(self, ctx: FeatureCtx) -> None:
         self._config = ctx.config

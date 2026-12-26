@@ -1,5 +1,6 @@
-// Vessels (AIS/own ship) as an InfoProvider — the first non-chart one; see
-// docs/architecture/vessel-info-provider.md for the design rationale.
+// Vessels (AIS and own ship) as an InfoProvider. A hit resolves from its id
+// against the live list, so the panel can open from a list or an alarm as well
+// as from a tap.
 
 import { bearingDeg } from "../chrome/geo";
 import { formatAgo, formatRangeStr, padDeg, withNickname } from "../format";
@@ -33,14 +34,13 @@ import type { Component } from "solid-js";
 
 export const VESSEL_PROVIDER_ID = "vessels";
 
-// Tap tolerance for a vessel, floors (never caps) the caller's radius — the
-// seam's 8px default (../info/attach.tsx) suits a depth contour, not a
-// ~22px vessel symbol a finger can land 11px off.
+// Tap tolerance for a vessel; raises the caller's radius, never lowers it. The
+// 8px default (../info/attach.tsx) suits a depth contour, not a ~22px vessel
+// symbol a finger can land 11px off.
 const VESSEL_TAP_RADIUS_PX = 14;
 
-// Fallback CPA thresholds (OpenCPN's units/defaults). Not a config surface —
-// real thresholds come from settings; this is just a sane number for a
-// caller wiring the provider before those settings exist.
+// Fallback CPA thresholds (OpenCPN's units/defaults), for a caller without
+// settings. Real thresholds come from settings.
 export const DEFAULT_CPA_THRESHOLDS: RiskThresholds = {
   redCpaNm: 0.5,
   redTcpaMin: 20,
@@ -48,17 +48,18 @@ export const DEFAULT_CPA_THRESHOLDS: RiskThresholds = {
   yellowTcpaMin: 30,
 };
 
-// Nautical miles, metres under one — shares `chrome/geo.ts`'s `formatRange`
-// rather than re-rounding (this file/AisSection/cursor readout used to
-// disagree on precision). `—` here is this file's own non-finite fallback.
+// Nautical miles, metres under one, using `chrome/geo.ts`'s `formatRange`. `—`
+// is this file's own non-finite fallback.
 export function formatDistanceNm(nm: number): string {
   if (!Number.isFinite(nm)) return "—";
   return formatRangeStr(nm);
 }
 
-/** Three digits and a degree sign, using `chrome/geo.ts`'s `padDeg`. The `—`
- * fallback and the [0, 360) normalisation (bearing can arrive negative) are
- * this file's own. */
+/**
+ * Three digits and a degree sign, using `chrome/geo.ts`'s `padDeg`. The `—`
+ * fallback and the [0, 360) normalisation (a bearing can arrive negative) are
+ * this file's own.
+ */
 export function formatBearingDeg(deg: number): string {
   if (!Number.isFinite(deg)) return "—";
   return `${padDeg(((deg % 360) + 360) % 360)}°`;
@@ -69,16 +70,18 @@ function formatSpeedMs(ms: number): string {
   return `${knotsFromMs(ms).toFixed(1)} kn`;
 }
 
-/** Minutes to closest approach, as a phrase. The sign matters: negative TCPA
- * means closest approach already happened and the target is opening, so it's
- * phrased "X ago" rather than a bare "-4 min" that reads as imminent. */
+/**
+ * Minutes to closest approach, as a phrase. Negative TCPA means closest
+ * approach already happened, so it's phrased "X ago": a bare "-4 min" reads as
+ * imminent.
+ */
 export function formatTcpaMin(min: number): string {
   if (!Number.isFinite(min)) return "—";
   const abs = Math.abs(min);
   let span: string;
   if (abs < 1) {
     const secs = Math.round(abs * 60);
-    // Rounds to 0s: "now", not "in 0s" (never-ticking countdown) or "0s ago" (receding).
+    // Rounds to 0s: "now", not "in 0s" or "0s ago".
     if (secs === 0) return "now";
     span = `${secs} s`;
   } else if (abs < 60) span = `${abs < 10 ? abs.toFixed(1) : Math.round(abs)} min`;
@@ -91,24 +94,30 @@ function formatMetres(m: number): string {
   return `${Number(m.toFixed(1))} m`;
 }
 
-/** Degrees and decimal minutes — how a position is written on a chart and
- * read over the radio, not the decimal degrees a computer would print. */
+/**
+ * Degrees and decimal minutes, as a position is written on a chart and read
+ * over the radio.
+ */
 export function formatLatLng(lat: number, lng: number): string {
   return `${dm(lat, "N", "S")}  ${dm(lng, "E", "W", 3)}`;
 }
 
-/** Arithmetic is `../coordinate.ts`'s `degreesDecimalMinutes` (shared with
- * `info/pointProvider.ts`'s `dm`); this wrapper only owns the
- * space-and-straight-quote spacing, not `coordinate.ts`'s `′N`-no-space form. */
+/**
+ * Arithmetic is `../coordinate.ts`'s `degreesDecimalMinutes` (shared with
+ * `info/pointProvider.ts`'s `dm`); this wrapper only owns the spacing and
+ * straight quote.
+ */
 function dm(value: number, pos: string, neg: string, degWidth = 2): string {
   const hemi = value < 0 ? neg : pos;
   const { deg, min } = degreesDecimalMinutes(value, 3);
   return `${String(deg).padStart(degWidth, "0")}° ${min.padStart(6, "0")}' ${hemi}`;
 }
 
-/** An RFC 3339 instant, in UTC and said so — deliberately not the viewer's
- * locale, since an unlabelled local time is a navigation error waiting for a
- * border crossing. Unparseable input is shown verbatim rather than swallowed. */
+/**
+ * An RFC 3339 instant, in UTC and labelled so. Not the viewer's locale: an
+ * unlabelled local time misleads across a border. Unparseable input is shown as
+ * is.
+ */
 export function formatInstant(iso: string): string {
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return iso;
@@ -134,17 +143,19 @@ const RISK_LABEL: Record<Risk, string> = {
 };
 
 const ASPECT_TEXT: Record<CrossingAspect, string> = {
-  // Describes what *we* do, relative to the target's bow (see `crossingAspect`
-  // in ../cpa.ts for the sign trap). Do not paraphrase to "it passes ahead" —
-  // that is the opposite claim.
+  // Describes what we do, relative to the target's bow (see `crossingAspect` in
+  // ../cpa.ts for the sign trap). Do not paraphrase to "it passes ahead": that
+  // is the opposite claim.
   ahead: "we pass ahead of it",
   astern: "we pass astern of it",
   abeam: "abeam — side by side",
   unknown: "unknown",
 };
 
-/** `"abeam"` alone doesn't say which side the target is on; `side` (see
- * `crossingSide` in ../cpa.ts) fills that in. Other aspects don't need it. */
+/**
+ * `"abeam"` alone doesn't say which side the target is on; `side` (see
+ * `crossingSide` in ../cpa.ts) fills that in.
+ */
 function aspectText(aspect: CrossingAspect, side: CrossingSide): string {
   if (aspect === "abeam" && side !== "unknown") return `abeam — passing to ${side}`;
   return ASPECT_TEXT[aspect];
@@ -158,15 +169,14 @@ const UNKNOWN_REASON_TEXT: Record<CpaUnknownReason, string> = {
 };
 
 // The collision rows. Always present when own ship is known, even when CPA
-// can't be computed — an absent section reads as "nothing to say", which
-// reads as safe, undoing `cpa.ts`'s work to keep unknown != green.
+// can't be computed: a missing section would read as safe.
 function collisionRows(result: CpaResult, bearingDeg: number | undefined): InfoRow[] {
   const rows: InfoRow[] = [];
   if (result.rangeNm !== undefined) {
     rows.push({ label: "Range", value: formatDistanceNm(result.rangeNm) });
   }
-  // Range and bearing travel together, and both survive an unknown velocity
-  // (need only the two positions) — "1.2 nm away" alone is half an answer.
+  // Range and bearing need only the two positions, so both survive an unknown
+  // velocity.
   if (bearingDeg !== undefined) rows.push({ label: "Bearing", value: formatBearingDeg(bearingDeg) });
   if (result.kind === "computed") {
     rows.push({ label: "CPA", value: formatDistanceNm(result.cpaNm), emphasis: result.risk === "red" });
@@ -198,9 +208,9 @@ function collisionSummary(result: CpaResult): string {
   return "CPA unknown";
 }
 
-// What to call a vessel that told us almost nothing. Every rung is
-// actionable (radio name, call sign, MMSI for DSC); "AIS target" is the
-// honest floor for a normal position-only report, not an error.
+// What to call a vessel that told us almost nothing. Every rung is usable
+// (radio name, call sign, MMSI for DSC); "AIS target" is for a position-only
+// report.
 function titleOf(v: AisVessel): string {
   if (v.self) return v.name ?? "Own ship";
   return (
@@ -218,9 +228,9 @@ function descriptorOf(v: AisVessel): string | undefined {
   return undefined;
 }
 
-// Add a row, or — for own ship only — a blank one. A target's missing field
-// is noise; own ship's missing field tells the skipper their AIS static
-// data isn't configured, which is why this view exists.
+// Add a row, or, for own ship only, a blank one. A target's missing field is
+// noise; own ship's missing field tells the skipper their AIS static data isn't
+// configured.
 function push(rows: InfoRow[], label: string, value: string | undefined, blank: boolean): void {
   if (value !== undefined) rows.push({ label, value });
   else if (blank) rows.push({ label, value: "—" });
@@ -238,9 +248,9 @@ function vesselRows(v: AisVessel): InfoRow[] {
   push(rows, "IMO", v.imo, false);
   push(rows, "Ship type", shipTypeText(v), own);
   push(rows, "AIS class", v.aisClass, own);
-  // "Flag" (SignalK's reported flag) vs "Country" (MMSI registration) are kept
-  // separate deliberately: a mismatch (re-registration static data hasn't
-  // caught up with) is information a mariner may want, not ours to resolve.
+  // "Flag" (SignalK's reported flag) and "Country" (MMSI registration) are kept
+  // separate deliberately: a mismatch (say, after re-registration) is something
+  // a mariner may want to see.
   push(rows, "Flag", v.flag, false);
   push(rows, "Home port", v.port, false);
   push(rows, "Length", v.lengthM === undefined ? undefined : formatMetres(v.lengthM), own);
@@ -266,9 +276,11 @@ function voyageRows(v: AisVessel): InfoRow[] {
   return rows;
 }
 
-/** Where it is and how it is moving. Position is unconditional — a vessel
- * without one is never published (`VesselTracker.snapshot`) — so this row
- * guarantees the panel is never empty. */
+/**
+ * Where it is and how it is moving. Position is unconditional (a vessel without
+ * one is never published, see `VesselTracker.snapshot`), so the panel is never
+ * empty.
+ */
 function motionRows(v: AisVessel, nowMs: number): InfoRow[] {
   const rows: InfoRow[] = [];
   push(rows, "COG", v.cogDeg === undefined ? undefined : formatBearingDeg(v.cogDeg), false);
@@ -284,9 +296,8 @@ function motionRows(v: AisVessel, nowMs: number): InfoRow[] {
   rows.push({ label: "Position", value: formatLatLng(v.lat, v.lng) });
   if (!v.self && v.origin) rows.push({ label: "Source", value: ORIGIN_TEXT[v.origin] });
   push(rows, "Fix time", v.positionAtIso === undefined ? undefined : formatInstant(v.positionAtIso), false);
-  // Local receive age (tablet clock), not `positionAtIso` (the fix's GPS
-  // clock) — comparable only against itself. Own ship omits this: "last
-  // received" is a fact about a remote station.
+  // Local receive age (this device's clock), not `positionAtIso` (the fix's GPS
+  // clock). Own ship omits this: it applies to a remote station.
   if (!v.self && v.receivedAtMs !== undefined) {
     rows.push({ label: "Last received", value: formatAgo((nowMs - v.receivedAtMs) / 1000) });
   }
@@ -294,34 +305,43 @@ function motionRows(v: AisVessel, nowMs: number): InfoRow[] {
 }
 
 export interface VesselProviderOptions {
-  /** The whole live picture, own ship included — see `vesselsFromSignalK`.
-   * Read on every query, never cached: the answer to "is that ship going to
-   * hit me" is only true for the instant it was asked. */
+  /**
+   * The whole live picture, own ship included; see `vesselsFromSignalK`. Read
+   * on every query, never cached.
+   */
   vessels: () => readonly AisVessel[];
-  /** The boat's (`collisionSettings.ts` `riskThresholds`), passed in, so the
-   * panel's verdict matches the chart's colour and the alarm. */
+  /**
+   * The boat's thresholds (`collisionSettings.ts` `riskThresholds`), so the
+   * panel's verdict matches the chart's colour and the alarm.
+   */
   thresholds: () => RiskThresholds;
   /** The boat's at-rest SOG (`collision.at_rest_kn`). Absent → `cpa.ts`'s default. */
   atRestKn?: () => number;
-  /** Live chart settings, for the per-hit icon (`palette`, `showAisRisk`) —
-   * matches what the map's `targetFeatures` uses to draw the same hull.
-   * Optional/defaults to `DEFAULT_SETTINGS`: cosmetic only, unlike `thresholds`. */
+  /**
+   * Live chart settings, for the per-hit icon (`palette`, `showAisRisk`),
+   * matching what the map's `targetFeatures` uses for the same hull. Defaults
+   * to `DEFAULT_SETTINGS`: it only affects looks, unlike `thresholds`.
+   */
   settings?: () => ChartSettings;
-  /** Geographic to screen — a function rather than the map so this is
-   * drivable in tests with no WebGL and no DOM. */
+  /**
+   * Geographic to screen: a function rather than the map, so tests need no
+   * WebGL or DOM.
+   */
   project: (p: InfoPoint) => { x: number; y: number };
-  /** `Date.now()` ms, for the "Last received" row. A ticking signal
-   * (attach.tsx's 1Hz `createClock`) so it counts up while open — `watch`
-   * reads it to subscribe. Defaults to a static, non-ticking `Date.now`. */
+  /**
+   * `Date.now()` ms, for the "Last received" row. A ticking signal
+   * (attach.tsx's 1Hz `createClock`) so it counts up while open; `watch` reads
+   * it to subscribe. Defaults to a non-ticking `Date.now`.
+   */
   now?: () => number;
   /** Extra buttons on a vessel's panel, offered by a feature: core must not
    * know about buddies. */
   actions?: (v: AisVessel) => readonly InfoAction[];
 }
 
-// A hit for a vessel from an id alone — the non-map entry point: a list,
-// search result or alarm calls `state.show([vesselInfoHit(id)])` and
-// `detail` resolves it. Title/priority are placeholders `detail` overrides.
+// A hit for a vessel from an id alone: a list, search result or alarm calls
+// `state.show([vesselInfoHit(id)])` and `detail` resolves it. Title and
+// priority are placeholders `detail` overrides.
 export function vesselInfoHit(id: string, title = "Vessel"): InfoHit {
   return { providerId: VESSEL_PROVIDER_ID, id, priority: "traffic", precision: "point", title };
 }
@@ -332,15 +352,16 @@ export function createVesselInfoProvider(opts: VesselProviderOptions): InfoProvi
   /** Own ship is the vessel that says it is. */
   const own = (): AisVessel | undefined => opts.vessels().find((v) => v.self);
 
-  /** A target's collision assessment, or `undefined` when there is no own
-   * ship to assess against — distinct from an unknown CPA; must not render
-   * as one. Own ship has no CPA against itself. */
+  /**
+   * A target's collision assessment, or `undefined` when there is no own ship
+   * to assess against, which must not render as an unknown CPA. Own ship has no
+   * CPA against itself.
+   */
   const assess = (v: AisVessel): CpaResult | undefined => {
     if (v.self) return undefined;
-    // AtoN/base/SART stations aren't collision targets — no CPA/priority/
-    // Collision section, matching the exclusion aisSymbols.ts's
-    // `stationSymbol` makes so the panel agrees with the chart.
-    // Nor is a SAR aircraft: it flies, so a CPA against it is meaningless.
+    // AtoN/base/SART stations aren't collision targets: no CPA, priority or
+    // Collision section, matching aisSymbols.ts's `stationSymbol`. Nor is a SAR
+    // aircraft: it flies, so a CPA against it is meaningless.
     if (isNonVesselStation(v.mmsi) || isSarAircraft(v.mmsi)) return undefined;
     const me = own();
     if (!me) return undefined;
@@ -359,9 +380,8 @@ export function createVesselInfoProvider(opts: VesselProviderOptions): InfoProvi
   };
 
   const priorityOf = (result: CpaResult | undefined) => {
-    // Why ../rank.ts takes priority from the provider: red outranks a
-    // charted wreck, but *unknown* stays `traffic` — treating it as danger
-    // would train the mariner to ignore the top of the list.
+    // Red outranks a charted wreck, but unknown stays `traffic`: calling it
+    // danger would train the mariner to ignore the top of the list.
     if (result?.risk === "red") return "danger" as const;
     if (result?.risk === "yellow") return "hazard" as const;
     return "traffic" as const;
@@ -398,21 +418,21 @@ export function createVesselInfoProvider(opts: VesselProviderOptions): InfoProvi
           },
         });
       }
-      // Nearest first — the tiebreak between two vessels in the same priority band.
+      // Nearest first: the tiebreak between two vessels in the same priority
+      // band.
       return hits.sort((a, b) => a.d - b.d).map((h) => h.hit);
     },
 
-    // The live position, never the possibly-stale `hit.lngLat`. `undefined`
-    // takes the marker off the chart (`locateHit`, ./registry.ts) rather
-    // than showing it where the ship provably isn't.
+    // The live position, never the possibly stale `hit.lngLat`. `undefined`
+    // takes the marker off the chart (`locateHit`, ./registry.ts).
     locate(hit: InfoHit): InfoPoint | undefined {
       const v = opts.vessels().find((x) => x.id === hit.id);
       return v && { lng: v.lng, lat: v.lat };
     },
 
-    // The vessel glyph, built from the LIVE record/settings so it turns and
-    // recolours as the target moves while the panel is open. Risk comes
-    // from this provider's own `assess`, so colour and rank cannot diverge.
+    // The vessel glyph, built from the live record and settings so it turns and
+    // recolours while the panel is open. Risk comes from this provider's own
+    // `assess`, so colour and rank cannot diverge.
     icon(hit: InfoHit): Component<InfoIconProps> {
       return createVesselIcon(() => {
         const v =
@@ -422,9 +442,9 @@ export function createVesselInfoProvider(opts: VesselProviderOptions): InfoProvi
       });
     },
 
-    // Not the target's own record: half of what `detail` shows is a CPA
-    // against own ship, which changes as we move even while the target
-    // sends nothing. No `hit` param — nothing here is narrower than this.
+    // Subscribes to the whole list, not the target's own record: half of what
+    // `detail` shows is a CPA against own ship, which changes as we move even
+    // while the target sends nothing.
     watch(): void {
       void opts.vessels();
       void opts.thresholds();
@@ -432,9 +452,8 @@ export function createVesselInfoProvider(opts: VesselProviderOptions): InfoProvi
     },
 
     detail(hit: InfoHit): InfoDetail {
-      // Resolved from `hit.id` against the LIVE list, ignoring the payload
-      // when the id still resolves — the payload is a stale snapshot from
-      // the moment of the tap.
+      // Resolved from `hit.id` against the live list. The payload, a snapshot
+      // from the moment of the tap, is only the fallback.
       const live = opts.vessels().find((v) => v.id === hit.id);
       const stale = live === undefined;
       const v = live ?? (hit.payload as AisVessel | undefined);
@@ -444,16 +463,15 @@ export function createVesselInfoProvider(opts: VesselProviderOptions): InfoProvi
         };
       }
       const result = assess(v);
-      // Not on a stale record: acting on a boat that has gone is a surprise.
+      // Not on a stale record: the vessel is gone.
       const actions = stale ? [] : (opts.actions?.(v) ?? []);
       return {
         title: titleOf(v),
         subtitle: subtitleOf(v, result),
         ...(actions.length > 0 ? { footerActions: actions } : {}),
         sections: [
-          // Whether it will hit us, how it is moving, where it is going, and
-          // last what it is: what matters at the helm first, and size and
-          // registration only for someone who scrolls.
+          // What matters at the helm first: collision, motion, destination, and
+          // last what kind of ship it is.
           ...(result ? [{ label: "Collision", rows: collisionRows(result, bearingTo(v)) }] : []),
           { label: "Position", rows: motionRows(v, now()) },
           { label: "Voyage", rows: voyageRows(v) },

@@ -1,13 +1,10 @@
 /**
- * The foreign-source query guard (./queryGuard.ts): the one property every
- * hit-testing provider now leans on — it receives ONLY the features in its
- * declared scope, whatever the underlying `queryRenderedFeatures` returns.
- *
- * The doubles here deliberately IGNORE the `{ layers }` hint and return the
- * whole scene on every call, which is the worst case: it proves the guarantee
- * is the guard's own post-filter and not the map's cooperation. (The real map
- * honours the hint; a `queryRenderedFeatures`-only test double does not, and
- * neither must be able to leak a foreign feature.)
+ * The foreign-source query guard (./queryGuard.ts): a hit-testing provider
+ * receives only the features in its declared scope, whatever
+ * `queryRenderedFeatures` returns.
+ * The doubles here ignore the `{ layers }` hint and return the whole scene on
+ * every call, so the guarantee is the guard's own post-filter and not the map's
+ * cooperation.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -20,10 +17,11 @@ function feat(layerId: string, source: string): MapGeoJSONFeature {
   return { source, layer: { id: layerId }, properties: { id: layerId } } as unknown as MapGeoJSONFeature;
 }
 
-/** A map whose `queryRenderedFeatures` returns `scene` verbatim — ignoring the
- * geometry AND the `{ layers }` option — so the guard's filter is the only thing
- * standing between a caller and a foreign feature. No `getLayer`: the guard then
- * cannot pre-filter and must rely wholly on the post-filter. */
+/**
+ * A map whose `queryRenderedFeatures` returns `scene` as is, ignoring the
+ * geometry and the `{ layers }` option. No `getLayer`, so the guard cannot
+ * pre-filter and must rely on the post-filter.
+ */
 function mapOver(scene: MapGeoJSONFeature[]): QueryableMap {
   return { queryRenderedFeatures: () => scene };
 }
@@ -54,8 +52,8 @@ describe("scope by source prefix (the chart)", () => {
 });
 
 describe("scope by layer id (a mode / an overlay)", () => {
-  // THE LEAK CASE: the map returns features from a foreign source's layers that
-  // overlap the same point. A layer-id scope must still see only its own.
+  // The map returns features from a foreign source's layers that overlap the
+  // same point. A layer-id scope must still see only its own.
   const scene = [
     feat("route-line", "route"),
     feat("measure-line", "measure"), // a different overlay, same tap

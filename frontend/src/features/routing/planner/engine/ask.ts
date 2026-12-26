@@ -112,9 +112,11 @@ interface Job {
   live: boolean;
 }
 
-/** Under a finger, a quick answer that takes longer than this is none. At rest
- * it is waited for: in new waters the router first opens its map, and that
- * can take half a minute on the boat. */
+/**
+ * Under a finger, a quick answer that takes longer than this is none. At rest
+ * it is waited for: in new waters the router first opens its map, which can
+ * take half a minute on a small server.
+ */
 const LIVE_TIMEOUT_MS = 8000;
 /** After a failure the finger does not hammer a router that is not there. */
 const DRAG_PAUSE_MS = 700;

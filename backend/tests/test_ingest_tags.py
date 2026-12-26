@@ -16,7 +16,7 @@ from mivnav.features.poi.tags import (
 )
 
 # A representative Overpass response: a node marina, a way marina (centroid via
-# `center`), a fuel node, an unnamed anchorage, a road petrol station we do NOT
+# `center`), a fuel node, an unnamed anchorage, a road petrol station we do not
 # classify, and an element with no coordinate.
 FIXTURE_ELEMENTS = [
     {
@@ -71,15 +71,14 @@ def test_classify_orders_specific_first():
 
 
 def test_classify_returns_none_for_land_fuel():
-    # amenity=fuel is deliberately NOT in the curated set (petrol stations are
-    # dense and not useful), even though the shore shops now are.
+    # amenity=fuel is not in the curated set: petrol stations are dense and not useful.
     assert classify({"amenity": "fuel"}) is None
     # A tag we simply do not curate.
     assert classify({"shop": "clothes"}) is None
 
 
 def test_removed_kinds_no_longer_classify():
-    # mooring and drinking_water were dropped from the curated set.
+    # mooring and drinking_water are not in the curated set.
     assert classify({"mooring": "yes"}) is None
     assert classify({"seamark:type": "mooring"}) is None
     assert classify({"amenity": "drinking_water"}) is None
@@ -115,9 +114,8 @@ def test_land_kinds_have_higher_min_zoom_than_marine():
 
 
 def test_harbourmaster_ranks_at_harbour_zoom():
-    # OSM's harbourmaster (either tagging) appears only once zoomed all the
-    # way in to the harbour, the archives' max zoom — not at z10 on top of
-    # its own marina.
+    # OSM's harbourmaster (either tagging) appears only at the archives' max zoom, not
+    # on top of its own marina at z10.
     from mivnav.features.poi.config import DEFAULT_POI_MAX_ZOOM
 
     for tags in ({"office": "harbour_master"}, {"amenity": "harbourmaster"}):
@@ -128,10 +126,8 @@ def test_harbourmaster_ranks_at_harbour_zoom():
 
 
 def test_settlement_nodes_are_not_classified_at_all():
-    # Task nvpxzxxq: POI ingest no longer fetches place names — the OSM world
-    # basemap already carries them (rendered from its own `places` layer, and
-    # indexed for search by mivnav.features.osm_world.places), so a settlement
-    # node is simply not a POI category any more.
+    # A settlement node is not a POI category: the OSM world basemap carries place names
+    # (indexed for search by mivnav.features.osm_world.places).
     for value in ("city", "town", "village", "hamlet", "suburb"):
         assert classify({"place": value}) is None
         assert element_to_feature(
@@ -141,15 +137,14 @@ def test_settlement_nodes_are_not_classified_at_all():
 
 
 def test_land_and_marine_are_the_only_groups():
-    # Every kind is coast-filtered identically now, so `group` only separates
-    # shore kinds from on-the-water ones.
+    # `group` only separates shore kinds from on-the-water ones.
     assert is_land_kind("supermarket")
     assert not is_land_kind("marina")
 
 
 def test_overpass_selectors_carry_no_place_tags():
-    # The query is built from the category table, so dropping the categories
-    # is what stops the fetch — nothing asks Overpass for settlements.
+    # The query is built from the category table, so nothing asks Overpass for
+    # settlements.
     assert not [sel for sel in overpass_selectors() if sel[0] == "place"]
 
 
@@ -196,7 +191,7 @@ def test_build_query_covers_every_selector_and_bbox_order():
     for key, value in overpass_selectors():
         needle = f'["{key}"]' if value is None else f'["{key}"="{value}"]'
         assert needle in query
-    # the new land selectors are among them
+    # the land selectors are among them
     assert '["shop"="supermarket"]' in query
     assert '["amenity"="pharmacy"]' in query
     assert '["shop"="chandlery"]' in query

@@ -1,10 +1,10 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! The mesh as one boat sees it: which triangles are open, where the
-//! nearest unusable water is, and which side of every mark to keep. Depends
-//! on draft, mast height and the preference weights but not on the trip, so
-//! it is built once (~1 s on the Pi for Denmark) and kept.
+//! The mesh as one boat sees it: which triangles are open, where the nearest
+//! unusable water is, and which side of every mark to keep. Depends on draft,
+//! mast height and the preference weights but not on the trip, so it is built
+//! once (about a second for a national set on a Raspberry Pi) and kept.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -38,9 +38,8 @@ const DEPTH_BAND_COST: f64 = 20.0;
 /// boat needs: twice what CATZOC C may be wrong by at 10 m.
 const SURVEY_SPARE_DM: i16 = 50;
 /// What pleasant water is worth when choosing between ways that differ in
-/// kind: this much of what it is worth to the line itself. At full price a
-/// shallow fjord sent boats 193 nm round the top of a country instead of
-/// 75 nm through it; at half, 53 nm more than need be.
+/// kind: this much of what it is worth to the line itself. At a higher price a
+/// shallow fjord sends boats round a whole country instead of through it.
 pub(super) const GENTLE: f64 = 0.25;
 /// `Tri::lo` where the chart gives no depth.
 const UNKNOWN_DM: i16 = (DEPTH_ANY * 10.0) as i16;
@@ -940,7 +939,7 @@ fn neighbours(at: P, max: f64, tree: &RTree<GeomWithData<P, usize>>) -> Vec<Neig
     out
 }
 
-/// A link between two marks stands only if BOTH see it as their channel's
+/// A link between two marks stands only if both see it as their channel's
 /// edge, and only once.
 fn keep_agreed_links(made: &mut [(Zone, Vec<Fence>)]) {
     let key = |p: P| [p[0] as i64, p[1] as i64];

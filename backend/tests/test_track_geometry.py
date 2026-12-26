@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Fixes → drawn lines. The claims, in the user's terms:
+"""Fixes → drawn lines:
 
-- the track never draws through water the boat was not seen in — a long
-  gap that also moved the boat breaks the line, and so does a bad fix;
+- a long gap that also moved the vessel breaks the line, and so does a bad fix, so the
+  track is never drawn through water it was not seen in;
 - a plugin that records sparsely is not mistaken for all gaps;
 - hours at anchor or in a berth are one point, not a scribble;
-- simplifying never moves the line more than its tolerance off the fixes,
-  and never cuts a real turn.
+- simplifying never moves the line more than its tolerance off the fixes, and never cuts
+  a real turn.
 """
 
 from __future__ import annotations
@@ -52,8 +52,8 @@ def leg(t0: float, seconds: float, *, speed=3.0, step=5.0, north0=0.0, east0=0.0
 
 
 def test_a_long_gap_that_moved_the_boat_breaks_the_line():
-    """The user's case: a fix, then the next one much later and far away.
-    Drawing the straight line would claim water nobody saw the boat in."""
+    """A fix, then the next one much later and far away. A straight line would claim
+    water nobody saw the vessel in."""
     before = leg(0, 600)
     after = leg(600 + 1800, 600, east0=5000)
     lines = split_gaps(before + after)
@@ -62,7 +62,7 @@ def test_a_long_gap_that_moved_the_boat_breaks_the_line():
 
 
 def test_a_gap_that_did_not_move_the_boat_is_not_a_break():
-    """GPS off overnight in the berth: no water was skipped."""
+    """GPS off overnight at the berth: no water was skipped."""
     assert not is_break(at(0), at(8 * 3600, 10, 10))
 
 
@@ -78,9 +78,9 @@ def test_metre_jitter_a_second_apart_is_not_a_glitch():
 
 
 def test_a_sparsely_recording_plugin_is_not_all_gaps():
-    """A store that keeps a fix every two minutes: 360 m apart at 3 m/s,
-    every one past the fixed 60 s / 100 m rule — but the spacing is the
-    plugin's normal, so the threshold follows it."""
+    """A store that keeps a fix every two minutes: 360 m apart at 3 m/s, every one past
+    the fixed 60 s / 100 m rule. That spacing is the plugin's normal, so the threshold
+    follows it."""
     fixes = leg(0, 3600, step=120)
     assert len(split_gaps(fixes)) == 1
 
@@ -113,10 +113,9 @@ def test_hours_at_anchor_collapse_to_one_place():
     ]
     depart = leg(swing[-1].t + 5, 300, east0=east + 40)
     out = collapse_stays(arrive + swing + depart)
-    # The hours are one point. Within a smoothing window of arriving or
-    # leaving, the smoothed position still leans toward the leg — more
-    # than the 20 m radius here — so those few fixes stay as they were:
-    # a minute of the real approach, not hours of swing.
+    # Within a smoothing window of arriving or leaving, the smoothed position still
+    # leans toward the leg by more than the 20 m radius, so those few fixes stay as they
+    # were.
     fringe = SMOOTH_S
     assert any(
         a.t <= t + fringe and b.t >= swing[-1].t - fringe and (a.lat, a.lon) == (b.lat, b.lon)
@@ -127,9 +126,8 @@ def test_hours_at_anchor_collapse_to_one_place():
 
 
 def test_a_parked_gps_with_bad_outliers_is_still_one_stay():
-    """The boat on the hard with poor sky view (2026-02-12, measured):
-    p90 39 m, p99 113 m, single fixes 287 m off. Median smoothing sees
-    through them; a raw extent test did not, and drew a blob."""
+    """A stationary receiver with poor sky view: p90 39 m, p99 113 m, single fixes 287 m
+    off. Median smoothing sees through them; a raw extent test would not."""
     fixes = parked(0, 6, spread=20)
     rng = random.Random(5)
     for i in rng.sample(range(len(fixes)), 60):
@@ -139,11 +137,9 @@ def test_a_parked_gps_with_bad_outliers_is_still_one_stay():
 
 
 def test_a_travel_lift_move_between_two_stays_is_not_swallowed():
-    """Regression, measured on the boat (2025-11-12, 2026-03-13): parked,
-    carried ~220 m at 1-1.7 kn in eight minutes, parked again. A stationary
-    test chained window to window swallowed the move and drew the day as
-    hours-long straight lines over land. The two places must stay two, and
-    the move between them must be the carried path."""
+    """Parked, carried ~220 m at 1-1.7 kn in eight minutes, parked again. A stationary
+    test chained window to window would swallow the move and draw hours-long straight
+    lines. The two places must stay two, with the carried path between them."""
     before = parked(0, 3)
     move = leg(before[-1].t + 5, 480, speed=0.46, step=10, east0=0)
     after = parked(move[-1].t + 5, 3, east0=220)
@@ -159,9 +155,8 @@ def test_a_travel_lift_move_between_two_stays_is_not_swallowed():
 
 
 def test_a_stay_survives_a_wander_across_a_dropout():
-    """The hall (2026-02-15, measured): GPS stops for up to an hour and
-    comes back biased 100-170 m for a quarter of an hour, then settles. Same
-    place all day — one stay, not a scribble of excursions."""
+    """GPS stops for up to an hour and comes back biased 100-170 m for a quarter of an
+    hour, then settles. Same place all day: one stay."""
     a = parked(0, 5, spread=8)
     bias = parked(a[-1].t + 1800, 0.25, spread=8, east0=165)
     b = parked(bias[-1].t + 1200, 8, spread=8)
@@ -170,8 +165,8 @@ def test_a_stay_survives_a_wander_across_a_dropout():
 
 
 def test_a_real_trip_away_is_not_rejoined():
-    """Leaving the berth and coming back to it hours later is a trip, not
-    an excursion — beyond EXCURSION_M, so it stays on the chart."""
+    """Leaving the berth and coming back hours later is a trip, not an excursion: it is
+    beyond EXCURSION_M, so it stays on the chart."""
     a = parked(0, 2)
     out_leg = leg(a[-1].t + 5, 1200, speed=3.0)
     back = [at(out_leg[-1].t + 5 * (i + 1), 0, 3600 - 15 * (i + 1)) for i in range(240)]
@@ -181,8 +176,8 @@ def test_a_real_trip_away_is_not_rejoined():
 
 
 def test_slow_motoring_is_not_a_stay():
-    """1 kn across a harbour leaves the stay radius long before the stay
-    time: it must stay a track, since that is where the detail matters."""
+    """1 kn across a harbour leaves the stay radius long before the stay time, so it
+    must stay a track."""
     fixes = leg(0, 1800, speed=0.5)
     assert collapse_stays(fixes) == fixes
 
@@ -236,8 +231,7 @@ def _to_segment_m(p: Fix, a: Fix, b: Fix) -> float:
 
 
 def test_no_fix_ends_up_further_than_the_tolerance_from_the_line():
-    """The guarantee that makes the drawn line trustworthy for "I have been
-    here": every real fix is within SIMPLIFY_M of what is drawn."""
+    """Every real fix is within SIMPLIFY_M of what is drawn."""
     rng = random.Random(7)
     fixes, n, e, h = [], 0.0, 0.0, 0.0
     for i in range(3000):

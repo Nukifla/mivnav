@@ -1,9 +1,8 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! TSSBND (traffic separation scheme boundary) derive pass.
-//! See docs/architecture/traffic-routes-style.md for the full rationale
-//! (why this bakes `bcol`/`bwid`/`lsty` and how it fits the traffic-routes group).
+//! TSSBND (traffic separation scheme boundary) derive pass: bakes the
+//! boundary's `bcol`/`bwid`/`lsty`.
 
 use crate::model::{AttrValue, Cell, Geometry};
 

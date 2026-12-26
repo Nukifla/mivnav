@@ -1,10 +1,10 @@
-// Notices to Mariners (Danish EfS / NW, from the backend's Niord snapshot —
-// efs.md). Named `…ToMariners` to stay distinct from the chrome's transient
-// arrival notices (`core/chrome/notices.ts`, `createNotices`). One AppFeature: the map overlay, the
-// per-family filters, the info provider (tap → panel) and the palette's
-// "Notices to Mariners" command, which opens the list panel this feature
-// owns (`list`, rendered by App as <NoticesList>). Everything reads the SAME
-// client (`NoticesToMariners.client`) — never a second poller.
+// Notices to Mariners (Danish EfS / NW, from the backend's Niord snapshot).
+// Named `…ToMariners` to stay distinct from the chrome's transient arrival
+// notices (`core/chrome/notices.ts`, `createNotices`). One AppFeature: the map
+// overlay, the per-family filters, the info provider (tap → panel) and the
+// palette's "Notices to Mariners" command, which opens the list panel this
+// feature owns (`list`, rendered by App as <NoticesList>). Everything reads
+// the same client (`NoticesToMariners.client`), never a second poller.
 
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
 import type { FeatureCollection } from "geojson";
@@ -102,11 +102,10 @@ export function createNoticesToMariners(deps: NoticesDeps): NoticesToMariners {
   const [map, setMap] = createSignal<MLMap>();
 
   // The notice open on the info panel (`InfoProvider.selected`) and its
-  // features for the highlight. With the overlay off the client does not
-  // poll, so the snapshot is fetched on demand for the highlight — again
-  // whenever the selected notice is in none held (a notice published since:
-  // the list and search read the live backend, and the client keeps its last
-  // snapshot across an off/on cycle), at most once per selection.
+  // features for the highlight. With the overlay off the client does not poll,
+  // so the snapshot is fetched on demand: whenever the selected notice is in
+  // none held (the list and search read the live backend, so it may be newer),
+  // at most once per selection.
   const [selectedId, setSelectedId] = createSignal<string>();
   const [fallback, setFallback] = createSignal<ShapedNoticesMap | null>(null);
   let fallbackVersion: string | undefined;
@@ -245,7 +244,7 @@ export function createNoticesToMariners(deps: NoticesDeps): NoticesToMariners {
         }),
       ],
       // `datasetParams`: the notices dataset's source/regions picker in the
-      // Datasets tab (notices are a dataset provider like POI or weather).
+      // Datasets tab (notices are a dataset provider like POI).
       settings: {
         settings: noticesSettings,
         sections: [noticesSection],

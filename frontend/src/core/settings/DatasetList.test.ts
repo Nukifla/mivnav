@@ -1,12 +1,4 @@
-/**
- * The pure helpers in `DatasetList.tsx` worth asserting without a DOM (the
- * create/edit/list flow itself is a thin fetch-driven renderer, in the same
- * "self-contained boat section" shape as ChartLibrary.tsx, and is exercised
- * through the app rather than unit-tested in isolation, matching that
- * sibling). `timeAgo` moved here from the retired PoiData.tsx when this list
- * absorbed that section's list+delete capability (its own baked-sets rows
- * used the same relative-time label this list's rows now show too).
- */
+/** The pure helpers in `DatasetList.tsx` worth asserting without a DOM. */
 
 import { describe, expect, test } from "bun:test";
 import {
@@ -21,7 +13,7 @@ import {
 } from "./DatasetList";
 
 describe("datasetLabel", () => {
-  // shaped like GET /datasets's real `providers` catalog entries
+  // shaped like GET /datasets's `providers` catalog entries
   const providers: ProviderCatalogEntry[] = [
     {
       id: "poi",

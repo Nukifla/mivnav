@@ -26,8 +26,10 @@ import { S52_EDITOR_FIELDS } from "../style/themes/s52Fields";
 import { DERIVED_ICON_ROLES, DERIVED_ICON_ROLE_NAMES, derivedIconRoles } from "../style/themes/derivedIcons";
 import type { S52Colors } from "../style/s52Tables.generated";
 
-/** The icon roles this editor offers a row for: the ones chartcore emits,
- * minus the ones that are an S-52 token in disguise (see docs/architecture/theme-editor.md). */
+/**
+ * The icon roles this editor offers a row for: the ones chartcore emits, minus
+ * the ones that are an S-52 token in disguise.
+ */
 const EDITABLE_ICON_ROLES = EMITTED_ICON_ROLES.filter(
   (r) => !(DERIVED_ICON_ROLE_NAMES as readonly string[]).includes(r.role),
 );
@@ -36,15 +38,16 @@ const EDITABLE_ICON_ROLES = EMITTED_ICON_ROLES.filter(
  * one of these has to be carried into the icons; editing NODTA does not. */
 const DERIVED_S52_TOKENS = new Set<string>(Object.values(DERIVED_ICON_ROLES));
 
-/** THE THEME EDITOR — live, session-only tweaking of the ACTIVE theme
- * against the real map (task mnsyyonx); rationale in
- * docs/architecture/theme-editor.md. */
+/**
+ * The theme editor: live, session-only tweaking of the active theme against the
+ * real map. Nothing is saved; the JSON export goes into a theme file.
+ */
 interface ThemeEditorSectionProps {
   palette: Palette;
 }
 
 /** Live override if touched this session, else the theme file's own value —
- * so reopening the editor shows what's ACTUALLY on screen. */
+ * so reopening the editor shows what's actually on screen. */
 function fieldValue<T extends Record<string, string>>(
   base: T,
   patch: Partial<T> | undefined,
@@ -53,9 +56,10 @@ function fieldValue<T extends Record<string, string>>(
   return patch?.[key] ?? base[key];
 }
 
-/** ONE COLOUR TOKEN: swatch plus free-text field, both live — picker handles
- * alpha, typed entry handles pasted rgb()/rgba(). Full rationale:
- * docs/architecture/theme-editor.md#colorrow. */
+/**
+ * One colour token: swatch plus free-text field, both live. The picker handles
+ * alpha; the field takes pasted rgb()/rgba().
+ */
 const ColorRow: Component<{ label: string; value: string; onInput: (v: string) => void }> = (props) => {
   const id = createUniqueId();
   return (
@@ -95,7 +99,7 @@ const ThemeEditorSection: Component<ThemeEditorSectionProps> = (props) => {
     return !!p && Object.keys(p).length > 0;
   };
 
-  // Reads the CURRENT merged object (override if touched, else the theme
+  // Reads the current merged object (override if touched, else the theme
   // file's own) so editing one field never drops a sibling's earlier edit.
   function patchGroup<K extends "routeOverlay" | "overlay" | "poi" | "notices" | "basemap" | "rasterDim" | "basemapTint" | "contourWidth" | "icons" | "s52">(
     group: K,
@@ -112,9 +116,11 @@ const ThemeEditorSection: Component<ThemeEditorSectionProps> = (props) => {
     if (group === "s52" && DERIVED_S52_TOKENS.has(key)) reflectDerivedIcons(next as Partial<S52Colors>);
   }
 
-  /** Carries an S-52 edit into icon roles that ARE that token — normally
-   * `derivedIcons.ts` resolves those only when a theme set is INSTALLED,
-   * which a session override never is. See theme-editor.md#reflectderivedicons. */
+  /**
+   * Carries an S-52 edit into icon roles that are that token — normally
+   * `derivedIcons.ts` resolves those only when a theme set is installed, which
+   * a session override never is.
+   */
   function reflectDerivedIcons(s52Patch: Partial<S52Colors>): void {
     const valid = Object.entries(s52Patch).filter(([, v]) => typeof v === "string" && isColourValue(v));
     const effective = { ...base().s52, ...Object.fromEntries(valid) } as Partial<S52Colors>;
@@ -237,8 +243,8 @@ const ThemeEditorSection: Component<ThemeEditorSectionProps> = (props) => {
         { key: "halo", label: "Label halo" },
       ] satisfies { key: keyof NoticesColors; label: string }[])}
 
-      {/* No `coastline` key: Protomaps draws land as a FILL (`land` below),
-          not a shore stroke, so BasemapColors dropped that field (unqqplrl/ymkrsmky). */}
+      {/* No `coastline` key: Protomaps draws land as a fill (`land` below), not
+          a shore stroke. */}
       {colorGroup("Basemap (OSM)", "basemap", [
         { key: "land", label: "Land" },
         { key: "roadMajor", label: "Major road" },

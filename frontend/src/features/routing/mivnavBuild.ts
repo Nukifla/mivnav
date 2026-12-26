@@ -1,22 +1,16 @@
-// The `.mivnav` routing-graph build trigger, client side —
-// `POST /api/routing/mivnav/build` and friends
-// (mivnav/features/routing/routes.py).
+// The `.mivnav` routing-graph build trigger, client side: `POST
+// /api/routing/mivnav/build` and friends (mivnav/features/routing/routes.py).
 //
 // The artifact is a per-chart-set precompute (depth bands, connected
-// components, portals, contracted shortcuts, landmark tables) the router
-// reads instead of rebuilding the topology per request, and needs for any
-// detour around land. It is MINUTES of Pi CPU over the whole chart set, so the build
-// is a background job with a polled status — never part of a route
-// request. The "Build" button in Settings → Routes starts one here; the
-// server also starts its own after a chart download or update
-// (backend autobuild.py), which the idle poll below picks up.
+// components, portals, contracted shortcuts, landmark tables) the router reads
+// instead of rebuilding the topology per request, and needs for any detour
+// around land. It takes minutes of CPU over the whole chart set, so the build
+// is a background job with a polled status, never part of a route request. The
+// server also starts its own after a chart download or update (backend
+// autobuild.py), which the idle poll below picks up.
 //
 // With the mesh router chosen (`AutoroutingConfig.engine`) the same endpoints
 // build and list each set's routing mesh instead; `engine` says which.
-//
-// Shape mirrors `signalkAccess.ts`: the fetch
-// functions here, an injectable-seam controller (`createMivnavBuild`)
-// below, so the poll loop is deterministic in a test.
 
 import { createSignal, onCleanup } from "solid-js";
 import { formatBytes } from "../../core/settings/DatasetList";
@@ -26,24 +20,24 @@ const BUILD_URL = "/api/routing/mivnav/build";
 const CANCEL_URL = "/api/routing/mivnav/build/cancel";
 const ARTIFACTS_URL = "/api/routing/mivnav/artifacts";
 
-/** `GET /routing/mivnav/build`'s status blob —
+/**
+ * `GET /routing/mivnav/build`'s status blob:
  * `mivnav.features.routing.artifact_build.JobStatus` on top of
  * `mivnav.ingest.runner.BaseJobStatus`. `state` is `idle` before this
- * process's first build, `fetch`/`bake` while running, then `done` or
- * `error` (`error` text `"cancelled"` for a cancelled one). `total === 0`
- * means the stage's size is not known yet — render an indeterminate bar,
- * not a divide-by-zero. The `report` fields are all `0`/empty until a
- * build finishes; a `done` build with everything `0` is the "the build
- * saw no charts" symptom the report exists to expose. */
+ * process's first build, `fetch`/`bake` while running, then `done` or `error`
+ * (`error` text `"cancelled"` for a cancelled one). `total === 0` means the
+ * stage's size is not known yet: render an indeterminate bar. The `report`
+ * fields are all `0`/empty until a build finishes; a `done` build with
+ * everything `0` saw no charts.
+ */
 export interface MivnavJobStatus {
   state: "idle" | "fetch" | "bake" | "done" | "error";
   detail: string;
   error: string;
-  /** The current sub-stage: `"decoding cells"`, `"refining tiles"`,
-   * `"band topology"`, `"writing artifact"` — the label above the bar.
-   * The bake used to be one opaque `"building all bands"` for its whole
-   * (minutes-long) run; `chartcore.mivnav_build_artifact`'s progress
-   * callback now advances this per quadtree refine pass and per band. */
+  /**
+   * The current sub-stage: `"decoding cells"`, `"refining tiles"`, `"band
+   * topology"`, `"writing artifact"`; the label above the bar.
+   */
   task: string;
   current: number;
   total: number;
@@ -61,19 +55,21 @@ export interface MivnavJobStatus {
   bands: number;
   portals: number;
   tiles_per_rung: number[];
-  /** Wall-clock seconds of the decode stage and of the
-   * `mivnav_build_artifact` call, split — the two numbers that say
-   * whether a national build is viable on the Pi and which half is
-   * slow. Optional: absent until a build finishes. */
+  /**
+   * Wall-clock seconds of the decode stage and of the `mivnav_build_artifact`
+   * call. Absent until a build finishes.
+   */
   decode_seconds?: number;
   build_seconds?: number;
 }
 
-/** One entry of `GET /routing/mivnav/artifacts` — whether this installed
- * chart set has a `.mivnav` the route path could use RIGHT NOW under the
- * current CATZOC allowance mode, and if not, `reason` is
+/**
+ * One entry of `GET /routing/mivnav/artifacts`: whether this installed chart
+ * set has a `.mivnav` the route path could use right now under the current
+ * CATZOC allowance mode, and if not, `reason` is
  * `chartcore::mivnav::Staleness`'s own text and `kind` the same fact
- * machine-readable. */
+ * machine-readable.
+ */
 export interface MivnavArtifactEntry {
   chart_set_id: string;
   engine?: "mivnav" | "mesh";

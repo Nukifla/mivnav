@@ -1,34 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Publishing the followed ROUTE to SignalK's v2 Course/Resources APIs
-(#yprzuqtt).
+"""Publishing the followed route to SignalK's v2 Course/Resources APIs.
 
-This thing tells an autopilot where to steer, so the claims worth proving
-are the wire (the right URLs, bodies and header reach the box — TWO base
-URLs now, course and resources, not one), the never-break-GO rule (a
-publish that fails — no token, SignalK down, disabled — must never unwind a
-GO the store already committed), and the one thing #yprzuqtt turns on:
-after an arrival-advance, the new leg's ``previousPoint`` is the waypoint
-just arrived at (from the registered route's OWN data), never the vessel's
-live position.
+This tells an autopilot where to steer. Covered here:
 
-The client half runs against a real fake Course/Resources API over loopback
-(see tests/fake_course.py); the publish and API halves run through the
-*real* config store and route store, so the credential lookup, the URL
-derivation and the waypoint resolution are exercised rather than stubbed
-past.
+- the wire: the right URLs, bodies and header, on two base URLs (course and resources);
+- a publish that fails — no token, SignalK down, disabled — must never undo a GO the
+  store already committed;
+- after an arrival, the new leg's ``previousPoint`` is the waypoint just reached (from
+  the registered route's own data), never the vessel's live position;
+- every publish returns a :class:`~mivnav.features.route.publish.PublishResult` and logs
+  a traceback on failure.
 
-**#zsswlmpz added two things.** First, the wire contract this client
-*assumes* is now written down as one explicit table
-(:func:`test_the_whole_wire_contract_in_one_table`) plus the URL derivation
-that feeds it, so comparing it against the boat's real SignalK is a diff
-against a stated expectation rather than against nobody's. NOTHING here
-proves the live box agrees — the fake is faithful to the published API and
-to a source read, and that is all it can be; see
-:mod:`mivnav.features.route.client`'s Verification note for what is still
-open. Second, "swallowed" no longer means "silent": every publish returns a
-:class:`~mivnav.features.route.publish.PublishResult` and logs a traceback
-on failure, both pinned below.
-"""
+The client half runs against a fake Course/Resources API over loopback
+(tests/fake_course.py, modelled on the published API); the publish and API halves run
+through the real config store and route store. """
 
 from __future__ import annotations
 
@@ -86,8 +71,7 @@ RESOURCE = {
 
 
 def test_the_resource_store_round_trips_one_route(course: FakeCourse) -> None:
-    # Since #vozswkrl these four verbs ARE route persistence — not a
-    # write-only "register what we are following" side channel.
+    # These four verbs are route persistence.
     client = client_for(course)
     assert client.list_route_resources() == {}
     assert client.get_route_resource("r1") is None
@@ -117,9 +101,8 @@ def test_activate_route_points_at_the_registered_resource(course: FakeCourse) ->
 
 
 def test_activate_route_without_registering_first_raises(course: FakeCourse) -> None:
-    # The real server 400s: activeRoute.href must resolve to a registered
-    # resource. A wrong base URL (resources vs. course) would show up here
-    # as exactly this failure — see fake_course.py's module docstring.
+    # The real server 400s: activeRoute.href must resolve to a registered resource. A
+    # wrong base URL (resources vs. course) would show up here.
     with pytest.raises(CourseError):
         client_for(course).activate_route("ghost", 0)
 
@@ -136,14 +119,9 @@ def test_advance_next_point_carries_no_position(course: FakeCourse) -> None:
 
 
 def test_advancing_derives_the_new_leg_from_the_route_not_the_vessel(course: FakeCourse) -> None:
-    # THE load-bearing claim (#yprzuqtt): after stepping w1 -> w2, the new
-    # leg's previousPoint is w1's EXACT stored coordinate, not wherever the
-    # boat happened to be at the moment of arrival. This fake has no notion
-    # of a vessel position at all (see its module docstring) — there is
-    # nothing it COULD derive previousPoint from except the route's own
-    # data, so this is the assertion that the wire the client sends is
-    # actually the activeRoute/nextPoint verb and not some bare-destination
-    # substitute that would silently need a vessel fix instead.
+    # After stepping w1 -> w2, the new leg's previousPoint is w1's stored coordinate,
+    # not the vessel's position at arrival. The fake has no vessel position, so this
+    # shows the client sends activeRoute/nextPoint.
     client = client_for(course)
     client.put_route_resource("r1", RESOURCE)
     client.activate_route("r1", 0)
@@ -206,17 +184,14 @@ def test_a_failed_body_under_200_is_not_read_as_success(course: FakeCourse) -> N
 def runtime_with_course(tmp_path: Path, course: FakeCourse):
     """An isolated runtime pointed at the fake course, with a route saved.
 
-    Exercises the whole seam the API uses: config-driven URL derivation, a
-    live token, and waypoint resolution out of the real route store.
-    """
+    Goes through the seam the API uses: config-driven URL derivation, a live token, and
+    waypoint resolution out of the real route store. """
 
     def build(token: str | None = TOKEN, enabled: bool = True):
         runtime = isolated_runtime_at(tmp_path)
-        # Saving the route is what puts it ON the box now (#vozswkrl), so the
-        # seeding has to happen against a working connection whatever this
-        # particular test then breaks. The variation (no token, SignalK off)
-        # is applied afterwards, and the recorded traffic is reset, so a test
-        # can still say "nothing was published" and mean it.
+        # Saving the route writes it to SignalK, so this needs a working connection. The
+        # variation (no token, SignalK off) is applied afterwards and the recorded
+        # traffic is reset.
         runtime.config.patch(
             {
                 "signalk": {"enabled": True, "host": "127.0.0.1", "port": course.port},
@@ -292,8 +267,7 @@ def test_advance_active_route_issues_only_the_lightweight_step(
 
 
 def test_no_token_publishes_nothing_and_does_not_error(runtime_with_course, course) -> None:
-    # The gate: no token → cannot write → skip quietly. Not even a 401's
-    # worth of traffic reaches the box.
+    # No token → cannot write → skip quietly, with no traffic at all.
     runtime = runtime_with_course(token=None)
     publish_active_leg(runtime, ActiveLeg(route_id="r1", waypoint_id="w1"))
     assert course.requests == []
@@ -308,8 +282,7 @@ def test_signalk_disabled_publishes_nothing_and_does_not_error(runtime_with_cour
 
 
 def test_a_dead_box_does_not_raise_out_of_publish(runtime_with_course, course) -> None:
-    # The whole point: the store write already happened; a failed publish is
-    # logged and swallowed, never re-raised.
+    # The store write already happened; a failed publish is logged and never re-raised.
     runtime = runtime_with_course()
     course.stop()
     publish_active_leg(runtime, ActiveLeg(route_id="r1", waypoint_id="w1"))  # must not raise
@@ -335,7 +308,7 @@ def test_a_reversed_route_still_resolves_the_right_index(runtime_with_course, co
     assert course.active_route["reverse"] is False
 
 
-# -- through the API: GO publishes, and a dead box still lets GO succeed ----
+# -- through the API: GO publishes, and GO succeeds with SignalK down --
 
 
 @pytest.fixture
@@ -343,11 +316,8 @@ def api(tmp_path: Path, course: FakeCourse) -> Iterator[Callable]:
     from mivnav.api.app import app
     from mivnav.api.deps import get_runtime
 
-    # Restore whatever override was there before (the session `client`
-    # fixture's own, set by conftest.py's autouse `isolated_runtime`) rather
-    # than popping unconditionally — an unconditional pop strands every
-    # later test with no get_runtime override at all (same bug class as
-    # vyvqpxmn; see test_datasets_api.py's `dc` fixture).
+    # Restore the session-wide override (conftest.py's `isolated_runtime`) instead of
+    # popping it, or every later test runs without one.
     previous = app.dependency_overrides.get(get_runtime)
     runtimes = []
 
@@ -361,8 +331,8 @@ def api(tmp_path: Path, course: FakeCourse) -> Iterator[Callable]:
         runtime.config.patch(patch)
         app.dependency_overrides[get_runtime] = lambda: runtime
         client = TestClient(app)
-        # This PUT is itself a write to SignalK now — the route has to reach
-        # the box before anything can be activated against it.
+        # This PUT is itself a write to SignalK: the route has to be there before it can
+        # be activated.
         assert client.put("/routes/r1", json=ROUTE).status_code == 200
         return client
 
@@ -400,15 +370,14 @@ def test_a_dead_signalk_box_does_not_break_go(api: Callable, course: FakeCourse)
     assert resp.json()["active"] == {"route_id": "r1", "waypoint_id": "w1"}
 
 
-# -- editing the followed route re-publishes it (the mid-follow sync fix) ----
+# -- editing the followed route re-publishes it ---------------------------
 
 
 def test_editing_the_followed_route_republishes_the_new_geometry(
     api: Callable, course: FakeCourse
 ) -> None:
-    # SAFETY: moving the target waypoint while following must re-register
-    # the route (new coordinates) and re-activate at the SAME index, so the
-    # autopilot steers to where the mark is now.
+    # Moving the target waypoint while following must re-register the route and
+    # re-activate at the same index, so the autopilot steers to where the mark is now.
     client = api()
     client.put("/routes/active", json={"route_id": "r1", "waypoint_id": "w2"})
     assert course.next_point == {"latitude": 37.80, "longitude": -122.30}
@@ -428,9 +397,8 @@ def test_editing_the_followed_route_republishes_the_new_geometry(
 
 
 def _course_requests(course: FakeCourse) -> list[tuple[str, str, Any]]:
-    """Only the COURSE traffic. Saving a route is itself a request to the box
-    now (to the *resources* root), so "did this publish?" can no longer be
-    answered by counting requests — it has to name the root."""
+    """Only the course traffic. Saving a route is itself a request (to the *resources*
+    root), so counting requests does not show whether this published."""
     return [r for r in course.requests if "/navigation/course" in r[1]]
 
 
@@ -450,8 +418,7 @@ def test_editing_a_non_followed_route_does_not_publish(
     }
     resp = client.put("/routes/r2", json=other)
     assert resp.status_code == 200
-    # No COURSE traffic for a non-followed route (the route itself was of
-    # course stored — that is what saving it means).
+    # No course traffic for a route that is not followed.
     assert len(_course_requests(course)) == before
     assert "r2" in course.resources
 
@@ -470,15 +437,9 @@ def test_editing_with_nothing_followed_does_not_publish(
 def test_a_dead_box_refuses_the_save_rather_than_pretending(
     api: Callable, course: FakeCourse
 ) -> None:
-    """This one INVERTED at #vozswkrl, and the inversion is the decision.
-
-    It used to assert that a save survived a dead box, because the save
-    landed in a local routes.json and only the publish needed SignalK. Now
-    the box IS the store, so a save it did not take did not happen — and the
-    chosen policy is to say so (503), not to accept the edit and reconcile
-    later. The boat is not stranded by that: the route it is FOLLOWING is
-    still in memory and still on the screen, which the next assertion is.
-    """
+    """SignalK is the route store, so a save it did not take did not happen: the answer
+    is 503, with nothing kept to reconcile later. The followed route is still in memory
+    and on the screen. """
     client = api()
     client.put("/routes/active", json={"route_id": "r1", "waypoint_id": "w2"})
     course.stop()
@@ -500,21 +461,11 @@ def test_a_dead_box_refuses_the_save_rather_than_pretending(
     assert listed["active"] == {"route_id": "r1", "waypoint_id": "w2"}
 
 
-# -- the wire contract, written down (#zsswlmpz) ----------------------------
-#
-# The task these came from: `client.py`'s contract was written from a source
-# read, never checked against the boat's real SignalK, and `publish.py`
-# swallowed every failure — so if the contract is wrong, publishing has been
-# dead since #yprzuqtt and nothing said so. The half that can be done without
-# the boat is this: state the contract explicitly, so checking it against the
-# live box is a diff against something, and make a failure impossible to miss.
+# -- the wire contract -------------------------------------------------------
 
 
-#: Every request mivnav makes to a SignalK box for a followed route, in the
-#: order it makes them, as ONE table. This is the artefact to compare
-#: against a live box: run the same three calls against the boat's server
-#: (see the commit message for #zsswlmpz) and diff its access log against
-#: this. A change here is a change to what mivnav asks of SignalK.
+#: Every request mivnav makes to SignalK for a followed route, in order. A change here
+#: is a change to what mivnav asks of SignalK.
 COURSE_BASE = "/signalk/v2/api/vessels/self/navigation/course"
 RESOURCES_BASE = "/signalk/v2/api/resources"
 
@@ -523,8 +474,7 @@ def test_the_whole_wire_contract_in_one_table(runtime_with_course, course, monke
     runtime = runtime_with_course()
     course.requests.clear()
     course.authorizations.clear()
-    # A fixed clock so the one server-owned timestamp in the body is an
-    # assertable constant rather than "whenever this ran".
+    # A fixed clock, so the server-owned timestamp in the body is a constant.
     monkeypatch.setattr("mivnav.features.route.store.time.time", lambda: 1_700_000_000.0)
 
     runtime.routes.save("r1", ROUTE)  # drawing/saving a route
@@ -533,18 +483,13 @@ def test_the_whole_wire_contract_in_one_table(runtime_with_course, course, monke
     publish_active_leg(runtime, None)  # Stop
 
     assert course.requests == [
-        # 1. STORE the route. This is a save, not a publish (#vozswkrl):
-        #    SignalK's resource store IS mivnav's route store, so this
-        #    request happens when a human draws or edits a route, and it
-        #    carries the WHOLE route — GeoJSON axis order ([lon, lat]),
-        #    every waypoint, wrapped in {"name", "feature"}.
+        # 1. Store the route, when it is drawn or edited: the whole route, in GeoJSON
+        # axis order ([lon, lat]), wrapped in {"name", "feature"}.
         #
-        #    `feature.properties.mivnav` is the accepted cost of the single
-        #    store: SignalK's route resource has nowhere for per-waypoint
-        #    ids/names, a planning speed, the If-Match `rev` or `updated`.
-        #    A reader that ignores `properties` entirely still sees a
-        #    complete route, which is how other apps degrade gracefully —
-        #    see mivnav.features.route.wire.
+        # `feature.properties.mivnav` holds what SignalK's route resource has no place
+        # for: per-waypoint ids/names, a planning speed, the If-Match `rev` and
+        # `updated`. Other apps can ignore it and still see a complete route
+        # (mivnav.features.route.wire).
         (
             "PUT",
             f"{RESOURCES_BASE}/routes/r1",
@@ -576,33 +521,29 @@ def test_the_whole_wire_contract_in_one_table(runtime_with_course, course, monke
                 },
             },
         ),
-        # 2. Activate it at an index — and NOTHING else. There is no
-        #    re-registration on GO any more: the route is already on the box,
-        #    because that is what saving it means. `href` is the SHORT
-        #    resource reference the server's own parseHref expects, NOT the
-        #    full v2 API URL, and `reverse` is always False (mivnav reorders
-        #    its own stored waypoints instead).
+        # 2. Activate it at an index. The route is already stored, so GO does not send
+        # it again. `href` is the short resource reference the server's parseHref
+        # expects, not the full v2 API URL, and `reverse` is always False (mivnav
+        # reorders its own stored waypoints instead).
         (
             "PUT",
             f"{COURSE_BASE}/activeRoute",
             {"href": "/resources/routes/r1", "pointIndex": 0, "reverse": False},
         ),
-        # 3. An arrival: step on by one, carrying NOTHING — no position, not
-        #    even a `value` (the server defaults it to +1).
+        # 3. An arrival: step on by one, with an empty body (the server defaults `value`
+        # to +1).
         ("PUT", f"{COURSE_BASE}/activeRoute/nextPoint", {}),
         # 4. Stop: DELETE the course ROOT, not `/destination`.
         ("DELETE", COURSE_BASE, None),
     ]
-    # Bearer on every one of them, including the resources root — which is a
-    # DIFFERENT REST root, and so a separate chance for the boat's security
-    # config to refuse us. That root matters more than it used to: a box that
-    # refuses it does not merely fail to publish, it cannot store a route.
+    # Bearer on every one of them, including the resources root, where a server that
+    # refuses it can't store a route.
     assert course.authorizations == [f"Bearer {TOKEN}"] * 4
 
 
 def test_the_other_two_store_verbs_are_on_the_same_root(runtime_with_course, course) -> None:
-    """The table above is one passage's worth of traffic; reading the routes
-    back and deleting one are the two requests it does not contain."""
+    """Reading the routes back and deleting one, the two requests the table above does
+    not contain."""
     runtime = runtime_with_course()
     course.requests.clear()
     runtime.routes.refresh()
@@ -614,11 +555,8 @@ def test_the_other_two_store_verbs_are_on_the_same_root(runtime_with_course, cou
 
 
 def test_the_two_base_urls_come_from_one_host() -> None:
-    # The other half of the wire contract: what the paths above hang off.
-    # `resources` is NOT vessel-scoped and `course` is — getting that
-    # backwards is exactly the failure mode this task suspects, and it would
-    # show up on the box as a 404 on the resource PUT followed by an
-    # unresolvable-href 400 on every activation.
+    # `resources` is not vessel-scoped and `course` is. The wrong way round, the
+    # resource PUT would 404 and every activation would 400 on an unresolvable href.
     signalk = SignalKConfig(enabled=True, host="10.10.0.5", port=3000)
     assert signalk.resources_url == "http://10.10.0.5:3000/signalk/v2/api/resources"
     assert signalk.course_url == (
@@ -631,12 +569,8 @@ def test_the_two_base_urls_come_from_one_host() -> None:
 
 
 def test_a_route_id_is_url_safe_so_the_resource_path_needs_no_quoting() -> None:
-    # `client.set_route` interpolates the id straight into
-    # f"/routes/{route_id}" with no quoting. That is only safe because the
-    # store refuses anything that is not a bare URL path segment — pinned
-    # here, because the day that regex loosens, this client starts sending
-    # malformed paths to the box and (before #zsswlmpz) would have said
-    # nothing about it.
+    # `client.set_route` puts the id into f"/routes/{route_id}" unquoted. That is safe
+    # only because the store refuses anything that is not a bare URL path segment.
     for bad in ("a/b", "a b", "a#b", "a?b", "..", "", "a%2Fb"):
         with pytest.raises(RouteError):
             validate_id(bad)
@@ -644,9 +578,8 @@ def test_a_route_id_is_url_safe_so_the_resource_path_needs_no_quoting() -> None:
 
 
 def test_a_refusal_names_the_verb_and_the_url_that_failed(course: FakeCourse) -> None:
-    # Two REST roots, four paths: "SignalK refused the course update" was not
-    # enough to tell a log reader WHICH request the box rejected, which is
-    # the first question when the contract itself is what is in doubt.
+    # There are two REST roots and four paths, so the log must say which request was
+    # rejected.
     course.fail_with = (400, {"state": "FAILED", "statusCode": 400, "message": "no such resource"})
     with pytest.raises(CourseError) as e:
         client_for(course).put_route_resource("r1", RESOURCE)
@@ -668,7 +601,7 @@ def test_an_unreachable_box_names_the_verb_too() -> None:
     assert "PUT" in str(e.value)
 
 
-# -- swallowed is not silent (#zsswlmpz) ------------------------------------
+# -- a swallowed failure is logged ------------------------------------------
 
 
 def test_a_publish_reports_what_it_did(runtime_with_course, course) -> None:
@@ -683,9 +616,8 @@ def test_a_publish_reports_what_it_did(runtime_with_course, course) -> None:
 
 
 def test_a_skip_is_reported_as_a_skip_not_a_success(runtime_with_course, course) -> None:
-    # The two gates that never touch the network. Distinguishing these from
-    # a failure is the point: "nothing to publish to" is a configuration
-    # state a sailor chose, not a broken box.
+    # The two cases that never touch the network: "nothing to publish to" is a
+    # configuration choice, not a failure.
     no_token = publish_active_leg(runtime_with_course(token=None), ActiveLeg(route_id="r1", waypoint_id="w1"))
     assert no_token.outcome == "skipped"
     assert "token" in no_token.detail
@@ -699,8 +631,7 @@ def test_a_skip_is_reported_as_a_skip_not_a_success(runtime_with_course, course)
 def test_a_dead_box_reports_a_failure_and_logs_a_traceback(
     runtime_with_course, course, caplog
 ) -> None:
-    # THE regression this task is about: the publish still must not raise
-    # (the GO is committed), but it must leave a trace a human can act on.
+    # The publish must not raise (the GO is committed), but it must be logged.
     runtime = runtime_with_course()
     course.stop()
     with caplog.at_level(logging.DEBUG):
@@ -714,8 +645,8 @@ def test_a_dead_box_reports_a_failure_and_logs_a_traceback(
 def test_a_failed_arrival_advance_logs_a_traceback_too(
     runtime_with_course, course, caplog
 ) -> None:
-    # The watcher thread has no HTTP caller to report to, so for THIS call
-    # site the log is the only surface there is.
+    # The watcher thread has no HTTP caller to report to, so the log is the only place
+    # this shows.
     runtime = runtime_with_course()
     publish_active_leg(runtime, ActiveLeg(route_id="r1", waypoint_id="w1"))
     course.stop()
@@ -726,9 +657,8 @@ def test_a_failed_arrival_advance_logs_a_traceback_too(
 
 
 def test_a_vanished_waypoint_is_a_failure_not_a_quiet_return(runtime_with_course, course) -> None:
-    # The leg settled under the store lock but the waypoint is gone by the
-    # time we resolve it. Nothing is published (correctly — a phantom leg
-    # would be worse), but the caller is told, and so is the log.
+    # The leg settled under the store lock, but the waypoint is gone by the time we
+    # resolve it. Nothing is published, and both the caller and the log are told.
     runtime = runtime_with_course()
     result = publish_active_leg(runtime, ActiveLeg(route_id="r1", waypoint_id="ghost"))
     assert result.failed
@@ -739,10 +669,8 @@ def test_a_vanished_waypoint_is_a_failure_not_a_quiet_return(runtime_with_course
 def test_an_unexpected_error_is_swallowed_as_well_as_a_course_error(
     runtime_with_course, course, monkeypatch
 ) -> None:
-    # Before #zsswlmpz only CourseError was caught, so anything else — a bug
-    # here, an httpx exception outside HTTPError — escaped into a
-    # PUT /routes/active whose store write had already committed. Now the
-    # never-break-a-GO rule holds for every exception, not one class of it.
+    # Any exception, not only CourseError, must leave the GO in place: the store write
+    # of PUT /routes/active has already committed.
     def boom(*args: Any, **kwargs: Any) -> None:
         raise ValueError("something nobody predicted")
 

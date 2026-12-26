@@ -1,7 +1,7 @@
-// Tracks what was actually BAKED rather than mirroring OsmWorldConfig's
-// defaults (jt xqoyqxou): MapLibre never requests a tile past a source's
-// declared `maxzoom`, so without this, raising the config and re-baking had
-// no visible client-side effect.
+// Tracks what was actually baked rather than mirroring OsmWorldConfig's
+// defaults: MapLibre never requests a tile past a source's declared `maxzoom`,
+// so raising the config and re-baking would otherwise change nothing on
+// screen.
 
 import { createSignal, onCleanup, type Accessor } from "solid-js";
 import { remember, remembered } from "../../core/bootMemory";
@@ -23,11 +23,13 @@ export async function fetchOsmWorldCatalog(): Promise<OsmWorldCatalogSet[]> {
 /** The boot prefetch's answer, until `createOsmWorldCatalog` adopts it. */
 let prefetched: OsmWorldCatalogSet[] | undefined;
 
-/** Boot: fetch before first render (index.tsx's gate), so the map is built
- * with the baked `maxzoom`. Arriving after `load` instead changed the
- * `osm-world` source, which maplibre can only apply by removing and re-adding
- * the source and all its layers — a refetch plus ~1.7 s of main thread.
- * Failure is swallowed; `createOsmWorldCatalog` fetches again as before. */
+/**
+ * Boot: fetch before first render (index.tsx's gate), so the map is built with
+ * the baked `maxzoom`. Arriving after `load` it would change the `osm-world`
+ * source, which maplibre can only apply by removing and re-adding the source
+ * and all its layers. Failure is swallowed; `createOsmWorldCatalog` fetches
+ * again.
+ */
 export async function prefetchOsmWorldCatalog(): Promise<void> {
   try {
     prefetched = await fetchOsmWorldCatalog();
@@ -47,13 +49,13 @@ export interface OsmWorldCatalogOptions {
 }
 
 export interface OsmWorldCatalog {
-  /** Union (min/max) across every baked set. See docs/architecture/osm-world-basemap.md
-   * for the region-scoped-set caveat (why maxZoom can outrun what's baked
-   * outside that region, and the unverified 404-blanking risk). */
+  /**
+   * Union (min/max) across every baked set. With a region-scoped set, maxZoom
+   * can outrun what's baked outside that region.
+   */
   minZoom: Accessor<number>;
   maxZoom: Accessor<number>;
-  /** Re-read the catalog. No caller wires this yet: DatasetListSection has no
-   * per-provider post-bake hook to call it from; kept for when one lands. */
+  /** Re-read the catalog. */
   refetch: () => void;
 }
 

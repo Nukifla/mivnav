@@ -21,9 +21,11 @@ export const DEFAULT_CHART_DETAIL = 1;
 export const clampChartDetail = (b: number): number =>
   Number.isFinite(b) ? Math.min(CHART_DETAIL_MAX, Math.max(CHART_DETAIL_MIN, b)) : DEFAULT_CHART_DETAIL;
 
-/** Turn-on SPREAD `k` bounds — mirror mivnav.features.ocharts.service
- * CHART_DETAIL_SPREAD_MIN/_MAX (chartcore's `SCAMIN_SPREAD_MIN/MAX`). Second
- * half of the SCAMIN bias (#qqlzrkkn): `B` shifts turn-on zoom, `k` spaces it. */
+/**
+ * Turn-on spread `k` bounds, mirroring mivnav.features.ocharts.service
+ * CHART_DETAIL_SPREAD_MIN/_MAX (chartcore's `SCAMIN_SPREAD_MIN/MAX`). `B`
+ * shifts the turn-on zoom, `k` spaces it.
+ */
 export const CHART_DETAIL_SPREAD_MIN = 0.1;
 export const CHART_DETAIL_SPREAD_MAX = 2;
 export const DEFAULT_CHART_DETAIL_SPREAD = 1;
@@ -34,7 +36,7 @@ export const clampChartDetailSpread = (k: number): number =>
     ? Math.min(CHART_DETAIL_SPREAD_MAX, Math.max(CHART_DETAIL_SPREAD_MIN, k))
     : DEFAULT_CHART_DETAIL_SPREAD;
 
-// The boat-wide SCAMIN bias, mirrored as a module GLOBAL (parallel to
+// The boat-wide SCAMIN bias, mirrored as a module global (parallel to
 // chartProtocol's `chartEpoch`) so the chart style can read it without
 // threading the controller. Defaults to neutral: "no bias yet", never wrong.
 const [scaminBias, setScaminBiasSignal] = createSignal<ScaminBias>(NEUTRAL_SCAMIN_BIAS, { equals: sameJson });
@@ -73,9 +75,7 @@ const biasFromConfig = (oc: Partial<OchartsServerConfig> | undefined): ScaminBia
       : DEFAULT_SCAMIN_ANCHOR,
 });
 
-/** o-charts service tunables. Every one of these was a `MIVNAV_*` env var
- * until removed, so this object + a text editor are now the only way to
- * reach them. Budgets in bytes, rescan in seconds. */
+/** o-charts service tunables. Budgets in bytes, rescan in seconds. */
 export interface OchartsServerConfig {
   daemon_dir: string;
   work_dir: string;
@@ -88,7 +88,7 @@ export interface OchartsServerConfig {
   cell_budget_bytes: number;
   tile_budget_bytes: number;
   hazard_budget_bytes: number;
-  /** NOT a cache: the admission budget for cold tile renders running at once,
+  /** Not a cache: the admission budget for cold tile renders running at once,
    * in estimated peak RAM (3x the on-disk bytes of the cells each render loads;
    * mivnav.features.ocharts.admission). A heavier render still runs, alone. */
   render_budget_bytes: number;
@@ -108,44 +108,48 @@ export interface OchartsServerConfig {
    * stack of serialized ~400ms decodes (OchartsConfig.prefetch). */
   prefetch: boolean;
   // Serving-detail tuning (mivnav.features.ocharts.config.OchartsConfig):
-  // experimental, hot-applied knobs surfaced in "Chart detail (advanced)".
-  /** Zooms FINER than the reference the primary band reaches (old
+  // experimental, hot-applied settings surfaced in "Chart detail (advanced)".
+  /** Zooms finer than the reference the primary band reaches (old
    * `serving_headroom`, the dominant cold-decode cost). */
   over_zoom: number;
-  /** Zooms COARSER than the reference that still count as normal chart
+  /** Zooms coarser than the reference that still count as normal chart
    * (vs. overzoomed rescue). */
   under_zoom: number;
   /** Staircase trigger: a region this many zooms coarser than the finest
    * detail present gets a finer cell pulled in. Keep small (1). */
   detail_gap: number;
-  /** Upper bound on how many zooms FINER than the reference the detail fill
+  /** Upper bound on how many zooms finer than the reference the detail fill
    * may reach — beyond it content is SCAMIN-hidden anyway. Must be > over_zoom. */
   overview_detail_cutoff: number;
-  /** Last-resort SAFETY GUARD on cells compositing into one tile — should
+  /** Last-resort safety guard on cells compositing into one tile — should
    * never bite the authoritative set; backend logs loudly if it does. */
   max_cells_per_tile: number;
   /** Boat-wide chart-detail bias `B` (OchartsConfig.chart_detail): a
    * multiplier on every feature's SCAMIN gate — boat-wide because the server
    * hard-drops SCAMIN-hidden features off the shared tile. */
   chart_detail: number;
-  /** Turn-on SPREAD `k` + anchor `A` (OchartsConfig.chart_detail_spread/
+  /** Turn-on spread `k` + anchor `A` (OchartsConfig.chart_detail_spread/
    * _anchor): `chart_detail` shifts every turn-on zoom uniformly; `k` warps
    * the spacing instead (`scamin' = A·(scamin/A)^k`). `k=1` is un-spread. */
   chart_detail_spread: number;
   chart_detail_anchor: number;
-  /** Threads chartcore's process-global cut pool uses per-cell
-   * (OchartsConfig.parallelism) — pure Pi-throughput knob, output is
-   * byte-identical regardless. Clamped to [1, PARALLELISM_MAX]. */
+  /**
+   * Threads chartcore's process-global cut pool uses per-cell
+   * (OchartsConfig.parallelism) — affects throughput only, the output is
+   * byte-identical. Clamped to [1, PARALLELISM_MAX].
+   */
   parallelism: number;
 }
 
-/** Whether the boat's active leg tracks SignalK's own course
- * (mivnav.features.route.config.NavConfig). mivnav no longer runs its own
- * route-following (#yprzuqtt) — it reacts to SignalK's own arrivals instead. */
+/**
+ * Whether the active leg tracks SignalK's own course
+ * (mivnav.features.route.config.NavConfig). mivnav reacts to SignalK's own
+ * arrivals.
+ */
 export interface NavServerConfig {
   /** Adopt SignalK's reported course as the active leg, and advance it on
    * SignalK's own arrival notifications. `false` = the leg only ever moves
-   * when a human presses GO. */
+   * when a human presses go. */
   course_sync: boolean;
   /** How close (metres) a SignalK-reported course point must be to one of
    * mivnav's own waypoints to count as the same point. */
@@ -184,8 +188,10 @@ export interface UpdatesServerConfig {
   include_prereleases: boolean;
 }
 
-/** How freely the boat uses the internet (mivnav.config.model.NetworkConfig)
- * — Settings → Datasets. */
+/**
+ * How freely the server uses the internet (mivnav.config.model.NetworkConfig) —
+ * Settings → Datasets.
+ */
 export interface NetworkServerConfig {
   /** No unattended downloads and no live layers. */
   save_data: boolean;
@@ -199,9 +205,11 @@ export interface PoiServerConfig {
   osm_imports: boolean;
 }
 
-/** The mivport server (mivnav.features.poi.mivport.config.MivportConfig):
- * a mivport POI dataset bakes from it, and the boat's mivport account and
- * outbox talk to it — Settings → mivport. */
+/**
+ * The mivport server (mivnav.features.poi.mivport.config.MivportConfig): a
+ * mivport POI dataset bakes from it, and the mivport account and outbox talk to
+ * it — Settings → mivport.
+ */
 export interface MivportServerConfig {
   /** The mivport API: `/v1/...` and `/exports/...` hang off it. */
   base_url: string;
@@ -261,8 +269,10 @@ export interface ServerConfig {
    * (mivnav.config.model.Config.plugins) — opaque to the core: a plugin reads
    * and coerces its own slice. Absent from a server that has none stored. */
   plugins?: Record<string, unknown>;
-  /** The auto-router's section — opaque here; features/routing/config.ts types
-   * and coerces it. Absent from a server where autorouting was a plugin. */
+  /**
+   * The auto-router's section — opaque here; features/routing/config.ts types
+   * and coerces it. Absent from an older server.
+   */
   routing?: unknown;
 }
 
@@ -290,9 +300,10 @@ export interface ConfigPayload {
   meta: ConfigMeta;
 }
 
-/** The o-charts login as a *patch*. `password: null` means **leave the
- * stored one unchanged** (mivnav.config.store._drop_null_password) — the
- * only reason this UI can exist. `""` clears it deliberately. */
+/**
+ * The o-charts login as a *patch*. `password: null` means **leave the stored
+ * one unchanged** (mivnav.config.store._drop_null_password). `""` clears it.
+ */
 export interface OchartsCredentialsPatch {
   user?: string;
   password?: string | null;
@@ -365,7 +376,7 @@ export const fetchServerConfig = (): Promise<ConfigPayload> => request(BASE);
 // catch a restart while open; module scope lets `seedChartDetail` see it too.
 let lastBootId: string | null = null;
 
-/** Compare a freshly-fetched `boot_id` against the last one seen by ANY
+/** Compare a freshly-fetched `boot_id` against the last one seen by any
  * caller this session and bump the chart epoch iff it moved (backend
  * restarted). First call this session only seeds the baseline. */
 function noteBootId(bootId: string): void {
@@ -407,9 +418,10 @@ export const patchServerConfig = (patch: ConfigPatch): Promise<ConfigPayload> =>
     body: JSON.stringify(patch),
   });
 
-/** Ensure the boat subscribes to `path` (DE-E). `extra_paths` is a
- * whole-list field a PATCH replaces wholesale (the UNION every device
- * wants), so this is a deliberate read-modify-write. */
+/**
+ * Ensure the server subscribes to `path`. `extra_paths` is a whole-list field a
+ * PATCH replaces wholesale, so this is a read-modify-write.
+ */
 export async function subscribeExtraPath(path: string): Promise<void> {
   const { config } = await fetchServerConfig();
   const current = config.signalk.extra_paths ?? [];
@@ -511,9 +523,9 @@ export function createServerConfig(): ServerConfigController {
       setStatus(opts.done ?? fallback);
       return true;
     } catch (e) {
-      // "Not saved" first, and in those words: the field still shows what
-      // was typed into it, so the one thing worth saying is that the boat
-      // does not have it. A 409 (an install is running) reads the same way.
+      // "Not saved" first: the field still shows what was typed into it, so the
+      // message must say the server does not have it. A 409 (an install is
+      // running) reads the same way.
       setError(`Not saved: ${message(e)}`);
       return false;
     } finally {
@@ -538,9 +550,11 @@ export function createServerConfig(): ServerConfigController {
   };
 }
 
-/** The o-charts login form's state. Password is **write-only**: never
- * filled from a GET, emptied on save — an empty box means "not changing it"
- * (`password: null`); `""` would log the boat out on every username fix. */
+/**
+ * The o-charts login form's state. Password is **write-only**: never filled
+ * from a GET, emptied on save — an empty box means "not changing it"
+ * (`password: null`); `""` would clear the login on every username fix.
+ */
 export interface OchartsLoginController {
   user: Accessor<string>;
   setUser: (value: string) => void;
@@ -549,11 +563,13 @@ export interface OchartsLoginController {
   setPassword: (value: string) => void;
   /** The username differs from the server's, or a password was typed. */
   dirty: Accessor<boolean>;
-  /** A password is stored on the boat (from meta; never its value). */
+  /** A password is stored on the server (from meta; never its value). */
   stored: Accessor<boolean>;
   save: () => Promise<void>;
-  /** Deliberately clear the stored password — the only way to, since an
-   * empty box means "unchanged". */
+  /**
+   * Clear the stored password — the only way to, since an empty box means
+   * "unchanged".
+   */
   forget: () => Promise<void>;
 }
 
@@ -579,8 +595,8 @@ export function createOchartsLogin(cfg: ServerConfigController): OchartsLoginCon
         credentials: {
           ocharts: {
             user: user().trim(),
-            // The trap, disarmed: null is "leave it alone", so saving an
-            // edited username with an empty password box cannot wipe it.
+            // Null is "leave it alone", so saving an edited username with an
+            // empty password box cannot wipe it.
             password: typed === "" ? null : typed,
           },
         },

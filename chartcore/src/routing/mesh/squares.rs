@@ -3,13 +3,13 @@
 
 //! All charts as one map, cut into squares.
 //!
-//! No machine on a boat has the memory to mesh every country at once, and no
-//! trip needs all of it. So each square of the world is meshed by itself,
-//! from the charts of every set that reach into it (the finest wins, whoever
-//! made it), and [`join`] puts squares side by side together again: where a
-//! line between two squares runs, both get the same vertices, and the
+//! Meshing every country at once takes more memory than a small server has,
+//! and no trip needs all of it. So each square of the world is meshed by
+//! itself, from the charts of every set that reach into it (the finest wins,
+//! whoever made it), and [`join`] puts squares side by side together again:
+//! where a line between two squares runs, both get the same vertices, and the
 //! triangles on either side become neighbours. To a search the result is one
-//! mesh; that a country, or a square, ended somewhere is nowhere in it.
+//! mesh.
 
 use std::collections::HashMap;
 

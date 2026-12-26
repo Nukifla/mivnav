@@ -1,11 +1,11 @@
 /**
  * How a vessel looks: symbol, colour, and the two vectors coming out of it.
- * Pure — GeoJSON in, GeoJSON out; `signalkShips.ts` is the glue to layers.
- *
- * Status (not ship type) decides the day-shape overlay, type is only
- * promoted where status is missing, and the sailing glyph + heading
- * stick/predictor split are deliberate departures from OpenCPN — see
- * docs/architecture/ais-symbol-composition.md for the full rationale.
+ * Pure, GeoJSON in, GeoJSON out; `signalkShips.ts` connects it to the layers.
+ * Parts are ported from OpenCPN (GPLv2), cited where they are used.
+ * The status, not the ship type, decides the day-shape overlay; the type is
+ * only promoted where status is missing. Two departures from OpenCPN: a sailing
+ * glyph for vessels under sail, and separate lines for heading (a stick) and
+ * course (the predictor).
  */
 
 import type { Feature, FeatureCollection, Position } from "geojson";
@@ -18,17 +18,17 @@ import { haloPaint, paletteColors, type Palette } from "../style/colors";
 import { THEME_BY_ID, type VesselColors } from "../style/themes";
 import type { ChartSettings } from "../style/settings";
 
-/** What the AIS scene draws by: this device's display settings plus the
- * boat's collision settings (thresholds, off/show/tell) — the latter the
- * server's, so a target's colour and CPA line match the alarm. */
+/**
+ * What the AIS scene draws by: this device's display settings plus the boat's
+ * collision settings (thresholds, off/show/tell). The latter are the server's,
+ * so a target's colour and CPA line match the alarm.
+ */
 export type AisSettings = ChartSettings & { collision: CollisionSettings };
 
 /**
- * The AIS palette, every entry traceable to a reference implementation.
- *
- * A risk ladder, not chart symbology — these four do NOT track the palette
- * (unlike everything else, which dims toward near-black at night and would
- * delete the targets). See docs/architecture/ais-symbol-composition.md.
+ * The AIS palette, with the source of each entry. A risk ladder, not chart
+ * symbology: unlike everything else these do not follow the chart palette,
+ * which dims toward near-black at night and would hide the targets.
  */
 export const AIS_COLORS = {
   /** S-52 UINFG (DAY_BRIGHT r104 g228 b86) — OpenCPN's default target brush. */
@@ -38,25 +38,28 @@ export const AIS_COLORS = {
   /** OpenCPN URED (user_colors.cpp:31, day scheme): "Own vessel color, AIS
    *  targets, predictor lines". The alarm colour. */
   red: "rgb(255, 0, 0)",
-  /** S-52 UINFF — what OpenCPN paints a target whose data it does not trust
-   *  (`b_positionDoubtful`, ais.cpp:1060); "cannot assess" is the same claim. */
+  /**
+   * S-52 UINFF: what OpenCPN paints a target whose data it does not trust
+   * (`b_positionDoubtful`, ais.cpp:1060).
+   */
   unknown: "rgb(125, 137, 140)",
-  /** Own ship. Not an AIS target; deliberately neither green nor a risk colour. */
+  /** Own ship. Neither green nor a risk colour: it is not an AIS target. */
   own: "rgb(204, 45, 45)",
-  /** A buddy. Violet because nothing else on the plotter uses it: the risk
-   *  ladder takes green/yellow/red/grey and the chart's blues mean water.
-   *  Never replaces red or yellow on a live target: see `targetFeatures`. */
+  /**
+   * A buddy. Violet because nothing else on the plotter uses it: the risk
+   * ladder takes green/yellow/red/grey and the chart's blues mean water. Never
+   * replaces red or yellow on a live target; see `targetFeatures`.
+   */
   buddy: "rgb(150, 80, 235)",
 } as const;
 
 /**
  * The foreground/halo pair a symbol is drawn against the chart with: S-52's
- * UINFD/UIBCK, the only tokens that invert across palettes. Fixes the old
- * hard-coded white halo + black label, invisible at night — see
- * docs/architecture/ais-symbol-composition.md.
+ * UINFD/UIBCK, the only tokens that invert across palettes, so labels and
+ * outlines stay readable at night.
  */
 export interface SymbolColors {
-  /** UINFD — outlines, day-shape glyphs, target labels, the own-ship predictor. */
+  /** UINFD: outlines, day-shape glyphs, target labels, the own-ship predictor. */
   ui: string;
   /** UIBCK — the halo under all of the above. */
   uiHalo: string;
@@ -73,21 +76,23 @@ export const RISK_COLORS: Record<Risk, string> = {
   green: AIS_COLORS.green,
   yellow: AIS_COLORS.yellow,
   red: AIS_COLORS.red,
-  // Never green. See `Risk` in cpa.ts: the fourth value exists so that a target
-  // we cannot assess cannot render as safe, and this is the line that honours it.
+  // Never green: a target we cannot assess must not render as safe. See `Risk`
+  // in cpa.ts.
   unknown: AIS_COLORS.unknown,
 };
 
-/** Target colour when `showAisRisk` is off — a green target with the risk
- *  engine switched off would be a claim we are not making. */
+/**
+ * Target colour when `showAisRisk` is off. Not green, which would claim an
+ * assessment that isn't being made.
+ */
 export const RISK_OFF_COLOR = AIS_COLORS.unknown;
 
 /**
  * The vessel colours for a palette: the theme's own `vessels` table where it
- * has one (a night theme's DIMMED copy of the same hues), else `AIS_COLORS`.
- * Every map/info-panel drawing of a target or own ship goes through this —
- * `AIS_COLORS`/`RISK_COLORS` themselves stay the day ladder, for the few
- * palette-free readers (settings swatches, the CPA alarm line).
+ * has one (a night theme's dimmed copy of the same hues), else `AIS_COLORS`.
+ * Every map and info-panel drawing of a target or own ship goes through this;
+ * `AIS_COLORS`/`RISK_COLORS` are the day ladder, for the few palette-free
+ * readers (settings swatches, the CPA alarm line).
  */
 export function vesselColors(palette: Palette): VesselColors {
   return THEME_BY_ID[palette]?.vessels ?? AIS_COLORS;
@@ -97,7 +102,9 @@ export function vesselColors(palette: Palette): VesselColors {
  * `buddy-old` is the same colour drawn hollow: a position gone quiet. */
 export type HullTone = Risk | "off" | "buddy" | "buddy-old";
 
-/** A target's fill for `tone` in `palette` — `"off"` is the risk-engine-off grey. */
+/**
+ * A target's fill for `tone` in `palette`; `"off"` is the risk-engine-off grey.
+ */
 export function riskColor(palette: Palette, tone: HullTone): string {
   const V = vesselColors(palette);
   if (tone === "off") return V.unknown;
@@ -106,25 +113,24 @@ export function riskColor(palette: Palette, tone: HullTone): string {
 
 /**
  * The hull tone of a live target. A buddy wears its own colour unless it is a
- * danger: red and yellow keep their meaning on every vessel (the buddy ring
- * says whose boat it is), so a friend on a collision course still looks like one.
+ * danger: red and yellow keep their meaning on every vessel, and the buddy ring
+ * still says whose boat it is.
  */
 export function targetTone(risk: Risk, showRisk: boolean, buddy: boolean): HullTone {
   if (buddy && !(showRisk && (risk === "red" || risk === "yellow"))) return "buddy";
   return showRisk ? risk : "off";
 }
 
-/** A station's fixed fill in `palette` — `STATION_COLORS`' rule, palette-aware. */
+/** A station's fixed fill in `palette`: `STATION_COLORS`' rule, palette-aware. */
 export function stationColor(palette: Palette, symbol: StationSymbol): string {
   const V = vesselColors(palette);
   return STATION_COLORS[symbol] === AIS_COLORS.red ? V.red : V.unknown;
 }
 
 /**
- * The COLREGS day shape a vessel is showing, as an overlay on the triangle.
- * `"none"` covers both "under way using engine" (which hoists nothing) and
- * "we were not told" — an ambiguity inherited from reality, not introduced here:
- * NavStatus 0 and an absent NavStatus are genuinely the same picture on the water.
+ * The COLREGS day shape a vessel is showing, as an overlay on the hull.
+ * `"none"` covers both "under way using engine" (which hoists nothing) and "we
+ * were not told": the two look the same on the water.
  */
 export type DayShape =
   | "none"
@@ -132,17 +138,17 @@ export type DayShape =
   | "anchor"
   /** Two balls — not under command (Rule 27a). */
   | "nuc"
-  /** Ball-diamond-ball — restricted in ability to manoeuvre (Rule 27b). */
+  /** Ball-diamond-ball: restricted in ability to manoeuvre (Rule 27b). */
   | "ram"
   /** Cylinder — constrained by her draught (Rule 28). */
   | "draught"
   /** Three balls — aground (Rule 30d). */
   | "aground"
-  /** Two cones apex to apex — engaged in fishing (Rule 26). */
+  /** Two cones apex to apex: engaged in fishing (Rule 26). */
   | "fishing"
   /** A mainsail. Ours; see the module header. */
   | "sailing"
-  /** Chevrons — high-speed craft / WIG. OpenCPN ais.cpp:1661. */
+  /** Chevrons: high-speed craft / WIG. OpenCPN ais.cpp:1661. */
   | "hsc";
 
 /** Every day shape that has a glyph, for image generation and tests. */
@@ -159,15 +165,12 @@ export const DAY_SHAPES = [
 
 /**
  * SignalK `navigation.state` → day shape.
- *
  * Keys are SignalK's enum, plus the spellings that reach it from the various
- * NMEA/AIS converters. Generous on purpose: an unrecognised status falls through
- * to `undefined`, which lets ship type be promoted — and a status string we
- * failed to spell is exactly a case where the type is better than nothing.
- * Matching is done lower-cased and trimmed.
+ * NMEA/AIS converters. An unrecognised status falls through to `undefined`,
+ * which lets ship type be promoted. Matching is lower-cased and trimmed.
  */
 const STATE_SHAPES: Record<string, DayShape> = {
-  // Rule 30 — the two states that are the same picture: a ball forward.
+  // Rule 30: the two states that look the same, a ball forward.
   anchored: "anchor",
   "at anchor": "anchor",
   moored: "anchor",
@@ -186,9 +189,9 @@ const STATE_SHAPES: Record<string, DayShape> = {
   // AIS status 9/10 (reserved for HSC / WIG) as SignalK renders them.
   "hazardous material high speed": "hsc",
   "hazardous material wing in ground": "hsc",
-  // Positive claims that she is hoisting nothing. Distinct from an *absent*
-  // status: these must block ship-type promotion, or a sailing yacht motoring
-  // into harbour would fly a sail glyph off her static ship type.
+  // Reports that she is hoisting nothing. Distinct from an absent status: these
+  // must block ship-type promotion, or a sailing yacht motoring into harbour
+  // would show a sail glyph from her static ship type.
   motoring: "none",
   "under way using engine": "none",
   "under way": "none",
@@ -198,10 +201,8 @@ const STATE_SHAPES: Record<string, DayShape> = {
 
 /**
  * ITU-R M.1371 ship type → the status it implies, when no status was reported.
- *
- * Only the types whose *type* is a claim about *activity*. A cargo ship's type
- * says nothing about what she is doing right now, so 70-79 is absent here and
- * draws a bare triangle — which is correct, and is what OpenCPN draws for her.
+ * Only the types that say something about activity: a cargo ship's type says
+ * nothing about what she is doing, so 70-79 is absent here, as in OpenCPN.
  */
 function shapeFromShipType(id: number): DayShape | undefined {
   if (!Number.isInteger(id)) return undefined;
@@ -213,18 +214,18 @@ function shapeFromShipType(id: number): DayShape | undefined {
 }
 
 /**
- * The one symbol, from the two orthogonal inputs. Status wins; type is promoted
- * only into a status that is missing or uninformative. See the module header.
+ * The one symbol, from the two inputs. Status wins; type is promoted only into
+ * a status that is missing or uninformative.
  */
 export function dayShape(v: Pick<Vessel, "navStatus" | "shipTypeId">): DayShape {
   const state = v.navStatus?.trim().toLowerCase();
   if (state !== undefined && state !== "") {
     const known = STATE_SHAPES[state];
-    // A recognised status is the answer, including when the answer is "none" —
-    // that is a report of an empty signal mast, not a gap to fill in.
+    // A recognised status is the answer, including "none", which reports an
+    // empty signal mast.
     if (known !== undefined) return known;
     // Unrecognised ("not defined", "unknown", a spelling we missed): fall
-    // through to the ship type rather than assert an empty mast.
+    // through to the ship type.
   }
   return (v.shipTypeId !== undefined ? shapeFromShipType(v.shipTypeId) : undefined) ?? "none";
 }
@@ -233,14 +234,18 @@ const EARTH_R = 6_371_000;
 const METERS_PER_NM = 1852;
 const SEC_PER_MIN = 60;
 
-/** Below this SOG a vessel has no meaningful course, so no predictor is
- *  drawn — OpenCPN's `g_SOGminCOG_kts` (default 0.2, ocpn_platform.cpp). */
+/**
+ * Below this SOG a vessel has no meaningful course, so no predictor is drawn:
+ * OpenCPN's `g_SOGminCOG_kts` (default 0.2, ocpn_platform.cpp).
+ */
 const SOG_MIN_KN = 0.2;
 const SOG_MIN_MS = (SOG_MIN_KN * METERS_PER_NM) / 3600;
 
-/** Destination point, flat-earth — fine for a *forecast* from reported
- *  COG/SOG, where the vessel's own intentions dominate projection error
- *  before the geometry does. `cpa.ts` does the arithmetic that has to be exact. */
+/**
+ * Destination point, flat-earth: fine for a forecast from reported COG/SOG,
+ * where the projection error is the smaller one. `cpa.ts` does the arithmetic
+ * that has to be exact.
+ */
 export function destination(
   lng: number,
   lat: number,
@@ -255,8 +260,8 @@ export function destination(
 
 /**
  * Where the vessel will be in `minutes`, held on its reported COG at its
- * reported SOG — the far end of the predictor. `undefined` when it has no
- * course worth projecting.
+ * reported SOG: the far end of the predictor. `undefined` when it has no course
+ * worth projecting.
  */
 export function predictorEnd(v: Vessel, minutes: number): Position | undefined {
   if (v.cogDeg === undefined) return undefined;
@@ -274,17 +279,19 @@ export type TargetVessel = Vessel & {
   buddyNickname?: string;
 };
 
-/** Age window for the dead-reckoned ghost: below MIN it's sub-symbol
- *  clutter, above MAX dead-reckoning error makes it a guess, not a position.
- *  House-chosen, tunable — #AIS-GHOST. */
+/**
+ * Age window for the dead-reckoned ghost: below MIN it's hidden under the
+ * symbol, above MAX dead-reckoning error makes it a guess.
+ */
 export const GHOST_MIN_AGE_MS = 3_000;
 export const GHOST_MAX_AGE_MS = 600_000;
 
 /**
- * The dead-reckoned GHOST position: last-reported COG/SOG run forward from
- * `receivedAtMs` (browser-clock, never the fix's own GPS timestamp — no NTP
- * at sea) to `nowMs`. `undefined` outside `GHOST_MIN_AGE_MS`..`GHOST_MAX_AGE_MS`
- * or below the predictor's SOG floor. Flat-earth, same reasoning as `destination`.
+ * The dead-reckoned ghost position: last-reported COG/SOG run forward from
+ * `receivedAtMs` (browser clock, not the fix's GPS timestamp, since there may
+ * be no NTP at sea) to `nowMs`. `undefined` outside
+ * `GHOST_MIN_AGE_MS`..`GHOST_MAX_AGE_MS` or below the predictor's SOG floor.
+ * Flat-earth, as in `destination`.
  */
 export function ghostPosition(
   v: Pick<TargetVessel, "lng" | "lat" | "cogDeg" | "sogMs" | "receivedAtMs">,
@@ -302,74 +309,82 @@ export function ghostPosition(
 export const KIND = {
   vessel: "vessel",
   predictor: "predictor",
-  /** The dead-reckoned GHOST — a faded second hull (`ghostPosition`, gated on
-   *  `showAisGhost`). Own `kind` so it never flows through the solid-vessel
-   *  filter (no day shape, heading stick, or CPA). */
+  /**
+   * The dead-reckoned ghost: a faded second hull (`ghostPosition`, gated on
+   * `showAisGhost`). Its own `kind` so it never flows through the solid-vessel
+   * filter (no day shape, heading stick, or CPA).
+   */
   ghost: "ghost",
   /** The line joining the two vessels at the moment of closest approach. */
   cpa: "cpa",
   /** The two ends of that line. */
   cpaPoint: "cpa-point",
-  /** A non-vessel station — AtoN, base station or SART. Own `kind`/layer so it
-   *  draws viewport-aligned and never flows through the risk/CPA vessel filter. */
+  /**
+   * A non-vessel station: AtoN, base station or SART. Its own `kind`/layer so
+   * it draws viewport-aligned and never flows through the risk/CPA vessel
+   * filter.
+   */
   station: "station",
-  /** The autopilot's committed target line, own-ship only, drawn ONLY while
-   *  engaged AND live — a status gate the caller (`MapView`) owns. */
+  /**
+   * The autopilot's committed target line, own ship only, drawn only while
+   * engaged and live; the caller (`MapView`) owns that gate.
+   */
   apTarget: "ap-target",
 } as const;
 
-// Icon ids below are keyed by palette (every one is drawn with `symbolColors`
-// somewhere): all three palettes' canvases are registered up front in
-// `signalkShips.ts` so a palette switch is a `setData` like any other, never
-// a settings-driven layer rebuild (keeps `ensureSignalkLayers` settings-free).
+// Icon ids below are keyed by palette: all palettes' canvases are registered up
+// front in `signalkShips.ts`, so a palette switch is a `setData` and not a
+// layer rebuild.
 
-/** A point in the hull glyph's own frame: the mockup's SVG px, origin at the
- *  vessel, **y down** (forward is −y). Traced onto canvas by `signalkShips.ts`. */
+/**
+ * A point in the hull glyph's own frame: px, origin at the vessel, y down
+ * (forward is −y). Traced onto canvas by `signalkShips.ts`.
+ */
 export type GlyphXY = readonly [number, number];
 
 /**
- * The AIS target body: the notched **dart**, ported verbatim from the merged
- * UI mockup (`docs/ui-chrome/merged/mockup.html:1596`, `TARGETS.forEach`:
- * `<path d="M0,-10 L5.5,7 L0,4 L-5.5,7 Z">`) — vertices kept as the mockup's
- * literal numbers so a `git diff` against upstream is a one-line read. Nose
- * at −y (dead ahead, pre-rotation). The mockup's separate COG-stick `line` is
- * deliberately NOT ported — redundant with the predictor/heading-stick pair
- * this renderer already draws (see docs/architecture/ais-symbol-composition.md).
+ * The AIS target body: a notched dart, `M0,-10 L5.5,7 L0,4 L-5.5,7 Z`. Nose at
+ * −y (dead ahead, before rotation).
  */
 export const HULL_DART: readonly GlyphXY[] = [
   [0, -10], // nose — dead ahead (−y), on the centreline
   [5.5, 7], // starboard base corner
-  [0, 4], // the notch: bottom-centre pulled UP into the base (y 4 < 7)
+  [0, 4], // the notch: bottom-centre pulled up into the base (y 4 < 7)
   [-5.5, 7], // port base corner
 ];
 
-/** A glyph's furthest reach from the origin, in its own px — the extreme vertex,
- * which is what sets the scale that fits it into a square box. Shared by every
- * body, so all three fill the same box to the same margin and read at one size. */
+/**
+ * A glyph's furthest reach from the origin, in its own px, which sets the scale
+ * that fits it into a square box. Shared by every body, so all fill the same
+ * box to the same margin.
+ */
 const reachOf = (subpaths: readonly (readonly GlyphXY[])[]): number =>
   Math.max(...subpaths.flat().flatMap(([x, y]) => [Math.abs(x), Math.abs(y)]));
 
 /** The dart's reach. The nose (|y| = 10) wins. */
 const DART_REACH = reachOf([HULL_DART]);
 
-/** Clearance left around a glyph's extreme vertex, px, so the 1.5px outline
- * stays inside the canvas rather than being clipped at the edge. */
+/**
+ * Clearance around a glyph's extreme vertex, px, so the 1.5px outline isn't
+ * clipped at the canvas edge.
+ */
 const HULL_MARGIN = 1.5;
 
 /**
- * Glyph box sizes, px — shared by the map canvas (`signalkShips.ts`) and the
+ * Glyph box sizes, px, shared by the map canvas (`signalkShips.ts`) and the
  * info panel's SVG icon (`../info/BoatGlyph.tsx`) so the day-shape overlay
- * overhangs the hull identically in both places rather than via a second copy.
+ * overhangs the hull identically in both.
  */
 export const HULL_PX = 26;
-/** Day-shape glyph box, px — sized to sit inside the hull and overhang it. */
+/** Day-shape glyph box, px: sized to sit inside the hull and overhang it. */
 export const SHAPE_PX = 16;
-/** Station-symbol box, px — its own primary marker, about the hull's footprint. */
+/** Station-symbol box, px: about the hull's footprint. */
 export const STATION_PX = 22;
 
-/** The dart traced into an `s`×`s` canvas box, origin at box centre: 10px
- *  forward of the fix, 7 aft, matching the AIS convention that the reference
- *  point is at the transom, not the centroid. */
+/**
+ * The dart traced into an `s`×`s` canvas box, origin at box centre: 10px
+ * forward of the fix, 7 aft.
+ */
 export function hullDartPoints(s: number): [number, number][] {
   const c = s / 2;
   const scale = (c - HULL_MARGIN) / DART_REACH;
@@ -377,19 +392,18 @@ export function hullDartPoints(s: number): [number, number][] {
 }
 
 /**
- * The FOUR type-bodies — vessels drawn as something other than the dart —
- * plus `dart` (every other vessel). Closed set on purpose; see
- * docs/architecture/ais-symbol-composition.md "The four type-bodies".
+ * Vessels drawn as something other than the dart, plus `dart` (every other
+ * vessel). A closed set on purpose: each new silhouette makes the others harder
+ * to tell apart.
  */
 export type HullBody = "dart" | "leaf" | "hsc-notch" | "sar-heli" | "house";
 export const HULL_BODIES = ["dart", "leaf", "hsc-notch", "sar-heli", "house"] as const satisfies readonly HullBody[];
 
 /**
- * HIGH-SPEED CRAFT — the cargo `HOUSE_SHAPE` pentagon with a V-slot notched
- * into the stern (transom centre pulled to `[0, 5]`); the notch is the whole
- * signal telling an express/HSC hull apart from the plain cargo house. Bow
- * apex at −y like the dart's nose; winding bow → starboard shoulder →
- * starboard quarter → V-slot → port quarter → port shoulder.
+ * High-speed craft: the cargo `HOUSE_SHAPE` pentagon with a V-slot notched into
+ * the stern (transom centre pulled to `[0, 5]`), which tells it apart from the
+ * cargo house. Bow apex at −y; winding bow → starboard shoulder → starboard
+ * quarter → V-slot → port quarter → port shoulder.
  */
 const HSC_SHAPE: readonly GlyphXY[] = [
   [0, -10], // bow apex — furthest forward, centreline
@@ -399,31 +413,29 @@ const HSC_SHAPE: readonly GlyphXY[] = [
   [-6, 8], // port quarter
   [-6, -3], // port shoulder
 ];
-/** One outline, list-of-subpaths (length 1), so the tracer and `reachOf` treat
- * it exactly like the other bodies. */
+/** One outline as a list of subpaths, like the other bodies. */
 export const HSC_NOTCH: readonly (readonly GlyphXY[])[] = [HSC_SHAPE];
 
 /**
- * COMMERCIAL / CARGO-TANKER — a "house": a rectangular hull under a pointed
- * bow (pentagon), broad and boxy the whole length where the dart tapers to a
- * notch and the leaf to a point — how a laden cargo ship/tanker reads against
- * yachts. Bow apex at −y like the other bodies.
+ * Commercial (cargo/tanker): a "house", a rectangular hull under a pointed bow,
+ * broad the whole length where the dart and the leaf taper. Bow apex at −y like
+ * the other bodies.
  */
 const HOUSE_SHAPE: readonly GlyphXY[] = [
   [0, -10], // bow apex — furthest forward, on the centreline
-  [6, -3], // starboard shoulder — where the pointed bow meets the parallel side
+  [6, -3], // starboard shoulder, where the pointed bow meets the parallel side
   [6, 8], // starboard quarter (square transom corner)
   [-6, 8], // port quarter
   [-6, -3], // port shoulder
 ];
-/** One outline, list-of-subpaths (length 1), so the tracer and `reachOf` treat
- * it exactly like the dart and HSC. */
+/** One outline as a list of subpaths, like the other bodies. */
 export const HOUSE: readonly (readonly GlyphXY[])[] = [HOUSE_SHAPE];
 
-/** SAR AIRCRAFT — a helicopter seen from above: fuselage + tail boom under a
- *  main rotor of two crossed blades. Nose at −y; the crossed rotor ("+/×"
- *  over a small body) is the whole signal, the non-vessel departure IEC
- *  62288 allows here. */
+/**
+ * SAR aircraft: a helicopter seen from above, fuselage + tail boom under a main
+ * rotor of two crossed blades. Nose at −y. The non-vessel symbol IEC 62288
+ * allows here.
+ */
 const SAR_FUSELAGE: readonly GlyphXY[] = [
   [0, -8], // nose
   [2.3, -3.5], // starboard shoulder
@@ -437,9 +449,10 @@ const SAR_FUSELAGE: readonly GlyphXY[] = [
 ];
 /** Rotor hub, forward of centre so the disc sits over the cabin, not the tail. */
 const SAR_ROTOR_HUB: GlyphXY = [0, -2];
-/** A rotor blade: a thin rounded bar of half-length `len`, half-width `w`, at
- * `deg` from the +x axis, centred on the hub. Pure geometry, so the "×" — and
- * its spin — is data a test can pin rather than a canvas flourish. */
+/**
+ * A rotor blade: a thin bar of half-length `len`, half-width `w`, at `deg` from
+ * the +x axis, centred on the hub.
+ */
 function bladeQuad(deg: number, len = 8.5, w = 0.9): GlyphXY[] {
   const a = (deg * Math.PI) / 180;
   const [dx, dy] = [Math.cos(a), Math.sin(a)];
@@ -455,10 +468,9 @@ function bladeQuad(deg: number, len = 8.5, w = 0.9): GlyphXY[] {
 
 /**
  * The helicopter's subpaths with the main rotor at `rotorDeg`: the fuselage
- * (which never moves) under two blades that sit at 45°/135° at rest and spin
- * together. This is the seam the animation turns — `signalkShips.ts` re-rasters
- * the sar-heli icons at an advancing `rotorDeg` while a SAR aircraft is on the
- * chart, so only the blades sweep and the airframe holds its heading.
+ * under two blades that sit at 45°/135° at rest and spin together.
+ * `signalkShips.ts` re-rasters the sar-heli icons at an advancing `rotorDeg`
+ * while a SAR aircraft is on the chart, so only the blades sweep.
  */
 export function sarHeliSubpaths(rotorDeg = 0): readonly (readonly GlyphXY[])[] {
   return [SAR_FUSELAGE, bladeQuad(45 + rotorDeg), bladeQuad(135 + rotorDeg)];
@@ -470,14 +482,12 @@ export const SAR_HELI = sarHeliSubpaths(0);
 type LeafSeg = readonly [GlyphXY, GlyphXY, GlyphXY];
 
 /**
- * SAILING — a **LEAF / slender teardrop**, ported verbatim from the reference
- * AIS sailing-vessel glyph: a closed loop of four cubic Béziers, port and
- * starboard mirrored about the centreline. **Orientation: the point is the
- * bow, forward (−y before render rotation); the rounded end is the stern
- * (+y)** — same convention as `HULL_DART`'s nose. Coordinates are the source
- * SVG's 16-unit viewBox recentred on its middle. Still risk-coloured/haloed
- * like the dart it replaces; `traceLeaf` in `signalkShips.ts` traces it with
- * one `bezierCurveTo` per segment.
+ * Sailing: a slender teardrop, drawn for mivnav. A closed loop of four cubic
+ * Béziers, port and starboard mirrored about the centreline. Orientation: the
+ * point is the bow, forward (−y before render rotation); the rounded end is the
+ * stern (+y), as with `HULL_DART`'s nose. Coordinates are a 16-unit viewBox
+ * centred on its middle. Risk-coloured and haloed like the dart; `traceLeaf` in
+ * `signalkShips.ts` traces it with one `bezierCurveTo` per segment.
  */
 export const LEAF: { bow: GlyphXY; segments: readonly LeafSeg[] } = {
   bow: [0, -7],
@@ -493,16 +503,17 @@ const LEAF_REACH = reachOf([[LEAF.bow, ...LEAF.segments.flat()]]);
 const HSC_REACH = reachOf(HSC_NOTCH);
 const HOUSE_REACH = reachOf(HOUSE);
 // Reach over a full rotor revolution (half-turn, the two-blade period), not
-// just the rest pose: scaling off rest would let the spinning rotor clip the box.
+// just the rest pose, or the spinning rotor would clip the box.
 const SAR_REACH = Math.max(...Array.from({ length: 180 }, (_, d) => reachOf(sarHeliSubpaths(d))));
 
 /** Map a glyph-frame point into the `s`×`s` box at the given scale. */
 const place = (s: number, scale: number) => ([x, y]: GlyphXY): [number, number] =>
   [s / 2 + x * scale, s / 2 + y * scale];
 
-/** A polygon body traced into the `s`×`s` box. The dart defers to
- *  `hullDartPoints` (its origin placement is pinned by tests); the leaf is
- *  NOT here — it's a curved-bow teardrop, traced from `leafPoints` instead. */
+/**
+ * A polygon body traced into the `s`×`s` box. The dart defers to
+ * `hullDartPoints`; the leaf is curved and traced from `leafPoints` instead.
+ */
 export function bodyPoints(
   body: Exclude<HullBody, "leaf">,
   s: number,
@@ -535,8 +546,8 @@ export function leafPoints(s: number): {
 
 /**
  * The hull body as one SVG `d` string, centred on the origin. Built from the
- * SAME point functions the canvas traces, so the panel's SVG hull and the
- * chart's rasterised hull cannot diverge — only the medium differs.
+ * same point functions the canvas traces, so the panel's hull and the chart's
+ * cannot differ.
  */
 export function hullPathD(body: HullBody, s: number): string {
   const c = s / 2;
@@ -555,19 +566,14 @@ export function hullPathD(body: HullBody, s: number): string {
 }
 
 /**
- * Which body a target draws. The type-bodies are the closed exception set
- * (`HullBody`); everything else is the dart.
- *
- * SAR detection reads `mmsi`: a SAR aircraft is the 111 MMSI production (AIS
- * message 9; `mmsi.ts` parses it), and that is the *only* reliable signal for it
- * — it carries no ship type, and `sensors.ais.class` has no SAR value. `mmsi` is
- * now declared on `Vessel` (`signalk.ts`), so this is typed rather than
- * best-effort; a target with no `mmsi` simply falls through to its ship type.
- *
- * This is the VESSEL path only. The non-vessel stations (AtoN, base, SART) are
- * peeled off earlier by `stationSymbol` in `targetFeatures`, so they never reach
- * here — an AtoN MMSI would return `dart` from this function, which is exactly
- * why it must not be the thing that decides an AtoN's symbol.
+ * Which body a target draws. The type-bodies are the exceptions (`HullBody`);
+ * everything else is the dart.
+ * A SAR aircraft is recognised by its 111 MMSI (AIS message 9; see `mmsi.ts`),
+ * the only reliable signal for it: it carries no ship type, and
+ * `sensors.ais.class` has no SAR value.
+ * This is the vessel path only. Non-vessel stations (AtoN, base, SART) are
+ * taken out earlier by `stationSymbol` in `targetFeatures`; an AtoN MMSI would
+ * return `dart` here.
  */
 export function bodyShape(v: Pick<Vessel, "shipTypeId" | "mmsi">): HullBody {
   if (v.mmsi !== undefined && parseMmsi(v.mmsi)?.kind === "sar-aircraft") return "sar-heli";
@@ -580,9 +586,9 @@ export function bodyShape(v: Pick<Vessel, "shipTypeId" | "mmsi">): HullBody {
 }
 
 /**
- * The day-shape overlay to draw OVER a given body — `dayShape`, minus the one
- * shape a type-body would merely repeat. See docs/architecture/ais-symbol-composition.md
- * "overlayShape".
+ * The day-shape overlay to draw over a given body: `dayShape`, minus the one
+ * shape a type-body would merely repeat (a sail over the leaf, chevrons over
+ * the express hull).
  */
 export function overlayShape(
   v: Pick<Vessel, "navStatus" | "shipTypeId">,
@@ -596,10 +602,10 @@ export function overlayShape(
 }
 
 /**
- * A COLREGS day-shape as medium-neutral primitives, in an `s`×`s` box — the
- * ONE source of the geometry, consumed by both the map canvas (`Path2D` per
- * primitive) and the info panel's SVG icon. Structured (not path strings) so
- * canvas keeps drawing `ball` with `arc()` while SVG gets a crisp `<circle>`.
+ * A COLREGS day-shape as medium-neutral primitives in an `s`×`s` box, consumed
+ * by both the map canvas (`Path2D` per primitive) and the info panel's SVG
+ * icon. Structured, not path strings, so canvas draws `ball` with `arc()` while
+ * SVG gets a `<circle>`.
  */
 export type ShapePrim =
   | { readonly circle: readonly [number, number, number] } // cx, cy, r
@@ -621,10 +627,9 @@ const primChevron = (cx: number, cy: number, r: number): ShapePrim => ({
 });
 
 /**
- * The COLREGS day shapes, as the vessel is actually hoisting them — ported
- * from OpenCPN's NavStatus overlay switch (ais.cpp:1597-1678). Drawn UPRIGHT
- * (viewport space): a real day shape hangs from a stay under gravity, so it
- * must not rotate with the hull's heading.
+ * The COLREGS day shapes, as the vessel is hoisting them, ported from OpenCPN's
+ * NavStatus overlay switch (ais.cpp:1597-1678). Drawn upright (viewport space):
+ * a day shape hangs from a stay, so it must not rotate with the hull.
  */
 export function dayShapePrims(shape: Exclude<DayShape, "none">, s: number): ShapePrim[] {
   switch (shape) {
@@ -634,7 +639,7 @@ export function dayShapePrims(shape: Exclude<DayShape, "none">, s: number): Shap
     // Rule 27(a): two balls in a vertical line.
     case "nuc":
       return [primBall(s / 2, s * 0.28, s * 0.15), primBall(s / 2, s * 0.72, s * 0.15)];
-    // Rule 27(b): ball, diamond, ball — diamond deliberately larger and balls
+    // Rule 27(b): ball, diamond, ball. The diamond is larger and the balls
     // smaller, so the stack can't misread as `aground`'s three even dots.
     case "ram":
       return [
@@ -655,12 +660,11 @@ export function dayShapePrims(shape: Exclude<DayShape, "none">, s: number): Shap
     // Rule 26: two cones, apexes together.
     case "fishing":
       return [primCone(s / 2, s * 0.14, s * 0.5, s * 0.19), primCone(s / 2, s * 0.86, s * 0.5, s * 0.19)];
-    // Ours — a mainsail: luff up the mast, roached leech falling away aft. See
-    // the module header for why this glyph exists when COLREGS gives a vessel
-    // under sail no day shape, and why it is deliberately *not* the point-down
-    // cone (which means motor-sailing, and would be a lie). The control point
-    // sits *outside* the clew-to-masthead chord so the curve bellies away from
-    // the mast: that roach is what makes it read as a sail, not a triangle.
+    // A mainsail: luff up the mast, roached leech falling away aft. Our own
+    // glyph: COLREGS gives a vessel under sail no day shape, and the point-down
+    // cone means motor-sailing. The control point sits outside the
+    // clew-to-masthead chord so the curve bellies away from the mast and reads
+    // as a sail, not a triangle.
     case "sailing":
       return [
         {
@@ -677,22 +681,25 @@ export function dayShapePrims(shape: Exclude<DayShape, "none">, s: number): Shap
   }
 }
 
-// ── NON-VESSEL STATIONS — fixed symbols, outside the risk/CPA machinery ──────
-// AtoN, base station, SART: no course to run, not things you manoeuvre to
-// avoid, so `StationSymbol`s draw a FIXED shape/colour — no risk, predictor,
-// CPA line or alarm. (The SAR *aircraft* is a moving `sar-heli` hull and stays
-// out of this set — but it gets the same fixed grey and no CPA, in
-// `targetFeatures`, because a helicopter is not a collision risk.) Rendering one green/red would be the exact lie the
-// risk ladder exists to avoid: "safe to pass" said of a charted buoy.
+// ── Non-vessel stations: fixed symbols, outside the risk/CPA path ────────────
+// AtoN, base station, SART: not things you manoeuvre to avoid, so
+// `StationSymbol`s draw a fixed shape and colour, with no risk, predictor, CPA
+// line or alarm. Green on a charted buoy would claim "safe to pass". The SAR
+// aircraft is a moving `sar-heli` hull and not in this set, but gets the same
+// fixed grey and no CPA, in `targetFeatures`.
 
-/** A fixed-symbol station class, detected from the MMSI grammar (`mmsi.ts`)
- *  — these carry no ship type. SART/MOB/EPIRB collapse onto one `sart`
- *  circle-X: one thing to a mariner, one alarm colour. */
+/**
+ * A fixed-symbol station class, detected from the MMSI grammar (`mmsi.ts`);
+ * these carry no ship type. SART/MOB/EPIRB share one `sart` circle-X in the
+ * alarm colour.
+ */
 export type StationSymbol = "aton" | "coast" | "sart";
 export const STATION_SYMBOLS = ["aton", "coast", "sart"] as const satisfies readonly StationSymbol[];
 
-/** AToN — a diamond (reference AToN). Filled in the fixed chart colour with
- *  a `+` over it. Not risk-coloured: a charted object, not a collision target. */
+/**
+ * AToN: a diamond. Filled in the fixed chart colour with a `+`
+ * over it. Not risk-coloured: a charted object, not a collision target.
+ */
 export const ATON_DIAMOND: readonly GlyphXY[] = [
   [0, -9], // top
   [9, 0], // right
@@ -706,8 +713,10 @@ export const ATON_PLUS: readonly (readonly [GlyphXY, GlyphXY])[] = [
   [[0, -4.5], [0, 4.5]],
 ];
 
-/** BASE / COAST STATION — an antenna: mast forking into a "Y" on a ground
- *  bar. Stroked, not filled — line-art like the heading stick. Not risk-coloured. */
+/**
+ * Base / coast station: an antenna, a mast forking into a "Y" on a ground bar.
+ * Stroked, not filled. Not risk-coloured.
+ */
 export const ANTENNA: readonly (readonly [GlyphXY, GlyphXY])[] = [
   [[0, 9], [0, -3]], // mast — base up to the fork
   [[0, -3], [6, -9]], // starboard arm of the Y
@@ -715,10 +724,14 @@ export const ANTENNA: readonly (readonly [GlyphXY, GlyphXY])[] = [
   [[-5.5, 9], [5.5, 9]], // ground bar
 ];
 
-/** AIS-SART — the radius of the alarm-coloured disc (reference SAR Transponder). */
+/**
+ * AIS-SART: the radius of the alarm-coloured disc.
+ */
 export const SART_RADIUS = 8;
-/** The `X` across the SART disc. An EMERGENCY marker (alarm red,
- *  `STATION_COLORS`) — not the CPA alarm, a SART never joins the CPA figure. */
+/**
+ * The `X` across the SART disc. An emergency marker (alarm red,
+ * `STATION_COLORS`), not the CPA alarm: a SART never joins the CPA figure.
+ */
 export const SART_CROSS: readonly (readonly [GlyphXY, GlyphXY])[] = [
   [[-5.5, -5.5], [5.5, 5.5]],
   [[-5.5, 5.5], [5.5, -5.5]],
@@ -733,14 +746,9 @@ const STATION_REACH: Record<StationSymbol, number> = {
 };
 
 /**
- * The fixed colour of each station class — NEVER risk-coloured, because none of
- * these is a collision target.
- *
- * AtoN and base stations take the neutral `unknown` grey: it is our "this is not
- * a target to assess" colour (see `AIS_COLORS.unknown`), which is exactly what an
- * aid or a shore station is. The SART/MOB/EPIRB takes the alarm `red` — an
- * emergency, and read as one at a glance — which is the colour and not the CPA
- * alarm the risk engine raises.
+ * The fixed colour of each station class, never risk-coloured, because none of
+ * these is a collision target. AtoN and base stations take the neutral
+ * `unknown` grey. The SART/MOB/EPIRB takes the alarm `red`: an emergency.
  */
 export const STATION_COLORS: Record<StationSymbol, string> = {
   aton: AIS_COLORS.unknown,
@@ -749,10 +757,10 @@ export const STATION_COLORS: Record<StationSymbol, string> = {
 };
 
 /**
- * A station glyph's geometry, scaled into the `s`×`s` box: the filled body,
- * the foreground marks over it (`+`, `X`), and the fixed-colour strokes that
- * ARE the body where there is no fill (the antenna). `signalkShips.ts` traces
- * these; shape and scaling are pinned by tests here.
+ * A station glyph's geometry, scaled into the `s`×`s` box: the filled body, the
+ * foreground marks over it (`+`, `X`), and the fixed-colour strokes that are
+ * the body where there is no fill (the antenna). `signalkShips.ts` traces
+ * these.
  */
 export function stationGlyph(
   symbol: StationSymbol,
@@ -762,7 +770,7 @@ export function stationGlyph(
   disc?: { cx: number; cy: number; r: number };
   /** Marks over the body, in the ui foreground colour (`+`, `X`). */
   fgMarks: [[number, number], [number, number]][];
-  /** Strokes that ARE the body, in the fixed station colour (antenna). */
+  /** Strokes that are the body, in the fixed station colour (antenna). */
   fixedMarks: [[number, number], [number, number]][];
 } {
   const c = s / 2;
@@ -782,8 +790,8 @@ export function stationGlyph(
 /**
  * The station symbol a target draws, or `undefined` when it is a vessel (and
  * flows through `bodyShape`/risk/CPA instead). Keyed on the MMSI grammar
- * (`mmsi.ts`); a SAR aircraft deliberately returns `undefined` — it stays a
- * moving `HullBody` (`sar-heli`), not a station.
+ * (`mmsi.ts`); a SAR aircraft returns `undefined`, since it stays a moving
+ * `HullBody` (`sar-heli`).
  */
 export function stationSymbol(v: Pick<Vessel, "mmsi">): StationSymbol | undefined {
   if (v.mmsi === undefined) return undefined;
@@ -805,40 +813,43 @@ export const hullIcon = (risk: HullTone, palette: Palette, body: HullBody = "dar
   body === "dart" ? `ais-hull-${risk}-${palette}` : `ais-hull-${body}-${risk}-${palette}`;
 export const shapeIcon = (shape: Exclude<DayShape, "none">, palette: Palette): string =>
   `ais-shape-${shape}-${palette}`;
-/** Station-symbol icon id. Keyed by palette only (like the day shapes) — a
- * station's fill is fixed (`STATION_COLORS`), so there is no risk dimension. */
+/**
+ * Station-symbol icon id. Keyed by palette only (like the day shapes): a
+ * station's fill is fixed (`STATION_COLORS`).
+ */
 export const stationIcon = (symbol: StationSymbol, palette: Palette): string =>
   `ais-station-${symbol}-${palette}`;
 export const headingStickIcon = (palette: Palette): string => `ais-heading-stick-${palette}`;
-/** Own-ship icon id. `stale` is the link-lost variant: the same hull in
- * `AIS_COLORS.unknown` grey, so a position frozen behind a dropped SignalK /
- * mivnav link never reads as a live red boat. */
+/**
+ * Own-ship icon id. `stale` is the link-lost variant: the same hull in
+ * `AIS_COLORS.unknown` grey, so a position frozen behind a dropped SignalK or
+ * mivnav link never reads as live.
+ */
 export const ownShipIcon = (palette: Palette, stale = false): string =>
   stale ? `signalk-ownship-stale-${palette}` : `signalk-ownship-${palette}`;
-/** The AP target line icon, built LAZILY (in `updateSignalkData`, not
- *  `ensureSignalkLayers`) because its colour is the `--color-ap` CSS token
- *  read off the DOM — the one icon here whose colour isn't an S-52 value. */
+/**
+ * The AP target line icon, built lazily (in `updateSignalkData`, not
+ * `ensureSignalkLayers`) because its colour is the `--color-ap` CSS token read
+ * off the DOM, not an S-52 value.
+ */
 export const apTargetIcon = (palette: Palette): string => `signalk-ap-target-${palette}`;
 
 export interface AisScene {
   own: FeatureCollection;
   targets: FeatureCollection;
   /**
-   * The CPA collision figure, drawn ONLY for red targets — kept as its OWN
-   * collection/source (not in `targets`) because it redraws at own-ship (GPS)
-   * rate, not AIS rate: this is what lets `scenePush`'s dedup skip re-parsing
-   * the ~73-feature target source on an own-ship-only move. See
-   * docs/architecture/scene-push-throttle.md.
+   * The CPA collision figure, drawn only for red targets. Its own
+   * collection/source because it redraws at own-ship (GPS) rate, not AIS rate:
+   * `scenePush`'s dedup can then skip re-parsing the big target source on an
+   * own-ship-only move.
    */
   cpa: FeatureCollection;
 }
 
 /**
- * A position we can actually draw at. Defence in depth (no fixless vessel
- * reaches the wire today): `computeCpa` already guards the RISK score, but an
- * unguarded `[NaN, NaN]` serialises to corrupt GeoJSON through `setData` and
- * can fail the WHOLE source update — taking every other target down with the
- * one bad ghost. Dropping it here limits the damage to one missing target.
+ * A position we can draw at. `computeCpa` already guards the risk score, but
+ * `[NaN, NaN]` serialises to corrupt GeoJSON through `setData` and can fail the
+ * whole source update, so a vessel without a position is dropped here.
  */
 export function hasFix(v: Pick<Vessel, "lat" | "lng">): boolean {
   return Number.isFinite(v.lat) && Number.isFinite(v.lng);
@@ -851,19 +862,17 @@ const collection = (features: Feature[]): FeatureCollection => ({
 
 /**
  * Every vessel's symbol and vectors, ready for `setData`. Settings are a
- * required argument, not a module-level read, so a test can bind "are the
- * thresholds actually the user's?" rather than a silently buried default.
+ * required argument, so no caller can silently draw by default thresholds.
  */
 export function buildAisScene(
   self: Vessel | null,
   targets: TargetVessel[],
   settings: AisSettings,
-  // Threaded in (not read here) so this stays a pure "no clock" function; the
-  // impure caller supplies `Date.now()`. Default 0 means no real clock, so
-  // `ghostPosition` skips every ghost — every existing test draws none.
+  // Passed in so this stays pure; the caller supplies `Date.now()`. Default 0
+  // means no clock, so `ghostPosition` skips every ghost.
   nowMs = 0,
   // The link is down (`signalk.status() !== "connected"`), so own ship's
-  // position is the last one heard, not the current one — drawn grey.
+  // position is the last one heard, drawn grey.
   ownStale = false,
 ): AisScene {
   return {
@@ -889,8 +898,7 @@ export function buildTargetScene(
   nowMs = 0,
 ): Pick<AisScene, "targets" | "cpa"> {
   // Unplaceable own ship makes every target unassessable; `null` reaches
-  // `targetFeatures`'s `unknown` path without asking the engine a question
-  // about a boat with no location.
+  // `targetFeatures`'s `unknown` path.
   const own = self && hasFix(self) ? self : null;
   const targetFeats: Feature[] = [];
   const cpaFeats: Feature[] = [];
@@ -921,8 +929,10 @@ export function dangerKey(
   return ids.sort().join(" ");
 }
 
-/** CPA against own ship; `undefined` when there is nothing to assess. A SAR
- * aircraft never is: matching the backend, which never alarms on one. */
+/**
+ * CPA against own ship; `undefined` when there is nothing to assess. A SAR
+ * aircraft never is: the backend never alarms on one either.
+ */
 function assess(v: TargetVessel, self: Vessel | null, settings: AisSettings): CpaResult | undefined {
   if (!self || bodyShape(v) === "sar-heli") return undefined;
   return computeCpa(cpaVessel(self), cpaVessel(v), {
@@ -931,8 +941,10 @@ function assess(v: TargetVessel, self: Vessel | null, settings: AisSettings): Cp
   });
 }
 
-/** Own ship's symbol, heading stick and predictor. Never risk-coloured — the
- * boat is not a target, and a green own ship would be a promise. */
+/**
+ * Own ship's symbol, heading stick and predictor. Never risk-coloured: it is
+ * not a target.
+ */
 function ownFeatures(self: Vessel, settings: ChartSettings, stale: boolean): Feature[] {
   const pos: Position = [self.lng, self.lat];
   const out: Feature[] = [
@@ -945,7 +957,7 @@ function ownFeatures(self: Vessel, settings: ChartSettings, stale: boolean): Fea
         // Rotate to heading; fall back to COG. IEC 62288 and OpenCPN
         // (ais.cpp:866-902) both orient the body to HDG when it is valid.
         rotation: self.headingDeg ?? self.cogDeg ?? 0,
-        // Scales the hull AND the heading stick (both layers read it), so the
+        // Scales the hull and the heading stick (both layers read it), so the
         // stick keeps clearing the bow at any size.
         size: settings.ownShipScale,
         ...headingProps(self, settings),
@@ -958,8 +970,7 @@ function ownFeatures(self: Vessel, settings: ChartSettings, stale: boolean): Fea
       type: "Feature",
       geometry: { type: "LineString", coordinates: [pos, end] },
       // The one predictor that carries no risk, so it wears the foreground
-      // colour rather than a risk colour — and therefore inverts with the
-      // palette like the outlines do.
+      // colour, which inverts with the palette like the outlines do.
       properties: { kind: KIND.predictor, color: symbolColors(settings.palette).ui },
     });
   }
@@ -967,12 +978,10 @@ function ownFeatures(self: Vessel, settings: ChartSettings, stale: boolean): Fea
 }
 
 /**
- * The heading stick's rotation and icon, or nothing — absent `heading` is the
- * layer filter, so a vessel that never reported one grows no stick.
- *
- * Both together, so they cannot drift: the stick's halo inverts with the
- * palette, so the icon is per-palette, and a feature with a `heading` but no
- * `stick` would draw nothing at all.
+ * The heading stick's rotation and icon, or nothing: absent `heading` is the
+ * layer filter, so a vessel that never reported one gets no stick.
+ * Both together, since the icon is per-palette and a feature with a `heading`
+ * but no `stick` would draw nothing.
  */
 function headingProps(
   v: Vessel,
@@ -984,9 +993,8 @@ function headingProps(
 }
 
 /**
- * A non-vessel station as a single fixed symbol — deliberately NOTHING from
- * the vessel path (no CPA, risk colour, predictor, heading stick): an AtoN
- * must never render green/red or grow a collision line.
+ * A non-vessel station as a single fixed symbol, with nothing from the vessel
+ * path (no CPA, risk colour, predictor, heading stick).
  */
 function stationFeatures(v: Vessel, symbol: StationSymbol, settings: ChartSettings): Feature[] {
   const { ui, uiHalo } = symbolColors(settings.palette);
@@ -1003,10 +1011,9 @@ function stationFeatures(v: Vessel, symbol: StationSymbol, settings: ChartSettin
               name: v.name,
               textColor: ui,
               haloColor: uiHalo,
-              // Colour stays per-feature (a selection/risk signal); the
-              // WIDTH is the theme's own `textHalo` — a theme with none
-              // (paper2) gets 0 here regardless of `haloColor`, i.e. no
-              // visible glow.
+              // Colour stays per-feature (a selection/risk signal); the width
+              // is the theme's own `textHalo`, so a theme with none (paper2)
+              // gets 0 here.
               haloWidth: glow["text-halo-width"] ?? 0,
               haloBlur: glow["text-halo-blur"] ?? 0,
             }
@@ -1018,8 +1025,8 @@ function stationFeatures(v: Vessel, symbol: StationSymbol, settings: ChartSettin
 
 /**
  * One AIS target, partitioned by update rate: `target` (AIS rate) vs `cpa`
- * (own-ship/GPS rate) — see `AisScene.cpa`. A non-vessel station peels off
- * first to its own fixed symbol and never reaches the risk/CPA code below.
+ * (own-ship/GPS rate); see `AisScene.cpa`. A non-vessel station leaves first
+ * with its own fixed symbol and never reaches the risk/CPA code below.
  */
 function targetFeatures(
   v: TargetVessel,
@@ -1035,7 +1042,7 @@ function targetFeatures(
   // no CPA line.
   const assessed = body !== "sar-heli";
   const cpa = assess(v, self, settings);
-  // No own position is unassessable, not safe — must look grey, not green.
+  // No own position means unassessable, not safe: grey, not green.
   const risk: Risk = cpa?.risk ?? "unknown";
   const buddy = v.buddy === true && assessed;
   const tone = assessed ? targetTone(risk, settings.showAisRisk, buddy) : "off";
@@ -1060,8 +1067,8 @@ function targetFeatures(
         ...(buddy && tone !== "buddy"
           ? { buddyRing: riskColor(settings.palette, "buddy") }
           : {}),
-        // Feature properties, not paint constants — see `symbolColors`'s note
-        // on why this matters (night labels used to be invisible).
+        // Feature properties, not paint constants, so labels follow the
+        // palette; see `symbolColors`.
         ...(label
           ? {
               name: label,
@@ -1084,9 +1091,9 @@ function targetFeatures(
     });
   }
 
-  // The dead-reckoned GHOST reuses the SAME hull icon as the solid target
-  // (only the layer's `icon-opacity` fades it) so it reads as that ship,
-  // translucent, further along its course line — no separate connector needed.
+  // The dead-reckoned ghost reuses the solid target's hull icon (only the
+  // layer's `icon-opacity` fades it) so it reads as that ship, further along
+  // its course line.
   if (settings.showAisGhost) {
     const ghost = ghostPosition(v, nowMs);
     if (ghost) {
@@ -1102,8 +1109,8 @@ function targetFeatures(
     }
   }
 
-  // Gated on the boat's off/show/tell, NOT `showAisRisk` — colour is a
-  // separate switch. Goes into its own collection, never `out` — see `AisScene.cpa`.
+  // Gated on the boat's off/show/tell, not `showAisRisk`: colour is a separate
+  // switch. Goes into its own collection, never `out`; see `AisScene.cpa`.
   const cpaOut =
     settings.collision.mode !== "off" && self && cpa?.kind === "computed" && risk === "red"
       ? cpaFeatures(self, v, cpa.tcpaMin, uiHalo)
@@ -1119,12 +1126,10 @@ const cpaVessel = (v: Vessel) => ({
 });
 
 /**
- * The collision, drawn: both vessels run forward to the moment of closest
- * approach, and the line between those two future positions *is* the CPA —
- * ported from OpenCPN (ais.cpp:1073-1140), red targets only (a yellow-band
- * web of lines would cost the figure its usefulness, which is rarity). Only
- * reached with a computed, red result, so this never draws a "collision"
- * that already didn't happen.
+ * The collision figure: both vessels run forward to the moment of closest
+ * approach, and the line between those two future positions is the CPA. Ported
+ * from OpenCPN (ais.cpp:1073-1140). Red targets only, since a web of lines for
+ * the yellow band would be unreadable.
  */
 function cpaFeatures(self: Vessel, target: Vessel, tcpaMin: number, haloColor: string): Feature[] {
   const ownAt = futurePosition(self, tcpaMin);
@@ -1135,8 +1140,9 @@ function cpaFeatures(self: Vessel, target: Vessel, tcpaMin: number, haloColor: s
       geometry: { type: "LineString", coordinates: [ownAt, targetAt] },
       properties: { kind: KIND.cpa },
     },
-    // Line and balls stay AIS_COLORS.red in every palette — this is the
-    // alarm. Only the ring around each ball tracks the palette (no white dot at night).
+    // Line and balls stay AIS_COLORS.red in every palette: this is the alarm.
+    // Only the ring around each ball follows the palette (no white dot at
+    // night).
     ...[ownAt, targetAt].map(
       (coordinates): Feature => ({
         type: "Feature",
@@ -1148,10 +1154,9 @@ function cpaFeatures(self: Vessel, target: Vessel, tcpaMin: number, haloColor: s
 }
 
 /**
- * Dead reckoning `minutes` ahead. Unlike `predictorEnd` this has no SOG floor
- * and no bail-out: a stationary vessel's future position is where it is now,
- * which is the correct end of a CPA line to a moored ship. Returning nothing
- * here would drop the line for the one target you most want it for.
+ * Dead reckoning `minutes` ahead. Unlike `predictorEnd` this has no SOG floor:
+ * a stationary vessel's future position is where it is now, which is the
+ * correct end of a CPA line to a moored ship.
  */
 function futurePosition(v: Vessel, minutes: number): Position {
   const sog = v.sogMs ?? 0;

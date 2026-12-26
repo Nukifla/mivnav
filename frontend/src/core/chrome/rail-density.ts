@@ -1,9 +1,9 @@
-// The rail/launcher density table — a leaf so `Rail.tsx` and `Launcher.tsx`
-// can both read it without importing each other. Density is a SETTING, not a
-// breakpoint (invariant #10), continuous via `lerpDensity` over PLAIN NUMBERS
-// (px) — Tailwind's arbitrary-value scanner can't see a runtime `n`.
+// The rail/launcher density table — a leaf so `Rail.tsx` and `Launcher.tsx` can
+// both read it without importing each other. Density is a setting, not a
+// breakpoint, continuous via `lerpDensity` over plain numbers (px) — Tailwind's
+// arbitrary-value scanner can't see a runtime `n`.
 //
-// Rail width ADDS `env(safe-area-inset-right)` rather than subtracting it, so
+// Rail width adds `env(safe-area-inset-right)` rather than subtracting it, so
 // the inset pushes tiles clear of a landscape notch instead of shaving them.
 
 import { lerpDensity, type Density } from "./registry";
@@ -53,7 +53,7 @@ const HELM: DensityMetrics = {
 export interface RailDensity {
   /** Rail width in px, without the edge inset. */
   railWidthPx: number;
-  /** Rail width as a `calc()` CSS value, WITH the edge inset — the rail's own
+  /** Rail width as a `calc()` CSS value, with the edge inset — the rail's own
    * outer-edge width. */
   railWidthCss: string;
   tilePadding: { x: number; top: number; bottom: number };

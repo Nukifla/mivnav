@@ -1,10 +1,7 @@
-// Questions about the live style that don't need a copy of it.
-//
-// `map.getStyle()` deep-clones the whole style — ~1 MB of JSON for ours, tens
-// of ms on a laptop and several times that on a tablet. It was called per
-// registered icon during boot (every `addImage` fires `styledata`), which
-// blocked the main thread for longer than everything else in boot put
-// together. Ask here instead; never call `getStyle()` on a path that repeats.
+// Questions about the live style that don't need a copy of it. `map.getStyle()`
+// deep-clones the whole style, ~1 MB of JSON for ours and tens of ms on a
+// laptop. Never call it on a path that repeats (every `addImage` fires
+// `styledata`, for one).
 
 import type { FilterSpecification, Map as MLMap } from "maplibre-gl";
 

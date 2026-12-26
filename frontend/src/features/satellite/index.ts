@@ -1,4 +1,5 @@
-// see docs/architecture/satellite-routes.md (Frontend feature module)
+// Satellite imagery: the overlay, its source picker and the dataset params,
+// over one source catalog.
 
 import { defineFeature, type AppFeature } from "../../core/chrome/feature";
 import { createSatelliteCatalog, type SatelliteCatalogOptions } from "./catalog";
@@ -29,8 +30,8 @@ export function createSatellite(deps: SatelliteDeps = {}): Satellite {
       overlay: createSatelliteOverlay({ sources: () => drawableSources(catalog.sources(), saveData()) }),
       settings: {
         settings: satelliteSettings,
-        // Boat-section list+delete moved into the generic Datasets list
-        // (`declared: false` rows, mivnav.api.datasets._orphan_entries).
+        // List and delete live in the generic Datasets list (`declared: false`
+        // rows, mivnav.api.datasets._orphan_entries).
         sections: [satelliteSourceSection],
         datasetParams: { satellite: SatelliteDatasetParams },
       },

@@ -13,14 +13,13 @@ import { audibleAlerts, rearm, visibleAlerts } from "./alarms";
 import { createBrowserSink, createSiren, shouldSound } from "./alarmSound";
 import { alerts, type Alert, type Registry } from "./registry";
 
-// RESERVED CHROME (invariant #1) — not a band, unaddressable by
-// `defineFeature`; App.tsx renders it directly into the map pane.
-// See docs/architecture/chrome-registry.md ("AlarmStrip.tsx").
+// Reserved chrome — not a band, unaddressable by `defineFeature`; App.tsx
+// renders it directly into the map pane.
 
 export interface AlarmStripProps {
-  /** The whole registry, not a band. Config is deliberately not consulted. */
+  /** The whole registry, not a band. Config is not consulted. */
   reg: Registry;
-  /** Sound/vibrate for EVERY unacked alarm, not only those whose own
+  /** Sound/vibrate for every unacked alarm, not only those whose own
    * `alertSound` asks to. The app does not wire it (each alarm decides for
    * itself: the anchor alarm by SignalK, the collision alarm by the boat's
    * `collision.sound`). Absent → only alarms that ask sound. */
@@ -42,12 +41,10 @@ const AlarmStrip: Component<AlarmStripProps> = (props) => {
   });
 
   const shown = () => visibleAlerts(firing(), acked());
-  // `alerts()` builds FRESH objects on every recompute (each AIS/sensor tick
-  // changes `detail`), and <For> keys by reference — iterating them directly
-  // tore down and rebuilt every row per tick, replaying the fade-in: the alarm
-  // BLINKED. Key rows by id instead (a string, so equal ids are identical
-  // keys) and read the live alert through `byId`; a row mounts — and fades
-  // in — exactly once per alarm event.
+  // `alerts()` builds fresh objects on every recompute, and <For> keys by
+  // reference: iterating them directly would rebuild every row per tick and
+  // replay the fade-in, so the alarm would blink. Key rows by id and read the
+  // live alert through `byId`; a row then mounts once per alarm event.
   const shownIds = createMemo(() => shown().map((a) => a.id), [], {
     equals: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]),
   });
@@ -88,7 +85,7 @@ const AlarmStrip: Component<AlarmStripProps> = (props) => {
   createEffect(() => {
     const up = audibleAlerts(shown(), muted());
     const enabled = props.alarmSound?.() ?? false;
-    // Harsh siren while any SOUNDING alarm is a critical one (MOB, collision,
+    // Harsh siren while any sounding alarm is a critical one (MOB, collision,
     // anchor); a quiet critical alarm next to a sounding depth alarm doesn't
     // turn the depth beep into the siren.
     const critical = up.some((a) => a.critical && (enabled || a.sound));
@@ -121,9 +118,9 @@ const AlarmStrip: Component<AlarmStripProps> = (props) => {
               byId().get(id)!,
             );
             return (
-              // A QUICK fade entrance only (`mivnav-fade-in`, 150ms) — an alarm must
-              // read as urgent, so it appears fast and, deliberately, leaves
-              // INSTANTLY on ACK/clear (no exit animation to delay silencing it).
+              // A quick fade entrance only (`mivnav-fade-in`, 150ms) — an alarm
+              // must read as urgent, so it appears fast and leaves instantly on
+              // ACK/clear (no exit animation to delay silencing it).
               <div
                 class="mivnav-fade-in pointer-events-auto flex max-w-[min(560px,100%)] items-center gap-2.5 rounded-md border border-alarm bg-alarm px-2.5 py-1.5 text-left"
                 style={{ "box-shadow": "0 6px 22px var(--color-shadow)" }}

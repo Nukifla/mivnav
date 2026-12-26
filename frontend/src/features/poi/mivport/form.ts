@@ -1,15 +1,12 @@
-// The pure half of the mivport place editor: which fields a kind has, how
-// they are grouped and shown, when a field applies, what is wrong with a
-// value, and what an edit sends. No DOM, no Solid — ./PlaceEditor.tsx
-// renders what this describes.
+// The pure half of the mivport place editor: which fields a kind has, how they
+// are grouped and shown, when a field applies, what is wrong with a value, and
+// what an edit sends. No DOM, no Solid; ./PlaceEditor.tsx renders what this
+// describes.
 //
-// Ported from the poi-testclient's place form (form.js: SECTIONS, ROWS,
-// HINTS, `layout`, `applies`, `validate`, `build`). What can be entered comes
-// from mivport's `/v1/attrs` (the boat's cached `/mivport/registry`): keys,
-// types, ranges, the kinds each fits. The tables here only say how to present
-// them; an attribute they don't list still shows, under "More details", with
-// a control that fits its type. A new place sends only what was set; an edit
-// only what changed.
+// What can be entered comes from mivport's `/v1/attrs` (cached at
+// `/mivport/registry`): keys, types, ranges, the kinds each fits. The tables
+// here only say how to present them; an attribute they don't list still shows,
+// under "More details", with a control that fits its type.
 
 import type {
   MivportAttr,

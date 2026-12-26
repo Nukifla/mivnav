@@ -1,6 +1,6 @@
-// `desktopOnly` tracks `pointerCoarse`, not screen width: gloves mean no
-// hover regardless of screen size (invariant #10 — no media query can see a
-// glove). ./measure.ts is the touch-device answer: same bearing/range, by tapping.
+// `desktopOnly` tracks `pointerCoarse`, not screen width: gloves mean no hover
+// regardless of screen size. ./measure.ts is the touch-device answer: same
+// bearing/range, by tapping.
 
 import { createSignal, type Accessor } from "solid-js";
 import type { SignalKState } from "../signalk";
@@ -35,7 +35,8 @@ export function createCursor(signalk: SignalKState): { feature: AppFeature; mode
         id: "cursor.brg",
         short: "BRG",
         label: "Cursor bearing",
-        // A pointer is not a hazard; this grant is the ceiling `urgencyOf` clamps to (invariant #2).
+        // A pointer is not a hazard; this grant is the ceiling `urgencyOf`
+        // clamps to.
         maxUrgency: "none",
         desktopOnly: true,
         read: () => {

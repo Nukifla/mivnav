@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The osm_world on-demand live-cache fallback (jt rtmtmntz).
+"""The osm_world on-demand live-cache fallback.
 
-Past the baked zoom cap (`OsmWorldConfig.max_zoom`), MapLibre used to just
-overzoom the last baked tile with no fetch and no indicator. This module
-fetches and caches individual tiles from Protomaps' daily PMTiles build on
-demand, the same shared fetch-through shape as weather's `WeatherProxy`, but
-gated behind an explicit `mode="live-cache"` dataset (never on by default —
-see docs/architecture/osm-world-live-cache.md for why) and keyed by (z, x, y)
-rather than by build date, since a basemap tile is not superseded the way a
-forecast run is. See that doc for the RemoteArchive port, the gating design,
-and the caching/eviction rationale.
+Past the baked zoom cap (`OsmWorldConfig.max_zoom`) this fetches single tiles from
+Protomaps' daily PMTiles build with range requests, and caches them on disk. Only
+with an explicit `mode="live-cache"` dataset: the build host is not a tile CDN, so
+every pan of every device must not reach it by default.
+
+Keyed by (z, x, y), not by build date: an older basemap tile is still good, and a
+date key would drop the whole cache at midnight.
 """
 
 from __future__ import annotations
@@ -33,7 +31,7 @@ log = logging.getLogger(__name__)
 
 # App-identifying User-Agent — a generic library UA risks being treated as
 # anonymous-scraper traffic against a public bucket (mivnav.features.poi.overpass).
-USER_AGENT = "mivnav/0.1 (chart plotter; OSM world live tile fallback; +https://github.com/mivnav)"
+USER_AGENT = "mivnav/0.1 (chart plotter; OSM world live tile fallback; +https://github.com/nukifla/mivnav)"
 
 # Shorter backoff than Overpass's (5s/10s/20s): this retry sits behind an
 # interactive map pan, not a background bake, so the worst case should stay
@@ -42,11 +40,9 @@ LIVE_TILE_RETRIES = 3  # total attempts
 LIVE_TILE_RETRY_BACKOFF_S = 1.0  # base delay; grows 1s, 2s…
 RETRYABLE_STATUS = frozenset({429, 502, 503, 504})
 
-# After an upstream failure, how long every further request is answered from
-# the disk cache alone before the network is tried again. The boat is offline
-# for hours at a time, and without this each uncached-or-expired tile of each
-# viewport pays the failure again — up to a 10 s connect timeout per build
-# date probed when the uplink blackholes instead of refusing.
+# After an upstream failure, how long every further request is answered from the
+# disk cache alone. The server can be offline for hours, and each uncached tile
+# would otherwise wait up to a 10 s connect timeout per build date probed.
 UPSTREAM_DOWN_RETRY_S = 60.0
 
 Directory = tuple[list[int], list[tuple[int, int, int]]]
@@ -59,18 +55,17 @@ class OsmWorldLiveError(Exception):
 
 
 class BuildNotFoundError(OsmWorldLiveError):
-    """No Protomaps daily build responded within the configured lookback
-    window — the async twin of ``ingest.resolve_build_url``'s own error,
-    duplicated rather than imported since that one runs sync on the bake
-    thread. See docs/architecture/osm-world-live-cache.md."""
+    """No Protomaps daily build responded within the configured lookback window: the
+    async twin of ``ingest.resolve_build_url``'s own error.
+    """
 
 
 class LiveTileUnavailable(OsmWorldLiveError):
-    """The tile could not be had: upstream unreachable (or save-data on)
-    and no copy cached. NOT "upstream has no such tile" — that is ``None``.
-    The route answers it with a 503, not a 404: MapLibre takes a 404 as an
-    empty tile and draws nothing, but an error makes it keep drawing the
-    deepest parent tile it can load (the baked basemap, overzoomed)."""
+    """The tile could not be had: upstream unreachable (or save-data on) and no copy
+    cached. "Upstream has no such tile" is ``None`` instead. The route answers 503,
+    not 404: MapLibre draws a 404 as an empty tile, but on an error keeps drawing
+    the deepest parent tile it can load.
+    """
 
 
 def _stale_or_unavailable(stale: LiveTile | None, z: int, x: int, y: int) -> LiveTile:
@@ -80,18 +75,17 @@ def _stale_or_unavailable(stale: LiveTile | None, z: int, x: int, y: int) -> Liv
 
 
 class RemoteArchive:
-    """Async, HTTP-range-backed PMTiles v3 reader, ported from
-    :class:`mivnav.charts.pmtiles.Archive`'s mmap reader. ``fetch`` is
-    injected (no transport of its own), so this is unit-testable against a
-    real small archive's raw bytes with a synchronous in-memory ``fetch``.
-    See docs/architecture/osm-world-live-cache.md."""
+    """Async, HTTP-range-backed PMTiles v3 reader, the counterpart of
+    :class:`mivnav.charts.pmtiles.Archive`. ``fetch`` is injected, so this can be
+    tested without a network.
+    """
 
     def __init__(self, fetch: RangeFetcher) -> None:
         self._fetch = fetch
         self._header: Header | None = None
         self._root: Directory | None = None
-        # Keyed by byte offset (stable per archive/build) so a long-lived
-        # instance pays a leaf fetch per LEAF, not per TILE — see the doc.
+        # Keyed by byte offset (stable per archive/build), so a long-lived instance
+        # pays a fetch per leaf, not per tile.
         self._leaves: dict[int, Directory] = {}
 
     async def header(self) -> Header:
@@ -117,10 +111,10 @@ class RemoteArchive:
         return directory
 
     async def tile_data(self, z: int, x: int, y: int) -> bytes | None:
-        """Verbatim port of ``Archive.tile_data``'s directory-walk (same
-        bisect logic, same "at most one level of leaf directories" spec
-        bound), with awaited range GETs instead of an mmap slice. Returns
-        the *stored* (possibly compressed) tile bytes, or ``None``."""
+        """``Archive.tile_data``'s directory walk (at most one level of leaf
+        directories, per spec), with awaited range GETs instead of an mmap slice.
+        Returns the *stored* (possibly compressed) tile bytes, or ``None``.
+        """
         h = await self.header()
         target = _tile_id(z, x, y)
         ids, entries = await self._root_directory()
@@ -139,9 +133,8 @@ class RemoteArchive:
         raise PMTilesError("leaf directory nesting too deep")
 
 
-# Process-wide connection pool (a live cache is rebuilt on config change but
-# the pool is a process resource — same shape as weather's proxy). Closed
-# from the app lifespan alongside weather's close_http_client.
+# Process-wide connection pool; the live cache itself is rebuilt on config change.
+# Closed from the app lifespan.
 _client: httpx.AsyncClient | None = None
 
 
@@ -189,13 +182,12 @@ class OsmWorldLiveCache:
         self._refresh_s = refresh_s
         self._http_override = http
         self._sleep = sleep
-        # (resolved_at, url, datestr) — reused within refresh_s, same TTL
-        # idiom as WeatherProxy._latest_cache.
+        # (resolved_at, url, datestr), reused within refresh_s.
         self._resolved: tuple[float, str, str] | None = None
         self._archive: RemoteArchive | None = None
         self._archive_url: str | None = None
-        # Dedupes concurrent requests for the SAME missing tile onto one
-        # upstream lookup — mirrors WeatherProxy._inflight.
+        # Dedupes concurrent requests for the same missing tile onto one upstream
+        # lookup.
         self._inflight: dict[tuple[int, int, int], "asyncio.Future[LiveTile | None]"] = {}
         self._cache_bytes: int | None = None
         # time.monotonic() before which upstream is not tried (UPSTREAM_DOWN_RETRY_S).
@@ -386,8 +378,9 @@ class OsmWorldLiveCache:
         _atomic_write(path, data)
 
     def stats(self) -> dict:
-        """Read-only snapshot for ``/providers``/``GET /datasets`` sizing —
-        pure filesystem scan, same posture as ``WeatherProxy.stats``."""
+        """Read-only snapshot for ``/providers``/``GET /datasets`` sizing: a pure
+        filesystem scan.
+        """
         tiles = 0
         total = 0
         try:
@@ -408,11 +401,10 @@ class OsmWorldLiveCache:
         return {"tiles": tiles, "bytes": total, "budget": self._budget}
 
     def _evict(self) -> None:
-        """Drop cached tiles, oldest-touched first, until under budget — same
-        lazy-until-needed O(1)-common-case shape as ``WeatherProxy._evict``.
-        A stray non-tile file (an orphaned ``.<pid>.tmp``) is removed on
-        sight rather than ``int()``-parsed — see
-        docs/architecture/osm-world-live-cache.md for why."""
+        """Drop cached tiles, oldest-touched first, until under budget. A stray
+        non-tile file (a ``.<pid>.tmp`` left by a power cut) is removed on sight
+        rather than ``int()``-parsed.
+        """
         if self._cache_bytes is None:
             self._cache_bytes = self._scan_bytes()
         if self._cache_bytes <= self._budget:
@@ -445,8 +437,8 @@ class OsmWorldLiveCache:
                         )
         except OSError:
             return
-        # Already walking every entry to pick victims — re-seed the running
-        # total from that same walk, same reasoning as WeatherProxy._evict.
+        # Every entry was just walked to pick victims, so re-seed the running total
+        # from it.
         self._cache_bytes = sum(size for _mtime, size, *_ in entries)
         for _mtime, size, z, x, y in sorted(entries):
             if self._cache_bytes <= self._budget:

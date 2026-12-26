@@ -332,7 +332,7 @@ export function createValueView(o: ValueViewOptions): ValueView {
     labelMore.style.display = show && more ? "" : "none";
   };
 
-  // `update` runs tracked; the first change after it only ASKS for a redraw.
+  // `update` runs tracked; the first change after it only asks for a redraw.
   // What must be seen now is not asked for: urgency, and the pilot's controls.
   let level = "";
   const levelNow = () => `${urgencyOf(inst)}|${env.linkAge() !== null}`;

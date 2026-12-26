@@ -20,8 +20,9 @@ __all__ = ["router"]
 
 @router.get("/countries")
 def list_ingest_countries() -> dict:
-    """The bundled country list for the region dropdown: ``{"countries":
-    [{"iso", "name"}, ...]}``, sorted by name."""
+    """The bundled country list: ``{"countries": [{"iso", "name"}, ...]}``, sorted by
+    name.
+    """
     return {
         "countries": [
             {"iso": iso, "name": name} for iso, name in countries.list_countries()

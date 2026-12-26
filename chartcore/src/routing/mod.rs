@@ -25,9 +25,8 @@ pub(crate) mod distance_field;
 pub mod hazards;
 pub mod mesh;
 pub mod preference;
-// `pub(crate)` so `mivnav::refine`'s §12.4 visibility-graph solver can
-// reuse the exact segment-vs-hazard-ring primitive rather than owning a
-// second copy — its items are already `pub(crate)`.
+// `pub(crate)`: `mivnav::refine`'s visibility-graph solver uses the same
+// segment-vs-ring test.
 pub(crate) mod visibility;
 
 /// Debug-overlay bundle builder — `pub(crate)`, consumed only by the

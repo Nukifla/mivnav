@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``osm_world`` feature's ``/providers`` descriptor. ``region="bbox"``
-is OPTIONAL for this provider unlike POI/satellite — see
-docs/architecture/osm-world-provider.md for why a region-less dataset is
-still meaningful (the whole-planet extract) and why the enum stays "bbox".
+"""The ``osm_world`` feature's ``/providers`` descriptor. ``region="bbox"`` is
+optional for this provider, unlike POI/satellite: no region means the whole planet.
 """
 
 from __future__ import annotations
@@ -21,11 +19,10 @@ from mivnav.features.osm_world.store import OsmWorldStore
 
 
 class OsmWorldDatasetParams(BaseModel):
-    """An osm_world dataset's ``params``: a PER-DATASET zoom-cap override
-    over the provider-level ``OsmWorldConfig`` default. ``None`` (not an
-    explicit copy of the current default) is load-bearing — see
-    docs/architecture/osm-world-provider.md for why. ``extra="forbid"`` so
-    a stray param is a validation error, not silently ignored."""
+    """An osm_world dataset's ``params``: a per-dataset zoom-cap override over the
+    ``OsmWorldConfig`` default. ``None`` keeps following that default when it
+    changes.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -34,7 +31,7 @@ class OsmWorldDatasetParams(BaseModel):
 
     @model_validator(mode="after")
     def _zoom_ordered(self) -> "OsmWorldDatasetParams":
-        # Only enforceable when BOTH sides are given — a lone override could
+        # Only enforceable when both sides are given — a lone override could
         # still invert once merged against the live OsmWorldConfig at bake
         # time; that combination is re-checked there (OsmWorldIngestRunner.ingest).
         if self.min_zoom is not None and self.max_zoom is not None and self.min_zoom > self.max_zoom:
@@ -43,10 +40,10 @@ class OsmWorldDatasetParams(BaseModel):
 
 
 def _osm_world_runner_factory(dataset_dir: Path) -> OsmWorldIngestRunner:
-    """The declarative counterpart of ``OsmWorldRuntime.ingest_runner``'s
-    live runner: bakes into ONE dataset directory, so a throwaway store
-    scoped to ``dataset_dir`` is enough. See docs/architecture/osm-world-provider.md
-    for why ``dataset_id=dataset_dir.name`` matters."""
+    """The declarative counterpart of ``OsmWorldRuntime.ingest_runner``: bakes into
+    one dataset directory, so a throwaway store scoped to ``dataset_dir`` is enough.
+    The archive must be named after the dataset, hence ``dataset_id``.
+    """
     return OsmWorldIngestRunner(OsmWorldStore(dataset_dir), dataset_id=dataset_dir.name)
 
 
@@ -56,10 +53,10 @@ def _osm_world_trigger(
     params: BaseModel | None,
     implementation: str | None = None,
 ) -> None:
-    """The generic ``POST /datasets/{id}/ingest`` trigger for an osm_world
-    dataset. ``region`` may be ``None`` (whole-planet bake) — deliberately
-    NOT rejected the way POI/satellite reject a missing region.
-    ``implementation`` is unused: osm_world has exactly one backing."""
+    """The generic ``POST /datasets/{id}/ingest`` trigger for an osm_world dataset.
+    ``region`` may be ``None`` (whole-planet bake). ``implementation`` is unused:
+    osm_world has exactly one backing.
+    """
     del implementation
     if not isinstance(params, OsmWorldDatasetParams):
         # Unreachable through normal validation; guarded so a bake never
@@ -70,12 +67,10 @@ def _osm_world_trigger(
 
 
 def osm_world_data_provider(config: Config, runtime: OsmWorldRuntime) -> DataProvider:
-    """The OSM basemap (``data_root/osm_world``) — a pre-baked PMTiles source
-    EXTRACTED (not built) from Protomaps' public daily planet build. Same
-    serve-side policy as every other pre-baked PMTiles provider: no backend
-    byte-cache, a rate-limited ``sequence-rescan``. See
-    docs/architecture/osm-world-provider.md for why ``stats()`` also folds
-    in the live-cache fallback's occupancy."""
+    """The OSM basemap (``data_root/osm_world``), extracted from Protomaps' public
+    daily planet build. No backend byte cache, a rate-limited ``sequence-rescan``.
+    ``stats()`` includes the live cache, which lives outside ``data_root``.
+    """
     store = runtime.store()
 
     def stats() -> dict:

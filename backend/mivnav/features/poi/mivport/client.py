@@ -168,11 +168,12 @@ def _read_lines(path: str, raw: IO[bytes]) -> Iterator[dict]:
 def fetch_export_lines(
     http: httpx.Client, base_url: str, entry: dict, cache_dir: Path | None = None
 ) -> Iterator[dict]:
-    """Download one gzipped JSON-lines export to a temp file (streamed, the
-    sha256 checked against the manifest ``entry``), then yield its records.
-    Spooled to disk, not RAM: the world file is the size that matters. With
-    ``cache_dir`` the file is kept there, and not downloaded again while the
-    manifest still lists the same checksum."""
+    """Download one gzipped JSON-lines export to a temp file (streamed, the sha256
+    checked against the manifest ``entry``), then yield its records. Spooled to
+    disk, not RAM: the world file is large. With ``cache_dir`` the file is kept
+    there, and not downloaded again while the manifest still lists the same
+    checksum.
+    """
     path = entry["path"]
     cached = _cached_export(cache_dir, entry)
     if cached is not None:

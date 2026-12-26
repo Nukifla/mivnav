@@ -1,7 +1,7 @@
 /* The card for what was tapped on the chart, in the dashboard's look
-   (core/shell/pc/pc.css, touch/touch.css). Colours only from the palette's
-   tokens. Outside Tailwind's layers on purpose: the last part gives the bodies
-   that providers and plugins draw themselves the same type. */
+ * (core/shell/pc/pc.css, touch/touch.css). Colours only from the palette's
+ * tokens. Outside Tailwind's layers on purpose: the last part gives the
+ * bodies that providers and plugins draw themselves the same type. */
 
 .hi {
   --i-in3: color-mix(in oklab, var(--color-fg-2) 55%, var(--color-chrome-2));

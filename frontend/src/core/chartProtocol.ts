@@ -1,6 +1,5 @@
-// The chart "epoch" for busting URL-keyed tile caches, plus a DEV-ONLY
-// `chart://` fallback tile cache (production uses the Service Worker
-// instead). See docs/architecture/service-worker.md ("chartProtocol.ts").
+// The chart "epoch" for busting URL-keyed tile caches, plus a DEV-only
+// `chart://` fallback tile cache (production uses the Service Worker instead).
 
 import maplibregl from "maplibre-gl";
 import { createSignal } from "solid-js";
@@ -8,10 +7,12 @@ import { resolveTile, type CacheLike } from "./tileCache";
 
 export const CHART_PROTOCOL = "chart";
 
-/** Monotonic counter folded into the ENC vector source URL as a query param.
- * A serving-detail config change alters tile geometry without changing the
- * URL, so every URL-keyed cache would otherwise miss it — bumping this
- * forces a fresh URL. See docs/architecture/service-worker.md. */
+/**
+ * Monotonic counter folded into the ENC vector source URL as a query param. A
+ * serving-detail config change alters tile geometry without changing the URL,
+ * so every URL-keyed cache would otherwise miss it — bumping this forces a
+ * fresh URL.
+ */
 const [chartEpoch, setChartEpoch] = createSignal(0);
 export { chartEpoch };
 
@@ -52,9 +53,11 @@ function createMemoryCache(): CacheLike & { clear(): void } {
   };
 }
 
-/** Both dev and production forms must be absolute — MapLibre's tile-loading
+/**
+ * Both dev and production forms must be absolute — MapLibre's tile-loading
  * worker lives at an opaque `blob:` origin, where a relative path fails to
- * resolve at all. See docs/architecture/service-worker.md. */
+ * resolve at all.
+ */
 export function tileUrl(path: string): string {
   return import.meta.env.DEV ? `${CHART_PROTOCOL}://${path}` : `${location.origin}${path}`;
 }

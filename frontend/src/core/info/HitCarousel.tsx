@@ -1,6 +1,6 @@
-// One hit's detail, and the phone way to the others: the shared detail slide
-// (HitSlide), used for the single-hit tap, the desktop detail and every phone
-// carousel slide, plus the horizontal carousel that cycles hits on a phone.
+// One hit's detail (HitSlide), used for the single-hit tap, the desktop detail
+// and every phone slide, plus the horizontal carousel that cycles hits on a
+// phone.
 
 import {
   createEffect,
@@ -44,16 +44,19 @@ import type {
   InfoRow,
 } from "./types";
 
-/** Which side of an `InfoNote.alt` toggle is currently shown. `"primary"` is
- * `note.label`/`note.load` (TXTDSC — international, the default); `"alt"` is
- * `note.alt` (NTXTDS — national). */
+/**
+ * Which side of an `InfoNote.alt` toggle is shown. `"primary"` is
+ * `note.label`/`note.load` (TXTDSC, international, the default); `"alt"` is
+ * `note.alt` (NTXTDS, national).
+ */
 type NoteLang = "primary" | "alt";
 
-/** State behind one `NoteBlock`. Each side's `load` fires at most once no
- * matter how many times the language is toggled (two independent `wanted`
- * latches) — so a fetched body is reused. Defaults to `"primary"` (TXTDSC, #87-fork).
- * An inline note (`display: "inline"`) starts open with its primary side
- * already wanted, so it loads on mount — still exactly once. */
+/**
+ * State behind one `NoteBlock`. Each side's `load` fires at most once however
+ * often the language is toggled (two independent `wanted` latches). Defaults to
+ * `"primary"` (TXTDSC). An inline note (`display: "inline"`) starts open with
+ * its primary side already wanted, so it loads on mount.
+ */
 export function createNoteState(note: InfoNote) {
   const inline = note.display === "inline";
   const [open, setOpen] = createSignal(inline);
@@ -61,8 +64,8 @@ export function createNoteState(note: InfoNote) {
   const [primaryWanted, setPrimaryWanted] = createSignal(inline);
   const [altWanted, setAltWanted] = createSignal(false);
   const [primaryBody] = createResource(primaryWanted, () => note.load());
-  // A falsy source means createResource fetches nothing until both the
-  // toggle exists and has been reached — no non-null assertion needed.
+  // A falsy source means createResource fetches nothing until the toggle exists
+  // and has been reached.
   const [altBody] = createResource(
     () => (altWanted() ? note.alt : undefined),
     (alt) => alt.load(),
@@ -93,18 +96,13 @@ export function createNoteState(note: InfoNote) {
 export type NoteState = ReturnType<typeof createNoteState>;
 
 /**
- * The note states behind the notes of the detail on screen — and they belong
- * to its HIT. A note's state (its load, its body, open/language) is created
- * once per hit and reused for as long as that hit stays shown, so a live
- * re-resolve of the same hit (a fresh `InfoDetail` per tick) neither reloads
- * a note nor rebuilds its nodes. When a DIFFERENT hit is shown in the same
- * slot (the desktop panel swapping to B while A is open, the phone's
- * single-hit sheet likewise), every state is dropped and B's notes get new
- * ones that load B's bodies; coming back to A builds A's afresh.
- *
- * `detail` must only ever be the record OF `hit` (`createHitDetail`
- * guarantees that): the owner is keyed on the hit's identity while a record
- * is present, so the notes can never be paired with another hit's states.
+ * The note states behind the detail on screen. They belong to its hit: created
+ * once per hit and reused while that hit stays shown, so a live re-resolve (a
+ * fresh `InfoDetail` per tick) neither reloads a note nor rebuilds its nodes.
+ * When a different hit is shown in the same slot, every state is dropped and
+ * the new hit's notes load their own bodies.
+ * `detail` must only ever be the record of `hit` (`createHitDetail` guarantees
+ * that): the owner is keyed on the hit's identity while a record is present.
  */
 export function createHitNotes(
   hit: Accessor<InfoHit | undefined>,
@@ -114,10 +112,10 @@ export function createHitNotes(
     const h = hit();
     return h && detail() ? hitKey(h) : undefined;
   });
-  // Re-run only when the OWNER changes (a memo'd string, so a tick of the same
-  // hit stops here); the re-run disposes the previous hit's states. Within
-  // one owner, `indexArray` maps a note slot to a state once, like the `Index`
-  // it replaces — later ticks' fresh note objects don't rebuild it.
+  // Re-run only when the owner changes (a memo'd string, so a tick of the same
+  // hit stops here); the re-run disposes the previous hit's states. Within one
+  // owner, `indexArray` maps a note slot to a state once, so later ticks' fresh
+  // note objects don't rebuild it.
   const mapper = createMemo(() =>
     owner() === undefined
       ? undefined
@@ -126,21 +124,24 @@ export function createHitNotes(
           (note) => createNoteState(note()),
         ),
   );
-  // Eager, so an inline note starts loading as soon as its record is here,
-  // not when something first happens to read the list.
+  // Eager, so an inline note starts loading as soon as its record is here.
   return createMemo(() => mapper()?.() ?? []);
 }
 
-/** What a failed `note.load()` shows. Contract: `InfoNote.load` must reject
- * with prose fit for the panel (see `fetchChartText` in ./chartProvider.ts) —
- * a non-`Error` or message-less rejection falls back to the generic line. */
+/**
+ * What a failed `note.load()` shows. `InfoNote.load` must reject with prose fit
+ * for the panel (see `fetchChartText` in ./chartProvider.ts); a non-`Error` or
+ * message-less rejection falls back to the generic line.
+ */
 export function noteError(error: unknown): string {
   const message = error instanceof Error ? error.message.trim() : "";
   return message || "Couldn’t load this note.";
 }
 
-/** A loaded `InfoNoteBody`: prose as a TEXT node (never markup), or the
- * provider's own component for a structured body. */
+/**
+ * A loaded `InfoNoteBody`: prose as a text node (never markup), or the
+ * provider's own component for a structured body.
+ */
 const NoteBody: Component<{ body: InfoNoteBody | undefined }> = (props) => (
   <Show
     when={typeof props.body === "function" ? (props.body as Component) : undefined}
@@ -155,10 +156,11 @@ const NoteBody: Component<{ body: InfoNoteBody | undefined }> = (props) => (
   </Show>
 );
 
-/** One `InfoNote` (./types.ts): fetches its prose on first open; when
- * `note.alt` is present (TXTDSC/NTXTDS pair, #87-fork) adds a toggle to the
- * national-language body. An inline note drops the disclosure button and its
- * label entirely — the body (or its loading/error line) IS the block. */
+/**
+ * One `InfoNote` (./types.ts): fetches its prose on first open. When `note.alt`
+ * is present (TXTDSC/NTXTDS pair) it adds a toggle to the national-language
+ * body. An inline note has no disclosure button or label.
+ */
 const NoteBlock: Component<{ state: NoteState }> = (props) => {
   const state = props.state;
   return (
@@ -214,17 +216,21 @@ export const COPY_FEEDBACK_MS = 1600;
 /** What a tap on a copy row leaves behind. */
 export type CopyStatus = "idle" | "copied" | "failed";
 
-/** The word a copy's outcome puts on the row. `undefined` while idle — the row
- * shows its value and the copy icon then, and nothing else. */
+/**
+ * The word a copy's outcome puts on the row. `undefined` while idle, when the
+ * row shows its value and the copy icon.
+ */
 export function copyStatusLabel(status: CopyStatus): string | undefined {
   if (status === "copied") return "Copied";
   if (status === "failed") return "Copy failed";
   return undefined;
 }
 
-/** `copyText` falls back to `document.execCommand`: the boat is plain HTTP,
- * so there's no `navigator.clipboard`; failure says "Copy failed" rather than
- * silently no-op. Stable `<button>` (only the child swaps), same reason `HitDetailBody` below uses `Index`. */
+/**
+ * `copyText` falls back to `document.execCommand`: over plain HTTP there is no
+ * `navigator.clipboard`. Failure says "Copy failed". The `<button>` is stable
+ * and only its child swaps, for the same reason `HitDetailBody` uses `Index`.
+ */
 const CopyableValue: Component<{ row: Accessor<InfoRow> }> = (props) => {
   const [status, setStatus] = createSignal<CopyStatus>("idle");
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -260,9 +266,11 @@ const CopyableValue: Component<{ row: Accessor<InfoRow> }> = (props) => {
   );
 };
 
-/** `Index` not `For` (#5th-attempt-carousel-stuck): a fresh `InfoDetail` on
- * every live tick made `For`'s by-reference keys rebuild nodes mid-gesture,
- * killing a touch iOS never retargets and freezing the pager. */
+/**
+ * `Index`, not `For`: a live hit yields a fresh `InfoDetail` every tick, and
+ * `For`'s by-reference keys would rebuild nodes mid-gesture. iOS never
+ * retargets a touch whose node is gone, which freezes the pager.
+ */
 const HitDetailBody: Component<{
   detail: InfoDetail | undefined;
   notes: NoteState[];
@@ -332,23 +340,27 @@ const HitDetailBody: Component<{
   </>
 );
 
-/** Two-tap "Go to" gate, for when it follows at once: `"arm"` on first tap while
- * a route is followed (a mis-tap can't discard a planned passage), `"proceed"`
- * on confirm or when nothing is followed. With a route planner nothing is
- * replaced before Go is pressed there, so one tap is enough. */
+/**
+ * Two-tap "Go to" gate, for when it follows at once: `"arm"` on the first tap
+ * while a route is followed (a mis-tap can't discard a planned passage),
+ * `"proceed"` on confirm or when nothing is followed. With a route planner
+ * nothing is replaced before Go is pressed there, so one tap is enough.
+ */
 export function goHereGate(following: boolean, armed: boolean, planner: boolean): "arm" | "proceed" {
   return following && !armed && !planner ? "arm" : "proceed";
 }
 
 /**
- * One hit shown in full: the pressed-point actions ("Go here", "Measure"),
- * then its record (HitDetailBody). Owns the resolve (createHitDetail) so a
- * carousel slide stays live on *its own* hit while neighbours sit idle.
+ * One hit shown in full: the pressed-point actions ("Go here", "Measure"), then
+ * its record (HitDetailBody). Owns the resolve (createHitDetail) so a carousel
+ * slide stays live on its own hit.
  */
-/** One action. Takes an accessor, not a value: `detail` re-resolves at least
- * once a second on a live vessel with new action objects, so anything keyed on
- * the object rebuilds the button mid-press. The mouse-up then lands on a new
- * element, no click fires, and the tap is lost. See `ActionButtons`. */
+/**
+ * One action. Takes an accessor, not a value: `detail` re-resolves at least
+ * once a second on a live vessel with new action objects. Anything keyed on the
+ * object would rebuild the button mid-press, so no click fires and the tap is
+ * lost.
+ */
 const ActionButton: Component<{ action: Accessor<InfoAction>; even?: boolean; onClose: () => void }> = (props) => {
   const [asking, setAsking] = createSignal(false);
   // Drafts held here, opened from the action once: `detail` re-resolving while
@@ -558,8 +570,8 @@ export const HitSlide: Component<{
   closeButton?: boolean;
   onClose: () => void;
 }> = (props) => {
-  // Resolved for this hit and kept current for as long as its source says it
-  // has changed — an open panel is a claim about *now*. See ./detail.ts.
+  // Resolved for this hit and refreshed whenever its source says it has
+  // changed. See ./detail.ts.
   const detail = createHitDetail(props.providers, props.hit);
   const notes = createHitNotes(props.hit, detail);
 
@@ -569,7 +581,7 @@ export const HitSlide: Component<{
   const canGo = () => (props.canGoHere ? props.canGoHere() : true);
   const following = () => (props.isFollowing ? props.isFollowing() : false);
   // With no route planner registered (core/routePlanner.ts), App wires the
-  // STRAIGHT-line Go to (no router, no hazard check) — the button says which.
+  // straight-line Go to (no router, no hazard check), and the button says so.
   const goTitle = () =>
     routePlanner() ? "Go here" : "Go to — straight line from the boat, not checked for hazards";
   const [armed, setArmed] = createSignal(false);
@@ -584,16 +596,15 @@ export const HitSlide: Component<{
     props.goHere(to, label());
     props.onClose();
   };
-  // No fix needed — measure doesn't touch the boat — so unlike "Go here" it's
-  // never disabled where it appears.
+  // Measuring needs no fix, so unlike "Go here" it's never disabled.
   const measure = () => {
     const to = target();
     if (!to || !props.measureFrom) return;
     props.measureFrom(to);
     props.onClose();
   };
-  // Not on a mark's own panel — there's already one there. No onClose: the
-  // new mark replaces this panel with its own (`Marks.dropAt`).
+  // Not on a mark's own panel: there's already one there. No onClose: the new
+  // mark replaces this panel with its own (`Marks.dropAt`).
   const canAddMark = () => !!props.addMark && props.hit()?.providerId !== "marks";
   const addMark = () => {
     const at = target();
@@ -630,8 +641,7 @@ export const HitSlide: Component<{
           </div>
         )}
       </Show>
-      {/* The subject's own actions (e.g. the route's "Edit"), carried on
-          the detail — each hands the chart back, closing the panel after. */}
+      {/* The subject's own actions (e.g. the route's "Edit"), carried on the detail. Each hands the chart back, closing the panel after. */}
       <ActionButtons actions={detail()?.actions} even={detail()?.evenActions} onClose={props.onClose} />
       {/* Hidden when the subject has no point to aim at (a live vessel has no
           coordinate to name); each button appears only when its handler is wired. */}
@@ -743,8 +753,8 @@ const CarouselIndicator: Component<{
 
 /**
  * The phone way to the other hits: a horizontal pager driven by a single
- * hand-rolled recogniser owning BOTH axes ({@link createPagerDrag}). See
- * docs/architecture/pager-drag.md for why it must own `touch-action: none`.
+ * recogniser owning both axes ({@link createPagerDrag}). It needs
+ * `touch-action: none`, or the browser claims the gesture first.
  */
 export const HitCarousel: Component<{
   state: InfoState;
@@ -760,8 +770,8 @@ export const HitCarousel: Component<{
   let viewportEl: HTMLDivElement | undefined;
   let trackEl: HTMLDivElement | undefined;
 
-  // Slide PITCH = gap between adjacent slide starts, measured off two
-  // rendered slides; a lone slide falls back to the viewport width.
+  // Slide pitch = gap between adjacent slide starts, measured off two rendered
+  // slides; a lone slide falls back to the viewport width.
   const track = createMotion(0, SPRING.snap);
   onCleanup(() => track.dispose());
   const measure = (): void => {

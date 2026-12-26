@@ -22,22 +22,23 @@ const InsertionLine: Component = () => (
 
 export const WidgetDropZone: Component<{
   target: string;
-  /** MUST be the same list the drag's `visibleIds` is computed from (the
+  /** Must be the same list the drag's `visibleIds` is computed from (the
    * reorder is by drawn index) — the `targetCards` of this target. */
   items: Instrument[];
   dnd: DashboardDrag;
   chrome: Accessor<ChromeConfig>;
   onChrome: ChromeUpdater;
   density: Density;
-  /** The full widget-KIND registry — threaded to the DEFAULT cell so a feature
+  /** The full widget-KIND registry — threaded to the default cell so a feature
    * widget's own `render` resolves. Unused when `renderCell` overrides. */
   widgetReg?: WidgetRegistry;
   /** The container's layout class — board: `grid grid-cols-2 gap-2 p-2`; rail:
    * `flex flex-col`. */
   layoutClass: string;
-  /** Layout properties a fixed Tailwind class cannot hold — `TopBand`'s
-   * density-scaled `column-gap`/`row-gap` (#DENS-SLIDER; a continuous value
-   * the scanner never sees written down, same reason as `rail-density.ts`). */
+  /**
+   * Layout properties a fixed Tailwind class cannot hold: `TopBand`'s
+   * density-scaled `column-gap`/`row-gap`.
+   */
   layoutStyle?: JSX.CSSProperties;
   /** Which axis the reading-order drop gap is measured along — `"x"` for the
    * board grid (default), `"y"` for the rail's vertical column. */
@@ -53,7 +54,7 @@ export const WidgetDropZone: Component<{
   /** What to show when the zone is empty (the board's "drag one here" note). */
   empty?: JSX.Element;
 }> = (props) => {
-  // The insertion line shows on THIS zone at gap `n` exactly when the pointer is
+  // The insertion line shows on this zone at gap `n` exactly when the pointer is
   // over this zone's grid — keyed off `overGrid`, not the shown tab, so the strip
   // and each tab light independently.
   const gapAt = (n: number): boolean =>

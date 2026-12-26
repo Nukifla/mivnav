@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""mivport editing (docs/architecture/mivport-editing.md) against a fake
-mivport (``httpx.MockTransport``): the account, the outbox and its
-coalescing, the sync pass, and the local overlay over a real bake. No
+"""mivport editing against a fake mivport (``httpx.MockTransport``): the account, the
+outbox and its coalescing, the sync pass, and the local overlay over a real bake. No
 sleeps, no network: the sync thread is stopped and passes are run by hand."""
 
 from __future__ import annotations
@@ -13,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-import mivnav.config  # noqa: F401 — import order, as in the host tests
+import mivnav.config  # noqa: F401 — imported first to avoid an import cycle
 from mivnav.features.poi.mivport import local
 from mivnav.features.poi.mivport import store as mp_store
 from mivnav.features.poi.mivport import sync as mp_sync
@@ -386,7 +385,7 @@ def test_unsent_create_then_delete_cancel_out(dc, mp):
 
 def test_unsent_delete_then_restore_cancel_out(dc, mp):
     dc.post("/mivport/edits", json={"op": "delete", "place_id": P1, "base_rev": 3})
-    # Not in any bake here: the boat has no copy of the place to hide.
+    # Not in any bake here: there is no local copy of the place to hide.
     assert dc.get("/poi/mivport/local").json()["hide"] == []
     r = dc.post("/mivport/edits", json={"op": "restore", "place_id": P1, "base_rev": 3})
     assert r.json()["item_id"] is None
@@ -394,8 +393,8 @@ def test_unsent_delete_then_restore_cancel_out(dc, mp):
 
 
 def test_nothing_is_hidden_that_the_overlay_cannot_draw(dc, mp):
-    """An OSM place edited with no stored detail on the boat (no position):
-    its baked point stays until mivport's answer gives one."""
+    """An OSM place edited with no stored detail (no position): its baked point stays
+    until mivport's answer gives one."""
     dc.post("/mivport/edits", json={"op": "modify", "place_id": "osm:n7", "set": {"kind": "fuel"}})
     assert dc.get("/poi/mivport/local").json() == {"features": [], "hide": []}
 
@@ -593,7 +592,7 @@ def test_overlay_hide_list_and_detail_merge(runtime, dc, mp, fake):
     assert d["photos"][0]["user"] == "anna"
     assert "created_by" not in d  # a baked place: its creator is mivport's to know
 
-    # A place only the boat knows: it's the boat user's.
+    # A place that exists only locally belongs to the local user.
     pid = _create(dc, name="Fresh")["place_id"]
     fresh = dc.get(f"/poi/mivport/details/local/{pid}").json()
     assert fresh["name"] == "Fresh"

@@ -1,16 +1,12 @@
-// THE ASSEMBLED SETTINGS SURFACE — the one registry, exactly as App.tsx builds it.
+// The assembled settings surface: the one registry, exactly as App.tsx builds
+// it.
 //
-// The other settings tests each prove ONE declaration set in isolation (device.
-// test.ts the device half, boat.test.ts the nav settings, registry.test.ts the
-// index's invariants). Nothing proved the thing the redesign actually turns on:
-// that the device declarations, the boat declarations and every feature's
-// contributions compose into ONE ordered, navigable surface — which is what the
-// shell iterates and therefore what a re-home can silently break.
-//
-// It also pins the CONSOLIDATIONS as facts rather than intentions: Charts absorbs
-// the o-charts login, Datasets absorbs every provider's own data section, and both
-// do it by generic category composition — POI and satellite name a category, they
-// are not named by the core.
+// The other settings tests each prove one declaration set in isolation. This
+// proves that the device declarations, the boat declarations and every
+// feature's contributions compose into one ordered, navigable surface, and
+// that Charts holds the o-charts login and Datasets holds every provider's
+// data by generic category composition: features name a category, the core
+// never names them.
 
 import { describe, expect, test } from "bun:test";
 import {
@@ -47,12 +43,10 @@ const features = createRoot(() => [
   createPoi({ fetch: noFetch }).feature,
   createSatellite({ fetch: noFetch }).feature,
   // The track feature's own "Ship track" section in the same `chart-data`
-  // pane. Here for the composition itself: `createSettingsRegistry` throws on
-  // a duplicate setting id or a section naming a category nobody declared, and
-  // a feature that only ever assembles inside App.tsx would surface that as a
-  // blank screen rather than a red gate. Its fetch is stubbed for the same
-  // reason POI's and satellite's are — it is off by default and would not
-  // fetch anyway, but the seam costs nothing and pins that.
+  // pane. `createSettingsRegistry` throws on a duplicate setting id or a
+  // section naming a category nobody declared, which would otherwise only
+  // surface as a blank screen. Its fetch is stubbed like POI's and
+  // satellite's.
   createTrack({
     settings: () => DEFAULT_SETTINGS,
     fetch: async () => ({ lines: [], recent: [], from: null, to: null, complete: true }),
@@ -61,9 +55,10 @@ const features = createRoot(() => [
 
 const shortcuts = shortcutsSettings({ commands: () => [], custom: () => ({}), setCustom: () => {} });
 
-/** Assembled as App.tsx assembles it. The instruments feature needs a live
- * SignalK client, so its shallow-water section is added directly — it is the
- * one that once landed in the rail by accident (no category named). */
+/**
+ * Assembled as App.tsx assembles it. The instruments feature needs a live
+ * SignalK client, so its shallow-water section is added directly.
+ */
 const reg = createSettingsRegistry<SettingsCtx>(
   [...DEVICE_SETTINGS, ...BOAT_SETTINGS, ...COLLISION_SETTINGS, ...GNSS_SETTINGS, ...SHALLOW_SETTINGS, ...featureSettings(features)],
   [...DEVICE_SECTIONS, shortcuts.section, ...BOAT_SECTIONS, SHALLOW_SECTION, ...featureSettingsSections(features)],
@@ -80,10 +75,9 @@ describe("the assembled settings surface", () => {
     const device = reg.categoriesIn("device").map((c) => c.id);
     const server = reg.categoriesIn("server").map((c) => c.id);
     expect(device.length + server.length).toBe(reg.orderedCategories.length);
-    // Task xpstmort's IA pass: Profiles promoted to first (a profile snapshots
-    // every setting on the tab, not one category's worth); Depth/Display/
-    // Dashboard merged into one "appearance" pane; "overlays" is gone.
-    // The theme editor is a section of "diagnostics" (Developer), not a pane.
+    // Profiles come first (a profile snapshots every setting on the tab);
+    // Depth/Display/Dashboard share one "appearance" pane. The theme editor is
+    // a section of "diagnostics" (Developer), not a pane.
     expect(device).toEqual(["profiles", "appearance", "chart-data", "ais", "shortcuts", "diagnostics"]);
     expect(server).toEqual([
       "charts",
@@ -141,18 +135,13 @@ describe("the assembled settings surface", () => {
     ]);
   });
 
-  // The genericity bar, one step further than a joined category: POI's and
-  // satellite's own "POI data"/"Satellite imagery" list+delete sections
-  // (PoiData.tsx/SatelliteData.tsx) are GONE now, not just folded under this
-  // category — their list/delete capability moved INTO the generic list
-  // itself (DatasetList.tsx's `declared: false` rows), so there is nothing
-  // left for either feature to contribute here. A third provider could still
-  // join this category with its own section; neither of these two needs to
-  // anymore.
+  // POI and satellite contribute no section here: their list and delete live
+  // in the generic list (DatasetList.tsx's `declared: false` rows). A provider
+  // could still join this category with its own section.
   test("Datasets is the generic list (plus Regions) — POI/satellite folded in rather than joining", () => {
     expect(reg.sectionsFor("datasets").map((s) => s.id)).toEqual(["datasets", "regions"]);
-    // Dropping the features changes nothing here now — confirms this pane
-    // was never depending on a feature section to begin with.
+    // Without the features this pane is the same: it depends on no feature
+    // section.
     const core = createSettingsRegistry<SettingsCtx>(
       [...DEVICE_SETTINGS, ...BOAT_SETTINGS],
       [...DEVICE_SECTIONS, ...BOAT_SECTIONS],
@@ -175,8 +164,7 @@ describe("the assembled settings surface", () => {
     expect(reg.settingsFor("display").map((s) => s.id)).not.toContain("satelliteSource");
   });
 
-  // Appearance ("how this screen draws") absorbs the four sections that used to
-  // be four separate rail rows — task xpstmort.
+  // Appearance ("how this screen draws") holds four sections in one pane.
   test("Appearance is Depth, Display and Dashboard, one pane", () => {
     expect(reg.sectionsFor("appearance").map((s) => s.id)).toEqual([
       "depth",

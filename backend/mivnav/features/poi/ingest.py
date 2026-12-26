@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The POI ingest-bake job: fetch -> map -> ``<id>.pmtiles`` -> rescan.
-One background bake at a time, poll-able for status. See
-docs/architecture/poi-ingest.md for the pipeline and the fetch strategy.
+"""The POI ingest-bake job: fetch -> map -> ``<id>.pmtiles`` -> rescan. One
+background bake at a time, poll-able for status.
 
-Implementations (:mod:`mivnav.features.poi.sources`) share everything
-after "a list of point features": the built-in ``overpass`` (Overpass fetch
--> tag map -> country clip -> coastal filter), and any plugin source, which
-gets a :class:`PoiBakeJob` and calls back into the shared tail. See
-:meth:`PoiIngestRunner._bake`.
+Implementations (:mod:`mivnav.features.poi.sources`) share everything after "a list
+of point features": the built-in ``overpass`` (Overpass fetch -> tag map -> country
+clip -> coastal filter), and any other source, which gets a :class:`PoiBakeJob` and
+calls back into the shared tail. See :meth:`PoiIngestRunner._bake`.
 """
 
 from __future__ import annotations
@@ -60,11 +58,11 @@ from mivnav.search import SearchIndex, SearchRecord
 
 log = logging.getLogger(__name__)
 
-# Internal vector-layer id, stays "pois" regardless of region; the region
-# lives in the file stem instead (see region_set_id).
+# Internal vector-layer id, the same for every region; the region lives in the file
+# stem (see region_set_id).
 POI_LAYER = "pois"
 
-# Module constant so a test can shrink it rather than wait real seconds.
+# A module constant so a test can shrink it.
 FETCH_HEARTBEAT_S = 10.0
 
 Feature = tuple[float, float, dict]
@@ -99,8 +97,7 @@ def _keep_coastal_land(
     features: list[tuple[float, float, dict]],
     km: float = COAST_BUFFER_KM,
 ) -> list[tuple[float, float, dict]]:
-    """Drop everything not within ``km`` of the coast — every kind alike
-    (see docs/architecture/poi-ingest.md for why no exemptions remain)."""
+    """Drop everything not within ``km`` of the coast, every kind alike."""
     if not features:
         return features
     lons = [lon for lon, _, _ in features]
@@ -137,15 +134,13 @@ def _ring_bbox(ring) -> BBox:
 
 
 def cull_to_country(features: list[Feature], iso: str) -> list[Feature]:
-    """The world-index features belonging to country ``iso``: the same loose
-    border clip the Overpass bbox-fallback uses (:func:`clip_features`: inside,
-    or within ``COUNTRY_CLIP_BUFFER_KM`` of any ring), with the SAME result
-    but prefiltered by the buffer-grown country bbox, then per polygon/ring
-    by bounding box. The country bbox alone is useless for a country spanning
-    the antimeridian (US, RU, FJ: -180..180), and the per-edge distance test
-    is the cost — a world index is ~120k points, so each point only meets the
-    rings it could be near. Measured on a 110,839-row index (dev box): DK
-    ~0.3 s, GR ~0.9 s, US ~16 s (US was >160 s with the country bbox alone)."""
+    """The world-index features belonging to country ``iso``: the same loose border
+    clip as :func:`clip_features`, with the same result, but prefiltered by the
+    buffer-grown country bbox and then per polygon/ring by bounding box. The country
+    bbox alone is useless for a country spanning the antimeridian (US, RU, FJ:
+    -180..180), and the per-edge distance test is the cost: a world index is ~120k
+    points, and US takes ~16 s this way against >160 s without the ring boxes.
+    """
     geom = countries.country_polygon(iso)
     km = COUNTRY_CLIP_BUFFER_KM
     polygons = [(_ring_bbox(poly[0]), poly) for poly in geom if poly and poly[0]]
@@ -169,18 +164,19 @@ def cull_to_country(features: list[Feature], iso: str) -> list[Feature]:
 
 
 def cull_to_bboxes(features: list[Feature], bboxes: tuple[BBox, ...]) -> list[Feature]:
-    """Keep a feature iff it lies in ANY of ``bboxes`` — the gaps between a
-    multi-box region's boxes are culled, unlike its enclosing bbox."""
+    """Keep a feature iff it lies in any of ``bboxes`` — the gaps between a multi-box
+    region's boxes are culled, unlike its enclosing bbox.
+    """
     return [f for f in features if any(_in_bbox(f[0], f[1], b) for b in bboxes)]
 
 
 def content_hash(features: list[Feature], cfg: PoiConfig, version: object = 0) -> str:
     """sha256 of exactly what the tile/search/sidecar tail would consume: the
-    features plus the zooms and the caller's own bake ``version`` (bump it
-    when what a given feature list turns INTO changes). A source whose fetch
-    is bigger than one region (a world index, culled locally) hashes the
-    CULLED features, so the hash only changes when this region's points do —
-    see :meth:`PoiBakeJob.unchanged`."""
+    features plus the zooms and the caller's own bake ``version`` (bump it when what
+    a given feature list turns into changes). A source whose fetch is bigger than
+    one region hashes the culled features, so the hash only changes when this
+    region's points do. See :meth:`PoiBakeJob.unchanged`.
+    """
     payload = json.dumps(
         [version, POI_LAYER, cfg.min_zoom, cfg.max_zoom, features],
         sort_keys=True,
@@ -191,20 +187,18 @@ def content_hash(features: list[Feature], cfg: PoiConfig, version: object = 0) -
 
 def _search_records(features: list[tuple[float, float, dict]]) -> list[SearchRecord]:
     """The baked features, reshaped for the shared search index. ``id`` is a
-    per-batch key only (kind + rounded coordinate, no OSM id; a plugin
-    source's own ``ref`` where it has one)
-    — enough since :meth:`SearchIndex.rebake` replaces the whole region each
-    time — made unique within the batch by a ``#2``, ``#3``… suffix."""
+    per-batch key only (kind + rounded coordinate, or a source's own ``ref``), since
+    :meth:`SearchIndex.rebake` replaces the whole region each time; made unique
+    within the batch by a ``#2``, ``#3``… suffix.
+    """
     seen: dict[str, int] = {}
     records: list[SearchRecord] = []
     for lon, lat, props in features:
         # A plugin source's feature may have a stable id (``ref``); Overpass ones don't.
         base = props.get("ref") or f"{props['kind']}-{lon:.6f}-{lat:.6f}"
-        # The id is the search table's PRIMARY KEY, and kind+coordinate is
-        # NOT unique in real OSM data: stacked duplicate nodes, a node on a
-        # way's centre (the "Denmark 2026" box has 7 such pairs, e.g. two
-        # "Flua Pizza" restaurant nodes on one spot). One collision used to
-        # fail the whole bake with "UNIQUE constraint failed: records.id".
+        # The id is the search table's primary key, and kind+coordinate is not
+        # unique in real OSM data: stacked duplicate nodes, a node on a way's
+        # centre.
         n = seen.get(base, 0) + 1
         seen[base] = n
         records.append(
@@ -278,9 +272,9 @@ class _Beat:
 
 
 class PoiIngestRunner(IngestRunner[JobStatus]):
-    """One background POI bake at a time; status is poll-able. Config is
-    read fresh at each bake start, so a ``PATCH /config`` edit needs no
-    restart — see docs/architecture/poi-ingest.md."""
+    """One background POI bake at a time; status is poll-able. Config is read fresh
+    at each bake start, so a ``PATCH /config`` edit needs no restart.
+    """
 
     status_cls = JobStatus
     busy_error = PoiIngestError
@@ -307,13 +301,13 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
         # None-able so the runner stays constructible from a store alone
         # (search indexing then simply skipped).
         self._search_index = search_index
-        # Set ONLY by the generic-dataset factory; overrides the region-derived
-        # file id — see docs/architecture/poi-ingest.md (`_dataset_id`).
+        # Set only by the generic-dataset factory; overrides the region-derived file
+        # id.
         self._dataset_id = dataset_id
-        # Called after every successful bake: the generic-dataset runner bakes
-        # into its OWN per-dataset PoiStore, so the store /poi/catalog serves
-        # from (the provider root) must be told separately, or a fresh set
-        # stays invisible until that store's rate-limited rescan.
+        # Called after every successful bake: the generic-dataset runner bakes into
+        # its own per-dataset PoiStore, so the store /poi/catalog serves from (the
+        # provider root) must be told separately, or a fresh set stays invisible
+        # until that store's rate-limited rescan.
         self._on_published = on_published
         # The whole current Config, snapshotted per bake for a plugin source
         # (its own settings live in ``Config.plugins``). None-able like
@@ -322,8 +316,9 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
 
     @property
     def default_bbox(self) -> BBox:
-        """The bbox a bake uses when none is given — the FIRST configured
-        region, read fresh from the current boat-wide regions list."""
+        """The bbox a bake uses when none is given — the first configured region, read
+        fresh from the current boat-wide regions list.
+        """
         return self._regions()[0].bbox
 
     def ingest(
@@ -336,20 +331,19 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
         params: BaseModel | None = None,
         name: str | None = None,
     ) -> None:
-        """Start a background bake. Returns immediately. Fetch is EITHER a
-        country OR an explicit ``bbox``, never both; with neither,
-        ``regions[0]`` is used. Config is snapshotted here, at job start.
+        """Start a background bake. Returns immediately. Fetch is either a country
+        or an explicit ``bbox``, never both; with neither, ``regions[0]`` is used.
+        Config is snapshotted here, at job start.
 
-        ``name`` is the set's display name (sidecar, catalog, progress) when
-        the caller knows it — the generic dataset trigger passes its region's
-        name, since it hands over an explicit ``bbox`` that would otherwise
-        bake as the nameless ``"Custom"`` fallback. It never changes the set
-        id (the dataset id, or the region/country-derived one).
+        ``name`` is the set's display name (sidecar, catalog, progress); without it
+        an explicit ``bbox`` bakes as ``"Custom"``. It never changes the set id (the
+        dataset id, or the region/country-derived one).
 
-        ``implementation`` picks the source (``None`` = Overpass; an unknown
-        value raises :class:`ValueError`). ``bboxes`` (a bbox region's
-        individual boxes) and ``params`` (the dataset's params, already
-        validated) only matter to a plugin source."""
+        ``implementation`` picks the source (``None`` = Overpass; an unknown value
+        raises :class:`ValueError`). ``bboxes`` (a bbox region's individual boxes)
+        and ``params`` (the dataset's params, already validated) only matter to a
+        non-Overpass source.
+        """
         if bbox is not None and country is not None:
             raise PoiIngestError("give either a bbox or a country, not both")
         impl = resolve_implementation(implementation)
@@ -372,9 +366,9 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
             # An explicit bbox with no named region — a stable fallback set.
             set_id, name = CUSTOM_SET_ID, name or CUSTOM_SET_NAME
         if self._dataset_id is not None:
-            # The generic /datasets/{id}/ingest path: the archive must be
-            # addressed by the dataset's OWN id, not the region's — `name`
-            # (the region's display name) still drives the UI label.
+            # The generic /datasets/{id}/ingest path: the archive must be addressed
+            # by the dataset's own id, not the region's; `name` still drives the UI
+            # label.
             set_id = self._dataset_id
         target = _BakeTarget(
             set_id=set_id,
@@ -403,12 +397,12 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
     @contextmanager
     def _heartbeat(self, label: str = "fetching", current: int = 0, total: int = 0) -> Iterator[_Beat]:
         """Tick the fetch stage's ``task`` with elapsed seconds while the body
-        blocks on one big response (Overpass sends nothing until the whole
-        reply is ready; a plugin's world index may be one big body), so the UI shows
-        life instead of a counter stuck at 0. ``label``/``current``/``total``
-        let a tiled Overpass fetch keep its "tile i/n" while ticking. The
-        yielded :class:`_Beat` re-labels it mid-wait (an Overpass retry:
-        "tile 8/8: Overpass busy (504) at …, retry 2/4 in 60s")."""
+        blocks on one big response (Overpass sends nothing until the whole reply is
+        ready), so the UI shows life. ``label``/``current``/``total`` let a tiled
+        fetch keep its "tile i/n" while ticking. The yielded :class:`_Beat`
+        re-labels it mid-wait (an Overpass retry: "tile 8/8: Overpass busy (504) at
+        …, retry 2/4 in 60s").
+        """
         beat = _Beat(self, label, current, total)
         stop = threading.Event()
         thread = threading.Thread(target=self._fetch_heartbeat, args=(stop, beat), daemon=True)
@@ -416,9 +410,8 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
         try:
             yield beat
         finally:
-            # JOIN before the next stage's `_progress` call — a late heartbeat
-            # tick would stomp "mapping to POI features" back to a stale
-            # "fetching… Ns".
+            # Join before the next stage's `_progress` call — a late heartbeat tick
+            # would stomp "mapping to POI features" back to a stale "fetching… Ns".
             stop.set()
             thread.join()
 
@@ -429,7 +422,8 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
         urls = cfg.overpass_urls()
         fallbacks = f" (fallbacks: {', '.join(urls[1:])})" if len(urls) > 1 else ""
         self._log(f"fetching {target.name!r} from {urls[0]}{fallbacks}")
-        # Three-way fetch strategy — see docs/architecture/poi-ingest.md.
+        # Three fetch strategies: a country by area query, a country by bounding box
+        # plus clip, or explicit boxes.
         clip_iso: str | None = None
         try:
             # Module-qualified so tests can monkeypatch overpass.fetch_pois*.
@@ -459,7 +453,8 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
         self._log(f"mapped {len(features)} POI features")
 
         if clip_iso is not None:
-            # Fetched a rectangle full of neighbours + ocean; clip to the border.
+            # Fetched a rectangle including neighbours and ocean; clip to the
+            # border.
             self._progress(0, len(features), task=f"clipping to {clip_iso} border")
             features = clip_features(
                 features,
@@ -476,8 +471,9 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
         return features
 
     def _retry_reporter(self, beat: _Beat) -> Callable[[str], None]:
-        """An ``on_retry`` hook: the notice goes to the job log AND, at once,
-        to the fetch's progress text (so a 60 s busy wait reads as one)."""
+        """An ``on_retry`` hook: the notice goes to the job log and, at once, to the
+        fetch's progress text (so a 60 s busy wait reads as one).
+        """
 
         def report(msg: str) -> None:
             self._log(msg)
@@ -488,22 +484,21 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
     def _fetch_bbox_tiled(
         self, bboxes: tuple[BBox, ...], urls: tuple[str, ...], target: _BakeTarget
     ) -> list[dict]:
-        """One Overpass bbox fetch per :func:`overpass.split_bbox` tile of each
-        box (so the gaps between a region's boxes are never fetched), in turn, merged and deduped by OSM ``(type, id)`` (tiles share edges,
-        and a way straddling one comes back from both). A small box is one
-        tile, i.e. exactly the single request it always was. Cancel-aware
-        between tiles; any tile failing (after every server's retries —
-        :func:`overpass.fetch_from`) fails the bake — a set with a hole in it
-        is worse than the last good one, which stays in place.
+        """One Overpass bbox fetch per :func:`overpass.split_bbox` tile of each box
+        (so the gaps between a region's boxes are never fetched), in turn, merged
+        and deduped by OSM ``(type, id)`` (tiles share edges, and a way straddling
+        one comes back from both). Cancel-aware between tiles; any tile failing
+        after every server's retries (:func:`overpass.fetch_from`) fails the bake:
+        the last good set, which stays in place, is better than one with a hole in
+        it.
 
-        Servers: each tile starts on the server that answered the previous
-        one, so a busy primary is not re-tried first for every tile.
+        Each tile starts on the server that answered the previous one, so a busy
+        primary is not re-tried first for every tile.
 
-        Resume (docs/architecture/poi-overpass-fetch.md): the tiles fetched
-        so far are kept, and on failure (or cancel) written to the set's
-        resume file; the next bake of this set re-uses the ones still fresh
-        and fetches only the rest. Measured on the boat: a "Denmark" bake
-        lost 7 fetched tiles to one tile's 504s."""
+        On failure or cancel the tiles fetched so far are written to the set's
+        resume file; the next bake re-uses the ones still fresh and fetches only the
+        rest.
+        """
         tiles = list(dict.fromkeys(t for b in bboxes for t in overpass.split_bbox(b)))
         n = len(tiles)
         if n > 1:
@@ -616,7 +611,7 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
         self._update(tile_count=tile_count)
         self._log(f"wrote {tile_count} tiles to {out.name}")
 
-        # Written after the archive: a bake that fails before this leaves no
+        # Written after the archive, so a bake that fails before this leaves no
         # half-labelled set.
         self._write_sidecar(target, content_hash)
 
@@ -629,10 +624,9 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
                     "poi", target.set_id, _search_records(features), updated_at=time.time()
                 )
             except Exception as e:  # noqa: BLE001 — search is secondary to the map
-                # The tiles and sidecar are already written: failing the bake
-                # here would report an error for a set that is on disk and
-                # (after the next rescan) on the map anyway, and never publish
-                # it now. Search is a side index; say so and carry on.
+                # The tiles and sidecar are already written, so failing the bake
+                # here would report an error for a set that is on disk. Search is a
+                # side index: log it and carry on.
                 log.exception("POI search indexing failed for %s", target.set_id)
                 self._log(
                     f"warning: search indexing failed ({e}); the POIs are on the map "
@@ -642,19 +636,18 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
                 self._progress(len(features), len(features))
                 self._log(f"indexed {len(features)} features for search")
 
-        # A set re-baked from another source: that source's extra files
-        # (details, photos…) would only be stale disk use. Only now — until
-        # this publish the old archive was still served and its files still
-        # used, and a bake that failed before this point must leave them.
+        # A set re-baked from another source: that source's extra files (details,
+        # photos…) are stale. Only now, because until this publish the old archive
+        # was still served and a failed bake must leave them.
         self._remove_leftovers(target)
 
         # The new archive is in the scanned dir; force the store to pick it up.
         self._published(target)
 
     def _remove_leftovers(self, target: _BakeTarget) -> None:
-        """Delete files other sources keep beside this set (user decision:
-        switched source -> deleted, not kept). Best effort: the new set is
-        already on disk, so a failure is a warning, not a failed bake."""
+        """Delete files other sources keep beside this set. Best effort: the new set
+        is already on disk, so a failure is a warning, not a failed bake.
+        """
         try:
             removed, freed = self.store.remove_source_files(
                 self.store.root, target.set_id, keep=target.implementation
@@ -679,16 +672,17 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
 
 
 class PoiBakeJob:
-    """What a plugin :class:`~mivnav.features.poi.sources.PoiSource`'s
-    ``bake`` gets: the target, the current ``poi`` config, the shared HTTP
-    client, progress/log/cancel plumbing, and the shared publish tail.
+    """What a :class:`~mivnav.features.poi.sources.PoiSource`'s ``bake`` gets: the
+    target, the current ``poi`` config, the shared HTTP client, progress/log/cancel
+    plumbing, and the shared publish tail.
 
     A typical bake: :meth:`fetching`, fetch (inside :meth:`heartbeat` while
     one long request blocks), map to ``(lon, lat, props)`` features whose
     props carry ``src = <source id>``, :meth:`cull_to_region`, then
     :meth:`write_set` (or :meth:`keep_existing` when :meth:`unchanged`), and
     finally any post-publish passes of its own, with :meth:`check_cancel` /
-    :meth:`wait` between requests. Raise :class:`PoiIngestError` to fail."""
+    :meth:`wait` between requests. Raise :class:`PoiIngestError` to fail.
+    """
 
     def __init__(
         self, runner: PoiIngestRunner, target: _BakeTarget, cfg: PoiConfig, app_config: Any = None

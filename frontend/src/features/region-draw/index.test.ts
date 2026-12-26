@@ -1,19 +1,17 @@
 /**
- * region-draw — the map's two-tap-per-box rectangle drawer for the Regions
- * settings section (kolmnrsk). Asserted with no DOM and no map, the same
- * split `features/measure/measure.test.ts` uses: taps go in as lng/lat, the
- * model comes out.
+ * region-draw: the map's two-tap-per-box rectangle drawer for the Regions
+ * settings section. Asserted with no DOM and no map, like
+ * `features/measure/measure.test.ts`: taps go in as lng/lat, the model comes
+ * out.
  *
- * Covers the real-usage TESTED feedback this file's own header documents:
- *   1. the mode is `hidden` — registered, but not a tool-stack button;
- *   2. a session accumulates MULTIPLE boxes before "Done" ends it, rather
- *      than exiting after the first;
- *   3. `existing` boxes ride through `start` for the overlay to draw as
- *      context, and are never touched by drawing;
- *   4. "Done" fires `onDone` exactly once, with every committed box, and
- *      only when there is at least one — an empty "Done" behaves like
- *      "Cancel"; "Cancel" never fires `onDone` at all, even with boxes
- *      already committed.
+ * Covers:
+ * 1. the mode is `hidden`: registered, but not a tool-stack button;
+ * 2. a session accumulates multiple boxes before "Done" ends it;
+ * 3. `existing` boxes ride through `start` for the overlay to draw as context,
+ *    and are never touched by drawing;
+ * 4. "Done" fires `onDone` exactly once, with every committed box, and only
+ *    when there is at least one; "Cancel" never fires `onDone`, even with
+ *    boxes already committed.
  */
 
 import { describe, expect, test } from "bun:test";

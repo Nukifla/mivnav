@@ -1,25 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``GET /storage`` — everything mivnav keeps on disk, grouped, plus how
-full the disk under ``data_root`` is.
+"""``GET /storage``: everything mivnav keeps on disk, grouped, plus how full the
+disk under ``data_root`` is.
 
-``GET /datasets`` only sizes DECLARED (and orphan poi/satellite) datasets,
-so a Storage view built on it alone missed most of the disk: o-charts/FNC
-chart sets nobody declared, the routing graphs (several GB
-each), the track history, and every XDG cache. This walks each location mivnav writes
-to exactly once:
+``GET /datasets`` only sizes datasets. This walks each location mivnav writes to
+exactly once:
 
-- datasets — straight from ``list_datasets`` (so sizes match the dataset
-  list, including live-cache occupancy and the search-index row share),
-  grouped by the dataset's per-implementation label ("POI (OSM)" and a
-  plugin source's label are separate rows, not one "POI");
-- anything else under a dataset provider's directory that no dataset entry
-  covers (an undeclared chart set, a stray archive) — into that provider's
-  group, so nothing under ``data_root`` goes uncounted;
-- the non-dataset directories under ``data_root`` (track, a feature's own
-  directory declared through ``Feature.cache_dirs``, other);
-- caches and logs outside ``data_root`` — skipping a live cache a declared
-  live-cache dataset already counts, and only the search index's
-  UNATTRIBUTED remainder (the attributed share is in the datasets' sizes).
+- datasets, straight from ``list_datasets`` so sizes match, grouped by the
+  per-implementation label;
+- anything else under a dataset provider's directory (an undeclared chart set, a
+  stray archive), into that provider's group;
+- the non-dataset directories under ``data_root`` (track, a feature's own directory
+  declared through ``Feature.cache_dirs``, other);
+- caches and logs outside ``data_root``, skipping a live cache a declared live-cache
+  dataset already counts, and only the part of the search index not attributed to a
+  dataset.
 """
 
 from __future__ import annotations

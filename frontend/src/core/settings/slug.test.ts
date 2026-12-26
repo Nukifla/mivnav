@@ -1,9 +1,7 @@
 /**
- * The shared id-derivation rule dataset ids and region ids both use — see
- * the module docstring in `slug.ts` for why one rule serves both. Fuller
- * coverage of the fold/case/collapse behaviour lives here; `DatasetList.
- * test.ts`'s `slugifyDatasetName`/`dedupeDatasetId` describes are thin
- * wrappers over these and are left in place for their existing call sites.
+ * The id-derivation rule dataset ids and region ids share: see `slug.ts`.
+ * `DatasetList.test.ts`'s `slugifyDatasetName`/`dedupeDatasetId` tests are thin
+ * wrappers over these.
  */
 
 import { describe, expect, test } from "bun:test";

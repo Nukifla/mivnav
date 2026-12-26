@@ -1,6 +1,6 @@
-// One settings context, replacing two incompatible registries (device/boat)
-// that were never merged. DeviceCtx/BoatCtx stay separate types — the
-// intersection SettingsCtx is what every descriptor is declared against.
+// One settings context for both device and server settings. DeviceCtx/BoatCtx
+// stay separate types; every descriptor is declared against the intersection,
+// SettingsCtx.
 
 import type { Accessor } from "solid-js";
 import type { ChartSet } from "../catalog";
@@ -11,7 +11,7 @@ import type { ChartSettings } from "../style/settings";
 import type { DatasetParamsRegistry } from "./datasetParams";
 import type { BBox, RegionDraft } from "./regions";
 
-/** Live inputs a DEVICE setting's read/write closes over. Built once over
+/** Live inputs a device setting's read/write closes over. Built once over
  * live getters, so every field re-reads its reactive source on touch. */
 export interface DeviceCtx {
   settings: ChartSettings;
@@ -36,19 +36,23 @@ export interface DeviceCtx {
   applyLayout: (blob: unknown) => void;
 }
 
-/** The DeviceCtx twin for BOAT settings. `cfg` is the ONE controller every
- * boat setting reads/writes; `signalkStatus` is the BACKEND's link state,
+/** The DeviceCtx twin for boat settings. `cfg` is the one controller every
+ * boat setting reads/writes; `signalkStatus` is the backend's link state,
  * not this browser's. */
 export interface BoatCtx {
   cfg: ServerConfigController;
   signalkStatus: SignalKStatus;
-  /** Draw bounding boxes for "Regions" (kolmnrsk): closes Settings, enters
-   * `region-draw` mode, calls back with every committed box, reopens
-   * Settings. Absent under `bun test` (no map, no modes). */
+  /**
+   * Draw bounding boxes for "Regions": closes Settings, enters `region-draw`
+   * mode, calls back with every committed box, reopens Settings. Absent under
+   * `bun test` (no map, no modes).
+   */
   regionDraw?: (existing: readonly BBox[], onDone: (boxes: BBox[]) => void) => void;
-  /** Stage the unsaved region form around a draw session (kolmnrsk). Drawing closes Settings, which
-   * unmounts `RegionListSection`, so this lives in App.tsx instead;
-   * `takeDrawnRegion` picks it back up once Settings reopens. */
+  /**
+   * Stage the unsaved region form around a draw session. Drawing closes
+   * Settings, which unmounts `RegionListSection`, so this lives in App.tsx
+   * instead; `takeDrawnRegion` picks it back up once Settings reopens.
+   */
   stageDrawnRegion?: (draft: RegionDraft) => void;
   /** Read-and-clear (one-shot, so a later Settings open never resurrects a
    * stale draft), called once on `RegionListSection` mount. */
@@ -59,8 +63,10 @@ export interface BoatCtx {
  * against — `onCatalogChanged`/`datasetParams` exist because core boat
  * sections are registry entries now too, not hardcoded shell children. */
 export interface SettingsCtx extends DeviceCtx, BoatCtx {
-  /** Something installed, baked or deleted the boat's chart/dataset catalog —
-   * the shell drops its chart tile cache and refetches. */
+  /**
+   * Something installed, baked or deleted the chart/dataset catalog — the shell
+   * drops its chart tile cache and refetches.
+   */
   onCatalogChanged: () => void;
   /** Every feature's `settings.datasetParams` — the dataset list's per-provider
    * params sub-form registry (`chrome/feature.ts` `featureDatasetParams`). */

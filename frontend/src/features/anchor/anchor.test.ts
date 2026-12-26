@@ -1,11 +1,10 @@
 /**
- * The anchor watch as a feature (anchor.md). The plugin decides whether the
- * boat is dragging; these lock in how its verdict reaches the chrome — the
- * alarm band, the universal ACK, the sound, the chart — and that nothing
- * here second-guesses it.
+ * The anchor watch as a feature. The SignalK plugin decides whether the boat
+ * is dragging; these lock in how its verdict reaches the chrome (alarm band,
+ * universal ACK, sound, chart) and that nothing here second-guesses it.
  *
- * DOM-free: the control card's `render` is asserted wired, not mounted.
- * NB: needs `--conditions=browser` (the `test` script).
+ * DOM-free: the control card's `render` is asserted wired, not mounted. NB:
+ * needs `--conditions=browser` (the `test` script).
  */
 
 import { createRoot, createSignal } from "solid-js";
@@ -212,7 +211,7 @@ describe("the alarm band", () => {
     t.dispose();
   });
 
-  test("a dead link can't alarm (invariant #6) — the plugin and MFD still do", () => {
+  test("a dead link can't alarm — the plugin and MFD still do", () => {
     const t = build({ anchor: { ...DOWN, alarm: EMERGENCY } });
     t.setStatus("connecting");
     expect(urgencyOf(t.watch)).toBe("none");

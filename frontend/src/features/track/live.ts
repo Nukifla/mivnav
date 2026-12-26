@@ -1,7 +1,7 @@
 // The track's live tail: own-ship positions from the SignalK stream, drawn on
 // the end of the recent line between polls, so the track follows the boat
 // instead of trailing it by a poll period plus the history plugin's lag. Pure:
-// no signals, no clock — `index.ts` feeds it. See docs/architecture/track-client.md.
+// no signals, no clock; `index.ts` feeds it.
 
 import type { Track, TrackCoordinate } from "./client";
 
@@ -41,8 +41,8 @@ export function appendLive(tail: readonly LivePoint[], p: LivePoint): readonly L
   if (prev) {
     const d = distanceM(prev.c, p.c);
     // Every new fix, however close: the line ends where the boat is, and a
-    // boat at rest drawing over itself is fine (user: "i do not care about
-    // lots of lines in the same spot"). Only a repeat of the same fix is skipped.
+    // boat at rest drawing over itself is fine. Only a repeat of the same fix
+    // is skipped.
     if (d === 0) return tail;
     if (d > GLITCH_MIN_M && d > MAX_SPEED_MS * Math.max((p.t - prev.t) / 1000, 1)) return tail;
   }

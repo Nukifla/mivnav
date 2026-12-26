@@ -1,68 +1,26 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §3.2's region-wide authority resolution: **finest cell wins**, decided
-//! once per artifact region rather than once per rendered tile.
+//! Region-wide authority resolution: the finest cell wins, decided once per artifact
+//! region rather than once per rendered tile.
 //!
-//! The artifact is built over its *own* grid (§4.1's resolution ladder,
-//! fixed cell-count tiles — not the MVT pyramid), so "which cell is
-//! authoritative over this piece of ground" has to be answered at that
-//! grid, in world coordinates. But it must be answered by the **same rule**
-//! the tiler already uses, or the routing artifact and the chart the
-//! mariner is looking at disagree about which chart is in charge of a
-//! stretch of water — the exact class of defect `mvt::select`'s own history
-//! is a list of (#vzvprkqo, #ymwnqnmr).
+//! The policy (finest tier first, only a strictly finer tier may silence, a bare extent
+//! box is not evidence, a cell without coverage is always kept) is
+//! [`crate::mvt::select::authority_with`], shared with the tiler so the artifact and the
+//! drawn chart agree on which cell is in charge. This module supplies the geometry:
 //!
-//! So this module supplies geometry, not policy. The policy —
-//! finest-tier-first ordering, "only a strictly finer tier may silence",
-//! "a bare extent box is not evidence", "a `coverage is None` cell is kept
-//! unconditionally" — is [`crate::mvt::select::authority_with`], shared
-//! verbatim with the tiler. Read that function's own docs (and
-//! [`authority`](crate::mvt::select)'s, above it) for *why* each of those
-//! rules exists; none of it is restated here, because there is only one
-//! copy of it.
-//!
-//! # Judgment calls (stated, per this tree's convention)
-//!
-//! * **World-space ring differencing, not [`crate::mvt::mask::TileMask`].**
-//!   The tiler's residual test (`coverage_has_residual_in_tile`) clips
-//!   coverage to one MVT tile and rounds every vertex onto that tile's
-//!   integer pixel grid — the right thing when the answer's only consumer
-//!   is a tile that will be drawn at that quantization, and the wrong thing
-//!   here: at overview zoom one MVT unit is tens of metres, and this
-//!   artifact's finest ladder level is metres. [`has_residual_in_region`]
-//!   therefore differences the raw `Coverage` rings at full world precision
-//!   against an arbitrary world-coordinate [`Extent`], the same way
-//!   `routing::hazards::clip_to_authority` already clips a hazard union to
-//!   the ground finer charts vouch for.
-//!
-//! * **One ring at a time, folded.** Not a stylistic choice:
-//!   `clip_to_authority`'s own docs record a measured `i_overlay`
-//!   non-monotonicity (#owqqcdqe, found live at Grenen) where handing the
-//!   engine many real, edge-to-edge-tiling coverage rings *at once* — as a
-//!   difference subtrahend or pre-unioned — produced a result that got
-//!   *less* clipped as more rings joined the set, which is impossible for a
-//!   correct set difference. `(A − B) − C == A − (B ∪ C)` by plain set
-//!   algebra, so folding one small subtrahend at a time computes the
-//!   identical answer while never asking the overlay engine to reason about
-//!   more than two polygons at once. This pass runs over a whole chart set,
-//!   which is precisely the input size that triggered it.
-//!
-//! * **Only the tier-ordering core of `mvt::select` is reused** — not its
-//!   Phase-1 coverage completion, Phase-2 detail equalization, `rescued`
-//!   handling, SCAMIN donor pool or cell cap. Those exist to make a
-//!   *rendered* tile look right at a chosen display zoom (a rendering-LOD
-//!   concern); the artifact has no display zoom and no styling, it has
-//!   ground truth and a resolution ladder chosen by §4.1's own rules.
-//!
-//! * **The tier key is the tiler's, by call and not by convention.**
-//!   [`RegionCell::from_meta`] derives `max_zoom` with
-//!   [`crate::mvt::zoom_range_for_scale`] — the one function the whole tree
-//!   already derives it with (the backend's `_cell_info` in
-//!   `mivnav/features/ocharts/sets.py` calls the same one through pyo3, and
-//!   that is where the `max_zoom` handed to `mvt::select` comes from). §3.2
-//!   asks for this equality to be *asserted*, not assumed; a test below
-//!   pins it against real fixture metadata.
+//! - **World-space rings, not [`crate::mvt::mask::TileMask`].** The tiler rounds
+//!   coverage onto one tile's pixel grid, which is tens of metres at overview zoom; the
+//!   artifact's finest level is metres.
+//! - **One ring at a time, folded.** `i_overlay` can return a less clipped result when
+//!   given many edge-to-edge coverage rings at once (see
+//!   `routing::hazards::clip_to_authority`). `(A − B) − C == A − (B ∪ C)`, so folding
+//!   small subtrahends gives the same answer.
+//! - **Only the tier ordering of `mvt::select` is reused.** Its coverage completion,
+//!   detail equalization, SCAMIN donors and cell cap serve rendering at a zoom level,
+//!   which the artifact does not have.
+//! - **The tier key is the tiler's.** [`RegionCell::from_meta`] derives `max_zoom` with
+//!   [`crate::mvt::zoom_range_for_scale`]; a test pins it.
 
 use geo::BooleanOps;
 
@@ -72,46 +30,30 @@ use crate::model::{Cell, CellMeta};
 use crate::mvt::select::CellDesc;
 use crate::routing::hazards::geo_ring;
 
-/// One candidate cell for the region-wide pass, owning its coverage.
-///
-/// [`CellDesc`] only *borrows* name and coverage (it is `Copy`, built per
-/// tile on the serve path from data the caller already holds). The artifact
-/// build has no such caller: it decodes cells and derives coverage itself,
-/// so something has to own the result. Build a `Vec<RegionCell>` once for
-/// the chart set, then hand [`cell_descs`] to [`region_authority`] for every
-/// region.
+/// One candidate cell for the region-wide pass, owning its coverage ([`CellDesc`] only
+/// borrows it). Build a `Vec<RegionCell>` once for the chart set, then hand
+/// [`cell_descs`] to [`region_authority`] for every region.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RegionCell {
-    /// Dataset name — the last sort tiebreak, so the output order is
-    /// deterministic (§13.1 depends on that).
+    /// Dataset name: the last sort tiebreak, so the output order is deterministic.
     pub name: String,
     /// Compilation scale denominator (CSCL).
     pub scale: u32,
-    /// The cell's native zoom — its **detail tier**. See
-    /// [`RegionCell::from_meta`] for why it is derived, never chosen.
+    /// The cell's native zoom, its detail tier. See [`RegionCell::from_meta`].
     pub max_zoom: u8,
-    /// The cell's declared coverage, or `None` when it declared none (an
-    /// absence of information: such a cell can neither be silenced nor
-    /// silence others — `mvt::select::authority`'s rule, unchanged).
+    /// The cell's declared coverage, or `None` when it declared none; such a cell can
+    /// neither be silenced nor silence others.
     pub coverage: Option<Coverage>,
 }
 
 impl RegionCell {
-    /// From a cell's metadata plus a coverage the caller already has.
+    /// From a cell's metadata plus a coverage the caller already has, usually the OSENC
+    /// `CELL_COVR`/`CELL_NOCOVR` block from a header-only read
+    /// ([`crate::osenc::read_header`]), which is what the tiler uses too.
     ///
-    /// The coverage a real chart cell arrives with is the OSENC
-    /// `CELL_COVR`/`CELL_NOCOVR` block, available from a *header-only* read
-    /// ([`crate::osenc::read_header`]) without decoding the cell — which is
-    /// exactly what the serve path passes to `mvt::select`, so passing it
-    /// here keeps the two passes reasoning about identical inputs. Use
-    /// [`from_cell`](Self::from_cell) only when all you have is a decoded
-    /// cell.
-    ///
-    /// `max_zoom` is [`crate::mvt::zoom_range_for_scale`]`(scale).1` — the
-    /// crate's single derivation of a compilation scale's native zoom,
-    /// reused rather than reimplemented. If this ever stops matching what
-    /// the tiler feeds `mvt::select`, the artifact's notion of "finer" and
-    /// the chart's diverge silently, so it is pinned by a test.
+    /// `max_zoom` is [`crate::mvt::zoom_range_for_scale`]`(scale).1`. It must match what
+    /// the tiler feeds `mvt::select`, or the artifact and the chart disagree about which
+    /// cell is finer.
     pub fn from_meta(meta: &CellMeta, coverage: Option<Coverage>) -> RegionCell {
         RegionCell {
             name: meta.name.clone(),
@@ -121,10 +63,8 @@ impl RegionCell {
         }
     }
 
-    /// From a decoded cell alone, taking coverage from its `M_COVR`
-    /// features ([`crate::coverage::cell_coverage`]) — the other half of
-    /// the same fact (see [`crate::osenc`]'s module docs), for callers that
-    /// never did a header read.
+    /// From a decoded cell alone, taking coverage from its `M_COVR` features
+    /// ([`crate::coverage::cell_coverage`]), for callers that did no header read.
     pub fn from_cell(cell: &Cell) -> RegionCell {
         RegionCell::from_meta(&cell.meta, cell_coverage(cell))
     }
@@ -145,22 +85,13 @@ pub fn cell_descs(cells: &[RegionCell]) -> Vec<CellDesc<'_, Coverage>> {
         .collect()
 }
 
-/// v3 §3.2's authority pass at the artifact's own region-wide grid,
-/// sharing `mvt::select`'s tier-ordering core
-/// ([`crate::mvt::select::authority_with`]) so "assert equality against the
-/// tiler" is a real, testable claim.
+/// The authority pass over `extent`, sharing the tiler's tier ordering
+/// ([`crate::mvt::select::authority_with`]).
 ///
-/// Returns `(kept, redundant)` as indices into `cells`: `kept` is the set
-/// of cells authoritative over some ground inside `extent`, coarse tiers
-/// surviving only where they chart ground no finer tier does; `redundant`
-/// are the cells a strictly finer tier already charts in full here.
-/// `candidate_idx` selects which cells take part — the caller filters to
-/// the cells that reach `extent` at all, exactly as the serve path filters
-/// by `tile_state != none`.
-///
-/// `extent` is the region being resolved, in world coordinates: an artifact
-/// tile, a whole band, or a whole chart set's bounds. Nothing about it is
-/// tile- or zoom-shaped.
+/// Returns `(kept, redundant)` as indices into `cells`: `kept` are authoritative over
+/// some ground inside `extent`; `redundant` are those a strictly finer tier already
+/// charts in full there. `candidate_idx` selects which cells take part; the caller
+/// filters to those that reach `extent`.
 pub fn region_authority(
     cells: &[CellDesc<'_, Coverage>],
     candidate_idx: &[usize],
@@ -171,57 +102,31 @@ pub fn region_authority(
     })
 }
 
-/// Does `cov` chart ground inside `extent` that none of `finer` charts?
+/// Does `cov` chart ground inside `extent` that none of `finer` charts? The world-space
+/// twin of `mvt::mask::coverage_has_residual_in_tile`.
 ///
-/// The world-space twin of `mvt::mask::coverage_has_residual_in_tile`: the
-/// same `coverage − ⋃(finer coverage) ∩ region` algebra and the same
-/// fast-path structure (cheap extent tests first, real geometry only for
-/// the candidates that survive them), but over an arbitrary world
-/// rectangle at full ring precision instead of over one MVT tile's integer
-/// pixel grid.
+/// Returns `false` (already charted by finer cells, drop) only when that is provable;
+/// every unclear case returns `true` (keep), including a candidate that does not reach
+/// `extent`, as in the tiler. Dropping wrongly loses chart data for real water; keeping
+/// wrongly only costs time.
 ///
-/// # Conservative in the SAFE direction, exactly as the tiler is
-///
-/// Returns `false` ("already fully charted by finer cells — drop") **only**
-/// when that is provable. Every case where it is not — no finer coverage
-/// overlaps, the candidate does not reach `extent`, a degenerate `extent`,
-/// rings that build no polygon — returns `true` (keep). Over-claiming
-/// "fully covered" drops a cell that charts real ground, which in this
-/// pipeline means the artifact has no chart truth for that water and the
-/// router treats it as unknown; under-claiming only keeps a cell that had
-/// nothing to add. That asymmetry is the same one
-/// `coverage_has_residual_in_tile` documents, and it is why a candidate
-/// that does not reach `extent` at all is *kept* here rather than dropped:
-/// the tiler answers `true` in that case too (its `TileMask::new` returns
-/// `None`), and this pass exists to agree with the tiler.
-///
-/// # Nonzero winding, honoured
-///
-/// A [`Coverage`] is one flat ring set under the nonzero winding rule —
-/// positive rings chart, negative rings *declare no data* (see
-/// [`crate::coverage`]'s module docs). The boolean engine has no such rule,
-/// so each side is rebuilt as `union(positive) − union(negative)`. Getting
-/// this wrong in the subtrahend would subtract ground a finer chart
-/// explicitly says it does *not* cover, silently deleting the coarser
-/// cell that is genuinely authoritative there.
+/// A [`Coverage`] is a ring set under the nonzero winding rule: positive rings chart,
+/// negative rings declare no data. The boolean engine has no such rule, so each side is
+/// rebuilt as `union(positive) − union(negative)`.
 pub fn has_residual_in_region(cov: &Coverage, finer: &[&Coverage], extent: &Extent) -> bool {
     if !extent.valid || extent.xmin >= extent.xmax || extent.ymin >= extent.ymax {
         return true; // nothing can be proven over a degenerate region
     }
-    // Every coverage is unwrapped into its own ±180° frame (`Coverage`'s
-    // constructors anchor each cell's rings to that cell's first ring), so
-    // cells either side of the antimeridian can sit a whole world apart in
-    // x while charting adjacent water. Slide each one, as a unit, into the
-    // region's frame before any of them are compared.
+    // Each cell's rings are unwrapped into their own ±180° frame, so adjacent cells
+    // across the antimeridian can sit a whole world apart in x. Slide each coverage, as
+    // a unit, into the region's frame first.
     let anchor = extent.midpoint().x as i64;
     let cand_dx = seam_shift(cov, anchor);
     if !extent_overlaps(extent, &cov.extent, cand_dx) {
         return true; // the candidate charts nothing here (see above: keep)
     }
-    // Fast path, no geometry at all: nothing finer even reaches the ground
-    // the candidate claims inside this region. The common case on a real
-    // set — the finest cell of every region, and every cell with no finer
-    // cell over it — and the gate this pass leans on for cost.
+    // Fast path without geometry: nothing finer reaches the candidate's ground here.
+    // This is the common case.
     let finer: Vec<(&Coverage, f64)> = finer
         .iter()
         .map(|f| {
@@ -295,11 +200,8 @@ fn region_within(cov: &Coverage, dx: f64, extent: &Extent) -> Option<geo::MultiP
     if adds.is_empty() {
         return None;
     }
-    // One `unary_union` over a SINGLE cell's charting rings — the same
-    // per-cell shape `mvt::mask::TileMask::new` uses, and well clear of the
-    // many-cell input size that measured non-monotonic (module docs). The
-    // no-data rings and the finer cells' rings are still folded one at a
-    // time.
+    // One `unary_union` over a single cell's charting rings is safe; only many-cell
+    // input is not (module docs).
     let mut region = geo::unary_union(&adds);
     for neg in subs {
         if region.0.is_empty() {
@@ -343,14 +245,11 @@ fn rect(e: &Extent) -> geo::MultiPolygon<f64> {
     )])
 }
 
-/// How far to slide `cov`'s whole ring set, in whole worlds, so it shares a
-/// ±180° frame with `anchor` (a world x). Zero for everything that is not
-/// near the antimeridian, which is every chart set anyone sails with.
+/// How far to slide `cov`'s ring set, in whole worlds, so it shares a ±180° frame with
+/// `anchor` (a world x). Zero away from the antimeridian.
 ///
-/// One shift for the WHOLE coverage — never per ring: `Coverage`'s
-/// constructors already put a cell's rings in one common frame
-/// ([`crate::coords::unwrap_anchor`]), and re-anchoring them individually
-/// would tear a multi-ring coverage apart.
+/// One shift for the whole coverage: its rings already share a frame
+/// ([`crate::coords::unwrap_anchor`]), and shifting them separately would tear it apart.
 fn seam_shift(cov: &Coverage, anchor: i64) -> f64 {
     if !cov.extent.valid {
         return 0.0;
@@ -359,9 +258,8 @@ fn seam_shift(cov: &Coverage, anchor: i64) -> f64 {
     f64::from(unwrap_towards(mid, anchor)) - f64::from(mid)
 }
 
-/// `e` slid by `dx`, as `f64` bounds (`(xmin, xmax, ymin, ymax)`) — a
-/// shifted extent can leave the `i32` world range, which is the whole point
-/// of the seam headroom, so this never round-trips through `Extent`.
+/// `e` slid by `dx`, as `f64` bounds (`(xmin, xmax, ymin, ymax)`): a shifted extent can
+/// leave the `i32` world range.
 fn shifted_bounds(e: &Extent, dx: f64) -> (f64, f64, f64, f64) {
     (
         f64::from(e.xmin) + dx,
@@ -383,10 +281,8 @@ fn shifted_extent(e: &Extent, dx: f64) -> Extent {
     out
 }
 
-/// Does the region overlap `cov_extent` once slid by `dx`? Extents are a
-/// superset of the rings they bound, so a false "overlap" costs one wasted
-/// boolean and a missed overlap is impossible — the safe direction, same as
-/// `mvt::mask`'s own `extents_overlap`.
+/// Does the region overlap `cov_extent` once slid by `dx`? A false overlap only costs
+/// one wasted boolean.
 fn extent_overlaps(region: &Extent, cov_extent: &Extent, dx: f64) -> bool {
     if !cov_extent.valid || !region.valid {
         return false;
@@ -398,9 +294,7 @@ fn extent_overlaps(region: &Extent, cov_extent: &Extent, dx: f64) -> bool {
         || f64::from(region.ymax) < ymin)
 }
 
-/// Does one ring's own bounding box reach `extent` once slid by `dx`? The
-/// per-ring twin of the above, and the same gate
-/// `routing::hazards::clip_to_authority` puts in front of its own fold.
+/// Does one ring's own bounding box reach `extent` once slid by `dx`?
 fn ring_reaches(ring: &[WorldXy], dx: f64, extent: &Extent) -> bool {
     let mut bb: Option<(f64, f64, f64, f64)> = None;
     for p in ring {
@@ -458,9 +352,7 @@ mod tests {
 
     const REGION: Extent = Extent::new(0, 1000, 0, 1000);
 
-    /// The base case, in world space: a finer cell whose coverage contains
-    /// the coarser one's, over the whole region — the coarse cell has
-    /// nothing left to be authoritative about and is dropped.
+    /// A finer cell whose coverage contains the coarser one's drops it.
     #[test]
     fn a_superseded_coarse_cell_is_dropped() {
         let cells = [
@@ -475,10 +367,7 @@ mod tests {
         assert_eq!(kept_names(&cells, REGION), HashSet::from(["FINE"]));
     }
 
-    /// …and the residual case: the coarse cell reaches ground the finer one
-    /// does not chart, so it survives. This is the whole point of the pass —
-    /// dropping it here leaves the artifact with no chart truth over that
-    /// water.
+    /// The coarse cell reaches ground the finer one does not chart, so it survives.
     #[test]
     fn a_coarse_cell_with_residual_ground_survives() {
         let cells = [
@@ -491,11 +380,8 @@ mod tests {
         );
     }
 
-    /// The residual test is scoped to the REGION, not to the whole world:
-    /// the very same pair of cells above, resolved over a region the finer
-    /// cell wholly covers, drops the coarse cell — even though it charts
-    /// residual ground elsewhere. Region-wide authority that ignored its own
-    /// extent would keep every coarse cell everywhere.
+    /// The residual test is scoped to the region: over a region the finer cell wholly
+    /// covers, the coarse cell is dropped even though it charts other ground elsewhere.
     #[test]
     fn residual_is_measured_inside_the_region_only() {
         let cells = [
@@ -518,11 +404,8 @@ mod tests {
         );
     }
 
-    /// A finer cell's declared NO-DATA ring is not coverage. Subtracting a
-    /// coverage's raw rings without honouring the nonzero winding rule
-    /// (positive charts, negative un-charts) would take the hole out of the
-    /// coarse cell too, and delete the one cell that is genuinely
-    /// authoritative over that ground.
+    /// A finer cell's declared no-data ring is not coverage: ignoring the winding rule
+    /// would drop the one cell that is authoritative inside the hole.
     #[test]
     fn a_finer_cells_nodata_hole_leaves_the_coarse_cell_authoritative() {
         let holed = Coverage::from_rings(
@@ -538,8 +421,8 @@ mod tests {
             kept_names(&cells, REGION),
             HashSet::from(["COARSE", "FINE"])
         );
-        // and with the hole gone the coarse cell really is superseded —
-        // proving the assertion above is about the hole, not about the boxes
+        // Without the hole the coarse cell is superseded, so the assertion above is
+        // about the hole.
         let cells = [
             cell("COARSE", 180_000, 12, Some(cov(vec![boxr(0, 0, 900, 900)]))),
             cell("FINE", 22_000, 15, Some(cov(vec![boxr(0, 0, 900, 900)]))),
@@ -547,18 +430,13 @@ mod tests {
         assert_eq!(kept_names(&cells, REGION), HashSet::from(["FINE"]));
     }
 
-    /// #ymwnqnmr in world space, ported from `mvt::select`'s
-    /// `a_bare_extent_box_neither_silences_nor_masks_a_ring_cell`: on the
-    /// real Baltic union tile 8/137/81 a freenauticalchart German 1:90k cell
-    /// declares one extent RECTANGLE while its geometry stops at the DE/DK
-    /// maritime boundary, and — strictly finer — it silenced the o-charts
-    /// Danish 1:180k cell beside it, whose 802-point ring follows that
-    /// boundary. The rule that fixed it lives in the shared core, so it must
-    /// hold identically under this geometry backend; this pins that it does,
-    /// rather than merely that the code compiles.
+    /// World-space port of `mvt::select`'s
+    /// `a_bare_extent_box_neither_silences_nor_masks_a_ring_cell`: a finer cell that
+    /// only declares its extent rectangle may not silence a coarser one with a real
+    /// coverage ring.
     #[test]
     fn a_bare_extent_box_does_not_silence_a_ring_cell_in_world_space() {
-        // the box blankets the region — the strongest form of the over-claim
+        // The box blankets the region: the strongest form of the over-claim.
         let boxy = cov(vec![boxr(0, 0, 1000, 1000)]);
         assert!(boxy.is_extent_box(), "the German cell's claim, exactly");
         // a real ring declaration inside it (chamfered so it is not a box)
@@ -580,9 +458,8 @@ mod tests {
         );
     }
 
-    /// The other half of that rule, also ported: box-against-box masking is
-    /// load-bearing (a producer that declares only rectangles still has a
-    /// scale ladder), so a finer box DOES silence a coarser one.
+    /// Box against box still masks: a producer that declares only rectangles still has a
+    /// scale ladder.
     #[test]
     fn a_bare_extent_box_still_silences_another_bare_extent_box() {
         let cells = [
@@ -602,10 +479,8 @@ mod tests {
         assert_eq!(kept_names(&cells, REGION), HashSet::from(["BOX_FINE"]));
     }
 
-    /// Equal detail is not authority (#vzvprkqo): two cells of the same
-    /// tier are one generalization of adjacent ground, never two
-    /// generalizations of one piece of it, so neither may silence the
-    /// other — whichever way the name tiebreak happens to sort them.
+    /// Two cells of the same tier chart adjacent ground, so neither may silence the
+    /// other, whichever way the name tiebreak sorts them.
     #[test]
     fn an_equally_detailed_peer_never_silences_another() {
         for over_name in ["A_OVERCLAIM", "Z_OVERCLAIM"] {
@@ -631,8 +506,7 @@ mod tests {
         }
     }
 
-    /// A `coverage is None` cell declared nothing, so nothing can be proven
-    /// about it: kept unconditionally, and unable to silence anyone.
+    /// A cell without coverage is kept and cannot silence anyone.
     #[test]
     fn a_coverage_none_cell_is_kept_and_silences_nobody() {
         let cells = [
@@ -645,10 +519,7 @@ mod tests {
         );
     }
 
-    /// The pass is region-scoped, so a cell that charts nothing inside the
-    /// region cannot silence one that does — a residual test that ignored
-    /// `extent` on the subtrahend side would let a far-away finer cell
-    /// delete real chart truth.
+    /// A cell that charts nothing inside the region cannot silence one that does.
     #[test]
     fn a_finer_cell_elsewhere_silences_nothing_here() {
         let cells = [
@@ -663,11 +534,8 @@ mod tests {
         assert_eq!(kept_names(&cells, REGION), HashSet::from(["HERE", "FAR"]));
     }
 
-    /// Coverages either side of the ±180° seam are each unwrapped into
-    /// their OWN frame, so the same water can sit a whole world apart in x.
-    /// The pass slides each coverage into the region's frame before
-    /// comparing, so a finer cell written in the other frame still
-    /// supersedes the coarser one.
+    /// Coverages either side of the ±180° seam are unwrapped into their own frames; the
+    /// pass still sees that they cover the same water.
     #[test]
     fn coverages_in_opposite_seam_frames_are_compared_in_one_frame() {
         let w = WORLD_SHIFT;
@@ -703,13 +571,8 @@ mod tests {
         );
     }
 
-    /// §3.2's own requirement: the artifact's tier key must be the tiler's,
-    /// "asserted against the tiler in the test suite, not by convention".
-    /// The tiler's `max_zoom` reaches `mvt::select` from
-    /// `chartcore.zoom_range_for_scale(header["scale"])`
-    /// (`mivnav/features/ocharts/sets.py::_cell_info`), so this asserts
-    /// `RegionCell` derives the identical value from the identical input —
-    /// on the real fixture's real metadata, and across the whole scale
+    /// The artifact's tier key must be the tiler's: `RegionCell` derives the same
+    /// `max_zoom` as `zoom_range_for_scale`, on fixture metadata and across the scale
     /// ladder.
     #[test]
     fn the_tier_key_is_the_tilers() {
@@ -739,14 +602,8 @@ mod tests {
         crate::osenc::read_header(file).expect("DE6OSTIM fixture header decodes")
     }
 
-    /// A real cell's real coverage, against synthetic neighbours placed
-    /// from its own extent — the geometry backend on chart-authored rings,
-    /// not on hand-drawn rectangles.
-    ///
-    /// `DE6OSTIM.S57` is a freenauticalchart cell, so its declared coverage
-    /// is the bare extent rectangle every one of those 314 cells declares
-    /// (CLAUDE.md; `Coverage::is_extent_box`'s own docs) — which makes it
-    /// the honest input for exactly the case #ymwnqnmr is about.
+    /// A real cell's coverage against synthetic neighbours placed from its own extent.
+    /// `DE6OSTIM.S57` declares only its extent rectangle (`Coverage::is_extent_box`).
     #[test]
     fn de6ostim_resolves_against_its_neighbours() {
         let header = de6ostim_header();
@@ -782,11 +639,8 @@ mod tests {
             WorldXy::new(e.xmin - 1000, e.ymax + 1000),
         ];
 
-        // (a) A coarser neighbour that declared real RINGS (one extra
-        // vertex is enough to make it more than its own bounding box). The
-        // fixture is finer AND blanketing, but its claim is only a box, so
-        // #ymwnqnmr says it may not silence the honest declaration — the
-        // real 8/137/81 defect, on real cell metadata.
+        // (a) A coarser neighbour that declared real rings. The fixture is finer and
+        // blankets it, but its claim is only a box, so it may not silence the neighbour.
         let mut ringed = blanket.clone();
         ringed.insert(1, WorldXy::new(e.xmax, e.ymin - 500));
         let ringed = cov_of(ringed);
@@ -794,7 +648,7 @@ mod tests {
         let cells = [coarse("RING_OVERVIEW", ringed), real.clone()];
         assert!(
             cells[0].max_zoom < cells[1].max_zoom,
-            "the synthetic neighbour must be a genuinely coarser tier"
+            "the synthetic neighbour must be a coarser tier"
         );
         assert_eq!(
             kept_names(&cells, inner),
@@ -802,19 +656,15 @@ mod tests {
             "the fixture's bare extent box may not delete a ring declaration"
         );
 
-        // (b) The same neighbour declaring only ITS box: box-against-box is
-        // a real scale ladder, so inside the fixture's coverage the coarser
-        // cell is genuinely superseded…
+        // (b) The same neighbour declaring only its box: inside the fixture's coverage
+        // it is superseded...
         let cells = [coarse("BOX_OVERVIEW", cov_of(blanket)), real.clone()];
         assert_eq!(
             kept_names(&cells, inner),
             HashSet::from([real.name.as_str()]),
             "the harbour cell is authoritative over its own water"
         );
-        // …while beyond that coverage it is authoritative again. (The
-        // fixture is the finest tier present, so it is kept either way —
-        // nothing finer exists to measure it against. The claim under test
-        // is about the coarse cell, and it flips.)
+        // ...and beyond that coverage it is authoritative again.
         assert!(
             kept_names(&cells, outside).contains("BOX_OVERVIEW"),
             "outside the fixture's coverage the overview charts the water"

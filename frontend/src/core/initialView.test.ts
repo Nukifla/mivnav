@@ -1,24 +1,19 @@
 /**
- * The opening view is a race, and every leg of it has to be pinned.
+ * The opening view is a race: the map loading, the catalog fetch returning and
+ * the GPS getting a fix arrive in any order, and any of them may never arrive.
+ * These drive `createInitialView` against a Map double and assert that a late
+ * fix still centres, a fix never steals a camera the crew has already placed,
+ * no fix at all still yields a chart, and the remembered zoom survives a
+ * reload.
  *
- * The map loading, the catalog fetch returning and the GPS getting a fix
- * arrive in any order, seconds apart, and any of them may never arrive. So
- * these drive `createInitialView` against a Map double and assert the four
- * things that actually matter on a boat: a late fix still centres, a fix
- * never steals a camera the crew (or the info panel) has already placed, no
- * fix at all still yields a chart, and the remembered zoom survives a reload
- * without the fallback's fit trampling it.
- *
- * The double models two MapLibre behaviours the state machine depends on and
- * that no assertion here would otherwise reach: camera calls fire 'moveend'
- * synchronously and carry their `eventData` on the event, and *bearing-only*
- * or resize-driven moves fire 'moveend' too — with no originalEvent and no
- * change to centre or zoom. Take that last one away and "the north lock
- * toggled, so we may never centre on the boat" is a bug you cannot see.
+ * The double models two MapLibre behaviours: camera calls fire 'moveend'
+ * synchronously and carry their `eventData` on the event, and bearing-only or
+ * resize-driven moves fire 'moveend' too, with no originalEvent and no change
+ * to centre or zoom.
  *
  * NB: needs `--conditions=browser` (see the `test` script). Bare `bun test`
- * resolves solid-js's `node` export — the SSR build, whose createEffect never
- * runs, so every reactive assertion here would pass vacuously.
+ * resolves solid-js's SSR build, where every reactive assertion here would pass
+ * vacuously.
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -28,9 +23,8 @@ import { createInitialView, DEFAULT_ZOOM } from "./initialView";
 import type { Vessel } from "./signalk";
 
 /**
- * bun has no localStorage, and storedSignal swallows that (by design — a
- * plotter with full storage must still work). Persistence is half of this
- * feature, so it needs a real one; installed per test and torn down after,
+ * bun has no localStorage, and storedSignal swallows that by design, so
+ * persistence needs a stand-in here. Installed per test and torn down after,
  * because bun shares one globalThis across every test file in the run.
  */
 class MemoryStorage {
@@ -335,7 +329,7 @@ describe("remembering the zoom", () => {
     next.setLoaded(true);
     next.setSelf(BOAT);
 
-    // Remembering it would defeat "open centred on the boat" outright.
+    // Remembering it would defeat "open centred on the boat".
     expect(next.map.jumps).toEqual([{ center: [12.6, 55.9], zoom: 11 }]);
     next.dispose();
   });

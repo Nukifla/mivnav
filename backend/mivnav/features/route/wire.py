@@ -1,13 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""How a mivnav :class:`~mivnav.features.route.store.Route` is spelled as a
-SignalK ``resources/routes`` resource, and back.
+"""How a mivnav :class:`~mivnav.features.route.store.Route` is spelled as a SignalK
+``resources/routes`` resource, and back.
 
-SignalK is the ONLY place routes are stored (#vozswkrl) — there is no
-``routes.json`` any more — so this module is the whole of the persistence
-format, and also the interop surface with Freeboard/AvNav/OpenCPN. See
-docs/architecture/route-signalk-wire-format.md for the ``feature.properties.
-mivnav`` extension contract, import identity rules, and the one unverified
-edge case inherited from #zsswlmpz.
+SignalK is the only place routes are stored, so this is the persistence format and
+also what Freeboard, AvNav and OpenCPN read. What SignalK's schema has no slot for
+goes under ``feature.properties.mivnav``.
 """
 
 from __future__ import annotations
@@ -82,14 +79,12 @@ def _waypoint_entry(w: Waypoint) -> dict[str, Any]:
 
 
 def from_resource(route_id: str, resource: Any) -> Route | None:
-    """A :class:`Route` from one SignalK route resource, or ``None`` if the
-    resource is not a route this app can represent at all.
+    """A :class:`Route` from one SignalK route resource, or ``None`` if the resource
+    is not a route this app can represent.
 
-    Deliberately forgiving, because half of what it parses was written by
-    another program: anything mivnav-specific that is missing, malformed or
-    inconsistent with the geometry is replaced by a derived default rather
-    than failing the whole route. The one thing that *is* fatal is having no
-    usable ``LineString`` — there is no route without positions.
+    Forgiving, because other programs write these too: anything mivnav-specific that
+    is missing, malformed or inconsistent with the geometry gets a derived default.
+    Only a missing ``LineString`` is fatal.
     """
     try:
         route_id = validate_id(route_id)
@@ -161,13 +156,11 @@ def _mivnav_properties(resource: Any) -> dict[str, Any]:
 
 
 def _waypoint_entries(props: dict[str, Any], count: int) -> list[dict[str, Any]]:
-    """What :class:`Waypoint` needs besides the position, for ``count`` of
-    them. All of it comes from ``properties.mivnav.waypoints`` when that list
-    describes exactly this geometry; otherwise all-or-nothing fallback to
-    synthesised positional ids and nothing else — see
-    docs/architecture/route-signalk-wire-format.md. A missing or unusable
-    value (a route written before the key existed, or by another program) is
-    the default.
+    """What :class:`Waypoint` needs besides the position, for ``count`` of them. All of
+    it comes from ``properties.mivnav.waypoints`` when that list describes exactly
+    this geometry; otherwise all-or-nothing fallback to synthesised positional ids
+    and nothing else. A missing or unusable value (a route written before the key
+    existed, or by another program) is the default.
     """
     fallback: list[dict[str, Any]] = [{"id": f"p{i}"} for i in range(count)]
     stored = props.get("waypoints")

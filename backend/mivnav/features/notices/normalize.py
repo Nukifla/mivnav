@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Raw Niord messages → the shapes the API serves (efs.md §6, frozen):
+"""Raw Niord messages → the shapes the API serves:
 
 * one GeoJSON FeatureCollection for the map — Point/LineString/Polygon
   only, every MultiPoint exploded, each feature tagged with its ``role``
@@ -555,10 +555,10 @@ def firing_windows_today(
     fe_by_mrn: dict[str, list[Window]],
     today: date,
 ) -> list[Window]:
-    """Today's firing periods for a permanent firing area: from the firing
-    schedule when it was fetched for today, else from the firing-exercise
-    (``dma-fe``) messages naming the same area (their TIME part carries
-    every firing day) — the graceful fallback efs.md Q8 asks for."""
+    """Today's firing periods for a permanent firing area: from the firing schedule
+    when it was fetched for today, else from the firing-exercise (``dma-fe``)
+    messages naming the same area, whose time part carries every firing day.
+    """
     lo, hi = local_day_bounds(today)
     mrns = area_mrns(fa_msg)
     if periods_by_mrn is not None:
@@ -598,7 +598,7 @@ def attachment_key(url: str) -> str:
 
 
 def detail(msg: Message, fam: str, cls: str, sub: str | None, win: list[Window], opts: Options) -> dict[str, Any]:
-    """The full detail document (efs.md §6 ``GET /notices/{id}``)."""
+    """The full detail document (``GET /notices/{id}``)."""
     coords = [c for f in _iter_features(msg) for c in _all_coords((f.get("geometry") or {}))]
     attachments = []
     for a in msg.attachments:
@@ -706,10 +706,9 @@ def normalize_message(
         base["firing_today"] = bool(fa_window)
     if fam in ("fa", "fe"):
         # The join key between a permanent firing area and the firing-exercise
-        # warning Niord publishes for the SAME area (different uuids, same
-        # polygon): the info panel folds the two into one entry on it. Only
-        # when the message names exactly one area — with several there is no
-        # single thing to fold into.
+        # warning Niord publishes for the same area (different uuids, same polygon):
+        # the info panel folds the two into one entry. Only when the message names
+        # exactly one area.
         mrns = area_mrns(msg)
         if len(mrns) == 1:
             base["mrn"] = next(iter(mrns))
@@ -839,7 +838,7 @@ def normalize_bundle(bundle: dict[str, Any], *, today: date, opts: Options) -> N
 
 
 def merge_normalized(parts: Sequence[Normalized]) -> Normalized:
-    """Several datasets' normalised notices as ONE (what ``/notices/*``
+    """Several datasets' normalised notices as one (what ``/notices/*``
     serves): a message held by two datasets (overlapping regions) appears
     once — the first dataset's copy wins, in config order — and map feature
     ids are renumbered so they stay unique."""

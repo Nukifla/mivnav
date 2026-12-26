@@ -30,9 +30,10 @@ interface AccordionProps {
   children: JSX.Element;
 }
 
-/** Styled wrapper over Kobalte's Accordion. `multiple`, deliberately: a
- * settings surface should never yank a section closed because you opened
- * another one. */
+/**
+ * Styled wrapper over Kobalte's Accordion. `multiple`: opening one section must
+ * not close another.
+ */
 export const Accordion: Component<AccordionProps> = (props) => (
   <>
     {/* Keyframes for the expand/collapse, inlined so the animation is
@@ -50,13 +51,15 @@ export const Accordion: Component<AccordionProps> = (props) => (
   </>
 );
 
-/** How a section wears its chrome: `accordion` / `headed` / `bare`, declared
- * by the PANE, {@link AccordionSection} adapts. See docs/architecture/accordion-chrome.md. */
+/**
+ * How a section wears its chrome: `accordion` / `headed` / `bare`, declared by
+ * the pane, {@link AccordionSection} adapts.
+ */
 export type SectionChrome = "accordion" | "headed" | "bare";
 
-// An ACCESSOR, not a raw `SectionChrome`: Solid's Context.Provider captures
+// An accessor, not a raw `SectionChrome`: Solid's Context.Provider captures
 // `value` only on first render, so a raw value froze/doubled headings across
-// categories. See docs/architecture/accordion-chrome.md.
+// categories.
 const SectionChromeContext = createContext<() => SectionChrome>((): SectionChrome => "accordion");
 
 /** Declare the chrome every {@link AccordionSection} below this point wears. */
@@ -78,7 +81,7 @@ interface AccordionSectionProps {
 }
 
 export const AccordionSection: Component<AccordionSectionProps> = (props) => {
-  // `chrome` is an ACCESSOR, read inside `Show`s so a chrome change reaches
+  // `chrome` is an accessor, read inside `Show`s so a chrome change reaches
   // an already-mounted section too, not just a freshly created one.
   const chrome = useContext(SectionChromeContext);
   return (
@@ -100,7 +103,7 @@ const CollapsibleSection: Component<AccordionSectionProps> = (props) => (
   <KAccordion.Item value={props.value}>
     <KAccordion.Header>
       {/* pointer-coarse bumps to the 44px minimum (InfoPanel/ModePill match) —
-          under a finger this is the ONLY way to reach a collapsed section. */}
+          under a finger this is the only way to reach a collapsed section. */}
       <KAccordion.Trigger class="group flex min-h-9 w-full cursor-pointer items-center gap-2 rounded text-left font-medium outline-none active:bg-chrome-2 focus-visible:ring-2 focus-visible:ring-accent pointer-coarse:min-h-11">
         <props.icon size={16} aria-hidden="true" class="shrink-0 text-fg-2" />
         <span class="flex-1">{props.title}</span>

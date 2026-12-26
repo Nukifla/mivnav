@@ -1,7 +1,7 @@
 /**
- * The info surface's PREDICTED coverage and the fit padding built from it —
- * what `openNotice` (features/notices) frames a notice into, so the notice
- * doesn't land under the panel that opens to describe it.
+ * The info surface's predicted coverage and the fit padding built from it: what
+ * `openNotice` (features/notices) frames a notice into, so it doesn't land
+ * under the panel that opens to describe it.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -67,7 +67,7 @@ describe("predictInfoCover", () => {
 });
 
 describe("fitPadding", () => {
-  test("a clear viewport is the plain margin all round (the old fixed 60)", () => {
+  test("a clear viewport is the plain margin all round", () => {
     expect(fitPadding({ clientWidth: 1200, clientHeight: 800 }, { bottom: 0 }, 60)).toEqual({
       top: 60,
       bottom: 60,

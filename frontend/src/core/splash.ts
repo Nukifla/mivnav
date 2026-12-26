@@ -1,15 +1,15 @@
 // The boot splash (index.html's #boot-splash): painted by the HTML itself on
-// the first frame, taken down here once the chart is actually ready to
-// navigate by — the catalog has arrived and MapLibre has drawn every visible
-// tile (MapView's `onReady`). Before this the app opened onto a blank or
-// half-drawn map that read as broken rather than loading.
+// the first frame, taken down here once the chart is actually ready to navigate
+// by — the catalog has arrived and MapLibre has drawn every visible tile
+// (MapView's `onReady`), since a half-drawn map reads as broken, not loading.
 
 import { createSignal } from "solid-js";
 
-/** Hard cap on a boot that is merely slow: a stuck tile must never trap the
- * crew behind the splash, so past this the app shows as-is and keeps filling
- * in. A FAULT is exempt — dismissing one is exactly the blank, silent map this
- * file exists to prevent — and "Open anyway" is its way out instead. */
+/**
+ * Hard cap on a boot that is merely slow: a stuck tile must never trap the crew
+ * behind the splash, so past this the app shows as-is and keeps filling in. A
+ * fault is exempt: it stays up until "Open anyway".
+ */
 export const SPLASH_MAX_MS = 20_000;
 const FADE_MS = 300;
 
@@ -32,7 +32,7 @@ export function setSplashStatus(text: string, detail = ""): void {
 }
 
 function writeStatus(text: string, detail: string): void {
-  // Callers report per render frame; only a CHANGE touches the DOM, so the
+  // Callers report per render frame; only a change touches the DOM, so the
   // aria-live region announces each new state once, not 60 times a second.
   const status = el("boot-splash-status");
   if (status && status.textContent !== text) status.textContent = text;
@@ -66,13 +66,14 @@ export const splashShowing = (): boolean => !dismissed;
  * server does. */
 export const BAD_ANSWER = "not a JSON answer";
 
-/** A failed boot fetch, in the crew's words. Takes the thrown value or just
- * its message (catalog.ts keeps only the string). Anything carrying an HTTP
- * status DID reach a server, which then failed; `fetch` itself rejects with a
- * TypeError when nothing answered at all, worded per-browser ("Failed to
- * fetch", "Load failed", "NetworkError…") — so with no status, unreachable
- * is the reading (a timed-out attempt included). A SyntaxError is a server that
- * answered with non-JSON. */
+/**
+ * A failed boot fetch, in the crew's words. Takes the thrown value or just its
+ * message (catalog.ts keeps only the string). Anything carrying an HTTP status
+ * did reach a server, which then failed. `fetch` itself rejects with a
+ * TypeError when nothing answered, worded per browser, so no status reads as
+ * unreachable (a timed-out attempt included). A SyntaxError is a server that
+ * answered with non-JSON.
+ */
 export function describeFetchError(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e);
   if (e instanceof SyntaxError || text.includes(BAD_ANSWER)) return "Server sent a bad answer";
@@ -84,9 +85,11 @@ export function describeFetchError(e: unknown): string {
   return `Server error (HTTP ${status})`;
 }
 
-/** What to check, given `describeFetchError`'s reading — the question a boot
- * failure leaves is "is it me or the boat?". `online` is `navigator.onLine`,
- * which is only trustworthy when false. */
+/**
+ * What to check, given `describeFetchError`'s reading — is it this device or
+ * the server? `online` is `navigator.onLine`, which is only trustworthy when
+ * false.
+ */
 export function faultHint(e: unknown, online = true): string {
   const what = describeFetchError(e);
   if (what === "Can't reach the server") {
@@ -109,9 +112,11 @@ export interface TileTally {
   status?: number;
 }
 
-/** The layers a plotter is useless without. Both come off the boat's own
- * server; seamarks, satellite and weather come from the internet, which the
- * boat often doesn't have, so those failing is no fault of boot's. */
+/**
+ * The layers a plotter is useless without. Both come off the server; the others
+ * may come from the internet, which a boat often doesn't have, so those failing
+ * is not a boot fault.
+ */
 const ESSENTIAL = ["charts", "basemap"];
 
 export const isEssentialSource = (id: string): boolean => ESSENTIAL.includes(sourceLabel(id));
@@ -191,7 +196,7 @@ export function dismissSplash(): void {
 const SPLASH_TOKENS = ["chrome", "chrome-2", "fg", "fg-2", "line", "line-2", "accent", "shadow", "notice"] as const;
 const SPLASH_COLORS_KEY = "mivnav.splashColors";
 
-/** Cache the CURRENT palette's resolved chrome tokens so the next boot's
+/** Cache the current palette's resolved chrome tokens so the next boot's
  * splash (painted before any CSS or JS loads) matches it. Call after the
  * palette has been applied to `:root`. */
 export function rememberSplashColors(): void {

@@ -11,8 +11,7 @@ truth — this keeps SignalK in step with it:
   (a SignalK restart forgets every notification). Re-sending the same state
   keeps an ACK; only an escalation clears one.
 * a cleared MOB is cleared on SignalK, and so is any ``notifications.mob``
-  of OURS still standing (left by a mivnav restart). Someone else's — an
-  MFD's MOB key — is never touched: clearing that is theirs.
+  of ours still standing (left by a mivnav restart). Someone else's (an MFD's MOB key) is never touched.
 * the mark is put on SignalK as a waypoint resource once, and deleted on
   clear. Best effort, retried: the alarm never waits for it.
 """

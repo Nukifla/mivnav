@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The boat-wide mivport account and the kinds/attrs registry cache.
 
-One login for the whole boat (docs/architecture/mivport-editing.md): the
-backend holds the token in ``credentials.mivport`` (a secret, see
-``SECRET_FIELDS``), so every screen edits as the same user and the outbox
-uploads with no screen open. The token is only ever sent to the server that
-issued it (``credentials.mivport.server``): point ``Config.mivport.base_url``
-somewhere else and the boat is logged out there.
+One login for the whole boat: the backend holds the token in ``credentials.mivport``
+(a secret, see ``SECRET_FIELDS``), so every screen edits as the same user and the
+outbox uploads with no screen open. The token is only ever sent to the server that
+issued it (``credentials.mivport.server``).
 
-Logging in, registering and the device flow need mivport; everything else
-here answers from what is on the boat.
+Logging in, registering and the device flow need mivport; everything else here
+answers from local files.
 """
 
 from __future__ import annotations

@@ -3,21 +3,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createAutopilotClient, type AutopilotClient, type Direction } from "./autopilot";
 
-// Cross-language drift guard for the AUTOPILOT WIRE CONTRACT.
-//
-// autopilot.ts hand-writes the method + path (+ body key) of every pilot
-// command, mirroring the routes in backend/mivnav/features/autopilot/routes.py
-// and the direction split in that module (moved there from
-// backend/mivnav/api/autopilot.py by the Feature-abstraction restructuring —
-// this test's own path reference had gone stale until this fix). This
-// actuates STEERING: a backend rename that the frontend does not follow ships
-// a command that 404s at the helm, silently, because autopilot.test.ts only
-// checks the frontend against its own expectations. This test parses the
-// backend as the source of truth and fails if the two drift — a route added,
-// renamed, re-verbed, or a body key changed.
-//
-// It is the sibling of style/chartStyle.vectorLayers.test.ts: parse the Python,
-// assert the TS matches. A broken parse throws (a red test), never passes.
+// Drift guard for the autopilot wire contract: autopilot.ts hand-writes the
+// method, path and body key of every pilot command. A backend rename the
+// frontend does not follow would ship a steering command that silently 404s, so
+// this parses backend/mivnav/features/autopilot/routes.py as the source of
+// truth and fails on any difference. A broken parse throws, never passes.
 
 const AUTOPILOT_PY = join(
   import.meta.dir,

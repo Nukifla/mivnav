@@ -1,16 +1,8 @@
-// The pure decision behind "Go here"'s confirm-before-replace: whether the first
-// tap arms or acts. The button's wiring is in HitCarousel.tsx; the RULE is this
-// gate, tested here without the DOM.
-//
-// Also `createNoteState` (#87-fork): the reactive state behind a NoteBlock's
-// TXTDSC/NTXTDS toggle, pulled out of the JSX specifically so its "each side
-// loads at most once, however often the language is flipped" contract is
-// checkable here rather than only by eyeballing the component. Driven the same
-// way ./detail.test.ts drives `createHitDetail` — a `createRoot` harness plus a
-// `settled()` microtask flush, since createResource's fetch is a promise.
-//
-// NB: needs `--conditions=browser` (the `test` script) for solid-js's browser
-// export, whose createEffect actually runs — see ./detail.test.ts.
+// The decision behind "Go here"'s confirm-before-replace (`goHereGate`), and
+// `createNoteState`, the state behind a NoteBlock's TXTDSC/NTXTDS toggle, both
+// tested without the DOM.
+// Needs `--conditions=browser` (the `test` script) for solid-js's browser
+// export, whose createEffect actually runs; see ./detail.test.ts.
 
 import { describe, expect, test } from "bun:test";
 import { batch, createRoot, createSignal } from "solid-js";
@@ -34,8 +26,8 @@ describe("copyStatusLabel (the copy row's verdict)", () => {
   });
 
   test("a failure is WORDED, never a silent no-op", () => {
-    // The whole point on a plain-HTTP boat: if both clipboard paths are out,
-    // the mariner has to learn it here rather than by pasting a stale position.
+    // Over plain HTTP both clipboard paths can be unavailable: the panel has to
+    // say so, or a stale position gets pasted.
     expect(copyStatusLabel("copied")).toBe("Copied");
     expect(copyStatusLabel("failed")).toBe("Copy failed");
   });
@@ -272,10 +264,9 @@ describe("createNoteState — an inline note (display: 'inline')", () => {
 });
 
 describe("createHitNotes — a note belongs to its hit", () => {
-  // The bug: the desktop panel reuses ONE HitSlide and swaps its hit in place.
-  // Its notes were mapped BY POSITION (`Index`), and each block captured its
-  // note once, so after tapping B with A open the title said B while the
-  // inline note body — slot 0's state, created for A — still showed A.
+  // The desktop panel reuses one HitSlide and swaps its hit in place, so note
+  // state must follow the hit, not the slot: after tapping B with A open, the
+  // body must be B's.
   const hitOf = (id: string): InfoHit => ({
     providerId: "poi",
     id,
@@ -328,7 +319,7 @@ describe("createHitNotes — a note belongs to its hit", () => {
     w.dispose();
   });
 
-  test("swapped with NO gap (a record for B arriving in the same beat as the hit) still reloads", async () => {
+  test("swapped with no gap (a record for B arriving in the same beat as the hit) still reloads", async () => {
     const w = world();
     await settled();
     batch(() => {
@@ -341,7 +332,7 @@ describe("createHitNotes — a note belongs to its hit", () => {
     w.dispose();
   });
 
-  test("the SAME hit re-resolving (a live tick: new record, new note objects) keeps its state and never reloads", async () => {
+  test("the same hit re-resolving (a live tick: new record, new note objects) keeps its state and never reloads", async () => {
     const w = world();
     await settled();
     const before = w.notes()[0];

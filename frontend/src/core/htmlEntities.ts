@@ -44,7 +44,7 @@ const NAMED_ENTITIES: Record<string, string> = {
   ccedil: "ç",
 };
 
-/** Decode HTML character references in ONE pass (so `&amp;lt;` stays `&lt;`,
+/** Decode HTML character references in one pass (so `&amp;lt;` stays `&lt;`,
  * as a browser would show it). Unknown named references are left as typed. */
 export function decodeEntities(text: string): string {
   return text.replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (whole, body: string) => {

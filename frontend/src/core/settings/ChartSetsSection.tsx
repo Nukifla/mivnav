@@ -19,9 +19,9 @@ interface ChartSetsSectionProps {
 }
 
 /**
- * `disabledSets` is a per-device setting (localStorage) — one screen on the
- * harbour plan while another shows the approach is the point, not a bug. A
- * catalog that never arrived is a server fact, not a device one, so it gets the amber `Offline` treatment.
+ * `disabledSets` is a per-device setting (localStorage): one screen may show
+ * the harbour plan while another shows the approach. A catalog that never
+ * arrived is a server fact, so it gets the amber `Offline` treatment.
  */
 const ChartSetsSection: Component<ChartSetsSectionProps> = (props) => (
   <AccordionSection value="sets" title="Chart sets" icon={Map}>

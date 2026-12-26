@@ -1,13 +1,13 @@
-// The ENC split into GROUPS that other layers are stacked between, keyed on each layer's
-// draw-order band (`PRIO`, ./expr.ts) — no per-set/per-name list to keep in
-// sync. See docs/architecture/enc-groups.md.
+// The ENC split into groups that other layers are stacked between, keyed on
+// each layer's draw-order band (`PRIO`, ./expr.ts), so there is no per-set or
+// per-name list to keep in sync.
 
 import { PRIO, type Prio } from "./expr";
 
 /** The four ENC groups, in bottom → top draw order. */
 export type EncGroupId = "fills" | "lines" | "soundings" | "aids";
 
-/** One group's live control state — a visibility flag and an opacity blend. */
+/** One group's live control state: a visibility flag and an opacity blend. */
 export interface EncGroupState {
   visible: boolean;
   opacity: number;
@@ -15,8 +15,10 @@ export interface EncGroupState {
 
 export type EncGroupsState = Record<EncGroupId, EncGroupState>;
 
-/** All groups shown, fully opaque — the default, which emits byte-identical
- * paint to a style with no group machinery at all. */
+/**
+ * All groups shown, fully opaque: the default, which leaves every layer's paint
+ * unchanged.
+ */
 export const DEFAULT_ENC_GROUPS: EncGroupsState = {
   fills: { visible: true, opacity: 1 },
   lines: { visible: true, opacity: 1 },
@@ -29,8 +31,10 @@ export const DEFAULT_ENC_GROUPS: EncGroupsState = {
  * re-deriving the PRIO→group mapping from layer ids. */
 export const ENC_GROUP_META = "mivnav:group";
 
-/** The group a chart layer belongs to, from its draw-order band and id.
- * `null` for DEBUG. ONE id-keyed exception: layers ending `-snd`. */
+/**
+ * The group a chart layer belongs to, from its draw-order band and id. `null`
+ * for DEBUG. One id-keyed exception: layers ending `-snd`.
+ */
 export function groupForLayer(prio: Prio, layerId: string): EncGroupId | null {
   // Hazard VALSOU soundings share SYM_HAZARD's band but read as soundings.
   if (layerId.endsWith("-snd")) return "soundings";
@@ -58,9 +62,8 @@ export function groupForLayer(prio: Prio, layerId: string): EncGroupId | null {
       return "lines";
     case PRIO.SOUNDING:
       return "soundings";
-    // SEAARE's bay/sound names ride "aids" (like SBDARE's NATSUR letters):
-    // they're things drawn ON the chart, so hiding "Chart fills" must not
-    // silently take the place names with it. See docs/architecture/enc-groups.md.
+    // SEAARE's bay/sound names belong to "aids" (like SBDARE's NATSUR letters):
+    // hiding "Chart fills" must not take the place names with it.
     case PRIO.SYM_SEAARE:
     case PRIO.SYM_RESTRICTED:
     case PRIO.SYM_INDUSTRIAL:

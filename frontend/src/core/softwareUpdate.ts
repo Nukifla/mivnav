@@ -1,16 +1,15 @@
 // The server's own software: its version, the newest release, and the
-// one-button update — client side of `/api/system/*`
+// one-button update; client side of `/api/system/*`
 // (`backend/mivnav/api/system.py`).
 //
-// The update itself runs on the server as `mivnav-update@<arg>.service`
+// The update runs on the server as `mivnav-update@<arg>.service`
 // (deploy/update.sh). It restarts the backend midway, so the watch loop here
-// has to outlive the very server it is polling: a failed poll during an
-// update is "restarting", not an error, and the page reloads once the server
-// answers with a different version than the one the update started from.
+// has to outlive the server it is polling: a failed poll during an update is
+// "restarting", not an error, and the page reloads once the server answers with
+// a different version than the one the update started from.
 //
-// Shape mirrors the routing feature's `mivnavBuild.ts`: fetch functions, then an injectable-seam
-// controller (`createSoftwareUpdate`) so the loop is deterministic in a test,
-// with the decisions themselves in pure functions (`isNewRun`, `watchStep`).
+// Fetch functions, then an injectable-seam controller (`createSoftwareUpdate`),
+// with the decisions in pure functions (`isNewRun`, `watchStep`).
 
 import { createSignal, onCleanup } from "solid-js";
 import type { components } from "../api.generated";
@@ -101,7 +100,7 @@ export function postRollback(getJson: FetchJson = fetchJsonDefault): Promise<Upd
 // --- the decisions (pure) ----------------------------------------------------
 
 /** Has the updater begun the run we asked for? The status file still holds
- * the PREVIOUS run's outcome right after the POST (systemd queues the unit
+ * the previous run's outcome right after the POST (systemd queues the unit
  * asynchronously), so a settled state only counts once its `started_at`
  * differs from the one seen before the POST. */
 export function isNewRun(status: UpdateStatus, baselineStartedAt: string | null): boolean {

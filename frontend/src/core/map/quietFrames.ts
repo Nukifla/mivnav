@@ -1,9 +1,8 @@
 // While the dashboard moves, the chart under it draws at most twice a second.
-//
-// Any fresh position redraws the whole chart, and with many boats around one
-// redraw outlasts several screen frames. A finger on the dashboard then feels
-// it. What the chart had to show is drawn as soon as the movement ends. A
-// chart that is itself moving is never held back.
+// Any fresh position redraws the whole chart, which can take several screen
+// frames and makes the dashboard stutter. What the chart had to show is drawn
+// as soon as the movement ends. A chart that is itself moving is never held
+// back.
 
 import type { Map as MLMap } from "maplibre-gl";
 import { motionBusy, whenCalm } from "../shell/motion/busy";

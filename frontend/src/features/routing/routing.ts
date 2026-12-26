@@ -1,9 +1,7 @@
-// The fetch wrapper for POST /api/routing/plan (mivnav/features/routing) —
-// same shape as the host's core/routes.ts client for the route store: a
-// thin, injectable wrapper, house lat/lon <-> GeoPoint {lng,lat} translation
-// at this one seam so nothing above it has to know the wire spells it
-// differently. See the backend's routes.py for the response shape this
-// mirrors. Request/response types are local, not `api.generated`'s.
+// The fetch wrapper for POST /api/routing/plan (mivnav/features/routing): a
+// thin, injectable wrapper like core/routes.ts, translating the wire's lat/lon
+// to GeoPoint {lng,lat} at this one seam. Request/response types are local,
+// not `api.generated`'s; see the backend's routes.py for the shape.
 //
 // Used by the route planner (./planner/engine: "Go here" and the From/Stop/To
 // list) and the route-test probe (./routeTest).
@@ -41,44 +39,40 @@ export interface PlanResult {
    * multi-point route around charted danger — never empty. */
   waypoints: GeoPoint[];
   distanceNm: number;
-  /** The standing "no rules stage yet" caveat on a found route, plus one
-   * entry per approximate RUN (see `approximateLegs`) explaining why —
-   * see the backend's own PlanResponse docstring. */
+  /**
+   * One entry per approximate run (see `approximateLegs`) explaining why, then
+   * the backend's standing caveat; see its PlanResponse docstring.
+   */
   warnings: string[];
-  /** One entry per leg (`waypoints[i]` -> `waypoints[i + 1]`): `true`
-   * where that leg is a straight-line stand-in — a real hazard (start/end
-   * itself inside charted danger, or the search otherwise couldn't reach
-   * that far), or the grid resolution this corridor was searched at being
-   * too coarse to see a real, narrow hazard the exact per-leg re-check
-   * still caught — draw it as a warning, not an ordinary route leg. Not
-   * only `[0]`/`[length-1]`: a flagged leg can fall anywhere in the
-   * middle of a long route. All `false` is the ordinary, fully-exact
-   * case. */
+  /**
+   * One entry per leg (`waypoints[i]` -> `waypoints[i + 1]`): `true` where
+   * that leg is a straight-line stand-in, because an end is inside charted
+   * danger, the search couldn't reach that far, or the exact per-leg re-check
+   * found a hazard the grid was too coarse to see. Draw it as a warning. A
+   * flagged leg can fall anywhere. All `false` is the ordinary, fully-exact
+   * case.
+   */
   approximateLegs: boolean[];
-  /** One entry per leg, same shape/order as `approximateLegs`: `true`
-   * where that leg needs a human's own judgement — crosses charted
-   * `UNSARE` (unsurveyed area) water, OR crosses a `BRIDGE` this boat
-   * can't clear closed but that can mechanically open (this app has no
-   * way to confirm an opening is actually available). Purely
-   * informational, never a reason a leg was routed differently — both
-   * are soft preferences for the search now, not hard hazards
-   * (`chartcore::routing::hazards`' own module-doc notes); this is a
-   * "check this stretch manually" flag, not a warning of danger. `[]`
-   * (never `undefined`) when the backend sent none. */
+  /**
+   * One entry per leg, same order as `approximateLegs`: `true` where that leg
+   * needs a human's own judgement: it crosses charted `UNSARE` (unsurveyed)
+   * water, or a `BRIDGE` this boat can't clear closed but that can open.
+   * Purely informational: both are soft preferences for the search, not hard
+   * hazards. `[]` (never `undefined`) when the backend sent none.
+   */
   checkManuallyLegs: boolean[];
   /** As in `PlannedWay`. */
   checkReasons: CheckReason[];
   /** Other ways there, different in kind and close to this one (round an
    * island the other side), the better ones first. `[]` without any. */
   alternatives: PlannedWay[];
-  /** Present only when `planRoute` was called with `debug: true` — one
-   * entry per search worth showing (the direct search, or each stitched
-   * leg the fine search rejected), each the box it looked in and, for a
-   * rejected leg, its constraint rings and search grid. The debug layer's own core
-   * payload (#owqqcdqe, 2026-08-10): "add a debugging layer... to check
-   * why it puts points where they are". `undefined` when debug wasn't
-   * asked for — distinct from `[]` (asked for, genuinely nothing to
-   * show), so a caller can tell "not fetched" from "fetched, empty". */
+  /**
+   * Present only when `planRoute` was called with `debug: true`: one entry per
+   * search worth showing (the direct search, or each stitched leg the fine
+   * search rejected), each the box it looked in and, for a rejected leg, its
+   * constraint rings and search grid. `undefined` when debug wasn't asked for,
+   * `[]` when there was nothing to show.
+   */
   debugLegs?: DebugLeg[];
   /** Present only when `debug: true` AND the route was stitched along
    * the coarse routing-graph corridor — that corridor, before the fine
@@ -87,14 +81,15 @@ export interface PlanResult {
   debugCoarseWaypoints?: GeoPoint[];
 }
 
-/** One real search's own debug geometry — see `PlanResult.debugLegs`.
+/**
+ * One search's debug geometry; see `PlanResult.debugLegs`.
  *
- * Two shapes land here. The direct search contributes
- * `bbox` + `hazardRings` (`leg_debug_info`, backend). A coarse
- * stitch leg that the fine search REJECTED contributes the richer
- * `find_artifact_route_debug` set — `reason`, `constraintRings` by class,
- * and `field` (the search grid raster). Every field is optional; a
- * renderer draws whatever a given leg carries. */
+ * Two shapes land here. The direct search contributes `bbox` + `hazardRings`
+ * (`leg_debug_info`, backend). A coarse stitch leg that the fine search
+ * rejected contributes the richer `find_artifact_route_debug` set: `reason`,
+ * `constraintRings` by class, and `field` (the search grid raster). Every
+ * field is optional; a renderer draws whatever a given leg carries.
+ */
 export interface DebugLeg {
   /** `(w, s, e, n)` degrees — the candidate-cell box this leg's own search
    * actually looked in. Direct-search legs only. */
@@ -112,12 +107,11 @@ export interface DebugLeg {
    * was asked to connect. */
   from?: GeoPoint;
   to?: GeoPoint;
-  /** Ground metres from `from`/`to` to the cell `nearest_walkable` actually
-   * snapped to — `null` when that end never snapped at all (chartcore's
-   * `f64::NAN` sentinel, turned into JSON `null` server-side: a bare `NaN`
-   * literal isn't valid JSON and `JSON.parse` would throw on it), e.g. a
-   * `start_blocked`/`goal_blocked` leg's own blocked end.
-   * `find_artifact_route_debug` legs only. */
+  /**
+   * Ground metres from `from`/`to` to the cell `nearest_walkable` snapped to;
+   * `null` when that end never snapped (e.g. a `start_blocked`/`goal_blocked`
+   * leg's blocked end). `find_artifact_route_debug` legs only.
+   */
   startSnapM?: number | null;
   goalSnapM?: number | null;
   /** Every constraint class the build produced for this leg's corridor,
@@ -183,14 +177,12 @@ export class PlanError extends Error {
 
 export type PlanFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-/** Is `plan` the "the router couldn't verify at least one leg of this
- * request" case — a real hazard at an end, the search otherwise couldn't
- * connect all the way, or a leg anywhere in the middle the exact per-leg
- * re-check flagged — rather than the ordinary fully-exact route?
- * Structured, not a warning-text substring match:
- * `PlanResponse.approximate_legs` is exactly this fact, straight from
- * `chartcore.shortest_path` itself. Shared by both callers that need to
- * tell the two apart (./planner/engine/sail.ts, ./routeTest's pill). */
+/**
+ * Is `plan` the "couldn't verify at least one leg" case rather than the
+ * ordinary fully-exact route? Structured (`PlanResponse.approximate_legs`),
+ * not a warning-text match. Shared by ./planner/engine/sail.ts and
+ * ./routeTest's pill.
+ */
 export function planIsUnreachable(plan: Pick<PlanResult, "approximateLegs">): boolean {
   return plan.approximateLegs.some(Boolean);
 }
@@ -213,10 +205,10 @@ export function prepareRouting(at: GeoPoint | null, fetchImpl: PlanFetch = fetch
   fetchImpl(`${BASE}/prepare`, { method: "POST", headers, body }).catch(() => {});
 }
 
-/** `fetchImpl` is the seam a test drives — same shape as
- * `core/autopilot.ts`'s injected fetch, chosen over `mock.module` for the
- * same reason: a module mock leaks across every test file in one bun run
- * (see CLAUDE.md), and this module is reached from more than one. */
+/**
+ * `fetchImpl` is the seam a test drives, like `core/autopilot.ts`'s injected
+ * fetch; a `mock.module` would leak across every test file in one bun run.
+ */
 export async function planRoute(
   from: GeoPoint,
   to: GeoPoint,
@@ -463,11 +455,8 @@ function planFromWire(body: WirePlan): PlanResult {
     distanceNm: body.distance_nm,
     warnings: body.warnings,
     approximateLegs: body.approximate_legs,
-    // `?? []`, not a bare pass-through: existing callers/tests built
-    // before this field existed send a response with no
-    // `check_manually_legs` key at all, and every consumer
-    // (`groupApproximateRuns`-shaped indexing, `.some()`) expects a real
-    // array, never `undefined`.
+    // A response without `check_manually_legs` still yields an array: every
+    // consumer indexes it.
     checkManuallyLegs: body.check_manually_legs ?? [],
     checkReasons: toReasons(body.check_reasons),
     alternatives: (body.alternatives ?? []).map((way) => ({

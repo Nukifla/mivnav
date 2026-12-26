@@ -11,11 +11,11 @@ import type { SettingsCategory, SettingsRegistry } from "./registry";
 import { CategoryPane } from "./SettingsView";
 
 /**
- * THE SETTINGS BROWSER — a two-level nav (This-device/Server-settings tabs,
- * then a category rail/drilled list); nothing here names a feature, every
- * list is derived from the ONE registry. See docs/architecture/settings-browser.md.
+ * The SETTINGS browser — a two-level nav (This-device/Server-settings tabs,
+ * then a category rail/drilled list); nothing here names a feature, every list
+ * is derived from the one registry.
  */
-// MODULE scope on purpose: the settings body is torn down on close
+// Module scope on purpose: the settings body is torn down on close
 // (Sidebar.tsx), so a component-scoped signal would forget the open tab and
 // category every time the modal shut. Not persisted across app sessions.
 const [tab, setTab] = createSignal<"device" | "server">("device");
@@ -35,10 +35,12 @@ export function openSettingsCategory(group: "device" | "server", id: string): vo
 const SettingsBrowser: Component<{
   reg: SettingsRegistry<SettingsCtx>;
   ctx: SettingsCtx;
-  /** Is the boat's server unreachable? While it is, the server rail is
-   * hidden — one explanation beats nine empty panes. A BOOLEAN accessor
-   * (not JSX) so the explanation component isn't remounted on every state
-   * change, including the one its own Retry button causes. */
+  /**
+   * Is the server unreachable? While it is, the server rail is hidden, so the
+   * outage is explained once. A boolean accessor (not JSX) so the explanation
+   * isn't remounted on every state change, including the one its own Retry
+   * button causes.
+   */
   boatBlocked?: () => boolean;
   /** What to say while blocked (`ServerSettings.tsx` `Offline`, or a loading line). */
   boatNotice?: Component;
@@ -65,7 +67,7 @@ const SettingsBrowser: Component<{
     () => setOpenIn(tab(), null),
   );
 
-  // On a phone the Sheet's own body must STAY the scroller: its
+  // On a phone the Sheet's own body must stay the scroller: its
   // swipe-to-dismiss hands off to scroll only when that body is at its top
   // (chrome/gesture.ts `bindBody`), so a nested scroll container here would
   // turn every downward drag over a scrolled pane into a dismiss. `fill`'s
@@ -117,8 +119,10 @@ const SettingsBrowser: Component<{
 
 export default SettingsBrowser;
 
-/** One tab — the top-level split, and the whole of what the old grey/amber group
- * rail used to say. Selected state is Kobalte's `data-[selected]`. */
+/**
+ * One tab of the top-level split. Selected state is Kobalte's
+ * `data-[selected]`.
+ */
 const Trigger: Component<{ value: string; label: string }> = (props) => (
   <Tabs.Trigger
     value={props.value}
@@ -203,7 +207,7 @@ const Group: Component<{
         <div>
           <button
             type="button"
-            // NOT sticky: the tab list above already is, and on a phone both
+            // Not sticky: the tab list above already is, and on a phone both
             // share the sheet body as their scroll container — two stickies at
             // top-0 would have the later one paint over the tabs.
             class="flex min-h-11 w-full cursor-pointer items-center gap-1 border-b border-line-2 px-2 text-left font-medium active:bg-chrome-2"
@@ -222,7 +226,7 @@ const Group: Component<{
 );
 
 /** One rail row — icon, label, selected state. A category with no icon of its own
- * (one SYNTHESIZED from a render-only section, which carries none) falls back to
+ * (one synthesized from a render-only section, which carries none) falls back to
  * the generic knobs glyph rather than leaving a hole in the rail. */
 const RailItem: Component<{
   cat: SettingsCategory;
@@ -250,7 +254,7 @@ const RailItem: Component<{
 );
 
 /** The pane heading — the category's title and its one line of what-this-is —
- * then its sections. The heading lives HERE rather than inside each section, so a
+ * then its sections. The heading lives here rather than inside each section, so a
  * one-section pane does not say its own name twice. */
 const Pane: Component<{
   cat: SettingsCategory;

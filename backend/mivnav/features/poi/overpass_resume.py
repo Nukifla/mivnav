@@ -1,18 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The tiled Overpass fetch's resume file: the tiles a FAILED bake already
-fetched, kept beside the set so the next bake of the same dataset fetches
-only the missing ones. See docs/architecture/poi-overpass-fetch.md
-("Resume").
+"""The tiled Overpass fetch's resume file: the tiles a failed bake already fetched,
+kept beside the set so the next bake fetches only the missing ones.
 
-One JSON file per set, ``<set_id>.overpass-resume.json`` in the set's own
-folder, written atomically (temp file + rename) and only when a bake fails.
-It is keyed by a hash of every tile's full Overpass query — so the region
-box, the tile grid and the selector set (the query "version") are all in
-it: any change there and the file simply doesn't match. Each tile keeps
-the time it was fetched, and a tile older than :data:`RESUME_MAX_AGE_S`
-is fetched again. A missing, corrupt, foreign or stale file reads as
-"nothing to resume" and is replaced by the next failure, removed by the
-next successful publish.
+One JSON file per set, ``<set_id>.overpass-resume.json``, written atomically and
+only when a bake fails. It is keyed by a hash of every tile's full Overpass query,
+so a changed region box, tile grid or selector set simply doesn't match. A tile
+older than :data:`RESUME_MAX_AGE_S` is fetched again. A missing, corrupt or stale
+file reads as "nothing to resume"; the next successful publish removes it.
 """
 
 from __future__ import annotations
@@ -29,8 +23,7 @@ log = logging.getLogger(__name__)
 
 #: Bump when the file layout changes; an older file then reads as empty.
 RESUME_FORMAT = 1
-#: A tile fetched longer ago than this is fetched again: OSM moves on, and a
-#: bake that failed yesterday is not "the previous attempt" any more.
+#: A tile fetched longer ago than this is fetched again: OSM moves on.
 RESUME_MAX_AGE_S = 6 * 3600.0
 
 #: ``tile index -> (fetched_at, elements)``.
@@ -52,9 +45,10 @@ def grid_key(queries: Sequence[str]) -> str:
 
 def load(path: Path, key: str, n_tiles: int, now: float,
          max_age_s: float = RESUME_MAX_AGE_S) -> Tiles:
-    """The still-fresh tiles a previous failed attempt left for THIS fetch
-    (``key``), or ``{}``. Never raises: an unreadable file is logged and
-    ignored (the next failure overwrites it)."""
+    """The still-fresh tiles a previous failed attempt left for this fetch (``key``),
+    or ``{}``. Never raises: an unreadable file is logged and ignored (the next
+    failure overwrites it).
+    """
     try:
         raw = path.read_text()
     except FileNotFoundError:

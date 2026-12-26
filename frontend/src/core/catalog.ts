@@ -1,6 +1,6 @@
 // Chart catalog client — GET /api/catalog. Retries with backoff rather than
 // failing once silently: a blank map is otherwise indistinguishable from "no
-// charts installed". See docs/architecture/chart-catalog-client.md.
+// charts installed".
 
 import { batch, createSignal, onCleanup, type Accessor } from "solid-js";
 import { remember, remembered, sameJson } from "./bootMemory";
@@ -15,8 +15,10 @@ export interface VectorLayer {
   fields: Record<string, string>;
 }
 
-/** Which serving path a set is behind (#snyzntrn). Optional/absent on older
- * fixtures, treated as `"pmtiles"`. See docs/architecture/chart-catalog-client.md. */
+/**
+ * Which serving path a set is behind. Optional/absent on older fixtures,
+ * treated as `"pmtiles"`.
+ */
 export type ChartSetKind = "pmtiles" | "ocharts";
 
 export interface ChartSet {
@@ -48,11 +50,14 @@ export function setIdForTileTag(sets: readonly ChartSet[], tag: string): string 
   return sets.find((s) => (s.tile_tag ?? s.id) === tag)?.id ?? tag;
 }
 
-/** How long one attempt waits, doubling per retry up to the cap. On the wrong
- * network packets to the boat are dropped, not refused: `fetch` neither answers
- * nor rejects for a minute or more, so without this a hang reports nothing at
- * all. Short enough to say so quickly; growing, so a Pi that really does need
- * longer gets it instead of being cut off at the same point on every attempt. */
+/**
+ * How long one attempt waits, doubling per retry up to the cap. On the wrong
+ * network, packets to the server are dropped, not refused: `fetch` neither
+ * answers nor rejects for a minute or more, so without this a hang reports
+ * nothing at all. Short enough to say so quickly; growing, so a slow server
+ * that needs longer gets it instead of being cut off at the same point on every
+ * attempt.
+ */
 export const ATTEMPT_TIMEOUT_MS = 6_000;
 export const ATTEMPT_TIMEOUT_MAX_MS = 30_000;
 
@@ -89,7 +94,7 @@ let prefetchError = "";
 let prefetchInFlight: Promise<ChartSet[]> | undefined;
 
 /**
- * Boot: fetch the catalog BEFORE first render (index.tsx runs it alongside the
+ * Boot: fetch the catalog before first render (index.tsx runs it alongside the
  * theme gate), so MapView constructs the map with its charts already in the
  * style rather than diffing them in after `load` — which froze the main
  * thread ~3 s (see MapView's onMount). A failure is swallowed: `createCatalog`'s
@@ -201,9 +206,8 @@ export function createCatalog(options: CatalogOptions = {}): CatalogController {
       } catch (e) {
         adopted = undefined;
         if (gen !== generation) return;
-        // `sets` is deliberately left alone: a catalog we already have is
-        // stale, not wrong, and blanking the plotter because a *refresh*
-        // failed would be this file's own bug, inverted.
+        // `sets` is left alone: a catalog we already have is stale, not wrong,
+        // so a failed refresh must not blank the plotter.
         batch(() => {
           setError(message(e));
           setLoading(false);
@@ -217,7 +221,7 @@ export function createCatalog(options: CatalogOptions = {}): CatalogController {
   };
 
   if (initial === undefined) void run();
-  // A closed tab must stop asking the boat's server for a catalog.
+  // A closed tab must stop asking the server for a catalog.
   onCleanup(() => generation++);
 
   return { sets, confirmed, error, loading, nextRetryAt, refresh: () => void run() };

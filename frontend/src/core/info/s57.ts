@@ -1,8 +1,8 @@
-// S-57 vocabulary for human display (IHO Appendix A codes). Presentation
-// only — nothing outside ./chartProvider.ts imports it. List-valued
-// attributes (COLOUR, CATLIT, NATSUR, …) arrive comma-joined — MVT has no
-// list type, chartcore's `attr_to_tag` (mvt/mod.rs) joins them — hence
-// `decodeAttr` splitting on commas before the per-code lookup.
+// S-57 vocabulary for human display (IHO Appendix A codes). Presentation only:
+// nothing outside ./chartProvider.ts imports it. List-valued attributes
+// (COLOUR, CATLIT, NATSUR, …) arrive comma-joined, because MVT has no list type
+// and chartcore's `attr_to_tag` (mvt/mod.rs) joins them, hence `decodeAttr`
+// splitting on commas before the per-code lookup.
 
 import { objectClass } from "../style/objects";
 
@@ -184,9 +184,12 @@ const CLASS_TITLE: Record<string, string> = {
   WTWGAG: "Water level gauge",
 };
 
-/** Title for one tile feature's class. ATON has to be un-merged: the tiler
+/**
+ * Title for one tile feature's class. ATON has to be un-merged: the tiler
  * routes every buoy/beacon class into it, dropping the acronym. BOYSHP/BCNSHP
- * are the surviving discriminator; neither mandatory, so generic name falls back. */
+ * still tell them apart; neither is mandatory, so it can fall back to a generic
+ * name.
+ */
 export function classTitle(sourceLayer: string, props: Readonly<Record<string, unknown>>): string {
   if (sourceLayer === "ATON") {
     if (props.BOYSHP !== undefined) return "Buoy";
@@ -285,9 +288,9 @@ const ATTR_LABELS: Record<string, string> = {
   EXPSOU: "Exposition of sounding",
   QUAPOS: "Quality of position",
   RADIUS: "Radius (m)",
-  // Chart draws COMCHA only inside RDOCAL's circle, and only when short
-  // enough to fit (style/stations.ts CHANNEL_MAX_CHARS) — a long value is
-  // readable here and nowhere else.
+  // The chart draws COMCHA only inside RDOCAL's circle, and only when short
+  // enough to fit (style/stations.ts CHANNEL_MAX_CHARS); a long value is
+  // readable only here.
   COMCHA: "Radio channel",
   INFORM: "Information",
   NINFOM: "Information (national)",
@@ -665,10 +668,10 @@ const ENUMS: Record<string, Record<number, string>> = {
   },
   CATZOC: { 1: "A1", 2: "A2", 3: "B", 4: "C", 5: "D", 6: "unassessed" },
   CATCOV: { 1: "coverage available", 2: "no coverage available" },
-  // CATLMK is what the thing LOOKS like, FUNCTN what it IS (a church is a
+  // CATLMK is what the thing looks like, FUNCTN what it is (a church is a
   // spire/dome/tower plus FUNCTN=20). Full S-57 domain, not just the subset
-  // chartcore has an icon for. See `lndmrkCategory` in ./chartProvider.ts
-  // for which of the two wins the subtitle.
+  // chartcore has an icon for. See `lndmrkCategory` in ./chartProvider.ts for
+  // which of the two wins the subtitle.
   CATLMK: {
     1: "cairn",
     2: "cemetery",
@@ -736,10 +739,11 @@ const ENUMS: Record<string, Record<number, string>> = {
     41: "stadium",
     42: "bus station",
   },
-  // Same words as chartcore's SBDARE `txt` label (chartcore/src/derive/sbdare.rs
-  // `NATSUR_WORDS`/`NATQUA_WORDS`) — can't be merged (chartcore composes one
-  // first-match phrase, this decodes every code for every carrying class), so
-  // ./seabedWording.test.ts pins the two sides to each other instead.
+  // Same words as chartcore's SBDARE `txt` label
+  // (chartcore/src/derive/sbdare.rs `NATSUR_WORDS`/`NATQUA_WORDS`). They can't
+  // be merged (chartcore composes one first-match phrase, this decodes every
+  // code for every carrying class), so ./seabedWording.test.ts pins the two to
+  // each other.
   NATSUR: {
     1: "mud",
     2: "clay",
@@ -915,9 +919,11 @@ export function attrLabel(acronym: string): string {
   return ATTR_LABELS[acronym] ?? acronym;
 }
 
-/** Is this key raw chart truth rather than one of chartcore's derived facts?
- * Case is the whole rule: S-57 acronyms are uppercase, chartcore's synthetic
- * `DEPTH` aside every derived fact it emits is lower_snake_case. */
+/**
+ * Is this key raw chart data rather than one of chartcore's derived facts? Case
+ * decides: S-57 acronyms are uppercase, and every derived fact except the
+ * synthetic `DEPTH` is lower_snake_case.
+ */
 export function isS57Attr(key: string): boolean {
   return /^[A-Z][A-Z0-9_]*$/.test(key);
 }
@@ -940,9 +946,9 @@ export function trimLitdsn(litdsn: unknown): string | undefined {
 }
 
 /**
- * Attribute value as a mariner reads it. Enumerated attributes decode code
- * → meaning; list-valued ones arrive comma-joined and decode element-wise.
- * An unknown code keeps its number rather than vanishing.
+ * Attribute value as a mariner reads it. Enumerated attributes decode code →
+ * meaning; list-valued ones arrive comma-joined and decode element-wise. An
+ * unknown code keeps its number.
  */
 export function decodeAttr(acronym: string, value: unknown): string {
   if (value === null || value === undefined) return "";

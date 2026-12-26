@@ -1,14 +1,11 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! `.mivnav` file layout — §15's routing artifact, and §19's versioning.
+//! `.mivnav` file layout and versioning.
 //!
-//! One file per chart set: a fixed 64-byte [`FileHeader`], then section
-//! payloads, then a [`SectionEntry`] table. The header names the chart set
-//! and carries the five independent version numbers of §19; the table says
-//! where every section lives. Everything else in this module tree writes
-//! and reads *sections* — this file is the only place that knows what a
-//! `.mivnav` looks like as bytes.
+//! One file per chart set: a fixed 64-byte [`FileHeader`], then section payloads, then a
+//! [`SectionEntry`] table. This file is the only place that knows what a `.mivnav` looks
+//! like as bytes; everything else writes and reads sections.
 //!
 //! ```text
 //! offset  size  contents
@@ -17,36 +14,16 @@
 //! ...     24*n  section table: n * (kind, reserved, offset, len)
 //! ```
 //!
-//! The section table is written **last** (its size is only known once the
-//! payloads are, and the payloads are gigabytes — §5.3 — so they stream)
-//! and the header is patched by seeking back to offset 0 at `finish`.
+//! The table comes last because payloads are streamed and its size is only known
+//! afterwards; the header is patched at `finish`. A reader maps the file, reads the
+//! header and jumps to the table. Sections it does not recognise are skipped (see
+//! [`SectionKind::Unknown`]), so an older build can read a newer file.
 //!
-//! # Why the table is at the end but pointed at from the front
-//!
-//! A reader mmaps the file, reads 64 bytes, and jumps straight to the
-//! table. It never scans. Sections it does not recognise are skipped by
-//! `offset + len` alone — that is the entire schema-evolution story
-//! (see [`SectionKind::Unknown`]), and it is what lets a Pi running an
-//! older chartcore keep serving from an artifact built by a newer one
-//! instead of failing to open it.
-//!
-//! # Conventions borrowed from the rest of the crate
-//!
-//! - Hand-rolled little-endian encode/decode (`u32::from_le_bytes` &c.),
-//!   no serialization dependency: same posture as [`crate::pmtiles`],
-//!   whose 127-byte header this module's reader is modelled on, and same
-//!   minimal-dependency reasoning CLAUDE.md documents for `gdal`.
-//! - All offsets/lengths out of the file are **untrusted**: checked
-//!   arithmetic and slice `get`, never indexing that can panic — copied
-//!   straight from `pmtiles::Archive::section`.
-//! - Atomic publish via temp-file-in-the-same-directory + `sync_all` +
-//!   `rename` ([`write_artifact_atomically`]), the same skeleton as
-//!   `pmtiles::write_archive_to_path`. A rebuild must never truncate a
-//!   file the backend has mmapped: a page access past the new EOF is a
-//!   SIGBUS, not an error return.
-//! - Payloads are 8-byte aligned so a future zero-copy read of a `u16`/
-//!   `u64` SoA column out of an mmap (page-aligned base) is correctly
-//!   aligned without a copy.
+//! - Little-endian, hand-rolled encode/decode, modelled on [`crate::pmtiles`].
+//! - Offsets and lengths from the file are untrusted: checked arithmetic and slice
+//!   `get`, never indexing that can panic.
+//! - Published by temp file, `sync_all` and `rename` ([`write_artifact_atomically`]).
+//!   Truncating a mapped file would be a SIGBUS for the reader, not an error.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -55,14 +32,10 @@ use std::path::{Path, PathBuf};
 
 use super::sealed::{is_sealed, ArtifactKey, SealedFile, SealedWriter, DEFAULT_CACHE_BYTES};
 
-/// File magic. ASCII on purpose: `file`/`strings`/a hex dump identify a
-/// `.mivnav` at a glance, same debuggability `pmtiles`' `b"PMTiles"` has.
+/// File magic, in ASCII so a hex dump identifies the file.
 ///
-/// The trailing `01` is a *container generation*, not a schema version —
-/// bumping it declares "this is a different file format, do not even try",
-/// and is expected to stay `01` indefinitely. Everything that actually
-/// changes about the content is one of [`ArtifactVersions`]' five fields,
-/// which a reader can inspect and *report on* rather than bounce.
+/// The trailing `01` is a container generation, not a schema version; changes to the
+/// content belong in [`ArtifactVersions`], which a reader can report on.
 pub const MAGIC: &[u8; 8] = b"MIVNAV01";
 
 /// Fixed header size. Never changes without a magic bump: the spare bytes
@@ -74,7 +47,7 @@ pub const HEADER_LEN: usize = 64;
 /// table itself stays 8-byte aligned and entry `i` is at `table + 24*i`.
 pub const SECTION_ENTRY_LEN: usize = 24;
 
-/// Size of a [`BandTag`], the self-describing prefix every PER-BAND
+/// Size of a [`BandTag`], the self-describing prefix every per-band
 /// section payload carries.
 pub const BAND_TAG_LEN: usize = 8;
 
@@ -82,20 +55,18 @@ pub const BAND_TAG_LEN: usize = 8;
 const SECTION_ALIGN: u64 = 8;
 
 // ---------------------------------------------------------------------------
-// §5.1 cell payload constants
+// Cell payload constants
 // ---------------------------------------------------------------------------
 //
-// These live here, not in the (Phase 2) field module, because they are part
-// of the *file* contract: they define how to interpret the bytes of the
-// DepthMin/DepthMax/Flags sections. A build that changes their meaning is a
-// `derivation_version` bump; a build that changes their *layout* (widths,
-// bit positions) is a `schema_version` bump.
+// Part of the file contract: they define how to read the DepthMin/DepthMax/Flags
+// sections. Changing their meaning is a `derivation_version` bump; changing their layout
+// (widths, bit positions) is a `schema_version` bump.
 
 /// `depth_min`/`depth_max` unit: decimetres to chart datum, saturating,
-/// stored `u16` (§5.1).
+/// stored `u16`.
 pub const DEPTH_UNIT_DM_PER_M: u16 = 10;
 
-/// `depth_min` sentinel for "no coverage" (§5.1). Distinguished from a
+/// `depth_min` sentinel for "no coverage". Distinguished from a
 /// real `0` (drying height / land) by [`FLAG_NO_COVERAGE`], never by the
 /// depth alone.
 pub const DEPTH_NO_COVERAGE: u16 = 0xFFFF;
@@ -104,16 +75,9 @@ pub const DEPTH_NO_COVERAGE: u16 = 0xFFFF;
 pub const FLAG_LAND: u8 = 1 << 0;
 /// `flags` bit 1 — hard hazard.
 pub const FLAG_HARD_HAZARD: u8 = 1 << 1;
-/// `flags` bit 2 — no coverage: the cell is OUTSIDE every `M_COVR`
-/// coverage polygon. NOT set for `UNSARE` (unsurveyed area) — see
-/// `mivnav::field::rasterize_tile`. Since the 2 → 3 `derivation_version`
-/// bump this bit does NOT on its own keep a cell out of the band
-/// topology: `bands::BAND_BLOCKING_FLAGS` no longer includes it, so a
-/// no-coverage cell with a real charted `depth_max >= band` is navigable
-/// (governed by depth, not the coverage declaration — matching
-/// `routing::artifact`'s fine search, which grace-walks the same cells).
-/// What still blocks is `depth_max == DEPTH_NO_COVERAGE` (genuine
-/// uncharted void), via the sentinel check in `bands::navigable_dm`.
+/// `flags` bit 2 — no coverage: the cell is outside every `M_COVR` polygon. Not set for
+/// `UNSARE` (see `mivnav::field::rasterize_tile`). It does not block a cell by itself
+/// (see `bands::BAND_BLOCKING_FLAGS`): what blocks is a depth of `DEPTH_NO_COVERAGE`.
 pub const FLAG_NO_COVERAGE: u8 = 1 << 2;
 /// `flags` bit 3 — overhead constraint present; `VERCLR` lookup required
 /// (a *presence* bit: the value is in the semantics store, not the raster).
@@ -124,23 +88,19 @@ pub const FLAG_FAIRWAY: u8 = 1 << 4;
 pub const FLAG_TSS: u8 = 1 << 5;
 /// `flags` bit 6 — restricted; `RESTRN` lookup required (presence bit).
 pub const FLAG_RESTRICTED: u8 = 1 << 6;
-/// `flags` bit 7 — vector-required (§4.4): this cell's neighbourhood must
-/// be re-solved against chart truth, the raster is not authoritative here.
+/// `flags` bit 7 — vector-required: the raster is not authoritative here, and this
+/// cell's neighbourhood must be re-solved against the chart geometry.
 pub const FLAG_VECTOR_REQUIRED: u8 = 1 << 7;
 
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
-/// Errors from reading a `.mivnav` artifact. Mirrors
-/// [`crate::pmtiles::PmtilesError`]'s shape deliberately.
+/// Errors from reading a `.mivnav` artifact, in the shape of
+/// [`crate::pmtiles::PmtilesError`].
 ///
-/// Note what is *not* here: a version mismatch. Parsing succeeds on any
-/// structurally valid file regardless of its versions, so a caller can open
-/// a stale artifact and *report which component is stale*
-/// ([`ArtifactReader::staleness`]) instead of getting an opaque "cannot
-/// read". Diagnosing "the boat serves yesterday's routes" (§19) needs the
-/// file to be readable.
+/// A version mismatch is not one of them: any structurally valid file parses, so a
+/// caller can report which component is stale ([`ArtifactReader::staleness`]).
 #[derive(Debug)]
 pub enum FormatError {
     Io(io::Error),
@@ -199,88 +159,50 @@ fn format_err(m: impl Into<String>) -> FormatError {
 }
 
 // ---------------------------------------------------------------------------
-// §19 versioning
+// Versioning
 // ---------------------------------------------------------------------------
 
-/// §19's composite cache identity, minus the chart set itself (that is
-/// [`ChartSetIdentity`]): five **independent** `u32`s, each owned by a
-/// different part of the pipeline.
+/// The pipeline versions an artifact was built with: five independent `u32`s, each owned
+/// by a different part of the pipeline. All are compared on open; keeping them apart
+/// shows which stage is out of date.
 ///
-/// This is deliberately not one flat integer like the backend's
-/// `TILE_SCHEMA_VERSION`. That one number works because there is one
-/// producer; here five different changes invalidate five different amounts
-/// of work, and collapsing them would mean a band-ladder tweak forces a
-/// full re-rasterization of the country. They are *all* compared on open,
-/// so nothing is silently accepted — but a future incremental rebuild can
-/// look at *which* one moved and redo only that stage.
-///
-/// The failure this exists to prevent is CLAUDE.md's own documented one,
-/// one layer down: change a derivation, forget the bump, and the boat keeps
-/// serving the cached artifact forever while the fix's own tests pass. It
-/// looks exactly like the fix did nothing. If you change anything below and
-/// are unsure which field it is, bump [`ArtifactVersions::SCHEMA`] — an
-/// unnecessary rebuild costs CPU on the dev box; a missed one costs a wrong
-/// route on the water.
+/// Forgetting a bump means a stale artifact keeps being served while the fix's own tests
+/// pass. If you are unsure which field a change belongs to, bump
+/// [`ArtifactVersions::SCHEMA`]: an unnecessary rebuild only costs CPU.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArtifactVersions {
-    /// Bump when the **bytes** change meaning: header/TOC layout, a new or
-    /// resized field in a section payload, a changed flag bit position, a
-    /// changed sentinel, a section split in two. Anything where an old
-    /// reader would misread a new file (or vice versa) rather than merely
-    /// disagree with it. This is the only one that is a *format* version.
+    /// Bump when the bytes change meaning: header or table layout, a new or resized
+    /// field, a changed flag bit or sentinel, a section split in two. Anything an old
+    /// reader would misread.
     pub schema_version: u32,
-    /// Bump when the same chart input now produces different **values**:
-    /// hazard classification, effective-depth computation, the CATZOC
-    /// allowance (§3.4), supercover rasterization of thin features (§4.4),
-    /// how `depth_min`/`depth_max` are derived from DEPARE/SOUNDG. The
-    /// layout is untouched; the numbers in it are not. This is the field a
-    /// "fix the depth gate" commit bumps.
+    /// Bump when the same chart input now produces different values: hazard
+    /// classification, effective depth, the CATZOC allowance, thin-feature
+    /// rasterization, how `depth_min`/`depth_max` are derived.
     pub derivation_version: u32,
-    /// Bump when **which chart wins where** changes: the region-wide
-    /// finest-cell-wins resolution (§3.2), its tier ordering, or the
-    /// geometry of the differencing that clips a coarser cell against a
-    /// finer one's extent. Same derivation rules, different source
-    /// polygons feeding them — so every cell near a chart boundary can
-    /// move without a single derivation rule changing.
+    /// Bump when which chart wins where changes: the finest-cell-wins resolution, its
+    /// tier ordering, or how a coarser cell is clipped against a finer one.
     pub authority_version: u32,
-    /// Bump when the **band ladder** changes (§7.1): the set of draft/air-
-    /// draft thresholds, their values, or their order. Every per-band
-    /// product downstream — components, portals, shortcuts, landmarks — is
-    /// indexed by band, so an inserted band silently renumbers all of them.
-    /// The spatial field itself survives a bump here; the topology does not.
+    /// Bump when the band ladder changes: the thresholds, their values, or their order.
+    /// Every per-band product is indexed by band, so an inserted band renumbers them
+    /// all.
     pub band_ladder_version: u32,
-    /// Bump when the **resolution policy** changes (§4): ladder levels,
-    /// tile granularity, the §4.3 refinement triggers or their thresholds,
-    /// the §4.4 thin-feature escalation, or the boundary-stitch rule
-    /// (§4.2). The cell *values* are derived the same way; the grid they
-    /// are derived onto is different, so offsets, tile extents and every
-    /// cell index change.
+    /// Bump when the resolution policy changes: ladder levels, tile size, refinement
+    /// triggers and thresholds, the thin-feature escalation, or the stitch rule.
     pub resolution_policy_version: u32,
 }
 
 impl ArtifactVersions {
     /// The versions this build of chartcore writes, and expects to read.
     ///
-    /// `derivation_version` history — every bump reports pre-existing
-    /// `.mivnav` files stale so the boat rebuilds (§19 `staleness()`):
-    /// * 1 → 2: `mivnav::field::rasterize_tile` stopped folding S-57
-    ///   `UNSARE` into `FLAG_NO_COVERAGE`.
-    /// * 2 → 3: `FLAG_NO_COVERAGE` (outside every `M_COVR`) left
-    ///   `bands::BAND_BLOCKING_FLAGS` — a no-coverage cell with a real
-    ///   charted `depth_max >= band` now labels navigable in the topology
-    ///   (governed by depth, not the coverage declaration; the sentinel
-    ///   still blocks genuinely-uncharted void).
-    /// * 3 → 4: a portal's `max_draft` is its deepest crossing point on
-    ///   `depth_max` (was the shallowest `depth_min` of every member).
-    /// * 4 → 5: `FLAG_TSS` also covers TSS separation zones (`TSEZNE`).
-    /// * 5 → 6: `MARCUL`/`FSHFAC` areas are soft, no longer hard.
+    /// `derivation_version` history:
+    /// * 2: `UNSARE` no longer sets `FLAG_NO_COVERAGE`.
+    /// * 3: `FLAG_NO_COVERAGE` no longer blocks a cell with a charted depth.
+    /// * 4: a portal's `max_draft` is its deepest crossing point on `depth_max`.
+    /// * 5: `FLAG_TSS` also covers TSS separation zones (`TSEZNE`).
+    /// * 6: `MARCUL`/`FSHFAC` areas are soft, no longer hard.
     ///
     /// `authority_version` history:
-    /// * 1 → 2: the bake ring-clips each cell's hazards (and its land
-    ///   bit) against finer cells' coverage, like the fine search — an
-    ///   overview's generalised LNDARE no longer walls off charted water.
-    ///
-    /// The other two stay at 1 — no `.mivnav` predates them.
+    /// * 2: each cell's hazards and land are clipped against finer cells' coverage.
     pub const CURRENT: ArtifactVersions = ArtifactVersions {
         schema_version: Self::SCHEMA,
         derivation_version: 6,
@@ -291,16 +213,14 @@ impl ArtifactVersions {
 
     /// See [`ArtifactVersions::schema_version`].
     ///
-    /// * 1 → 2: portal records carry `piece` / `neighbour_piece` in what
-    ///   were reserved bytes 29..32 (the topology search's node is now
-    ///   `(tile, piece)`).
+    /// * 2: portal records carry `piece` / `neighbour_piece` in bytes 29..32.
     pub const SCHEMA: u32 = 2;
 
-    /// Which components of `self` (a file's versions) differ from
-    /// `expected` (a reader's compiled-in ones), in a fixed order.
+    /// Which components of `self` (a file's versions) differ from `expected` (a reader's
+    /// compiled-in ones), in a fixed order.
     ///
-    /// Empty means compatible. Non-empty is a *diagnosis*, not just a
-    /// rejection: it names the stage whose output is stale.
+    /// Empty means compatible. Non-empty is a diagnosis: it names the stage whose output
+    /// is stale.
     pub fn mismatches(&self, expected: &ArtifactVersions) -> Vec<VersionMismatch> {
         use VersionComponent::*;
         [
@@ -426,10 +346,8 @@ impl fmt::Display for Staleness {
 
 /// Which chart set an artifact was built from, and how current it was.
 ///
-/// `sequence` mirrors the backend's own `cs.sequence` (the max mtime over
-/// the set's files): the cheap "did anything change" number that already
-/// invalidates the tile cache, reused verbatim so the two caches can never
-/// disagree about what "current" means.
+/// `sequence` is the backend's `cs.sequence` (the max mtime over the set's files), which
+/// also invalidates the tile cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChartSetIdentity {
     /// [`chart_set_id_hash`] of the chart set's stable string id.
@@ -448,18 +366,9 @@ impl ChartSetIdentity {
     }
 }
 
-/// 64-bit FNV-1a of a chart-set id string.
-///
-/// Non-cryptographic and dependency-free, which is the whole point: the
-/// crate has no hash dependency and this does not warrant adding one.
-/// `pmtiles::content_hash` already established FNV-1a here for the same
-/// reason. What a collision would cost is bounded: two *different* chart
-/// sets would have to hash equal **and** share a `sequence` before a stale
-/// artifact could be accepted, and set ids are short ASCII strings of which
-/// a boat has a handful. This is a cache key, not an integrity check —
-/// nothing about safety rests on it, because §16's verifier re-checks every
-/// returned route against chart truth regardless of where the route came
-/// from.
+/// 64-bit FNV-1a of a chart-set id string, as in `pmtiles::content_hash`.
+/// Non-cryptographic is enough: it is a cache key over a handful of short ids, and every
+/// returned route is verified against the charts anyway.
 pub fn chart_set_id_hash(chart_set_id: &str) -> u64 {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -492,10 +401,7 @@ pub fn chart_set_id_hash(chart_set_id: &str) -> u64 {
 ///  56    8  reserved                   zero, ignored on read
 /// ```
 ///
-/// Every multi-byte field is little-endian and naturally aligned within the
-/// header, so a future zero-copy read is possible; the code decodes with
-/// `from_le_bytes` regardless, so alignment is a nicety and not a
-/// correctness dependency.
+/// Every multi-byte field is little-endian and naturally aligned within the header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileHeader {
     pub chart_set: ChartSetIdentity,
@@ -563,84 +469,55 @@ impl FileHeader {
 // Sections
 // ---------------------------------------------------------------------------
 
-/// What a section contains. The `u32` tag is the on-disk value; the enum is
-/// just a name for it.
+/// What a section contains. The `u32` tag is the on-disk value.
 ///
-/// Discriminants are **explicit and permanent** — a tag is never reused for
-/// a different meaning, and a removed section's tag stays burnt. The one
-/// kind with no encoder yet ([`SectionKind::SourceRefs`]) is declared
-/// anyway so the numbering is fixed before anything ships, and lands with
-/// the phase that fills it — [`SectionKind::Semantics`] did, in Phase 7
-/// (§11's directional / buoyage store; see
-/// [`super::persist::encode_semantics`]), and
-/// [`SectionKind::Landmarks`] in Phase 8 (§14's ALT lower-bound tables;
-/// see [`super::landmarks::encode_landmarks`]).
+/// Tags are explicit and permanent: never reused for a different meaning, even after a
+/// section is removed. [`SectionKind::SourceRefs`] is reserved and has no encoder.
 ///
-/// # One section per kind, EXCEPT the per-band ones
+/// [`SectionKind::Components`], [`SectionKind::Portals`], [`SectionKind::Topology`] and
+/// [`SectionKind::Landmarks`] are per band, so an artifact carries one of each per rung,
+/// each with a [`BandTag`] prefix. Address them with
+/// [`ArtifactReader::find_band_section`], never [`ArtifactReader::find_section`], which
+/// returns whichever band comes first.
 ///
-/// [`SectionKind::Components`], [`SectionKind::Portals`],
-/// [`SectionKind::Topology`] and [`SectionKind::Landmarks`] are **per
-/// band** (§7.1's ten-rung ladder), so a real artifact carries ten
-/// sections of each of those kinds and exactly one of everything else.
-/// Each per-band payload names its own band in a
-/// [`BandTag`] prefix; address them with
-/// [`ArtifactReader::find_band_section`], never
-/// [`ArtifactReader::find_section`] (which is first-wins and would silently
-/// hand back whichever band happens to sit earliest in the table).
-///
-/// [`SectionKind::Unknown`] is the growth room: any tag this build does not
-/// know decodes to `Unknown(tag)` and round-trips unchanged, and its bytes
-/// are still located by `offset`/`len`. A reader must be able to *skip*
-/// what it cannot interpret — that is what lets a newer builder's artifact
-/// stay readable on an older boat, and it is proved by a test in this file.
+/// A tag this build does not know decodes to [`SectionKind::Unknown`], round-trips
+/// unchanged, and can be skipped by `offset`/`len`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SectionKind {
     /// Tile index: ladder level, origin, extent and payload offsets per
-    /// tile (§15). The entry point to the whole spatial field.
+    /// tile. The entry point to the whole spatial field.
     TileIndex,
-    /// `depth_min[]`, `u16` SoA (§5.1).
+    /// `depth_min[]`, `u16` SoA.
     DepthMin,
-    /// `depth_max[]`, `u16` SoA (§5.1).
+    /// `depth_max[]`, `u16` SoA.
     DepthMax,
-    /// `flags[]`, `u8` SoA (§5.1) — see the `FLAG_*` constants.
+    /// `flags[]`, `u8` SoA — see the `FLAG_*` constants.
     Flags,
     /// Boundary-cell stitching between adjacent differing-resolution tiles
-    /// (§4.2).
+    ///.
     BoundaryStitch,
-    /// Attributed semantics store (§5.1, §11). Phase 7 writes the §11
-    /// directional / buoyage half: charted traffic-flow polygons
-    /// (`TSSLPT`/`DWRTPT`/one-way `RECTRC` with `ORIENT`) and classified
-    /// lateral marks, region-level, one section per artifact. See
-    /// [`super::persist::encode_semantics`]. An artifact built before
-    /// this was written carries none and a caller re-derives — its
-    /// absence is not staleness.
+    /// Directional and buoyage semantics: traffic-flow polygons and classified lateral
+    /// marks, one section per artifact. See [`super::persist::encode_semantics`]. A
+    /// caller derives them itself when the section is absent; that is not staleness.
     Semantics,
-    /// Per-band connected components (§8.1) — one section per band, each
+    /// Per-band connected components — one section per band, each
     /// [`BandTag`]-prefixed. See [`super::topology::encode_components`].
     Components,
-    /// Per-band portals with capacity (§8.2) — one section per band, each
+    /// Per-band portals with capacity — one section per band, each
     /// [`BandTag`]-prefixed. See [`super::portals::encode_portals`].
     Portals,
-    /// Per-band contracted topology: corridors and shortcuts (§8.4) — one
+    /// Per-band contracted topology: corridors and shortcuts — one
     /// section per band, each [`BandTag`]-prefixed. See
     /// [`super::shortcuts::encode_shortcuts`].
     Topology,
-    /// Landmark / lower-bound tables for the optimality gap (§14).
+    /// Landmark / lower-bound tables for the optimality gap.
     Landmarks,
-    /// Source and authority references per region (§15, §18's authority
-    /// overlay).
+    /// Source and authority references per region.
     SourceRefs,
-    /// §12.4 — pre-clipped hazard-ring geometry for local vector
-    /// refinement: the exact charted rings [`super::refine`] routes a
-    /// demoted crossing against, so the query path never has to hold
-    /// decoded cells resident just to refine one. Region-level (NOT
-    /// per-band — a hard hazard is hard at every draft), one section per
-    /// artifact. See [`super::persist::encode_hazard_rings`]. An artifact
-    /// built before this section existed simply carries none, and a
-    /// caller re-derives the rings from
-    /// `routing::artifact::constraints::build` — so it is a resident-set
-    /// optimisation, not a correctness dependency, and its absence is not
-    /// staleness.
+    /// Pre-clipped hard-hazard rings that [`super::refine`] routes a demoted crossing
+    /// against, one section per artifact (a hard hazard is hard at every draft). See
+    /// [`super::persist::encode_hazard_rings`]. A caller derives them itself when the
+    /// section is absent; that is not staleness.
     HazardRings,
     /// The mesh router's vertices, triangles and buoys
     /// ([`crate::routing::mesh::store`]) — in a mesh file only, which is
@@ -774,46 +651,23 @@ impl SectionEntry {
 // Per-band section addressing
 // ---------------------------------------------------------------------------
 
-/// Which band a per-band section belongs to, written as the first
-/// [`BAND_TAG_LEN`] bytes of that section's own payload.
+/// Which band a per-band section belongs to, written as the first [`BAND_TAG_LEN`] bytes
+/// of that section's own payload.
 ///
 /// ```text
 /// off  len  field
-///   0    1  band_index  u8   index into super::field::BAND_LADDER_M
-///   1    1  reserved         zero
-///   2    2  band_dm     u16  bands::band_to_dm of that ladder entry
-///   4    4  reserved         zero, ignored on read
+/// 0    1  band_index  u8   index into super::field::BAND_LADDER_M
+/// 1    1  reserved         zero
+/// 2    2  band_dm     u16  bands::band_to_dm of that ladder entry
+/// 4    4  reserved         zero, ignored on read
 /// ```
 ///
-/// # Why the tag is in the payload and not in the section table
+/// The tag is in the payload so the section table stays a pure `(kind, offset, len)`
+/// locator; [`ArtifactReader::band_sections`] scans by kind and matches the tag.
 ///
-/// [`SectionKind::Components`]/[`SectionKind::Portals`]/
-/// [`SectionKind::Topology`] are all **per band** (§7.1's ten-rung
-/// ladder), so an artifact carries ten sections of each kind, not one.
-/// The section table has no room to say which is which — its `reserved`
-/// `u32` is growth room for a per-section property like compression, not
-/// a place to smuggle a semantic key — and [`ArtifactReader::find_section`]
-/// is deliberately first-wins on a duplicated kind.
-///
-/// So each per-band payload names its own band, and
-/// [`ArtifactReader::band_sections`] scans the table by kind and matches
-/// the embedded tag. That keeps every existing rule intact: the table
-/// stays a pure `(kind, offset, len)` locator, an unknown-kind section is
-/// still skippable by `offset + len` alone, and a build that grows an
-/// eleventh band adds an eleventh section instead of changing any layout.
-///
-/// # Why `band_dm` is stored as well as `band_index`
-///
-/// `band_index` alone is only meaningful against the ladder the file was
-/// built with. A ladder change is an
-/// [`ArtifactVersions::band_ladder_version`] bump, and §19's whole point
-/// is that a stale artifact still *opens* so the staleness can be
-/// reported — which means a reader can legitimately be looking at a
-/// payload whose rung 4 was 3.0 m when a rung 4 today is 3.5 m. Storing
-/// the band's own decimetre value makes that detectable at the section
-/// level, by the code actually about to use the data, rather than only
-/// inferable from a version number several layers away.
-/// [`super::persist::load_band`] is where that check is enforced.
+/// `band_dm` is stored too because `band_index` only means something against the ladder
+/// the file was built with, and a stale file still opens. [`super::persist::load_band`]
+/// checks it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BandTag {
     /// Index into `super::field::BAND_LADDER_M`.
@@ -868,15 +722,15 @@ impl<W: Write> Write for Counting<'_, W> {
     }
 }
 
-/// Streaming `.mivnav` writer: header placeholder, then sections, then the
-/// table, then the real header.
+/// Streaming `.mivnav` writer: header placeholder, then sections, then the table, then
+/// the real header.
 ///
-/// Sections are written in call order and never buffered whole (§5.3's
-/// estimate is gigabytes), which is why the section table goes at the end
-/// and the header is patched by seeking back — hence `Write + Seek`.
+/// Sections are written in call order and never buffered whole , which is why the
+/// section table goes at the end and the header is patched by seeking back — hence
+/// `Write + Seek`.
 ///
-/// Use [`write_artifact_atomically`] rather than driving this against a
-/// file you opened yourself: publishing is the part that has to be right.
+/// Use [`write_artifact_atomically`] rather than driving this against a file you opened
+/// yourself.
 pub struct ArtifactWriter<W: Write + Seek> {
     w: W,
     pos: u64,
@@ -915,11 +769,6 @@ impl<W: Write + Seek> ArtifactWriter<W> {
     }
 
     /// Append a section written by `body`, counting its bytes as it goes.
-    ///
-    /// The closure takes `&mut dyn Write` on purpose: a section body is
-    /// written once, by a builder that does not care what it is writing to,
-    /// and the dynamic dispatch is per `write` call on an already-buffered
-    /// writer.
     pub fn write_section_with<F>(&mut self, kind: SectionKind, body: F) -> io::Result<()>
     where
         F: FnOnce(&mut dyn Write) -> io::Result<()>,
@@ -970,10 +819,8 @@ impl<W: Write + Seek> ArtifactWriter<W> {
     }
 }
 
-/// Where [`write_artifact_atomically`] writes: the temp file, plain or
-/// through a [`SealedWriter`]. One concrete type so the section writers
-/// (generic over `Write + Seek`) and the callers' closures stay as they
-/// were.
+/// Where [`write_artifact_atomically`] writes: the temp file, plain or through a
+/// [`SealedWriter`].
 pub enum ArtifactSink {
     Plain(io::BufWriter<std::fs::File>),
     Sealed(SealedWriter<io::BufWriter<std::fs::File>>),
@@ -1036,24 +883,15 @@ where
     write_artifact_atomically_sealed(path, chart_set, versions, None, write_body)
 }
 
-/// Write a `.mivnav` artifact to `path` atomically — sealed under `key`
+/// Write a `.mivnav` artifact to `path` atomically, sealed under `key`
 /// ([`super::sealed`]) when one is given, plaintext otherwise.
 ///
-/// The artifact is written to a temporary file **in the target directory**
-/// (so the rename stays within one filesystem), `sync_all`'d, and renamed
-/// over `path`. A concurrent reader holding the old file open — the backend
-/// keeps the artifact open — keeps the old inode and never sees a
-/// truncated or half-written file. Writing in place would yank pages out
-/// from under it: a page access past the new EOF is a SIGBUS, which no
-/// error handling in the reader can catch.
+/// It is written to a temporary file in the target directory (so the rename stays within
+/// one filesystem), `sync_all`'d, and renamed over `path`. A reader holding the old file
+/// keeps the old inode; writing in place would be a SIGBUS for a mapped reader.
 ///
-/// Sealed, no plaintext byte ever reaches the disk: the sealing writer
-/// holds the one block the header patch lands in (block 0) in memory
-/// until the end.
-///
-/// Same skeleton as [`crate::pmtiles::write_archive_to_path`], which is the
-/// repo's one settled convention for publishing a large derived artifact;
-/// only the inner writing differs.
+/// Sealed, no plaintext byte reaches the disk: the writer holds block 0, where the
+/// header patch lands, in memory until the end.
 pub fn write_artifact_atomically_sealed<F>(
     path: &Path,
     chart_set: ChartSetIdentity,
@@ -1190,7 +1028,7 @@ pub struct ArtifactReader<'a> {
 }
 
 impl fmt::Debug for ArtifactReader<'_> {
-    /// Never prints the payload — an artifact is gigabytes (§5.3).
+    /// Never prints the payload, which can be gigabytes.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ArtifactReader")
             .field("bytes", &self.data.len())
@@ -1208,7 +1046,7 @@ impl ArtifactReader<'static> {
         ArtifactReader::open(path, None)
     }
 
-    /// Open an artifact file. With `key`, the file MUST be sealed
+    /// Open an artifact file. With `key`, the file must be sealed
     /// ([`FormatError::NotSealed`] otherwise) and is read through a
     /// bounded block cache; without one it must be plaintext
     /// ([`FormatError::Locked`] for a sealed file) and is memory-mapped.
@@ -1280,10 +1118,8 @@ impl<'a> ArtifactReader<'a> {
         let mut sections = Vec::with_capacity(header.section_count as usize);
         for raw in table.chunks_exact(SECTION_ENTRY_LEN) {
             let entry = SectionEntry::parse(raw);
-            // Bounds are checked for EVERY entry, including kinds this
-            // build does not know: skipping an unknown section means
-            // trusting its offset/len, so they must be sane even though
-            // nothing here will ever look inside it.
+            // Bounds are checked for every entry, also unknown kinds: skipping a section
+            // means trusting its offset and length.
             let end = entry
                 .offset
                 .checked_add(entry.len)
@@ -1334,41 +1170,28 @@ impl<'a> ArtifactReader<'a> {
         self.sections.iter().find(|e| e.kind == kind).copied()
     }
 
-    /// The bytes of the first section of `kind`, or `None`.
+    /// The bytes of the first section of `kind`, or `None`. The first wins on a
+    /// duplicated kind.
     ///
-    /// First-wins on a duplicated kind: a reader treating a repeat as a
-    /// hard error would break the forward compatibility the rest of this
-    /// file is built around.
+    /// Sealed, this is a decrypted copy of the whole section: fine for the small ones,
+    /// never for the per-cell columns (`Flags`, `DepthMin`, `DepthMax`); read those with
+    /// [`read_section_at`](Self::read_section_at).
     ///
-    /// Sealed, this is a decrypted COPY of the whole section — fine for
-    /// the small ones, never for the per-cell columns (`Flags`,
-    /// `DepthMin`, `DepthMax`: gigabytes on a national set); read those
-    /// with [`read_section_at`](Self::read_section_at).
-    ///
-    /// **Not for the per-band kinds.** [`SectionKind::Components`],
-    /// [`SectionKind::Portals`] and [`SectionKind::Topology`] are written
-    /// once per band, so this would hand back whichever band happens to sit
-    /// earliest in the table — a 15 m band's connectivity answering a 1 m
-    /// question, silently. Use [`find_band_section`](Self::find_band_section).
+    /// Not for the per-band kinds, where it would return whichever band comes first. Use
+    /// [`find_band_section`](Self::find_band_section).
     pub fn find_section(&self, kind: SectionKind) -> Result<Option<Cow<'_, [u8]>>, FormatError> {
         self.section_entry(kind)
             .map(|e| self.section_bytes(e))
             .transpose()
     }
 
-    /// Every per-band section of `kind`, in file order, paired with the
-    /// [`BandTag`] read off its own payload (only the tag's 8 bytes are
-    /// read; fetch the payload with [`section_bytes`](Self::section_bytes)).
+    /// Every per-band section of `kind`, in file order, paired with the [`BandTag`] read
+    /// off its own payload (only the tag's 8 bytes are read; fetch the payload with
+    /// [`section_bytes`](Self::section_bytes)).
     ///
-    /// A section of `kind` whose payload is too short to carry a tag is
-    /// SKIPPED, not an error: a truncated or foreign payload is exactly
-    /// the case this module refuses to panic on, and a caller asking for
-    /// "the 3 m band" wants the answer "not present", not an unopenable
-    /// file. A sealed block that does not authenticate IS an error. The
-    /// payload behind the entry INCLUDES its tag — the per-kind decoders
-    /// ([`super::portals::decode_portals`] &c.) parse the whole payload,
-    /// so no caller ever holds a half-stripped slice that would silently
-    /// misparse if passed to the wrong function.
+    /// A section too short to carry a tag is skipped, not an error; a sealed block that
+    /// does not authenticate is an error. The payload behind the entry includes its tag,
+    /// and the per-kind decoders parse it whole.
     pub fn band_sections(
         &self,
         kind: SectionKind,
@@ -1387,14 +1210,9 @@ impl<'a> ArtifactReader<'a> {
         Ok(out)
     }
 
-    /// The payload of the per-band section of `kind` tagged `band_index`,
-    /// or `None`.
-    ///
-    /// First-wins on a duplicate, matching [`find_section`](Self::find_section).
-    /// Only `band_index` is matched here; the tag's `band_dm` is checked
-    /// against this build's own ladder one layer up, in
-    /// [`super::persist::load_band`], which is where an error can name both
-    /// values.
+    /// The payload of the per-band section of `kind` tagged `band_index`, or `None`. The
+    /// first wins on a duplicate. The tag's `band_dm` is checked by
+    /// [`super::persist::load_band`].
     pub fn find_band_section(
         &self,
         kind: SectionKind,
@@ -1456,7 +1274,7 @@ impl<'a> ArtifactReader<'a> {
     }
 
     /// Whether this artifact may be used for `chart_set` at `versions`, and
-    /// if not, precisely why (§19). `None` means usable.
+    /// if not, precisely why. `None` means usable.
     pub fn staleness(
         &self,
         chart_set: ChartSetIdentity,
@@ -1506,7 +1324,7 @@ mod tests {
     }
 
     /// A tag no current build knows — stands in for a section kind added by
-    /// a FUTURE chartcore, read by this one.
+    /// a future chartcore, read by this one.
     const FUTURE_TAG: u32 = 0x7f00_0001;
 
     fn identity() -> ChartSetIdentity {
@@ -1595,7 +1413,7 @@ mod tests {
         let mut buf = io::Cursor::new(Vec::new());
         let mut w = ArtifactWriter::new(&mut buf).unwrap();
         // Three bands of one kind, out of ladder order on purpose: the
-        // lookup must match on the TAG, never on table position.
+        // lookup must match on the tag, never on table position.
         for (band_index, band_dm) in [(4u8, 30u16), (0, 10), (9, 150)] {
             let mut payload = BandTag {
                 band_index,
@@ -1654,8 +1472,7 @@ mod tests {
                 "payload must be handed back WHOLE, tag included"
             );
         }
-        // `find_section` is the WRONG tool here and this pins why: it
-        // hands back band 4 no matter which band you wanted.
+        // `find_section` returns band 4 no matter which band you wanted.
         assert_eq!(
             BandTag::parse(&a.find_section(SectionKind::Portals).unwrap().unwrap())
                 .unwrap()
@@ -1845,9 +1662,7 @@ mod tests {
             }) if expected == cs.sequence + 1 && found == cs.sequence
         ));
 
-        // same set and sequence, but the pipeline moved: THIS is the
-        // "boat serves yesterday's routes forever" case (§19), and the
-        // report has to name the stage, not just say "stale".
+        // Same set and sequence, but the pipeline moved: the report must name the stage.
         let newer = ArtifactVersions {
             authority_version: ArtifactVersions::CURRENT.authority_version + 1,
             ..ArtifactVersions::CURRENT
@@ -1862,8 +1677,7 @@ mod tests {
 
     #[test]
     fn chart_set_id_hash_is_stable_and_distinguishes_sets() {
-        // pinned so a future refactor cannot silently change the hash and
-        // invalidate every artifact on the boat without a version bump
+        // Pinned, so the hash cannot change without a version bump.
         assert_eq!(chart_set_id_hash(""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(chart_set_id_hash("a"), 0xaf63_dc4c_8601_ec8c);
         assert_ne!(
@@ -1885,10 +1699,8 @@ mod tests {
         assert!(a.find_section(SectionKind::TileIndex).unwrap().is_none());
     }
 
-    /// The publish contract: a rebuild must replace the file without
-    /// touching a reader that already has the old one open/mmapped —
-    /// same regression `pmtiles::write_archive_to_path` exists for
-    /// (an in-place rewrite is a SIGBUS in the backend, not an error).
+    /// A rebuild must replace the file without touching a reader that has the old one
+    /// open; an in-place rewrite is a SIGBUS for a mapped reader.
     #[test]
     fn atomic_publish_leaves_open_readers_on_the_old_inode() {
         let dir = TestDir::new("atomic-publish");

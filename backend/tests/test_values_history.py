@@ -139,7 +139,7 @@ def test_a_silent_sensor_is_a_gap_from_its_first_silent_step(boat: Boat) -> None
     """Never carried forward — including heading and speed, which the wire
     itself does not mark as stale."""
     boat.run(10, sog=3.0, hdg=1.0, depth=5.0, tws=6.0, aws=7.0)
-    boat.run(20, position=ANCHOR)  # the boat is still talking, those are not
+    boat.run(20, position=ANCHOR)  # SignalK is still sending, those are not
     boat.run(10, sog=3.0)
     for name in ("hdg", "depth", "tws", "aws"):
         assert boat.series(name)[-4] is not None
@@ -232,7 +232,7 @@ def test_the_plugins_own_distance_wins_while_it_measures(boat: Boat) -> None:
 
 
 def test_no_distance_from_a_dead_gps(boat: Boat) -> None:
-    """Whatever the plugin still says, without a fix it is not a measurement."""
+    """Without a fix, whatever the plugin still says is not a measurement."""
     boat.drop()
     boat.run(5, position=boat.out(20))
     for _ in range(40):
@@ -387,8 +387,8 @@ def test_a_disk_that_refuses_costs_nothing_but_the_file(
 
 
 def test_no_fix_since_a_restart_is_a_lost_fix_at_anchor(monkeypatch: pytest.MonkeyPatch) -> None:
-    """mivnav (or the whole boat) restarts at anchor and the GPS stays dead:
-    there never is a "last position" to count from, and it must still alarm."""
+    """After a restart at anchor with a dead GPS there never is a last position to count
+    from, and it must still alarm."""
     service = SignalKService(None, fix_lost_after=lambda: 5.0)
     now = [1000.0]
     monkeypatch.setattr("mivnav.signalk.service.time.time", lambda: now[0])

@@ -1,7 +1,7 @@
 /**
- * The device's chrome config, and the one thing about it that will bite:
- * `storedSignal` merges objects but takes arrays as-is, so a stored band order
- * is frozen at the version that wrote it. `adoptDefaults` is what unfreezes it.
+ * The device's chrome config, and its main pitfall: `storedSignal` merges
+ * objects but takes arrays as-is, so a stored band order is frozen at the
+ * version that wrote it. `adoptDefaults` is what unfreezes it.
  *
  * NB: needs `--conditions=browser` (the `test` script).
  */
@@ -92,10 +92,9 @@ const v2: Registry = createRegistry([
 ]);
 
 /**
- * A build whose features contribute board tabs (`reg.pages` non-empty). The page
- * lists cog before sog, but the rail order is sog before cog — so a tab seeded
- * from this proves the seed follows the RAIL, which is what the old rail-coupled
- * board rendered.
+ * A build whose features contribute board tabs (`reg.pages` non-empty). The
+ * page lists cog before sog, the rail sog before cog, so a tab seeded from this
+ * proves the seed follows the rail order.
  */
 const withPages: Registry = createRegistry([
   defineFeature({
@@ -106,10 +105,8 @@ const withPages: Registry = createRegistry([
 ]);
 
 describe("DEFAULT_CHROME", () => {
-  // #DENS-SLIDER: the default is DEFAULT_DENSITY — the old Helm size, now the
-  // midpoint of the extended scale — on every device, not just a
-  // coarse-pointer one. `pointerCoarse` keeps the old desk (mouse) meaning;
-  // `boot.ts`'s `seedDefaults` overrides both from the real pointer on first run.
+  // The default is DEFAULT_DENSITY on every device; `boot.ts`'s `seedDefaults`
+  // overrides `pointerCoarse` from the real pointer on first run.
   test("starts at DEFAULT_DENSITY, a fine pointer, with nothing turned off", () => {
     expect(DEFAULT_CHROME.density).toBe(DEFAULT_DENSITY);
     expect(DEFAULT_CHROME.pointerCoarse).toBe(false);
@@ -153,7 +150,7 @@ describe("adoptDefaults — a fresh device", () => {
   });
 });
 
-describe("adoptDefaults — THE TRAP: storedSignal merges objects but takes arrays as-is", () => {
+describe("adoptDefaults — storedSignal merges objects but takes arrays as-is", () => {
   /** Exactly what persist.ts does with a stored object: `{ ...initial, ...parsed }`. */
   const asStoredSignalWouldLoad = (stored: ChromeConfig): ChromeConfig => ({
     ...DEFAULT_CHROME,
@@ -168,10 +165,9 @@ describe("adoptDefaults — THE TRAP: storedSignal merges objects but takes arra
     return cfg;
   };
 
-  test("without adoptDefaults, a widget added in v2 NEVER appears for an existing user", () => {
-    // No error, no empty slot — the feature simply does not exist for anyone who
-    // ran v1. This is the bug the whole function is here to prevent, and it is
-    // invisible on a fresh device, which is where it would be tested by hand.
+  test("without adoptDefaults, a widget added in v2 never appears for an existing user", () => {
+    // Without adoptDefaults a new widget never appears for anyone who ran v1:
+    // no error, no empty slot. A fresh device doesn't show the problem.
     const loaded = asStoredSignalWouldLoad(storedByV1());
     expect(loaded.bands.rail.order).not.toContain("env.tide");
     expect(bandList(v2, loaded, "rail").map((i) => i.id)).not.toContain("env.tide");
@@ -201,7 +197,7 @@ describe("adoptDefaults — THE TRAP: storedSignal merges objects but takes arra
     expect(cfg.bands.rail.order.filter((id) => id === "route.xte")).toHaveLength(1);
   });
 
-  test("a widget the user turned OFF is still 'seen' — it is not re-added on every boot", () => {
+  test("a widget the user turned off is still 'seen' — it is not re-added on every boot", () => {
     const cfg = adoptDefaults(DEFAULT_CHROME, v2);
     cfg.enabled["env.tide"] = false;
     const next = adoptDefaults(cfg, v2);
@@ -225,10 +221,10 @@ describe("adoptDefaults — THE TRAP: storedSignal merges objects but takes arra
 });
 
 describe("adoptDefaults — seeds the board's tabs from reg.pages (the DE-A decoupling)", () => {
-  test("one tab per registry page, its order READ OFF the rail — identical to the old board", () => {
-    // rail seeds to [nav.sog, nav.cog, env.tide]; the page's members are cog+sog,
-    // so the tab's order is the RAIL order intersected with them: sog, then cog —
-    // exactly what boardPage rendered before the tab had its own order.
+  test("one tab per registry page, its order read off the rail — identical to the old board", () => {
+    // rail seeds to [nav.sog, nav.cog, env.tide]; the page's members are
+    // cog+sog, so the tab's order is the rail order intersected with them: sog,
+    // then cog.
     const cfg = adoptDefaults(DEFAULT_CHROME, withPages);
     expect(cfg.dashboard.tabs).toEqual([{ id: "nav", label: "Nav", order: ["nav.sog", "nav.cog"] }]);
   });
@@ -242,9 +238,9 @@ describe("adoptDefaults — seeds the board's tabs from reg.pages (the DE-A deco
     expect(adoptDefaults(once, withPages)).toEqual(once);
   });
 
-  test("a page already present as a tab is left ALONE — a user's tab edit survives adopting", () => {
-    // A later chunk lets the user reorder a tab; adopting must not reset it, the
-    // same discipline as band order (invariant #4).
+  test("a page already present as a tab is left alone — a user's tab edit survives adopting", () => {
+    // The user can reorder a tab; adopting must not reset it, the same rule as
+    // band order.
     const edited: ChromeConfig = {
       ...adoptDefaults(DEFAULT_CHROME, withPages),
       dashboard: { tabs: [{ id: "nav", label: "Nav", order: ["nav.cog"] }], widgets: {} },
@@ -291,7 +287,7 @@ describe("owningTab — the click→open-tab resolver (b)", () => {
     expect(owningTab(cfg(), "route.xte")).toBeUndefined();
   });
 
-  test("the FIRST tab that contains it wins", () => {
+  test("the first tab that contains it wins", () => {
     const twice: ChromeConfig = {
       ...DEFAULT_CHROME,
       dashboard: {
@@ -319,15 +315,10 @@ describe("normalize — a config that came back structurally wrong", () => {
     expect(Object.keys(normalize(wrong as unknown as ChromeConfig).bands)).toEqual(["rail", "top"]);
   });
 
-  // #DENS-SLIDER MIGRATION (see `normalize`'s doc for the full reasoning): a
-  // stored NUMBER is clamped and kept; anything else — a typo, AND the legacy
-  // `"desk"`/`"helm"` strings — becomes `DEFAULT_DENSITY`, the new default. A
-  // `"desk"` string was never a considered choice, only `boot.ts`'s first-run
-  // GUESS written back on the next tick, indistinguishable from a deliberate
-  // pick — so it is treated as a guess and discarded, landing every
-  // pre-slider device (including the mouse desktop this whole feature is
-  // for) on the bigger default. A device that was genuinely `"helm"` reads
-  // as `DEFAULT_DENSITY` too, so it is pixel-identical to before.
+  // A stored number is clamped and kept; anything else, a typo or the legacy
+  // `"desk"`/`"helm"` strings, becomes `DEFAULT_DENSITY`. A stored `"desk"` was
+  // only the first-run pointer guess written back, not a choice, so it is
+  // discarded.
   test("a nonsense density falls back to DEFAULT_DENSITY, not DESK", () => {
     expect(normalize({ ...DEFAULT_CHROME, density: "tablet" as never }).density).toBe(
       DEFAULT_DENSITY,
@@ -350,9 +341,7 @@ describe("normalize — a config that came back structurally wrong", () => {
     expect(normalize({ ...DEFAULT_CHROME, density: Number.NaN }).density).toBe(HELM);
   });
 
-  // `pointerCoarse` is a BRAND NEW field: no legacy blob ever wrote it, so a
-  // config that skipped `App.tsx`'s shallow-merge-then-normalize (the ordinary
-  // "adding a field" path) still needs a total fallback here.
+  // Older configs have no `pointerCoarse`, so it needs a fallback here.
   test("pointerCoarse defaults to false — a mouse — when absent or the wrong type", () => {
     expect(normalize({ ...DEFAULT_CHROME, pointerCoarse: undefined as never }).pointerCoarse).toBe(
       false,
@@ -384,7 +373,7 @@ describe("normalize — a config that came back structurally wrong", () => {
 describe("the config editor's writers — pure, and the component's only mutation", () => {
   const seed = () => adoptDefaults(DEFAULT_CHROME, v2);
 
-  test("setEnabled records only OFF, sparsely — on deletes the key", () => {
+  test("setEnabled records only off, sparsely — on deletes the key", () => {
     const off = setEnabled(seed(), "nav.sog", false);
     expect(off.enabled).toEqual({ "nav.sog": false });
     // Back on removes the row rather than writing `true`, so the blob never
@@ -460,9 +449,9 @@ describe("the board editor's writers — the dashboard's tab layout, pure and to
       expect(cfg.dashboard.tabs[1].order).toEqual(["wind.aws", "wind.awa"]);
     });
 
-    test("swaps VISIBLE neighbours even when they are not adjacent in the raw order", () => {
-      // sog and tide bracket cog; the editor draws them as neighbours when cog is
-      // hidden, and passing those two ids swaps past the hidden middle honestly.
+    test("swaps visible neighbours even when they are not adjacent in the raw order", () => {
+      // sog and tide bracket cog; the editor draws them as neighbours when cog
+      // is hidden, and passing those two ids swaps past the hidden middle.
       const cfg = moveWidgetInTab(board(), "nav", "nav.sog", "env.tide");
       expect(cfg.dashboard.tabs[0].order).toEqual(["env.tide", "nav.cog", "nav.sog"]);
     });
@@ -567,7 +556,7 @@ describe("the board editor's writers — the dashboard's tab layout, pure and to
       expect(cfg.dashboard.tabs.map((t) => t.id)).toEqual(["nav"]);
     });
 
-    test("refuses to remove the LAST tab — a board needs one tab to arrange", () => {
+    test("refuses to remove the last tab — a board needs one tab to arrange", () => {
       const one: ChromeConfig = {
         ...DEFAULT_CHROME,
         dashboard: { tabs: [{ id: "nav", label: "Nav", order: ["nav.sog"] }], widgets: {} },
@@ -584,7 +573,7 @@ describe("the board editor's writers — the dashboard's tab layout, pure and to
 
     test("removing a tab this fixture does not have ('pilot') is a plain no-op", () => {
       // The Pilot tab is an ordinary config tab now (the autopilot is a normal
-      // feature); it just is not in THIS fixture, so removing it changes nothing.
+      // feature); it just is not in this fixture, so removing it changes nothing.
       const before = board();
       expect(removeTab(before, "pilot").dashboard.tabs.map((t) => t.id)).toEqual(["nav", "wind"]);
     });
@@ -634,7 +623,7 @@ describe("the board editor's writers — the dashboard's tab layout, pure and to
     });
   });
 
-  describe("removeWidgetFromTab — take a registry instrument off ONE tab", () => {
+  describe("removeWidgetFromTab — take a registry instrument off one tab", () => {
     test("drops the id from the named tab only, leaving other tabs and enablement alone", () => {
       const cfg = removeWidgetFromTab(board(), "nav", "nav.cog");
       expect(cfg.dashboard.tabs[0].order).toEqual(["nav.sog", "env.tide"]);
@@ -746,7 +735,7 @@ describe("the board editor's writers — the dashboard's tab layout, pure and to
       expect(id.startsWith(SK_WIDGET_PREFIX)).toBe(true);
       expect(cfg.dashboard.widgets[id].spec).toEqual({ path: "electrical.batteries.house.voltage" });
       expect(cfg.dashboard.tabs[0].order).toEqual(["nav.sog", "nav.cog", "env.tide", id]);
-      expect(id in cfg.enabled).toBe(false); // sparse: absent means ON
+      expect(id in cfg.enabled).toBe(false); // sparse: absent means on
     });
 
     test("the minted id cannot collide with a registry instrument id (the prefix)", () => {
@@ -794,7 +783,7 @@ describe("the board editor's writers — the dashboard's tab layout, pure and to
       expect(removeSkWidget(before, "nav.sog")).toBe(before); // a registry id is never one
     });
 
-    test("normalize MIGRATES legacy skWidgets onto the widgets store, dropping malformed ones", () => {
+    test("normalize migrates legacy skWidgets onto the widgets store, dropping malformed ones", () => {
       // A config written before the store was generalized carries `skWidgets`.
       // normalize lifts each well-formed entry onto `{kind:"sk", spec}` — so a
       // user's existing SignalK dashboard survives — and drops the pathless ones.
@@ -819,10 +808,10 @@ describe("the board editor's writers — the dashboard's tab layout, pure and to
   });
 });
 
-describe("generic TARGET writers — the rail and the tabs are one editor", () => {
-  /** A config with BOTH a populated rail band and dashboard tabs, so a widget can
+describe("generic target writers — the rail and the tabs are one editor", () => {
+  /** A config with both a populated rail band and dashboard tabs, so a widget can
    * be moved between the rail (a target) and a tab (a target). nav.sog lives on
-   * the rail AND the Nav tab, exactly as `adoptDefaults` seeds it. */
+   * the rail and the Nav tab, exactly as `adoptDefaults` seeds it. */
   const seed = (): ChromeConfig => ({
     ...DEFAULT_CHROME,
     bands: { rail: { order: ["nav.sog", "nav.cog", "depth.belowKeel"] }, top: { order: [] } },
@@ -867,7 +856,7 @@ describe("generic TARGET writers — the rail and the tabs are one editor", () =
     });
   });
 
-  describe("removeWidgetFromTarget — take a widget off ONE target", () => {
+  describe("removeWidgetFromTarget — take a widget off one target", () => {
     test("off the rail drops it from the band order only", () => {
       const cfg = removeWidgetFromTarget(seed(), RAIL_TARGET, "nav.sog");
       expect(cfg.bands.rail.order).toEqual(["nav.cog", "depth.belowKeel"]);
@@ -920,7 +909,7 @@ describe("generic TARGET writers — the rail and the tabs are one editor", () =
       expect(cfg.bands.rail.order).toEqual(["nav.sog", "nav.cog", "depth.belowKeel", "wind.aws"]);
     });
 
-    test("tab → tab NEVER disturbs the rail (origin-aware, not remove-from-all)", () => {
+    test("tab → tab never disturbs the rail (origin-aware, not remove-from-all)", () => {
       const cfg = moveWidgetToTarget(seed(), "nav.sog", "nav", "wind");
       expect(cfg.dashboard.tabs[0].order).toEqual(["nav.cog"]);
       expect(cfg.dashboard.tabs[1].order).toEqual(["wind.aws", "nav.sog"]);
@@ -928,7 +917,7 @@ describe("generic TARGET writers — the rail and the tabs are one editor", () =
     });
 
     test("moving to a target it is already on de-dupes (bubbles to the end)", () => {
-      // nav.sog is on the rail AND the Nav tab; moving it rail→nav must not dup it.
+      // nav.sog is on the rail and the Nav tab; moving it rail→nav must not dup it.
       const cfg = moveWidgetToTarget(seed(), "nav.sog", RAIL_TARGET, "nav");
       expect(cfg.bands.rail.order).toEqual(["nav.cog", "depth.belowKeel"]);
       expect(cfg.dashboard.tabs[0].order).toEqual(["nav.cog", "nav.sog"]);
@@ -957,8 +946,8 @@ describe("generic TARGET writers — the rail and the tabs are one editor", () =
   });
 
   test("removeWidget now strips the id from band orders too (no rail orphan)", () => {
-    // A parameterized widget minted onto the rail must be fully removable — its id
-    // was left orphaned on bands.rail.order before removeWidget learned to strip it.
+    // A parameterized widget minted onto the rail must be fully removable,
+    // including its id in bands.rail.order.
     const { cfg, id } = mintWidgetToTarget(seed(), RAIL_TARGET, "sk", SK_WIDGET_PREFIX, { path: "z" });
     const gone = removeWidget(cfg, id);
     expect(id in gone.dashboard.widgets).toBe(false);
@@ -966,7 +955,7 @@ describe("generic TARGET writers — the rail and the tabs are one editor", () =
   });
 });
 
-describe("generic TARGET writers — the TOP (route) band is a target too", () => {
+describe("generic target writers — the top (route) band is a target too", () => {
   /** A config with both bands populated and a tab, so a widget can move between
    * the rail, the top band and a tab — all targets. */
   const seed = (): ChromeConfig => ({
@@ -978,7 +967,7 @@ describe("generic TARGET writers — the TOP (route) band is a target too", () =
     dashboard: { tabs: [{ id: "nav", label: "Nav", order: ["nav.sog"] }], widgets: {} },
   });
 
-  test("isBandTarget is true for BOTH bands and false for a tab", () => {
+  test("isBandTarget is true for both bands and false for a tab", () => {
     expect(TOP_TARGET).toBe("top");
     expect(isBandTarget(RAIL_TARGET)).toBe(true);
     expect(isBandTarget(TOP_TARGET)).toBe(true);
@@ -1031,7 +1020,7 @@ describe("generic TARGET writers — the TOP (route) band is a target too", () =
   });
 });
 
-describe("arrangementFromChrome / applyArrangement — the Layout (task vqnxwuro) bridge", () => {
+describe("arrangementFromChrome / applyArrangement — the Layout bridge", () => {
   const seed = () => adoptDefaults(DEFAULT_CHROME, v2);
 
   test("arrangementFromChrome captures enabled/bands/dashboard only, not density/pointerCoarse", () => {
@@ -1043,7 +1032,7 @@ describe("arrangementFromChrome / applyArrangement — the Layout (task vqnxwuro
 
   test("applyArrangement replaces the arrangement wholesale, leaving density/pointerCoarse untouched", () => {
     const saved = arrangementFromChrome(swapOrder(seed(), "rail", "nav.sog", "env.tide"));
-    // A DIFFERENT device: bigger density, a coarse pointer, and a widget this
+    // A different device: bigger density, a coarse pointer, and a widget this
     // device seated that the saved layout never mentions.
     const device: ChromeConfig = {
       ...seed(),

@@ -1,10 +1,10 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Generic point/line-feature → multi-layer MVT PMTiles tiler for the
-//! OSM basemap "ingest-bake" pipeline — the line-capable sibling of
-//! [`super::points`]. No polygon support (coastline renders as a stroke, not
-//! fill). See docs/architecture/osm-vector-tiler.md.
+//! Generic point/line-feature → multi-layer MVT PMTiles tiler for the OSM
+//! basemap "ingest-bake" pipeline, the line-capable sibling of
+//! [`super::points`]. No polygon support (coastline renders as a stroke, not a
+//! fill).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
@@ -70,9 +70,9 @@ fn point_seg_dist(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     (ex * ex + ey * ey).sqrt()
 }
 
-/// Ramer-Douglas-Peucker simplification in this module's per-zoom float
-/// pixel space (see module docs for why this doesn't reuse
-/// [`super::simplify`]). Endpoints are always kept.
+/// Ramer-Douglas-Peucker simplification in this module's per-zoom float pixel
+/// space ([`super::simplify`] works on integer world units). Endpoints are
+/// always kept.
 fn simplify_line(pts: &[(f64, f64)], tolerance: f64) -> Vec<(f64, f64)> {
     if pts.len() <= 2 {
         return pts.to_vec();

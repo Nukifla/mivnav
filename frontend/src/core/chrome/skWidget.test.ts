@@ -1,9 +1,8 @@
 /**
- * The generic SignalK-path widget's PURE half: the helpers and the instrument
- * built from a per-device spec. The `maxUrgency: "none"` safety invariant is
- * asserted directly here (a user widget is never alarm-grade); the registry
- * resolution and its structural exclusion from `alerts()` moved to the unified
- * `withWidgets` and are tested in `widget.test.ts`.
+ * The pure half of the generic SignalK-path widget: the helpers and the
+ * instrument built from a per-device spec. Asserts the `maxUrgency: "none"`
+ * safety rule here (a user widget is never alarm-grade); its exclusion from
+ * `alerts()` is tested in `widget.test.ts`.
  *
  * NB: needs `--conditions=browser` (the `test` script).
  */
@@ -49,7 +48,7 @@ describe("formatSkValue — tolerant of whatever the bus reports", () => {
 describe("skInstrument — the generic per-spec instrument", () => {
   const paths = (v: Record<string, PathValue>) => () => v;
 
-  test("is maxUrgency:none — MANDATORY, never alarm-grade", () => {
+  test("is maxUrgency:none — mandatory, never alarm-grade", () => {
     const inst = skInstrument("sk:1", { path: "a" }, paths({}));
     expect(inst.maxUrgency).toBe("none");
     // and it declares no way to request urgency or alert text

@@ -5,10 +5,7 @@ import { basemapColors, PALETTES, paletteColors, S52_PALETTES } from "./colors";
 import { LAND_FEATURE_WASH_OPACITY } from "./expr";
 import { DEFAULT_SETTINGS } from "./settings";
 
-// The table the styles built below are actually painted from. Was
-// `S52_COLORS` (the day table) back when day was also the default palette;
-// `paper2` holds the day role now (uqolozkr), so the assertions have to read
-// the DEFAULT palette's table or they compare two different themes.
+// The table the styles built below are painted from: the default palette's.
 const S52_COLORS = paletteColors(DEFAULT_SETTINGS.palette);
 
 // chartStyle reads `location.origin` for the tile URLs
@@ -43,48 +40,26 @@ const layer = (id: string) => style.layers.find((l) => l.id === id)!;
 
 describe("no-data fallback", () => {
   /**
-   * THE claim of this change, and the reason it is a test rather than the
-   * absence of one.
-   *
-   * USER, 2026-07-17, verbatim: "remove the gray hatch and no coverage
-   * overlay completely to make it transparent". Where the chart set has no
-   * coverage, the basemap shows through and the chart says nothing.
-   *
-   * This is asserted over the WHOLE style rather than by naming the two
-   * layer ids that used to exist, because the failure it guards against is
-   * someone adding a *third*. Every prior attempt here was individually
-   * well-argued — opaque AC(NODTA), then a 0.5 wash, then the wash plus
-   * AP(NODATA03) ticks when alpha alone could not separate NODTA from DEPMD
-   * — and each one is exactly what a future reader reaches for after finding
-   * the reasoning that is still (deliberately) in chartcore's module docs.
-   * The user rejected the premise those arguments share. So: no layer of any
-   * kind may name this source-layer.
-   *
-   * The source-layer itself is untouched — still cut, tiled, served and in
-   * the catalog — so restoring the indication is adding a layer here, not
-   * rebuilding the pipeline that produces the claim.
+   * Where the chart set has no coverage, the basemap shows through and the
+   * chart says nothing. Asserted over the whole style, so no layer of any kind
+   * may name this source-layer.
+   * The source-layer itself is still cut, tiled, served and in the catalog.
    */
   test("nothing paints the `_nodata` source-layer", () => {
     const painting = style.layers.filter(
       (l) => "source-layer" in l && l["source-layer"] === "_nodata",
     );
     expect(painting).toEqual([]);
-    // and the set still advertises it: the tiles carry the layer, we choose
-    // not to draw it. If this ever fails the premise moved, not the style.
+    // and the set still advertises it: the tiles carry the layer, the style
+    // doesn't draw it.
     expect(set.vector_layers.map((v) => v.id)).toContain("_nodata");
   });
 
   /**
-   * UNSARE is the deliberate other half of the split, and the reason the
-   * change above is not "no-data symbology is gone from the style".
-   *
-   * Its lookup is literally `AC(NODTA);AP(NODATA03);LS(SOLD,2,CHGRD)` and it
-   * keeps every part of it, opaque fill included. It is not the same
-   * statement as `_nodata`: a cell *does* cover this water and declares
-   * nobody surveyed it, which is charted content rather than an absence of
-   * it, so there is nothing underneath worth uncovering and no basemap to
-   * defer to. It is also now the only caller of AC(NODTA) and AP(NODATA03)
-   * left in the style — the one thing that keeps the pattern alive at all.
+   * UNSARE is not `_nodata`: a cell does cover this water and declares it
+   * unsurveyed, which is charted content. Its lookup is
+   * `AC(NODTA);AP(NODATA03);LS(SOLD,2,CHGRD)` and it keeps every part of it,
+   * opaque fill included.
    */
   test("unsurveyed areas are patterned but stay opaque", () => {
     const fill = (layer("chart-dk-unsare") as { paint: Record<string, unknown> }).paint;
@@ -97,12 +72,7 @@ describe("no-data fallback", () => {
     expect(edge["line-color"]).toBe(S52_COLORS.CHGRD);
   });
 
-  /**
-   * The tick pattern is UNSARE's alone now. Worth pinning: "is anything still
-   * using it?" is what decides whether ./nodataPattern.ts (and the image
-   * MapView registers from it on every `style.load`) is dead weight. It is
-   * not — this is the live caller, and the only one.
-   */
+  /** UNSARE is the only user of the tick pattern (./nodataPattern.ts). */
   test("only UNSARE is patterned", () => {
     const patterned = style.layers
       .filter((l) => "paint" in l && (l.paint as Record<string, unknown>)?.["fill-pattern"])
@@ -111,11 +81,9 @@ describe("no-data fallback", () => {
   });
 
   test("the fallback sources render under the chart", () => {
-    // OSM basemap below, OpenSeaMap seamarks above — the basemap is what
-    // shows wherever the chart set contributes no features, which is now
-    // *every* uncovered area, so this ordering carries the whole no-coverage
-    // rendering rather than merely framing it. All basemap layers sit
-    // together, below every chart layer.
+    // OSM basemap below, OpenSeaMap seamarks above. The basemap shows wherever
+    // the chart set contributes no features. All basemap layers sit together,
+    // below every chart layer.
     for (const id of OSM_WORLD_LAYER_IDS) {
       expect(ids).toContain(id);
       expect(ids.indexOf(id)).toBeLessThan(ids.indexOf("chart-dk-unsare"));
@@ -124,18 +92,15 @@ describe("no-data fallback", () => {
   });
 
   test("the basemap layers keep their bottom-to-top order", () => {
-    // earth fill, then boundaries, then roads, then place labels — a fill
-    // drawn after the labels would bury them.
+    // earth fill, then boundaries, then roads, then place labels: a fill drawn
+    // after the labels would bury them.
     const order = OSM_WORLD_LAYER_IDS.map((id) => ids.indexOf(id));
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
   test("the background floor makes no no-data claim", () => {
-    // The background is what shows for the moment every tile is in flight,
-    // not just when offline. It used to be NODTA, so a routine pan flashed a
-    // meaningful S-52 no-data grey over areas that have data — the `_nodata`
-    // mistake one layer down. Only a producer's declaration may wear
-    // AC(NODTA); an unpainted canvas is an absence of information.
+    // The background shows for the moment every tile is in flight, so it must
+    // not be NODTA, whose grey means "no data".
     expect(ids[0]).toBe("background");
     const paint = (layer("background") as { paint: Record<string, unknown> }).paint;
     expect(paint["background-color"]).not.toBe(S52_COLORS.NODTA);
@@ -144,8 +109,10 @@ describe("no-data fallback", () => {
 });
 
 describe("display priority", () => {
-  /** Every source-layer the generator styles, plus one it does not (so the
-   * debug band is exercised): a chart set that reaches every draw-order band. */
+  /**
+   * Every source-layer the generator styles, plus one it does not (so the debug
+   * band is exercised).
+   */
   const ALL_LAYERS = [
     "_nodata", "UNSARE", "DEPARE", "DRGARE", "LNDARE", "LNDRGN", "DEPCNT",
     "SOUNDG", "COALNE", "SLCONS", "ATON", "TOPMAR", "DAYMAR", "LIGHTS",
@@ -166,32 +133,25 @@ describe("display priority", () => {
       );
 
   /**
-   * The refactor's safety net, and the reason it is safe at all.
-   *
-   * Display priority used to be prose (`-- prio 5:` comments) plus the index a
-   * layer happened to land on in one array; it is now a number each layer
-   * carries, and buildStyle sorts on it. The sort is stable and chartSetLayers
-   * still emits in nondecreasing priority, so for ONE chart set the sort is
-   * the identity and the style must be *exactly* what shipped before. This is
-   * that claim, pinned to the literal sequence captured from the pre-refactor
-   * generator — the thing that catches a priority transcribed onto the wrong
-   * layer, which no amount of typechecking can. A diff here is either a
-   * mis-transcription (fix the priority) or a deliberate S-52 order change
-   * (argue for it, then update this list).
+   * Display priority is a number each layer carries, and buildStyle sorts on
+   * it. chartSetLayers emits in nondecreasing priority and the sort is stable,
+   * so for one chart set the sort is the identity. This pins the literal order,
+   * which catches a priority put on the wrong layer; for a deliberate S-52
+   * order change, update the list.
    */
   test("one chart set renders in the exact pre-refactor order", () => {
     expect(chartIds(buildStyle([full("a")], DEFAULT_SETTINGS, { debug: true }))).toEqual([
       // bottom-most, painting nothing: the interior tap targets of the
-      // boundary-only area classes (./areaHit.ts — derived, see areaHit.test.ts)
+      // boundary-only area classes (./areaHit.ts)
       "chart-a-resare-area-hit", "chart-a-achare-area-hit", "chart-a-ctnare-area-hit",
       "chart-a-mipare-area-hit", "chart-a-dmpgrd-area-hit",
-      // prio 0 — unsurveyed (`_nodata` is in the set and deliberately unpainted)
+      // prio 0: unsurveyed (`_nodata` is in the set and deliberately unpainted)
       "chart-a-unsare", "chart-a-unsare-pattern", "chart-a-unsare-edge",
       // prio 1 — group-1 fills
       "chart-a-depare", "chart-a-drgare", "chart-a-drgare-edge", "chart-a-lndare",
       // prio 4 — land points
       "chart-a-lndare-point",
-      // prio 4 / 3-6 — hazard fills, restricted boundaries, hazard lines
+      // prio 4 / 3-6: hazard fills, restricted boundaries, hazard lines
       "chart-a-obstrn-fill", "chart-a-wrecks-fill",
       "chart-a-resare-bdy", "chart-a-achare-bdy", "chart-a-ctnare-bdy",
       "chart-a-mipare-bdy", "chart-a-dmpgrd-bdy",
@@ -218,13 +178,11 @@ describe("display priority", () => {
       "chart-a-obstrn-sym-pos", "chart-a-uwtroc-sym-pos", "chart-a-wrecks-sym-pos",
       "chart-a-obstrn-snd", "chart-a-uwtroc-snd", "chart-a-wrecks-snd",
       "chart-a-topmar", "chart-a-daymar", "chart-a-aton",
-      // the all-round range ring moved to the sector-lights custom layer
-      // (slsynkln) — no more chart-a-lights-ring/-ring-outline JSON layers
+      // the all-round range ring is drawn by the sector-lights custom layer
       "chart-a-lights-sector",
-      // flare/QUESMRK1 icon for a light with no sector and no range ring (yqxkluqv)
+      // flare/QUESMRK1 icon for a light with no sector and no range ring
       "chart-a-lights-sym",
-      // position star for the converse population — the ring-only and sector
-      // lights, which draw no `sym` at all (szrwnlum)
+      // position star for the ring-only and sector lights, which draw no `sym`
       "chart-a-lights-star",
       "chart-a-lights-extra", "chart-a-lights-text",
       // debug view for the unstyled source-layer, above everything
@@ -234,19 +192,14 @@ describe("display priority", () => {
   });
 
   /**
-   * THE bug this priority model exists to kill. Layers used to be appended one
-   * whole chart set at a time, so with two sets loaded, every one of set B's
-   * layers sat above every one of set A's: B's opaque SEABED01 depth fill
-   * painted over A's soundings, A's contours, A's hazard symbols and A's
-   * lights. Roughly 45 of B's layers were above an A layer of strictly higher
-   * display priority.
-   *
+   * With two sets loaded, set B's opaque depth fill must not paint over A's
+   * soundings, contours, hazard symbols or lights.
    * S-52 display priority is a property of the feature class, not of the cell
-   * it came from — the reference stable-sorts every object of every cell on
-   * DPRI with cell membership no part of the key (OESUChart.cpp:898-901). So
-   * the invariant is over the WHOLE style, not per set: priority never
-   * decreases as you walk the chart layers upward. Set membership shows up
-   * only as the tie-break inside a band.
+   * it came from: the reference, ochartsng (GPLv2), stable-sorts every object
+   * of every cell on DPRI with cell membership no part of the key
+   * (OESUChart.cpp:898-901). So priority never decreases as you walk the chart
+   * layers upward, over the whole style; set membership is only the tie-break
+   * inside a band.
    */
   test("priority never decreases across the whole two-set style", () => {
     const prio = new Map<string, number>();
@@ -263,9 +216,10 @@ describe("display priority", () => {
     expect(inversions).toEqual([]);
   });
 
-  /** The concrete casualty, spelled out so the regression is legible without
-   * reconstructing the invariant: B's opaque depth fill (prio 1) must not
-   * cover A's soundings, coastline or lights. */
+  /**
+   * The concrete case: B's opaque depth fill (prio 1) must not cover A's
+   * soundings, coastline or lights.
+   */
   test("a second chart set's depth fill cannot bury the first set's detail", () => {
     const ids = chartIds(buildStyle([full("a"), full("b")], DEFAULT_SETTINGS));
     const at = (id: string) => ids.indexOf(id);
@@ -312,12 +266,10 @@ describe("OSM on land", () => {
   });
 
   test("on, land is a wash — still painted by the chart, never a hole", () => {
-    // The setting's entire safety argument. At alpha 0 land would fall back
-    // to whatever is under it: the OSM raster if the internet happens to be
-    // up, and otherwise the CANVAS background — i.e. the same colour as "no
-    // chart here". LNDARE is DISPLAYBASE; land may not become legible only
-    // when the boat is online. So: strictly translucent, strictly not
-    // absent, and still LANDA so it reads as land with no tiles at all.
+    // At alpha 0 land would fall back to whatever is under it: the basemap if
+    // there is one, otherwise the canvas background, the same colour as "no
+    // chart here". LNDARE is DISPLAYBASE, so it stays translucent but present,
+    // and still LANDA so it reads as land with no basemap tiles.
     const paint = landFill(on).paint;
     expect(paint["fill-color"]).toBe(S52_COLORS.LANDA);
     expect(paint["fill-opacity"]).toBe(LAND_WASH_OPACITY);
@@ -326,14 +278,10 @@ describe("OSM on land", () => {
   });
 
   test("the setting hides nothing: one paint property is the whole diff", () => {
-    // The strong claim. Not "the coastline is still there" (a test that
-    // would pass while the setting quietly dropped the land points, or
-    // reordered LNDARE under the depth shades) but: every layer, its order,
-    // its filter and its paint are byte-identical between the two styles,
-    // except `fill-opacity` on the one fill. So COALNE, SLCONS, the LNDARE
-    // line and point primitives and every symbol above them are untouched by
-    // construction — the land/water boundary cannot go missing here, and the
-    // diff MapLibre applies is one setPaintProperty, not a re-layout.
+    // Every layer, its order, its filter and its paint are identical between
+    // the two styles, except `fill-opacity` on the one fill. So the coastline
+    // and every symbol are untouched, and the diff MapLibre applies is one
+    // setPaintProperty.
     const strip = (s: typeof off) =>
       s.layers.map((l) =>
         l.id === "chart-dk-lndare"
@@ -346,10 +294,8 @@ describe("OSM on land", () => {
   });
 
   test("the basemap it reveals is the one below the chart", () => {
-    // No second OSM source and no hoisting: "show OSM on land" is the land
-    // fill letting the existing basemap through, so the basemap must stay
-    // under the chart — over it, it would bury the depth shades and every
-    // symbol.
+    // "Show OSM on land" is the land fill letting the existing basemap through,
+    // so the basemap must stay under the chart.
     expect(Object.keys(on.sources)).toEqual(Object.keys(off.sources));
     const ids = on.layers.map((l) => l.id);
     for (const id of OSM_WORLD_LAYER_IDS) {
@@ -360,10 +306,9 @@ describe("OSM on land", () => {
 });
 
 describe("the palette reaches the chart", () => {
-  // The design's claim is that ONE field drives the chart and the chrome
-  // together. The chrome half is CSS (index.css + style/palette.ts) and has no
-  // DOM here to assert against; this is the chart half — that the field is
-  // actually threaded through the generator rather than merely stored.
+  // One field drives the chart and the app's own colours together. This is the
+  // chart half: the field is threaded through the generator. The CSS half
+  // (index.css + style/palette.ts) needs a DOM.
   const night = buildStyle([set], { ...DEFAULT_SETTINGS, palette: "night" });
   const nightLayer = (id: string) => night.layers.find((l) => l.id === id)!;
 
@@ -379,23 +324,16 @@ describe("the palette reaches the chart", () => {
   });
 
   test("unsurveyed water still wears the night NODTA", () => {
-    // Retargeted from `_nodata` to UNSARE: `_nodata` is no longer painted at
-    // all (the user's call — no-coverage renders transparent), which leaves
-    // UNSARE as the style's only caller of AC(NODTA). The claim under test is
-    // unchanged: the night table, not the day one, reaches the chart.
+    // UNSARE is the style's only caller of AC(NODTA): the night table, not the
+    // day one, must reach the chart.
     const paint = (nightLayer("chart-dk-unsare") as { paint: Record<string, unknown> }).paint;
     expect(paint["fill-color"]).toBe(S52_PALETTES.night.NODTA);
   });
 
   test("the area PATTERN name is the same on every palette", () => {
-    // It used to be `dark_NODATA03` at night — one of three baked crops of
-    // the raster atlas. There are no atlases left at all: every point symbol
-    // is a per-key SVG chartcore serves palette-neutral and `atonIcons.ts`
-    // recolours, and this `AP()` fill pattern is drawn client-side by
-    // `nodataPattern.ts` (seamless tiling is a different mechanism from a
-    // symbol, which is why it was last). So one name on every palette — and
-    // the night tint the prefix used to carry comes back from the image
-    // being re-inked in the active palette's CHGRD, not from the id.
+    // One pattern name on every palette: the image is drawn client-side by
+    // `nodataPattern.ts` in the active palette's CHGRD, so the night tint comes
+    // from the image, not from the id.
     const night = (nightLayer("chart-dk-unsare-pattern") as { paint: Record<string, unknown> }).paint;
     const day = (layer("chart-dk-unsare-pattern") as { paint: Record<string, unknown> }).paint;
     expect(night["fill-pattern"]).toBe("NODATA03");
@@ -403,15 +341,12 @@ describe("the palette reaches the chart", () => {
   });
 
   test("the vector OSM basemap paints each theme's own basemap colours", () => {
-    // The single largest bright surface in the app used to be a raster
-    // image dimmed by a filter; it is now real vector geometry (task
-    // usvzsqzu), so "night is darker" is a per-theme colour choice
-    // (`basemapColors`), not a `raster-brightness-max` filter.
+    // The basemap is vector geometry, so "night is darker" is a per-theme
+    // colour choice (`basemapColors`), not a `raster-brightness-max` filter.
     const nightRoads = (nightLayer("world-roads") as { paint: Record<string, unknown> }).paint;
     const dayRoads = (layer("world-roads") as { paint: Record<string, unknown> }).paint;
-    // `layer(...)` is the DEFAULT-settings style, and the default palette is
-    // `paper2` since uqolozkr — so the "day" side reads the default palette's
-    // basemap colours, not literally `day`'s (which is S52-Day now).
+    // `layer(...)` is the default-settings style, so this side reads the
+    // default palette's basemap colours.
     expect(JSON.stringify(nightRoads["line-color"])).toContain(basemapColors("night").roadMajor);
     expect(JSON.stringify(dayRoads["line-color"])).toContain(
       basemapColors(DEFAULT_SETTINGS.palette).roadMajor,
@@ -434,29 +369,27 @@ describe("the palette reaches the chart", () => {
     expect(dayBoundaries["line-color"]).toBe(basemapColors(DEFAULT_SETTINGS.palette).boundary);
   });
 
-  test("paper's OSM water (CANVAS) is white-ish, and land is sand, not the old grey", () => {
-    // quznqvzm, user's ask: match the paper-chart reference (water white,
-    // land a subtle sand/parchment). There is no `world-water` layer — a
-    // water polygon paints the same colour as `background`, i.e. CANVAS
-    // (BasemapColors' own docstring on `land`) — so "water" here means the
-    // paper style's background-color, not a fill layer.
+  test("paper's OSM water (CANVAS) is white-ish, and land is sand, not grey", () => {
+    // The paper theme: water white, land a subtle sand. The sea has
+    // no layer (a water polygon would paint the same colour as
+    // `background`; see BasemapColors' `land`), so "water" here means the
+    // style's background-color.
     const paperStyle = buildStyle([set], { ...DEFAULT_SETTINGS, palette: "paper" });
     const background = paperStyle.layers.find((l) => l.id === "background") as {
       paint: Record<string, unknown>;
     };
-    // `#dce8fa` is rgb(220, 232, 250) — same colour, the one notation every
-    // theme value uses since task zrtxyypv.
+    // `#dce8fa` is rgb(220, 232, 250).
     expect(background.paint["background-color"]).toBe("#dce8fa");
 
     const paperEarth = paperStyle.layers.find((l) => l.id === "world-earth") as {
       paint: Record<string, unknown>;
     };
-    // Sand, not the grey this used to override to.
+    // Sand, not grey.
     expect(paperEarth.paint["fill-color"]).toBe(basemapColors("paper").land);
     expect(paperEarth.paint["fill-color"]).toBe("#ddd3b8");
   });
 
-  test("blackback's OSM land is its own muted LANDA, not DAY's bright sand on a near-black canvas", () => {
+  test("blackback's OSM land is its own muted LANDA, not day's bright sand on a near-black canvas", () => {
     const blackbackEarth = (
       buildStyle([set], { ...DEFAULT_SETTINGS, palette: "blackback" }).layers.find(
         (l) => l.id === "world-earth",
@@ -467,27 +400,20 @@ describe("the palette reaches the chart", () => {
   });
 
   test("every palette builds a style at all", () => {
-    // Cheap, but it is the test that catches a table with a hole in it: an
-    // undefined colour serializes to `undefined` and MapLibre throws at
-    // setStyle, i.e. at the moment the mariner flips to night at sea.
+    // Catches a table with a hole in it: an undefined colour serializes to
+    // `undefined` and MapLibre throws at setStyle, i.e. when the user switches
+    // palette.
     for (const palette of PALETTES) {
       const s = buildStyle([set], { ...DEFAULT_SETTINGS, palette });
       expect(JSON.stringify(s)).not.toContain("undefined");
     }
   });
 
-  // The bug the tests above CANNOT catch: `rasterPaint`/`basemapTintPaint`'s
-  // output is well-formed JSON with well-typed numbers, so `buildStyle`
-  // never emits an `undefined` and this whole file's other assertions pass —
-  // but `raster-contrast: 1.15` is still an INVALID value (the property is
-  // clamped to [-1, 1], not a CSS `filter: contrast()` multiplier), and a
-  // MapLibre `setStyle` given it throws in the style-spec VALIDATOR before
-  // applying a single diff op — silently stranding the whole map on the
-  // PREVIOUS theme, no console error a mariner would ever see. Caught this
-  // exact way, live, in a browser, while adding `blackback`/`slick`'s
-  // basemap tint (colors.ts BASEMAP_TINT's own comment tells the story).
-  // Validate every value THE SPEC ITSELF publishes ranges for, across every
-  // palette — no hand-copied numbers to drift from the real limits.
+  // A well-typed number can still be invalid: `raster-contrast` is clamped to
+  // [-1, 1], not a CSS `filter: contrast()` multiplier, and a `setStyle` given
+  // 1.15 is rejected by the style-spec validator before any diff op, leaving
+  // the map on the previous theme with no error shown. So validate every value
+  // against the ranges the spec itself publishes, across every palette.
   test("every raster paint property basemapTintPaint/rasterPaint can emit is in range", () => {
     const RASTER_SPEC = v8["paint_raster"] as Record<
       string,
@@ -512,12 +438,10 @@ describe("the palette reaches the chart", () => {
 });
 
 describe("the scamin fade dissolves gated features instead of popping them", () => {
-  // The reported bug: only lights faded on SCAMIN, everything else vanished the
-  // instant a new tile dropped it. The generator now folds the uniform fade
-  // (sectorGate.ts) into the opacity of every gated symbol/line/fill layer, so a
-  // feature dissolves over its `scamin·B/2 … scamin·B` band. A feature with no
-  // `scamin` is never gated, so its opacity must stay a flat 1 (or its own
-  // constant) — the fade term saturates to 1.
+  // The generator folds the uniform SCAMIN fade (sectorGate.ts) into the
+  // opacity of every gated symbol/line/fill layer, so a feature dissolves over
+  // its `scamin·B/2 … scamin·B` band and doesn't pop. A feature with no
+  // `scamin` is never gated, so its opacity stays its own constant.
   const full: ChartSet = {
     ...set,
     id: "f",
@@ -563,14 +487,14 @@ describe("the scamin fade dissolves gated features instead of popping them", () 
   });
 
   test("the fade composes with a hazard's danger case rather than clobbering it", () => {
-    // obstrn-fill opacity was `["case", <danger|has fill>, 1, 0]`; the fade folds
-    // in, so a shown-but-decluttering hazard fades, a danger stays opaque, and a
-    // hazard with no fill fact stays invisible.
+    // the fade folds into obstrn-fill's own `case`, so a decluttering hazard
+    // fades, a danger stays opaque, and a hazard with no fill fact stays
+    // invisible
     const fill = paintOf("chart-f-obstrn-fill")["fill-opacity"];
     expect(evalOpacity(fill, 14, { fill: "depit", scamin: 300_000 })).toBeCloseTo(1, 6); // shown, not yet faded
     expect(evalOpacity(fill, 10, { fill: "depit", scamin: 300_000 })).toBeCloseTo(0, 6); // decluttered → faded out
     expect(evalOpacity(fill, 14, { scamin: 300_000 })).toBeCloseTo(0, 6); // no fill fact → still 0
-    // a danger is DISPLAYBASE-promoted (SCAMIN-exempt): it must NOT fade
+    // a danger is DISPLAYBASE-promoted (SCAMIN-exempt): it must not fade
     expect(evalOpacity(fill, 10, { depth_value: 3, encl_drval1: 10 })).toBeCloseTo(1, 6);
   });
 
@@ -578,19 +502,19 @@ describe("the scamin fade dissolves gated features instead of popping them", () 
     const shallow = buildStyle([full], { ...DEFAULT_SETTINGS, safetyContour: 10 });
     const line = (shallow.layers.find((l) => l.id === "chart-f-depcnt") as { paint: Record<string, unknown> })
       .paint["line-opacity"];
-    // the safety contour (VALDCO==safety, no shallower contour) stays opaque even
-    // at an overview where its scamin band would otherwise have faded it out
+    // the safety contour (VALDCO==safety, no shallower contour) stays opaque
+    // even where its scamin band would otherwise have faded it out
     expect(evalOpacity(line, 8, { VALDCO: 10, scamin: 300_000 })).toBeCloseTo(1, 6);
     // an ordinary deeper contour (a shallower one already satisfies safety, so
-    // valdco_prev is not below it) is NOT the safety contour and still fades
+    // valdco_prev is not below it) is not the safety contour and still fades
     expect(evalOpacity(line, 8, { VALDCO: 30, valdco_prev: 20, scamin: 300_000 })).toBeCloseTo(0, 6);
   });
 
   test("the DISPLAYBASE skin fills keep a plain constant opacity — no per-zoom fade", () => {
-    // Folding a zoom-driven opacity into the biggest, densest fills would make
-    // them re-evaluate paint on every zoom for a fade that is always 1 (they
-    // carry no scamin). DEPARE has no fill-opacity at all; LNDARE keeps its flat
-    // number. Neither is a zoom expression.
+    // Folding a zoom-driven opacity into the biggest, densest fills would
+    // re-evaluate paint on every zoom for a fade that is always 1 (they carry
+    // no scamin). DEPARE has no fill-opacity at all; LNDARE keeps its flat
+    // number.
     expect(paintOf("chart-f-depare")["fill-opacity"]).toBeUndefined();
     expect(paintOf("chart-f-lndare")["fill-opacity"]).toBe(1);
   });
@@ -600,9 +524,9 @@ describe("chartEpoch busts the ENC source URL", () => {
   const tilesOf = (s: ReturnType<typeof buildStyle>, id: string) =>
     (s.sources[id] as { tiles: string[] }).tiles;
 
-  test("without chartEpoch the URLs are byte-identical to today", () => {
-    // The whole point: an unset (or zero) epoch must leave the source URL
-    // exactly as it shipped, so no map without a serving-detail change reloads.
+  test("without chartEpoch the URLs carry no epoch", () => {
+    // An unset (or zero) epoch leaves the source URL alone, so nothing reloads
+    // without a serving-detail change.
     const base = tilesOf(buildStyle([set], DEFAULT_SETTINGS), "chart-dk");
     expect(base).toEqual([`${location.origin}/api${set.tiles}`]);
     expect(tilesOf(buildStyle([set], DEFAULT_SETTINGS, { chartEpoch: 0 }), "chart-dk")).toEqual(base);
@@ -629,7 +553,7 @@ describe("chartEpoch busts the ENC source URL", () => {
   });
 });
 
-describe("the osm-world source's zoom hint is catalog-driven, not hardcoded (jt xqoyqxou)", () => {
+describe("the osm-world source's zoom hint is catalog-driven, not hardcoded", () => {
   const osmWorldOf = (s: ReturnType<typeof buildStyle>) =>
     s.sources["osm-world"] as { minzoom: number; maxzoom: number };
 
@@ -640,10 +564,8 @@ describe("the osm-world source's zoom hint is catalog-driven, not hardcoded (jt 
   });
 
   test("osmWorldMinZoom/osmWorldMaxZoom opts override the fallback", () => {
-    // A raised OsmWorldConfig.max_zoom (or a dataset's own per-bake
-    // override) re-baked to z12 must move this source's own maxzoom, or
-    // MapLibre keeps overzooming past z8 forever — the exact bug this task
-    // exists to fix.
+    // A dataset baked to z12 must move this source's own maxzoom, or MapLibre
+    // keeps overzooming past z8.
     const src = osmWorldOf(
       buildStyle([], DEFAULT_SETTINGS, { osmWorldMinZoom: 2, osmWorldMaxZoom: 12 }),
     );
@@ -652,12 +574,11 @@ describe("the osm-world source's zoom hint is catalog-driven, not hardcoded (jt 
   });
 });
 
-describe("the chart-all union source (#snyzntrn)", () => {
-  // Two o-charts (on-demand) sets, `kind: "ocharts"` — the shape catalog()
-  // now advertises for a subscribed o-charts set (mivnav.ocharts.service
-  // catalog_entries), vs. `set`/`coast` above, which have no `kind` and so
-  // exercise the pre-union "own source" default (a PMTiles set, or an older
-  // fixture — buildStyle must treat both exactly as it always did).
+describe("the chart-all union source", () => {
+  // Two o-charts (on-demand) sets, `kind: "ocharts"`, the shape catalog()
+  // advertises for them (mivnav.ocharts.service catalog_entries). `set`/`coast`
+  // above have no `kind` and so take the default "own source" path (a PMTiles
+  // set).
   const ocA: ChartSet = {
     id: "oc-a",
     name: "O-charts A",
@@ -680,7 +601,7 @@ describe("the chart-all union source (#snyzntrn)", () => {
     max_zoom: 16,
   };
 
-  test("every o-charts set folds into ONE chart-all source, sized to their union", () => {
+  test("every o-charts set folds into one chart-all source, sized to their union", () => {
     const s = buildStyle([ocA, ocB], DEFAULT_SETTINGS);
     expect(Object.keys(s.sources).filter((id) => id.startsWith("chart-"))).toEqual(["chart-all"]);
     const src = s.sources["chart-all"] as {
@@ -690,8 +611,7 @@ describe("the chart-all union source (#snyzntrn)", () => {
       bounds: number[];
     };
     expect(src.tiles).toEqual([`${location.origin}/api/tiles/all/{z}/{x}/{y}`]);
-    // min over min_zoom, max over max_zoom — mirrors _cut_tile_all's own
-    // claim_allowed (OR of bounds) / set_max_zoom (max over every set).
+    // min over min_zoom, max over max_zoom, as _cut_tile_all does.
     expect(src.minzoom).toBe(6);
     expect(src.maxzoom).toBe(16);
     expect(src.bounds).toEqual([10, 53, 13, 56]); // union bbox of both sets
@@ -704,16 +624,15 @@ describe("the chart-all union source (#snyzntrn)", () => {
     expect(src.bounds).toEqual([11, 54, 13, 56]);
   });
 
-  test("the union emits ONE set of layers, not one per subscribed o-charts set", () => {
+  test("the union emits one set of layers, not one per subscribed o-charts set", () => {
     const one = buildStyle([ocA], DEFAULT_SETTINGS).layers.filter((l) => l.id.startsWith("chart-all-"));
     const two = buildStyle([ocA, ocB], DEFAULT_SETTINGS).layers.filter((l) =>
       l.id.startsWith("chart-all-"),
     );
     expect(one.length).toBeGreaterThan(0);
-    // Same layer ids, same count — a second o-charts set does not double the
-    // style, unlike a second PMTiles set (see "each set keeps its own
-    // internal order" above, which is exactly the N-sources behaviour this
-    // does NOT want for o-charts sets).
+    // Same layer ids, same count: a second o-charts set does not double the
+    // style, unlike a second PMTiles set (see "each set keeps its own internal
+    // order" above).
     expect(two.map((l) => l.id)).toEqual(one.map((l) => l.id));
   });
 
@@ -728,27 +647,27 @@ describe("the chart-all union source (#snyzntrn)", () => {
     expect(ids.some((id) => id.startsWith("chart-all-"))).toBe(true);
   });
 
-  /** Evaluate a chart-all layer's filter against synthetic feature
-   * properties — no `scamin`, so the SCAMIN gate passes trivially and only
-   * the disabledSets clause this test cares about can fail it. */
+  /**
+   * Evaluate a chart-all layer's filter against synthetic feature properties.
+   * No `scamin`, so the SCAMIN gate passes and only the disabledSets clause can
+   * fail it.
+   */
   const passes = (filter: unknown, props: Record<string, unknown>) =>
     featureFilter(filter as never).filter({ zoom: 10 } as never, { properties: props } as never);
 
   test("disabledSets excludes a set's features by filter, never by omitting the source", () => {
     const enabled = buildStyle([ocA, ocB], DEFAULT_SETTINGS);
     const disabled = buildStyle([ocA, ocB], DEFAULT_SETTINGS, { disabledSets: ["oc-a"] });
-    // The source is unchanged either way — oc-a's cells still have to reach
-    // the union tile for oc-b, which stays enabled.
+    // The source is unchanged either way: oc-a is filtered, and oc-b stays
+    // enabled.
     expect(Object.keys(disabled.sources)).toEqual(Object.keys(enabled.sources));
     const depare = (s: typeof enabled) => s.layers.find((l) => l.id === "chart-all-depare")!.filter;
-    // Enabled: no disabledSets clause at all, so every set's tag passes —
-    // byte-identical to before this option existed (same argument the
-    // chartEpoch "byte-identical to today" tests above make for that knob).
+    // Enabled: no disabledSets clause at all, so every set's tag passes.
     expect(passes(depare(enabled), { set: "oc-a" })).toBe(true);
     expect(passes(depare(enabled), { set: "oc-b" })).toBe(true);
     // Disabled: oc-a's own features are filtered out, oc-b's still show, and
-    // the union's untagged synthetic `_nodata` claim (no "set" property at
-    // all) is unaffected — it has no single owning set to exclude.
+    // the union's untagged synthetic `_nodata` (no "set" property) is
+    // unaffected, since it has no single owning set.
     expect(passes(depare(disabled), { set: "oc-a" })).toBe(false);
     expect(passes(depare(disabled), { set: "oc-b" })).toBe(true);
     expect(passes(depare(disabled), {})).toBe(true);
@@ -763,11 +682,9 @@ describe("the chart-all union source (#snyzntrn)", () => {
   });
 
   test("disabledSets never touches a PMTiles-kind set's own layers", () => {
-    // `set` (kind-less/PMTiles) disabled the OLD way: the caller (App.tsx)
-    // simply leaves it out of `sets`. If it were left IN and named in
-    // `disabledSets` instead, buildStyle must not try to filter its
-    // features by a `set` tag it never carries — this pins that chartStyle
-    // stays silent (no filter injected) for anything not `kind: "ocharts"`.
+    // The caller (App.tsx) leaves a disabled PMTiles set out of `sets`. If one
+    // were left in and named in `disabledSets`, buildStyle must not filter its
+    // features by a `set` tag they never carry.
     const s = buildStyle([set], DEFAULT_SETTINGS, { disabledSets: ["dk"] });
     const unsare = s.layers.find((l) => l.id === "chart-dk-unsare")!;
     const plain = buildStyle([set], DEFAULT_SETTINGS).layers.find((l) => l.id === "chart-dk-unsare")!;
@@ -775,17 +692,15 @@ describe("the chart-all union source (#snyzntrn)", () => {
   });
 
   test("every o-charts set disabled: chart-all is skipped entirely, not filtered to empty", () => {
-    // A layer filter hides features, it does not stop the tile FETCH — with
-    // nothing left for the union to draw, paying the Pi to cut and gzip an
-    // always-empty /tiles/all is pure waste (CLAUDE.md: tiles cost Pi CPU,
-    // not bandwidth). Mirrors a fully-disabled PMTiles set, which was always
-    // just omitted.
+    // A layer filter hides features but does not stop the tile fetch. With
+    // nothing left for the union to draw, the source is left out, so the server
+    // doesn't cut empty tiles.
     const s = buildStyle([ocA, ocB], DEFAULT_SETTINGS, { disabledSets: ["oc-a", "oc-b"] });
     expect(s.sources["chart-all"]).toBeUndefined();
     expect(s.layers.some((l) => l.id.startsWith("chart-all-"))).toBe(false);
   });
 
-  test("partial disabling still builds the union — only ALL-disabled skips it", () => {
+  test("partial disabling still builds the union — only all-disabled skips it", () => {
     const s = buildStyle([ocA, ocB], DEFAULT_SETTINGS, { disabledSets: ["oc-a"] });
     expect(s.sources["chart-all"]).toBeDefined();
     expect(s.layers.some((l) => l.id.startsWith("chart-all-"))).toBe(true);
@@ -820,8 +735,8 @@ describe("soundings layers carry a generated text-field", () => {
 
 describe("ThemeFonts.all puts every text layer on one stack", () => {
   // The shared `set` declares only three source layers, so it builds no chart
-  // text at all — name the text-bearing classes, shorthand (SOUNDG, LIGHTS)
-  // and named (SEAARE, LNDMRK) alike.
+  // text at all. Name the text-bearing classes, shorthand (SOUNDG, LIGHTS) and
+  // named (SEAARE, LNDMRK) alike.
   const textSet: ChartSet = {
     ...set,
     vector_layers: ["DEPARE", "SOUNDG", "LIGHTS", "SEAARE", "LNDMRK", "BOYLAT", "WRECKS"].map((id) => ({
@@ -850,8 +765,8 @@ describe("ThemeFonts.all puts every text layer on one stack", () => {
 });
 
 describe("showOsmOnLand washes every opaque land-area fill, not just LNDARE", () => {
-  // User report: a cemetery (LNDMRK CATLMK=2) stayed a solid AC(CHBRN) slab
-  // over the basemap the setting exists to reveal.
+  // Built-up land features (LNDMRK, SILTNK, …) wash too, or their solid
+  // AC(CHBRN) fills would hide the basemap the setting reveals.
   const landSet: ChartSet = {
     ...set,
     vector_layers: ["LNDARE", "LNDMRK", "SILTNK", "PRDARE"].map((id) => ({ id, minzoom: 0, maxzoom: 16, fields: {} })),

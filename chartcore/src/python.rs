@@ -1,14 +1,12 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Python bindings (`pyo3` feature): the chartcore↔backend bridge. Everything
-//! touching decrypted chart data runs in-process here, so the decoded cell
-//! model never crosses the daemon→client named pipe (see [`crate::oex`]).
-//! Besides tiling it exposes the auto-routing surface — the fine search
-//! (`artifact_route`), the `.mivnav` engine (`mivnav_route`,
-//! `mivnav_coarse_route`, the build), `routing_corridor_bbox`, and
-//! [`HazardIndex`]/`verify_route` for checking a drawn route (see
-//! [`crate::routing`]).
+//! Python bindings (`pyo3` feature). Everything touching decrypted chart data
+//! runs in-process here (see [`crate::oex`]). Besides tiling it exposes
+//! routing: the fine search (`artifact_route`), the `.mivnav` engine
+//! (`mivnav_route`, `mivnav_coarse_route`, the build),
+//! `routing_corridor_bbox`, and [`HazardIndex`]/`verify_route` for checking a
+//! drawn route (see [`crate::routing`]).
 
 mod mesh;
 
@@ -200,18 +198,13 @@ fn s52_default_cache_dir() -> String {
     s52::default_cache_dir().to_string_lossy().into_owned()
 }
 
-/// Rough heap footprint of a decoded cell AND its tiler, for the backend's
-/// RAM budget.
+/// Rough heap footprint of a decoded cell and its tiler, for the backend's RAM
+/// budget.
 ///
-/// Calibrated against RSS (#MEM-GATE): the previous estimate charged 8 bytes
-/// per vertex (a `WorldXy` is two f64s — 16; a sounding `PointZ` is 24) and
-/// ignored the tiler's precomputed per-feature MVT tags, which clone the
-/// render-relevant attributes as `(String, TagValue)` pairs. Measured on the
-/// real DE/NL/DK union (a 128-cell low-zoom tile, cells cached, heap trimmed)
-/// it reported 383 MB for ~665 MB of real RSS — so a 1 GiB `cell_budget`
-/// really held ~1.75 GiB. The tag clone is charged at the attribute cost
-/// (an upper bound: `attr_tags` only ever drops keys, never adds), and the
-/// per-feature constant is fitted to measured RSS (see below).
+/// A `WorldXy` vertex is 16 bytes, a sounding `PointZ` 24. The tiler's
+/// per-feature MVT tags clone the render-relevant attributes, so attributes
+/// are charged twice (an upper bound: `attr_tags` only drops keys). The
+/// per-feature constant is fitted to measured RSS.
 fn cell_bytes(cell: &model::Cell) -> u64 {
     use std::mem::size_of;
     let xy = size_of::<crate::coords::WorldXy>() as u64;
@@ -220,10 +213,8 @@ fn cell_bytes(cell: &model::Cell) -> u64 {
     for f in &cell.features {
         // Per-feature fixed cost: the `Feature` struct, its `BTreeMap` nodes,
         // the tiler's per-feature tag `Vec`, `derive`'s additions and the
-        // allocator's per-chunk overhead. Fitted, not derived: after the
-        // vertex/tag terms below, a residual of 690-785 bytes per feature
-        // remained, consistently across the NL, DE and DK sets (60 cells
-        // each, heap trimmed before and after loading) — was 160.
+        // allocator's overhead. Fitted: 690-785 bytes per feature remained on
+        // real chart sets after the vertex and tag terms below.
         total += 900;
         total += f.acronym.len() as u64;
         let mut attrs = 0u64;
@@ -263,10 +254,7 @@ fn cell_bytes(cell: &model::Cell) -> u64 {
 }
 
 /// Rough heap footprint of a `HazardIndex`'s rings, for the backend's
-/// hazard-cache RAM budget — same order-of-magnitude style as `cell_bytes`
-/// above, scaled down to just the ring points a `HazardIndex` actually
-/// holds (no feature/attribute overhead: `build_hazard_index` already threw
-/// that away).
+/// hazard-cache RAM budget.
 fn hazard_bytes(idx: &crate::routing::HazardIndex) -> u64 {
     let points: usize = idx.rings.iter().map(Vec::len).sum();
     points as u64 * 8 + idx.rings.len() as u64 * 48 + 64
@@ -286,7 +274,7 @@ fn open_stream(
 /// tile cutter, all in RAM. Immutable once constructed; `cut` is pure.
 #[pyclass(module = "chartcore", frozen)]
 struct Cell {
-    // `CellTiler` OWNS the decoded `model::Cell`, so no self-reference and no
+    // `CellTiler` owns the decoded `model::Cell`, so no self-reference and no
     // unsafe. `frozen` (no &mut) + `Sync` means it's freely shareable, which
     // is what lets the serve path cut concurrently.
     tiler: CellTiler,
@@ -398,18 +386,17 @@ impl Cell {
         self.feature_count
     }
 
-    /// Estimated bytes held by this cell's routing-constraint cache —
-    /// grows after open, as routes are planned over the cell (NOT part of
-    /// `approx_bytes`, which is fixed at open).
+    /// Estimated bytes held by this cell's routing-constraint cache. Grows
+    /// after open, as routes are planned over the cell, and is not part of
+    /// `approx_bytes`, which is fixed at open.
     #[getter]
     fn constraint_cache_bytes(&self) -> usize {
         self.constraints.approx_bytes()
     }
 
-    /// DIAGNOSTIC: every feature whose geometry lies within `radius_m` of
+    /// Diagnostic: every feature whose geometry lies within `radius_m` of
     /// (`lon`, `lat`) — `(acronym, kind, distance_m, attributes)`, nearest
-    /// first, distance 0 inside an area. For "which charted object blocks
-    /// this point" questions from a script.
+    /// first, distance 0 inside an area.
     fn features_near(
         &self,
         lon: f64,
@@ -488,19 +475,13 @@ impl Cell {
         Some(PyBytes::new(py, &data).unbind())
     }
 
-    /// The unsafe-water polygon for this cell at `safety_depth_m`
-    /// (metres, chart datum — land, shoals shallower than this, charted
-    /// hazards, entry-prohibited areas), buffered outward by
-    /// `margin_m` of real clearance, plus `BRIDGE`/`CBLOHD` vertical
-    /// obstructions the boat's own `air_draft_m` (mast height above the
-    /// waterline, metres) cannot clear. `None` when nothing in this cell is
-    /// unsafe at that depth/margin/air-draft. `air_draft_m=0.0` (the
-    /// default) means no air-draft checking at all — byte-identical to
-    /// this method before that feature existed. See
-    /// `crate::routing::hazards` for exactly what counts and why the list
-    /// stays deliberately narrow — this reads only facts `open`'s derive
-    /// pass already computed, the same way `cut` does; nothing here
-    /// re-touches raw S-57 attributes.
+    /// The unsafe-water polygon for this cell at `safety_depth_m` (metres,
+    /// chart datum): land, shoals shallower than this, charted hazards and
+    /// entry-prohibited areas, buffered outward by `margin_m`, plus
+    /// `BRIDGE`/`CBLOHD` obstructions that `air_draft_m` (mast height above
+    /// the waterline, metres) cannot clear. `air_draft_m=0.0` means no
+    /// air-draft check. `None` when nothing in this cell is unsafe. See
+    /// `crate::routing::hazards` for exactly what counts.
     #[pyo3(signature = (safety_depth_m, margin_m=0.0, air_draft_m=0.0))]
     fn hazard_index(
         &self,
@@ -521,59 +502,38 @@ impl Cell {
     }
 
     /// [`build_land_only_hazard_index`](crate::routing::build_land_only_hazard_index):
-    /// this cell's `LNDARE`/`UNSARE`/`SLCONS` union ALONE, buffered by
-    /// `margin_m` — no depth/wreck/entry-restricted/air-draft hazard mixed
-    /// in, and no `safety_depth_m`/`air_draft_m` parameter at all, since
-    /// none of the three classes are gated by either. For
-    /// `hazard_indexes_for_bbox` (`mivnav.features.routing.hazards`) to
-    /// union in WITHOUT ever authority-clipping it — see that Rust
-    /// function's own docs (its module's "Authority-clipping exemption for
-    /// land" section) for the real bug this exists to close: a coarser
-    /// chart's correct coastline silently erased along a thin strip
-    /// wherever a finer chart's coverage overlapped ground that finer
-    /// chart never itself re-digitized as land.
+    /// this cell's `LNDARE`/`SLCONS` union alone, buffered by `margin_m`.
+    /// `hazard_indexes_for_bbox` (`mivnav.features.routing.hazards`) adds it
+    /// without authority-clipping, so a finer chart that does not re-chart the
+    /// land cannot erase a coarser chart's coastline.
     #[pyo3(signature = (margin_m=0.0))]
     fn land_hazard_index(&self, py: Python<'_>, margin_m: f64) -> Option<HazardIndex> {
         py.detach(|| crate::routing::build_land_only_hazard_index(self.tiler.cell(), margin_m))
             .map(|inner| HazardIndex { inner })
     }
 
-    /// The `UNSARE` (unsurveyed area) ring union for this cell ALONE — NOT
-    /// the same object `survey_union` returns, even though `UNSARE`
-    /// contributes to that union too (see
-    /// `crate::routing::preference::build_unsurveyed_union`'s own docs for
-    /// why this stays a separate method): `survey_union` is what feeds
-    /// `RoutingConfig.low_confidence_survey_avoidance_weight`'s COST term,
-    /// this is the purely informational ring set
-    /// `mivnav.features.routing.hazards.check_manually_indexes_for_bbox`
-    /// runs an already-decided route's own exact legs against
-    /// (`chartcore.verify_route`, ALONGSIDE `openable_bridge_union`'s own
-    /// rings — the two share one flag) to flag "crosses unsurveyed water,
-    /// check manually" (`PlanResponse.check_manually_legs`/
-    /// `VerifyResponse.check_manually_legs`). UNBUFFERED, same convention
-    /// as `survey_union`. `None` when this cell charts no `UNSARE` at all.
+    /// The `UNSARE` (unsurveyed area) ring union for this cell alone,
+    /// unbuffered. `None` when this cell charts none. Not a cost (that is
+    /// `survey_union`): a finished route's legs are checked against it, and
+    /// against `openable_bridge_union`, to fill
+    /// `PlanResponse.check_manually_legs`.
     fn unsurveyed_union(&self, py: Python<'_>) -> Option<HazardIndex> {
         py.detach(|| crate::routing::build_unsurveyed_union(self.tiler.cell()))
             .map(|inner| HazardIndex { inner })
     }
 
-    /// Every `BRIDGE` this boat cannot clear CLOSED but whose `CATBRG`
-    /// says it can open — `crate::routing::build_openable_bridge_union`'s
-    /// own docs have the full reasoning: NOT the same object
-    /// `Cell.hazard_index(...)`'s own air-draft check returns (an openable
-    /// bridge is deliberately excluded from THAT hard union), the other
-    /// half of the same "check manually" informational tier
-    /// `unsurveyed_union` belongs to. `air_draft_m <= 0.0` => always
-    /// `None`, mirroring `hazard_index`'s own air-draft gate.
+    /// Every `BRIDGE` this boat cannot clear closed but whose `CATBRG` says it
+    /// can open. `hazard_index` leaves these out; they only raise the "check
+    /// manually" flag. `None` when `air_draft_m <= 0.0`. See
+    /// `crate::routing::build_openable_bridge_union`.
     fn openable_bridge_union(&self, py: Python<'_>, air_draft_m: f64) -> Option<HazardIndex> {
         py.detach(|| crate::routing::build_openable_bridge_union(self.tiler.cell(), air_draft_m))
             .map(|inner| HazardIndex { inner })
     }
 }
 
-/// `"A"`/`"B"` (case-sensitive) -> [`crate::routing::IalaRegion`],
-/// defaulting anything else to `A` — see `Cell::buoyage_penalty`'s own
-/// docs for why a permissive default, not an error, is right here.
+/// `"A"`/`"B"` (case-sensitive) -> [`crate::routing::IalaRegion`], defaulting
+/// anything else to `A`.
 fn parse_iala_region(s: &str) -> crate::routing::IalaRegion {
     match s {
         "B" => crate::routing::IalaRegion::B,
@@ -674,7 +634,7 @@ impl Coverage {
         self.inner.rings.len()
     }
 
-    /// Every coverage ring as `[(lon, lat), …]`, for the DEBUG coverage
+    /// Every coverage ring as `[(lon, lat), …]`, for the debug coverage
     /// overlay (GeoJSON). Not on the serve path — that uses `tile_state` /
     /// `has_residual_in_tile`.
     fn rings_lonlat(&self) -> Vec<Vec<(f64, f64)>> {
@@ -704,11 +664,8 @@ impl Coverage {
 }
 
 /// A cell's unsafe-water polygon at one safety depth and clearance margin
-/// (`crate::routing::hazards`) — everything a router must not cross.
-/// Handed out by [`Cell::hazard_index`]. Opaque and immutable, same
-/// posture as [`Coverage`]: the rings stay in Rust, Python only asks
-/// narrow questions (today: is this point unsafe; later: a search
-/// algorithm's own opaque queries land here too, not raw ring access).
+/// (`crate::routing::hazards`). Handed out by [`Cell::hazard_index`]. Opaque
+/// and immutable, like [`Coverage`].
 #[pyclass(module = "chartcore", frozen)]
 struct HazardIndex {
     inner: crate::routing::HazardIndex,
@@ -733,32 +690,22 @@ impl HazardIndex {
     }
 
     /// Rough heap footprint, for the backend's hazard-cache RAM budget
-    /// (`OchartsService.hazards`, a `SingleFlightLRU` keyed on cell +
-    /// safety depth + margin) — same role `Cell.approx_bytes` plays for
-    /// the decoded-cell cache.
+    /// (`OchartsService.hazards`, keyed on cell + safety depth + margin).
     #[getter]
     fn approx_bytes(&self) -> u64 {
         hazard_bytes(&self.inner)
     }
 
     /// Is `(lon, lat)` unsafe to sail into — land, too shallow, a charted
-    /// hazard, or entry-prohibited, at the depth/margin this index was
-    /// built for?
-    ///
-    /// The one query today's straight-line `POST /routing/plan`
-    /// placeholder (`mivnav.features.routing`) already has a use for:
-    /// flag a route that crosses charted danger before the real
-    /// hazard-avoiding search exists to route around it outright. The
-    /// same primitive a grid or visibility-graph search needs for point
-    /// classification / segment testing, so it is exposed now rather than
-    /// only alongside the search that will lean on it harder.
+    /// hazard, or entry-prohibited, at the depth/margin this index was built
+    /// for?
     fn contains(&self, lon: f64, lat: f64) -> bool {
         let p = crate::coords::lat_lon_to_world(lat, lon);
         crate::routing::hazard_contains(&self.inner, p)
     }
 
-    /// Every hazard ring as a `[(lon, lat), …]` polyline, for a DEBUG
-    /// overlay — mirrors `Coverage.rings_lonlat`. Not on any serve path.
+    /// Every hazard ring as a `[(lon, lat), …]` polyline, for a debug overlay.
+    /// Not on any serve path.
     fn rings_lonlat(&self) -> Vec<Vec<(f64, f64)>> {
         self.inner
             .rings
@@ -776,19 +723,11 @@ impl HazardIndex {
             .collect()
     }
 
-    /// Remove any ground already charted by a MORE DETAILED chart —
-    /// `finer_coverages`, one or more other candidate cells' own
-    /// [`Coverage`] (their real charted extent, `Cell.open`'s header
-    /// `coverage` field — cheap, no decode). `None` when `finer_coverages`
-    /// is empty (nothing to clip against — the same object is the answer;
-    /// a caller should skip this call entirely in that case rather than
-    /// pay for a no-op) or when the finer charts vouch for the whole
-    /// hazard. See `crate::routing::hazards::clip_to_authority`'s own docs
-    /// for the real bug this exists for — a coarse overview chart's
-    /// simplified coastline silently overriding an accurate harbour-scale
-    /// chart's "this is open water" for the same ground, because the
-    /// hazard union used to just union every overlapping chart with no
-    /// regard for which one is actually authoritative there.
+    /// Remove any ground already charted by a more detailed chart:
+    /// `finer_coverages`, one or more other cells' [`Coverage`]. `None` when
+    /// `finer_coverages` is empty (this object is then the answer) or when the
+    /// finer charts cover the whole hazard. See
+    /// `crate::routing::hazards::clip_to_authority`.
     fn clipped_to_authority(
         &self,
         py: Python<'_>,
@@ -811,11 +750,10 @@ impl HazardIndex {
     }
 }
 
-/// Exact per-leg hazard check over a waypoint chain the caller supplies
-/// AS-IS — no search, no waypoint dropped or added. One `bool` per LEG
-/// (`waypoints.len() - 1`), `True` where that exact straight segment
-/// crosses `hazard_indexes`' union at whatever depth/margin/air draft
-/// those indexes were built at. For the backend's `/routing/verify`.
+/// Exact per-leg hazard check over a waypoint chain, taken as it is. One
+/// `bool` per leg (`waypoints.len() - 1`), `True` where that straight segment
+/// crosses `hazard_indexes`' union at the depth/margin/air draft those indexes
+/// were built at. For the backend's `/routing/verify`.
 ///
 /// `waypoints` are `(lon, lat)`. Empty on fewer than 2 waypoints.
 #[pyfunction]
@@ -847,12 +785,8 @@ fn routing_corridor_bbox(
     crate::routing::corridor_bbox_lonlat(from, to)
 }
 
-/// A found route from the `"artifact"` algorithm
-/// (`crate::routing::artifact`) — the v3 architecture's own model:
-/// a much wider hard-constraint feature set, `CATZOC` as a real
-/// horizontal buffer and depth allowance, §9.3 endpoint grace, a
-/// source-driven resolution ladder, and deterministic integer costs.
-/// Handed out by [`artifact_route`].
+/// A route found by the fine search (`crate::routing::artifact`). Handed out
+/// by [`artifact_route`].
 #[pyclass(module = "chartcore", frozen)]
 struct ArtifactRoute {
     inner: crate::routing::ArtifactRoute,
@@ -860,11 +794,9 @@ struct ArtifactRoute {
 
 #[pymethods]
 impl ArtifactRoute {
-    /// `(lon, lat)` pairs, start to end inclusive. BOTH ends are grid
-    /// CELL CENTRES, not the requested points — v3 §13.1's canonical
-    /// endpoint snapping, which is what makes two nearby clicks produce
-    /// the same route. `start_snap_m`/`end_snap_m` say how far that
-    /// moved them.
+    /// `(lon, lat)` pairs, start to end inclusive. Both ends are grid cell
+    /// centres, not the requested points, so two nearby clicks give the same
+    /// route. `start_snap_m`/`end_snap_m` say how far that moved them.
     #[getter]
     fn waypoints(&self) -> Vec<(f64, f64)> {
         self.inner.waypoints.clone()
@@ -875,22 +807,19 @@ impl ArtifactRoute {
         self.inner.distance_m
     }
 
-    /// One entry per LEG (`len(waypoints) - 1`): `True` where the EXACT
-    /// verifier — `crate::routing::corridor::verify_route_legs`, the same
-    /// function [`verify_route`] and `POST /routing/verify` already use,
-    /// reused unmodified — could not confirm that leg clear of the hard
+    /// One entry per leg (`len(waypoints) - 1`): `True` where the exact
+    /// verifier (`crate::routing::corridor::verify_route_legs`, as in
+    /// [`verify_route`]) could not confirm that leg clear of the hard
     /// constraint union.
     #[getter]
     fn approximate_legs(&self) -> Vec<bool> {
         self.inner.approximate_legs.clone()
     }
 
-    /// One entry per LEG, same shape/order: `True` where the leg used
-    /// §9.3 endpoint grace (crossed unsurveyed or uncharted water within
-    /// the grace radius of a requested endpoint), or crosses an openable
-    /// `BRIDGE` this boat cannot clear closed. Same meaning as
-    /// `PlanResponse.check_manually_legs` — never a reason the route was
-    /// shaped or refused, always a "a human should look at this leg".
+    /// One entry per leg: `True` where the leg used endpoint grace (crossed
+    /// uncharted water within the grace radius of a requested endpoint),
+    /// crosses unsurveyed water, or crosses an openable `BRIDGE` this boat
+    /// cannot clear closed. Never a reason the route was shaped or refused.
     #[getter]
     fn check_manually_legs(&self) -> Vec<bool> {
         self.inner.check_manually_legs.clone()
@@ -904,10 +833,9 @@ impl ArtifactRoute {
         self.inner.depth_band_legs.iter().any(|&b| b)
     }
 
-    /// Ground metres between the REQUESTED start and `waypoints[0]` —
-    /// §9.3's "report the snap distance". Nonzero even for a perfectly
-    /// navigable start, by up to half a grid diagonal, because of the
-    /// canonical endpoint snapping above.
+    /// Ground metres between the requested start and `waypoints[0]`. Nonzero
+    /// even for a navigable start, by up to half a grid diagonal, because the
+    /// endpoint snaps to a cell centre.
     #[getter]
     fn start_snap_m(&self) -> f64 {
         self.inner.start_snap_m
@@ -933,26 +861,25 @@ impl ArtifactRoute {
         self.inner.diagnostics.cell_size_m
     }
 
-    /// The §4.2 ladder rung chosen for this corridor
-    /// (`{2,4,8,16,32,64,128,256,1024}` metres), before the grid's own
-    /// cell budget could force anything coarser.
+    /// The ladder rung chosen for this corridor
+    /// (`{2,4,8,16,32,64,128,256,1024}` metres), before the grid's own cell
+    /// budget could force anything coarser.
     #[getter]
     fn ladder_cell_m(&self) -> f64 {
         self.inner.diagnostics.ladder_cell_m
     }
 
-    /// §4.1's `finest_allowed_cell` for these charts —
-    /// `max(2m, scale/2000, catzoc_horizontal/4)`, ladder-snapped. What
-    /// the SOURCE allows, independent of corridor size: the first number
-    /// to look at when a channel is inexplicably closed.
+    /// `finest_allowed_cell` for these charts: `max(2m, scale/2000,
+    /// catzoc_horizontal/4)`, ladder-snapped. What the source allows, whatever
+    /// the corridor size: the first number to look at when a channel is
+    /// inexplicably closed.
     #[getter]
     fn finest_allowed_cell_m(&self) -> f64 {
         self.inner.diagnostics.finest_allowed_cell_m
     }
 
-    /// The coarsest §3.4 CATZOC horizontal figure over the `M_QUAL`
-    /// zones consulted, AFTER the mode scaling — i.e. how far hard
-    /// hazards were actually grown, in metres.
+    /// The coarsest CATZOC horizontal figure applied, after the mode scaling:
+    /// how far hard hazards were actually grown, in metres.
     #[getter]
     fn catzoc_horizontal_m(&self) -> f64 {
         self.inner.diagnostics.catzoc_horizontal_m
@@ -970,8 +897,8 @@ impl ArtifactRoute {
         self.inner.diagnostics.blocked_cells
     }
 
-    /// Grid cells that are UNKNOWN water — `UNSARE`, or outside every
-    /// cell's `M_COVR` coverage. Blocking unless graced.
+    /// Grid cells that are unknown water, i.e. outside every cell's `M_COVR`
+    /// coverage. Blocking unless graced.
     #[getter]
     fn unknown_cells(&self) -> u32 {
         self.inner.diagnostics.unknown_cells
@@ -987,10 +914,8 @@ impl ArtifactRoute {
         self.inner.diagnostics.corridor_widen_attempts
     }
 
-    /// The route's own integrated cost in INTEGER millimetre-equivalents
-    /// (v3 §13.1's fixed-point accumulation). Reported, never compared to
-    /// a bound — this algorithm makes no optimality claim (§14 is out of
-    /// scope; see the Rust module docs).
+    /// The route's own integrated cost in integer millimetre-equivalents.
+    /// Reported, not compared to a bound.
     #[getter]
     fn route_cost_mm(&self) -> i64 {
         self.inner.diagnostics.route_cost_mm
@@ -1013,57 +938,35 @@ impl ArtifactRoute {
     }
 }
 
-/// The fine search — `mivnav_routing_architecture_v3.md`'s
-/// hard-constraint model over one corridor (`crate::routing::artifact`).
-/// The backend runs it for every stitched leg and smoothing window;
-/// `mivnav_route` runs it for the direct search.
+/// The fine search over one corridor (`crate::routing::artifact`). The backend
+/// runs it for every stitched leg and smoothing window; `mivnav_route` runs it
+/// for the direct search.
 ///
-/// It takes decoded **`Cell`s**, not prebuilt [`HazardIndex`]es: the whole point of the
-/// algorithm is that it re-derives chart truth itself with a wider class
-/// list (`PONTON`/`FLODOC`/`HULKES`/`DAMCON`/`DYKCON`/`CAUSWY`/`PILPNT`/
-/// `MORFAC`/`GATCON`, `SOUNDG`, `PIPOHD`/`CONVYR`, `RESARE` `RESTRN=8`,
-/// `MARCUL`/`FSHFAC`, `UNSARE`, absent `M_COVR`), and with a per-feature
-/// `CATZOC` buffer that no existing `HazardIndex` carries. Pass every
-/// cell the corridor might cross — `routing_corridor_bbox` gives the box
-/// to select them by.
+/// It takes decoded `Cell`s, not prebuilt [`HazardIndex`]es, because it reads
+/// more classes than those hold and buffers each feature by its own `CATZOC`.
+/// Pass every cell the corridor might cross; `routing_corridor_bbox` gives the
+/// box to select them by.
 ///
-/// The three `artifact_*` options are this algorithm's own new config
-/// surface:
+/// - `endpoint_grace_radius_m` (default `150.0`): how far from the requested
+///   start/destination a leg may cross uncharted water. Never land or a known
+///   hazard. `0.0` disables it.
+/// - `catzoc_allowance_mode` (default `"full"`): `"full"`, `"half"`,
+///   `"depth_only"` or `"off"`, see `crate::routing::artifact::catzoc` for the
+///   figures. Anything unrecognised counts as `"full"`, the strictest. On
+///   charts with no `M_QUAL` at all, `"full"` buffers every hazard by a
+///   kilometre.
+/// - `allow_restricted_entry` (default `False`): releases `RESARE` `RESTRN=8`
+///   (entry restricted), `MARCUL` and `FSHFAC` together, down to a soft-avoid
+///   cost. Never releases `RESTRN=7` (entry prohibited).
 ///
-/// * `endpoint_grace_radius_m` (§9.3, default `150.0`) — how far from
-///   the REQUESTED start/destination the first and last legs may cross
-///   UNKNOWN water (`UNSARE` or uncharted). Never land, never a
-///   construction feature, never a depth or hazard block. `0.0` disables
-///   grace entirely.
-/// * `catzoc_allowance_mode` (§3.4, default `"full"`) — one of
-///   `"full"`, `"half"`, `"depth_only"`, `"off"`. `"full"` applies the
-///   whole table (A1 +-5m, A2 +-20m, B +-50m, C +-500m, D/U/absent
-///   +-1000m horizontal; 0.50m+1%, 1.00m+2%, 1.00m+2%, 2.00m+5%,
-///   2.00m+5% of depth). Anything unrecognised falls back to `"full"`,
-///   the strictest — a typo must never silently weaken a hard
-///   constraint. **`"full"` on charts with no `M_QUAL` at all buffers
-///   every hazard by a kilometre**, which is v3 §25 open decision #1
-///   working as specified, not a bug; `"half"`/`"depth_only"`/`"off"`
-///   exist for that.
-/// * `allow_restricted_entry` (§3.3, default `False`) — releases
-///   `RESARE`/`MIPARE` `RESTRN=8` (entry restricted), `MARCUL` and
-///   `FSHFAC` together, down to a soft-avoid cost. NEVER releases
-///   `RESTRN=7` (entry prohibited).
+/// `required_depth_m` is `draft + under_keel_margin_m` already combined;
+/// `required_air_draft_m` is mast height, `0.0` = no overhead check;
+/// `lateral_margin_m` is buffered onto every hard feature. The weights are the
+/// `RoutingConfig` dials, all defaulting to `0.0`/off.
 ///
-/// `required_depth_m` is `draft + under_keel_margin_m` already combined
-/// (the same convention `Cell.hazard_index`'s `safety_depth_m` uses);
-/// `required_air_draft_m` is mast height, `0.0` = no overhead check at
-/// all; `lateral_margin_m` is buffered onto every hard feature as a HARD
-/// wall here. The six
-/// weights are the existing shared `RoutingConfig` dials, all defaulting
-/// to `0.0`/off. There is no shallow-water, lateral-clearance or buoyage
-/// term: those need machinery this MVP does not have (see the module
-/// docs).
-///
-/// `None` when no path exists within the corridor ladder, or when an
-/// endpoint is blocked and no navigable cell lies within the grace
-/// radius. There is no partial "get as close as you can" fallback — the
-/// caller's straight-line-with-a-warning path stays the honest answer.
+/// `None` when no path exists within the corridor ladder, or when an endpoint
+/// is blocked and no navigable cell lies within the grace radius. There is no
+/// partial route.
 ///
 /// Releases the GIL: a search is pure CPU over owned data.
 #[pyfunction]
@@ -1149,9 +1052,9 @@ fn artifact_route(
         buoyage_avoidance_weight,
         iala_region: iala_region.map(parse_iala_region),
     };
-    // Borrow the decoded models out of the `frozen` (and therefore
-    // `Sync`) `Cell` pyclasses BEFORE detaching — `&crate::model::Cell`
-    // is what crosses the GIL boundary, never the `PyRef` itself.
+    // Borrow the decoded models out of the `frozen` (and therefore `Sync`)
+    // `Cell` pyclasses before detaching — `&crate::model::Cell` is what
+    // crosses the GIL boundary, never the `PyRef` itself.
     let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
     let source = cached_parts(&cells);
     py.detach(|| {
@@ -1162,19 +1065,16 @@ fn artifact_route(
     .map(|inner| ArtifactRoute { inner })
 }
 
-/// The debug-overlay bundle for one `"artifact"`/`"mivnav"` fine-search
-/// request: the constraint set that would be built (every ring class, as
-/// `[lon, lat]` pairs), and what the search would do with it — most
-/// importantly WHICH of its failure points fired on a no-route request
-/// (`reason`: `"ok"` / `"no_field"` / `"start_blocked"` / `"goal_blocked"`
-/// / `"severed"` / `"grid_too_large"`), plus a per-cell raster of the
-/// search grid (`field.codes`: `0` open · `1` hard · `2` unknown-blocked ·
-/// `3` unknown-graced · `4` soft-penalised).
+/// The debug-overlay bundle for one fine-search request: the constraint set
+/// that would be built (every ring class, as `[lon, lat]` pairs), and what the
+/// search would do with it, including which failure point fired (`reason`:
+/// `"ok"` / `"no_field"` / `"start_blocked"` / `"goal_blocked"` / `"severed"`
+/// / `"grid_too_large"`), plus one code per cell of the search grid
+/// (`field.codes`: `0` open · `1` hard · `2` unknown-blocked · `3`
+/// unknown-graced · `4` soft-penalised).
 ///
-/// Opt-in debug payload only (`PlanRequest.debug`); the ring lists run to
-/// tens of thousands of points on a real Danish corridor. Never on a
-/// served route. Same `ArtifactParams`/`ArtifactWeights` as
-/// [`artifact_route`] so it profiles the identical search.
+/// Only on request (`PlanRequest.debug`): the ring lists can run to tens of
+/// thousands of points. Takes the same parameters as [`artifact_route`].
 #[pyfunction]
 #[pyo3(signature = (
     from_lon, from_lat, to_lon, to_lat, cells,
@@ -1325,11 +1225,9 @@ fn artifact_route_debug<'py>(
     Ok(out)
 }
 
-/// Diagnostics-only summary of the `chartcore::mivnav` PRECOMPUTED-
-/// artifact pipeline (`mivnav_routing_architecture_v3.md`'s §2 topology
-/// layer), run over the SAME decoded cells [`mivnav_route`] hands the
-/// fine search — never the ACTUAL routing decision. See [`MivnavRoute`]'s
-/// own docs for why.
+/// Summary of the `crate::mivnav` topology layer, run over the same decoded
+/// cells [`mivnav_route`] hands the fine search. Diagnostics only, never the
+/// routing decision.
 struct TopologyDiagnostics {
     band_m: f64,
     components: u32,
@@ -1338,55 +1236,46 @@ struct TopologyDiagnostics {
     route_found: bool,
     hops: u32,
     cost_mm: i64,
-    /// §8.3's width-demoted portals ON the topology route — ids of
-    /// crossings whose `min_horizontal_width_dm` is below the request's
-    /// `mivnav_beam_m`, kept as full edges but flagged for
-    /// [`crate::mivnav::refine_demoted_route`]. Empty unless
-    /// `mivnav_beam_m > 0`.
+    /// Width-demoted portals on the topology route: ids of crossings whose
+    /// `min_horizontal_width_dm` is below the request's `mivnav_beam_m`, kept
+    /// as full edges but flagged for [`crate::mivnav::refine_demoted_route`].
+    /// Empty unless `mivnav_beam_m > 0`.
     demoted_portals: Vec<u32>,
-    /// §11's directionally-penalised portals ON the topology route (wrong
-    /// side of a lateral mark for the direction of travel). Empty unless
+    /// Directionally penalised portals on the topology route (wrong side of a
+    /// lateral mark for the direction of travel). Empty unless
     /// `mivnav_directional_rules` was set.
     directional_penalized_portals: Vec<u32>,
     /// `(west_lon, south_lat, east_lon, north_lat)` — only when a
     /// topology route was actually found.
     corridor_bbox: Option<(f64, f64, f64, f64)>,
-    /// §14's best known LOWER bound on the optimal FINE ROUTE cost
-    /// between these endpoints, millimetre fixed-point — the straight-
-    /// line great-circle distance at the request's own effective
-    /// multiplier floor ([`crate::mivnav::straight_line_lower_bound_mm`] /
+    /// Best known lower bound on the optimal fine route cost between these
+    /// endpoints, millimetre fixed-point: the great-circle distance at the
+    /// request's effective multiplier floor
+    /// ([`crate::mivnav::straight_line_lower_bound_mm`] /
     /// [`crate::mivnav::effective_min_multiplier`]). Feeds
     /// [`MivnavRoute::optimality_gap`].
     ///
-    /// Deliberately NOT the ALT landmark bound: that one bounds the
-    /// tile-centre topology cost, which the fine search can beat by
-    /// corner-cutting, so it is not a valid bound on the fine route. It
-    /// is surfaced separately as [`Self::topology_lower_bound_mm`].
+    /// Not the ALT landmark bound: that one bounds the tile-centre topology
+    /// cost, which the fine search can beat by cutting corners. It is
+    /// [`Self::topology_lower_bound_mm`].
     best_known_lower_bound_mm: i64,
-    /// §14's ALT landmark lower bound on the TOPOLOGY route cost
+    /// ALT landmark lower bound on the topology route cost
     /// (`topology_cost_mm`), off the artifact's own
-    /// [`crate::mivnav::BandLandmarks`]. `0` on the rebuilt path (no
-    /// landmark table) and whenever an endpoint is not a topology-graph
-    /// node. Diagnostic only — it is not comparable to the fine route
-    /// cost.
+    /// [`crate::mivnav::BandLandmarks`]. `0` on the rebuilt path (no landmark
+    /// table) and whenever an endpoint is not a topology-graph node. Not
+    /// comparable to the fine route cost.
     topology_lower_bound_mm: i64,
     /// Where these numbers came from: [`TOPOLOGY_SOURCE_ARTIFACT`] (a
-    /// persisted `.mivnav`, the v3 architecture's own answer) or
-    /// [`TOPOLOGY_SOURCE_REBUILT`] (this request rebuilt the region from
-    /// its own candidate cells, the pre-persistence behaviour).
+    /// persisted `.mivnav`) or [`TOPOLOGY_SOURCE_REBUILT`] (this request
+    /// rebuilt the region from its own candidate cells).
     source: &'static str,
-    /// Why a persisted artifact was NOT used, when one was asked for —
-    /// §19's own [`crate::mivnav::Staleness`] text, or the I/O/decode
-    /// error that stopped it being opened at all. `None` means either
-    /// "the artifact was used" or "no artifact was asked for"; `source`
-    /// distinguishes those two.
+    /// Why a persisted artifact was not used, when one was asked for: the
+    /// [`crate::mivnav::Staleness`] text, or the I/O/decode error. `None`
+    /// means either "the artifact was used" or "no artifact was asked for";
+    /// `source` tells which.
     ///
-    /// This exists so the fallback can never be SILENT. CLAUDE.md's
-    /// `#TSSLPT-OVERSCALE` entry is the same failure one layer up: a
-    /// stale cached answer is indistinguishable from a correct fresh one
-    /// unless something names the staleness, so this carries the named
-    /// reason all the way to the wire rather than collapsing it to a
-    /// boolean (or to nothing at all).
+    /// Carried all the way to the response, because a rebuild gives the same
+    /// numbers and would otherwise go unnoticed.
     fallback_reason: Option<String>,
 }
 
@@ -1398,13 +1287,9 @@ const TOPOLOGY_SOURCE_ARTIFACT: &str = "artifact";
 const TOPOLOGY_SOURCE_REBUILT: &str = "rebuilt";
 
 impl Default for TopologyDiagnostics {
-    /// The honest "nothing computed" answer — used when there was no
-    /// cell to build a region from at all (an empty `cells` list; the
-    /// caller's own corridor selection found nothing to hand over),
-    /// never silently claimed as "found no route" (`route_found` here
-    /// means the same as everywhere else: `false`, but paired with
-    /// `components/portals/shortcuts == 0` a caller can tell "never ran"
-    /// apart from "ran and genuinely found nothing").
+    /// "Nothing computed", for an empty `cells` list. `route_found` is `false`
+    /// here too, but `components/portals/shortcuts == 0` tells it apart from
+    /// "ran and found nothing".
     fn default() -> Self {
         TopologyDiagnostics {
             band_m: 0.0,
@@ -1425,17 +1310,14 @@ impl Default for TopologyDiagnostics {
     }
 }
 
-/// Everything [`crate::mivnav::refine_demoted_route`] needs, carried out
-/// of whichever topology path ran ([`topology_diagnostics`] or
-/// [`topology_from_artifact`]) so [`mivnav_route`] can consume
-/// [`crate::mivnav::TopologyRoute::demoted_portals`] on the LIVE route
-/// rather than just reporting it.
+/// Everything [`crate::mivnav::refine_demoted_route`] needs, carried out of
+/// whichever topology path ran ([`topology_diagnostics`] or
+/// [`topology_from_artifact`]).
 ///
-/// `None` unless `mivnav_beam_m > 0`: refinement is opt-in, and
-/// assembling these inputs costs a hazard-ring extraction
-/// ([`crate::mivnav::region_hazard_rings`]) or a
-/// [`crate::mivnav::load_hazard_rings`] read that an ordinary request
-/// should not pay.
+/// `None` unless `mivnav_beam_m > 0`: assembling these inputs costs a
+/// hazard-ring extraction ([`crate::mivnav::region_hazard_rings`]) or a
+/// [`crate::mivnav::load_hazard_rings`] read that an ordinary request should
+/// not pay.
 struct RefineInputs {
     /// Shared with the process-global artifact cache on the served path
     /// ([`topology_from_artifact`]); a fresh `Arc` wrapping the
@@ -1446,20 +1328,15 @@ struct RefineInputs {
     /// slice is still safe.
     portals: Vec<crate::mivnav::Portal>,
     demoted: Vec<u32>,
-    /// Depth-blind HARD rings: the pre-stored `HazardRings` section, or
-    /// re-derived from the request's cells. Empty is valid — the caller
-    /// then re-verifies splices against the draft-aware set alone.
+    /// Depth-blind hard rings: the pre-stored `HazardRings` section, or
+    /// re-derived from the request's cells. Empty is valid — the caller then
+    /// re-verifies splices against the draft-aware set alone.
     hazard_rings: Vec<Vec<crate::coords::WorldXy>>,
 }
 
-/// Builds the region, runs §7/§8's band→components→portals→shortcuts
-/// pipeline, and searches [`crate::mivnav::topology_route_graced`] —
-/// exactly [`crate::mivnav`]'s own module docs' "Phase 4" pipeline,
-/// exactly as `examples/mivnav_route.rs` already exercises by hand. Never
-/// panics on a degenerate `cells` (empty, or every cell's own extent
-/// invalid) — returns [`TopologyDiagnostics::default`] instead, the same
-/// "nothing to compute" answer a caller gets from an empty candidate-cell
-/// selection anywhere else in this crate.
+/// Builds the region, runs the band→components→portals→shortcuts pipeline, and
+/// searches [`crate::mivnav::topology_route_graced`]. A degenerate `cells`
+/// (empty, or every extent invalid) gives [`TopologyDiagnostics::default`].
 #[allow(clippy::too_many_arguments)]
 fn topology_diagnostics(
     cells: &[crate::model::Cell],
@@ -1489,14 +1366,8 @@ fn topology_diagnostics(
         return (TopologyDiagnostics::default(), None);
     }
 
-    // MUST be the same CATZOC policy the fine search runs under — this
-    // was found by code review to be hardcoded to `Off` in an earlier
-    // draft, silently checking a DIFFERENT (always laxer) hazard policy
-    // than `artifact_route_lonlat` in the same request. `build_region`'s
-    // own docs call `catzoc_mode` "the one legitimate build-time knob...
-    // a survey-confidence POLICY", not a no-op — the topology layer's
-    // whole value as a cross-check depends on it seeing the SAME
-    // constraints the fine search did.
+    // The same CATZOC policy as the fine search in this request, or the
+    // cross-check would run against different hazards.
     let built = build_region(cells, region_extent, catzoc_mode);
     let band_m = select_band(required_depth_m);
     let comps = label_band(&built, band_m);
@@ -1505,19 +1376,13 @@ fn topology_diagnostics(
 
     let from = lat_lon_to_world(from_lat, from_lon);
     let to = lat_lon_to_world(to_lat, to_lon);
-    // §11 directional / buoyage semantics (Phase 7), opt-in per request.
-    // Rebuilt from the same cells this diagnostics pass already holds —
-    // the persisted-artifact path reads its `Semantics` section instead
-    // (`topology_from_artifact`). Skipped entirely when the flag is off,
-    // so an ordinary request pays nothing.
+    // Directional / buoyage rules, opt-in per request. Built from the cells at
+    // hand; the persisted-artifact path reads its `Semantics` section instead
+    // (`topology_from_artifact`).
     let semantics = directional_rules.then(|| build_directional_semantics(cells));
-    // Same reasoning as `catzoc_mode` above: `topology_weights` MUST be
-    // the fine search's own fairway/TSS weights, not a hardcoded
-    // default, or this cross-check would silently disagree with the
-    // fine search over a preference the caller actually asked for.
-    // `_demoting` with `min_beam_dm == 0` is byte-identical to
-    // `topology_route_graced_with` (its own docs), so the pre-Phase-6
-    // diagnostics path is unchanged when the beam knob is off.
+    // `topology_weights` must be the fine search's own fairway/TSS weights,
+    // for the same reason as `catzoc_mode` above. With `min_beam_dm == 0`
+    // `_demoting` is `topology_route_graced_with`.
     let found = topology_route_graced_demoting(
         &built,
         &portals,
@@ -1531,9 +1396,8 @@ fn topology_diagnostics(
     );
 
     let corridor_bbox = found.as_ref().map(|(topo, _, _)| {
-        // `Extent`'s own y axis grows SOUTH (`ymin` = north edge), the
-        // same convention `LLBox`'s own `from_extent` already accounts
-        // for — see that function, `chartcore/src/coords/extent.rs`.
+        // `Extent`'s own y axis grows south (`ymin` = north edge), see
+        // `LLBox`'s `from_extent`.
         let c = corridor_extent(&built, topo, 0.0);
         (
             worldx_to_lon(c.xmin),
@@ -1551,12 +1415,9 @@ fn topology_diagnostics(
         .as_ref()
         .map(|(t, _, _)| t.directional_penalized_portals.clone())
         .unwrap_or_default();
-    // §14: the straight-line great-circle bound at the request's own
-    // effective multiplier floor — the only bound that is valid against
-    // the FINE route cost. The tighter ALT landmark bound needs a built
-    // artifact (`crate::mivnav::landmarks`) and only bounds the topology
-    // cost anyway, so the rebuilt path leaves `topology_lower_bound_mm`
-    // at 0.
+    // The straight-line great-circle bound is the only one valid against the
+    // fine route cost. The ALT landmark bound needs a built artifact, so
+    // `topology_lower_bound_mm` stays 0 here.
     let best_known_lower_bound_mm = crate::mivnav::straight_line_lower_bound_mm(
         (from_lon, from_lat),
         (to_lon, to_lat),
@@ -1579,11 +1440,8 @@ fn topology_diagnostics(
         fallback_reason: None,
     };
 
-    // Only pay for the refinement inputs when the beam knob asked for
-    // them AND a portal was actually demoted — `region_hazard_rings`
-    // decodes hard geometry out of every cell, exactly the per-request
-    // cost the persisted-artifact path exists to avoid, and with nothing
-    // demoted `refine_fine_route` would only discard it.
+    // Only pay for the refinement inputs when a beam was set and a portal was
+    // demoted: `region_hazard_rings` decodes hard geometry out of every cell.
     let refine_inputs = (min_beam_dm > 0 && !demoted_portals.is_empty()).then(|| RefineInputs {
         built: std::sync::Arc::new(built),
         portals,
@@ -1594,40 +1452,21 @@ fn topology_diagnostics(
     (diag, refine_inputs)
 }
 
-/// The SAME topology answer as [`topology_diagnostics`], read off a
-/// persisted `.mivnav` instead of rebuilt from the request's own cells —
-/// the whole point of the v3 precompute split (`crate::mivnav::persist`'s
-/// own module docs: `O(1)` load instead of `O(region)` rebuild, on a Pi
-/// where CPU is the constraint).
-///
-/// The call shape is exactly the one `persist.rs`'s module docs fix, and
-/// exactly what `tests/mivnav_persist_de6ostim.rs` proves equal to a
-/// fresh build on real chart data:
+/// The same topology answer as [`topology_diagnostics`], read off a persisted
+/// `.mivnav` instead of rebuilt from the request's own cells:
 ///
 /// ```text
 /// ArtifactReader::from_file -> staleness -> load_region -> load_band
 ///   -> topology_route_graced_with
 /// ```
 ///
-/// # Every failure is a reason, never a panic and never a silent zero
+/// `Err` carries text meant to be shown: [`crate::mivnav::Staleness`] names
+/// which component moved, an I/O or decode failure carries the decoder's own
+/// message. The caller ([`mivnav_route`]) puts it in
+/// [`TopologyDiagnostics::fallback_reason`] and rebuilds.
 ///
-/// `Err` carries text meant to be shown: §19's [`crate::mivnav::
-/// Staleness`] names WHICH component moved (schema/derivation/authority/
-/// band-ladder/resolution-policy, or a chart-set/sequence mismatch), and
-/// an I/O or decode failure carries the decoder's own message. The caller
-/// ([`mivnav_route`]) turns that into
-/// [`TopologyDiagnostics::fallback_reason`] and rebuilds — see that
-/// field's docs for why the reason must reach the wire.
-///
-/// # A stale artifact is refused, never read
-///
-/// §19 lets a stale artifact OPEN so its staleness can be diagnosed; this
-/// deliberately does not go on to READ one. `load_band`'s own docs give
-/// the sharpest case (a labelling built at 3.0 m answering what is now
-/// rung 4 at a different depth), but the general rule is the same one
-/// `build_region`'s `catzoc_mode` argument already enforces: an
-/// acceleration structure that answers a draft question against the wrong
-/// threshold is worse than no acceleration structure.
+/// A stale artifact can be opened for diagnosis, but is never read for an
+/// answer: it could answer a draft question against the wrong threshold.
 #[allow(clippy::too_many_arguments)]
 fn topology_from_artifact(
     artifact_path: &std::path::Path,
@@ -1651,12 +1490,8 @@ fn topology_from_artifact(
     };
 
     // One opened, staleness-checked artifact, from a process-global cache
-    // keyed on `(path, identity)`: the file is read and the region
-    // decoded once per `(path, sequence)`, not once per request — see
-    // `crate::mivnav::artifact_cache`. A missing / unreadable / stale
-    // file returns the same human string the direct read did, so the
-    // caller's rebuild-and-say-why fallback is unchanged (and "never
-    // built" still reads differently from "damaged").
+    // keyed on `(path, identity)`, so the file is read and the region decoded
+    // once, not per request (`crate::mivnav::artifact_cache`).
     let art = artifact_cache::get(artifact_path, chart_set, key)?;
     let built = art.region();
     let band_index = select_band_index(required_depth_m);
@@ -1665,17 +1500,11 @@ fn topology_from_artifact(
     let band_m = select_band(required_depth_m);
     let from = lat_lon_to_world(from_lat, from_lon);
     let to = lat_lon_to_world(to_lat, to_lon);
-    // §11 directional / buoyage semantics (Phase 7), opt-in per request,
-    // read straight off the artifact's own `Semantics` section — the
-    // whole point of the precompute split: no cell decode, no geometry
-    // rebuild on the served path. An artifact written before the section
-    // existed yields an empty set here and the crossing rules simply do
-    // not fire (documented not-staleness, same as `load_hazard_rings`).
-    // Skipped entirely when the flag is off.
+    // Directional / buoyage rules, opt-in per request, read off the artifact's
+    // own `Semantics` section. An artifact without that section gives an empty
+    // set, and the crossing rules do not fire.
     let semantics = directional_rules.then(|| art.semantics());
-    // `_demoting` with `min_beam_dm == 0` is byte-identical to
-    // `topology_route_graced_with`, so an artifact request with the beam
-    // knob off returns exactly the diagnostics it did before Phase 6.
+    // With `min_beam_dm == 0` `_demoting` is `topology_route_graced_with`.
     let found = topology_route_graced_demoting(
         built,
         &band.portals,
@@ -1688,8 +1517,7 @@ fn topology_from_artifact(
         topology_weights,
     );
 
-    // Identical to `topology_diagnostics`' own — `Extent`'s y axis grows
-    // SOUTH, so `ymax` is the southern edge.
+    // `Extent`'s y axis grows south, so `ymax` is the southern edge.
     let corridor_bbox = found.as_ref().map(|(topo, _, _)| {
         let c = corridor_extent(built, topo, 0.0);
         (
@@ -1708,12 +1536,9 @@ fn topology_from_artifact(
         .as_ref()
         .map(|(t, _, _)| t.directional_penalized_portals.clone())
         .unwrap_or_default();
-    // §14: the fine-route bound is the straight-line term at the
-    // request's effective multiplier floor (the only one valid against
-    // the fine cost). The ALT landmark bound off the artifact's own
-    // table is computed too, but it bounds the TOPOLOGY cost only and is
-    // surfaced separately. Both are cheap — no cell decode, no Dijkstra
-    // on the served path.
+    // The straight-line bound is the only one valid against the fine cost. The
+    // ALT landmark bound off the artifact's own table bounds the topology cost
+    // only and is surfaced separately.
     let best_known_lower_bound_mm = straight_line_lower_bound_mm(
         (from_lon, from_lat),
         (to_lon, to_lat),
@@ -1740,14 +1565,11 @@ fn topology_from_artifact(
         fallback_reason: None,
     };
 
-    // §12.4's whole point: refine a demoted crossing without holding
-    // decoded cells resident. The pre-stored `HazardRings` section
-    // supplies the geometry; an artifact built before that section
-    // existed returns an empty set here and the caller re-derives from
-    // the request's cells (`load_hazard_rings`' own docs). Only assembled
-    // when a beam was set AND a portal was actually demoted, so the
-    // clones below (a shared `Arc` of the region, a copy of the band's
-    // portals, a copy of the rings) are off every ordinary request.
+    // Refine a demoted crossing without holding decoded cells: the pre-stored
+    // `HazardRings` section supplies the geometry. An artifact without it
+    // gives an empty set, and the caller re-derives from the request's cells.
+    // Only assembled when a beam was set and a portal was demoted, so an
+    // ordinary request pays for none of the clones below.
     let refine_inputs = (min_beam_dm > 0 && !demoted_portals.is_empty()).then(|| RefineInputs {
         built: std::sync::Arc::clone(built),
         portals: band.portals.clone(),
@@ -1763,8 +1585,8 @@ mod topology_diagnostics_tests {
     use super::*;
     use crate::routing::CatzocMode;
 
-    /// The real DE6OSTIM fixture, decoded — same cell every other
-    /// `mivnav`/`routing::artifact` integration test in this crate uses.
+    /// The DE6OSTIM fixture, decoded, as in this crate's other `mivnav` and
+    /// `routing::artifact` tests.
     fn de6ostim_cell() -> crate::model::Cell {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../backend/data/fnc/DE6OSTIM.S57");
@@ -1774,23 +1596,9 @@ mod topology_diagnostics_tests {
         cell
     }
 
-    /// Regression for the exact bug code review found: `topology_
-    /// diagnostics` (called from [`mivnav_route`]) used to hardcode
-    /// `CatzocMode::Off` for the topology layer's own region build,
-    /// regardless of what `catzoc_allowance_mode` the actual caller
-    /// asked for — silently running the topology cross-check under a
-    /// DIFFERENT, always-laxer hazard policy than whatever the fine
-    /// search used for the same request. `mivnav_route`'s own
-    /// integration path can't exercise this directly (this fixture's
-    /// harbour closes ENTIRELY under `Full`'s D/U depth allowance —
-    /// `test_routing_artifact.py`'s own `test_catzoc_mode_changes_
-    /// whether_this_harbour_is_navigable_at_all` — so the fine search
-    /// itself returns `None` before the topology layer would ever run,
-    /// which is exactly why this is a direct unit test of `topology_
-    /// diagnostics` instead of a `find_mivnav_route`-level one: calling
-    /// it directly bypasses that short-circuit and proves the PARAMETER
-    /// is actually threaded through, independent of whether the fine
-    /// search would also survive `Full` on this cell).
+    /// `topology_diagnostics` must use the `catzoc_mode` it is given. Tested
+    /// directly, because under `Full` this fixture's harbour closes entirely
+    /// and `mivnav_route` returns `None` before the topology layer runs.
     #[test]
     fn topology_diagnostics_uses_the_callers_catzoc_mode_not_a_hardcoded_one() {
         let cell = de6ostim_cell();
@@ -1836,85 +1644,34 @@ mod topology_diagnostics_tests {
     }
 }
 
-/// A found route from the `"mivnav"` algorithm
-/// (`RoutingConfig.algorithm == "mivnav"`) — the fifth `routing.
-/// algorithm` entry, and the first backend-reachable slice of
-/// `crate::mivnav`, the PRECOMPUTED-artifact half of
-/// `mivnav_routing_architecture_v3.md` (see that module's own docs for
-/// what "precomputed" does and does not mean yet).
+/// A route found by [`mivnav_route`].
 ///
-/// # The route itself is IDENTICAL to `"artifact"`'s — read this before
-/// wiring anything to `topology_*` fields
+/// The route is the fine search's own (`crate::routing::artifact`), over the
+/// decoded `cells` the caller hands in. The `topology_*` getters come from
+/// running `crate::mivnav`'s topology search alongside it, off a persisted
+/// `.mivnav` or a rebuild from the same cells. They are a cross-check and do
+/// not gate or alter the route.
 ///
-/// [`mivnav_route`] runs `crate::routing::artifact_route_lonlat` —
-/// REUSED UNMODIFIED, the exact same fine grid search, cost model, and
-/// §16 exact verification `"artifact"` already ships — over the exact
-/// same decoded `cells` a caller hands it. The `topology_*` getters below
-/// come from running `crate::mivnav`'s own band→components→portals→
-/// shortcuts→topology-search pipeline ALONGSIDE that, on the SAME cells,
-/// but that pipeline's result does not gate, filter, or alter the fine
-/// search's own answer.
-///
-/// # Why the corridor still does not select the cells — this is now a
-/// measured decision, not an unfinished one
-///
-/// The obvious next step (hand `artifact_route_lonlat` only the cells the
-/// topology corridor reaches, instead of the caller's whole candidate
-/// set) was built, tested against real chart data, and then NOT wired,
-/// because it cannot be made answer-preserving from outside
-/// `routing::artifact`. `routing::artifact::constraints::build` derives
-/// two REGION-GLOBAL scalars — the finest `compilation_scale` and the
-/// coarsest `catzoc_horizontal_m` — over whatever slice it is handed,
-/// with no spatial restriction at all, and both feed
-/// `routing::artifact::ladder::finest_allowed_cell_m`, i.e. the
-/// resolution rung the corridor grid is built at. Dropping a cell 110 km
-/// from the route can therefore move every grid cell centre and change
-/// the route. `crate::mivnav::corridor_scope_extent`'s own docs carry the
-/// full argument and the measured counterexample; the machinery
-/// (`corridor_scope_extent`, `corridor_scope_pad_m`,
-/// `filter_cells_to_corridor`) is built, tested and public, waiting for
-/// `constraints::build` to grow a way to be handed those two scalars from
-/// the UNFILTERED slice.
-///
-/// Do not re-wire it here without that. The perf case does not justify
-/// the risk either: measured on the real fixtures, dropping a whole chart
-/// cell saves ~0.5 ms of a ~6 ms fine search, behind a ~200 ms topology
-/// rebuild, and drops zero cells for any caller in this repo.
-///
-/// The other half of the v3 split — reading a PERSISTED `.mivnav` file
-/// built once per chart set rather than rebuilding the region on every
-/// request — is still real, scoped, future work; see `crate::mivnav`'s
-/// own "State" doc section for exactly what is and is not built yet.
-///
-/// What this DOES prove, today, on real backend-selected chart data
-/// (not just the one hardcoded fixture `examples/mivnav_route.rs`
-/// exercises by hand): the whole precompute pipeline runs correctly
-/// end-to-end over an arbitrary chart-set's own decoded cells, from a
-/// real HTTP request, and its own topology-level answer (`topology_
-/// route_found`, band, hop count, corridor bounds) can be compared
-/// against what the fine search actually did — exactly the kind of
-/// real-world cross-check `tests/mivnav_query_de6ostim.rs` already does
-/// on one fixture, now exercisable on whatever chart set is actually
-/// installed.
-///
-/// Handed out by [`mivnav_route`].
+/// The topology corridor does not select the cells for the fine search either.
+/// `routing::artifact::constraints::build` derives two region-global scalars
+/// (finest `compilation_scale`, coarsest `catzoc_horizontal_m`) that set the
+/// grid resolution, so dropping even a distant cell can change the route. See
+/// `crate::mivnav::corridor_scope_extent`.
 #[pyclass(module = "chartcore", frozen)]
 struct MivnavRoute {
     inner: crate::routing::ArtifactRoute,
     topo: TopologyDiagnostics,
-    /// `Some` only when `mivnav_beam_m > 0` demoted at least one portal
-    /// on this route AND [`crate::mivnav::refine_demoted_route`] kept at
-    /// least one splice. When it is `Some`, the route-shape getters
-    /// (`waypoints`/`distance_m`/`approximate_legs`/`check_manually_legs`)
-    /// return the REFINED route; otherwise they return the fine search's
-    /// own output byte-for-byte, so a request with the beam knob off is
-    /// still identical to `"artifact"`.
+    /// `Some` only when `mivnav_beam_m > 0` demoted at least one portal on
+    /// this route and [`crate::mivnav::refine_demoted_route`] kept at least
+    /// one splice. The route-shape getters (`waypoints`/`distance_m`/
+    /// `approximate_legs`/`check_manually_legs`) then return the refined
+    /// route, otherwise the fine search's own.
     refined: Option<MivnavRefined>,
 }
 
-/// The fine route after Phase 6's local vector refinement of every
-/// demoted crossing that survived the length and draft-aware
-/// re-verification gates — see [`crate::mivnav::refine_demoted_route`].
+/// The fine route after local vector refinement of every demoted crossing that
+/// survived the length and draft-aware re-verification gates — see
+/// [`crate::mivnav::refine_demoted_route`].
 struct MivnavRefined {
     waypoints: Vec<(f64, f64)>,
     distance_m: f64,
@@ -1926,10 +1683,8 @@ struct MivnavRefined {
 
 #[pymethods]
 impl MivnavRoute {
-    /// See [`ArtifactRoute::waypoints`]. Identical to the fine search's
-    /// own unless a Phase 6 refinement splice was kept (see
-    /// [`MivnavRoute::refined`]), in which case these are the refined
-    /// route's waypoints.
+    /// See [`ArtifactRoute::waypoints`]. The refined route's waypoints when a
+    /// splice was kept (see [`MivnavRoute::refined`]).
     #[getter]
     fn waypoints(&self) -> Vec<(f64, f64)> {
         match &self.refined {
@@ -1984,22 +1739,15 @@ impl MivnavRoute {
         self.inner.diagnostics.route_cost_mm
     }
 
-    /// See [`ArtifactRoute::cell_size_m`] — needed by the SAME
-    /// backend `_artifact_snap_reason` threshold check `_plan_via_mivnav`
-    /// reuses for this route's own snap warnings.
+    /// See [`ArtifactRoute::cell_size_m`]. The backend's snap warnings use it
+    /// as their threshold.
     #[getter]
     fn cell_size_m(&self) -> f64 {
         self.inner.diagnostics.cell_size_m
     }
 
-    // The remaining `ArtifactRoute` grid/ladder/CATZOC diagnostics —
-    // added by code review, which found `mivnav_diagnostics`
-    // (`hazards.py`) and this class's own module docs claiming FULL
-    // parity with `artifact_diagnostics` while only 3 of its 14 fields
-    // actually existed here. See each field's own doc on [`ArtifactRoute`]
-    // for what it means; these are the identical fields, off the
-    // identical fine-search run, since [`MivnavRoute`]'s route IS an
-    // `artifact_route_lonlat` result.
+    // The remaining `ArtifactRoute` grid/ladder/CATZOC diagnostics, off the
+    // same fine-search run. See each field's doc on [`ArtifactRoute`].
 
     #[getter]
     fn grid_dims(&self) -> (u32, u32) {
@@ -2049,7 +1797,7 @@ impl MivnavRoute {
         self.inner.diagnostics.corridor_widen_attempts
     }
 
-    /// The §7 depth band the topology layer connectivity-searched at —
+    /// The depth band the topology layer searched at —
     /// [`crate::mivnav::select_band`]'s own conservative rounding of
     /// `required_depth_m` up to the nearest precomputed ladder rung.
     #[getter]
@@ -2072,11 +1820,9 @@ impl MivnavRoute {
         self.topo.shortcuts
     }
 
-    /// Whether the COARSE topology layer itself found a portal path
-    /// between the two (possibly §9.3-graced) endpoint tiles — an
-    /// independent cross-check against the fine search's own answer,
-    /// not the reason this route exists or does not (see this class's
-    /// own docs).
+    /// Whether the coarse topology layer found a portal path between the two
+    /// (possibly graced) endpoint tiles. A cross-check against the fine
+    /// search, not the reason this route exists.
     #[getter]
     fn topology_route_found(&self) -> bool {
         self.topo.route_found
@@ -2093,71 +1839,57 @@ impl MivnavRoute {
     }
 
     /// `(west_lon, south_lat, east_lon, north_lat)`, or `None` when no
-    /// topology route was found — the coarse box
-    /// [`crate::mivnav::corridor_extent`] derived from it, padded by
-    /// `0.0` (a caller wanting real margin should pad the bbox itself;
-    /// this is a diagnostic, and NOT a cell-selection input — see this
-    /// class's own docs for why the corridor deliberately still selects
-    /// nothing, and [`crate::mivnav::corridor_scope_extent`] for the box
-    /// a caller would have to use if it ever did).
+    /// topology route was found: the coarse box
+    /// [`crate::mivnav::corridor_extent`] derived from it, unpadded. A
+    /// diagnostic, not a cell-selection input (see this class's docs and
+    /// [`crate::mivnav::corridor_scope_extent`]).
     #[getter]
     fn topology_corridor_bbox(&self) -> Option<(f64, f64, f64, f64)> {
         self.topo.corridor_bbox
     }
 
-    /// `"artifact"` when the topology numbers above were LOADED from a
-    /// persisted `.mivnav` (the v3 architecture's own path), `"rebuilt"`
-    /// when this request rebuilt the region from its own candidate cells.
-    ///
-    /// Always present, on every route, because "which of the two ran" is
-    /// not observable from the numbers themselves: a correct artifact and
-    /// a correct rebuild are supposed to agree, so without this a build
-    /// that silently never happened looks exactly like one that did.
+    /// `"artifact"` when the topology numbers above were loaded from a
+    /// persisted `.mivnav`, `"rebuilt"` when this request rebuilt the region
+    /// from its own candidate cells. Always present, because the numbers
+    /// themselves do not tell the two apart.
     #[getter]
     fn topology_source(&self) -> &'static str {
         self.topo.source
     }
 
-    /// Why the persisted artifact was not used, when one was asked for —
-    /// §19's [`crate::mivnav::Staleness`] text (which NAMES the stale
-    /// component) or the open/decode error. `None` when the artifact WAS
-    /// used, and also `None` when no artifact was asked for at all;
-    /// [`MivnavRoute::topology_source`] separates those.
+    /// Why the persisted artifact was not used, when one was asked for: the
+    /// [`crate::mivnav::Staleness`] text, which names the stale component, or
+    /// the open/decode error. `None` when the artifact was used or none was
+    /// asked for; [`MivnavRoute::topology_source`] separates those.
     #[getter]
     fn topology_fallback_reason(&self) -> Option<String> {
         self.topo.fallback_reason.clone()
     }
 
-    /// §8.3's width-demoted portals ON the topology route: crossings
-    /// whose measured `min_horizontal_width_dm` is below the request's
-    /// `mivnav_beam_m`. Kept as full edges (never rejected), each one a
-    /// candidate for [`crate::mivnav::refine_demoted_route`]. Empty when
-    /// `mivnav_beam_m` is `0` (the default) or when the route crosses no
-    /// marginal-width portal.
+    /// Width-demoted portals on the topology route: crossings whose measured
+    /// `min_horizontal_width_dm` is below the request's `mivnav_beam_m`. Kept
+    /// as full edges, each one a candidate for
+    /// [`crate::mivnav::refine_demoted_route`]. Empty when `mivnav_beam_m` is
+    /// `0` (the default).
     #[getter]
     fn topology_demoted_portals(&self) -> Vec<u32> {
         self.topo.demoted_portals.clone()
     }
 
-    /// §11's directionally-penalised portals ON the topology route:
-    /// crossings that paid a wrong-side lateral-mark penalty for their
-    /// direction of travel, when `mivnav_directional_rules` was set.
-    /// Diagnostics only — the route was already priced with the penalty
-    /// folded in. Empty when the flag is off, when the region charts no
-    /// lateral marks, or when the route stayed buoyage-consistent.
-    /// Against-flow (forbidden) crossings never appear here: a forbidden
-    /// edge does not exist, so it cannot be on a route.
+    /// Directionally penalised portals on the topology route: crossings that
+    /// paid a wrong-side lateral-mark penalty for their direction of travel,
+    /// when `mivnav_directional_rules` was set. The route was already priced
+    /// with the penalty. Forbidden (against-flow) crossings never appear here,
+    /// because a forbidden edge does not exist.
     #[getter]
     fn topology_directional_penalized_portals(&self) -> Vec<u32> {
         self.topo.directional_penalized_portals.clone()
     }
 
     /// The subset of [`MivnavRoute::topology_demoted_portals`] whose
-    /// local vector refinement splice was actually KEPT — it produced a
-    /// clear detour no longer than the stretch it replaced, and that
-    /// detour re-verified clear of the request's draft-aware
-    /// hard-constraint union. Non-empty exactly when the route-shape
-    /// getters return the refined route rather than the fine search's.
+    /// refinement splice was kept: a clear detour no longer than the stretch
+    /// it replaced, re-verified clear of the request's draft-aware
+    /// hard-constraint union.
     #[getter]
     fn mivnav_refined_portals(&self) -> Vec<u32> {
         match &self.refined {
@@ -2166,35 +1898,31 @@ impl MivnavRoute {
         }
     }
 
-    /// §14's best known LOWER bound on the optimal FINE ROUTE cost
-    /// between these endpoints, millimetre fixed-point — the straight-
-    /// line great-circle distance at this request's effective multiplier
-    /// floor. The denominator of [`MivnavRoute::optimality_gap`].
+    /// Best known lower bound on the optimal fine route cost between these
+    /// endpoints, millimetre fixed-point: the great-circle distance at this
+    /// request's effective multiplier floor. The denominator of
+    /// [`MivnavRoute::optimality_gap`].
     #[getter]
     fn best_known_lower_bound_mm(&self) -> i64 {
         self.topo.best_known_lower_bound_mm
     }
 
-    /// §14's ALT landmark lower bound on the TOPOLOGY route cost
-    /// ([`MivnavRoute::topology_cost_mm`]), off the persisted artifact's
-    /// own landmark tables. `0` when the route rebuilt the region (no
-    /// tables) or when an endpoint is not a topology-graph node.
-    /// Diagnostic only — it bounds the tile-centre topology cost, which
-    /// the fine search can beat by corner-cutting, so it is NOT
-    /// comparable to `route_cost_mm` and never feeds `optimality_gap`.
+    /// ALT landmark lower bound on the topology route cost
+    /// ([`MivnavRoute::topology_cost_mm`]), off the persisted artifact's own
+    /// landmark tables. `0` when the route rebuilt the region (no tables) or
+    /// when an endpoint is not a topology-graph node. Not comparable to
+    /// `route_cost_mm`: the fine search can beat the tile-centre cost by
+    /// cutting corners.
     #[getter]
     fn topology_lower_bound_mm(&self) -> i64 {
         self.topo.topology_lower_bound_mm
     }
 
-    /// §14's optimality gap: `(route_cost_mm − best_known_lower_bound_mm)
-    /// / best_known_lower_bound_mm`, clamped at `0.0` and `0.0` when the
-    /// bound is `0`. An UPPER bound on the true gap (the denominator is
-    /// itself only a lower bound), so "0.02" means the route is provably
-    /// within 2 % of optimal — it may be closer. Computed against the
-    /// fine search's own `route_cost_mm`; when a `mivnav_beam_m` splice
-    /// was kept the returned route is shorter still, so the real gap is
-    /// then even smaller than reported.
+    /// Optimality gap: `(route_cost_mm − best_known_lower_bound_mm) /
+    /// best_known_lower_bound_mm`, clamped at `0.0` and `0.0` when the bound
+    /// is `0`. An upper bound on the true gap: "0.02" means the route is
+    /// within 2 % of optimal or closer. Computed from the fine search's
+    /// `route_cost_mm`, also when a `mivnav_beam_m` splice was kept.
     #[getter]
     fn optimality_gap(&self) -> f64 {
         let lb = self.topo.best_known_lower_bound_mm.max(0);
@@ -2206,13 +1934,9 @@ impl MivnavRoute {
         }
     }
 
-    /// §16's verification outcome: `"verified"` when the exact verifier
-    /// confirmed every leg clear of the hard-constraint union,
-    /// `"approximate_legs"` when at least one leg could not be confirmed
-    /// (the same meaning [`MivnavRoute::check_manually_legs`] and the
-    /// per-leg `approximate_legs` already carry). Never `"unverified"`
-    /// today — that spelling is reserved for a future §16-skipping fast
-    /// path.
+    /// `"verified"` when the exact verifier confirmed every leg clear of the
+    /// hard-constraint union, `"approximate_legs"` when at least one leg could
+    /// not be confirmed.
     #[getter]
     fn verification_status(&self) -> &'static str {
         let status = if self.inner.approximate_legs.iter().any(|&x| x) {
@@ -2250,69 +1974,40 @@ impl MivnavRoute {
     }
 }
 
-/// The `"mivnav"` algorithm — see [`MivnavRoute`]'s own docs for exactly
-/// what this does and does not prove yet. Parameters and defaults are
-/// identical to [`artifact_route`]'s own (this wraps that same search),
-/// plus none new: `endpoint_grace_radius_m` doubles as the topology
-/// layer's own [`crate::mivnav::topology_route_graced`] grace radius —
-/// the same "how far from a requested endpoint are we willing to relax
-/// navigability" question, even though the two layers apply it at
-/// different granularity (per-cell there, per-tile here).
-///
-/// `None` under the exact same conditions [`artifact_route`] returns
-/// `None` — this algorithm's actual accept/reject decision is entirely
-/// the fine search's, unchanged.
+/// The fine search plus the `.mivnav` topology cross-check, see
+/// [`MivnavRoute`]. Parameters and defaults are [`artifact_route`]'s own;
+/// `endpoint_grace_radius_m` is also the topology layer's grace radius
+/// (applied per tile there). `None` exactly when [`artifact_route`] returns
+/// `None`.
 ///
 /// # Reading a persisted `.mivnav` (`artifact_path`)
 ///
-/// `artifact_path` + `chart_set_id` + `chart_set_sequence` together turn
-/// the topology layer from "rebuild the region from this request's own
-/// cells" into "load the region a build already published" — v3's actual
-/// architecture, and the reason `crate::mivnav::persist` exists.
-/// `chart_set_sequence` must be the backend's own `cs.sequence`, the same
-/// max-mtime number that already invalidates the tile cache, so the two
-/// caches can never disagree about what "current" means
-/// ([`crate::mivnav::ChartSetIdentity`]'s own docs).
+/// `artifact_path` + `chart_set_id` + `chart_set_sequence` load the region a
+/// build already published instead of rebuilding it from this request's cells.
+/// `chart_set_sequence` must be the backend's own `cs.sequence`, which also
+/// invalidates the tile cache ([`crate::mivnav::ChartSetIdentity`]).
 ///
-/// **The fallback is a REBUILD, and it is never silent.** A missing,
-/// unreadable or §19-stale artifact falls back to the pre-persistence
-/// behaviour (rebuild from `cells`) rather than refusing the request,
-/// because the topology layer is a cross-check that does not decide this
-/// route: the waypoints come from the fine search either way, so refusing
-/// would cost a real route to protect a diagnostic. What it must NOT do
-/// is hide which one ran — [`MivnavRoute::topology_source`] always says,
-/// and [`MivnavRoute::topology_fallback_reason`] carries §19's own named
-/// reason. A stale artifact is refused and rebuilt over, never read; see
-/// [`topology_from_artifact`].
-///
-/// Passing `artifact_path` without `chart_set_id` is a caller bug rather
-/// than a request for the pre-persistence path: there is no identity to
-/// check staleness against, so the file cannot be trusted at all. It
-/// falls back with that as the reason, for the same "say what happened"
-/// reason as every other fallback here.
+/// A missing, unreadable or stale artifact falls back to a rebuild, because
+/// the topology layer does not decide the route.
+/// [`MivnavRoute::topology_source`] always says which one ran, and
+/// [`MivnavRoute::topology_fallback_reason`] why. `artifact_path` without
+/// `chart_set_id` falls back too: there is nothing to check staleness against.
 ///
 /// # Local vector refinement (`mivnav_beam_m`)
 ///
-/// `mivnav_beam_m` is the vessel's beam in metres. When it is `> 0`,
-/// §8.3's demote-not-reject kicks in: a portal on the topology route
-/// whose measured `min_horizontal_width_dm` is below it (the `w == 0`
-/// "not measurable" case included) is kept as a full edge but recorded in
-/// [`crate::mivnav::TopologyRoute::demoted_portals`], and
-/// [`crate::mivnav::refine_demoted_route`] then tries to route each such
-/// crossing exactly, against the chart's hazard-ring geometry rather than
-/// its rasterisation. A refined splice is kept only when it is no longer
-/// than the stretch it replaces AND its legs re-verify clear of the
-/// request's **draft-aware** hard-constraint union
-/// (`routing::corridor::verify_route_legs`, the fine search's own §16
-/// verifier) — the pre-stored / re-derived hazard rings are HARD hazards
-/// at draft 0, so this second check is what stops a bend the fine search
-/// put in to clear a shoal being straightened aground.
+/// `mivnav_beam_m` is the vessel's beam in metres; `0` (the default) turns
+/// this off. A portal on the topology route whose measured
+/// `min_horizontal_width_dm` is below it (`0`, not measurable, included) is
+/// kept but recorded in [`crate::mivnav::TopologyRoute::demoted_portals`], and
+/// [`crate::mivnav::refine_demoted_route`] tries to route each such crossing
+/// against the chart's hazard rings instead of the grid. A splice is kept only
+/// when it is no longer than the stretch it replaces and its legs verify clear
+/// of the request's draft-aware hard-constraint union: the stored rings are
+/// for draft 0, so without that check a splice could cut across a shoal.
 ///
 /// When a splice is kept, `waypoints`/`distance_m`/`approximate_legs`/
-/// `check_manually_legs` describe the REFINED route and
-/// [`MivnavRoute::mivnav_refined_portals`] is non-empty. `mivnav_beam_m
-/// == 0` (the default) disables the whole mechanism and the route is
-/// byte-for-byte `"artifact"`'s, exactly as before.
+/// `check_manually_legs` describe the refined route and
+/// [`MivnavRoute::mivnav_refined_portals`] is non-empty.
 ///
 /// Releases the GIL: a search is pure CPU over owned data.
 #[pyfunction]
@@ -2384,10 +2079,8 @@ fn mivnav_route(
     mivnav_directional_rules: bool,
     route_time_unix: Option<f64>,
 ) -> Option<MivnavRoute> {
-    // §9.2 reserves a request time for the deferred `ScheduledGate`
-    // (lock / opening-bridge expected-wait) rule. Accepted from day one
-    // so the wire contract is stable, but nothing consumes it yet — see
-    // `crate::mivnav::directional`'s module docs.
+    // Reserved for scheduled gates (lock / opening-bridge waiting times);
+    // nothing consumes it yet, see `crate::mivnav::directional`.
     let _ = route_time_unix;
     let params = crate::routing::ArtifactParams {
         required_depth_m,
@@ -2417,19 +2110,17 @@ fn mivnav_route(
         buoyage_avoidance_weight,
         iala_region: iala_region.map(parse_iala_region),
     };
-    // Borrow the decoded models out of the `frozen` `Cell` pyclasses
-    // BEFORE detaching, exactly like `artifact_route`'s own `models` —
-    // zero-copy, no `Cell` clone yet.
+    // Borrow the decoded models before detaching, as in `artifact_route`: no
+    // `Cell` clone.
     let models: Vec<&crate::model::Cell> = cells.iter().map(|c| c.tiler.cell()).collect();
     let source = cached_parts(&cells);
     let topology_weights = crate::mivnav::TopologyWeights {
         tss_avoidance_weight: weights.tss_avoidance_weight,
         fairway_preference_weight: weights.fairway_preference_weight,
     };
-    // Beam (metres) -> decimetres for the portal-width comparison, the
-    // same unit `Portal::min_horizontal_width_dm` is stored in. A
-    // non-finite or non-positive beam means "no beam constraint" -> `0`,
-    // which makes the whole demote/refine path a no-op.
+    // Beam (metres) -> decimetres, the unit `Portal::min_horizontal_width_dm`
+    // is stored in. A non-finite or non-positive beam means "no beam
+    // constraint" -> `0`, which turns the demote/refine path off.
     let min_beam_dm: u16 = if mivnav_beam_m.is_finite() && mivnav_beam_m > 0.0 {
         (mivnav_beam_m * 10.0)
             .round()
@@ -2439,38 +2130,15 @@ fn mivnav_route(
     };
 
     py.detach(|| {
-        // The fine search runs FIRST, over the caller's WHOLE candidate
-        // slice, and its `?` short-circuits the topology pipeline on a
-        // no-route request. That ordering is deliberate and was
-        // re-confirmed by measurement, not left over: a draft of this
-        // function ran the topology layer first so its corridor could
-        // select `models` down to a smaller slice
-        // (`crate::mivnav::filter_cells_to_corridor`), and that turned out
-        // to be unsafe at any tightness — `crate::mivnav::
-        // corridor_scope_extent`'s docs carry the counterexample. Nothing
-        // about the topology result may reach `artifact_route_lonlat`
-        // until `routing::artifact::constraints::build` can be handed its
-        // two region-global scalars from the UNFILTERED slice.
+        // The fine search runs first, over the caller's whole candidate slice,
+        // and its `?` skips the topology pipeline when there is no route. The
+        // topology result must not narrow the cells it gets, see
+        // `crate::mivnav::corridor_scope_extent`.
         let fine = crate::routing::artifact::artifact_route_lonlat_with(
             from_lon, from_lat, to_lon, to_lat, &models, &params, &weights, &source,
         )?;
-        // Owned, not borrowed: `build_region` (inside `topology_
-        // diagnostics`) needs `&[Cell]`, not `&[&Cell]`. Cloned HERE,
-        // inside the already-detached closure — an earlier draft cloned
-        // before `py.detach` (found by code review), paying a real
-        // `Cell` clone (its `Vec<Feature>` geometry + attribute maps,
-        // per candidate cell) while still holding the GIL, on every
-        // `"mivnav"` request; `models` above stays the zero-copy borrow
-        // `artifact_route` itself uses, so this clone is the only extra
-        // cost `"mivnav"` pays over `"artifact"`, and it now pays it off
-        // the GIL like everything else in this closure. Keeping it AFTER
-        // the `?` above also keeps a no-route request from paying it at
-        // all.
-        //
-        // The persisted-artifact path runs FIRST, and only its failure
-        // pays for the clone below — the whole point of the precompute
-        // split is that a served request does no region rebuild at all
-        // (`crate::mivnav::persist`'s own module docs).
+        // The persisted artifact first; only its failure pays for the rebuild
+        // below.
         let artifact_key = match artifact_key
             .as_deref()
             .map(<[u8; 32]>::try_from)
@@ -2487,7 +2155,7 @@ fn mivnav_route(
             (Some(_), _) if artifact_key.is_err() => Some(Err(artifact_key.clone().unwrap_err())),
             (Some(_), None) => Some(Err(
                 "artifact_path was given without a chart_set_id, so the file's \
-                 §19 identity could not be checked"
+                 identity could not be checked"
                     .to_string(),
             )),
             (Some(path), Some(id)) => Some(topology_from_artifact(
@@ -2505,9 +2173,8 @@ fn mivnav_route(
                 artifact_key.as_ref().ok().and_then(Option::as_ref),
             )),
         };
-        // `from_artifact` no longer short-circuits with an early return:
-        // Phase 6's refinement needs the same `RefineInputs` regardless of
-        // WHICH topology path produced them, so both paths converge here.
+        // Both topology paths converge here, because the refinement needs the
+        // same `RefineInputs` from either.
         let (from_artifact_ok, fallback_reason) = match from_artifact {
             Some(Ok(pair)) => (Some(pair), None),
             Some(Err(reason)) => (None, Some(reason)),
@@ -2516,12 +2183,9 @@ fn mivnav_route(
         let (mut topo, refine_inputs) = match from_artifact_ok {
             Some(pair) => pair,
             None => {
-                // Owned, not borrowed: `build_region` (inside
-                // `topology_diagnostics`) needs `&[Cell]`. Cloned HERE,
-                // off the GIL, and only on the artifact-miss path — the
-                // whole point of the precompute split is that a served
-                // request does no region rebuild (`crate::mivnav::persist`
-                // module docs).
+                // `build_region` (inside `topology_diagnostics`) needs
+                // `&[Cell]`. Cloned here, off the GIL, and only when the
+                // artifact could not be used.
                 let owned: Vec<crate::model::Cell> = models.iter().map(|c| (*c).clone()).collect();
                 topology_diagnostics(
                     &owned,
@@ -2561,22 +2225,14 @@ fn mivnav_route(
     })
 }
 
-/// The COARSE portal-graph polyline for a `"mivnav"` request the ordinary
-/// [`mivnav_route`] fine search could not answer — handed out by
-/// [`mivnav_coarse_route`], consumed by the backend's
-/// `_stitch_mivnav_coarse_route`, which runs the real draft-aware fine
-/// search leg by leg between its points.
+/// The coarse portal-graph polyline for a request the [`mivnav_route`] fine
+/// search could not answer. Handed out by [`mivnav_coarse_route`], consumed by
+/// the backend's `_stitch_mivnav_coarse_route`, which runs the fine search leg
+/// by leg between its points.
 ///
-/// This is deliberately NOT a routable answer on its own (§8.4: the
-/// topology is an acceleration structure, never the final word on
-/// routability — only the per-leg fine search + §16 verification is). Its
-/// only job is to escape the fine search's ±50 km straight-line
-/// corridor cap for a detour that genuinely leaves it — around an island,
-/// a peninsula, the whole top of a country — by using the portal graph's
-/// region-global connectivity, which has no such cap. See
-/// [`crate::mivnav::coarse`]'s own docs for why the hierarchical shape is
-/// the only answer-preserving way to do that from outside
-/// `routing::artifact`.
+/// Not a route on its own: only the per-leg fine search and its verification
+/// decide that. It gets round the fine search's ±50 km corridor cap for a
+/// detour round an island or a peninsula. See [`crate::mivnav::coarse`].
 #[pyclass(module = "chartcore", frozen)]
 struct MivnavCoarseRoute {
     /// `(lon, lat)`, in order, always at least `[from, to]`: the corridor
@@ -2654,49 +2310,19 @@ impl MivnavCoarseRoute {
     }
 }
 
-/// The COARSE portal-graph route for `from`->`to` over a persisted
-/// `.mivnav`, for the backend to drive a leg-by-leg fine search along
-/// when the ordinary [`mivnav_route`] fine search returns no path.
+/// Diagnostic: what the fine search's constraint build does at one point, i.e.
+/// which chart's feature still blocks there and why the finer charts did not
+/// clip it away. Runs the same whole-cell authority filter and per-ring clip
+/// as a query (`routing::artifact`), at `required_depth_m` and the given
+/// CATZOC mode, no lateral margin.
 ///
-/// `Ok(None)` when the portal graph itself has no connection between the
-/// two points at `required_depth_m` — genuinely not reachable by
-/// navigable water at this draft, given the band ladder's quantised
-/// feasibility (see [`crate::mivnav::query::select_band`]'s docs: a route
-/// can still be missed for a draft between two rungs, so the caller must
-/// not treat this as the last word either — but it is the last word this
-/// layer can give). `Err` (a `ValueError`) when the artifact is missing,
-/// unreadable, or §19-stale: the caller then reports "no artifact" and
-/// routes a straight line, exactly as [`mivnav_route`]'s own
-/// rebuild-and-say-why fallback does when it has no usable file.
-///
-/// `tss_avoidance_weight` / `fairway_preference_weight` /
-/// `mivnav_directional_rules` mean exactly what they do on [`mivnav_route`]'s
-/// own topology layer, and are threaded through here for the same reason:
-/// this coarse route becomes the CORRIDOR the per-leg fine search is then
-/// confined to, so if it were chosen distance-only it could route the
-/// stitched legs straight through a TSS the request asked to soft-avoid,
-/// or — with directional rules on — down a one-way channel the wrong way,
-/// which no amount of per-leg weighting downstream can undo. Same
-/// `TopologyWeights` + §11 semantics `topology_from_artifact` applies.
-///
-/// No fine search, no cell decode, no geometry rebuild — just the cached,
-/// staleness-checked region plus one band's portal graph
-/// ([`crate::mivnav::artifact_cache`]) and an A* over it
-/// ([`crate::mivnav::topology_route_graced_demoting`]). Releases the GIL
-/// like [`mivnav_route`].
-/// DIAGNOSTIC: what the fine search's constraint build does at one point
-/// — "which chart's what still blocks here, and why didn't the finer
-/// charts clip it away". Runs the same whole-cell authority filter and
-/// per-ring clip as a real query (`routing::artifact`), at
-/// `required_depth_m` and the given CATZOC mode, no lateral margin.
-/// Returns `(dropped, rows)`: `dropped` names cells the whole-cell
-/// filter removed; each row is `(name, scale, covers, before, after)` in
-/// clip order (finest first) — `covers` whether the cell's own coverage
-/// region holds the point (None: no positive coverage), `before`/`after`
-/// the constraint classes of that cell reaching the point before and
-/// after the clip, `sources` the `(acronym, class)` of each of the cell's
-/// own features that reaches the point (each built alone — slow on a big
-/// cell, fine for a diagnostic).
+/// Returns `(dropped, rows)`: `dropped` names cells the whole-cell filter
+/// removed; each row is `(name, scale, covers, before, after, sources)` in
+/// clip order (finest first). `covers`: whether the cell's own coverage region
+/// holds the point (None: no positive coverage). `before`/`after`: the
+/// constraint classes of that cell reaching the point before and after the
+/// clip. `sources`: the `(acronym, class)` of each of the cell's own features
+/// that reaches the point (each built alone, so slow on a big cell).
 #[pyfunction]
 #[pyo3(signature = (cells, lon, lat, required_depth_m, catzoc_allowance_mode="off"))]
 #[allow(clippy::type_complexity)]
@@ -2761,6 +2387,24 @@ fn ring_clip_probe(
     })
 }
 
+/// The coarse portal-graph route for `from`->`to` over a persisted
+/// `.mivnav`, for the backend to drive a leg-by-leg fine search along
+/// when the ordinary [`mivnav_route`] fine search returns no path.
+///
+/// `Ok(None)` when the portal graph has no connection between the two points
+/// at `required_depth_m`. That can miss a route for a draft between two rungs
+/// of the band ladder (see [`crate::mivnav::query::select_band`]). `Err` (a
+/// `ValueError`) when the artifact is missing, unreadable, or stale.
+///
+/// `tss_avoidance_weight` / `fairway_preference_weight` /
+/// `mivnav_directional_rules` mean what they do on [`mivnav_route`]. They
+/// matter here because the per-leg fine search is confined to this corridor
+/// and cannot undo a corridor that runs down a traffic lane.
+///
+/// No fine search, no cell decode: the cached, staleness-checked region plus
+/// one band's portal graph ([`crate::mivnav::artifact_cache`]) and an A* over
+/// it ([`crate::mivnav::topology_route_graced_demoting`]). Releases the GIL
+/// like [`mivnav_route`].
 #[pyfunction]
 #[pyo3(signature = (
     from_lon, from_lat, to_lon, to_lat,
@@ -2812,18 +2456,15 @@ fn mivnav_coarse_route(
         let band = art
             .band(select_band_index(required_depth_m))
             .map_err(PyValueError::new_err)?;
-        // §11 directional / buoyage semantics, opt-in per request, read
-        // straight off the artifact's own section — same as
-        // `topology_from_artifact`. Skipped entirely when the flag is off.
+        // Directional / buoyage rules, opt-in per request, read off the
+        // artifact's own section, as in `topology_from_artifact`.
         let semantics = mivnav_directional_rules.then(|| art.semantics());
 
         let from = lat_lon_to_world(from_lat, from_lon);
         let to = lat_lon_to_world(to_lat, to_lon);
 
-        // `min_beam_dm = 0`: width demotion never CHANGES the route (a
-        // demoted portal stays a full edge, it is only recorded), and the
-        // coarse guide has no use for the recorded list — the per-leg fine
-        // search is what verifies clearance. Everything else matches
+        // `min_beam_dm = 0`: width demotion never changes the route, and the
+        // coarse guide has no use for the list. Everything else matches
         // `topology_from_artifact`'s own call.
         let Some((topo, _start, _goal)) = topology_route_graced_demoting(
             built,
@@ -2869,60 +2510,29 @@ fn mivnav_coarse_route(
     })
 }
 
-/// Consume [`crate::mivnav::TopologyRoute::demoted_portals`] on the live
-/// route: for each demoted crossing, refine the fine route's bracket
-/// around it and keep the splice only if it survives the length and
-/// draft-aware re-verification gates (see [`crate::mivnav::
-/// refine_demoted_route`]). `None` — keep the fine route unchanged — when
-/// the beam knob is off, no portal was demoted, or no splice survived.
+/// Refine the fine route's bracket around each demoted crossing and keep the
+/// splice only if it survives the length and draft-aware re-verification gates
+/// (see [`crate::mivnav::refine_demoted_route`]). `None` keeps the fine route
+/// unchanged: the beam is off, no portal was demoted, or no splice survived.
 ///
-/// # The re-verification set is wider than `ArtifactConstraints::hard`
+/// # What a splice is verified against
 ///
-/// The geometry solve inside [`crate::mivnav::refine_segment`] runs on
-/// [`crate::mivnav::unit_cost`] — pure shortest path, blind to the soft
-/// cost field the fine search uses. So a straighter splice could clip a
-/// zone the fine search and topology layer both steered around. The
-/// `verify_rings` handed to [`crate::mivnav::refine_demoted_route`] is
-/// therefore `hard` PLUS the same-polarity blocking sets a bounded
-/// splice would most obviously cut a corner of: `atba` (§10.3's
-/// area-to-be-avoided) and the weighted `tss` / `caution` / `cable`
-/// zones (only when their weight is `> 0`). A replacement leg that
-/// crosses any of them is rejected and the fine route is kept.
+/// [`crate::mivnav::refine_segment`] looks for the shortest path and knows no
+/// soft costs. So `verify_rings` is `hard` plus `atba` and the weighted `tss`
+/// / `caution` / `cable` zones, and a replacement leg that crosses any of them
+/// is rejected. The soft depth tiers are not in it: on a shallow harbour chart
+/// they cover so much water that no splice would ever pass.
 ///
-/// NOT in this set, and deliberately: the §6 charted-depth SOFT tiers
-/// (`depth_avoid` / `depth_soft`), for the same reason `preferred` /
-/// `survey` / `turn_cost` are not — they are avoid-if-possible costs,
-/// not blocks, and on a shallow harbour chart the 2–4 m band is
-/// pervasive enough that hard-gating splices on it would suppress
-/// refinement outright. And `UNSARE`: since the tiers landed it is not a
-/// routing constraint at all, only a `check_manually` advisory —
-/// unsurveyed water that is charted too shallow is already caught by
-/// `hard`.
-///
-/// Two things this gate deliberately does NOT cover, both inverse-
-/// polarity to a ring union and so not expressible as another
-/// `verify_route_legs` set: the §9.3 no-coverage rule (water OUTSIDE
-/// `coverage` blocks — the fine search rasterises `coverage` and
-/// complements it, logic private to `routing::artifact::search`), and the
-/// fine search's own per-leg grace bits, which `check_manually_legs` here
-/// re-derives geometrically over `check_manually` (openable bridges +
-/// UNSARE) rather than carrying forward. A fine route that graced through
-/// a no-coverage gap far from the demoted crossing therefore keeps its
-/// straight-line geometry in the refined route but loses that one
-/// advisory `check_manually` bit. Bounded — the refinement bracket spans
-/// covered fine-route waypoints ~400 m apart — but real: do not enable
-/// `mivnav_beam_m` in a region with only partial M_COVR coverage.
+/// Not covered: the no-coverage rule (water outside `coverage` blocks) and the
+/// fine search's own grace flags. `check_manually_legs` is re-derived from
+/// `check_manually` (openable bridges + UNSARE), so a leg graced through a
+/// no-coverage gap loses that flag. Do not use `mivnav_beam_m` where charts
+/// have only partial `M_COVR` coverage.
 ///
 /// # Cost
 ///
-/// Building the constraint set means decoding hard geometry out of every
-/// candidate cell — a second `build_constraints` after the one the fine
-/// search already ran with identical inputs (code review flagged the
-/// duplication; `route_with_constraints` would let it be built once, a
-/// larger refactor of the frozen `routing::artifact` entry points). It is
-/// only ever paid on a request that BOTH set a beam AND routes across a
-/// demoted portal — [`topology_diagnostics`] / [`topology_from_artifact`]
-/// do not even assemble [`RefineInputs`] otherwise.
+/// Builds the constraint set a second time, after the fine search's own. Paid
+/// only when a beam is set and the route crosses a demoted portal.
 #[allow(clippy::too_many_arguments)]
 fn refine_fine_route(
     fine: &crate::routing::ArtifactRoute,
@@ -2947,12 +2557,8 @@ fn refine_fine_route(
 
     let cparams = crate::routing::artifact::ConstraintParams {
         required_depth_m,
-        // Depth-blind geometry solve; the §6 SOFT tiers do not apply to
-        // a hard-pass/fail splice re-verification (same reason `preferred`
-        // / `survey` / `turn_cost` are not in `verify_rings` either) — and
-        // on a shallow harbour chart the 2–4 m band is pervasive, so
-        // gating splices on it here just suppresses refinement entirely.
-        // Shallow-ENOUGH unsurveyed water is already caught by `hard`.
+        // The soft depth tiers do not apply to a pass/fail check (see this
+        // function's docs).
         avoid_depth_m: 0.0,
         soft_prefer_depth_m: 0.0,
         required_air_draft_m,
@@ -2991,20 +2597,17 @@ fn refine_fine_route(
     };
     let vc =
         crate::routing::artifact::build_query_constraints(models, &cparams, Some(&crop), source);
-    // Depth-blind rings for the geometry solve; an artifact predating the
-    // `HazardRings` section, or a set with no hard hazard, leaves this
-    // empty — fall back to the draft-aware set (a valid, if conservative,
-    // input for `refine_segment` too).
+    // Depth-blind rings for the geometry solve; an artifact without the
+    // `HazardRings` section, or a set with no hard hazard, leaves this empty.
+    // Then use the draft-aware set, which is valid if stricter.
     let refine_rings: &[Vec<crate::coords::WorldXy>] = if inputs.hazard_rings.is_empty() {
         &vc.hard
     } else {
         &inputs.hazard_rings
     };
 
-    // The re-verification set: `hard`, plus the same-polarity blocking
-    // sets the `unit_cost` solve is blind to (see this function's docs).
-    // Cloned once here — bounded, and only on a genuine refinement
-    // request.
+    // The re-verification set: `hard`, plus the sets the `unit_cost` solve is
+    // blind to (see this function's docs).
     let mut verify_rings: Vec<Vec<crate::coords::WorldXy>> = vc.hard.clone();
     verify_rings.extend(vc.atba.iter().cloned());
     if weights.tss_avoidance_weight > 0.0 {
@@ -3044,13 +2647,9 @@ fn refine_fine_route(
         })
         .collect();
 
-    // Re-derive the per-leg flags for the whole refined polyline: the
-    // splice changed the leg set, and the fine search's own vectors no
-    // longer line up with it. `check_manually_legs` here is the charted-
-    // feature crossing test only (openable bridges + UNSARE, no per-leg
-    // §9.3 grace bit) — acceptable since that flag never shapes or
-    // refuses a route; see this function's docs for the one bounded
-    // no-coverage case it can under-report.
+    // Re-derive the per-leg flags for the whole refined polyline: the splice
+    // changed the leg set. `check_manually_legs` is the crossing test only
+    // (openable bridges + UNSARE), without the grace flag.
     let approximate_legs = crate::routing::corridor::verify_route_legs(&lonlat, &vc.hard);
     let check_manually_legs =
         crate::routing::corridor::verify_route_legs(&lonlat, &vc.check_manually);
@@ -3067,12 +2666,9 @@ fn refine_fine_route(
 /// Bridges [`crate::mivnav::BuildProgress`] to a Python callable
 /// `progress(phase: str, done: int, total: int, note: str | None)`.
 ///
-/// `report` re-acquires the GIL (the build runs inside `py.detach`) — a
-/// few dozen times per national build, never per tile, so the cost is
-/// noise. A raising callback is swallowed and printed, never propagated:
-/// progress reporting must not be able to fail a build. `Py<PyAny>` is
-/// `Send + Sync`, so this satisfies `BuildProgress: Sync` and can be
-/// shared across the band sweep's `rayon` threads.
+/// `report` re-acquires the GIL (the build runs inside `py.detach`), a few
+/// dozen times per national build, never per tile. A raising callback is
+/// printed, never propagated: progress reporting must not fail a build.
 struct PyProgress {
     cb: Py<PyAny>,
 }
@@ -3087,42 +2683,34 @@ impl crate::mivnav::BuildProgress for PyProgress {
     }
 }
 
-/// Build a `.mivnav` artifact for a whole chart set and publish it at
-/// `path` — the manual build trigger's own chartcore half
-/// ([`crate::mivnav::build_and_publish_region_bounded`]: the grid is
-/// spilled to sealed scratch files beside `path` and each depth band is
-/// labelled per tile, so resident memory is bounded by
-/// `memory_budget_bytes` plus the decoded cells, not by the region's cell
-/// count — see [`crate::mivnav::bounded`]; [`mivnav_build_estimate`]
-/// projects a build's peak memory and scratch disk beforehand).
+/// Build a `.mivnav` artifact for a whole chart set and publish it at `path`
+/// ([`crate::mivnav::build_and_publish_region_bounded`]). The grid is spilled
+/// to sealed scratch files beside `path` and each depth band is labelled per
+/// tile, so resident memory is bounded by `memory_budget_bytes` plus the
+/// decoded cells, not by the region's cell count (see
+/// [`crate::mivnav::bounded`]). [`mivnav_build_estimate`] projects a build's
+/// peak memory and scratch disk beforehand.
 ///
-/// `cells` is the WHOLE chart set decoded, not a per-request corridor
-/// selection: §6 forbids the build from knowing any vessel's draft, so it
-/// precomputes every rung of the band ladder over the whole region or
-/// none of it. That makes this `O(bands × region size)` — ten sweeps
-/// where a query does one — which is exactly the cost the architecture
-/// exists to move OFF the request path. Do not call this from one.
+/// `cells` is the whole chart set decoded. The build knows no vessel's draft,
+/// so it computes every rung of the band ladder over the whole region. Never
+/// call this from a request.
 ///
-/// `catzoc_allowance_mode` is the one legitimate build-time policy knob
-/// ([`crate::mivnav::build_region`]'s own docs): a survey-confidence
-/// policy for the whole artifact, not a property of any boat. It is NOT
-/// recorded in the file, so a caller that can build under more than one
-/// mode must keep the modes in separate files — which is what the
-/// backend's own `artifact_path_for` does.
+/// `catzoc_allowance_mode` is a policy for the whole artifact
+/// ([`crate::mivnav::build_region`]). It is not recorded in the file, so keep
+/// different modes in separate files, as the backend's `artifact_path_for`
+/// does.
 ///
-/// Returns §20's "record per run" ([`MivnavBuildReport`]) — the only
-/// signal anyone gets that the build saw the charts it should have.
-///
-/// Raises `ValueError` for an empty/degenerate `cells`, and `OSError` for
-/// a publish that could not be written.
+/// Returns a [`MivnavBuildReport`]. Raises `ValueError` for an
+/// empty/degenerate `cells`, and `OSError` for a publish that could not be
+/// written.
 ///
 /// `memory_budget_bytes` is the build's working-set budget
 /// ([`crate::mivnav::BuildBudget`]; default 512 MiB, floor 64 MiB).
 ///
-/// Releases the GIL: this runs for minutes on a real region. `progress`,
-/// when given, is called back (GIL re-acquired) at each refine pass, as
-/// each of the ten depth bands is built and streamed out, and around the
-/// final file flush — see [`PyProgress`].
+/// Releases the GIL: this runs for minutes on a large region. `progress`, when
+/// given, is called back (GIL re-acquired) at each refine pass, as each of the
+/// ten depth bands is built and streamed out, and around the final file flush
+/// — see [`PyProgress`].
 #[pyfunction]
 #[pyo3(signature = (
     path, chart_set_id, chart_set_sequence, cells, catzoc_allowance_mode="full", progress=None,
@@ -3167,13 +2755,9 @@ fn mivnav_build_artifact(
         let prog = sink
             .as_ref()
             .map(|p| p as &(dyn crate::mivnav::BuildProgress + '_));
-        // The BOUNDED publish: no whole-region column is ever resident
-        // (the grid goes to sealed scratch files, bands are labelled per
-        // tile), and the cells are borrowed, not cloned — a whole chart
-        // set's second copy was the next-biggest term once the grid was
-        // gone. `Cell` is a frozen pyclass, so reading it with the GIL
-        // released is safe, as every `self.tiler.cell()` detach here
-        // already does. The bytes are identical to
+        // The bounded publish: no whole-region column is ever resident, and
+        // the cells are borrowed, not cloned. `Cell` is a frozen pyclass, so
+        // reading it with the GIL released is safe. The bytes are identical to
         // `build_and_publish_region_reporting`'s.
         crate::mivnav::build_and_publish_region_bounded(
             &path,
@@ -3207,23 +2791,21 @@ fn mivnav_build_artifact(
     })
 }
 
-/// Project a [`mivnav_build_artifact`] run before starting it, so a caller
-/// can refuse (or plan) a build the machine cannot hold.
+/// Project a [`mivnav_build_artifact`] run before starting it, so a caller can
+/// refuse (or plan) a build the machine cannot hold.
 ///
-/// `grid_cells` is the region's raster cell count — a previous build's
-/// `total_cells` (the artifact on disk is ≈ 5 bytes per cell, so its size
-/// / 5 is a fair stand-in). `fixed_bytes` is what the caller holds for the
-/// whole build anyway: the decoded chart cells and their constraint
-/// geometry (measured on FNC-DE, 322 cells: ~0.35 GB resident after
-/// decode, ~0.9 GB peak with the refine's geometry working set on 16
-/// threads). `memory_budget_bytes` as for [`mivnav_build_artifact`].
+/// `grid_cells` is the region's raster cell count: a previous build's
+/// `total_cells`, or the artifact's size / 5 (≈ 5 bytes per cell).
+/// `fixed_bytes` is what the caller holds for the whole build anyway: the
+/// decoded chart cells and their constraint geometry. `memory_budget_bytes` as
+/// for [`mivnav_build_artifact`].
 ///
 /// Returns a dict: `peak_bytes` (projected peak resident set, including
-/// `fixed_bytes`), `spill_bytes` (scratch disk needed beside the artifact
-/// at the high-water mark), `artifact_bytes` (≈ the plaintext artifact),
+/// `fixed_bytes`), `spill_bytes` (scratch disk needed beside the artifact at
+/// the high-water mark), `artifact_bytes` (≈ the plaintext artifact),
 /// `working_bytes` (the budget actually applied, after its floor), and
-/// `in_memory_peak_bytes` (what the old whole-grid build would have
-/// needed: ≈ 9 bytes per cell plus `fixed_bytes`), for comparison.
+/// `in_memory_peak_bytes` (what a build with the whole grid in memory would
+/// need: ≈ 9 bytes per cell plus `fixed_bytes`), for comparison.
 #[pyfunction]
 #[pyo3(signature = (grid_cells, memory_budget_bytes=None, fixed_bytes=0))]
 fn mivnav_build_estimate<'py>(
@@ -3253,23 +2835,18 @@ fn mivnav_build_estimate<'py>(
     Ok(d)
 }
 
-/// §20's "record per run" for one [`mivnav_build_artifact`] call.
-///
-/// Every field here answers "did the build see the charts it should
-/// have". `crate::mivnav::persist`'s own docs record why this cannot be
-/// recovered later: [`crate::mivnav::BuildReport`] is not persisted (and
-/// `charted_depth_cells` is not even recomputable from the persisted
-/// columns), so a build trigger that does not surface these numbers when
-/// it has them throws away the only evidence there is.
+/// The record of one [`mivnav_build_artifact`] call, to tell whether the build
+/// saw the charts it should have. Surface it when the build ends:
+/// [`crate::mivnav::BuildReport`] is not persisted, and `charted_depth_cells`
+/// cannot be recomputed from the file.
 #[pyclass(module = "chartcore", frozen, get_all)]
 struct MivnavBuildReport {
     /// Where the artifact was published.
     path: String,
     /// Its size on disk.
     bytes: u64,
-    /// How many decoded chart cells went in — a zero-ish number here
-    /// against a chart set that has hundreds is the "the build saw
-    /// nothing" symptom this report exists to make visible.
+    /// How many decoded chart cells went in. Near zero for a large chart set
+    /// means the build saw nothing.
     cell_count: u32,
     tile_count: u32,
     vector_required_tiles: u32,
@@ -3300,8 +2877,8 @@ impl MivnavBuildReport {
     }
 }
 
-/// A Python `bytes` machine key for a sealed `.mivnav` ([`crate::mivnav::
-/// sealed`]): exactly 32 bytes, or `ValueError`.
+/// A Python `bytes` machine key for a sealed `.mivnav`
+/// ([`crate::mivnav::sealed`]): exactly 32 bytes, or `ValueError`.
 fn artifact_key_arg(key: Option<Vec<u8>>) -> PyResult<Option<crate::mivnav::ArtifactKey>> {
     key.map(|k| {
         <[u8; 32]>::try_from(k.as_slice())
@@ -3310,33 +2887,30 @@ fn artifact_key_arg(key: Option<Vec<u8>>) -> PyResult<Option<crate::mivnav::Arti
     .transpose()
 }
 
-/// Whether the `.mivnav` at `path` may be used for this chart set right
-/// now, and if not, precisely why — [`crate::mivnav::ArtifactReader::
-/// staleness`] (§19) plus the states it cannot describe because they
-/// stop the file being opened at all (absent, unreadable, sealed).
+/// Whether the `.mivnav` at `path` may be used for this chart set right now,
+/// and if not, why: [`crate::mivnav::ArtifactReader::staleness`] plus the
+/// states that stop the file being opened at all (absent, unreadable, sealed).
 ///
 /// `key` is the machine key a sealed artifact opens with
-/// ([`crate::mivnav::sealed`]); given, the file must be sealed, absent,
-/// it must be plaintext — the same rule the route path applies.
+/// ([`crate::mivnav::sealed`]); given, the file must be sealed, absent, it
+/// must be plaintext — the same rule the route path applies.
 ///
 /// Returns a dict:
 ///
-/// * `present` — the path exists and opened as a `.mivnav`.
-/// * `usable` — present AND current for `(chart_set_id,
-///   chart_set_sequence)` at this build's [`crate::mivnav::
-///   ArtifactVersions::CURRENT`].
-/// * `reason` — human text when not usable, `None` when it is.
-/// * `kind` — machine-readable: `"missing"`, `"unreadable"`,
-///   `"locked"` (sealed, no key given), `"foreign"` (sealed under another
-///   key), `"unsealed"` (plaintext, but a key was given), `"chart_set"`,
+/// - `present` — the path exists and opened as a `.mivnav`.
+/// - `usable` — present and current for `(chart_set_id, chart_set_sequence)`
+///   at this build's [`crate::mivnav::ArtifactVersions::CURRENT`].
+/// - `reason` — human text when not usable, `None` when it is.
+/// - `kind` — machine-readable: `"missing"`, `"unreadable"`, `"locked"`
+///   (sealed, no key given), `"foreign"` (sealed under another key),
+///   `"unsealed"` (plaintext, but a key was given), `"chart_set"`,
 ///   `"sequence"`, `"versions"`, or `None` when usable.
-/// * `sealed` — `True`/`False` from the file's magic, `None` when absent.
-/// * `bytes`, `built_sequence`, `current_sequence`.
+/// - `sealed` — `True`/`False` from the file's magic, `None` when absent.
+/// - `bytes`, `built_sequence`, `current_sequence`.
 ///
-/// Reads only the header and section table (sealed: plus the first and
-/// last blocks) — cheap on a multi-GB file. Never raises: "is there a
-/// usable artifact" is a question a status endpoint asks about a path
-/// that very often does not exist yet.
+/// Reads only the header and section table (sealed: plus the first and last
+/// blocks), so it is cheap on a multi-GB file. Never raises: a missing file is
+/// a normal answer.
 #[pyfunction]
 #[pyo3(signature = (path, chart_set_id, chart_set_sequence, key=None))]
 fn mivnav_artifact_status<'py>(
@@ -3463,27 +3037,25 @@ fn mivnav_artifact_cache_clear() {
 }
 
 /// `(hits, misses)` for the process-global opened-`.mivnav` cache
-/// ([`crate::mivnav::artifact_cache`]) since the process started. A hit
-/// answered a `/routing/plan` request with an already-open artifact (no
-/// file read, no region decode); a miss read and decoded one, or failed
-/// its §19 staleness check. Diagnostics / test hook only — nothing on the
-/// serve path reads it.
+/// ([`crate::mivnav::artifact_cache`]) since the process started. A miss read
+/// and decoded an artifact, or failed its staleness check. For diagnostics and
+/// tests only.
 #[pyfunction]
 fn mivnav_artifact_cache_stats() -> (u64, u64) {
     crate::mivnav::artifact_cache::cache_stats()
 }
 
-/// Begin counting degenerate serve-time geometry ops into a breadcrumb.
-/// Name kept for the backend's `status()` contract (predates the
-/// GEOS→pure-Rust swap); now arms `geom_log`. Idempotent, opt-in.
+/// Begin counting degenerate serve-time geometry ops into a breadcrumb
+/// (`geom_log`). Idempotent, opt-in. The name is what the backend's `status()`
+/// expects.
 #[pyfunction]
 fn install_gdal_log() {
     crate::geom_log::install();
 }
 
 /// Geometry-op breadcrumb since `install_gdal_log`, or None if never armed:
-/// `{"warnings","failures","debug","recent"}` — name/shape are the backend's
-/// `status()` contract; counts track pure-Rust ops producing unusable residue.
+/// `{"warnings","failures","debug","recent"}`, the shape the backend's
+/// `status()` expects.
 #[pyfunction]
 fn gdal_log(py: Python<'_>) -> Option<Py<PyDict>> {
     let log = crate::geom_log::captured()?;
@@ -3495,9 +3067,9 @@ fn gdal_log(py: Python<'_>) -> Option<Py<PyDict>> {
     Some(d.unbind())
 }
 
-/// Provoke a degenerate geometry op for testing the breadcrumb above. The
-/// pure-Rust backend no longer raises on this input, so this records a
-/// synthetic entry, keeping the `TopologyException` string the backend's test asserts on.
+/// Record a degenerate geometry op for testing the breadcrumb above. The entry
+/// is synthetic, with the `TopologyException` string the backend's test looks
+/// for.
 #[pyfunction]
 fn provoke_gdal_error_for_test() {
     let _ = crate::geom_log::note::<()>(
@@ -3541,8 +3113,9 @@ fn merge_tiles_tagged(
 }
 
 /// Like [`merge_tiles`], but reconciles each point's SCAMIN gate to the most
-/// permissive value across `donors` (same cells cut WITHOUT masking) — fixes
-/// multi-cell SCAMIN winking. `z` sizes the point-fuse tolerance in ground distance.
+/// permissive value across `donors` (same cells cut without masking), so a
+/// point charted by several cells does not flicker between zooms. `z` sizes
+/// the point-fuse tolerance in ground distance.
 #[pyfunction]
 fn merge_tiles_reconciled(
     py: Python<'_>,
@@ -3623,9 +3196,9 @@ fn serve_tile(
     chart_detail: f64,
     chart_detail_spread: f64,
     chart_detail_anchor: f64,
-    // Threads of the shared bounded cut pool this tile may use. `1` = exact
-    // serial path; `>1` cuts cells in parallel but reassembles in the same
-    // order, so output is byte-identical. See docs/architecture/mvt-cut-pool.md.
+    // Threads of the shared bounded cut pool this tile may use. `1` = serial;
+    // `>1` cuts cells in parallel but reassembles in the same order, so the
+    // output is byte-identical.
     parallelism: usize,
     claim_allowed: bool,
     load_cell: Py<PyAny>,
@@ -3633,15 +3206,13 @@ fn serve_tile(
     // exempt from overzoom). None falls back to the max per-cell max_zoom
     // charting this tile — safe (never drops) but under-declutters some tiles.
     set_max_zoom: Option<u8>,
-    // Admission hook (#MEM-GATE): called ONCE, after selection and before any
-    // cell is loaded, with the caller's indices (`specs[_].0`) of every cell
-    // this tile will actually load — kept cells then donors. The caller blocks
-    // in it until it may spend the memory those cells cost (a low-zoom union
-    // tile can decode and cut several hundred MB of cells, and the peak is
-    // ~3x their on-disk size), or raises (e.g. `TimeoutError`) to refuse; the
-    // error propagates out of this call unchanged. Release is the CALLER's
-    // job (a `finally` around this call), so no exit path here can leak an
-    // admission. `None` = unmetered, the pre-#MEM-GATE behaviour.
+    // Admission hook: called once, after selection and before any cell is
+    // loaded, with the caller's indices (`specs[_].0`) of every cell this tile
+    // will load: kept cells, then donors. The caller blocks in it until it may
+    // spend the memory those cells cost (several hundred MB for a low-zoom
+    // union tile), or raises (e.g. `TimeoutError`) to refuse; the error
+    // propagates out of this call unchanged. Release is the caller's job (a
+    // `finally` around this call). `None` = unmetered.
     admit: Option<Py<PyAny>>,
 ) -> PyResult<(
     Option<Py<PyBytes>>,
@@ -3652,11 +3223,9 @@ fn serve_tile(
     // Selection — coverage rings + scalars only, no decode.
     let (kept, masks, donors, claims_nodata, overflow) = {
         // `Coverage` is a frozen pyclass, so `Py::get` hands out `&inner`
-        // without a borrow guard — which is what lets selection run with the
-        // GIL RELEASED. It is not cheap: on the real DE/NL/DK union a
-        // low-zoom tile's select over a 400-600-cell pool measured 1-2 s on
-        // the dev box, and holding the GIL for that froze every other
-        // request, the websocket and the event loop along with it.
+        // without a borrow guard, which lets selection run with the GIL
+        // released. A low-zoom tile's select over several hundred cells can
+        // take seconds, and would block every other request meanwhile.
         let descs: Vec<CellDesc<'_, crate::coverage::Coverage>> = specs
             .iter()
             .map(|s| CellDesc {
@@ -3698,7 +3267,7 @@ fn serve_tile(
     if parallelism <= 1 {
         for (pos, &ci) in kept.iter().enumerate() {
             // `masks[pos]`, not `kept[pos + 1..]`: only a strictly finer kept
-            // cell may mask (#vzvprkqo — see `select::Selection::masks`).
+            // cell may mask (see `select::Selection::masks`).
             let finer: Vec<Py<Coverage>> = masks[pos]
                 .iter()
                 .filter_map(|&j| specs[j].4.as_ref().map(|c| c.clone_ref(py)))
@@ -3724,7 +3293,7 @@ fn serve_tile(
         }
     } else {
         // Fan per-cell cuts across the shared rayon pool. GIL-held loading of
-        // decoded `Cell`s must happen HERE so the geometry cut (py.detach)
+        // decoded `Cell`s must happen here so the geometry cut (py.detach)
         // touches no Python object; handles live in these Vecs for lifetime.
         let kept_objs: Vec<Py<PyAny>> = kept
             .iter()
@@ -3744,7 +3313,7 @@ fn serve_tile(
             .enumerate()
             .map(|(pos, cell)| crate::mvt::CutTask {
                 tiler: &cell.tiler,
-                // `masks[pos]` — see the serial branch above (#vzvprkqo).
+                // `masks[pos]` — see the serial branch above.
                 finer: masks[pos]
                     .iter()
                     .filter_map(|&j| specs[j].4.as_ref().map(|c| &c.bind(py).get().inner))
@@ -3800,7 +3369,7 @@ fn serve_tile(
             .map_err(|e| ChartError::new_err(format!("tile merge failed: {e}")))?
     };
     // Drop features SCAMIN would hide at integer zoom z, unless this is the
-    // overzoomed finest tile (z >= max_zoom). Runs AFTER reconciliation, so a
+    // overzoomed finest tile (z >= max_zoom). Runs after reconciliation, so a
     // legitimately loosened gate is respected.
     let max_zoom = set_max_zoom.unwrap_or_else(|| specs.iter().map(|s| s.2).max().unwrap_or(0));
     let bias = ScaminBias::new(chart_detail, chart_detail_spread, chart_detail_anchor);
@@ -3854,8 +3423,8 @@ impl ChartIndex {
 
 /// Every z/x/y in `min_zoom..=max_zoom` that some cell charts, coarsest zoom
 /// first: the disk pre-render plan. `cells` is `(extent (w, s, e, n), coverage
-/// or None)` per cell. See `chartcore::mvt::plan` — the backend's Python
-/// planner (`CellWarmer._pretile_tiles`) is the reference it matches.
+/// or None)` per cell. See `chartcore::mvt::plan`; the backend's Python
+/// planner (`CellWarmer._pretile_tiles`) must give the same answer.
 #[pyfunction]
 fn charted_tiles(
     py: Python<'_>,
@@ -3871,8 +3440,8 @@ fn charted_tiles(
 }
 
 /// The union serve pipeline for `/tiles/all`: same selection as
-/// [`serve_tile`], run once over pooled cells from every subscribed chart
-/// set, plus per-feature `"set"` tags. See docs/architecture/ocharts-union-tile.md.
+/// [`serve_tile`], run once over pooled cells from every subscribed chart set,
+/// plus per-feature `"set"` tags.
 #[pyfunction]
 #[pyo3(signature = (specs, z, x, y, over_zoom, under_zoom, detail_gap, overview_detail_cutoff, max_cells, chart_detail, chart_detail_spread, chart_detail_anchor, parallelism, claim_allowed, load_cell, set_max_zoom=None, admit=None, reuse=false))]
 #[allow(clippy::too_many_arguments)]
@@ -3897,15 +3466,7 @@ fn serve_tile_union(
     claim_allowed: bool,
     load_cell: Py<PyAny>,
     set_max_zoom: Option<u8>,
-    // Admission hook (#MEM-GATE): called ONCE, after selection and before any
-    // cell is loaded, with the caller's indices (`specs[_].0`) of every cell
-    // this tile will actually load — kept cells then donors. The caller blocks
-    // in it until it may spend the memory those cells cost (a low-zoom union
-    // tile can decode and cut several hundred MB of cells, and the peak is
-    // ~3x their on-disk size), or raises (e.g. `TimeoutError`) to refuse; the
-    // error propagates out of this call unchanged. Release is the CALLER's
-    // job (a `finally` around this call), so no exit path here can leak an
-    // admission. `None` = unmetered, the pre-#MEM-GATE behaviour.
+    // Admission hook, as in [`serve_tile`].
     admit: Option<Py<PyAny>>,
     // Keep the geometry each cell simplifies for this zoom, for the next tile
     // (`Cell.release_prepared` drops it, `Cell.prepared_bytes` sizes it). For
@@ -3919,12 +3480,7 @@ fn serve_tile_union(
     use crate::mvt::union::{render, UnionCell, UnionTile};
 
     let (kept, masks, donors, claims_nodata, overflow) = {
-        // `Coverage` is a frozen pyclass, so `Py::get` hands out `&inner`
-        // without a borrow guard — which is what lets selection run with the
-        // GIL RELEASED. It is not cheap: on the real DE/NL/DK union a
-        // low-zoom tile's select over a 400-600-cell pool measured 1-2 s on
-        // the dev box, and holding the GIL for that froze every other
-        // request, the websocket and the event loop along with it.
+        // Select with the GIL released, see [`serve_tile`].
         let descs: Vec<CellDesc<'_, crate::coverage::Coverage>> = specs
             .iter()
             .map(|s| CellDesc {
@@ -3973,7 +3529,7 @@ fn serve_tile_union(
         .map(|(pos, cell)| UnionCell {
             tiler: &cell.tiler,
             // `masks[pos]`, not `kept[pos + 1..]`: only a strictly finer kept
-            // cell may mask (#vzvprkqo — see `select::Selection::masks`).
+            // cell may mask (see `select::Selection::masks`).
             finer: masks[pos]
                 .iter()
                 .filter_map(|&j| specs[j].4.as_ref().map(|c| &c.get().inner))
@@ -4006,9 +3562,9 @@ fn serve_tile_union(
     Ok((Some(PyBytes::new(py, &merged).unbind()), overflow_out))
 }
 
-/// DIAGNOSTIC: reference-scale selection for a tile, no decode. Returns
-/// `(kept, rescued, claims_nodata)`; same inputs as `serve_tile`'s
-/// selection, for reproducing seam decisions from a script.
+/// Diagnostic: reference-scale selection for a tile, no decode. Returns
+/// `(kept, rescued, claims_nodata)`; same inputs as `serve_tile`'s selection,
+/// for reproducing seam decisions from a script.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 fn select_debug(
@@ -4240,9 +3796,9 @@ fn build_pmtiles(
     Ok(count)
 }
 
-/// Bake point AND line features into one multi-layer MVT archive — the
+/// Bake point and line features into one multi-layer MVT archive, the
 /// line-capable sibling of [`build_pmtiles`], used by the OSM basemap bake
-/// (`mivnav.features.osm.ingest`). No polygons yet (v1).
+/// (`mivnav.features.osm.ingest`). No polygons.
 #[pyfunction]
 fn build_vector_pmtiles(
     py: Python<'_>,
@@ -4342,9 +3898,8 @@ fn build_vector_pmtiles(
     Ok(count)
 }
 
-/// Bake raster XYZ tiles into a PMTiles v3 archive, streaming — the
-/// gdal-free raster counterpart of [`build_pmtiles`]; replaces the former
-/// Python writer. See docs/architecture/satellite-raster-pmtiles-writer.md.
+/// Bake raster XYZ tiles into a PMTiles v3 archive, streaming: the raster
+/// counterpart of [`build_pmtiles`].
 #[pyfunction]
 fn build_raster_pmtiles(
     py: Python<'_>,
@@ -4383,8 +3938,8 @@ fn build_raster_pmtiles(
     };
 
     // Pass 1: drive under the GIL; extract each tile's bytes as a borrowed
-    // &[u8] view — `Vec<u8>: FromPyObject` would copy element-by-element,
-    // disastrously slow for 100 KB+ imagery tiles.
+    // &[u8] view. `Vec<u8>: FromPyObject` would copy element by element, which
+    // is very slow for 100 KB+ imagery tiles.
     let source_error = |e: PyErr| io::Error::other(e.to_string());
     let rust_iter = tiles
         .try_iter()?

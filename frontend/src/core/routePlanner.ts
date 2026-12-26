@@ -1,4 +1,4 @@
-// The ROUTE PLANNER seam, so core and the routes feature need not know the
+// The route planner seam, so core and the routes feature need not know the
 // planner (features/routing). Registered, the app's route verbs go through it — "Go
 // here" opens it with that target, and it is the only route editor. Absent,
 // "Go to" is a straight line and routes can't be edited. Reactive, so what reads it
@@ -24,7 +24,7 @@ const [planner, setPlanner] = createSignal<RoutePlanner | null>(null);
 /** The registered planner, or null. */
 export const routePlanner = planner;
 
-/** Register `p` as THE route planner (the last registration wins). Returns
+/** Register `p` as the route planner (the last registration wins). Returns
  * the un-registration — for a test, since bun shares one module registry
  * across test files, and for the planner's cleanup. */
 export function registerRoutePlanner(p: RoutePlanner): () => void {

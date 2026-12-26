@@ -1,23 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ship's track: the query we send, and four failures kept apart.
-
-The claims worth proving here are about the *wire* and about *which
-failure is which* (the day cache and the line-building have their own
-files, test_track_store.py and test_track_geometry.py):
+"""The ship's track: the query we send, and the failures kept apart. (The day cache and
+the line-building are in test_track_store.py and test_track_geometry.py.)
 
 - we ask for own-vessel positions over the window requested;
-- lines come back oldest-first as ``[lon, lat]`` (GeoJSON order — the
-  one place in this backend where longitude leads), null buckets dropped;
-- "this boat keeps no history" (501) is NEVER blurred into "the box is
-  down" (502) or "your config is wrong" (503): a UI has to stop asking in
-  the first case and keep polling in the second, and it cannot do either
-  if the three arrive as one status.
+- lines come back oldest-first as ``[lon, lat]`` (GeoJSON order), null buckets dropped;
+- "no history is kept" (501), "SignalK is down" (502) and "the config is wrong" (503)
+  stay distinct: a UI stops asking for the first and keeps polling for the second.
 
-The wire half runs against a real fake History API over loopback (see
-tests/fake_history.py for how faithful it is, and to what); the API half
-resolves through a real config store, so the URL derivation and the
-credential lookup are exercised rather than stubbed past.
-"""
+The wire half runs against a fake History API over loopback (tests/fake_history.py); the
+API half resolves through a real config store, so the URL derivation and the credential
+lookup are exercised. """
 
 from __future__ import annotations
 
@@ -71,10 +63,9 @@ def client_for(history: FakeHistory, token: str | None = TOKEN) -> TrackClient:
 
 @pytest.fixture
 def api(tmp_path: Path):
-    """``api(history, token) -> TestClient``, wired through the real config
-    — so the ``history_url`` derivation and the credential lookup are part
-    of what a test proves. Same shape (and the same override-restoring
-    care) as test_autopilot.py's fixture."""
+    """``api(history, token) -> TestClient``, wired through the real config, so the
+    ``history_url`` derivation and the credential lookup are tested too. Same shape as
+    test_autopilot.py's fixture."""
     from mivnav.api.app import app
     from mivnav.api.deps import get_runtime
 
@@ -107,10 +98,9 @@ def api(tmp_path: Path):
 
 
 def test_history_url_is_the_v2_api_root_not_the_vessel_subtree():
-    """The History API is boat-wide and takes the vessel as a `context`
-    parameter, so it hangs off `/signalk/v2/api`, not `vessels/self` — and
-    it shares the host derivation with every other v2 surface, so a UI
-    cannot end up reading the track off a different box than the pilot."""
+    """The History API takes the vessel as a `context` parameter, so it is at
+    `/signalk/v2/api`, not under `vessels/self`. It shares the host derivation with
+    every other v2 surface."""
     config = SignalKConfig(host="boat.local", port=3000)
     assert config.history_url == "http://boat.local:3000/signalk/v2/api/history"
     assert config.history_url.rsplit("/", 1)[0] == config.resources_url.rsplit("/", 1)[0]
@@ -134,9 +124,9 @@ def test_asks_for_own_vessel_positions_over_the_window(history: FakeHistory):
 def test_no_aggregate_is_named_so_the_servers_own_position_default_applies(
     history: FakeHistory,
 ):
-    """`paths` carries no `:aggregate` suffix. signalk-server's own parser
-    defaults `navigation.position` to `first` (averaging a position object
-    is not meaningful) — naming it here could only ever differ from that."""
+    """`paths` carries no `:aggregate` suffix: signalk-server defaults
+    `navigation.position` to `first`, as averaging a position object is not
+    meaningful."""
     client_for(history).values(T0, T1, 5)
     assert ":" not in history.queries[-1]["paths"]
 
@@ -162,9 +152,7 @@ def test_fixes_come_back_in_order(history: FakeHistory):
 
 
 def test_null_buckets_are_dropped_not_drawn(history: FakeHistory):
-    """ "No data in this bucket" is the documented meaning of a null. A
-    plotter that broke the line there would be reporting a GPS dropout as
-    a jump ashore."""
+    """A null means "no data in this bucket". It must not become a point."""
     history.rows = [
         ["2026-07-29T10:00:00.000Z", {"latitude": 55.0, "longitude": 12.0}],
         ["2026-07-29T10:01:00.000Z", None],
@@ -175,17 +163,16 @@ def test_null_buckets_are_dropped_not_drawn(history: FakeHistory):
 
 
 def test_a_geojson_style_pair_is_read_as_lon_lat(history: FakeHistory):
-    """The spec's shape is the object; a plugin round-tripping through a
-    database point type may hand back `[lon, lat]` instead, and reading it
-    is two lines against a feature that would otherwise draw nothing."""
+    """The spec's shape is the object, but a plugin that stores a database point type
+    may hand back `[lon, lat]`."""
     history.rows = [["2026-07-29T10:00:00.000Z", [12.5, 55.5]]]
     points = client_for(history).values(T0, T1, 5)
     assert (points[0].lat, points[0].lon) == (55.5, 12.5)
 
 
 def test_one_unparseable_row_does_not_cost_the_whole_track(history: FakeHistory):
-    """`data` is filled by a third-party plugin and its own type says only
-    `[Timestamp, ...unknown[]]`."""
+    """`data` is filled by a third-party plugin, and its type says only `[Timestamp,
+    ...unknown[]]`."""
     history.rows = [
         ["2026-07-29T10:00:00.000Z", {"latitude": 55.0, "longitude": 12.0}],
         "not a row",
@@ -198,9 +185,9 @@ def test_one_unparseable_row_does_not_cost_the_whole_track(history: FakeHistory)
 
 
 def test_fixes_the_receiver_calls_poor_are_dropped(history: FakeHistory):
-    """Measured on the boat: inside a hall, HDOP 2.3-4.0 with ~4 satellites
-    and fixes 100-300 m off; good fixes HDOP ~0.9 with ~10. Null means the
-    receiver does not say — kept."""
+    """Measured on real data: indoors, HDOP 2.3-4.0 with ~4 satellites and fixes 100-300
+    m off; good fixes have HDOP ~0.9 with ~10. Null means the receiver does not say, and
+    is kept."""
     pos = {"latitude": 55.0, "longitude": 12.0}
     history.rows = [
         ["2026-07-29T10:00:00.000Z", pos, 0.9, 10],
@@ -234,15 +221,14 @@ def test_no_history_plugin_is_its_own_error(history: FakeHistory):
     history.has_provider = False
     with pytest.raises(TrackUnsupported) as e:
         client_for(history).values(T0, T1, 5)
-    # The message has to name the fix; "unsupported" alone sends someone
-    # looking at the network.
+    # The message has to name the fix, or the user goes looking at the network.
     assert "history plugin" in str(e.value)
 
 
 def test_a_server_with_no_history_api_at_all_is_the_same_answer(history: FakeHistory):
-    """A 404 means the route does not exist — a server older than 2.25.
-    Permanent for this box, exactly like a missing plugin, so it is the
-    same exception rather than a transport error a UI would keep retrying."""
+    """A 404 means the route does not exist (a server older than 2.25). That is
+    permanent, like a missing plugin, so it is the same exception rather than an error a
+    UI would keep retrying."""
     client = TrackClient(f"{history.base_url}/nope", TOKEN)
     with pytest.raises(TrackUnsupported):
         client.values(T0, T1, 5)
@@ -279,8 +265,8 @@ def test_an_auth_rejection_is_a_config_problem_not_a_transport_one(history: Fake
 
 
 def test_get_track_returns_lines_in_geojson_order(api, history: FakeHistory):
-    """`all=true` so the fixture's fixed date is inside the window whatever
-    day the suite runs on."""
+    """`all=true`, so the fixture's fixed date is inside the window whatever day the
+    suite runs on."""
     body = api(history, TOKEN).get("/track?all=true").json()
     # The fixture is long past, so all of it is "older than 12 h".
     assert body["lines"] == [[[lon, lat] for _, lat, lon in FIXES]]
@@ -298,15 +284,14 @@ def test_get_track_windows_ask_for_every_recorded_fix(api, history: FakeHistory)
 
 
 def test_get_track_bounds_the_window_at_our_own_edge(api, history: FakeHistory):
-    """Four weeks; longer is `all=true`. NOT a retention policy."""
+    """Four weeks; longer is `all=true`. Not a retention policy."""
     client = api(history, TOKEN)
     assert client.get(f"/track?hours={MAX_HOURS + 1}").status_code == 422
     assert client.get("/track?hours=0").status_code == 422
 
 
 def test_get_track_says_501_when_the_boat_keeps_no_history(api, history: FakeHistory):
-    """The status a UI keys "this boat has no track" off. Distinct from 502
-    on purpose: one means stop asking, the other means try again."""
+    """501 tells a UI to stop asking; 502 tells it to try again."""
     history.has_provider = False
     response = api(history, TOKEN).get("/track")
     assert response.status_code == 501
@@ -325,8 +310,8 @@ def test_get_track_says_502_when_the_box_is_unreachable(api, history: FakeHistor
 
 
 def test_the_provider_descriptor_reports_wiring_without_touching_the_box(api, history: FakeHistory):
-    """`stats()` renders a status page — it must not fire an HTTP request at
-    the boat's SignalK box to do it, so it reports configuration only."""
+    """`stats()` renders a status page, so it reports configuration only and sends no
+    HTTP request to SignalK."""
     client = api(history, TOKEN)
     before = len(history.queries)
     providers = client.get("/providers").json()["providers"]
@@ -336,7 +321,7 @@ def test_the_provider_descriptor_reports_wiring_without_touching_the_box(api, hi
     assert track["stats"]["enabled"] is True
     assert track["stats"]["token_configured"] is True
     assert track["stats"]["url"].endswith("/signalk/v2/api/history")
-    # And never the token itself.
+    # Never the token itself.
     assert TOKEN not in repr(track)
     assert len(history.queries) == before
 
@@ -405,10 +390,9 @@ def test_the_providers_list_says_503_when_signalk_is_off(api):
 
 
 def test_an_empty_default_provider_no_longer_hides_the_track(api, history: FakeHistory):
-    """The boat, 2026-10-28: KIP registered as a history provider and
-    became SignalK's default. It answers every range with no data, while
-    signalk-to-influxdb2 still held the whole track. Naming the provider
-    brings the track back, with no restart."""
+    """Another plugin can register as SignalK's default history provider and answer
+    every range with no data, while the one that has the track is not asked. Naming the
+    provider in the config brings the track back, with no restart."""
     history.providers = {"kip": True, "signalk-to-influxdb2": False}
     history.rows_by_provider["signalk-to-influxdb2"] = history.rows
     history.rows = []

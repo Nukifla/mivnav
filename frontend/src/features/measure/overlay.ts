@@ -1,8 +1,8 @@
 // The measure overlay: the line with its ruler marks, its two ends, and the
-// reading — a GeoJSON source and six layers, following signalkShips.ts's ensure*/update*
-// pattern. See docs/architecture/measure-overlay.md, and note:
-// ⚠️ MEASURE_LAYER_IDS MUST stay in MapView.wireMap's ensureOverlays()
-// re-hoist list, or a palette/settings restyle makes this overlay vanish.
+// reading. A GeoJSON source and six layers, following signalkShips.ts's
+// ensure*/update* pattern. ⚠️ MEASURE_LAYER_IDS must stay in MapView.wireMap's
+// ensureOverlays() re-hoist list, or a palette/settings restyle makes this
+// overlay vanish.
 
 import type { FeatureCollection } from "geojson";
 import type { ExpressionSpecification, GeoJSONSource, Map as MLMap } from "maplibre-gl";
@@ -204,10 +204,9 @@ export function applyMeasurePaint(map: MLMap, palette: Palette): void {
 /**
  * Push the current measurement into the (ensured) source.
  *
- * ⚠️ Model accessors are read BEFORE the `getSource` guard, unconditionally —
- * not `source && model?.a()`. Reordering this reintroduces a real bug where
- * the effect's dependency set goes stale after the first `loaded` flip and
- * the map source stops updating. See docs/architecture/measure-overlay.md.
+ * ⚠️ Model accessors are read before the `getSource` guard, unconditionally,
+ * not `source && model?.a()`: otherwise an effect run that finds no source
+ * subscribes to nothing and the map source stops updating.
  */
 export function updateMeasureData(map: MLMap, model: MeasureModel | undefined): void {
   const a = model?.a();
@@ -267,8 +266,10 @@ export function updateMeasureData(map: MLMap, model: MeasureModel | undefined): 
   source.setData({ type: "FeatureCollection", features });
 }
 
-/** A factory closing over the feature's `model` (weather/POI pattern), so
- * `layers/overlay.ts` no longer imports this feature directly. */
+/**
+ * A factory closing over the feature's `model`, so `layers/overlay.ts` imports
+ * no feature.
+ */
 export function createMeasureOverlay(model: MeasureModel | undefined): Overlay {
   return {
     id: "measure",

@@ -16,13 +16,8 @@
  * `generate()` `bun run api` uses, and compares the result to the committed
  * file byte-for-byte.
  *
- * Spawning `uv run python` from a frontend test is new for this tree (every
- * other generated-file test reads a local file or a network fetch instead —
- * see CLAUDE.md's generator notes) but not a stretch: `just check` already
- * requires both toolchains, runs `test-backend` (which syncs the backend venv)
- * BEFORE `test-frontend`, and the whole point of this generator is that the
- * two languages share one contract. A missing/broken `uv` fails this ONE test
- * with the subprocess's own stderr, not the rest of the suite.
+ * This spawns `uv run python`; `just check` needs both toolchains anyway. A
+ * missing or broken `uv` fails this one test with the subprocess's own stderr.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

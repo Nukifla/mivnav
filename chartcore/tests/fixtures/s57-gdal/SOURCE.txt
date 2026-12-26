@@ -1,6 +1,6 @@
 Small S-57 test cells from GDAL's autotest suite (autotest/ogr/data/s57/,
 GDAL commit b5fd6513436efc2b211a059242fecca3d099dea0, MIT licence). Used by
-chartcore/tests/s57_read_pure.rs and tests/s57_oracle.rs; expected values
+chartcore/tests/s57_gdal_autotest.rs and tests/s57_oracle.rs; expected values
 come from GDAL's own autotest/ogr/ogr_s57.py.
 
 - bug1526.000: national attributes (NATF) in UCS-2, lexical level 2

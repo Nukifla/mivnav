@@ -1,12 +1,9 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! PMTiles v3 archive writer and reader.
-//!
-//! Hand-rolled against the spec (github.com/protomaps/PMTiles, spec v3)
-//! rather than depending on the `pmtiles` crate and its async/tokio feature
-//! surface. The reader loads the whole archive into memory, which is fine
-//! for the cell-sized archives built today.
+//! PMTiles v3 archive writer and reader, written against the spec
+//! (github.com/protomaps/PMTiles, spec v3). The reader loads the whole archive
+//! into memory, which is fine for cell-sized archives.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -75,8 +72,8 @@ fn format_err(m: impl Into<String>) -> PmtilesError {
 }
 
 /// Hilbert-curve tile id per the PMTiles spec (port of pmtiles python's
-/// `zxy_to_tileid`). Intermediate coordinates legitimately go negative
-/// during the quadrant rotation, so this must run on signed integers.
+/// `zxy_to_tileid`, BSD-3-Clause). Intermediate coordinates go negative during
+/// the quadrant rotation, so this must run on signed integers.
 pub fn tile_id(z: u8, x: u32, y: u32) -> u64 {
     debug_assert!(z < 32 && (z == 0 || (x < (1 << z) && y < (1 << z))));
     let base = ((1u64 << (2 * z as u64)) - 1) / 3; // sum of 4^i, i < z
@@ -348,10 +345,9 @@ pub fn write_archive<W: Write>(
     Ok(())
 }
 
-/// Write an archive to `path` atomically (temp file + rename): a concurrent
-/// reader with the old file mmapped (the backend does) keeps the old inode
-/// intact. Writing in place would yank pages out from under it — a page
-/// access past the new EOF is a SIGBUS.
+/// Write an archive to `path` atomically (temp file + rename): a reader that
+/// has the old file mmapped keeps the old inode, where writing in place could
+/// end in a SIGBUS.
 pub fn write_archive_to_path(
     path: &Path,
     tiles: &BTreeMap<TileKey, Vec<u8>>,
@@ -439,9 +435,9 @@ impl Drop for ScopedTemp {
     }
 }
 
-/// Per-tile spool bookkeeping produced by [`spool_raster_tiles`]:
-/// `(tile_id, spool_offset, length)`, sorted by `tile_id`. Tile content
-/// stays on disk in the spool file — this is the only thing a multi-GB bake holds in RAM.
+/// Per-tile spool bookkeeping produced by [`spool_raster_tiles`]: `(tile_id,
+/// spool_offset, length)`, sorted by `tile_id`. Tile content stays on disk, so
+/// this is all a multi-GB bake holds in RAM.
 pub struct SpooledRasterTiles {
     spool_path: PathBuf,
     metas: Vec<(u64, u64, u32)>,
@@ -923,8 +919,7 @@ mod tests {
         buf[offset..offset + 8].copy_from_slice(&v.to_le_bytes());
     }
 
-    /// Regression (finding #7): unvalidated header offsets used to overflow
-    /// `offset + length` and panic in debug builds instead of erroring.
+    /// Unvalidated header offsets must error, not overflow `offset + length`.
     #[test]
     fn corrupt_header_offsets_error_not_panic() {
         let buf = small_archive_bytes();
@@ -945,8 +940,8 @@ mod tests {
         assert!(Archive::from_bytes(b).unwrap().metadata_json().is_err());
     }
 
-    /// Regression (finding #7): corrupt directory varints (id deltas or
-    /// offsets near u64::MAX) used to overflow instead of erroring.
+    /// Corrupt directory varints (id deltas or offsets near u64::MAX) must
+    /// error, not overflow.
     #[test]
     fn corrupt_directory_varints_error_not_panic() {
         // tile-id delta accumulation overflows u64
@@ -974,8 +969,7 @@ mod tests {
         assert!(deserialize_directory(&buf).is_err());
     }
 
-    /// Plausible finding #9: tile addresses outside the PMTiles id space
-    /// must be a clean miss, not a debug panic / release aliasing.
+    /// Tile addresses outside the PMTiles id space must be a clean miss.
     #[test]
     fn out_of_range_tile_address_is_none() {
         let a = Archive::from_bytes(small_archive_bytes()).unwrap();
@@ -1002,10 +996,8 @@ mod tests {
         }
     }
 
-    /// Regression (finding #1): re-ingest used to truncate the destination
-    /// in place (`File::create`), yanking pages out from under a reader that
-    /// has the old file open/mmapped (SIGBUS in the backend). The atomic
-    /// temp+rename write must leave the old inode intact for open readers.
+    /// Rewriting an archive must leave the old inode intact for readers that
+    /// have it open or mmapped.
     #[test]
     fn write_to_path_replaces_without_touching_open_readers() {
         let dir = TestDir::new("atomic-write");
@@ -1028,7 +1020,7 @@ mod tests {
         write_archive_to_path(&path, &tiles, &info).unwrap();
         let v1 = std::fs::read(&path).unwrap();
 
-        // a reader holds the archive open (the backend holds a long-lived mmap)
+        // a reader holds the archive open
         let mut reader = std::fs::File::open(&path).unwrap();
 
         // re-ingest with different content
@@ -1126,9 +1118,7 @@ mod tests {
 
     #[test]
     fn raster_archive_round_trips_and_dedups() {
-        // Mirrors the ported Python writer's own test
-        // (test_writer_round_trips_and_dedups in backend/tests/test_satellite.py):
-        // same three tiles, same dedup expectation, same header assertions.
+        // same tiles and expectations as backend/tests/test_satellite.py
         let dir = TestDir::new("raster-small");
         let path = dir.0.join("r.pmtiles");
         let tiles: Vec<RasterTile> = vec![
@@ -1168,8 +1158,8 @@ mod tests {
 
     #[test]
     fn raster_archive_duplicate_address_keeps_first() {
-        // A re-fetched tile (same z/x/y yielded twice) must not double-count
-        // or break the strictly-increasing id invariant the directory needs.
+        // A tile yielded twice must not double-count or break the strictly
+        // increasing ids the directory needs.
         let dir = TestDir::new("raster-dup-address");
         let path = dir.0.join("r.pmtiles");
         let tiles: Vec<RasterTile> = vec![
@@ -1185,10 +1175,8 @@ mod tests {
 
     #[test]
     fn raster_archive_leaf_directories_when_large() {
-        // Mirrors test_writer_spills_to_leaf_directories: more than
-        // MAX_DIR_ENTRIES distinct tiles force a leaf-directory level, and
-        // lookups still resolve via the streaming spool+dedup path (not an
-        // in-RAM dict).
+        // More than MAX_DIR_ENTRIES distinct tiles force a leaf-directory
+        // level; lookups still resolve via the streaming spool+dedup path.
         let z = 7u8; // 128x128 = 16384 tiles > 4096
         let tiles = (0..128u32)
             .flat_map(|x| (0..128u32).map(move |y| (z, x, y, format!("t{x},{y}").into_bytes())));
@@ -1226,9 +1214,8 @@ mod tests {
 
     #[test]
     fn raster_archive_propagates_source_errors_and_cleans_up() {
-        // A failing tile source (the pyo3 binding maps a Python exception to
-        // an io::Error here) must surface as an error and leave no spool/data
-        // debris or partial output behind.
+        // A failing tile source must surface as an error and leave no temp file
+        // or partial output behind.
         let dir = TestDir::new("raster-error");
         let path = dir.0.join("bad.pmtiles");
         let tiles: Vec<io::Result<RasterTile>> =

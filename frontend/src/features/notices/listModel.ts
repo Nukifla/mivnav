@@ -1,7 +1,7 @@
-// The notices list panel's logic (efs.md §2.5 "Notices list panel"), pure:
-// family chips, the text filter, distance sort from own ship (else the map
-// centre) with no-geometry notices grouped last, and the "new / updated since
-// you last opened the list" badge. ./NoticesList.tsx only draws this.
+// The notices list panel's logic, pure: family chips, the text filter,
+// distance sort from own ship (else the map centre) with no-geometry notices
+// grouped last, and the "new / updated since you last opened the list" badge.
+// ./NoticesList.tsx only draws this.
 
 import { rangeNm, type GeoPoint } from "../../core/chrome/geo";
 import { NOTICE_LANG, pickLang } from "./detailModel";

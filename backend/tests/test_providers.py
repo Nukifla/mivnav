@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The M-DATA-1 data-provider descriptor + registry + /providers endpoint."""
+"""The data-provider descriptor + registry + /providers endpoint."""
 
 from __future__ import annotations
 
@@ -15,19 +15,16 @@ EXPECTED_IDS = {
     "ocharts",
     "signalk",
     "autopilot",
-    # Commanding the anchoralarm plugin — the autopilot's shape exactly.
+    # Commanding the anchoralarm plugin, shaped like the autopilot.
     "anchor",
     "route", "routing",
-    # The one `kind="static-asset"` entry: files served whole (package data
-    # plus a ~/.config shadow), not tiles/ranges/a stream — see
-    # mivnav.features.themes.provider on why the vocabulary gained a fifth
-    # value rather than this one picking the least-wrong of the four.
+    # The one `kind="static-asset"` entry: files served whole (package data plus a
+    # ~/.config shadow), not tiles/ranges/a stream (see
+    # mivnav.features.themes.provider).
     "themes",
-    # The one `kind="history-query"` entry: addressed by a TIME RANGE and
-    # answered per request by the boat's SignalK history plugin, cached
-    # nowhere here — see mivnav.features.track.provider for why the
-    # vocabulary gained a sixth value rather than this being filed as an
-    # "area-query" whose axis is not an area.
+    # The one `kind="history-query"` entry: addressed by a time range, answered per
+    # request by SignalK's history plugin and cached nowhere here (see
+    # mivnav.features.track.provider).
     "track",
     # Danish notices to mariners (Niord): a polled whole-document snapshot
     # kept on disk — see mivnav.features.notices.provider.
@@ -56,7 +53,7 @@ def test_providers_lists_every_source(client):
 def test_providers_declare_their_policies(client):
     by_id = {p["id"]: p for p in client.get("/providers").json()["providers"]}
 
-    # SignalK: live stream, cache absence is load-bearing
+    # SignalK: live stream, no cache
     assert by_id["signalk"]["kind"] == "live-stream"
     assert by_id["signalk"]["cache"] is None
     assert by_id["signalk"]["refresh"]["mode"] == "live"
@@ -88,32 +85,28 @@ def test_providers_declare_their_policies(client):
 def test_providers_reference_existing_config_slices(client):
     by_id = {p["id"]: p for p in client.get("/providers").json()["providers"]}
     assert by_id["ocharts"]["config_slice"] == "ocharts"
-    # M-DATA-3: the pre-baked chart store's Derived now keys on the shared
-    # `data_root` (no more dedicated `charts` config section/field).
+    # the pre-baked chart store's Derived keys on the shared `data_root`.
     assert by_id["chart-store"]["config_slice"] == "data_root"
     assert by_id["signalk"]["config_slice"] == "signalk"
-    # autopilot has no config slice of its own — see
-    # mivnav.features.autopilot's module docstring — so it points at the
-    # same slice signalk does, the actual source of its two inputs.
+    # autopilot has no config slice of its own, so it points at signalk's, the source of
+    # its two inputs.
     assert by_id["autopilot"]["config_slice"] == "signalk"
 
 
 def test_providers_declare_whether_they_are_bakeable(client):
-    """Phase A: the optional ``ingest`` field DECLARES a source is bakeable.
-    A serve-time-only source (signalk/chart-store) carries ``None``; a
-    Mode-B source (POI) carries an
-    ``IngestSpec`` folded into the summary as a plain dict."""
+    """The optional ``ingest`` field declares that a source is bakeable. A
+    serve-time-only source (signalk/chart-store) carries ``None``; a bakeable one (POI)
+    carries an ``IngestSpec``, folded into the summary as a plain dict."""
     by_id = {p["id"]: p for p in client.get("/providers").json()["providers"]}
 
-    # every provider now surfaces the key (additive to the contract)
+    # every provider has the key
     assert all("ingest" in p for p in by_id.values())
 
     assert by_id["signalk"]["ingest"] is None
     assert by_id["chart-store"]["ingest"] is None
 
-    # POI is a Mode-B Overpass→pmtiles bake into its scanned dir. M-DATA-3:
-    # `out_dir_slice` is now just the `data_root` subdirectory name (no more
-    # `poi.dir` field for a full attr path to point at).
+    # POI is an Overpass→pmtiles bake into its scanned dir. `out_dir_slice` is the
+    # `data_root` subdirectory name.
     assert by_id["poi"]["ingest"] == {
         "id": "poi",
         "source": "overpass",
@@ -125,14 +118,14 @@ def test_providers_declare_whether_they_are_bakeable(client):
         "params": {},
     }
 
-    # o-charts is a Mode-B shop install into the sets dir
+    # o-charts is a shop install into the sets dir
     o = by_id["ocharts"]["ingest"]
     assert o["source"] == "ocharts-shop"
     assert o["out_dir_slice"] == "ocharts"
     assert o["region"] == "chart-set"
     assert o["artifact"] == "ocharts-set"
 
-    # satellite is a Mode-B XYZ→raster-pmtiles bake into its scanned dir
+    # satellite is an XYZ→raster-pmtiles bake into its scanned dir
     assert by_id["satellite"]["ingest"] == {
         "id": "satellite",
         "source": "http",
@@ -207,10 +200,8 @@ def test_signalk_stats_report_liveness(client):
 
 
 def test_a_future_ais_provider_fits_as_one_descriptor():
-    """AIS is a domain, not a SignalK field: today it rides the SignalK
-    live-stream provider, but a dedicated AIS source registers as its own
-    descriptor with no change to the model. Both future shapes are expressible
-    in the existing vocabulary."""
+    """AIS arrives over the SignalK live stream, but a dedicated AIS source could
+    register as its own descriptor with no change to the model."""
     # a direct AIS receiver: another live push, no cache — fits with today's
     # vocabulary unchanged
     receiver = DataProvider(
@@ -270,7 +261,7 @@ def test_descriptor_summary_is_json_safe_and_omits_the_callable():
     assert p.stats() == {"ok": True}
 
 
-# -- M-DATA-3: dataset resolution (out_dir_slice/config_slice made load-bearing) --
+# -- dataset resolution (out_dir_slice/config_slice) ----------------------------
 
 
 def _bare_provider(id_: str, *, ingest: IngestSpec | None) -> DataProvider:
@@ -383,9 +374,8 @@ def test_build_dataset_runner_rejects_params_the_provider_does_not_expect(tmp_pa
 
 
 def test_build_dataset_runner_on_ocharts_is_not_bakeable(tmp_path: Path):
-    """o-charts declares an IngestSpec (it IS bakeable, via its own
-    Installer) but no runner_factory — reparenting it onto IngestRunner is
-    explicitly out of scope (see mivnav.features.ocharts.provider)."""
+    """o-charts declares an IngestSpec (it is bakeable, via its own Installer) but no
+    runner_factory (see mivnav.features.ocharts.provider)."""
     from mivnav.config.model import DatasetConfig
     from mivnav.data.provider import DatasetProviderNotBakeable, build_dataset_runner
 
@@ -408,10 +398,9 @@ def test_build_dataset_runner_on_ocharts_is_not_bakeable(tmp_path: Path):
 def test_the_real_registry_wires_params_model_and_runner_factory_for_poi_and_satellite(
     isolated_runtime,
 ):
-    """Through the live app's own Runtime (the session `isolated_runtime`
-    fixture — see conftest.py): the real /providers registry (not a
-    hand-built stub) actually carries the two fields for the two providers
-    that declare them, and None for the one that deliberately does not."""
+    """Through the live app's own Runtime: the real /providers registry carries the two
+    fields for the two providers that declare them, and None for the one that does
+    not."""
     from mivnav.api.features import FEATURES
     from mivnav.data.provider import build_registry
 
@@ -435,10 +424,9 @@ def test_the_real_registry_wires_params_model_and_runner_factory_for_poi_and_sat
 def test_the_real_registry_wires_a_trigger_for_poi_and_satellite_but_not_ocharts(
     isolated_runtime,
 ):
-    """The generic ``POST /datasets/{id}/ingest`` trigger (this task): wired
-    for the two providers with a real ``runner_factory``, absent for o-charts
-    (its ``Installer`` stays standalone — see mivnav.feature's ``IngestSpec.
-    trigger`` docstring)."""
+    """The generic ``POST /datasets/{id}/ingest`` trigger is wired for the two providers
+    with a ``runner_factory`` and absent for o-charts, whose ``Installer`` is separate
+    (see mivnav.feature's ``IngestSpec.trigger``)."""
     from mivnav.api.features import FEATURES
     from mivnav.data.provider import build_registry
 
@@ -521,16 +509,14 @@ def test_trigger_dataset_ingest_validates_params_resolves_region_and_calls_trigg
     assert region is dk
     assert isinstance(params, Params)
     assert params.source_id == "eox"
-    # jt rsmpwtmw: the fourth argument — `DatasetConfig.implementation`,
-    # `None` for a single-backing provider like this one.
+    # the fourth argument is `DatasetConfig.implementation`, `None` for a provider with
+    # a single source like this one.
     assert implementation is None
 
 
 def test_trigger_dataset_ingest_on_ocharts_is_not_bakeable():
-    """o-charts declares an IngestSpec but no ``trigger`` — the same
-    "declared-bakeable-but-not-through-this-surface" shape ``build_dataset_
-    runner`` already has for it (see ``test_build_dataset_runner_on_ocharts_
-    is_not_bakeable`` above)."""
+    """o-charts declares an IngestSpec but no ``trigger``, as in
+    ``test_build_dataset_runner_on_ocharts_is_not_bakeable`` above."""
     from mivnav.config.model import DatasetConfig
     from mivnav.data.provider import DatasetProviderNotBakeable, trigger_dataset_ingest
 

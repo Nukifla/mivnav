@@ -1,16 +1,13 @@
 /**
  * Profiles: the client, the blob coercion, and the controller's rules.
  *
- * The fetch double below is a *model of the real backend*
- * (mivnav/config/profiles.py), not a stub of whatever the client happens to
- * send: it parses the URL, refuses the names the backend refuses, stores the
- * blob verbatim and lists newest-first. Anything the client gets wrong about
- * the wire — the path, the method, the body shape, the 204 on delete — fails
- * here rather than on the boat.
+ * The fetch double below models the backend (mivnav/config/profiles.py): it
+ * parses the URL, refuses the names the backend refuses, stores the blob
+ * verbatim and lists newest-first.
  *
  * NB: needs `--conditions=browser` (see the `test` script). Bare `bun test`
- * resolves solid-js's `node` export — the SSR build, whose createEffect
- * never runs, so every reactive assertion here would pass vacuously.
+ * resolves solid-js's SSR build, whose createEffect never runs, so every
+ * reactive assertion here would pass vacuously.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -143,10 +140,10 @@ function fakeBackend(seed: Record<string, unknown> = {}) {
       });
     }
     if (method === "PUT") {
-      // Verified against the running backend: a percent-encoded slash does
-      // not match /config/profiles/{name} at all, so it is a bare 404 "Not
-      // Found" — not the store's own 422. That is exactly why the client
-      // refuses the name itself: this response has no usable message in it.
+      // As the backend does: a percent-encoded slash does not match
+      // /config/profiles/{name} at all, so it is a bare 404 "Not Found", not
+      // the store's own 422. That response has no usable message, which is why
+      // the client refuses the name itself.
       if (name.includes("/") || name.includes("\\")) return json({ detail: "Not Found" }, 404);
       if (!name.trim()) return json({ detail: "profile name must not be empty" }, 422);
       store.set(name.trim(), { settings: JSON.parse(String(init?.body)), updated: ++clock });
@@ -289,8 +286,8 @@ describe("settingsFromProfile", () => {
       // look wrong: it keys S52_PALETTES to undefined, and every colour
       // lookup in the style generator would throw on the next render.
       palette: "infrared",
-      // A profile saved before the collision settings became the boat's:
-      // its cpaMode is ignored, never read back into device settings.
+      // A profile saved before the collision settings moved to the server: its
+      // cpaMode is ignored, never read back into device settings.
       cpaMode: "loud",
       extraKeyFromANewerClient: 1,
     });
@@ -331,11 +328,11 @@ describe("settingsFromProfile", () => {
   });
 });
 
-// The render-time clamp itself, on genuinely out-of-order input — the live
-// safety-contour drag path clamps every frame, independently of the load-time
-// normalization in settingsFromProfile (which pre-orders the stored numbers, so
-// the assertion up in "settingsFromProfile" only proves idempotence). Here the
-// min/max each actually bite.
+// The render-time clamp itself, on out-of-order input — the live safety-contour
+// drag path clamps every frame, independently of the load-time normalization in
+// settingsFromProfile (which pre-orders the stored numbers, so the assertion up
+// in "settingsFromProfile" only proves idempotence). Here the min/max each
+// actually bite.
 describe("normalizedContours", () => {
   const withDepths = (shallowDepth: number, safetyContour: number, deepDepth: number): ChartSettings => ({
     ...DEFAULT_SETTINGS,
@@ -377,7 +374,7 @@ describe("layoutNameError — profileNameError's twin, at the layout noun", () =
   });
 });
 
-describe("layoutNameFromProfile — the reference a profile carries (task vqnxwuro)", () => {
+describe("layoutNameFromProfile — the reference a profile carries", () => {
   test("absent (an older profile, or one never given a layout) is null", () => {
     expect(layoutNameFromProfile(NIGHT)).toBeNull();
   });

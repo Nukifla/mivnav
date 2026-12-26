@@ -1,14 +1,13 @@
 // mivport glyphs: the POI kinds only mivport produces (OpenStreetMap's POI
-// table has no such kind — the bake keeps the mivport kind as the POI kind
-// for these) and one type per mivport kind (`MIVPORT_TYPES`, keyed by the
-// baked `kind_detail`, which is always the mivport kind). Registered with the
-// host's POI icons through the mivport POI source (./index.ts).
+// table has no such kind; the bake keeps the mivport kind as the POI kind for
+// these) and one type per mivport kind (`MIVPORT_TYPES`, keyed by the baked
+// `kind_detail`, which is always the mivport kind). Registered with the host's
+// POI icons through the mivport POI source (./index.ts).
 //
 // GLYPH SOURCE: path data inlined from Lucide (`lucide-solid` 1.24.0, ISC,
 // https://lucide.dev) as 24x24 `iconNode`s, like the host's POI_GLYPHS. The
-// kind → icon choices follow the poi-testclient's KIND_GLYPHS (icons.js); the
-// two composed glyphs (mooring, pump_out) are Lucide-weight drawings of
-// our own.
+// two composed glyphs (mooring, pump_out) are Lucide-weight drawings of our
+// own.
 
 import { POI_GLYPHS, type Prim } from "../icons";
 import type { PoiSourceType } from "../sources";

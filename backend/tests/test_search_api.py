@@ -86,9 +86,8 @@ def test_search_sorts_nearest_first_when_position_given(search_client):
 
 
 def test_search_without_position_does_not_sort_by_distance(search_client):
-    """No `lat`/`lon` — the index's own order (rowid-recency), unchanged by
-    this feature: neither result happens to be first by distance from
-    anywhere in particular, so this only pins "no crash, no requirement"."""
+    """No `lat`/`lon`: the index's own order (rowid-recency). This only checks that a
+    position is not required."""
     resp = search_client.get("/search", params={"q": ""})
     assert resp.status_code == 200
 
@@ -126,9 +125,8 @@ def test_search_proximity_sort_puts_a_pointless_result_last(tmp_path: Path, isol
 
 @pytest.fixture
 def search_client_with_ais(tmp_path: Path, isolated_runtime):
-    """Like ``search_client``, plus a live AIS target the index has never
-    heard of — proving the merge in mivnav.api.search, not a fake that
-    reimplements it."""
+    """Like ``search_client``, plus a live AIS target the index does not hold, to test
+    the merge in mivnav.api.search."""
     from mivnav.api.app import app
     from mivnav.api.deps import get_search_index, get_signalk
     from mivnav.search import SearchIndex
@@ -146,8 +144,7 @@ def search_client_with_ais(tmp_path: Path, isolated_runtime):
         updated_at=1.0,
     )
     signalk = SignalKService(None)
-    # Real clock: search_targets staleness-filters against time.time(), so a
-    # delta stamped with a fixed fake "now" would read as ancient and vanish.
+    # Real clock: search_targets filters stale targets against time.time().
     signalk._tracker.apply(
         '{"context": "vessels.nordic", "updates": [{"values": ['
         '{"path": "navigation.position", "value": {"latitude": 55.9, "longitude": 12.6}},'
@@ -199,8 +196,8 @@ def test_search_by_category_vessel_returns_only_ais(search_client_with_ais):
 
 @pytest.fixture
 def harbour_town_client(tmp_path: Path, isolated_runtime):
-    """A town whose shops sit nearer the view centre than its harbour — the
-    real-data shape (Dragør, Helsingør) where nearest-first buried marinas."""
+    """A town whose shops sit nearer the view centre than its harbour, as in many real
+    harbour towns."""
     from mivnav.api.app import app
     from mivnav.api.deps import get_search_index
     from mivnav.search import SearchIndex
@@ -263,8 +260,8 @@ def test_marinas_first_without_a_position(harbour_town_client):
 
 
 def test_marina_reaches_the_list_past_a_full_candidate_pool(tmp_path: Path, isolated_runtime):
-    """The index pool is rowid-recency; a marina baked before 200 cafés
-    must still be found and listed first."""
+    """The index pool is rowid-recency; a marina baked before 200 cafés must still be
+    found and listed first."""
     from mivnav.api.app import app
     from mivnav.api.deps import get_search_index
     from mivnav.search import SearchIndex
@@ -294,8 +291,8 @@ def test_marina_reaches_the_list_past_a_full_candidate_pool(tmp_path: Path, isol
 
 
 def test_empty_query_stays_nearest_first(harbour_town_client):
-    """`nearestPlace` reverse-geocodes a tap with an empty query — it wants
-    the nearest record, not the nearest marina."""
+    """`nearestPlace` reverse-geocodes a tap with an empty query, so it needs the
+    nearest record, not the nearest marina."""
     resp = harbour_town_client.get(
         "/search", params={"lat": 55.594, "lon": 12.68, "limit": 1}
     )

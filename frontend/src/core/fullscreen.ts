@@ -2,8 +2,7 @@ import { createSignal, onCleanup } from "solid-js";
 
 /**
  * Browser Fullscreen as a small signal + toggle for the on-map fullscreen
- * button. See docs/architecture/fullscreen-button.md for the iOS/Android
- * platform quirks `fullscreenButtonVisible` works around.
+ * button.
  */
 export interface Fullscreen {
   /** Live: is the document currently fullscreen? Tracks `fullscreenchange`, so it
@@ -23,9 +22,10 @@ export interface Fullscreen {
   buttonVisible: () => boolean;
 }
 
-/** Pure visibility predicate for the on-map fullscreen button, unit-testable
- * without a DOM. See docs/architecture/fullscreen-button.md for why each of
- * the three inputs matters. */
+/**
+ * Pure visibility predicate for the on-map fullscreen button, unit-testable
+ * without a DOM.
+ */
 export function fullscreenButtonVisible(
   apiAvailable: boolean,
   displayModeFullscreen: boolean,

@@ -1,16 +1,9 @@
 /**
  * Panel behaviour: the best hit first, cycling through the rest, picking one,
- * and the entry point that is not a click.
- *
- * The panel component is a rendering of this and nothing more, which is why
- * this is where the behaviour lives — tsconfig excludes *.test.ts and there
- * is no DOM under `bun test`, so behaviour left inside a component is
- * behaviour left untested. (The multi-hit presentation itself — the desktop
- * list and the phone swipe carousel — is container chrome over this state; its
- * one testable seam, the swipe→index maths, lives in ../gesture.test.ts.)
- *
- * NB: needs `--conditions=browser` (the `test` script). Bare `bun test`
- * resolves solid-js's `node` export, whose createEffect never runs.
+ * and opening without a click. The swipe→index maths of the phone carousel is
+ * in ../gesture.test.ts.
+ * Needs `--conditions=browser` (the `test` script): solid-js's `node` export
+ * never runs createEffect.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -36,8 +29,7 @@ describe("createInfoState", () => {
       expect(s.open()).toBe(false);
       s.show([hit("wreck", "danger"), hit("sounding", "depth")]);
       expect(s.open()).toBe(true);
-      // Several hits open on the top one's detail (not a bare list) — the rest
-      // are reachable from the presentation, but `current()` is the best.
+      // Several hits open on the top one's detail, not a bare list.
       expect(s.current()?.id).toBe("wreck");
       expect(s.index()).toBe(0);
     });
@@ -139,7 +131,7 @@ describe("createInfoState", () => {
     withState((s) => {
       s.probe([hit("a"), hit("b"), hit("c")]);
       expect(s.current()?.id).toBe("a");
-      // Same objects again — a second click on the same point resolves to fresh
+      // Same objects again: a second click on the same point resolves to fresh
       // but equal hit objects (identity is provider+id, not reference).
       s.probe([hit("a"), hit("b"), hit("c")]);
       expect(s.current()?.id).toBe("b");
@@ -156,7 +148,7 @@ describe("createInfoState", () => {
       s.probe([hit("a"), hit("b"), hit("c")]);
       expect(s.current()?.id).toBe("b"); // cycled onto a mid hit
 
-      // A genuinely different probe (new objects) resets to index 0.
+      // A different probe (new objects) resets to index 0.
       s.probe([hit("x"), hit("y")]);
       expect(s.index()).toBe(0);
       expect(s.current()?.id).toBe("x");
@@ -169,7 +161,7 @@ describe("createInfoState", () => {
       s.probe([hit("a"), hit("b")]);
       expect(s.current()?.id).toBe("b");
       // Best hit changed → the tap landed somewhere new even though the ids
-      // overlap; open fresh rather than advancing.
+      // overlap: open fresh rather than advancing.
       s.probe([hit("b"), hit("a")]);
       expect(s.index()).toBe(0);
       expect(s.current()?.id).toBe("b");
@@ -208,9 +200,9 @@ describe("createInfoState", () => {
       const at = (lng: number) => [hit("depare"), hit("wind")].map((h) => ({ ...h, lngLat: { lng, lat: 55 } }));
       s.probe(at(10));
       expect(s.current()?.id).toBe("depare");
-      // Tapped again 2 nm away, not on the same spot: the tapped area is the
-      // subject (and stays highlighted), placed at the NEW tap — not a cycle
-      // onto "wind" still describing the first tap's position.
+      // Tapped again 2 nm away: the tapped area is the subject (and stays
+      // highlighted), placed at the new tap, not a cycle onto "wind" still
+      // describing the first tap's position.
       s.probe(at(10.05), false);
       expect(s.index()).toBe(0);
       expect(s.current()?.id).toBe("depare");
@@ -227,9 +219,9 @@ describe("createInfoState", () => {
   });
 
   test("a new answer is one change: no observer sees the old index applied to the new hits", () => {
-    // What the chart highlight, the marker and `InfoProvider.selected` all
-    // key on. Driven from OUTSIDE the root, like a map click, so each write
-    // would flush on its own.
+    // What the chart highlight, the marker and `InfoProvider.selected` all key
+    // on. Driven from outside the root, like a map click, so each write flushes
+    // on its own.
     const seen: (string | undefined)[] = [];
     const { s, dispose } = createRoot((dispose) => {
       const s = createInfoState();

@@ -1,17 +1,16 @@
 // Two S-52 light annotations as one MapLibre custom (WebGL) layer: a real
-// sector's wedge/outline/colour arc/leg lines, and a VALNMR-only light's ring
-// (tlpktvqv). A light with its own S-52 icon (chartcore's `sym`) is skipped
-// entirely here (`lightHasOwnSymbol`) — a separate rendering path (yqxkluqv).
-// See docs/architecture/sector-lights-overlay.md for the S-52 reference this
-// ports from, the constant-screen-size rationale, and per-shape dimensions.
+// sector's wedge/outline/colour arc/leg lines, and a VALNMR-only light's ring.
+// Ported from ochartsng (GPLv2), S52CondRules.cpp. A light with its own S-52
+// icon (chartcore's `sym`) is skipped here (`lightHasOwnSymbol`); the marker
+// layer draws it.
 //
 // Geometry is tessellated in pixel-offset space once per refresh; per frame
-// the shader only re-anchors each light at its screen position. Which lights
-// draw at all is decided in ../style/sectorGate.ts (the style's own SCAMIN
-// filter), so this layer can't disagree with a light's other symbols about
-// whether it exists at this scale; `lightHasOwnSymbol` lights are filtered
-// out in `refresh`, not the query, since the marker layer still needs every
-// light for the info panel's tap target (aidsHazards.ts).
+// the shader only re-anchors each light at its screen position, so shapes keep
+// a constant screen size. Which lights draw at all is decided in
+// ../style/sectorGate.ts (the style's own SCAMIN filter), so this layer can't
+// disagree with a light's other symbols. `lightHasOwnSymbol` lights are
+// filtered out in `refresh`, not the query, since the marker layer still needs
+// every light for the info panel's tap target (aidsHazards.ts).
 
 import type { CustomLayerInterface, CustomRenderMethodInput, GeoJSONFeature, Map as MLMap } from "maplibre-gl";
 import { paletteColors, s52ColourToRgb, type Palette, type S52Table } from "../../core/style/colors";
@@ -39,8 +38,8 @@ export const SECTOR_LIGHTS_LAYER_ID = "sector-lights";
 // Reference's fixed leg-radius/arc-radius ratio (25 mm / 20 mm — S52CondRules.cpp:1122,1127).
 const LEG_RADIUS_FACTOR = 94.48 / ARC_RADIUS_REF;
 const FOG_INSET = 8; // EXCLIT=3 fog detector (S52CondRules.cpp:1124-1126)
-// Reference S52CondRules.cpp half-widths, scaled per theme by `arcWidths`
-// below. Untested on real data: fixture cell US5OAKIQ.000 has no sectored lights.
+// Half-widths from ochartsng's S52CondRules.cpp (GPLv2), scaled per theme by
+// `arcWidths` below.
 const OUTLINE_HALF_REF = 2;
 const ARC_HALF_REF = 1;
 const FAINT_ARC_HALF_REF = 0.5;
@@ -50,14 +49,13 @@ const LEG_HALF = 0.5;
 // Legs tint at the sector's own arc colour rather than flat CHBLK, so a leg
 // reads as part of its sector (see `tint`).
 const LEG_ALPHA = 0.4;
-// Same 0.15 low-alpha-wash convention as region-draw's selection fill and
-// chartStyle.ts's CHBRN fill. ONE constant for both the arc's wedge and the
-// VALNMR ring's disc (tlpktvqv) — don't split it, or the two will drift apart.
+// Same 0.15 low-alpha wash as region-draw's selection fill and chartStyle.ts's
+// CHBRN fill. One constant for both the arc's wedge and the VALNMR ring's
+// disc, so the two can't drift apart.
 const WEDGE_ALPHA = 0.15;
 const SEG_DEG = 4; // arc tessellation step, at ARC_RADIUS (75.59 px, ~5.3 px/segment)
-// Coarsens the degree step so a shape gets ~1 px of arc length per segment.
-// A no-op today; kept as a defensive floor — it WAS load-bearing pre-slsynkln
-// when a non-sectored light drew a 3 px dot here.
+// Coarsens the degree step so a shape gets ~1 px of arc length per segment. A
+// defensive floor: a no-op at today's radii.
 const PX_PER_SEG = 1;
 function tessStep(radius: number): number {
   return Math.max(SEG_DEG, (180 * PX_PER_SEG) / (Math.PI * Math.max(radius, 1)));
@@ -72,10 +70,8 @@ type RGBA = [number, number, number, number];
 
 /**
  * One S-52 table value as a normalized vertex colour, via `colors.ts`'s
- * `s52ColourToRgb` (not a second regex — an old `rgb()`-only one fell through
- * to opaque black once themes became `#rrggbb`; pinned by
- * `themeColourParsers.test.ts`). Alpha is always 1 here; translucency is
- * applied downstream by `tint`, which premultiplies.
+ * `s52ColourToRgb`, which reads both `rgb()` and `#rrggbb`. Alpha is always 1
+ * here; translucency is applied downstream by `tint`, which premultiplies.
  */
 function rgba(token: string): RGBA {
   const c = s52ColourToRgb(token);
@@ -97,10 +93,8 @@ function tint(color: RGBA, alpha: number): RGBA {
 }
 
 /**
- * The arc's colours for one palette, built per refresh — these used to be
- * module-level consts resolved against the day table once, at import, so a
- * night-palette switch never reached them and arcs kept painting day colours
- * over a near-black chart.
+ * The arc's colours for one palette, built per refresh so a palette switch
+ * reaches them.
  */
 interface ArcColors {
   outline: RGBA;
@@ -188,25 +182,22 @@ const VERTEX_SIZE = 9;
 
 // # Anti-aliasing
 //
-// MapLibre's canvas has no MSAA, so the triangles this layer draws had hard,
-// stair-stepped edges — at 1-2 px ring widths and 1 px legs that read as
-// "pixelated" (user report). Each vertex therefore carries an `aa` triple
-// (mode, p, q) and the fragment shader computes the pixel's coverage of the
-// TRUE shape analytically, fading it over one device pixel:
+// MapLibre's canvas has no MSAA, so 1-2 px rings and 1 px legs would draw with
+// stair-stepped edges. Each vertex therefore carries an `aa` triple (mode, p,
+// q) and the fragment shader computes the pixel's coverage of the true shape
+// analytically, fading it over one device pixel:
 //
-//   AA_NONE (0) — wedge fill: coverage 1 (a 0.15-alpha wash; its outer edge
-//                 sits under the arc anyway).
-//   AA_RING (1) — annulus: p/q are the true inner/outer radii (px), coverage
-//                 from length(offset) against both. The geometry is padded by
-//                 AA_PAD px each side so the fade has fragments to land on.
-//   AA_LINE (2) — leg dash: p is the signed across-line distance (px,
-//                 interpolated between the padded long edges), q the true
-//                 half-width. The dash's short ends stay hard — they are
-//                 perpendicular, sub-10px and read fine.
+// - AA_NONE (0), wedge fill: coverage 1 (its outer edge sits under the arc
+//   anyway).
+// - AA_RING (1), annulus: p/q are the true inner/outer radii (px), coverage
+//   from length(offset) against both. The geometry is padded by AA_PAD px each
+//   side so the fade has fragments to land on.
+// - AA_LINE (2), leg dash: p is the signed across-line distance (px,
+//   interpolated between the padded long edges), q the true half-width. The
+//   dash's short ends stay hard.
 //
 // Coverage is measured in CSS px against `u_aa` = 1/devicePixelRatio, so the
-// fade is one DEVICE pixel wide at any DPR — no softer than it must be on a
-// retina tablet, and enough to kill the steps at DPR 1.
+// fade is one device pixel wide at any DPR.
 const AA_NONE = 0;
 const AA_RING = 1;
 const AA_LINE = 2;
@@ -402,19 +393,15 @@ export class SectorLightLayer implements CustomLayerInterface {
    * signalk-own/-cpa/-targets tick doesn't trigger a re-query — those fire
    * `sourcedata`/`isSourceLoaded` identically to a tile load. */
   private chartSourceIds = new Set<string>();
+  // Fires for a single tile load (`e.tile`) too, not only `isSourceLoaded`:
+  // during a continuous zoom-in that flag is almost never true, because the
+  // ideal tile set moves on before it fills, and a light entering at its
+  // SCAMIN boundary would pop in after the gesture instead of fading up from
+  // 0.
   //
-  // A single TILE load (`e.tile`) counts too, not only `isSourceLoaded`: that
-  // flag is `tileManager.loaded()` — every ideal tile in — which during a
-  // continuous zoom-in is almost never true, because the ideal set moves on
-  // before it fills. Gating on it alone meant a light entering the data at its
-  // SCAMIN boundary (the new, deeper tile) was not queried until the gesture
-  // stopped, so it popped in at whatever alpha the zoom had reached instead of
-  // fading up from 0 the way the JSON buoy layers do. Zooming OUT never showed
-  // this: a leaving light is already in `ranges` and `render` fades it per frame.
   // Only for a map whose tiles can't be asked for ({@link tilesInView}): there
-  // the set of tiles on screen says it better. A tile loaded AHEAD of the view
-  // fires `sourcedata` when it is of no use yet, and nothing at all when it
-  // scrolls in.
+  // the set of tiles on screen says it better, since a tile loaded ahead of
+  // the view fires `sourcedata` too early and nothing when it scrolls in.
   private readonly onSourceData = (e: {
     isSourceLoaded?: boolean;
     sourceId?: string;
@@ -658,8 +645,8 @@ export class SectorLightLayer implements CustomLayerInterface {
     if (out) return out;
     if (performance.now() > until) return undefined;
     const vertices: number[] = [];
-    // Fill then arc, for both shapes (tlpktvqv). Legs stay sector-only:
-    // dir(0) === dir(360), a full circle would draw a spurious due-north leg.
+    // Fill then arc, for both shapes. Legs stay sector-only: dir(0) ===
+    // dir(360), a full circle would draw a spurious due-north leg.
     pushWedge(vertices, s, tint(s.arc, WEDGE_ALPHA));
     pushArc(vertices, s, COL.outlineHalf, s.outline);
     pushArc(vertices, s, s.arcHalf, s.arc);
@@ -752,11 +739,11 @@ export class SectorLightLayer implements CustomLayerInterface {
 }
 
 /**
- * The lights overlay, a MapLibre custom (WebGL) layer — a factory closing
- * over the live `SectorLightLayer` instance `wireMap` owns, so it stays a
- * MapView baseOverlay rather than a declarative feature slot. `Z.sectorLights`
- * is NEGATIVE (see docs/architecture/sector-lights-overlay.md) so the
- * per-ensure/-update safety hoist doesn't override its z-order.
+ * The lights overlay, a MapLibre custom (WebGL) layer: a factory closing over
+ * the live `SectorLightLayer` instance `wireMap` owns, so it stays a MapView
+ * baseOverlay rather than a declarative feature slot. `Z.sectorLights` is
+ * negative so the per-ensure/-update safety hoist doesn't override its
+ * z-order.
  */
 export function createSectorLightsOverlay(layer: SectorLightLayer): Overlay {
   return {

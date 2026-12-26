@@ -1,11 +1,10 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Removing the geometry a more detailed cell is already charting: each
-//! cell's geometry is cut back to `coverage_c − ⋃(coverage of every finer
-//! selected cell)`. See docs/architecture/coverage-masking.md for the
-//! measurement (harbour tiles composite 5+ generalizations of one contour)
-//! and why ordering / a per-cell over-claim can't fix it instead.
+//! Removing the geometry a more detailed cell already charts: each cell's
+//! geometry is cut back to `coverage_c − ⋃(coverage of every finer selected
+//! cell)`. Without this a harbour tile draws several generalizations of the
+//! same contour.
 
 use geo::{BooleanOps, BoundingRect, Contains};
 use geo::{Coord, LineString, MultiLineString, MultiPolygon, Point, Polygon};
@@ -23,10 +22,9 @@ use crate::coverage::{signed_area2_world, Coverage};
 /// Integer tile-local bounding box.
 type BBox = (i64, i64, i64, i64); // xmin, xmax, ymin, ymax
 
-/// MVT layers whose polygon rings are stroked by the style, so a partial cut
-/// would render a fabricated closing edge as a charted limit — these stay
-/// all-or-nothing (backlog #sttooosq) instead. Derivation and sources to
-/// re-derive the set: docs/architecture/outlined-area-layers.md.
+/// MVT layers whose polygon rings are stroked by the style. A partial cut would
+/// render its closing edge as a charted limit, so these are kept or removed
+/// whole. Keep in step with the style's line layers over polygon sources.
 const OUTLINED_AREA_LAYERS: &[&str] = &[
     // aidsHazards.ts restricted-group boundaries
     "RESARE", "ACHARE", "CTNARE", "MIPARE", "DMPGRD", "CBLARE", "PIPARE", "ISTZNE", "PRCARE",
@@ -85,13 +83,11 @@ fn bbox_contains(outer: BBox, inner: BBox) -> bool {
     outer.0 <= inner.0 && outer.1 >= inner.1 && outer.2 <= inner.2 && outer.3 >= inner.3
 }
 
-/// A minimal one-MVT-unit square at `ring`'s (world-space) centroid,
-/// projected into this tile — the fallback representation for a declared
-/// no-coverage ring too small to survive integer clipping at this zoom (see
-/// the [`TileMask::new`] call site). `None` when the projected centroid does
-/// not land in or near the buffered tile rect at all — the ring is simply
-/// elsewhere, not sub-pixel *here*, and must not fabricate a hole in a tile
-/// it has nothing to do with.
+/// A minimal one-MVT-unit square at `ring`'s (world-space) centroid, projected
+/// into this tile: the fallback for a declared no-coverage ring too small to
+/// survive integer clipping at this zoom (see [`TileMask::new`]). `None` when
+/// the projected centroid is not in or near the buffered tile rect: the ring is
+/// then elsewhere, not sub-pixel here.
 fn minimal_hole_square(ring: &[WorldXy], origin: (i64, i64), zoom: u8) -> Option<Polygon> {
     let n = ring.len().max(1) as i64;
     let (sx, sy) = ring.iter().fold((0i64, 0i64), |(sx, sy), p| {
@@ -107,11 +103,10 @@ fn minimal_hole_square(ring: &[WorldXy], origin: (i64, i64), zoom: u8) -> Option
     int_polygon(&[(cx, cy), (cx + 1, cy), (cx + 1, cy + 1), (cx, cy + 1)])
 }
 
-/// One single-ring polygon from tile-local integer points, or `None` when
-/// they cannot form one (fewer than three points). `geo`/`i_overlay` closes
-/// the ring itself and tolerates whatever winding the points arrive in — the
-/// overlay orients rings from their slot (exterior vs interior), not from
-/// their signed area — so nothing is normalized here.
+/// One single-ring polygon from tile-local integer points, or `None` when they
+/// cannot form one (fewer than three points). `geo`/`i_overlay` closes the ring
+/// itself and orients rings from their slot (exterior or interior), not from
+/// their signed area, so nothing is normalized here.
 fn int_polygon(pts: &[(i64, i64)]) -> Option<Polygon> {
     if pts.len() < 3 {
         return None;
@@ -131,19 +126,17 @@ fn int_ring(pts: &[(i64, i64)]) -> LineString {
     )
 }
 
-/// `a − b`. GEOS rejected self-touching/pinched input (what our own rect
-/// clipping strands) until repaired; `i_overlay` nodes and re-polygonizes it
-/// as part of the overlay, so this is one infallible call — no repair needed.
+/// `a − b`. `i_overlay` nodes and re-polygonizes the self-touching rings our
+/// rect clipping leaves, so no repair step is needed.
 fn difference(a: &MultiPolygon, b: &MultiPolygon) -> MultiPolygon {
     a.difference(b)
 }
 
-/// The polygons of one MVT ring set — "each exterior followed by its
-/// interiors" ([`MvtGeometry::Polygons`]) — appended to `out`. A ring too
-/// short to form one is skipped rather than fatal: a smaller polygon set
-/// removes less, which is the safe direction for a mask. Holes only ever
-/// attach to the exterior in progress, so a dropped exterior drops its holes
-/// with it.
+/// The polygons of one MVT ring set ("each exterior followed by its interiors",
+/// [`MvtGeometry::Polygons`]), appended to `out`. A ring too short to form one
+/// is skipped: a smaller polygon set removes less, which is the safe direction
+/// for a mask. Holes only attach to the exterior in progress, so a dropped
+/// exterior drops its holes with it.
 fn ring_set_polygons(rings: &[Vec<(i32, i32)>], out: &mut Vec<Polygon>) {
     let mut exterior: Option<LineString> = None;
     let mut holes: Vec<LineString> = Vec::new();
@@ -166,8 +159,8 @@ fn ring_set_polygons(rings: &[Vec<(i32, i32)>], out: &mut Vec<Polygon>) {
     }
 }
 
-/// A multipolygon from an MVT ring set, or `None` when it has no usable
-/// polygon (all rings too short) — the safe "removes less" direction.
+/// A multipolygon from an MVT ring set, or `None` when it has no usable polygon
+/// (all rings too short), the safe "removes less" direction.
 fn ring_set_multipolygon(rings: &[Vec<(i32, i32)>]) -> Option<MultiPolygon> {
     let mut polys = Vec::new();
     ring_set_polygons(rings, &mut polys);
@@ -194,14 +187,11 @@ fn parts_multilinestring(parts: &[Vec<(i32, i32)>]) -> Option<MultiLineString> {
 }
 
 /// Dissolves several features' polygon rings into one, so overlapping
-/// no-coverage claims blend once under MapLibre's per-feature fill instead of
-/// compositing darker per claim — see docs/architecture/coverage-masking.md.
-/// `None` on failure; callers must keep the originals (a dropped claim shows
-/// basemap through it, the one direction this must never fail in).
+/// no-coverage claims blend once under MapLibre's per-feature fill. `None` on
+/// failure; callers must keep the originals, or a claim would be lost.
 pub(super) fn dissolve(features: &[Vec<Vec<(i32, i32)>>]) -> Option<Vec<Vec<(i32, i32)>>> {
-    // One `unary_union` over all claims' polygons merges overlaps AND resolves
-    // the self-touching rings our own tile-rect clipping produces — no separate
-    // repair pass, unlike the old GEOS `buffer(0)`/`unary_union` two-step.
+    // One `unary_union` over all claims' polygons merges overlaps and resolves
+    // the self-touching rings our own tile-rect clipping produces.
     let mut polys: Vec<Polygon> = Vec::new();
     for rings in features {
         ring_set_polygons(rings, &mut polys);
@@ -263,19 +253,17 @@ fn multiline_parts(ml: &MultiLineString, out: &mut Vec<Vec<(i32, i32)>>) {
 }
 
 impl TileMask {
-    /// The union of `covers`' coverage over tile `zoom`/`x`/`y`, in
-    /// tile-local MVT coordinates. `None` when they cover nothing here —
-    /// which is the signal to skip masking entirely rather than to mask
-    /// with an empty geometry.
+    /// The union of `covers`' coverage over tile `zoom`/`x`/`y`, in tile-local
+    /// MVT coordinates. `None` when they cover nothing here, which tells the
+    /// caller to skip masking.
     pub fn new(covers: &[&Coverage], zoom: u8, x: u32, y: u32) -> Option<TileMask> {
         if covers.is_empty() || (zoom as u32) > COORD_ZOOM_LEVEL {
             return None;
         }
         let n = 1i64 << zoom;
         // Each cell's region (coverage ∩ tile), collected and dissolved at the
-        // end. A single `unary_union` over the lot is both the union across
-        // cells and the final repair pass — cheaper and more robust than
-        // folding pairwise.
+        // end: one `unary_union` is both the union across cells and the repair
+        // pass, and cheaper than folding pairwise.
         let mut regions: Vec<Polygon> = Vec::new();
         for cov in covers {
             let ext = &cov.extent;
@@ -311,10 +299,11 @@ impl TileMask {
                 let clipped = ring_to_tile(ring, origin, zoom, &BUFFERED_RECT);
                 let a2 = signed_area2(&clipped);
                 if clipped.len() < 3 || a2 == 0 {
-                    // Collapsed under integer rounding to the MVT grid. A dropped
-                    // NEGATIVE (declared-uncovered) ring must still remove the one
-                    // point it rounds to, or coverage over-claims ground the cell
-                    // declared it doesn't chart — see coverage-masking.md (kkkqkumv).
+                    // Collapsed under integer rounding to the MVT grid. A
+                    // dropped negative (declared-uncovered) ring must still
+                    // remove the one point it rounds to, or the mask would
+                    // delete another chart's object that shows through the
+                    // hole.
                     if signed_area2_world(ring) < 0 {
                         if let Some(square) = minimal_hole_square(ring, origin, zoom) {
                             subs.push(square);
@@ -349,9 +338,8 @@ impl TileMask {
         if geom.0.is_empty() {
             return None;
         }
-        // `bounding_rect` gives the envelope bounds directly, so no envelope
-        // geometry is built just to read four numbers off it. A mask whose
-        // bounds cannot be read is skipped (no mask), the safe direction.
+        // A mask whose bounds cannot be read is skipped (no mask), the safe
+        // direction.
         let bb = geom.bounding_rect()?;
         Some(TileMask {
             bbox: (
@@ -371,9 +359,9 @@ impl TileMask {
     /// It only matters for polygons, where it decides between a true partial
     /// cut and the all-or-nothing rule — see [`OUTLINED_AREA_LAYERS`].
     ///
-    /// The bbox tests before each boolean are what makes this affordable:
-    /// most features of a masked cell are nowhere near the finer cell's
-    /// footprint and are returned untouched.
+    /// The bbox tests before each boolean keep this affordable: most features
+    /// of a masked cell are nowhere near the finer cell's footprint and are
+    /// returned untouched.
     pub(super) fn subtract_geometry(&self, layer: &str, geom: MvtGeometry) -> Option<MvtGeometry> {
         Some(match geom {
             MvtGeometry::Points(pts) => {
@@ -414,20 +402,17 @@ impl TileMask {
                     parts_multilinestring(&parts),
                     "line feature had no usable part",
                 ) else {
-                    // construction failed — keep the original rather than
-                    // silently drop chart data (fail safe)
+                    // construction failed: keep the original rather than
+                    // silently drop chart data
                     return Some(MvtGeometry::Lines(parts));
                 };
-                // `clip(_, invert=true)` keeps the part of the line OUTSIDE the
-                // mask — the line difference. Drawing a line twice is a cosmetic
-                // bug; not drawing it is a safety one, so if the clip returns
-                // nothing but the geometry was non-degenerate we still let the
-                // empty result stand only when it is genuinely all inside.
+                // `clip(_, invert=true)` keeps the part of the line outside the
+                // mask.
                 let clipped = self.geom.clip(&ml, true);
                 let mut out = Vec::new();
                 multiline_parts(&clipped, &mut out);
                 if out.is_empty() {
-                    return None; // genuinely all inside the finer cell
+                    return None; // all inside the finer cell
                 }
                 MvtGeometry::Lines(out)
             }
@@ -459,17 +444,17 @@ impl TileMask {
                     ring_set_multipolygon(&rings),
                     "polygon feature had no usable ring",
                 ) else {
-                    // construction failed — keep the original (fail safe)
+                    // construction failed: keep the original
                     return Some(MvtGeometry::Polygons(rings));
                 };
-                // A partial difference closes its surviving ring with a NEW
+                // A partial difference closes its surviving ring with a new
                 // straight edge along the mask boundary, which reads as a
-                // fabricated charted limit for stroked classes (#sttooosq) —
-                // see docs/architecture/coverage-masking.md. [`OUTLINED_AREA_LAYERS`]
-                // stays all-or-nothing; everything else is cut for real.
+                // charted limit where rings are stroked.
+                // [`OUTLINED_AREA_LAYERS`] stay all-or-nothing; everything else
+                // is cut.
                 let diff = difference(&mp, &self.geom);
                 if diff.0.is_empty() {
-                    return None; // genuinely all inside the finer cell
+                    return None; // all inside the finer cell
                 }
                 if outline_symbolized(layer) {
                     return Some(MvtGeometry::Polygons(rings));
@@ -478,8 +463,8 @@ impl TileMask {
                 multipolygon_rings(&diff, &mut cut);
                 if cut.is_empty() {
                     // the difference was non-empty but every ring degenerated
-                    // on the way back to integer tile coordinates — keep the
-                    // original rather than lose a charted area (fail safe)
+                    // on the way back to integer tile coordinates: keep the
+                    // original rather than lose a charted area
                     return Some(MvtGeometry::Polygons(rings));
                 }
                 MvtGeometry::Polygons(cut)
@@ -521,10 +506,9 @@ impl TileMask {
     }
 }
 
-/// Do the two coverage world extents overlap? Extents are a *superset* of the
+/// Do the two coverage world extents overlap? Extents are a superset of the
 /// rings, so a false "overlap" only costs a wasted boolean and a false "no
-/// overlap" is impossible for genuinely overlapping rings — the safe direction
-/// for the fast path below. Invalid extents (a coverage with no rings) never
+/// overlap" is impossible. Invalid extents (a coverage with no rings) never
 /// overlap.
 fn extents_overlap(a: &crate::coords::Extent, b: &crate::coords::Extent) -> bool {
     if !a.valid || !b.valid {
@@ -534,12 +518,10 @@ fn extents_overlap(a: &crate::coords::Extent, b: &crate::coords::Extent) -> bool
 }
 
 /// Does `cov` keep any renderable ground in tile `zoom`/`x`/`y` once `finer`
-/// coverage is subtracted — the per-region authority test selection runs
-/// beneath [`super::coverage_tile_state`]. Same region algebra [`TileMask`]
-/// cuts geometry by, so what selection keeps and what the cut draws agree by
-/// construction. Conservative in the SAFE direction: returns `true` (keep)
-/// unless fully masked is *provable* — over-claiming "masked" would drop real
-/// chart and leave a hole. See docs/architecture/coverage-masking.md.
+/// coverage is subtracted? Selection's per-region authority test, with the same
+/// region algebra [`TileMask`] cuts geometry by, so what selection keeps and
+/// what the cut draws agree. Returns `true` (keep) unless fully masked is
+/// provable: wrongly claiming "masked" would leave a hole in the chart.
 pub(crate) fn coverage_has_residual_in_tile(
     cov: &Coverage,
     finer: &[&Coverage],
@@ -547,9 +529,8 @@ pub(crate) fn coverage_has_residual_in_tile(
     x: u32,
     y: u32,
 ) -> bool {
-    // Fast path, no geometry: if no finer coverage's world extent even overlaps
-    // the candidate's, nothing finer can mask it anywhere, least of all in one
-    // tile. The common case on a real set, and the gate the hot loop leans on.
+    // Fast path, no geometry: if no finer coverage's world extent overlaps the
+    // candidate's, nothing finer can mask it anywhere. The common case.
     if !finer
         .iter()
         .any(|f| extents_overlap(&cov.extent, &f.extent))
@@ -557,8 +538,8 @@ pub(crate) fn coverage_has_residual_in_tile(
         return true;
     }
     // The candidate's own region in the tile. When it cannot be built as a
-    // polygon — coverage sub-unit at this zoom, or every ring clips away —
-    // nothing can be *proven* masked, so keep the cell (the safe direction).
+    // polygon (coverage sub-unit at this zoom, or every ring clips away)
+    // nothing can be proven masked, so keep the cell.
     let Some(cand) = TileMask::new(&[cov], zoom, x, y) else {
         return true;
     };
@@ -576,8 +557,7 @@ pub(crate) fn coverage_has_residual_in_tile(
     }
     // The candidate is bbox-enclosed by the finer coverage: pay for the one
     // difference. Non-empty residual ⇒ the candidate charts ground no finer
-    // cell does ⇒ keep. i_overlay resolves the self-touching rings rect
-    // clipping strands (see `difference`), so this is one infallible call.
+    // cell does ⇒ keep.
     !difference(&cand.geom, &mask.geom).0.is_empty()
 }
 
@@ -591,8 +571,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     const Z: u8 = 14;
-    // a patch of the Øresund off Helsingør, the tile the doubling was
-    // measured on
+    // a patch of the Øresund off Helsingør
     const LAT: f64 = 56.036;
     const LON: f64 = 12.615;
 
@@ -620,10 +599,9 @@ mod tests {
         )
     }
 
-    /// A regular n-gon approximating a circle, closed like `ring()`. Good
-    /// enough to tell "still curved" from "clipped along a straight line" —
-    /// exactness of the geographic circle does not matter, only that no
-    /// three consecutive points are ever collinear along the coverage seam.
+    /// A regular n-gon approximating a circle, closed like `ring()`. No three
+    /// consecutive points are collinear, which tells "still curved" from
+    /// "clipped along a straight line".
     fn circle(lat: f64, lon: f64, r: f64, n: usize) -> Vec<WorldXy> {
         (0..=n)
             .map(|i| {
@@ -634,8 +612,7 @@ mod tests {
     }
 
     /// A restricted-area-shaped polygon (S-52 draws RESARE's own ring as a
-    /// dashed boundary line, aidsHazards.ts) straddling the harbour cell's
-    /// coverage boundary — the repro shape for backlog #sttooosq.
+    /// dashed boundary line) straddling the harbour cell's coverage boundary.
     fn resare(lat: f64, lon: f64, r: f64) -> Feature {
         let mut attrs = BTreeMap::new();
         attrs.insert("CATREA".to_string(), AttrValue::Int(1));
@@ -650,8 +627,8 @@ mod tests {
         )
     }
 
-    /// A depth contour running west→east across the whole patch — the line
-    /// both cells generalize and both used to draw.
+    /// A depth contour running west→east across the whole patch, the line both
+    /// cells generalize.
     fn depcnt(lat: f64, w: f64, e: f64) -> Feature {
         let mut attrs = BTreeMap::new();
         attrs.insert("VALDCO".to_string(), AttrValue::Float(10.0));
@@ -666,9 +643,8 @@ mod tests {
         )
     }
 
-    /// A depth-area-shaped polygon — same circle as [`resare`], but in a class
-    /// nothing in the style strokes (chartStyle.ts gives DEPARE a `fill` and no
-    /// edge layer). The counterpart shape: this one MUST be cut for real.
+    /// A depth-area-shaped polygon: same circle as [`resare`], but in a class
+    /// the style does not stroke, so this one must be cut.
     fn depare(lat: f64, lon: f64, r: f64) -> Feature {
         let mut attrs = BTreeMap::new();
         attrs.insert("DRVAL1".to_string(), AttrValue::Float(5.0));
@@ -684,9 +660,8 @@ mod tests {
         )
     }
 
-    /// An M_COVR whose ring is an arbitrary polygon, not a rectangle — so the
-    /// coverage it yields is a real declaration and not
-    /// [`Coverage::is_extent_box`].
+    /// An M_COVR whose ring is an arbitrary polygon, not a rectangle, so its
+    /// coverage is a real declaration and not [`Coverage::is_extent_box`].
     fn m_covr_ring(catcov: i64, ring: Vec<WorldXy>) -> Feature {
         let mut attrs = BTreeMap::new();
         attrs.insert("CATCOV".to_string(), AttrValue::Int(catcov));
@@ -701,8 +676,7 @@ mod tests {
         )
     }
 
-    /// A rectangular depth area, in the fill-only class the style never
-    /// strokes — the base fill whose absence reads as no chart data at all.
+    /// A rectangular depth area, in a fill-only class.
     fn depare_rect(s: f64, n: f64, w: f64, e: f64) -> Feature {
         let mut attrs = BTreeMap::new();
         attrs.insert("DRVAL1".to_string(), AttrValue::Float(5.0));
@@ -738,23 +712,15 @@ mod tests {
             .min()
     }
 
-    /// REPRO (#ymwnqnmr, reported from the boat): where two chart sets overlap
-    /// the tile came out with NO base fill at all, and because no-coverage is
-    /// deliberately unpainted the mariner saw the OSM basemap through it.
+    /// Two overlapping chart sets. The finer cell declares its coverage as one
+    /// extent rectangle (as freenauticalchart cells do) while its geometry
+    /// stops at a border; the coarser cell declares a ring that follows the
+    /// border and charts the far side. The box must not silence or mask the
+    /// ring cell.
     ///
-    /// The shape, from the real union tile 8/137/81: a freenauticalchart German
-    /// 1:90k cell declares its coverage as one extent RECTANGLE (all 314 of
-    /// them do) while its geometry stops at the DE/DK maritime boundary; the
-    /// o-charts Danish 1:180k cell beside it declares an 802-point ring that
-    /// follows that boundary and charts the water on the far side. Being
-    /// strictly finer, the German box both silenced the Danish cell in
-    /// `authority` and masked it in the cut — deleting 93% of its declared
-    /// coverage on that tile, on the strength of a claim its owner charts none
-    /// of. Nobody painted the wedge.
-    ///
-    /// Here: `boxy` declares the whole patch and charts only its eastern half;
+    /// Here `boxy` declares the whole patch and charts only its eastern half;
     /// `honest` declares a triangle in the west and charts it. The merged tile
-    /// must still have DEPARE west of where `boxy`'s data stops.
+    /// must have DEPARE west of where `boxy`'s data stops.
     #[test]
     fn a_bare_extent_box_does_not_delete_the_chart_beside_it() {
         use crate::mvt::merge::merge_tiles;
@@ -777,9 +743,9 @@ mod tests {
             "the repro needs a coverage that is nothing but the extent box"
         );
 
-        // The coarser cell that actually charts the west. Its ring is the same
-        // patch with one corner cut off — a real declaration rather than a
-        // bounding box, which is the whole of what tells the two apart.
+        // The coarser cell that charts the west. Its ring is the same patch
+        // with one corner cut off: a real declaration rather than a bounding
+        // box.
         let ring_with_a_corner_cut = vec![
             lat_lon_to_world(N, WEST),
             lat_lon_to_world(N, EAST - 0.004),
@@ -871,9 +837,8 @@ mod tests {
         )
     }
 
-    /// Total x-extent of a layer's line geometry, in MVT units — the thing
-    /// the user sees doubled, and unlike a vertex count it shrinks when a
-    /// line is merely truncated.
+    /// Total x-extent of a layer's line geometry, in MVT units. Unlike a vertex
+    /// count it shrinks when a line is truncated.
     fn line_span(tile: &[u8], layer: &str) -> i64 {
         let Ok(t) = decode_tile(tile) else { return 0 };
         let Some(l) = t.layer(layer) else { return 0 };
@@ -889,14 +854,10 @@ mod tests {
         span
     }
 
-    /// REPRO (backlog #59): around a harbour every coverage boundary crosses
-    /// the tile, so no cell is ever `Full`, whole-tile authority drops
-    /// nothing, and the coarse cell draws its DEPCNT straight through the
-    /// harbour cell's ground — a second generalization of the same contour.
-    /// Measured at Helsingør: five cells, five DEPCNT generalizations.
-    ///
-    /// The coarse cell must keep its contour *outside* the harbour cell's
-    /// coverage and lose it *inside*.
+    /// Around a harbour every coverage boundary crosses the tile, so no cell is
+    /// `Full` and whole-tile authority drops nothing. The coarse cell must keep
+    /// its contour outside the harbour cell's coverage and lose it inside, or
+    /// the same contour is drawn twice.
     #[test]
     fn a_coarse_cells_geometry_stops_where_a_finer_cell_charts() {
         let (x, y) = tile_xy();
@@ -954,8 +915,7 @@ mod tests {
     }
 
     /// The mask only ever removes. A cell with no finer cell under it is
-    /// untouched — byte-identical to an unmasked cut, so the finest cell of
-    /// every tile pays nothing at all.
+    /// byte-identical to an unmasked cut.
     #[test]
     fn no_finer_cell_means_no_mask_and_no_change() {
         let (x, y) = tile_xy();
@@ -969,22 +929,11 @@ mod tests {
         assert!(TileMask::new(&[], Z, x, y).is_none());
     }
 
-    /// REPRO (backlog #sttooosq): a RESARE-shaped circle captured only by the
-    /// coarse cell, straddling a harbour cell's coverage boundary elsewhere in
-    /// the same tile. `subtract`'s polygon branch used to run a plain
-    /// `difference`, whose surviving ring closes with a NEW edge exactly along
-    /// the mask boundary — dead straight, regardless of the original shape's
-    /// curvature. RESARE's own ring is what S-52 draws as the dashed boundary
-    /// (aidsHazards.ts `${cls}-bdy`), so that fabricated closing edge rendered
-    /// as a charted limit: an arc plus a straight chord across the circle,
-    /// right at the cell seam.
-    ///
-    /// Fixed direction: unlike a line feature's clip (truncate only, never
-    /// invent an edge), a polygon not *fully* superseded keeps its whole,
-    /// original, un-clipped shape rather than a partial difference. The only
-    /// case that still removes geometry is full containment (asserted by the
-    /// DEPCNT-doubling test above via `coverage_has_residual_in_tile`, and
-    /// unaffected by this fix).
+    /// A RESARE circle charted only by the coarse cell, straddling a harbour
+    /// cell's coverage boundary. RESARE's ring is drawn as a dashed boundary,
+    /// so a partial difference would add a straight chord along the cell seam
+    /// that reads as a charted limit. A stroked polygon that is not fully
+    /// superseded keeps its whole original shape.
     #[test]
     fn a_polygon_not_fully_superseded_keeps_its_true_shape_not_a_partial_clip() {
         let (x, y) = tile_xy();
@@ -995,9 +944,8 @@ mod tests {
             m_covr(1, 56.02, 56.05, 12.60, 12.63),
             resare(56.036, 12.6155, 0.008),
         ]);
-        // harbour cell: finer coverage over the eastern half only — no RESARE
-        // copy of its own, so the coarse cell is the *only* source of this
-        // object anywhere it charts.
+        // harbour cell: finer coverage over the eastern half only, with no
+        // RESARE copy of its own.
         let harbour = cell(vec![m_covr(1, 56.02, 56.05, 12.6155, 12.63)]);
         let harbour_cov = crate::coverage::cell_coverage(&harbour).unwrap();
 
@@ -1020,16 +968,12 @@ mod tests {
         );
     }
 
-    /// The counterpart, and the reason the rule above is now per-layer: the
-    /// SAME circle in a class the style never strokes (DEPARE — `fill` only,
-    /// no edge layer) IS cut for real. All-or-nothing here bought nothing and
-    /// cost a doubled fill wherever the coarse cell's area overlapped the
-    /// finer cell's own copy.
+    /// The counterpart: the same circle in a class the style never strokes
+    /// (DEPARE) is cut, so its fill is not doubled where the finer cell has its
+    /// own copy.
     ///
-    /// Asserted on the surviving ring's x-extent rather than a vertex count:
-    /// a real cut moves the eastern edge back to the harbour cell's coverage
-    /// boundary, while the old all-or-nothing behaviour leaves the circle's
-    /// full width untouched.
+    /// Asserted on the surviving ring's x-extent: a cut moves the eastern edge
+    /// back to the harbour cell's coverage boundary.
     #[test]
     fn a_fill_only_polygon_at_a_seam_is_cut_for_real() {
         let (x, y) = tile_xy();
@@ -1116,7 +1060,7 @@ mod tests {
     }
 
     /// A candidate wholly inside one finer cell's coverage charts nothing new
-    /// and is dropped — the one direction that removes a cell.
+    /// and is dropped.
     #[test]
     fn residual_candidate_inside_finer_is_dropped() {
         let (x, y) = tile_xy();
@@ -1170,10 +1114,9 @@ mod tests {
         ));
     }
 
-    /// Cross-tile determinism: the predicate depends only on (cov, finer, z, x,
-    /// y), so a candidate authoritative over ground straddling a tile boundary
-    /// is kept in *both* tiles, and one fully covered by a finer cell is
-    /// dropped in both — the seam-free-by-construction property.
+    /// The predicate depends only on (cov, finer, z, x, y), so a candidate
+    /// authoritative over ground straddling a tile boundary is kept in both
+    /// tiles, and one fully covered by a finer cell is dropped in both.
     #[test]
     fn residual_is_consistent_across_adjacent_tiles() {
         let (x, y) = tile_xy();

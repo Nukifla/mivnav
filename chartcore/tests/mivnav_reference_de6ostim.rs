@@ -1,24 +1,13 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §14's reference solver and `RouteResult`, on a REAL chart cell.
+//! The reference solver and `RouteResult`, on a real chart cell (DE6OSTIM):
 //!
-//! `mivnav::reference_route` runs the shipped `routing::artifact` fine
-//! search with `ArtifactParams::force_finest_resolution` forced on — a
-//! genuine finest-everywhere brute force, the oracle the §23 regression
-//! suite (commit 5c) measures the pipeline against. This file pins the
-//! reference solver and the `RouteResult` type themselves on real
-//! DE6OSTIM data:
-//!
-//!  * `reference_route` returns a legal route and it really did run at
-//!    the finest chart rung (`searched_at_finest`) — 8 m without the
-//!    knob, 2 m with it, on this cell;
-//!  * a `RouteResult` assembled from a fine route plus the artifact's
-//!    §14 landmark bound has `best_known_lower_bound_mm ≤ route_cost_mm`
-//!    and a small, non-negative `optimality_gap` at the request's own
-//!    effective multiplier floor — the multiplier-aware bound, not the
-//!    5× loose raw one;
-//!  * the whole thing is direction-symmetric.
+//! * `reference_route` returns a legal route and ran at the finest chart rung
+//!   (`searched_at_finest`);
+//! * a `RouteResult` has `best_known_lower_bound_mm ≤ route_cost_mm` and a small,
+//!   non-negative `optimality_gap` at the request's own effective multiplier floor;
+//! * the result is the same in both directions.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -55,8 +44,8 @@ fn region_extent() -> Extent {
     Extent::new(e.xmin - pad, e.xmax + pad, e.ymin - pad, e.ymax + pad)
 }
 
-// (lon, lat) — the shared real points. CHANNEL_NORTH↔CHANNEL_SOUTH is the
-// west channel, the one substantial navigable stretch here at 1 m.
+// (lon, lat). CHANNEL_NORTH↔CHANNEL_SOUTH is the west channel, the one substantial
+// navigable stretch here at 1 m.
 const CHANNEL_NORTH: (f64, f64) = (11.3711, 53.9930);
 const CHANNEL_SOUTH: (f64, f64) = (11.3711, 53.9896);
 
@@ -75,12 +64,10 @@ fn params() -> ArtifactParams {
         required_air_draft_m: 0.0,
         lateral_margin_m: 0.0,
         endpoint_grace_radius_m: 150.0,
-        // Zero M_QUAL on this cell, so `full` closes the harbour — every
-        // routable test here uses `off` (v3 §25 open-decision-1).
+        // No M_QUAL on this cell, so `full` would close the harbour.
         catzoc_mode: CatzocMode::Off,
         allow_restricted_entry: false,
-        // reference_route forces this true regardless; false here proves
-        // that.
+        // `reference_route` forces this on whatever is passed.
         force_finest_resolution: false,
     }
 }
@@ -93,10 +80,7 @@ const M: f64 = 1.0;
 fn reference_route_runs_at_finest_and_is_legal() {
     let cells = [cell()];
 
-    // The plain search on this short passage now also runs at the finest
-    // rung (its tight first corridor attempt); it used to coarsen to 8 m
-    // (2 km pad + 900-cell cap). The knob still has to hold on its own:
-    // the reference is a genuine finest brute force either way.
+    // The plain search on this short passage also runs at the finest rung.
     let plain = artifact_route_lonlat(
         CHANNEL_NORTH.0,
         CHANNEL_NORTH.1,
@@ -161,11 +145,9 @@ fn route_result_off_real_data_has_a_small_non_negative_gap() {
     )
     .expect("fine route exists");
 
-    // The FINE-route bound is the straight-line great-circle distance at
-    // this request's effective multiplier floor (1.0 — no preference
-    // weight). The ALT landmark bound is NOT mixed in: it bounds the
-    // tile-centre topology cost, which the fine search beats by
-    // corner-cutting, so it is not a valid bound on the fine route.
+    // The fine-route bound is the straight-line distance at this request's effective
+    // multiplier floor. The landmark bound is not mixed in: it bounds the tile-centre
+    // topology cost, which the fine search can beat by cutting corners.
     assert_eq!(effective_min_multiplier(0.0), M);
     let straight_raw = straight_line_lower_bound_mm(CHANNEL_NORTH, CHANNEL_SOUTH, 0.2);
     let lb = straight_line_lower_bound_mm(CHANNEL_NORTH, CHANNEL_SOUTH, M);
@@ -185,13 +167,12 @@ fn route_result_off_real_data_has_a_small_non_negative_gap() {
         result.route_cost_mm
     );
     assert!(result.optimality_gap >= 0.0);
-    // This passage is nearly a straight line, so the multiplier-aware
-    // bound is tight and the gap is tiny. A regression that reinstated
-    // the raw 0.2 floor would push this toward ~4.
+    // This passage is nearly straight, so the multiplier-aware bound is tight. With the
+    // raw 0.2 floor the gap would be about 4.
     assert!(
         result.optimality_gap < 0.2,
         "optimality gap {:.3} is far larger than a near-straight passage should show — \
-         has the raw MIN_MULTIPLIER-floored bound crept back?",
+         is the raw MIN_MULTIPLIER-floored bound in use?",
         result.optimality_gap
     );
     assert!(
@@ -200,8 +181,7 @@ fn route_result_off_real_data_has_a_small_non_negative_gap() {
     );
     assert_eq!(result.verification_status, VerificationStatus::Verified);
 
-    // The ALT landmark bound bounds the TOPOLOGY cost (apples-to-apples
-    // with topology_route), not the fine route.
+    // The landmark bound bounds the topology cost, not the fine route.
     let alt = band.landmarks.lower_bound_mm(s, g);
     if let Some(t) = topology_route(&art.built, &band.portals, s, g, band_to_dm(REQUIRED_M)) {
         assert!(alt > 0, "ALT lower bound collapsed to 0 on a routable pair");

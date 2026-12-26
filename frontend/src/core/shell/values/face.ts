@@ -35,7 +35,7 @@ const oldest = (...ages: (number | null | undefined)[]): number | null => {
 
 /**
  * @param userAdded a value the user added themselves. It can never be urgent,
- *   whatever built it says.
+ * whatever built it says.
  */
 export function readFace(inst: Instrument, env: ValueEnv, userAdded = false): Face {
   // Nothing to tell right now (no route, no alarm): it keeps its place, empty.

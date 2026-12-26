@@ -23,8 +23,8 @@ export const isCompact = query("(max-width: 767px)");
 export const prefersReducedMotion = query("(prefers-reduced-motion: reduce)");
 
 /**
- * Live viewport size for `chrome/bands.bandCapacity`'s overflow estimate.
- * NOT a layout input: density is a setting, not a measurement (invariant #10).
+ * Live viewport size for `chrome/bands.bandCapacity`'s overflow estimate. Not a
+ * layout input: density is a setting, not a measurement.
  */
 export const viewport = (() => {
   const read = () => ({ width: window.innerWidth, height: window.innerHeight });

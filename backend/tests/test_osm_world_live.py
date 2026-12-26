@@ -1,17 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``RemoteArchive``/``OsmWorldLiveCache`` — the osm_world on-demand live
-tile fallback (jt rtmtmntz). Builds a real (tiny) PMTiles archive via
-chartcore's own writer — same fixture-building trick
-``tests/test_ingest_osm_world.py`` already uses — and reads it back through
-``RemoteArchive``'s HTTP-range-shaped ``fetch`` callable instead of a local
-mmap, so this asserts the remote reader decodes the exact same wire format
-``mivnav.charts.pmtiles.Archive`` does, not a hand-rolled expectation of it.
+"""``RemoteArchive``/``OsmWorldLiveCache`` — the osm_world on-demand live tile fallback.
+Builds a real (tiny) PMTiles archive with chartcore's own writer and reads it back
+through ``RemoteArchive``'s HTTP-range-shaped ``fetch`` callable, so the remote reader
+is tested on the wire format ``mivnav.charts.pmtiles.Archive`` reads.
 
-Deferring every ``mivnav`` import into each test body (not this module's
-top level) mirrors ``test_ingest_osm_world.py``'s own reasoning: importing
-``mivnav.config.model`` before ``mivnav.api.app`` has had a chance to load
-every feature front-to-back once can race an import cycle.
-"""
+``mivnav`` imports are deferred into each test body: importing ``mivnav.config.model``
+before ``mivnav.api.app`` can hit an import cycle. """
 
 from __future__ import annotations
 
@@ -68,9 +62,8 @@ def test_remote_archive_matches_local_archive_tile_data(tmp_path: Path):
 
 
 def test_remote_archive_memoises_header_root_and_leaves(tmp_path: Path):
-    """Repeated tile lookups must not re-fetch the header/root/leaf
-    directories — see the class docstring: a long-lived RemoteArchive pays
-    that cost once per directory, not once per tile."""
+    """A long-lived RemoteArchive fetches the header/root/leaf directories once each,
+    not once per tile."""
     from mivnav.features.osm_world.live import RemoteArchive
 
     path = tmp_path / "fixture.pmtiles"
@@ -90,10 +83,8 @@ def test_remote_archive_memoises_header_root_and_leaves(tmp_path: Path):
         await remote.tile_data(0, 0, 0)
         first_calls = len(calls)
         await remote.tile_data(0, 0, 0)
-        # The DATA fetch itself is never cached by RemoteArchive (that is
-        # OsmWorldLiveCache's disk-cache job, one layer up) — only ONE new
-        # fetch (the tile's own data range) should happen on the repeat
-        # lookup, not the header+root all over again.
+        # RemoteArchive never caches the tile data itself (OsmWorldLiveCache does, on
+        # disk), so the repeat lookup makes exactly one new fetch.
         assert len(calls) == first_calls + 1, "a repeat lookup must reuse the memoised header/root"
 
     asyncio.run(run())
@@ -103,12 +94,10 @@ def test_remote_archive_memoises_header_root_and_leaves(tmp_path: Path):
 
 
 def _transport_for(build_bytes: dict[str, bytes], *, fail_ranges: int = 0):
-    """A ``httpx.MockTransport`` handler serving a dict of {url: full_bytes}
-    over ``Range`` requests, like a real static-file host would. Optionally
-    fails the first ``fail_ranges`` DATA (non-HEAD) requests with a 503, to
-    exercise the retry/backoff path — a mutable call counter is exposed as
-    ``handler.calls`` so tests can assert on request volume (e.g. that a
-    memoised header/root/leaf is not re-fetched)."""
+    """A ``httpx.MockTransport`` handler serving a dict of {url: full_bytes} over
+    ``Range`` requests, like a static-file host. Fails the first ``fail_ranges`` data
+    (non-HEAD) requests with a 503, to exercise the retry/backoff path, and counts
+    requests in ``handler.calls``."""
     state = {"failed": 0}
     calls: list[httpx.Request] = []
 
@@ -239,10 +228,9 @@ def test_live_cache_falls_back_to_stale_tile_on_upstream_failure(tmp_path: Path,
 
 
 def test_live_cache_stops_asking_a_dead_upstream_and_answers_from_cache(tmp_path: Path, fixture_archive_bytes, monkeypatch):
-    """Offline (the boat's normal state at sea): the FIRST failure costs one
-    unreachable-host probe — not one per build date — and for
-    UPSTREAM_DOWN_RETRY_S after it every tile, cached or not, is answered
-    with no network attempt at all. Once that passes upstream is tried again."""
+    """Offline, the first failure costs one unreachable-host probe, not one per build
+    date, and for UPSTREAM_DOWN_RETRY_S after it every tile, cached or not, is answered
+    without a network attempt. Then upstream is tried again."""
     import asyncio
     from datetime import date
 
@@ -329,13 +317,9 @@ def test_live_cache_retries_a_transient_503_before_succeeding(tmp_path: Path, fi
 
 
 def test_evict_discards_a_stray_atomic_write_tmp_file_instead_of_crashing(tmp_path: Path):
-    """A crash/power-cut mid-``_atomic_write`` (a real boat-Pi failure mode,
-    not hypothetical) can leave a ``<y>.<pid>.tmp`` file behind — neither a
-    valid tile (``_is_tile_filename``) nor its ``.meta`` sidecar. ``_evict``
-    must not ``int()``-parse that name (a ``ValueError`` there used to
-    propagate out of ``tile()`` and 500 every live request once over
-    budget) — it should discard the stray file and keep evicting
-    normally."""
+    """A crash or power cut during ``_atomic_write`` can leave a ``<y>.<pid>.tmp`` file,
+    neither a tile (``_is_tile_filename``) nor its ``.meta`` sidecar. ``_evict`` must
+    discard it and carry on, not try to parse its name as an ``int()``."""
     from mivnav.features.osm_world.live import OsmWorldLiveCache
 
     cache_dir = tmp_path / "cache"
@@ -390,12 +374,8 @@ def test_live_cache_raises_when_no_build_resolves(tmp_path: Path):
 
 
 class _FixedDate:
-    """A stand-in for the ``date`` class binding ``date.today()`` to a fixed
-    value, for ``monkeypatch.setattr(live_mod, "date", _FixedDate(...))`` —
-    ``OsmWorldLiveCache._resolve`` calls ``date.today()`` off the module's
-    imported name, so patching that name is enough; everything else
-    (``timedelta`` arithmetic) still runs through the real ``datetime``
-    module untouched."""
+    """A stand-in for the ``date`` class with a fixed ``date.today()``, patched over the
+    name ``OsmWorldLiveCache._resolve`` uses."""
 
     def __init__(self, fixed):
         self._fixed = fixed

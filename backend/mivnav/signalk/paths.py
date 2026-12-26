@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Enumerating the boat's SignalK paths, for the dashboard widget picker.
-See docs/architecture/signalk-path-enumeration.md for why this needs the
-REST tree (not the delta stream) and the pure/IO split.
+
+Uses the REST tree, because the delta stream only carries subscribed paths.
 """
 
 from __future__ import annotations
@@ -29,9 +29,10 @@ _RESERVED_KEYS = frozenset(
 
 
 def flatten_self_tree(tree: Any, prefix: str = "") -> list[dict[str, Any]]:
-    """Flatten a SignalK v1 vessel tree to ``[{"path", "units"?}]``. Pure and
-    total: unexpected shapes yield fewer paths, never an error. See
-    docs/architecture/signalk-path-enumeration.md for the leaf rule."""
+    """Flatten a SignalK v1 vessel tree to ``[{"path", "units"?}]``. Pure and total:
+    unexpected shapes yield fewer paths, never an error. A leaf is a node with a
+    ``value``.
+    """
     out: list[dict[str, Any]] = []
     if not isinstance(tree, dict):
         return out

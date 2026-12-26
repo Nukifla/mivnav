@@ -31,7 +31,7 @@ class SPAFiles(StaticFiles):
 
     - Sends the ``.br``/``.gz`` the build wrote beside a file (vite.config.ts,
       ``precompress``) when the browser takes it: the JS is ~2.6 MB raw, and
-      compressing it per request would be the Pi's job.
+      compressing it per request would cost the server CPU.
     - ``/assets/*`` names carry a content hash, so those never need asking for
       again; index.html and sw.js are always revalidated, for PWA updates.
     - Sets ``Permissions-Policy`` for Local Network Access.

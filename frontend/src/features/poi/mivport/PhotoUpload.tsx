@@ -2,9 +2,9 @@
 // takes (./photo.ts) as soon as a file is picked, so the form can say what
 // will be sent; the time and position the camera recorded go along (the
 // position only if the skipper keeps it). Before the first upload on this
-// screen the skipper confirms the photo is their own and that it is
-// published under CC BY-SA 4.0 — after the poi-testclient's photo form.
-// The upload itself is queued on the boat like every other write.
+// screen the skipper confirms the photo is their own and that it is published
+// under CC BY-SA 4.0. The upload itself is queued on the server like every
+// other write.
 
 import { createSignal, For, Show, type Component } from "solid-js";
 import { Button } from "../../../core/ui/Button";

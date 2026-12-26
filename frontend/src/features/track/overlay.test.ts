@@ -1,13 +1,9 @@
 // The track overlay's data push: a MultiLineString of where the boat has been
-// (one line per unbroken stretch of record), and the cases with nothing to draw.
+// (one line per unbroken stretch of record), and the cases with nothing to
+// draw. A one-point track must give an empty collection: a one-coordinate
+// LineString is a geometry MapLibre accepts and renders as nothing.
 //
-// The interesting one is a ONE-POINT track. A boat that has reported a single
-// fix has no track yet, and a one-coordinate LineString is a geometry MapLibre
-// accepts and renders as nothing — so a bug that produced them would look
-// exactly like a working feature on a boat that had just been switched on.
-// This pins the explicit empty-collection branch instead.
-//
-// NB: needs `--conditions=browser` (`bun run test`) — see measure/overlay.test.ts.
+// NB: needs `--conditions=browser` (`bun run test`).
 
 import { describe, expect, test } from "bun:test";
 import type { Map as MLMap } from "maplibre-gl";

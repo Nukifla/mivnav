@@ -1,23 +1,20 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Exact squared-distance-to-nearest-blocked-cell over a row-major
-//! blocked mask — the basis of the fine search's soft shallow-water
-//! preference (`routing::artifact::search`) and of §8.2's portal-local
-//! `min_horizontal_width` (`crate::mivnav::portals`).
+//! Exact squared distance to the nearest blocked cell over a row-major mask:
+//! the basis of the fine search's soft shallow-water preference
+//! (`routing::artifact::search`) and of a portal's `min_horizontal_width`
+//! (`crate::mivnav::portals`).
 //!
-//! Felzenszwalb–Huttenlocher two-pass 1D-parabola-envelope transform
-//! ("Distance Transforms of Sampled Functions", 2012) — exact, not a
-//! chamfer approximation, and O(cols·rows): a 1D pass down every column,
-//! then a 1D pass across every row of THAT result. A few milliseconds at
-//! the fine search's hard grid cap, cheap enough to recompute per search.
+//! Felzenszwalb–Huttenlocher two-pass parabola-envelope transform ("Distance
+//! Transforms of Sampled Functions", 2012): exact and O(cols·rows), one pass
+//! down every column, then one across every row of that result.
 //!
-//! Cells are square (one `cell_size_m` for both axes), so this works in
-//! cell units and [`DistanceField::dist_m`] converts to metres at read
-//! time.
+//! Cells are square, so this works in cell units and [`DistanceField::dist_m`]
+//! converts to metres at read time.
 
-/// Squared distance (in CELL units) from every cell to the nearest
-/// blocked cell.
+/// Squared distance (in cell units) from every cell to the nearest blocked
+/// cell.
 pub(crate) struct DistanceField {
     cols: u32,
     rows: u32,
@@ -25,33 +22,21 @@ pub(crate) struct DistanceField {
 }
 
 impl DistanceField {
-    /// `None` when nothing is blocked at all — nothing for any cell to be
-    /// "close to", so the caller should skip the whole soft preference
-    /// (every edge unpenalized) rather than pay for an `O(cols*rows)`
-    /// pass whose answer would be "unboundedly far" for every cell
-    /// anyway. The common case: a route far from any hazard.
+    /// `None` when nothing is blocked at all, so the caller can skip the soft
+    /// preference instead of paying for the pass.
     ///
-    /// `blocked` is row-major, `cols * rows` entries. A slice that does
-    /// not match those dimensions exactly is handled rather than trusted
-    /// — a short one reads as free past its end (`get`-shaped, not a
-    /// panic), and only the first `cols * rows` entries of a long one
-    /// count towards "is anything blocked at all". Defensive only: no
-    /// caller in this crate passes a mismatched slice.
+    /// `blocked` is row-major, `cols * rows` entries. A short slice reads as
+    /// free past its end, and entries past `cols * rows` are ignored.
     pub(crate) fn from_blocked(cols: u32, rows: u32, blocked: &[bool]) -> Option<DistanceField> {
         let (cols, rows) = (cols as usize, rows as usize);
         if cols == 0 || rows == 0 || !blocked.iter().take(cols * rows).any(|&b| b) {
             return None;
         }
 
-        // A finite stand-in for "infinitely far", not `f64::INFINITY`:
-        // the classic transform subtracts two `f[·]` values when finding
-        // where two parabolas cross, and `INFINITY - INFINITY` is NaN,
-        // not a large positive number — two never-reached cells would
-        // silently poison the whole row/column. Any value strictly
-        // greater than the largest POSSIBLE real squared distance on this
-        // grid (`(cols-1)^2 + (rows-1)^2`) behaves identically to true
-        // infinity for every comparison this algorithm makes, without the
-        // NaN hazard.
+        // A finite stand-in for "infinitely far", not `f64::INFINITY`: the
+        // transform subtracts two samples, and `INFINITY - INFINITY` is NaN.
+        // Any value above the largest possible squared distance on this grid
+        // compares the same way.
         let sentinel = (cols * cols + rows * rows) as f64 + 1.0;
 
         // Column pass: transform each column (varying y) independently.
@@ -87,10 +72,8 @@ impl DistanceField {
         })
     }
 
-    /// Real-metre distance from grid cell `(x, y)` to the nearest blocked
-    /// cell. Out-of-range reads as `0.0` — treated as "at the boundary",
-    /// consistent with an off-grid-is-blocked
-    /// convention.
+    /// Ground metres from grid cell `(x, y)` to the nearest blocked cell. Out
+    /// of range reads as `0.0`: off-grid is blocked.
     pub(crate) fn dist_m(&self, x: i32, y: i32, cell_size_m: f64) -> f64 {
         if x < 0 || y < 0 || x as u32 >= self.cols || y as u32 >= self.rows {
             return 0.0;
@@ -101,12 +84,10 @@ impl DistanceField {
 }
 
 /// One dimension of the Felzenszwalb–Huttenlocher transform: given sampled
-/// values `f` (0.0 at a "source" position, `sentinel` everywhere else, or
-/// any other sampled function — this routine doesn't care which), returns
-/// `d[q] = min over p of (q-p)^2 + f[p]` for every `q` — the classic lower
-/// envelope of upward parabolas, one rooted at each sample, found in a
-/// single left-to-right sweep plus a single reconstruction pass, O(n)
-/// overall despite there being O(n²) candidate (p, q) pairs.
+/// values `f` (0.0 at a source, `sentinel` elsewhere, or any other sampled
+/// function), returns `d[q] = min over p of (q-p)^2 + f[p]` for every `q`: the
+/// lower envelope of upward parabolas, one rooted at each sample, found in one
+/// left-to-right sweep plus one reconstruction pass, O(n).
 fn distance_transform_1d(f: &[f64], sentinel: f64) -> Vec<f64> {
     let n = f.len();
     if n == 0 {
@@ -116,12 +97,10 @@ fn distance_transform_1d(f: &[f64], sentinel: f64) -> Vec<f64> {
         return vec![f[0]];
     }
 
-    // v[k]: the sample index owning the k-th parabola of the lower
-    // envelope, left to right. z[k]: the x-coordinate where the k-th and
-    // (k+1)-th parabolas cross (envelope boundaries); z[0] = -sentinel
-    // (every real q is to the right of it), the sentinel after the last
-    // written entry stands in for +infinity for the same NaN-avoidance
-    // reason `build` uses one at all.
+    // v[k]: the sample index owning the k-th parabola of the lower envelope,
+    // left to right. z[k]: the x-coordinate where the k-th and (k+1)-th
+    // parabolas cross; z[0] = -sentinel, and the sentinel after the last
+    // written entry stands in for +infinity.
     let mut v = vec![0usize; n];
     let mut z = vec![0.0f64; n + 1];
     let mut k = 0usize;
@@ -135,11 +114,9 @@ fn distance_transform_1d(f: &[f64], sentinel: f64) -> Vec<f64> {
             let s = ((f[q] + (q * q) as f64) - (f[vk] + (vk * vk) as f64))
                 / (2.0 * q as f64 - 2.0 * vk as f64);
             if s <= z[k] {
-                // This parabola is entirely shadowed by an earlier one —
-                // drop it and retry against the next one back. `k == 0`
-                // never enters this branch: `z[0] = -sentinel` and `s` is
-                // always finite (see the sentinel's own docs on why),
-                // so `s <= z[0]` is never true.
+                // This parabola is shadowed by an earlier one: drop it and
+                // retry against the one before. Never with `k == 0`: `z[0] =
+                // -sentinel` and `s` is always finite.
                 k -= 1;
                 continue;
             }
@@ -199,9 +176,9 @@ mod tests {
 
     #[test]
     fn distance_from_a_blocked_row_grows_linearly_away_from_it() {
-        // 5 wide, 9 tall, row y=4 (the middle) entirely blocked — like a
+        // 5 wide, 9 tall, row y=4 (the middle) entirely blocked, like a
         // straight coastline. Distance perpendicular to it should grow
-        // linearly with no lateral (x) dependence at all.
+        // linearly, whatever x is.
         let blocked: Vec<(u32, u32)> = (0..5).map(|x| (x, 4)).collect();
         let field = field(5, 9, &blocked).expect("a blocked row");
         for x in 0..5 {

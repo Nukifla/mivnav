@@ -42,7 +42,8 @@ describe("nearestPlace", () => {
   });
 
   test("does not name a point far from the nearest charted record", async () => {
-    // ~0.5° of latitude, ~55 km — well past the "honest to name" radius.
+    // ~0.5° of latitude, ~55 km: well past the radius within which a place
+    // names the tap.
     const got = await nearestPlace(
       POINT,
       fetchWith([fakeResult({ title: "Somewhere Else", lat: POINT.lat + 0.5, lon: POINT.lng })]),

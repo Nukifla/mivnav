@@ -7,12 +7,8 @@ chartcore := justfile_directory() / "chartcore"
 backend := justfile_directory() / "backend"
 frontend := justfile_directory() / "frontend"
 
-# Marks the last successful sync-chartcore. Lives under chartcore/target/,
-# which chartcore/.gitignore already excludes (`/target`) — jj respects
-# gitignore when snapshotting regardless of snapshot.auto-track (checked:
-# this repo has it at the default `all()`, not `none()`), so the stamp is
-# never a candidate for tracking. It's a build artifact, not source, so it
-# belongs next to cargo's own build output rather than in the source tree.
+# Marks the last successful sync-chartcore. A build artifact, so it lives under the
+# gitignored chartcore/target/.
 chartcore_stamp := chartcore / "target/.sync-chartcore-stamp"
 
 # The fixture cell and the archive the dev backend serves from.
@@ -24,17 +20,13 @@ pmtiles := backend / "data/US5OAKIQ.pmtiles"
 backend_port := "8000"
 frontend_port := "5173"
 
-# Deploy target (ssh destination) and the directory the repo (backend +
-# chartcore + the built frontend/dist) is rsynced into on the Pi, where it is
-# built natively with `uv sync`. `just deploy pi@boat.local` overrides the
-# target. The systemd unit hardcodes /home/pi paths, so change them together.
+# Deploy target (ssh destination; `just deploy pi@boat.local` overrides it) and the
+# directory on the Pi the sources are rsynced into and built in with `uv sync`.
 deploy_target := "pi@192.168.8.3"
 deploy_dir := "/home/pi/mivnav"
 
-# S-52 presentation-library commit fetched onto the Pi (buoys/lights symbology).
-# Defined in deploy/lib.sh (shared by both installers, which do the fetch); read
-# here only so `check-s52-sync` can hold it to
-# chartcore/src/s52/mod.rs::UPSTREAM_COMMIT.
+# S-52 presentation-library commit, defined in deploy/lib.sh. Read here only for
+# `check-s52-sync`.
 s52_commit := `grep -oP '^S52_COMMIT=\K[0-9a-f]+' deploy/lib.sh`
 
 _default:
@@ -78,14 +70,11 @@ dev-backend: sync-chartcore-if-stale (kill-port backend_port)
 dev-frontend: plugins-link (kill-port frontend_port)
     cd {{ frontend }} && bun run dev --port {{ frontend_port }}
 
-# Kill whatever is already bound to `port` — a previous `just dev`/
-# `dev-backend`/`dev-frontend` still running (or a stray process that
-# crash-orphaned) would otherwise make the new one fail to bind with
-# "address already in use" instead of just replacing it. `fuser`'s own
-# "nothing there" exit code is not a real error — `|| true` past it. The
-# brief sleep gives the kernel a moment to actually free the socket
-# before the new process tries to bind it; a plain SIGKILL is fine here
-# (these are throwaway dev processes, nothing to flush on the way out).
+# A dev server left running would make the new one fail with "address already
+# in use". `fuser` exits non-zero when nothing is there, hence `|| true`; the
+# sleep gives the kernel time to free the socket.
+
+# Kill whatever is bound to `port`.
 kill-port port:
     @fuser -k {{ port }}/tcp >/dev/null 2>&1 || true
     @sleep 0.3
@@ -96,22 +85,23 @@ kill-port port:
 # All verify gates.
 check: fmt-check check-s52-sync check-icons test-deploy test-chartcore check-backend-layering test-backend check-frontend check-frontend-layering test-frontend test-plugins
 
-# backend: the module-dependency chain (kernel < features < composition root)
-# is held by import-linter contracts in backend/.importlinter. A stray import up
-# the chain (kernel importing a feature, a feature importing the api root) fails.
+# Contracts in backend/.importlinter: kernel < features < composition root.
+
+# backend: no import up the module chain (import-linter).
 check-backend-layering:
     cd {{ backend }} && uv run lint-imports
 
-# frontend: core/** must never import features/**. dependency-cruiser enforces it
-# (config in frontend/.dependency-cruiser.cjs); `bun run check` runs it too.
+# Config in frontend/.dependency-cruiser.cjs; `bun run check` runs it too.
+
+# frontend: core/** never imports features/** (dependency-cruiser).
 check-frontend-layering:
     cd {{ frontend }} && bun run lint:boundaries
 
-# Guard against S-52 presentation-library commit drift. `deploy` fetches
-# `s52_commit` (deploy/lib.sh) onto the Pi, but chartcore compiled its symbol NAMES
-# against `UPSTREAM_COMMIT` (chartcore/src/s52/mod.rs) — if the two diverge the
-# Pi gets a symbology set whose names don't match the binary, a runtime mismatch
-# no other gate catches (only a "KEEP IN SYNC" comment held them together).
+# The installers fetch the S-52 files at `S52_COMMIT` (deploy/lib.sh), while
+# chartcore takes its symbol names from `UPSTREAM_COMMIT`
+# (chartcore/src/s52/mod.rs). If they differ, symbols go missing at runtime.
+
+# The S-52 commit in deploy/lib.sh matches chartcore's.
 check-s52-sync:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -122,9 +112,7 @@ check-s52-sync:
     fi
     echo "S-52 commit in sync ($rust)"
 
-# chartcore: rustfmt is clean (`just fmt` fixes). Stock rustfmt defaults — no
-# rustfmt.toml. `check` depends on this rather than `fmt` so a verify run
-# reports drift instead of rewriting the tree underneath you.
+# chartcore: rustfmt is clean (`just fmt` fixes it).
 fmt-check:
     cd {{ chartcore }} && cargo fmt --check
 
@@ -132,29 +120,26 @@ fmt-check:
 fmt:
     cd {{ chartcore }} && cargo fmt
 
-# chartcore: cargo test. Two passes: the default (gdal-free) build is what the
-# Pi wheel is compiled as (the S-57 reader is pure Rust and in it), and then
-# `--features s57-ingest`, which adds the GDAL-backed S-57 reader as an oracle
-# the pure one must match (`tests/s57_oracle.rs`).
+# The default build is what the Pi wheel uses (no GDAL). `s57-ingest` adds the
+# GDAL S-57 reader, which the pure Rust one must match (tests/s57_oracle.rs).
+
+# chartcore: cargo test, without and with `--features s57-ingest`.
 test-chartcore:
     cd {{ chartcore }} && cargo test
     cd {{ chartcore }} && cargo test --features s57-ingest
 
-# backend: uv run pytest (reinstalls chartcore first — see sync-chartcore).
-# Excludes the `crosscheck` marker (the weather plugin's live Open-Meteo
-# cross-check) — see check-crosscheck below and backend/pyproject.toml's addopts.
+# Leaves out tests marked `crosscheck` (addopts in backend/pyproject.toml).
+
+# backend: uv run pytest.
 test-backend: sync-chartcore-if-stale
     cd {{ backend }} && uv run pytest
 
-# weather plugin: the live Open-Meteo cross-check
-# (plugins/weather/backend/tests/test_weather_grid_crosscheck.py) —
-# NOT part of `just check`/`test-backend` (see there). Live network + a Node
-# subprocess, ~3 min: proves the .om decode port agrees with the ORIGINAL
-# @openmeteo/weather-map-layer JS, not just with itself. Needs a sibling
-# frontend checkout with node_modules installed (bun install) and `node` on
-# PATH; self-skips per-test if either is missing rather than failing.
+# Not part of `just check`: it needs the network, `node` on PATH and
+# frontend/node_modules (skips itself without them), and takes about 3 minutes.
+
+# Plugin test: check the .om decoder against the original JS on live Open-Meteo data.
 check-crosscheck: sync-chartcore-if-stale
-    cd {{ backend }} && uv run pytest -c pyproject.toml -m crosscheck ../plugins/weather/backend/tests/test_weather_grid_crosscheck.py
+    cd {{ backend }} && uv run pytest -c pyproject.toml -m crosscheck ../plugins/*/backend/tests
 
 # The chart symbols are what draw_icons.py draws.
 check-icons:
@@ -164,13 +149,10 @@ check-icons:
 check-frontend: plugins-link
     cd {{ frontend }} && bun run check
 
-# frontend: unit tests
-#
-# `bun run test`, NOT bare `bun test`: the script passes --conditions=browser.
-# Without it bun resolves solid-js's `node` export — the SSR build, where
-# createEffect never runs — so reactive tests either pass vacuously or, once
-# they assert an effect actually fired, fail against a gate that is testing the
-# wrong build entirely.
+# `bun run test`, not bare `bun test`: the script passes --conditions=browser.
+# Without it bun loads solid-js's server build, where effects never run.
+
+# frontend: unit tests.
 test-frontend:
     cd {{ frontend }} && bun run test
 
@@ -212,35 +194,21 @@ test-plugins: sync-chartcore-if-stale plugins-link
 
 # --- chartcore ---------------------------------------------------------
 
-# uv does NOT notice chartcore's Rust sources changing through the pyo3/maturin
-# path source, so without this the backend serves a stale module (AttributeError
-# on new functions). `dev`/`dev-backend`/`test-backend` depend on
-# sync-chartcore-if-stale (below) rather than this directly, so the ~7.5s
-# `uv sync --reinstall-package` cost is only paid when something actually
-# changed.
+# uv does not notice changes in chartcore's Rust sources, so without a forced
+# reinstall the backend runs a stale module (AttributeError on new functions).
+# The dev and test recipes use sync-chartcore-if-stale, which skips the
+# reinstall when nothing changed.
 
-# Rebuild the chartcore wheel the backend imports. Unconditional — this is
-# the escape hatch for when you don't trust (or want to bypass) the mtime
-# check below, e.g. after switching jj/git state in a way that leaves file
-# mtimes not reflecting content. Always runs the full sync; on success it
-# also refreshes the staleness stamp so an immediate sync-chartcore-if-stale
-# doesn't redundantly re-run it.
+# Rebuild the chartcore wheel the backend imports, always.
 sync-chartcore:
     cd {{ backend }} && uv sync --reinstall-package chartcore
     @mkdir -p {{ chartcore }}/target && touch {{ chartcore_stamp }}
 
-# Same effect as sync-chartcore, but skipped if nothing the built wheel
-# depends on has changed since the last successful sync. Compares mtimes of
-# the wheel's actual inputs — Rust sources, Cargo.toml (deps/features),
-# Cargo.lock (a dependency bump touches this without touching src/), and
-# pyproject.toml (maturin's build config, e.g. the `features` it builds
-# with) — against the stamp sync-chartcore leaves on success. Deliberately
-# NOT scoped to just chartcore/src/**/*.rs: missing an input here silently
-# reopens the stale-module footgun, so anything the build actually reads is
-# included even at the cost of an occasional unneeded sync. Excluded as
-# non-inputs: LICENSE, tests/, target/ (build output, not a build input).
-# No stamp yet, or any input newer than it, means fall through to a real
-# sync; otherwise skip.
+# Compares the wheel's inputs (Rust sources, CSV tables, Cargo.toml, Cargo.lock,
+# pyproject.toml) with the stamp sync-chartcore leaves. A missing input here
+# would leave the backend on a stale module.
+
+# Rebuild the chartcore wheel only if its inputs changed.
 sync-chartcore-if-stale:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -253,8 +221,7 @@ sync-chartcore-if-stale:
         just sync-chartcore
     fi
 
-# Re-ingest the fixture cell to the archive the dev backend serves (pure-Rust
-# S-57 reader; no GDAL needed).
+# Re-ingest the fixture cell into the archive the dev backend serves.
 ingest:
     cd {{ chartcore }} && cargo run --release --quiet --bin chartcore -- \
         ingest {{ cell }} -o {{ pmtiles }}
@@ -265,40 +232,21 @@ ingest:
 build: plugins-link
     cd {{ frontend }} && bun run build
 
-# Dump the backend's OpenAPI schema (no running server — imports
-# mivnav.api.app and calls .openapi() directly, see
-# backend/tools/dump_openapi_schema.py) to the gitignored JSON file `bun run
-# api` reads. Regenerate the committed frontend/src/api.generated.ts with:
+# Writes the gitignored JSON file `bun run api` reads; no running server needed.
+# To refresh the committed frontend/src/api.generated.ts:
 #   just openapi-schema && cd frontend && bun run api
-# `bun test` regenerates the schema itself to check for drift, so this
-# recipe is only needed to actually refresh api.generated.ts, not to verify it.
+# `bun test` makes its own copy of the schema to check for drift.
+
+# Dump the backend's OpenAPI schema.
 openapi-schema:
     cd {{ backend }} && uv run python tools/dump_openapi_schema.py {{ frontend }}/tools/openapi/schema.json
 
 # --- deploy (native arm64) ---------------------------------------------
 
-# Deploy mivnav to the boat's Pi NATIVELY — no Docker, no GDAL, no qemu.
-# See deploy/README.md for the rationale (#GD3) and the one-time
-# `just setup-pi-deps` (Rust + uv + a C compiler) prerequisite.
-#
-# Build strategy: the frontend is built on the DEV BOX (`bun run build` -> static
-# dist, no cross-arch issue — it's JS). The backend + chartcore SOURCE is rsynced
-# to the Pi and the chartcore wheel is built ON THE PI with `uv sync` (native
-# arm64, gdal-free — serve-time geometry is pure Rust, no C geometry lib).
-# On-device build, not cross-build:
-# an arm64 cross-build of the pyo3 wheel is fragile; the Pi has Rust + uv, so it
-# just builds there (~the #88 model).
-#
-# ONE service: the backend serves both the SPA (at /) and the API (under /api) on
-# :8230 directly (reaches SignalK at localhost:3000). An external reverse proxy
-# terminates HTTPS (e.g. https://nav.example.org) in front of it. See
-# deploy/mivnav.service. Native oexserverd (arm64) keeps the Pi's real o-charts
-# fingerprint — no Docker seat burn.
-#
-# Data lives in native host paths (/var/lib, /var/cache, /run, ~/.config/mivnav)
-# so a redeploy never wipes boat data. A default config is written only if the Pi
-# has none — a live config (and its sibling credentials.json) is NEVER touched.
-# Idempotent; safe to re-run.
+# Run `just setup-pi-deps` once first. The frontend is built here, the chartcore
+# wheel on the Pi (cross-compiling a pyo3 wheel for arm64 is fragile). Data and
+# config live outside the synced tree, and an existing config is never touched,
+# so this is safe to repeat. Details: deploy/README.md.
 
 # Ship the repo, build the wheel on the Pi, install the native service.
 deploy target=deploy_target: build
@@ -311,22 +259,10 @@ deploy target=deploy_target: build
     ssh "${target}" "mkdir -p '${dir}/deploy' '${dir}/frontend'"
     # Source needed to build the wheel + run the backend. Excludes protect the
     # Pi's own build output (chartcore/target, backend/.venv) from --delete.
-    # `backend/data/` is excluded too: the Pi's real data_root is the native
-    # host path in config.json (/var/lib/mivnav/charts, see mivnav.service),
-    # never this repo-relative dir — syncing it just pushed the dev box's own
-    # local fixtures/bakes onto the Pi's disk for no reason (confirmed: ~145
-    # MB of stray dev data on the boat, unused by the running service).
-    # MUST be anchored, and anchored to the FULL path: an unanchored `data/`
-    # matches a directory named `data` at ANY depth, which silently ate the
-    # whole `mivnav/data/` package (dataset provider/scheduler code, not a
-    # data dir at all) on every deploy — confirmed via rsync dry-run diff
-    # after the Pi ran for a day importing a stale mivnav/data/provider.py.
-    # But a leading `/` anchors at the root of the TRANSFER, and with two
-    # source args (`chartcore backend`) that root is the destination dir, not
-    # `backend/` — so the `/data/` this used to say matched `<dest>/data/`,
-    # which exists nowhere, and excluded nothing at all. Measured with
-    # `rsync --dry-run`: under `/data/` the bakes were still transferred;
-    # `/backend/data/` excludes them and still leaves `mivnav/data/` alone.
+    # `/backend/data/` holds dev fixtures; the Pi's data is in /var/lib/mivnav.
+    # Keep that path anchored and complete: a bare `data/` also matches the
+    # package `mivnav/data/`, and `/data/` matches nothing, because the leading
+    # `/` means the root of the transfer (here the destination dir).
     rsync -azP --delete \
         --exclude 'target/' --exclude '.venv/' --exclude '__pycache__/' --exclude '/backend/data/' \
         chartcore backend "${target}:${dir}/"
@@ -335,21 +271,15 @@ deploy target=deploy_target: build
     mkdir -p plugins
     rsync -azP --delete --exclude 'node_modules' --exclude '__pycache__/' --exclude 'frontend/' \
         --exclude '.git/' --exclude 'tests/' plugins "${target}:${dir}/"
-    # Only the built SPA, not the whole frontend tree. app.py resolves it at
-    # <repo-root>/frontend/dist (parents[3]); here that is ${dir}/frontend/dist.
+    # Only the built SPA, not the whole frontend tree.
     rsync -azP --delete frontend/dist "${target}:${dir}/frontend/"
     rsync -azP deploy/mivnav.service deploy/config.default.json deploy/install-service.sh deploy/lib.sh "${target}:${dir}/deploy/"
 
     echo "==> Building the wheel + venv on ${target} (uv sync) and installing the service"
-    # The on-Pi steps live in deploy/install-service.sh, shared with the
-    # build-on-the-Pi installer (deploy/install-from-source.sh), so the two
-    # can't drift; the steps release installs share too are in deploy/lib.sh.
+    # deploy/install-service.sh is shared with deploy/install-from-source.sh.
     ssh "${target}" "bash '${dir}/deploy/install-service.sh'"
 
-# One-time (needs sudo + network on the Pi): install the NATIVE build toolchain —
-# Rust (rustup), uv, and a C compiler (+ build-essential/pkg-config). No Docker,
-# no qemu, no GDAL. OpenPlotter's SignalK/node/Python are left alone. Idempotent:
-# a second run is a no-op. Run this BEFORE `just deploy`. Piped over ssh.
+# Needs sudo + network on the Pi. A second run is a no-op.
 
 # One-time: install the native build toolchain (Rust + uv + a C compiler) on the Pi.
 setup-pi-deps target=deploy_target:
@@ -364,9 +294,8 @@ setup-pi-deps target=deploy_target:
 # (see deploy/README.md, "Cutting a release"). This builds the same bundle
 # locally, for the host arch, to test the installer/updater with:
 #     deploy/install.sh --bundle chartcore/target/bundle/mivnav-<version>-<arch>.tar.gz
-# (Output goes under chartcore/target/, which is already gitignored.)
-# The wheel is built for THIS machine's glibc; CI builds it on Debian Bookworm
-# so it loads on the Pi — don't ship a bundle from here.
+# The wheel is built for this machine's glibc; CI builds it on Debian Bookworm so it
+# loads on the Pi. Don't ship a bundle from here.
 
 # Build a local release bundle (host arch) into chartcore/target/bundle/.
 bundle version="0.0.0-local":
@@ -381,10 +310,10 @@ bundle version="0.0.0-local":
     (cd "$(dirname "$out")" && sha256sum "$(basename "$out")" > SHA256SUMS)
     echo "==> $out (+ SHA256SUMS)"
 
-# Push main and publish a release: `just release` bumps the patch of the last
-# stable tag; `just release 0.4.0 "What's new."` picks the version and summary.
-# Moves `main` to the last commit (@-, the working copy must be empty), pushes
-# it, then tags and pushes `v<version>`.
+# `just release` bumps the patch of the last stable tag; `just release 0.4.0
+# "What's new."` picks the version and summary. The working copy must be empty:
+# `main` moves to @-, is pushed, then `v<version>` is tagged and pushed.
+
 # Push main and tag a release; CI builds and publishes it.
 release version="" summary="":
     #!/usr/bin/env bash

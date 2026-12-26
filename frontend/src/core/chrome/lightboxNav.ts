@@ -8,7 +8,7 @@ import { DRAG_SLOP_PX } from "../gesture";
  * back. A floor, not the whole rule — see {@link swipeStep}. */
 export const LIGHTBOX_SWIPE_PX = 48;
 
-/** …or this fraction of the stage width, whichever is SMALLER — so a narrow
+/** …or this fraction of the stage width, whichever is smaller — so a narrow
  * phone doesn't need a thumb-length sweep, and a wide desktop stage doesn't
  * page on a twitch. */
 export const LIGHTBOX_SWIPE_FRACTION = 0.2;
@@ -36,9 +36,9 @@ export function swipeThreshold(width: number): number {
 }
 
 /**
- * What a released drag of `(dx, dy)` means: `+1` next (finger went LEFT, the
+ * What a released drag of `(dx, dy)` means: `+1` next (finger went left, the
  * next photo comes in from the right), `-1` previous, `0` stay. Only a
- * predominantly HORIZONTAL drag pages — a vertical or diagonal-ish one is
+ * predominantly horizontal drag pages — a vertical or diagonal-ish one is
  * never read as a swipe.
  */
 export function swipeStep(dx: number, dy: number, width = 0): -1 | 0 | 1 {
@@ -47,7 +47,7 @@ export function swipeStep(dx: number, dy: number, width = 0): -1 | 0 | 1 {
   return dx < 0 ? 1 : -1;
 }
 
-/** Did the pointer move far enough that its trailing `click` is the END of a
+/** Did the pointer move far enough that its trailing `click` is the end of a
  * drag, not a tap? (A swipe that starts on the backdrop must not close it.) */
 export function isDrag(dx: number, dy: number): boolean {
   return Math.abs(dx) >= DRAG_SLOP_PX || Math.abs(dy) >= DRAG_SLOP_PX;

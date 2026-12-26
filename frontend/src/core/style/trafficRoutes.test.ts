@@ -5,14 +5,9 @@ import { trafficRoutesSymbolLayers } from "./trafficRoutes";
 import type { AddLayer, ChartLayer } from "./expr";
 import { DEFAULT_SETTINGS, type ChartSettings } from "./settings";
 
-// yxnrrtwk: TSSLPT's `sym` is either the vendored, chartcore-served
-// `TSS-arrow` (the ORIENT branch — real magenta warning artwork with no
-// theme awareness of its own) or `caution` (the no-ORIENT fallback, an
-// ordinary chartsymbols.xml sprite-sheet token, already palette-baked by
-// build-sprites.ts). Only the former needs the colour-override suffix; this
-// pins that the icon-image expression tells the two apart correctly instead
-// of either suffixing everything (breaking `caution`'s own icon lookup) or
-// suffixing nothing (the bug this task fixes).
+// TSSLPT's `sym` is either `TSS-arrow` (the ORIENT branch) or `caution` (the
+// no-ORIENT fallback). Only the former takes the colour-override suffix;
+// suffixing `caution` would break its icon lookup.
 
 function tsslptSymLayer(settings: ChartSettings = DEFAULT_SETTINGS): ChartLayer {
   let layer: ChartLayer | undefined;
@@ -47,25 +42,21 @@ describe("TSSLPT icon-image: TSS-arrow gets the day palette's own CHMGD hex", ()
   test("any other sym (the no-ORIENT `caution` fallback) is unaffected — no suffix, no chartcore address", () => {
     const layer = tsslptSymLayer();
     const id = evalIcon(layer.layout!["icon-image"], { sym: "caution" });
-    // The raw sym value, unwrapped: symbol ids are palette-neutral, so there
-    // is no prefix, and this branch is not routed through the colour-override
-    // address form at all — it takes the theme's icon ROLE table instead.
+    // Symbol ids are palette-neutral, so the raw sym value has no prefix, and
+    // this branch takes the theme's icon role table instead of a colour
+    // override.
     expect(id).toBe("caution");
   });
 
-  test.each(PALETTES)("every palette (%s) gets its OWN CHMGD hex, not just day", (palette) => {
-    // This address form carries its own RESOLVED colour, which chartcore
-    // applies before any role substitution (measured), so it stays the right
-    // way to ask for the palette's own CHMGD on a per-style-build basis —
-    // distinct from the theme's `warn-magenta` icon role, which is separately
-    // tunable and would be the wrong value here.
+  test.each(PALETTES)("every palette (%s) gets its own CHMGD hex, not just day", (palette) => {
+    // This address form carries its own resolved colour, which chartcore
+    // applies before any role substitution: the palette's own CHMGD, distinct
+    // from the theme's `warn-magenta` icon role, which is separately tunable.
     const layer = tsslptSymLayer({ ...DEFAULT_SETTINGS, palette });
     const id = evalIcon(layer.layout!["icon-image"], { sym: "TSS-arrow" });
     expect(id).toBe(`TSS-arrow,${s52ColourToHex(paletteColors(palette).CHMGD)}`);
-    // Never the dusk_/dark_ prefix scheme's id shape for this icon, on any
-    // palette — this address form's id must never start with a palette
-    // prefix, or atonIcons.ts's isAtonIconCandidate would reject it exactly
-    // like an ATON key and the icon would silently stop rendering.
+    // Never a palette-prefixed id: no such symbol exists, so the icon would not
+    // render.
     expect(id.startsWith("dusk_")).toBe(false);
     expect(id.startsWith("dark_")).toBe(false);
   });

@@ -1,20 +1,17 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Today's date for the install-period check (o-charts policy: a set may
-only be installed during its licence period — see ``install.py``).
+"""Today's date for the install-period check (o-charts policy: a set may only be
+installed during its licence period, see ``install.py``).
 
-The Pi on the boat has no RTC and usually no internet, so its clock may be
+A Raspberry Pi has no RTC and at sea usually no internet, so its clock may be
 anything. The rule, in order:
 
-1. The system clock, if it is synchronised (NTP, or chrony/gpsd feeding it
-   from the GPS — ``timedatectl``'s ``NTPSynchronized``, which reads the
-   kernel's sync flag, or systemd-timesyncd's marker file).
-2. The GPS: SignalK's ``navigation.datetime`` of the own ship, while its
-   fix is live.
+1. The system clock, if it is synchronised (NTP, or chrony/gpsd feeding it from the
+   GPS: ``timedatectl``'s ``NTPSynchronized``, or systemd-timesyncd's marker file).
+2. The GPS: SignalK's ``navigation.datetime`` of the own ship, while its fix is
+   live.
 3. The unsynchronised system clock, but only if it is plausible: not before
-   :data:`CLOCK_FLOOR` (this check was written then) nor before the newest
-   file in the set's own zip (o-charts built it, so it exists). This is the
-   weak case — a Pi restoring its last shutdown time (fake-hwclock) runs
-   *behind* — but it never accepts a clock that is provably wrong.
+   :data:`CLOCK_FLOOR` nor before the newest file in the set's own zip. This is the
+   weak case: a Pi restoring its last shutdown time (fake-hwclock) runs behind.
 4. Otherwise there is no date to trust and the install is refused.
 """
 

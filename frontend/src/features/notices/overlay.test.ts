@@ -118,9 +118,8 @@ describe("install", () => {
     const f = fakeMap();
     ensureNoticesLayers(f.map, "day");
     const byId = (id: string) => f.order.find((l) => l.id === id)!;
-    // User: "when i zoom out the icons disappear but are replaced by dots,
-    // im guessing they should just disappear" — nothing draws a point
-    // feature below the icon zoom (the outlines carry the zoomed-out view).
+    // Nothing draws a point feature below the icon zoom: no stand-in dots, the
+    // outlines carry the zoomed-out view.
     for (const l of f.order) {
       if (l.type === "circle" || l.type === "symbol") expect(l.minzoom ?? 0).toBeGreaterThanOrEqual(NOTICES_ZOOM.icons);
     }
@@ -322,8 +321,8 @@ describe("area portrayal: the chart's own boundary, no wash", () => {
   });
 
   test("the interior is a tap target through the invisible hit fill (areas only), the hatch is not", () => {
-    // User: "when clicking in the middle of a area the notice for mariners
-    // should also show up" — the provider ranks that hit area-tier.
+    // A tap in the middle of an area answers with its notice too; the provider
+    // ranks that hit area-tier.
     expect(NOTICES_QUERY_LAYER_IDS).toContain(NOTICES_AREA_HIT_LAYER_ID);
     expect(NOTICES_QUERY_LAYER_IDS).toContain(NOTICES_OUTLINE_LAYER_ID);
     expect(NOTICES_QUERY_LAYER_IDS).not.toContain(NOTICES_HATCH_LAYER_ID);
@@ -384,7 +383,7 @@ describe("area portrayal: the chart's own boundary, no wash", () => {
     );
   });
 
-  test("firing today keeps its hatch fill (user: \"the firing now can get the fill\")", () => {
+  test("firing today keeps its hatch fill", () => {
     expect(layer(NOTICES_HATCH_LAYER_ID).paint!["fill-pattern"]).toBe(noticeHatch("day"));
   });
 
@@ -495,7 +494,7 @@ describe("selected-notice highlight", () => {
   });
 
   test("the chart's own selection look: the same wash, halo and edge a tapped depth area gets", () => {
-    // User: "when clicked mark the whole area like when clicking on a depth area".
+    // The selected notice's whole area is marked, like a tapped depth area.
     const f = fakeMap();
     const ov = createNoticesOverlay({ enabled: () => false, features: () => PREPARED, highlight: () => selected });
     ov.ensure(f.map, ctxWith());

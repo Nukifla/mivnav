@@ -5,9 +5,9 @@
 // the plain-OSENC v201 record writer.
 
 //! Synthetic OSENC writer: emits minimal valid plain-SENC streams as a test
-//! fixture, so decoder/daemon/tiling paths are testable without o-charts
-//! credentials — including shapes `senc.py` itself never emits, to cover
-//! failure paths too.
+//! fixture, so the decoder, daemon client and tiler can be tested without real
+//! o-charts files. It also writes shapes `senc.py` never emits, to cover
+//! failure paths.
 
 use crate::coords::{lat_lon_to_world, sm_from_world, LLBox, WorldXy};
 

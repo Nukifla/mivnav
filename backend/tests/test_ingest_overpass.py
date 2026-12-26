@@ -1,22 +1,17 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The Overpass fetcher's HTTP contract, without touching the real API.
 
-Regression guard for the 406 bug: overpass-api.de's Apache front-end rejects a
-generic/library User-Agent (``python-httpx/…``, ``curl/…``, even
-``Mozilla/5.0``) with a bare HTTP 406, and answers the identical request 200
-once it carries an app-identifying UA. So the fetcher MUST send a descriptive
-User-Agent on the Overpass request; these tests pin that down with a
-``MockTransport`` so no network is hit.
-"""
+overpass-api.de rejects a generic or library User-Agent (``python-httpx/…``, ``curl/…``,
+``Mozilla/5.0``) with HTTP 406, so the fetcher must send one that names the app.
+Everything runs on a ``MockTransport``. """
 
 from __future__ import annotations
 
 import httpx
 import pytest
 
-# Before poi.overpass: importing it first walks into the mivnav.config <->
-# poi.config import cycle (it used to pass only when another test module
-# happened to import mivnav.config earlier in the run).
+# Before poi.overpass: importing that first walks into the mivnav.config <-> poi.config
+# import cycle.
 import mivnav.config  # noqa: F401
 from mivnav.features.poi import overpass
 from mivnav.features.poi.overpass import USER_AGENT, OverpassError, fetch_pois
@@ -46,15 +41,14 @@ def test_fetch_sends_a_descriptive_user_agent() -> None:
         elements = fetch_pois(http, BBOX)
 
     assert elements == CANNED["elements"]
-    # The exact value the proxy accepts — and, crucially, NOT the httpx default.
+    # The value the proxy accepts, not the httpx default.
     assert seen["ua"] == USER_AGENT
     assert "mivnav" in seen["ua"].lower()
     assert "python-httpx" not in seen["ua"].lower()
 
 
 def test_user_agent_overrides_a_client_default() -> None:
-    """Even a client whose default UA would be rejected must still send ours:
-    the header is set per-request, so the client's own default cannot leak."""
+    """The header is set per request, so the client's own default cannot leak."""
     seen: dict[str, str] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -114,7 +108,7 @@ def test_default_url_is_the_module_default(monkeypatch) -> None:
     assert seen["url"] == overpass.DEFAULT_OVERPASS_URL
 
 
-# --- transient-failure retry (the 504 bug) -------------------------------------
+# --- transient-failure retry ---------------------------------------------------
 #
 # The public Overpass instance 504s under load even for small queries that
 # succeed on retry. `_post_query` retries RETRYABLE_STATUS + transport errors
@@ -176,11 +170,9 @@ def test_transport_error_then_success_is_retried() -> None:
 # --- on_retry: the job-log wiring (mivnav.ingest.runner.IngestRunner._log) --
 
 def test_on_retry_is_called_with_a_message_for_each_retry() -> None:
-    """`on_retry` (the ingest job's log-appender hook) fires once per retried
-    attempt, with the same message `log.warning` records — the wiring
-    `PoiIngestRunner._bake` relies on to surface a 504/transport retry into
-    the polled job log. It must NOT fire for the final, unretried failure
-    (that is reported through the job's `error` state instead, not the log)."""
+    """`on_retry` (the ingest job's log hook) fires once per retried attempt, with the
+    message `log.warning` records. It must not fire for the final failure, which is
+    reported through the job's `error` state."""
     lines: list[str] = []
     handler, calls = _sequence_handler([504, 504, 200])
     with _client(handler) as http:
@@ -208,9 +200,9 @@ def test_on_retry_is_not_called_for_an_exhausted_final_failure() -> None:
 
 
 def test_a_runtime_error_remark_is_an_error_not_a_truncated_result() -> None:
-    """A query that hits its [timeout:]/memory limit still answers HTTP 200,
-    with the partial `elements` it had and the reason in `remark`. Returning
-    those would bake a silently truncated set; it must fail with the reason."""
+    """A query that hits its [timeout:]/memory limit still answers HTTP 200, with
+    partial `elements` and the reason in `remark`. That must fail with the reason, not
+    bake a truncated set."""
     body = {
         "elements": CANNED["elements"],
         "remark": 'runtime error: Query timed out in "query" at line 3 after 181 seconds.',
@@ -240,9 +232,9 @@ def test_a_small_bbox_is_one_tile_unchanged() -> None:
 
 
 def test_the_denmark_2026_box_splits_into_a_grid_that_covers_it_exactly() -> None:
-    """The user's "Denmark 2026" region (13.3 x 3.9 deg) — one query for it
-    ran ~180 s against Overpass's 180 s timeout. 4 x 2 tiles, each within the
-    limits, sharing edges, with the outer edges exactly the region's."""
+    """A large region (13.3 x 3.9 deg) would run into Overpass's 180 s timeout as one
+    query. 4 x 2 tiles, each within the limits, sharing edges, with the outer edges
+    exactly the region's."""
     box = (3.2485062, 54.3641714, 16.5106873, 58.260919)
     tiles = overpass.split_bbox(box)
     assert len(tiles) == 8
@@ -260,8 +252,8 @@ def test_the_denmark_2026_box_splits_into_a_grid_that_covers_it_exactly() -> Non
 
 # --- busy servers: long backoff, Retry-After, fallback servers -------------------
 #
-# Measured on the boat's Pi: one tile of a "Denmark" bake drew 504 on all 4
-# attempts of the old 5/10/20 s schedule, and the whole bake failed.
+# A busy server can answer 504 for longer than a short backoff lasts, and one failed
+# tile fails the whole bake.
 
 PRIMARY = "https://overpass-api.de/api/interpreter"
 FALLBACK = "https://overpass.example/api/interpreter"
@@ -365,8 +357,8 @@ def test_every_server_failing_names_them_all() -> None:
 
 
 def test_an_area_query_on_a_server_without_area_data_is_a_failure() -> None:
-    """A mirror without area data answers a country query with ZERO elements
-    and no error; that must not bake an empty country — it fails over."""
+    """A mirror without area data answers a country query with zero elements and no
+    error; that must fail over, not bake an empty country."""
     with_areas = {**CANNED, "osm3s": {"timestamp_areas_base": "2026-09-26T22:02:21Z"}}
 
     def handler(request: httpx.Request) -> httpx.Response:

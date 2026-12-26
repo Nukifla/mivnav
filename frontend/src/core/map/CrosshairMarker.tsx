@@ -1,20 +1,21 @@
-// The map crosshair ring, shared by MapView's markers (weather pin, go-to
-// pin).
+// The map crosshair ring, shared by MapView's markers.
 
 import type { Component } from "solid-js";
 import { MARKER_HALO } from "../style/colors";
 
-/** The four arm ticks of a crosshair, as one path — `inner` is the gap from
- * centre, `outer` the tip. Pure so the crosshair geometry lives in ONE place
- * instead of being re-typed at every marker. */
+/**
+ * The four arm ticks of a crosshair, as one path: `inner` is the gap from
+ * centre, `outer` the tip.
+ */
 const crossArms = (inner: number, outer: number): string => {
   const span = outer - inner;
   return `M0 -${outer}V-${inner}M0 ${inner}v${span}M-${outer} 0h${span}M${inner} 0h${span}`;
 };
 
-/** The map crosshair ring — one component for what was copy-pasted ~4x
- * (weather pin, go-to pin, measure reticle). Haloed ring + arm ticks; `pop`
- * gives it scale+fade-in on mount (index.css, reduced-motion aware). */
+/**
+ * The map crosshair ring: haloed ring + arm ticks. `pop` gives it a
+ * scale+fade-in on mount (index.css, reduced-motion aware).
+ */
 export const CrosshairMarker: Component<{
   /** svg width/height in px (viewBox is centred on 0). */
   px: number;
@@ -24,8 +25,10 @@ export const CrosshairMarker: Component<{
   outer: number;
   /** inner-stroke colour — accent or magenta. */
   color: string;
-  /** halo colour behind the ring, per palette — day white would dazzle at
-   * the near-black night chart. Defaults to day white. */
+  /**
+   * halo colour behind the ring, per palette: day white would dazzle on the
+   * night chart. Defaults to day white.
+   */
   halo?: string;
   haloWidth: number;
   innerWidth: number;

@@ -1,12 +1,10 @@
-// THE collision settings page — boat-wide (mivnav.collision.config.CollisionConfig),
-// because the alarm runs on the boat's server and is raised on SignalK for
-// every display at once (docs/architecture/cpa-backend.md). Every screen also
-// colours targets and draws CPA lines by these same thresholds, and follows
-// the same Off/Show/Tell and sound: they reach it in the SignalK snapshot
-// (`collisionSettings`). Same generated-boat-setting shape as `boat.tsx`'s nav
-// and `routing.tsx`'s declarations, under its own scope/group so feedback
-// lands here and nowhere else. The only per-device collision setting left is
-// whether the chart colours targets at all (`showAisRisk`, AisSection.tsx).
+// The collision settings page. Server settings
+// (mivnav.collision.config.CollisionConfig), because the alarm runs on the
+// server and is raised on SignalK for every display at once. Every screen
+// colours targets, draws CPA lines and sounds by them, from the SignalK
+// snapshot (`collisionSettings`). Under its own scope/group so feedback lands
+// here. The only per-device collision setting is whether the chart colours
+// targets at all (`showAisRisk`, AisSection.tsx).
 
 import ShieldAlert from "lucide-solid/icons/shield-alert";
 import { Show, type Component } from "solid-js";

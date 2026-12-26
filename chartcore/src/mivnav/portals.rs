@@ -1,223 +1,33 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §8.1's "portals: boundary crossings between components and tiles",
-//! and the start of §8.2's capacity.
+//! Portals: the navigable crossings between tiles, and how much each can carry.
 //!
-//! # What a portal is, concretely
+//! A portal is a maximal contiguous sub-run of a [`super::stitch::StitchRun`] where both
+//! sides are navigable at the given band. Both sides always share one
+//! [`super::topology::Components`] label. One run gives zero or more portals, and each
+//! seam gives two, one per direction.
 //!
-//! The doc names two things a portal marks a crossing OF — components
-//! and tiles — and this module builds the reading that makes both real
-//! without inventing a second graph on top of what Phase 2/3a already
-//! computed: a portal is one maximal run of a [`super::stitch::StitchRun`]
-//! where BOTH sides are navigable at the given band. Two consequences
-//! fall out of that directly:
+//! `max_draft` is the deepest point of the crossing, the maximum over member pairs of
+//! `min(depth_max)`. That is the figure the band labelling uses, so components connected
+//! at a band are usable at it; the fine search verifies the real depth.
 //!
-//! * It is always a TILE crossing, because it is always a sub-run of a
-//!   `StitchRun`, which only ever exists between two different tiles.
-//! * The two sides are always in the SAME [`super::topology::Components`]
-//!   label, because [`super::topology::union_stitch_run`] already unions
-//!   any such navigable pair — a portal never bridges two DIFFERENT
-//!   components (nothing in this architecture has a search that would
-//!   ever need to cross between two components at the SAME band; §9's
-//!   query is a search WITHIN one component). What it marks is the
-//!   ACCELERATION point for §12's corridor search: "here is a tile
-//!   boundary within this component, with this capacity" is exactly the
-//!   §8.2 scan §12 wants, instead of a per-cell rescan of `built.stitch`.
+//! # `min_horizontal_width`
 //!
-//! # Splitting a run into portals
+//! The diameter of the largest disc of navigable water centred on the crossing, from a
+//! distance transform over a local window. Portals are never dropped on it.
 //!
-//! A single `StitchRun` can be PARTIALLY navigable (a tile boundary
-//! where some of the run is open water and some is not). Portals are the
-//! maximal CONTIGUOUS sub-runs (in the run's own `expand()` walk order)
-//! where every pair is mutually navigable — one `StitchRun` can produce
-//! zero, one, or several portals.
-//!
-//! # Bidirectional, exactly like `StitchRun` itself
-//!
-//! `built.stitch` already carries every seam twice — once from each
-//! tile's own side (stitch.rs's documented judgment call: a lookup by
-//! `tile` id alone must work from either side without a second index).
-//! [`detect_portals`] walks every run, so one physical seam produces TWO
-//! `Portal`s, one per direction, mirroring that same convention rather
-//! than de-duplicating it away — a corridor search entering a tile needs
-//! to find "which portal did I just cross" by tile id symmetrically,
-//! same as `union_stitch_run` does for connectivity.
-//!
-//! # Capacity: `max_draft`, `min_horizontal_width`, `lower_bound_cost`, `touches_fairway`/`touches_tss`
-//!
-//! §8.2 lists `max_draft`, `max_air_draft`, `min_horizontal_width` and
-//! `lower_bound_cost` as this phase's capacity fields. All but
-//! `max_air_draft` are built here:
-//!
-//! * `max_draft` is the DEEPEST point of the crossing: the maximum over
-//!   member cell pairs of `min(depth_max)` across the pair. It used to
-//!   be the minimum of `depth_min` over every member — "never generous",
-//!   but it contradicted the band labelling, which calls a cell
-//!   navigable on `depth_max`: every crossing in a channel with shallow
-//!   margins (the whole Limfjord) read ~0 m, so components connected at
-//!   a band were unusable at that band and long routes found no path.
-//!   This layer is a guide; the fine search verifies real depth on
-//!   every leg, so a generous figure costs at most a refusal there.
-//! * `lower_bound_cost` turned out NOT to need the separate portal-to-
-//!   portal graph search this doc originally expected (§8.4's shortcuts
-//!   ARE built from exactly such a search, over the whole CHAIN a
-//!   `Shortcut` contracts) — a single PORTAL's own lower bound is just
-//!   the tile-to-tile distance heuristic every search at this layer
-//!   already computes per edge, cached here instead of recomputed on
-//!   every query. See [`Portal::lower_bound_cost_mm`]'s own docs for the
-//!   exact formula (identical to `Shortcut::lower_bound_mm`'s).
-//! * `min_horizontal_width` is the portal-local distance transform the
-//!   plan named — see the whole section below, which is where the real
-//!   design work of this field lives.
-//! * `max_air_draft` needs real `VERCLR` numbers, which `flags`' own
-//!   `FLAG_OVERHEAD` is explicitly a PRESENCE bit, not a value —
-//!   [`super::field`]'s own docs: "the artifact never knows the boat's
-//!   mast". A real number needs the semantics store this crate has not
-//!   built yet. Deferred, not guessed at.
-//!
-//! Alongside that (Phase 5 — "the cheapest phase", per the plan, since
-//! most of the underlying data already existed): [`Portal::touches_
-//! fairway`]/[`Portal::touches_tss`], read straight off the SAME per-cell
-//! `FLAG_FAIRWAY`/`FLAG_TSS` bits [`super::field::rasterize_tile`]
-//! already stamps for the fine search's own preference weights. This is
-//! NOT the semantics store `max_air_draft` above still needs — a boolean
-//! presence bit already lived on every cell; this phase's only new work
-//! is reading it once per crossing instead of once per fine-search cell.
-//! [`super::query::topology_route_with`] is what actually spends these —
-//! see its own docs for the cost model.
-//!
-//! # `min_horizontal_width`: how wide is the water AT this crossing
-//!
-//! The plan's own wording: "portal-local width via a Felzenszwalb–
-//! Huttenlocher distance transform — reusing
-//! `routing::distance_field::DistanceField` directly". Reusing
-//! the transform is the easy half; every real decision is about what to
-//! run it over and what to read out of it. Five, each resolved here and
-//! each revisitable on its own:
-//!
-//! **1. What the number MEANS.** `min_horizontal_width_dm` is the
-//! diameter of the largest disc of navigable water (at this band) that
-//! can be centred somewhere on this crossing: the classic medial-axis
-//! reading of a clearance field, and the one quantity a beam constraint
-//! actually wants ("can a hull this wide sit on this crossing at all").
-//! It is deliberately NOT the minimum over the crossing's own cells: a
-//! crossing spans the channel from bank to bank, so its END cells sit
-//! against the bank BY CONSTRUCTION and have ~zero clearance — a
-//! minimum would report ~one cell for every portal in the region and
-//! carry no information at all. The MAXIMUM over the crossing is the
-//! narrowest thing the crossing itself imposes, which is what §8.2 is
-//! after. It is also not the run's own cell count times a cell size:
-//! that overstates an OBLIQUE crossing (a channel meeting the seam at
-//! 45° has a seam run √2 times its real width) and ignores hazards that
-//! sit just off the seam but pinch the disc.
-//!
-//! **2. Where the number is READ.** At the crossing itself: the two
-//! window cell lines immediately either side of the seam, over the
-//! crossing's own along-seam extent. NOT swept up/downstream. A sweep
-//! (min over several offsets into each tile) was considered and
-//! rejected: a channel that BENDS just past the seam — extremely common
-//! in the real harbour geometry this artifact is built for — has an
-//! offset line that is entirely land inside the crossing's own along
-//! range, so a min-over-offsets would report ~zero width for a perfectly
-//! usable crossing. A pinch BETWEEN two seams is not this field's job
-//! and never was: §8.4's own rule is that "the topology is an
-//! acceleration structure and never overrides §5.2 or §16" — the exact
-//! verifier and (Phase 6) §12.4's local refinement are what enforce
-//! clearance along a real leg, at the real resolution.
-//!
-//! **3. The window.** A square-ish window centred on the crossing:
-//! `margin` fine cells beyond each end of the crossing's along-seam
-//! extent, and `margin` fine cells into EACH tile across the seam, where
-//! `margin = along_cells.clamp(8, 32)` and `along_cells` is the
-//! crossing's own length in fine cells. Sized off the portal's own run
-//! because the disc this measures is usually bounded by that run
-//! anyway — blocked ground is what ends a run, except where a run
-//! instead ends at a TILE CORNER, which is exactly the case the
-//! saturation below already handles by understating — so looking much
-//! further is measurably wasted work; floored at 8 cells so a
-//! one-cell crossing still gets a window with real geometry in it, and
-//! ceilinged at 32 cells to bound the per-portal cost (a whole-tile-edge
-//! crossing is `TILE_CELLS` = 256 cells long; at the ceiling its window
-//! is 320x64 cells, not 768x512). The ceiling is what makes the value
-//! SATURATING: the field is a truncated clearance, so
-//! `min_horizontal_width_dm` is exact up to the cap and reads "at least
-//! this wide" above it. The cap is `margin - 1 - sqrt(2)/2` cells of
-//! RADIUS, not a round `margin`, and the shortfall is not fudge: the
-//! window is centred on the SEAM while the cells it is read from are
-//! half a cell off it, so the window only provably contains every
-//! blocked cell within `margin - 1` cells of a crossing cell, and the
-//! half-diagonal is the same blocked-cell-footprint discount
-//! [`CELL_HALF_DIAGONAL`] applies everywhere else. Capping at a round
-//! `margin` instead would let a saturated reading exceed the true
-//! clearance by up to ~1.7 cells — small, but on the wrong side of a
-//! bound whose whole job is to never be generous. That cap is relative
-//! to the tile's own resolution, which is the right scale — a
-//! tile is fine because the ground under it is intricate (§4.3's
-//! triggers), and that is exactly where tens of metres of width matter;
-//! a 1024 m open-water tile saturates at kilometres, where nothing
-//! floats that cares.
-//!
-//! **4. The coarse/fine seam.** The window is rasterized at the FINER of
-//! the two tiles' `cell_world`, never the coarser: a coarse
-//! rasterization would smear a fine tile's real hazard away and
-//! OVERSTATE the channel, the one direction a safety-relevant capacity
-//! bound must never go. [`super::field::RegionLattice`]'s power-of-two
-//! guarantee is what makes this exact rather than approximate — every
-//! fine window cell nests wholly inside exactly one cell of whichever
-//! tile covers it, so sampling the coarse side is a replication, not a
-//! resample. The crossing's own along extent is taken as the
-//! INTERSECTION of the two sides' member ranges (i.e. the finer side's
-//! ground), which also makes the measurement identical for a seam's two
-//! directional `Portal`s — see `stitch.rs`'s bidirectional convention,
-//! and `both_directions_of_one_seam_measure_the_same_width` below.
-//!
-//! **5. What counts as BLOCKED.** Exactly what `components` already
-//! says: a window cell is free iff the cell covering it carries THIS
-//! portal's own component label. That is `bands::navigable` at this
-//! band (`label_band` labels every navigable cell and only those), so
-//! the width is the width of the channel *this band's* vessel can use —
-//! a shoal that a 3 m draft cannot cross does narrow the channel for it,
-//! and land-only would have overstated exactly that case. Requiring the
-//! SAME component additionally answers "whose water is this": a
-//! navigable pool on the far side of a spit is not this crossing's
-//! channel. Two consequences, both deliberately on the pessimistic side:
-//! ground covered by NEITHER of the two tiles (past a tile corner, or a
-//! third tile's) is treated as blocked, so a crossing whose channel
-//! continues into a diagonal neighbour reads NARROWER than it is; and a
-//! window cell only partly covered by a tile is blocked too. Both
-//! understate, never overstate. The optimism `bands.rs` documents for
-//! MIXED depth cells is inherited unchanged and is the one place this
-//! number can be generous — the same trade the components themselves
-//! already make, resolved by §16, not here.
-//!
-//! **Cost.** One transform per portal, bounded by the window ceiling
-//! rather than by how much coastline is nearby — the same property
-//! `routing::distance_field`'s own docs claim for its first
-//! consumer. Measured (release, the real DE6OSTIM region): ~500 µs per
-//! portal, essentially all of it the window fill plus the transform's
-//! own per-row/column allocations. Irrelevant beside `build_region`'s
-//! rasterization on the same input, and it rides on a walk that already
-//! exists — but it IS the dominant cost of this pass, so if a
-//! whole-chart-set build ever needs the time back, reusing one scratch
-//! buffer across portals (rather than allocating per portal) is the
-//! obvious lever, before anything cleverer.
-//!
-//! Finally, §8.3's demotion rule: a marginal-width portal is FLAGGED for
-//! query-time refinement, never rejected by the capacity scan.
-//! [`detect_portals`] therefore filters nothing on width — every portal
-//! it would have emitted before this field existed is still emitted,
-//! byte for byte, with a measured width attached. Nothing in the query
-//! path reads it yet (`topology_route_with` filters on
-//! `required_draft_dm` only); wiring a real beam threshold to it belongs
-//! with Phase 6's local refinement, which is what a demoted portal would
-//! be demoted TO.
-//!
-//! A `Portal` this phase produces is real and usable for `max_draft`
-//! feasibility, `min_horizontal_width` beam feasibility, an admissible
-//! cost lower bound, and fairway/TSS preference today; only
-//! `max_air_draft` belongs to a later, separately scoped commit, with
-//! its own real subsystem behind it.
+//! 1. It is the maximum over the crossing: the end cells sit against the bank and would
+//!    always read about zero.
+//! 2. It is read on the two cell lines either side of the seam only. A channel that
+//!    bends just past the seam would otherwise read as zero width.
+//! 3. The window reaches `along_cells.clamp(8, 32)` fine cells past the crossing. The
+//!    value saturates at the distance within which the window contains every blocked
+//!    cell; there it means "at least this wide".
+//! 4. The window uses the finer of the two tiles' cell size, because a coarser one could
+//!    overstate the channel.
+//! 5. A window cell is free only if it carries this portal's own component label. Ground
+//!    outside both tiles is blocked, which understates the width.
 
 use rayon::prelude::*;
 
@@ -236,12 +46,10 @@ use super::topology::{Components, NO_COMPONENT};
 /// labelling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Portal {
-    /// Canonical id — §13.1's "not an accident of build order", same
-    /// convention [`super::topology::Components`] already uses: assigned
-    /// by ascending lowest-member flat cell index.
+    /// Canonical id, assigned by ascending lowest-member flat cell index, as in
+    /// [`super::topology::Components`].
     pub id: u32,
-    /// The component both sides belong to (see the module docs for why
-    /// there is only ever one).
+    /// The component both sides belong to.
     pub component: u32,
     pub tile: u32,
     pub tile_start: u16,
@@ -249,98 +57,49 @@ pub struct Portal {
     pub neighbour_tile: u32,
     pub neighbour_start: u16,
     pub neighbour_end: u16,
-    /// Decimetres — see the module docs' capacity section. `u16::MAX`
-    /// (== [`super::format::DEPTH_NO_COVERAGE`]) never occurs: every
-    /// member cell is navigable at the band `components` was built for,
-    /// which already excludes the sentinel (`bands::navigable`'s own
-    /// defensive rule).
+    /// Decimetres; see the module docs. Never `u16::MAX`
+    /// ([`super::format::DEPTH_NO_COVERAGE`]), because every member cell is navigable.
     pub max_draft_dm: u16,
-    /// Decimetres — §8.2's own second capacity field: the DIAMETER of the
-    /// widest disc of band-navigable water that can be centred anywhere
-    /// on this crossing, i.e. how wide a hull this crossing admits at
-    /// all. See the module docs' `min_horizontal_width` section for the
-    /// full design (what it means, where it is read, the window, the
-    /// coarse/fine seam, and what counts as blocked) — everything below
-    /// is only the part a caller must not misread:
+    /// Decimetres: the diameter of the widest disc of band-navigable water that can be
+    /// centred on this crossing. See the module docs.
     ///
-    /// * **SATURATING, never a sentinel.** The measurement is truncated
-    ///   at a cap set by the window's own reach (below the window
-    ///   margin, not equal to it — see the module docs' design point 3),
-    ///   so a value at the cap means "at least this wide", not "exactly
-    ///   this wide"; `u16::MAX` likewise means "at least 6553.5 m" (a
-    ///   real reading on an open-water seam, NOT
-    ///   [`super::format::DEPTH_NO_COVERAGE`]'s no-data meaning — this
-    ///   field has no no-data value).
-    /// * **`0` means "not measurable here"**, which only a structurally
-    ///   broken tile entry (non-positive `cell_world`, a `rung` outside
-    ///   the resolution ladder, an absurd cell count) can produce — the
-    ///   same conservative direction `has_flag`'s crossing depth takes on a corrupt
-    ///   file, and safe precisely because nothing filters on this field
-    ///   (see the next point).
-    /// * **Nothing is rejected on it.** §8.3 demotes a marginal-width
-    ///   portal to query-time refinement rather than dropping it, so
-    ///   [`detect_portals`]'s own output is unchanged by this field
-    ///   existing.
+    /// * It saturates: a value at the window's cap, or `u16::MAX`, means "at least this
+    ///   wide". `u16::MAX` is not a no-data value here.
+    /// * `0` means "not measurable", which only a broken tile entry can produce.
+    /// * [`detect_portals`] never rejects a portal on it.
     pub min_horizontal_width_dm: u16,
-    /// Does ANY member cell on EITHER side of this crossing carry
-    /// [`super::format::FLAG_FAIRWAY`]? Read straight off the SAME bit
-    /// [`super::field::rasterize_tile`] already stamps from `RECTRC`/
-    /// `NAVLNE`/`DWRTPT`/marked-fairway geometry — no new classification,
-    /// just reused at this layer's own portal granularity. Used by
-    /// [`super::query::topology_route_with`]'s own soft-preference cost
-    /// (Phase 5, §21's "cheapest phase" per the plan — most of the
-    /// underlying data already existed). OR'd across the whole crossing
-    /// (not "every cell"): a portal is "in a fairway" if any part of it
-    /// is, matching the discount direction being the SAFE one to
-    /// over-apply (a route gets nudged toward a fairway a little too
-    /// eagerly, never AWAY from one it should have preferred).
+    /// Does any member cell on either side of this crossing carry
+    /// [`super::format::FLAG_FAIRWAY`]? Used by [`super::query::topology_route_with`]'s
+    /// soft-preference cost.
     pub touches_fairway: bool,
-    /// Same as [`Self::touches_fairway`], for [`super::format::FLAG_TSS`]
-    /// — a TSS-family zone this crossing should be soft-avoided through,
-    /// not the hard directional rule Phase 7 will eventually add.
+    /// Same as [`Self::touches_fairway`], for [`super::format::FLAG_TSS`]: a soft
+    /// avoidance. The directional rule is in [`super::directional`].
     pub touches_tss: bool,
-    /// Which connected piece of this tile's own band-navigable water the
-    /// crossing touches, numbered per tile (`0..`). The topology search's
-    /// node is `(tile, piece)`, not the tile: a tile split inside (Livø —
-    /// open water on two sides of a reserve) must not let a route enter
-    /// on one side and leave on the other. A tile whose pieces would not
-    /// fit [`MAX_PIECE`] is one piece, i.e. the old tile-as-node rule.
+    /// Which connected piece of this tile's band-navigable water the crossing touches,
+    /// numbered per tile (`0..`). The topology search's node is `(tile, piece)`, so a
+    /// route cannot enter a tile that is split inside on one side and leave on the
+    /// other. A tile with too many pieces for [`MAX_PIECE`] counts as one.
     pub piece: u16,
     /// [`Self::piece`] for the neighbour tile's side of the crossing.
     pub neighbour_piece: u16,
-    /// Millimetre fixed-point (§13.1), admissible LOWER bound on the real
-    /// cost of crossing this one portal — `heuristic_mm` at
-    /// `MIN_MULTIPLIER` (`routing::artifact::cost`) over
-    /// [`super::field::TileEntry::centre_distance_m`] between `tile` and
-    /// `neighbour_tile`, the IDENTICAL formula
-    /// [`super::shortcuts::Shortcut::lower_bound_mm`] already uses for a
-    /// whole contracted CHAIN of portals — see that field's own docs for
-    /// the full admissibility argument, which applies here unchanged:
-    /// `topology_route_with`'s own per-portal multiplier floors at
-    /// `MIN_MULTIPLIER`, which is what keeps this a true lower bound
-    /// against ANY [`super::query::TopologyWeights`] combination, today
-    /// or later. Of §8.2's own Portal capacity fields only
-    /// `max_air_draft` is still deferred (see the module docs' capacity
-    /// section).
+    /// Lower bound on the cost of crossing this portal, in fixed-point millimetres:
+    /// `heuristic_mm` at `MIN_MULTIPLIER` (`routing::artifact::cost`) over
+    /// [`super::field::TileEntry::centre_distance_m`], the same formula as
+    /// [`super::shortcuts::Shortcut::lower_bound_mm`]. It holds for any
+    /// [`super::query::TopologyWeights`], because the multiplier is floored at
+    /// `MIN_MULTIPLIER`.
     pub lower_bound_cost_mm: i64,
 }
 
-/// Every portal in `built`, for the SAME band `components` was labelled
-/// at ([`super::topology::label_band`]'s own return value — this
-/// function trusts it rather than re-deriving navigability, so passing a
-/// `Components` from a DIFFERENT band silently produces nonsense).
+/// Every portal in `built` for the band `components` was labelled at
+/// ([`super::topology::label_band`]). A `Components` from another band gives wrong
+/// portals without an error.
 ///
-/// Canonically numbered: sorted by each portal's own lowest-member flat
-/// cell index before assigning ids, exactly [`Components`]'s own
-/// convention.
+/// Ids are assigned after sorting by each portal's lowest-member flat cell index.
 pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Portal> {
-    // `components` is indexed by the SAME flat SoA order `built`'s own
-    // columns use, and `min_horizontal_width_dm`'s window samples it by
-    // that index — a mismatched length would read as "blocked" past the
-    // end and silently narrow every portal near it. `label.get()` keeps
-    // that from panicking; this makes it loud in tests instead. Same
-    // caller-bug-not-file-corruption reasoning `topology::label_band`'s
-    // own length debug_asserts already state.
+    // `components` is indexed in the same flat order as `built`'s columns. A length
+    // mismatch would silently narrow the portals near the end, so catch it in debug
+    // builds.
     debug_assert_eq!(components.label.len(), built.depth_min.len());
     let view = |tile: &TileEntry| ColumnCells {
         base: tile.payload_offset as usize,
@@ -354,15 +113,11 @@ pub fn detect_portals(built: &BuiltRegion, components: &Components) -> Vec<Porta
     })
 }
 
-/// The per-cell reads [`detect_portals`] makes, for ONE tile, by the
-/// cell's LOCAL index (`tile.index(col, row)`, i.e. global flat index
-/// minus `payload_offset`). Every read is defensive the way the flat-column
-/// reads it replaces were: out of range is [`NO_COMPONENT`] / `0`.
+/// The per-cell reads [`detect_portals`] makes for one tile, by the cell's local index
+/// (`tile.index(col, row)`). Out of range reads as [`NO_COMPONENT`] / `0`.
 ///
-/// The in-memory build reads straight out of the region's columns
-/// ([`ColumnCells`]); the bounded build ([`super::bounded`]) materialises
-/// one tile's band labelling at a time instead of a whole-region `u32`
-/// column, and serves the same reads from it.
+/// The in-memory build reads the region's columns ([`ColumnCells`]); the bounded build
+/// ([`super::bounded`]) materialises one tile at a time.
 pub(crate) trait TileCells: Sync {
     /// The cell's canonical component at this band, or [`NO_COMPONENT`].
     fn label(&self, local: usize) -> u32;
@@ -414,26 +169,13 @@ impl TileCells for ColumnCells<'_> {
 /// `[tile-side, neighbour-side]` member cell.
 pub(crate) type RawPortal = (Portal, usize, u32, [usize; 2]);
 
-/// Walk `runs` (whose first element is stitch run `run_ix0`) into raw
-/// portals. `view(tile_ix, tile)` supplies each run's two tiles' cells.
+/// Walk `runs` (whose first element is stitch run `run_ix0`) into raw portals.
+/// `view(tile_ix, tile)` supplies each run's two tiles' cells.
 ///
-/// `(Portal, lowest-member flat cell index, run index)`. `low` is the
-/// canonical sort key (§13.1); `run_ix` is the tiebreak that keeps the
-/// order a TOTAL one regardless of which worker finished first. `low` is
-/// unique within a run (consecutive groups are split by a flush, so their
-/// member cells never overlap), but a CORNER cell shared by two seams
-/// could be the `low` of a portal on each — so two entries can collide on
-/// `low` alone. The serial `for run in &built.stitch` loop this replaces
-/// broke that tie by append order, i.e. ascending run index; `(low,
-/// run_ix)` reproduces that exactly.
-///
-/// Each stitch run is otherwise walked independently — a run's open
-/// groups never reference another run's cells — so `rayon`'s
-/// `flat_map_iter` fans the walk out while keeping each run's own serial
-/// open-group state machine intact inside the closure. Byte-identical to
-/// the serial loop (`mivnav_persist_de6ostim.rs` pins the portals section
-/// round-trip on a real 52-tile cell), and walking the runs in several
-/// consecutive slices (the bounded build) concatenates to the same list.
+/// The lowest-member cell index is the sort key. A corner cell shared by two seams can
+/// be the lowest member of a portal on each, so the run index breaks the tie and the
+/// order is total whichever worker finishes first. Runs are independent, so walking them
+/// in parallel or in consecutive slices gives the same list.
 pub(crate) fn walk_runs<V, F>(
     tiles: &[TileEntry],
     runs: &[StitchRun],
@@ -471,15 +213,12 @@ where
                 neighbour.payload_offset as usize,
             );
 
-            // One open group at a time. Flushed whenever the walk hits a
-            // non-navigable, different-component, or (a corrupted file's)
-            // out-of-range pair, or at the run's own end.
+            // One open group at a time, flushed when the walk hits a non-navigable,
+            // different-component or out-of-range pair, or the run's end.
             let mut open: Option<OpenGroup> = None;
 
             for (a_idx, b_idx) in run.expand() {
-                // Shared with `topology::union_stitch_run` — see
-                // `resolve_run_pair`'s own docs for why a corrupted or
-                // version-skewed file must not panic here.
+                // A corrupted file must not panic here; see `resolve_run_pair`.
                 let Some((a, b)) =
                     resolve_run_pair(tile, run.side, neighbour, neighbour_side, a_idx, b_idx)
                 else {
@@ -508,12 +247,9 @@ where
                 );
                 let tss = has_flag(&tile_cells, &neighbour_cells, a_local, b_local, FLAG_TSS);
                 match &mut open {
-                    // Extend: this pair continues the current group.
-                    // Either side advancing by exactly one is a genuine
-                    // continuation — the coarse side can legitimately
-                    // repeat across several fine steps, per `expand()`'s
-                    // own grouped-pairing shape, so only ONE of the two
-                    // need move for this to still be the same crossing.
+                    // This pair continues the current group. The coarse side can repeat
+                    // across several fine steps, so only one of the two sides needs to
+                    // advance.
                     Some(g) if g.tile_end == a_idx || g.neighbour_end == b_idx => {
                         g.tile_end = a_idx + 1;
                         g.neighbour_end = g.neighbour_end.max(b_idx + 1);
@@ -545,12 +281,9 @@ where
         .collect()
 }
 
-/// §13.1's canonical order — "not an accident of build order" — then ids
-/// and pieces. Sort by `low` (unique within a run), then `run_ix` to break
-/// a cross-seam corner-cell tie the way the old serial append order did.
-/// The `id` is assigned only after this, so it is a pure function of the
-/// sorted position. `pieces(tile_ix, tile, refs)` is [`tile_pieces`] (or
-/// an equivalent — see [`assign_pieces`]).
+/// Put the portals in canonical order (lowest member, then run index), then assign ids
+/// and pieces. `pieces(tile_ix, tile, refs)` is [`tile_pieces`] or an equivalent (see
+/// [`assign_pieces`]).
 pub(crate) fn finish_portals<P>(
     tiles: &[TileEntry],
     mut raw: Vec<RawPortal>,
@@ -623,9 +356,9 @@ where
 /// Largest [`Portal::piece`] the record holds (12 bits).
 pub const MAX_PIECE: u16 = 0xFFF;
 
-/// The piece number of each `refs` member cell within `tile` — see
-/// [`assign_pieces`]. All zeros when the pieces would not fit
-/// [`MAX_PIECE`] (the tile then acts as one node, as before pieces).
+/// The piece number of each `refs` member cell within `tile` — see [`assign_pieces`].
+/// All zeros when the pieces would not fit [`MAX_PIECE`] (the tile then acts as one
+/// node).
 fn tile_pieces(tile: &TileEntry, cells: &dyn TileCells, refs: &[(usize, usize, bool)]) -> Vec<u16> {
     let (cols, rows) = (tile.cols as usize, tile.rows as usize);
     let base = tile.payload_offset as usize;
@@ -679,9 +412,7 @@ pub(crate) fn rank_pieces(keys: &[usize]) -> Vec<u16> {
 }
 
 /// Tag each of a run's `(portal, low)` results with the run's index, so
-/// `detect_portals`' final sort has a total order even though `rayon`
-/// finishes the runs in an arbitrary order. One concrete iterator type,
-/// so both of `flat_map_iter`'s exit paths agree.
+/// `detect_portals`' final sort has a total order.
 fn with_run_ix(
     v: Vec<(Portal, usize, [usize; 2])>,
     run_ix: u32,
@@ -689,10 +420,7 @@ fn with_run_ix(
     v.into_iter().map(move |(p, low, m)| (p, low, run_ix, m))
 }
 
-/// One in-progress portal, mid-walk — a named struct rather than a
-/// positional tuple specifically so a future edit swapping, say,
-/// `tile_end`/`neighbour_end` is a compile error (field name mismatch)
-/// rather than a silently-transposed value of the identical type.
+/// One in-progress portal, mid-walk.
 struct OpenGroup {
     tile_start: u16,
     tile_end: u16,
@@ -708,12 +436,7 @@ struct OpenGroup {
     touches_tss: bool,
 }
 
-/// Everything about the ONE [`StitchRun`] currently being walked that
-/// [`flush`] needs, resolved once per run instead of per group — a named
-/// bundle rather than five positional arguments, so that adding
-/// [`Portal::min_horizontal_width_dm`]'s own extra inputs (`components`,
-/// which the width window samples, and the neighbour's own side) did not
-/// turn `flush`'s four call sites into something unreadable.
+/// What [`flush`] needs about the [`StitchRun`] being walked, resolved once per run.
 struct RunCtx<'a> {
     /// `tile`'s and `neighbour`'s cells — the width window samples both.
     tile_cells: &'a dyn TileCells,
@@ -721,8 +444,7 @@ struct RunCtx<'a> {
     run: &'a StitchRun,
     tile: &'a TileEntry,
     neighbour: &'a TileEntry,
-    /// `run.side.opposite()` — which of `neighbour`'s own edges this run
-    /// lands on, per [`Side::opposite`]'s own docs.
+    /// `run.side.opposite()` — which of `neighbour`'s own edges this run lands on.
     neighbour_side: Side,
 }
 
@@ -756,48 +478,29 @@ fn flush(group: Option<OpenGroup>, ctx: &RunCtx, out: &mut Vec<(Portal, usize, [
 }
 
 // ---------------------------------------------------------------------------
-// §8.2's `min_horizontal_width` — the portal-local clearance transform.
-// Every judgment call below is argued in the module docs' own
-// `min_horizontal_width` section; the comments here only say what the
-// code does.
+// `min_horizontal_width`: the portal-local clearance transform, see the module docs
 // ---------------------------------------------------------------------------
 
-/// Window margin either side of the crossing, in FINE cells: the floor
-/// and ceiling on the crossing's own along-seam length (module docs,
-/// design point 3). The ceiling is also what makes
-/// [`Portal::min_horizontal_width_dm`] saturate — at
-/// `2 * (ceiling - 1 - CELL_HALF_DIAGONAL)` = 60.586 fine cells, not at
-/// a round `2 * ceiling`; the shortfall is the window's own guaranteed
-/// reach, derived where it is used rather than restated as a constant.
+/// Window margin either side of the crossing, in fine cells: the floor and ceiling on
+/// the crossing's along-seam length. The ceiling is what makes
+/// [`Portal::min_horizontal_width_dm`] saturate.
 const WIDTH_MARGIN_MIN_CELLS: i64 = 8;
 const WIDTH_MARGIN_MAX_CELLS: i64 = 32;
 
-/// Defensive ceiling on one window's cell count. Unreachable for any
-/// tile [`super::field::RegionLattice`] produces ([`super::field::
-/// TILE_CELLS`] = 256 caps a real crossing at a 320x64 window); real
-/// only for a corrupted or version-skewed tile index claiming a
-/// `cols`/`rows` in the tens of thousands, which must not turn into a
-/// gigabyte allocation.
+/// Ceiling on one window's cell count. Only a corrupted tile index can reach it (a real
+/// window is at most 320x64), and it must not turn into a gigabyte allocation.
 const WIDTH_WINDOW_MAX_CELLS: i64 = 1 << 20;
 
 /// Half the diagonal of one raster cell, in cells.
 ///
-/// [`DistanceField`] measures centre-to-centre, but a blocked cell is a
-/// whole cell of blocked GROUND, and every point of it lies within
-/// `sqrt(2)/2` of its own centre — so a disc of radius
-/// `dist - sqrt(2)/2` around a free cell's centre is guaranteed to touch
-/// no blocked cell's area at all, while `dist` itself is not. Subtracted
-/// rather than ignored for the same reason `MIN_MULTIPLIER` floors and
-/// "shallowest wins" exist in this crate: the whole point of a capacity
-/// bound is that it is never generous.
+/// [`DistanceField`] measures centre-to-centre, but a blocked cell's ground reaches up
+/// to `sqrt(2)/2` from its centre, so that much is subtracted to keep the width from
+/// being too generous.
 const CELL_HALF_DIAGONAL: f64 = std::f64::consts::SQRT_2 / 2.0;
 
-/// Which world axis runs ACROSS a seam, and which runs ALONG it.
-///
-/// A West/East seam is a vertical line: crossing it moves in world x,
-/// and the crossing's own extent runs in world y. North/South is the
-/// transpose. Naming the two roles (rather than branching on [`Side`]
-/// four times) is what lets one window builder serve both orientations.
+/// Which world axis runs across a seam, and which runs along it. For a West/East seam,
+/// across is world x and along is world y; North/South is the transpose. One window
+/// builder serves both.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SeamAxis {
     /// West/East seam: across = world x, along = world y.
@@ -837,10 +540,8 @@ impl SeamAxis {
     }
 }
 
-/// The world coordinate of `tile`'s own `side` edge — the seam line
-/// itself. Both directions of one seam necessarily produce the same
-/// number (one tile's East edge IS its eastern neighbour's West edge),
-/// which is half of why the two directional portals measure identically.
+/// The world coordinate of `tile`'s own `side` edge, i.e. the seam line. Both directions
+/// of a seam give the same number.
 fn seam_coord(tile: &TileEntry, side: Side) -> i64 {
     let cw = i64::from(tile.cell_world);
     match side {
@@ -851,7 +552,7 @@ fn seam_coord(tile: &TileEntry, side: Side) -> i64 {
     }
 }
 
-/// The world-unit ALONG range `[lo, hi)` that `tile`'s own edge cells
+/// The world-unit along range `[lo, hi)` that `tile`'s own edge cells
 /// `start..end` cover.
 fn along_range(tile: &TileEntry, side: Side, start: u16, end: u16) -> (i64, i64) {
     let cw = i64::from(tile.cell_world);
@@ -862,22 +563,14 @@ fn along_range(tile: &TileEntry, side: Side, start: u16, end: u16) -> (i64, i64)
     (origin + i64::from(start) * cw, origin + i64::from(end) * cw)
 }
 
-/// Which of `tile`'s four edges `neighbour` sits across, or `None` when
-/// the two are not edge-adjacent at all (a corrupted stitch table, or a
-/// caller pairing tiles that never shared a seam). The global tile
-/// lattice guarantees an adjacent neighbour's near edge coincides
-/// exactly with `tile`'s far edge, so comparing the two tiles' bounds
-/// against the shared coordinate is all this needs — a differently-sized
-/// neighbour on the resolution ladder still meets `tile`'s edge exactly,
-/// it just does not span the whole of it.
+/// Which of `tile`'s four edges `neighbour` sits across, or `None` when the two are not
+/// edge-adjacent. Adjacent tiles' edges coincide exactly on the lattice, so comparing
+/// bounds is enough.
 fn seam_side(tile: &TileEntry, neighbour: &TileEntry) -> Option<Side> {
     let t = tile.extent();
     let n = neighbour.extent();
-    // A real shared EDGE needs the OTHER axis's ranges to actually
-    // overlap, not merely touch at a corner: a neighbour that satisfies
-    // `n.xmin >= t.xmax` *and* `n.ymin >= t.ymax` shares only the SE
-    // corner point, no seam — return `None` there, as the doc promises,
-    // rather than reporting a seam that has zero length.
+    // A shared edge needs the other axis's ranges to overlap; tiles that touch only at a
+    // corner have no seam.
     let y_overlap = n.ymin < t.ymax && n.ymax > t.ymin;
     let x_overlap = n.xmin < t.xmax && n.xmax > t.xmin;
     if n.xmin >= t.xmax && y_overlap {
@@ -927,17 +620,11 @@ pub fn portal_crossing_samples(
     )
 }
 
-/// A representative world point for `portal`'s tile-boundary crossing:
-/// the midpoint of the crossing's own along-seam extent, sitting exactly
-/// on the shared seam line between [`Portal::tile`] and
-/// [`Portal::neighbour_tile`].
+/// A representative world point for `portal`'s crossing: the midpoint of its along-seam
+/// extent, on the seam line between [`Portal::tile`] and [`Portal::neighbour_tile`].
 ///
-/// This is the point [`super::refine::refine_demoted_route`] brackets a
-/// dense route around when it consumes
-/// [`super::query::TopologyRoute::demoted_portals`]. It does not need to
-/// be the exact narrowest point of the gap — only close enough to pick
-/// out which leg of the fine route crosses this demoted portal. `None`
-/// when either tile index is out of range, or the two tiles are not
+/// [`super::refine::refine_demoted_route`] uses it to find which leg of a route crosses
+/// the portal. `None` when either tile index is out of range or the tiles are not
 /// edge-adjacent (see [`seam_side`]).
 pub fn portal_crossing_point(built: &BuiltRegion, portal: &Portal) -> Option<WorldXy> {
     let tile = built.tiles.get(portal.tile as usize)?;
@@ -951,14 +638,10 @@ pub fn portal_crossing_point(built: &BuiltRegion, portal: &Portal) -> Option<Wor
     Some(WorldXy::new(clamp(x), clamp(y)))
 }
 
-/// Where on its seam a route should cross `portal`: the middle of the
-/// longest run of its deepest member cells (tile side, by `depth_min`,
-/// read through `depth_min_at`). [`portal_crossing_point`] is the middle
-/// of the whole crossing, which since a portal spans everything
-/// band-navigable (channel AND shallow margins) can sit in the shallows
-/// beside a dredged channel — the stitched route then has to visit it
-/// (Struer, 56.633 8.67). Falls back to [`portal_crossing_point`] when no
-/// member depth can be read.
+/// Where on its seam a route should cross `portal`: the middle of the longest run of its
+/// deepest member cells (tile side, by `depth_min`, read through `depth_min_at`). The
+/// middle of the whole crossing can lie in the shallows beside a dredged channel. Falls
+/// back to [`portal_crossing_point`] when no member depth can be read.
 pub fn portal_deep_point(
     built: &BuiltRegion,
     portal: &Portal,
@@ -1017,7 +700,7 @@ struct WidthWindow {
     /// World coordinate of the window's first cell, per axis role.
     across0: i64,
     along0: i64,
-    /// World units per window cell — the FINER tile's `cell_world`.
+    /// World units per window cell — the finer tile's `cell_world`.
     cell_world: i64,
     across_n: i64,
     along_n: i64,
@@ -1025,10 +708,8 @@ struct WidthWindow {
 }
 
 impl WidthWindow {
-    /// Everything blocked to start with: a window cell is opened only by
-    /// a tile that genuinely covers it and calls it navigable, so ground
-    /// no tile in `[tile, neighbour]` reaches stays blocked (module docs,
-    /// design point 5).
+    /// Everything blocked to start with; only a tile that covers a window cell and calls
+    /// it navigable opens it.
     fn new(
         axis: SeamAxis,
         across0: i64,
@@ -1048,18 +729,11 @@ impl WidthWindow {
         }
     }
 
-    /// Free every window cell that `tile` covers WHOLLY and labels with
-    /// `component`.
+    /// Free every window cell that `tile` covers wholly and labels with `component`.
     ///
-    /// Exact, not resampled: [`super::field::RegionLattice`] guarantees
-    /// every rung's cell size is a power-of-two multiple of every finer
-    /// one and every tile origin lands on every finer lattice, so a fine
-    /// window cell nests wholly inside exactly one of `tile`'s cells and
-    /// the index arithmetic is integer division with no remainder to
-    /// round. The `span_lo`/`span_hi` floor/ceil pair is what keeps a
-    /// PARTIALLY covered window cell (only reachable from a tile whose
-    /// bounds do not line up, i.e. a corrupt file) blocked rather than
-    /// half-read.
+    /// Exact, not resampled: on the shared lattice a fine window cell nests inside
+    /// exactly one of `tile`'s cells. The `span_lo`/`span_hi` ceil/floor pair keeps a
+    /// partially covered cell, which only a corrupt file can produce, blocked.
     fn mark_navigable(&mut self, tile: &TileEntry, cells: &dyn TileCells, component: u32) {
         let cw = i64::from(tile.cell_world);
         if cw <= 0 || component == NO_COMPONENT {
@@ -1073,9 +747,8 @@ impl WidthWindow {
         if i_lo >= i_hi || j_lo >= j_hi {
             return;
         }
-        // The ACROSS index into `tile` is the same for every row of the
-        // window, so it is resolved once per column here rather than once
-        // per cell in the inner loop below.
+        // The across index into `tile` is the same for every row, so it is resolved once
+        // per column here.
         let across_idx: Vec<i64> = (i_lo..i_hi)
             .map(|i| (self.across0 + i * self.cell_world - a_min).div_euclid(cw))
             .collect();
@@ -1106,33 +779,18 @@ fn span_hi(delta: i64, cell: i64) -> i64 {
     delta.div_euclid(cell)
 }
 
-/// [`Portal::min_horizontal_width_dm`] for one group, mid-walk — the
-/// module docs' `min_horizontal_width` section is the design; this is
-/// the arithmetic.
+/// [`Portal::min_horizontal_width_dm`] for one group; the module docs have the design.
 fn portal_width_dm(ctx: &RunCtx, g: &OpenGroup) -> u16 {
     let (tile, neighbour) = (ctx.tile, ctx.neighbour);
-    // The FINER of the two tiles sets the window's resolution — never
-    // the coarser, which would smear a real fine-tile hazard away and
-    // overstate the channel (module docs, design point 4).
+    // The finer of the two tiles sets the window's resolution (design point 4).
     let (finer, coarser) = if tile.cell_world <= neighbour.cell_world {
         (tile, neighbour)
     } else {
         (neighbour, tile)
     };
     let fine_cw = i64::from(finer.cell_world);
-    // `cell_size_m_checked`, not `cell_size_m`: `rung` is read straight
-    // off a decoded tile index with no validation
-    // ([`super::field::TileEntry::parse`]), and this is the first
-    // consumer to index the resolution ladder with one — the same
-    // never-panic-on-a-corrupt-file rule `resolve_run_pair` states two
-    // lines up in `detect_portals`'s own walk. Found by code review,
-    // which reproduced the panic on a hand-built `rung: 200` entry.
-    //
-    // BOTH tiles are checked, not just the finer one whose value is
-    // actually used: a `rung` the ladder has no entry for means that
-    // tile entry is not trustworthy at all, and checking only the finer
-    // side would make one seam's two directional portals disagree (one
-    // measuring, one reporting 0) on the same corrupt file.
+    // `rung` comes unvalidated from the file, so use the checked lookup. Both tiles are
+    // checked, or a seam's two directions would disagree on the same corrupt file.
     let (Some(cell_m), Some(_)) = (finer.cell_size_m_checked(), coarser.cell_size_m_checked())
     else {
         return 0;
@@ -1143,21 +801,9 @@ fn portal_width_dm(ctx: &RunCtx, g: &OpenGroup) -> u16 {
 
     let axis = SeamAxis::of(ctx.run.side);
     let seam = seam_coord(tile, ctx.run.side);
-    // The crossing's own extent is what the two sides' member cells BOTH
-    // cover — for a coarse/fine seam that is the finer side's range, and
-    // it is the same ground segment whichever direction of the seam this
-    // portal is (module docs, design point 4).
-    //
-    // Numerically inert, and kept anyway: measured (a deliberate mutant
-    // that used `tile`'s own range instead survives the whole suite),
-    // because a group only ever ends where one SIDE went blocked, and a
-    // blocked cell reads as zero clearance while the cell facing it on
-    // the other read line is one cell away from it — so the extra ground
-    // the wider range would sweep can never raise the maximum. It stays
-    // because it is the honest statement of what the crossing IS, and
-    // because it is what makes the two directional portals report the
-    // same `along_cells` (and hence the same `margin`, and hence the
-    // same saturation cap) rather than merely the same answer today.
+    // The crossing's extent is what both sides' member cells cover, the same ground
+    // whichever direction this portal is. It gives both directions the same
+    // `along_cells`, and so the same margin and cap.
     let (t_lo, t_hi) = along_range(tile, ctx.run.side, g.tile_start, g.tile_end);
     let (n_lo, n_hi) = along_range(
         neighbour,
@@ -1189,22 +835,11 @@ fn portal_width_dm(ctx: &RunCtx, g: &OpenGroup) -> u16 {
     window.mark_navigable(tile, ctx.tile_cells, g.component);
     window.mark_navigable(neighbour, ctx.neighbour_cells, g.component);
 
-    // The truncated clearance, in metres. The window provably contains
-    // every blocked cell within `reach` cells of any crossing cell (the
-    // window is centred on the SEAM; a crossing cell's own centre sits
-    // half a cell off it, which costs one cell of guaranteed reach on
-    // the near side), and `CELL_HALF_DIAGONAL` is the usual discount for
-    // the blocked cell's own footprint — so capping the radius there
-    // makes the reading exact below the cap and a true lower bound at
-    // it, rather than merely bounded by the window. See the module docs'
-    // design point 3.
+    // The truncated clearance, in metres. The window contains every blocked cell within
+    // `reach` cells of a crossing cell (one cell is lost because it is centred on the
+    // seam), so capping there keeps the reading a true lower bound.
     //
-    // Derived from `across_n`, NOT from `margin`, deliberately: the
-    // proof above is a statement about how far the WINDOW reaches, and
-    // code review demonstrated that writing it as `margin - 1` instead
-    // lets a later edit to `across_n` alone (say, halving it for speed)
-    // silently make every saturated reading generous, with every test
-    // still passing. Tied to the window's own size, that edit changes
+    // Derived from `across_n`, not from `margin`, so changing the window's size changes
     // the cap with it.
     let reach = (across_n / 2 - 1) as f64;
     let cap_m = (reach - CELL_HALF_DIAGONAL).max(0.0) * cell_m;
@@ -1213,19 +848,13 @@ fn portal_width_dm(ctx: &RunCtx, g: &OpenGroup) -> u16 {
         window.along_n as u32,
         &window.blocked,
     ) {
-        // Nothing blocked in the whole window — every crossing cell is
-        // at least the cap from anything. Defensive rather than routine:
-        // the padding reaches past the crossing's own ends, which are
-        // blocked ground or unreached ground either way.
+        // Nothing blocked in the whole window: at least the cap.
         None => cap_m,
         Some(field) => {
             let mut best = 0.0f64;
             for along in margin..(margin + along_cells) {
-                // The two cell lines either side of the seam — half a
-                // fine cell apart, so which one a disc is "centred on"
-                // is below this raster's own resolution; taking both
-                // keeps the reading symmetric between the seam's two
-                // directional portals.
+                // Both cell lines either side of the seam, so the seam's two directional
+                // portals read the same.
                 for across in [margin - 1, margin] {
                     let d = field.dist_m(across as i32, along as i32, cell_m);
                     let r = (d - CELL_HALF_DIAGONAL * cell_m).clamp(0.0, cap_m);
@@ -1238,30 +867,21 @@ fn portal_width_dm(ctx: &RunCtx, g: &OpenGroup) -> u16 {
         }
     };
 
-    // Diameter, not radius: the disc's own width is what a hull has to
-    // fit through. Saturating at `u16::MAX` — "at least 6553.5 m", a
-    // real reading on an open-water seam, never a no-data sentinel.
-    // FLOORED, not rounded: rounding to nearest would be up to 5 cm
-    // generous, which is nothing in practice but is still the wrong
-    // direction for a bound whose every other step is scrupulous about
-    // which way it errs (code review's own framing).
+    // Diameter, not radius: the disc's width is what a hull has to fit through.
+    // Saturates at `u16::MAX`, and is floored rather than rounded so it is never too
+    // generous.
     let width_dm = 2.0 * radius_m * f64::from(DEPTH_UNIT_DM_PER_M);
     width_dm.floor().clamp(0.0, f64::from(u16::MAX)) as u16
 }
 
-/// Does either side of a crossing pair carry `bit`? Out-of-range reads as
-/// absent (see [`TileCells::flags`]) — a missing flag is never treated as
-/// "definitely present" from a version-skewed or truncated file. The
-/// pair's crossing depth is `min(depth_max)` of its two cells, out of
-/// range reading as 0: `depth_max`, the same figure `bands::navigable_dm`
-/// labels on, so a crossing between two cells the band calls connected is
-/// never unusable at that band.
+/// Does either side of a crossing pair carry `bit`? Out of range reads as absent (see
+/// [`TileCells::flags`]).
 fn has_flag(a: &dyn TileCells, b: &dyn TileCells, a_local: usize, b_local: usize, bit: u8) -> bool {
     a.flags(a_local) & bit != 0 || b.flags(b_local) & bit != 0
 }
 
 // ---------------------------------------------------------------------------
-// §8.2's on-disk form — SectionKind::Portals, one section per band
+// The on-disk form: SectionKind::Portals, one section per band
 // ---------------------------------------------------------------------------
 
 /// Portal record flag bit 0 — [`Portal::touches_fairway`].
@@ -1273,30 +893,24 @@ const PORTAL_FLAG_TSS: u8 = 1 << 1;
 ///
 /// ```text
 /// off  len  field
-///   0    4  id                       u32
-///   4    4  component                u32
-///   8    4  tile                     u32
-///  12    4  neighbour_tile           u32
-///  16    2  tile_start               u16
-///  18    2  tile_end                 u16
-///  20    2  neighbour_start          u16
-///  22    2  neighbour_end            u16
-///  24    2  max_draft_dm             u16
-///  26    2  min_horizontal_width_dm  u16
-///  28    1  portal_flags             u8   touches_fairway / touches_tss
-///  29    3  piece | neighbour_piece << 12    two 12-bit fields
-///  32    8  lower_bound_cost_mm      i64
+/// 0    4  id                       u32
+/// 4    4  component                u32
+/// 8    4  tile                     u32
+/// 12    4  neighbour_tile           u32
+/// 16    2  tile_start               u16
+/// 18    2  tile_end                 u16
+/// 20    2  neighbour_start          u16
+/// 22    2  neighbour_end            u16
+/// 24    2  max_draft_dm             u16
+/// 26    2  min_horizontal_width_dm  u16
+/// 28    1  portal_flags             u8   touches_fairway / touches_tss
+/// 29    3  piece | neighbour_piece << 12    two 12-bit fields
+/// 32    8  lower_bound_cost_mm      i64
 /// ```
 ///
-/// Fields are grouped by width rather than kept in declaration order, so
-/// every one lands naturally aligned inside an 8-aligned record — the
-/// same nicety [`super::format::FileHeader`]'s own layout keeps, and the
-/// precondition a future zero-copy read would need.
-///
-/// This record covers **every** field of [`Portal`]; adding one is a
-/// [`super::format::ArtifactVersions::schema_version`] bump, and
-/// `a_portal_record_covers_every_field_of_the_struct` below is the test
-/// that makes forgetting it fail loudly rather than silently drop data.
+/// Fields are grouped by width so each is naturally aligned. Adding a field is a
+/// [`super::format::ArtifactVersions::schema_version`] bump;
+/// `a_portal_record_covers_every_field_of_the_struct` fails if it is left out here.
 pub const PORTAL_RECORD_LEN: usize = 40;
 
 /// Fixed header length of a [`super::format::SectionKind::Portals`]
@@ -1333,14 +947,8 @@ impl Portal {
         b
     }
 
-    /// Parse one record. `None` only on a short slice — every field is a
-    /// fixed-width integer with no invalid encodings, so structural
-    /// validity is entirely a length question here.
-    ///
-    /// Unknown `portal_flags` bits are IGNORED rather than rejected: a
-    /// newer build adding, say, a `touches_anchorage` bit must not make
-    /// its artifact unreadable on an older boat, which is the same rule
-    /// [`super::format::SectionKind::Unknown`] gives whole sections.
+    /// Parse one record. `None` only on a short slice. Unknown `portal_flags` bits are
+    /// ignored, so a newer build's file stays readable.
     fn parse(b: &[u8]) -> Option<Portal> {
         let b = b.get(..PORTAL_RECORD_LEN)?;
         let u32_at = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
@@ -1366,10 +974,8 @@ impl Portal {
     }
 }
 
-/// Serialize `portals` as the per-band
-/// [`super::format::SectionKind::Portals`] payload for `tag`'s band:
-/// [`BandTag`], `count`, record stride, then the records in `portals`'
-/// own (canonical, id-ascending) order.
+/// Serialize `portals` as the per-band [`super::format::SectionKind::Portals`] payload
+/// for `tag`'s band, in `portals`' own (canonical, id-ascending) order.
 ///
 /// ```text
 /// off  len  field
@@ -1379,10 +985,8 @@ impl Portal {
 ///  16  ...  records: count * stride
 /// ```
 ///
-/// The stride is written out for the same reason
-/// [`super::field::encode_tile_index`] writes one — a reader built
-/// against an older [`PORTAL_RECORD_LEN`] still walks a newer file's
-/// table, reading the prefix it understands and stepping over the rest.
+/// The stride lets a reader with an older [`PORTAL_RECORD_LEN`] walk a newer file's
+/// table.
 pub fn encode_portals(tag: BandTag, portals: &[Portal]) -> Vec<u8> {
     let mut out = Vec::with_capacity(PORTALS_HEADER_LEN + portals.len() * PORTAL_RECORD_LEN);
     out.extend_from_slice(&tag.to_bytes());
@@ -1396,14 +1000,10 @@ pub fn encode_portals(tag: BandTag, portals: &[Portal]) -> Vec<u8> {
 
 /// Parse a per-band [`SectionKind::Portals`] payload.
 ///
-/// `None` on a structurally impossible payload: short header, a stride
-/// below [`PORTAL_RECORD_LEN`], or a truncated record table. Nothing
-/// SEMANTIC is checked here — a `tile` index outside this artifact's own
-/// tile count, or a `component` above the labelling's `count`, decodes
-/// fine and is caught where it is used ([`super::query::topology_route_with`]
-/// looks every tile up with `get`, and has to regardless, since a portal
-/// set can legitimately be handed to it alongside a different region).
-/// Validating it here would duplicate that check and still not remove it.
+/// `None` on a structurally impossible payload: short header, a stride below
+/// [`PORTAL_RECORD_LEN`], or a truncated record table. An out-of-range `tile` or
+/// `component` decodes fine and is caught where it is used
+/// ([`super::query::topology_route_with`]).
 ///
 /// [`SectionKind::Portals`]: super::format::SectionKind::Portals
 pub fn decode_portals(bytes: &[u8]) -> Option<Vec<Portal>> {
@@ -1447,7 +1047,7 @@ mod tests {
     }
 
     /// Two same-rung tiles, west/east, `n` cells each; `blocked_rows`
-    /// (rows, 0-indexed) are `FLAG_LAND` in BOTH tiles at the seam
+    /// (rows, 0-indexed) are `FLAG_LAND` in both tiles at the seam
     /// column, splitting the boundary into navigable runs.
     fn two_tiles_with_gaps(blocked_rows: &[u16]) -> BuiltRegion {
         use super::super::format::FLAG_LAND;
@@ -1490,9 +1090,8 @@ mod tests {
 
     #[test]
     fn a_route_crosses_a_portal_at_its_deepest_cells_not_its_middle() {
-        // A channel along one side of the seam, shallow margins elsewhere:
-        // the crossing point must be the channel's middle (Struer — the
-        // seam's middle sat in the shallows beside the dredged channel).
+        // A channel along one side of the seam, shallow margins elsewhere: the crossing
+        // point must be the channel's middle, not the seam's.
         let b = two_tiles_with_gaps(&[]);
         let comps = label_band(&b, 0.1);
         let portals = detect_portals(&b, &comps);
@@ -1561,9 +1160,8 @@ mod tests {
 
     #[test]
     fn portal_crossing_point_sits_on_the_shared_seam_within_the_crossing_span() {
-        // Blocked rows 20..23 split the seam into two navigable runs, so
-        // there is more than one crossing and each has a non-trivial
-        // along-seam extent to place a midpoint in.
+        // Blocked rows 20..23 split the seam into two navigable runs, so there is more
+        // than one crossing with a midpoint to place.
         let built = two_tiles_with_gaps(&[20, 21, 22]);
         let comps = label_band(&built, 5.0);
         let portals = detect_portals(&built, &comps);
@@ -1591,10 +1189,8 @@ mod tests {
 
     #[test]
     fn seam_side_returns_none_for_a_corner_touching_pair() {
-        // A neighbour shifted a full tile BOTH east and south shares only
-        // the SE corner point with `west` — no edge. `seam_side`'s doc
-        // promises `None` there; without the cross-axis overlap guard the
-        // first `n.xmin >= t.xmax` branch would wrongly claim `East`.
+        // A neighbour shifted a full tile both east and south shares only the SE corner
+        // point with `west`, so `seam_side` must return `None`.
         let built = two_tiles_with_gaps(&[]);
         let west = built.tiles[0];
         let diag = TileEntry {
@@ -1630,10 +1226,7 @@ mod tests {
 
     #[test]
     fn lower_bound_cost_mm_is_symmetric_across_both_directions() {
-        // Bidirectional portals (one per direction, same seam) must
-        // report the SAME lower bound either way — centre_distance_m
-        // itself is symmetric, and nothing about which side is "tile"
-        // vs "neighbour_tile" should change a real physical distance.
+        // Both directions of one seam must report the same lower bound.
         let built = two_tiles_with_gaps(&[]);
         let comps = label_band(&built, 5.0);
         let portals = detect_portals(&built, &comps);
@@ -1642,18 +1235,9 @@ mod tests {
         assert_eq!(forward.lower_bound_cost_mm, backward.lower_bound_cost_mm);
     }
 
-    /// Three tiles of three DIFFERENT rungs in a row (finest — coarsest —
-    /// medium), so the two seams have genuinely UNEQUAL real distances —
-    /// unlike every other fixture in this file, where either only two
-    /// tiles exist (so any consistent pairing is trivially symmetric) or
-    /// both tiles share a rung (so distance alone cannot tell two seams
-    /// apart). Built specifically for `each_portal_gets_its_own_tile_
-    /// pairs_distance_not_a_neighbours` below — found worth having by
-    /// code review: the earlier two tests above cannot actually catch a
-    /// `flush()` call site using a STALE or TRANSPOSED `(tile,
-    /// neighbour)` pair, because on a 2-tile or same-rung fixture every
-    /// wrong-but-consistent pairing happens to produce the identical
-    /// number anyway.
+    /// Three tiles of three different rungs in a row (finest, coarsest, medium), so the
+    /// two seams have different lengths. On a two-tile or same-rung fixture a stale or
+    /// transposed `(tile, neighbour)` pair would give the right number by accident.
     fn three_tiles_of_differing_rungs() -> BuiltRegion {
         let l = lattice();
         let p = lat_lon_to_world(LAT, LON);
@@ -1731,16 +1315,11 @@ mod tests {
         );
         assert_ne!(
             expected_wm, expected_me,
-            "sanity: this fixture's own two seams must have genuinely different real \
+            "sanity: this fixture's own two seams must have different real \
              distances, or this test cannot distinguish anything at all"
         );
 
-        // The real proof: each portal's own lower_bound_cost_mm must
-        // match ITS OWN seam's distance, not the other one's — a stale
-        // or transposed `(tile, neighbour)` pair reaching `flush()` for
-        // either portal would swap or duplicate these two numbers, and
-        // this fixture is built specifically so that failure mode
-        // produces a visibly wrong, not merely different-looking, value.
+        // Each portal must carry its own seam's distance, not the other one's.
         assert_eq!(west_middle.lower_bound_cost_mm, expected_wm);
         assert_eq!(middle_east.lower_bound_cost_mm, expected_me);
         assert_ne!(
@@ -1773,9 +1352,9 @@ mod tests {
 
     #[test]
     fn max_draft_is_the_deepest_crossing_point_not_the_shallowest() {
-        // A channel with shallow margins: only one seam cell is deep.
-        // The portal must report that cell, or a band that labels the
-        // channel connected could never use it (the Limfjord, at 2.8 m).
+        // A channel with shallow margins: only one seam cell is deep. The portal must
+        // report that cell, or a band that labels the channel connected could never use
+        // it.
         let mut b = two_tiles_with_gaps(&[]);
         let (west, east) = (b.tiles[0], b.tiles[1]);
         for row in 0..u32::from(west.rows) {
@@ -1794,39 +1373,27 @@ mod tests {
         );
     }
 
-    /// Two same-rung tiles, west/east, with one east-west CHANNEL of
-    /// `open_rows` cut through solid land: every row outside `open_rows`
-    /// is `FLAG_LAND` across the FULL WIDTH of both tiles.
-    ///
-    /// Deliberately not the same shape as [`two_tiles_with_gaps`], which
-    /// blocks only the seam column itself and leaves open water either
-    /// side of it — fine for splitting a seam into runs (all that fixture
-    /// was built for), useless for measuring a width, since the widest
-    /// disc centred on such a "crossing" is bounded by two lone blocked
-    /// cells rather than by two banks.
+    /// Two same-rung tiles, west/east, with one east-west channel of `open_rows` cut
+    /// through solid land across the full width of both tiles. Unlike
+    /// [`two_tiles_with_gaps`], which blocks only the seam column, this gives the
+    /// channel real banks to measure a width against.
     fn two_tiles_with_a_channel(open_rows: std::ops::Range<u16>) -> BuiltRegion {
         two_tiles_with_channels(&[open_rows])
     }
 
-    /// [`two_tiles_with_a_channel`] with SEVERAL parallel channels
+    /// [`two_tiles_with_a_channel`] with several parallel channels
     /// through the same land.
     fn two_tiles_with_channels(open_rows: &[std::ops::Range<u16>]) -> BuiltRegion {
         two_tiles_with_channels_through_a_spit(open_rows, u16::MAX)
     }
 
-    /// [`two_tiles_with_channels`], but the land between the channels is
-    /// only `spit_cols` wide either side of the seam — a MOLE reaching
-    /// out to the boundary rather than a coast running to the horizon.
+    /// [`two_tiles_with_channels`], but the land between the channels reaches only
+    /// `spit_cols` either side of the seam.
     ///
-    /// The difference is not cosmetic: with land running the full width
-    /// of both tiles, each channel is its own connected COMPONENT, and
-    /// this module's own component-label blocked predicate already keeps
-    /// one channel's water out of another's window. Around a spit they
-    /// are ONE component, so the only thing keeping a neighbouring
-    /// channel out of this crossing's reading is that the reading is
-    /// scoped to the crossing's own along-seam extent — which is what
-    /// `a_wider_channel_nearby_never_leaks_into_this_crossings_own_width`
-    /// exists to pin, and cannot pin on a full-width fixture.
+    /// With land across both tiles each channel is its own component, and the component
+    /// label alone keeps them apart. Around a spit they are one component, so only the
+    /// crossing's own extent does; that is what
+    /// `a_wider_channel_nearby_never_leaks_into_this_crossings_own_width` checks.
     fn two_tiles_with_channels_through_a_spit(
         open_rows: &[std::ops::Range<u16>],
         spit_cols: u16,
@@ -1852,8 +1419,8 @@ mod tests {
                 if open_rows.iter().any(|r| r.contains(&(row as u16))) {
                     continue;
                 }
-                // Land only within `reach` of the shared seam: the west
-                // tile's LAST columns, the east tile's FIRST ones.
+                // Land only within `reach` of the shared seam: the west tile's last
+                // columns, the east tile's first ones.
                 let cols = if west_side {
                     (u32::from(t.cols) - reach)..u32::from(t.cols)
                 } else {
@@ -1887,14 +1454,9 @@ mod tests {
         let comps = label_band(&built, 5.0);
         let portals = detect_portals(&built, &comps);
         let p = portals.iter().find(|p| p.tile == 0).unwrap();
-        // Nothing charted narrows this seam anywhere, so the measurement
-        // runs into its own window margin and SATURATES — "at least this
-        // wide", exactly as the field's own docs say. Asserted as the
-        // exact saturation value rather than "big", because a
-        // window-sizing change should show up here as a deliberate edit,
-        // not a silent drift in what every open-water portal reports.
-        // The `- 1 - CELL_HALF_DIAGONAL` is the guaranteed-reach
-        // shortfall the module docs' design point 3 argues, not slack.
+        // Nothing narrows this seam, so the measurement saturates. Asserted as the exact
+        // saturation value, so a window-size change shows up here. The `- 1 -
+        // CELL_HALF_DIAGONAL` is explained in the module docs.
         let expected_dm = 2.0
             * (WIDTH_MARGIN_MAX_CELLS as f64 - 1.0 - CELL_HALF_DIAGONAL)
             * fixture_cell_m()
@@ -1927,10 +1489,8 @@ mod tests {
                 .expect("the channel crosses the seam");
             let real_m = f64::from(rows) * cell_m;
             let measured_m = f64::from(p.min_horizontal_width_dm) / 10.0;
-            // Never GENEROUS: the transform measures centre-to-centre and
-            // this module discounts `CELL_HALF_DIAGONAL` off it, so the
-            // answer always lands just under the real charted width, by
-            // strictly less than one cell either side of the channel.
+            // Never too generous: the answer lands just under the charted width, by less
+            // than one cell either side of the channel.
             assert!(
                 measured_m <= real_m && measured_m >= real_m - 2.0 * cell_m,
                 "{rows}-cell channel ({real_m} m) measured {measured_m} m — must be just \
@@ -1941,8 +1501,7 @@ mod tests {
 
     #[test]
     fn a_narrow_channel_measures_far_narrower_than_a_wide_open_seam() {
-        // The whole point of the field: it has to DISCRIMINATE, not just
-        // return a plausible-looking number.
+        // A wider channel must give a larger number.
         let mid = (TILE_CELLS / 2) as u16;
         let narrow = {
             let built = two_tiles_with_a_channel(mid..mid + 3);
@@ -1971,10 +1530,8 @@ mod tests {
 
     #[test]
     fn a_marginal_width_portal_is_still_emitted_never_dropped() {
-        // §8.3's demotion rule: the capacity scan FLAGS a marginal-width
-        // crossing for query-time refinement, it does not reject it. The
-        // narrowest crossing this fixture can express is one single cell
-        // — it must still be a portal, with a real measured width on it.
+        // A one-cell crossing must still be a portal, with a measured width: marginal
+        // widths are flagged for refinement, not rejected.
         let mid = (TILE_CELLS / 2) as u16;
         let built = two_tiles_with_a_channel(mid..mid + 1);
         let comps = label_band(&built, 5.0);
@@ -1992,20 +1549,15 @@ mod tests {
         );
     }
 
-    /// [`two_tiles_with_a_channel`], transposed: two same-rung tiles
-    /// stacked NORTH/SOUTH, with a north-south channel of `open_cols`
-    /// cut through solid land. The same physical situation the east-west
-    /// fixture builds, rotated 90 degrees, so a
-    /// [`SeamAxis::AcrossY`] mistake (a transposed `col`/`row`, an
-    /// along-range read off the wrong origin) produces a visibly
-    /// different number instead of no number at all.
+    /// [`two_tiles_with_a_channel`], transposed: two same-rung tiles stacked
+    /// north/south, with a north-south channel of `open_cols` cut through solid land.
     fn stacked_tiles_with_a_channel(open_cols: std::ops::Range<u16>) -> BuiltRegion {
         use super::super::format::FLAG_LAND;
         let l = lattice();
         let p = lat_lon_to_world(LAT, LON);
         let north = l.tile_at(3, p.x, p.y);
-        // World y grows SOUTHWARD (`Side`'s own docs), so the southern
-        // tile's origin is the northern one's origin PLUS its height.
+        // World y grows southward, so the southern tile's origin is the northern one's
+        // plus its height.
         let south = TileEntry {
             origin_y: north.origin_y + i32::from(north.rows) * north.cell_world,
             ..north
@@ -2040,14 +1592,8 @@ mod tests {
 
     #[test]
     fn a_north_south_seam_measures_the_same_channel_identically() {
-        // Every other width fixture in this file is a West/East pair, so
-        // without this one `SeamAxis::AcrossY` — the transposed half of
-        // `col_row`/`tile_bounds`/`along_range` — is exercised only by
-        // the real-chart integration test (code review's finding: a
-        // deliberate transposition there passed every unit test in the
-        // crate). One physical channel geometry, measured on a vertical
-        // seam and on a horizontal one, must give the IDENTICAL number:
-        // nothing about a rotation changes how wide water is.
+        // Covers `SeamAxis::AcrossY`: the same channel measured on a vertical and on a
+        // horizontal seam must give the identical number.
         let mid = (TILE_CELLS / 2) as u16;
         for width in [3u16, 9] {
             let east_west = {
@@ -2080,18 +1626,10 @@ mod tests {
     #[test]
     fn the_width_is_read_at_the_seam_not_a_cell_deeper_into_a_tile() {
         use super::super::format::FLAG_LAND;
-        // A quay wall PARALLEL to the seam, one cell inside the western
-        // tile: the whole seam stays navigable (west's last column is
-        // water, east is open), so this is one full-edge portal — but
-        // the widest disc that fits ON the crossing is bounded by that
-        // wall two cells away, not by anything further east.
-        //
-        // Pins design point 2's "the two cell lines immediately either
-        // side of the seam": reading one cell deeper into the eastern
-        // tile instead would see the wall three cells away and report
-        // half again as wide. Code review found that read position
-        // completely unpinned by the other fixtures here, all of which
-        // are symmetric about their own seam.
+        // A quay wall parallel to the seam, one cell inside the western tile. The whole
+        // seam stays navigable, but the widest disc on the crossing is bounded by that
+        // wall two cells away. Pins which cell lines are read (design point 2); every
+        // other fixture here is symmetric about its seam.
         let mut built = two_tiles_with_gaps(&[]);
         let west = built.tiles[0];
         let wall_col = u32::from(west.cols) - 2;
@@ -2119,22 +1657,13 @@ mod tests {
 
     #[test]
     fn a_wider_channel_nearby_never_leaks_into_this_crossings_own_width() {
-        // Two parallel channels through the same land, close enough that
-        // the narrow one's own window (padded by `margin` cells beyond
-        // its ends) reaches into the wide one's water. Each portal must
-        // report ITS OWN crossing — the read is scoped to the crossing's
-        // along-seam extent, not to the whole window. Without this,
-        // reading the full window instead passes every other test here,
-        // because in every other fixture the padding is solid land.
+        // Two parallel channels close enough that the narrow one's window reaches into
+        // the wide one's water. Each portal must report its own crossing.
         let narrow_rows = 100u16..103;
         let wide_rows = 106u16..120;
-        // A SPIT, not a full-width coast: see
-        // `two_tiles_with_channels_through_a_spit`'s own docs for why a
-        // full-width one would make this test pass for the wrong reason
-        // (two components rather than one scoped read). 16 columns is
-        // twice the window's own margin here, so the window sees solid
-        // land either side of the crossing exactly as it would on a
-        // coast — only the connectivity far from the seam differs.
+        // A spit, not a full-width coast: see `two_tiles_with_channels_through_a_spit`.
+        // 16 columns is twice the window's margin, so the window sees solid land either
+        // side of the crossing.
         let built =
             two_tiles_with_channels_through_a_spit(&[narrow_rows.clone(), wide_rows.clone()], 16);
         let comps = label_band(&built, 5.0);
@@ -2167,18 +1696,14 @@ mod tests {
 
     #[test]
     fn span_lo_and_span_hi_are_ceil_and_floor_including_below_the_window_origin() {
-        // The pair that keeps a window cell only PARTIALLY covered by a
-        // tile blocked rather than half-read (`mark_navigable`'s own
-        // docs). Tested directly because a real fixture cannot express a
-        // partially-covered cell — `RegionLattice` guarantees every tile
-        // origin lands on every finer lattice, so only a corrupted file
-        // could produce one, which is exactly why the guard exists.
+        // These keep a partially covered window cell blocked. Tested directly, because
+        // only a corrupted file could produce one.
         assert_eq!(span_lo(0, 10), 0);
         assert_eq!(span_lo(1, 10), 1, "a cell starting mid-tile is not covered");
         assert_eq!(span_lo(10, 10), 1);
         assert_eq!(span_lo(11, 10), 2);
-        // Negative deltas: a tile whose bounds start BEFORE the window's
-        // own origin, the ordinary case for the near side of a seam.
+        // Negative deltas: a tile whose bounds start before the window's origin, the
+        // ordinary case for the near side of a seam.
         assert_eq!(span_lo(-10, 10), -1);
         assert_eq!(span_lo(-9, 10), 0, "ceil, not truncation toward zero");
         assert_eq!(span_hi(0, 10), 0);
@@ -2189,14 +1714,8 @@ mod tests {
 
     #[test]
     fn a_rung_outside_the_resolution_ladder_measures_zero_instead_of_panicking() {
-        // `TileEntry::parse` reads `rung` straight off the file without
-        // validating it, and this field is the first consumer to index
-        // `RESOLUTION_LADDER_M` with one — so a corrupted or
-        // version-skewed tile index must produce "not measurable", not
-        // an index-out-of-bounds panic (`resolve_run_pair`'s own
-        // never-panic rule, which `detect_portals` already follows for
-        // edge-cell indices). Found by code review, which reproduced the
-        // panic this test now prevents.
+        // `TileEntry::parse` does not validate `rung`, so a corrupted tile index must
+        // give "not measurable", not an out-of-bounds panic.
         let mut built = two_tiles_with_gaps(&[]);
         built.tiles[1].rung = 200;
         let comps = label_band(&built, 5.0);
@@ -2217,32 +1736,16 @@ mod tests {
 
     #[test]
     fn both_directions_of_one_seam_measure_the_same_width() {
-        // Same invariant `lower_bound_cost_mm_is_symmetric_across_both_
-        // directions` pins for the cost: one physical seam, two directed
-        // portals, one physical channel — the window is built from the
-        // seam line and the two sides' COMMON ground extent precisely so
-        // that neither direction can read differently.
+        // One physical channel, two directed portals: neither direction may read
+        // differently.
         let mid = (TILE_CELLS / 2) as u16;
         for built in [
             two_tiles_with_a_channel(mid..mid + 7),
             two_tiles_with_gaps(&[]),
-            // The load-bearing one, added by code review: the two
-            // same-rung fixtures above are mirror-symmetric about their
-            // own seam, so EVERY input to the measurement is literally
-            // identical from either direction and the test cannot fail
-            // however the code picks a side. The review demonstrated
-            // that directly — swapping `finer.cell_size_m()` for
-            // `tile.cell_size_m()` makes this coarse/fine seam report
-            // 414 dm one way and 827 dm the other (a 2x disagreement AND
-            // a 2x OVERSTATEMENT on the coarse side) while every other
-            // test in the crate still passed.
-            // 3 FINE rows open against 2 COARSE ones, so the two sides
-            // of this crossing genuinely cover DIFFERENT ground (fine
-            // 128..131, coarse 128..132) — the shape `portal_width_dm`'s
-            // along-range intersection is written for. (Measured, so
-            // nobody re-derives it: the intersection is not what makes
-            // this test pass. See that intersection's own comment for
-            // why the choice is numerically inert.)
+            // The two same-rung fixtures above are symmetric about their seam, so they
+            // cannot tell which side is used. Here 3 fine rows are open against 2 coarse
+            // ones, so the two sides cover different ground (fine 128..131, coarse
+            // 128..132).
             fine_coarse_channel(128..131, 64..66),
         ] {
             let comps = label_band(&built, 5.0);
@@ -2256,16 +1759,10 @@ mod tests {
         }
     }
 
-    /// A rung-3 (FINE) tile west of a rung-4 (COARSE) one — the same
-    /// pairing `a_mid_run_block_splits_a_coarse_fine_seam_correctly`
-    /// uses — with an east-west channel `open_fine` FINE rows wide cut
-    /// through solid land on both sides, and `open_coarse` COARSE rows
-    /// open on the coarse side. The two ranges are given INDEPENDENTLY
-    /// rather than derived from each other so a caller can build a
-    /// crossing whose two sides cover DIFFERENT ground — the case
-    /// `portal_width_dm`'s along-range intersection exists for, and one
-    /// that cannot arise when the fine range is a whole number of coarse
-    /// cells.
+    /// A rung-3 (fine) tile west of a rung-4 (coarse) one, with an east-west channel cut
+    /// through solid land: `open_fine` fine rows on one side, `open_coarse` coarse rows
+    /// on the other. The ranges are independent, so the two sides can cover different
+    /// ground.
     fn fine_coarse_channel(
         open_fine: std::ops::Range<u32>,
         open_coarse: std::ops::Range<u32>,
@@ -2336,10 +1833,9 @@ mod tests {
         let coarse_m = built.tiles[1].cell_size_m();
         let measured_m = f64::from(p.min_horizontal_width_dm) / 10.0;
         let real_m = f64::from(open_fine.end - open_fine.start) * fine_m;
-        // The fine rasterization fits a disc of radius (2 - sqrt(2)/2)
-        // FINE cells in this channel; a coarse one would only fit
-        // (1 - sqrt(2)/2) COARSE cells, less than half as wide. Both are
-        // under the channel's real width — the point is WHICH under.
+        // The fine rasterization fits a disc of radius (2 - sqrt(2)/2) fine cells in
+        // this channel; a coarse one only (1 - sqrt(2)/2) coarse cells, less than half
+        // as wide.
         let fine_expect = 2.0 * (2.0 - std::f64::consts::SQRT_2 / 2.0) * fine_m;
         let coarse_expect = 2.0 * (1.0 - std::f64::consts::SQRT_2 / 2.0) * coarse_m;
         assert!(
@@ -2369,11 +1865,8 @@ mod tests {
         use super::super::format::{FLAG_FAIRWAY, FLAG_TSS};
         let built = {
             let mut b = two_tiles_with_gaps(&[]);
-            // FLAG_FAIRWAY on ONE western seam cell, FLAG_TSS on a
-            // DIFFERENT one — neither flag covers the whole crossing, so
-            // this proves accumulation is a real OR across every member
-            // pair, not "the first pair sets it" or "every pair must
-            // agree".
+            // FLAG_FAIRWAY on one western seam cell, FLAG_TSS on a different one: the
+            // flags must be or'd across every member pair.
             let fairway_i = global_index(&b.tiles[0], u32::from(b.tiles[0].cols) - 1, 0);
             let tss_i = global_index(&b.tiles[0], u32::from(b.tiles[0].cols) - 1, 1);
             b.flags[fairway_i] |= FLAG_FAIRWAY;
@@ -2394,11 +1887,8 @@ mod tests {
 
     #[test]
     fn a_neighbouring_portal_the_flagged_cells_never_touch_reports_neither() {
-        // Sanity on the other direction of the OR: a blocked row splits
-        // the seam into two portals (same shape
-        // `a_blocked_row_splits_the_seam_into_two_portals` already
-        // proves); flagging a cell in ONE half must not leak onto the
-        // OTHER half's own portal.
+        // A blocked row splits the seam into two portals; flagging a cell in one half
+        // must not leak onto the other.
         use super::super::format::FLAG_FAIRWAY;
         let mid = (TILE_CELLS / 2) as u16;
         let built = {
@@ -2425,23 +1915,15 @@ mod tests {
 
     #[test]
     fn portals_never_bridge_different_components() {
-        // Hand-built `Components`, not `label_band`'s own output: within
-        // the real pipeline, two stitched navigable cells are ALWAYS in
-        // the same component by construction (`union_stitch_run` sees to
-        // that), so a fixture reaching an inconsistent state honestly
-        // would just be re-testing `label_band` again. This instead
-        // tests `detect_portals`'s own defensive side directly: handed
-        // an INCONSISTENT `Components` where the boundary's own two
-        // halves disagree about which component they belong to (as a
-        // corrupted or mismatched-band input might produce), it must
-        // still only ever connect the half that genuinely agrees.
+        // A hand-built, inconsistent `Components` where the two halves of the boundary
+        // disagree about their component, which `label_band` never produces but
+        // corrupted input might. Only the half that agrees may be connected.
         let built = two_tiles_with_gaps(&[]);
         let west = &built.tiles[0];
         let mid = u32::from(west.rows) / 2;
         let n = built.depth_min.len();
         let mut label = vec![0u32; n];
-        // West rows [mid, rows) disagree with east's own component —
-        // east stays entirely component 0.
+        // West rows [mid, rows) disagree with east, which stays entirely component 0.
         for row in mid..u32::from(west.rows) {
             label[global_index(west, u32::from(west.cols) - 1, row)] = 1;
         }
@@ -2459,8 +1941,7 @@ mod tests {
             (0, mid as u16)
         );
         assert_eq!(west_side[0].component, 0);
-        // The mismatched half genuinely produced nothing — not merged
-        // in under either side's label.
+        // The mismatched half produced nothing under either side's label.
         assert!(!portals
             .iter()
             .any(|p| p.tile == 0 && p.tile_start >= mid as u16));
@@ -2489,12 +1970,8 @@ mod tests {
         assert!(portals.is_empty());
     }
 
-    /// A fine (rung 3) tile immediately west of a coarse (rung 4) one —
-    /// the same hand-built pairing `stitch.rs`'s own
-    /// `a_coarse_tile_stitches_many_to_one_against_a_finer_neighbour`
-    /// test uses, exercising `expand()`'s GROUPED pairing (several fine
-    /// cells per one coarse cell) rather than the 1:1 same-rung case
-    /// every other test in this file uses.
+    /// A fine (rung 3) tile immediately west of a coarse (rung 4) one, exercising
+    /// `expand()`'s grouped pairing (several fine cells per coarse cell).
     #[test]
     fn a_mid_run_block_splits_a_coarse_fine_seam_correctly() {
         use super::super::format::FLAG_LAND;
@@ -2522,10 +1999,9 @@ mod tests {
         let n_fine = fine.cell_count();
         let n_coarse = coarse.cell_count();
         let mut flags = vec![0u8; n_fine + n_coarse];
-        // Block one fine row in the middle of the seam, on BOTH sides of
-        // the crossing it falls in — the fine side directly, and the
-        // coarse cell it maps into (so the coarse side genuinely loses
-        // navigability there too, not just the fine one).
+        // Block one fine row in the middle of the seam, on both sides of the crossing it
+        // falls in — the fine side directly, and the coarse cell it maps into (so the
+        // coarse side loses navigability there too).
         let blocked_fine_row = fine.rows / 2;
         let blocked_coarse_row = blocked_fine_row / ratio;
         flags[global_index(&fine, u32::from(fine.cols) - 1, u32::from(blocked_fine_row))] =
@@ -2582,7 +2058,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // §8.2's on-disk form
+    // The on-disk form
     // -----------------------------------------------------------------
 
     fn band_tag() -> BandTag {
@@ -2592,9 +2068,8 @@ mod tests {
         }
     }
 
-    /// A portal with a DISTINCT value in every field, so a record layout
-    /// that swaps two same-width fields (the failure a round-trip of
-    /// zeroes or of repeated values cannot see) shows up immediately.
+    /// A portal with a distinct value in every field, so a layout that swaps two
+    /// same-width fields shows up.
     fn distinct_portal() -> Portal {
         Portal {
             id: 0x1111_1111,
@@ -2617,13 +2092,9 @@ mod tests {
 
     #[test]
     fn a_portal_record_covers_every_field_of_the_struct() {
-        // The destructuring is the point: adding a field to `Portal`
-        // makes this pattern non-exhaustive and the test STOPS COMPILING,
-        // which is the only way to notice a new field silently missing
-        // from `to_bytes`/`parse` before an artifact is published with it
-        // dropped. Each binding is then compared against the decoded
-        // record, so a field that is in the pattern but not in the
-        // encoding fails at runtime too.
+        // The exhaustive destructuring makes this test stop compiling when a field is
+        // added to `Portal`, so it cannot be forgotten in `to_bytes`/`parse`. Each
+        // binding is then compared against the decoded record.
         let p = distinct_portal();
         let Portal {
             id,
@@ -2735,10 +2206,8 @@ mod tests {
 
     #[test]
     fn a_newer_builds_wider_portal_record_still_decodes() {
-        // Forward compatibility, the same rule `decode_tile_index` and
-        // `decode_stitch` already follow: an older reader walks a newer
-        // file's table by its declared stride, reads the prefix it knows
-        // and steps over the rest — rather than refusing the file.
+        // An older reader walks a newer file's table by its declared stride and reads
+        // the prefix it knows.
         let p = distinct_portal();
         let wide = PORTAL_RECORD_LEN + 16;
         let mut bytes = Vec::new();

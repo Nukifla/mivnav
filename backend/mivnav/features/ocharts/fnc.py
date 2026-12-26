@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""freenauticalchart.net as a second chart source, beside the o-charts shop:
-CC0 ENC-derived vector charts, no account/subscription/DRM needed. See
-docs/architecture/freenauticalchart-source.md for the format/layout/versioning details.
+"""freenauticalchart.net as a second chart source, beside the o-charts shop: CC0
+ENC-derived vector charts, no account needed. A region is one zip of plain OSENC
+cells, published under a fixed URL and versioned by its ETag / Last-Modified.
 """
 
 from __future__ import annotations
@@ -123,9 +123,9 @@ def _http_date(value: str) -> str:
 
 
 class FncClient:
-    """Reads the publisher's current version for a region. Timeouts are
-    short: the caller is a synchronous route walking all regions in series —
-    a generous connect timeout there just hangs the settings panel."""
+    """Reads the publisher's current version for a region. Timeouts are short: the
+    caller is a synchronous route that asks about each region in turn.
+    """
 
     #: (read, connect). Enough for a CDN HEAD over a bad boat-LAN uplink,
     #: little enough that two unreachable regions still answer in ~10 s.
@@ -175,8 +175,8 @@ def update_available(available: dict | None, installed: dict | None) -> bool:
         return False
     if installed is None:
         return True
-    # ETag first, Last-Modified as fallback; not Chartinfo.txt's date, which
-    # trails the file's mtime by a day (see freenauticalchart-source.md).
+    # ETag first, Last-Modified as fallback; not Chartinfo.txt's date, which trails
+    # the file's mtime by a day.
     for field in ("etag", "last_modified"):
         if available.get(field) and installed.get(field):
             return available[field] != installed[field]
@@ -199,9 +199,9 @@ def read_marker(set_dir: Path) -> dict | None:
 
 
 def installed_sets(sets_dir: Path, region_id: str | None = None) -> list[tuple[Path, dict]]:
-    """Installed FNC sets, oldest edition first, optionally one region's.
-    Ordered by the *marker's* publication date, not directory name — see
-    docs/architecture/freenauticalchart-source.md."""
+    """Installed FNC sets, oldest edition first, optionally one region's. Ordered by
+    the marker's publication date, not directory name.
+    """
     if not sets_dir.is_dir():
         return []
     found = []
@@ -256,10 +256,10 @@ def write_marker(chart_dir: Path, version: FncVersion) -> None:
 
 
 def retire_previous(sets_dir: Path, region_id: str, keep: str) -> list[str]:
-    """Delete the region's older FNC sets, keeping ``keep``. Called only
-    once the replacement passes its header scan: leaving an old set
-    installed would double every cell over the same water. A *failed*
-    update never reaches here."""
+    """Delete the region's older FNC sets, keeping ``keep``. Called only once the
+    replacement passes its header scan: leaving an old set installed would double
+    every cell over the same water.
+    """
     removed, failed = [], []
     for set_dir, _ in installed_sets(sets_dir, region_id):
         if set_dir.name == keep:
@@ -274,9 +274,8 @@ def retire_previous(sets_dir: Path, region_id: str, keep: str) -> list[str]:
     if removed:
         log.info("retired superseded FNC set(s): %s", ", ".join(removed))
     if failed:
-        # Not fatal — the new set is installed and serving — but it is a real
-        # degradation (duplicate coverage over the same water, both editions
-        # bidding for the per-tile cell budget) and it will not fix itself.
+        # Not fatal: the new set is installed and serving. But the duplicate
+        # coverage will not fix itself.
         log.error(
             "freenauticalchart %s: %d superseded set(s) still installed (%s); "
             "delete them via DELETE /ocharts/sets/{id}",
@@ -304,10 +303,10 @@ def is_osenc(path: Path) -> bool:
 
 
 def normalize_cells(chart_dir: Path) -> list[Path]:
-    """Rename verified-OSENC ``*.S57`` cells to ``*.senc``, in place — the
-    publisher's extension is a misnomer chartcore's extension-based
-    dispatch can't open. Gated on :func:`is_osenc` rather than applied
-    blindly, so a real S-57 cell under the same name is left alone."""
+    """Rename verified-OSENC ``*.S57`` cells to ``*.senc``, in place: chartcore
+    dispatches on the extension. Gated on :func:`is_osenc`, so a real S-57 cell
+    under the same name is left alone.
+    """
     renamed = []
     for path in sorted(chart_dir.iterdir()):
         if not path.is_file() or path.suffix.lower() != PUBLISHED_CELL_SUFFIX:

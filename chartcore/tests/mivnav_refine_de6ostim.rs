@@ -1,48 +1,22 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §12.4 — Phase 6's local vector refinement, proven on REAL chart data
-//! (`backend/data/fnc/DE6OSTIM.S57`, every other real-chart
-//! `mivnav`/`routing::artifact` test's own fixture).
+//! Local vector refinement on real chart data (`backend/data/fnc/DE6OSTIM.S57`), at
+//! `required_depth_m = 1.0` and `CatzocMode::Off`.
 //!
-//! # The §21 gate this file is the evidence for
+//! The crossing from `CHANNEL_NORTH` into `BASIN` bends around charted moles that are
+//! not aligned with the grid:
 //!
-//! "reachable-but-raster-closed passages transited within reference-
-//! solver tolerance" — a genuinely NON-GRID-ALIGNED passage that the
-//! raster search closes or MIS-COSTS, which the refinement path then
-//! routes correctly.
+//! * the straight chord (~281 m) is blocked by hard geometry;
+//! * `mivnav::refine::refine_segment` threads the gap between the mole tips in ~358 m;
+//! * the grid search `artifact_route_lonlat` also routes it, in ~381 m.
 //!
-//! The real case, measured on this fixture at `required_depth_m = 1.0`,
-//! `CatzocMode::Off`: the crossing from `CHANNEL_NORTH` (11.3711,
-//! 53.9930) into `BASIN` (11.37513, 53.992133) — the two points
-//! `routing_artifact_de6ostim.rs` already uses as real navigable
-//! landmarks, `BASIN` documented there as "reachable only by bending
-//! around the real charted moles".
+//! So this checks that refinement is never worse than the grid. A gap the raster closes
+//! entirely needs a passage narrower than the 2 m cells, which this harbour does not
+//! have; `mivnav::refine`'s diagonal-wall unit test covers it.
 //!
-//! * The straight chord between them (~281 m) is blocked by real charted
-//!   hard geometry (`region_hazard_rings` extracts ~27 rings / ~292
-//!   vertices from this cell's moles and land — a genuinely non-grid-
-//!   aligned obstruction).
-//! * `mivnav::refine::refine_segment`, working from the exact hazard
-//!   rings, threads the real gap between the mole tips: a ~358 m clear
-//!   polyline, ~1.27x the straight-line lower bound — a tight detour,
-//!   inside reference-solver tolerance.
-//! * `routing::artifact::artifact_route_lonlat` — the grid A* fine
-//!   search, the closest thing this crate has to a reference solver —
-//!   also routes it (every leg exact), at ~381 m. So on THIS fixture the
-//!   grid search does not badly mis-cost the passage; refinement's value
-//!   here is that it is **never worse** and works straight off geometry
-//!   with no corridor grid at all. The STRONG form of §21's gate (the
-//!   grid genuinely CLOSING a reachable passage) needs a charted gap
-//!   narrower than the tile cell size, which DE6OSTIM's harbour does not
-//!   have at its native 2 m resolution — that closure case is pinned by
-//!   `mivnav::refine`'s own synthetic diagonal-wall unit test instead;
-//!   see this crate's report notes.
-//!
-//! Plus: the §8.3 demote-not-reject wiring
-//! ([`mivnav::topology_route_demoting`]) exercised on this cell's real
-//! portals, and the "never worse" safety valve (a tight node budget
-//! DECLINES rather than truncating).
+//! Also covered: demotion ([`mivnav::topology_route_demoting`]) on real portals, and
+//! declining on a tight node budget.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -86,8 +60,8 @@ const CHANNEL_SOUTH: (f64, f64) = (11.3711, 53.9896);
 const BASIN: (f64, f64) = (11.37513, 53.992133);
 const REQUIRED_DEPTH_M: f64 = 1.0;
 
-/// Real-metre great-circle distance between two world points — a local
-/// helper because `routing::hazards::world_distance_m` is `pub(crate)`.
+/// Great-circle distance in metres between two world points;
+/// `routing::hazards::world_distance_m` is `pub(crate)`.
 fn metres(a: WorldXy, b: WorldXy) -> f64 {
     let (lat1, lon1) = (worldy_to_lat(a.y), worldx_to_lon(a.x));
     let (lat2, lon2) = (worldy_to_lat(b.y), worldx_to_lon(b.x));
@@ -116,8 +90,7 @@ fn refine_threads_a_real_mole_blocked_crossing_at_least_as_well_as_the_grid_sear
     let to = lat_lon_to_world(BASIN.1, BASIN.0);
     let straight_m = metres(from, to);
 
-    // The straight line is genuinely blocked by real charted hard
-    // geometry — this is a real obstruction, not a contrived one.
+    // The straight line is blocked by charted hard geometry.
     assert!(
         !segment_clear(from, to, &rings),
         "the CHANNEL_NORTH->BASIN chord must be blocked by a real charted mole"
@@ -139,7 +112,7 @@ fn refine_threads_a_real_mole_blocked_crossing_at_least_as_well_as_the_grid_sear
         "a mole-avoiding route needs at least one intermediate waypoint, got {path:?}"
     );
 
-    // Every spliced leg is genuinely clear of every real hazard ring.
+    // Every leg is clear of every hazard ring.
     for w in path.windows(2) {
         assert!(
             segment_clear(w[0], w[1], &rings),
@@ -150,17 +123,14 @@ fn refine_threads_a_real_mole_blocked_crossing_at_least_as_well_as_the_grid_sear
     }
 
     let refined_m = polyline_m(&path);
-    // Within reference tolerance: a tight detour, not a world-circling
-    // one. Measured ~1.27x; allow generous headroom.
+    // A tight detour: measured ~1.27x, with generous headroom.
     assert!(
         refined_m < 1.6 * straight_m,
         "refined route {refined_m:.0} m is not a tight detour off the {straight_m:.0} m \
          straight-line lower bound"
     );
 
-    // The grid A* fine search — the closest thing this crate has to a
-    // reference solver — on the SAME real pair. It also routes the
-    // passage (exact legs), and the refinement is never worse than it.
+    // The grid fine search on the same pair also routes the passage with exact legs.
     let params = ArtifactParams {
         required_depth_m: REQUIRED_DEPTH_M,
         avoid_depth_m: 0.0,
@@ -186,11 +156,9 @@ fn refine_threads_a_real_mole_blocked_crossing_at_least_as_well_as_the_grid_sear
         fine.approximate_legs.iter().all(|&a| !a),
         "the fine search's own answer must be exact for this comparison to mean anything"
     );
-    // Refinement is never worse than the reference solver on this real
-    // non-grid-aligned passage — here it is modestly better (~358 m vs
-    // ~381 m), threading closer to the mole tips than the grid corridor
-    // can. A small slack absorbs the great-circle-vs-crate-distance
-    // difference between the two measurements.
+    // Refinement must not be worse than the grid search; here it is modestly better
+    // (~358 m vs ~381 m). A small slack absorbs the difference between the two distance
+    // measures.
     assert!(
         refined_m <= fine.distance_m * 1.02,
         "vector refinement ({refined_m:.0} m) must not be worse than the grid search \
@@ -201,9 +169,8 @@ fn refine_threads_a_real_mole_blocked_crossing_at_least_as_well_as_the_grid_sear
 
 #[test]
 fn a_tight_node_budget_declines_and_leaves_the_route_untouched() {
-    // §8.3's "never worse": when the in-window corner set outgrows the
-    // budget, refinement declines rather than solving a truncation of it
-    // — the caller then keeps whatever the grid layers produced.
+    // When the window holds more corners than the budget, refinement declines rather
+    // than solving a truncated graph.
     let rings = region_hazard_rings(&[cell().clone()], CatzocMode::Off);
     let from = lat_lon_to_world(CHANNEL_NORTH.1, CHANNEL_NORTH.0);
     let to = lat_lon_to_world(BASIN.1, BASIN.0);
@@ -219,9 +186,8 @@ fn a_tight_node_budget_declines_and_leaves_the_route_untouched() {
 
 #[test]
 fn beam_demotion_flags_real_portals_without_moving_the_route() {
-    // §8.3 / Phase 6 wiring on real portals: a beam threshold above every
-    // real crossing's measured width demotes them ALL — and the route is
-    // byte-for-byte the route the un-demoted search returns.
+    // A beam threshold above every crossing's measured width demotes them all, and the
+    // route is the same as without it.
     let built = build_region(&[cell().clone()], region_extent(), CatzocMode::Off);
     let band_m = select_band(REQUIRED_DEPTH_M);
     let comps = label_band(&built, band_m);
@@ -247,7 +213,7 @@ fn beam_demotion_flags_real_portals_without_moving_the_route() {
         None,
         TopologyWeights::default(),
     )
-    .expect("demotion must never turn a real route into no route");
+    .expect("demotion must never turn a route into no route");
 
     // The route itself is unchanged — demote, never reject.
     assert_eq!(demoted.hops, plain.hops);
@@ -264,21 +230,13 @@ fn beam_demotion_flags_real_portals_without_moving_the_route() {
     }
 }
 
-/// Phase 6 END TO END on real chart data: a demoted crossing on the
-/// CHANNEL_SOUTH -> BASIN passage is consumed by `refine_demoted_route`,
-/// which threads it against the real charted hazard geometry, re-verifies
-/// the splice against the DRAFT-AWARE hard-constraint set, and hands back
-/// a route that is no longer byte-identical to the grid fine search's
-/// (measured: 4 waypoints / ~405 m grid -> ~399 m refined, portal 5).
+/// End to end: a demoted crossing on the CHANNEL_SOUTH -> BASIN passage goes through
+/// `refine_demoted_route`, which refines it against the charted hazards, re-verifies the
+/// splice against the draft-aware hard-constraint set, and returns a shorter route (~405
+/// m grid, ~399 m refined).
 ///
-/// This is the marginal-width demotion path the TODO doc calls the
-/// real-chart proof for this task — DE6OSTIM's harbour has no charted gap
-/// the 2 m raster genuinely *closes*, so the raster-closure form stays
-/// pinned by `refine.rs`'s synthetic diagonal-wall unit test. (The
-/// CHANNEL_NORTH -> BASIN chord the first test in this file uses is
-/// sub-tile — start and goal land in the SAME tile, so the tile-granular
-/// topology layer produces no hop to demote; CHANNEL_SOUTH -> BASIN
-/// crosses a real seam and does.)
+/// CHANNEL_NORTH -> BASIN would not do: both points fall in the same tile, so there is
+/// no hop to demote.
 #[test]
 fn refine_demoted_route_consumes_a_real_demoted_crossing_and_moves_the_route() {
     let catzoc = CatzocMode::Off;
@@ -291,9 +249,8 @@ fn refine_demoted_route_consumes_a_real_demoted_crossing_and_moves_the_route() {
     let from_w = lat_lon_to_world(CHANNEL_SOUTH.1, CHANNEL_SOUTH.0);
     let to_w = lat_lon_to_world(BASIN.1, BASIN.0);
 
-    // A beam above every real crossing width in this harbour, so the
-    // whole BASIN approach demotes — the same absurd-beam device the
-    // demotion test above uses, here to exercise the consumer.
+    // A beam above every crossing width in this harbour, so the whole BASIN approach
+    // demotes.
     let (topo, _s, _g) = topology_route_graced_demoting(
         &built,
         &portals,
@@ -372,7 +329,7 @@ fn refine_demoted_route_consumes_a_real_demoted_crossing_and_moves_the_route() {
     )
     .expect("at least one demoted crossing on this real passage must refine");
 
-    // The route genuinely changed...
+    // The route changed...
     assert_ne!(
         refined.waypoints, fine_world,
         "the splice must move the route"

@@ -1,11 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""OSM element -> point-feature mapping — the pure, network-free half of the
-POI ingest job. Classifies raw Overpass ``elements`` into the curated set of
-maritime POI kinds and emits ``(lon, lat, props)`` for
-:func:`chartcore.build_pmtiles`.
-
-See docs/architecture/poi-categories.md for the category taxonomy and why
-it's shaped the way it is.
+"""OSM element -> point-feature mapping, the network-free half of the POI ingest
+job. Classifies raw Overpass ``elements`` into the curated set of maritime POI kinds
+and emits ``(lon, lat, props)`` for :func:`chartcore.build_pmtiles`.
 """
 
 from __future__ import annotations
@@ -15,10 +11,10 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Category:
-    """One POI kind and the OSM tag selectors that identify it. A selector
-    ``(key, value)`` matches when the element carries ``key`` and either
-    ``value is None`` or the tag equals ``value``. See
-    docs/architecture/poi-categories.md for the ``group`` taxonomy."""
+    """One POI kind and the OSM tag selectors that identify it. A selector ``(key,
+    value)`` matches when the element carries ``key`` and either ``value is None``
+    or the tag equals ``value``.
+    """
 
     kind: str
     selectors: tuple[tuple[str, str | None], ...]
@@ -26,7 +22,7 @@ class Category:
     group: str = "marine"
 
 
-# Ordered — first matching category wins (see docs/architecture/poi-categories.md).
+# Ordered: the first matching category wins.
 POI_CATEGORIES: tuple[Category, ...] = (
     Category("marina", (("leisure", "marina"),), min_zoom=7),
     Category(
@@ -35,9 +31,9 @@ POI_CATEGORIES: tuple[Category, ...] = (
         min_zoom=8,
     ),
     Category("anchorage", (("seamark:type", "anchorage"),), min_zoom=9),
-    # Harbour-zoom only (the archives' max zoom, DEFAULT_POI_MAX_ZOOM): a
-    # harbour office only matters once zoomed right in. Was 10; the frontend's HARBOUR_ONLY marker
-    # filter (poi/overlay.ts) hides it below 14 in archives baked before.
+    # Only at the archives' max zoom (DEFAULT_POI_MAX_ZOOM): a harbour office only
+    # matters once zoomed right in. The frontend's HARBOUR_ONLY marker filter
+    # (poi/overlay.ts) hides it below 14 in archives baked with a lower min zoom.
     Category(
         "harbourmaster",
         (("office", "harbour_master"), ("amenity", "harbourmaster")),
@@ -89,10 +85,8 @@ def is_land_kind(kind: str) -> bool:
 
 
 def overpass_selectors() -> list[tuple[str, str | None]]:
-    """Every distinct ``(key, value)`` selector, for building the query.
-
-    De-duplicated across categories, order preserved, so the Overpass union is
-    exactly the tags :func:`classify` can resolve.
+    """Every distinct ``(key, value)`` selector, order preserved, so the Overpass
+    union is exactly the tags :func:`classify` can resolve.
     """
     seen: list[tuple[str, str | None]] = []
     for cat in POI_CATEGORIES:

@@ -1,12 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """A point in decimal degrees, and the one distance between two of them.
 
-Deliberately its own copy of ``mivnav.features.route.geo``'s ``Point``/
-``haversine_m`` rather than an import — ``route`` is a sibling feature, and
-``backend/.importlinter``'s feature-independence contract forbids reaching
-into another feature's internals directly. Both are small enough that
-duplicating them costs less than promoting either into the kernel would;
-revisit that call if a third feature wants the same pair.
+A copy of ``mivnav.features.route.geo``'s ``Point``/``haversine_m``: features must
+not import each other (``backend/.importlinter``).
 """
 
 from __future__ import annotations
@@ -14,9 +10,7 @@ from __future__ import annotations
 import math
 from typing import NamedTuple
 
-#: Mean Earth radius (WGS84 authalic sphere), metres — see
-#: ``mivnav.features.route.geo`` for the same constant and the same
-#: sphere-not-ellipsoid reasoning.
+#: Mean Earth radius, metres, as in ``mivnav.features.route.geo``.
 EARTH_RADIUS_M = 6_371_000.0
 
 

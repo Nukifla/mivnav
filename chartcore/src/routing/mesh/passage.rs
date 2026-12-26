@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 //! The rough way by sea from one square to another, to know which squares a
-//! trip needs before any is opened. A straight line will not do: from Aarhus
-//! to Bergen it crosses Jutland, and the way round is far from it.
+//! trip needs before any is opened. A straight line will not do: it may cross
+//! a whole peninsula, and the way round is far from it.
 //!
 //! Each square notes which places on its edge are joined by water inside it
 //! ([`sides`]); [`way`] searches over those.

@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The aiscast provider: last-known positions by MMSI from Open Waters AIS.
 
-``GET /v1/vessels?mmsi=a,b`` needs no token and returns positions days old
-(measured 2026-10-31: a 6-day-old fix, ``seen`` in UTC). Measured limits: 10
-MMSIs per request (12 gives ``400 too many mmsi for this key``; 11 untested),
-a comma list only (a repeated ``mmsi=`` silently answers for the first), and
-``sog`` in KNOTS (ten moving ships against SignalK's m/s).
+``GET /v1/vessels?mmsi=a,b`` needs no token and returns positions up to days old,
+``seen`` in UTC. At most 10 MMSIs per request (12 is refused), as a comma list only
+(a repeated ``mmsi=`` silently answers for the first). ``sog`` is in knots.
 """
 
 from __future__ import annotations

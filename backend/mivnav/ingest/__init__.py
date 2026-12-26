@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Generic ingest-bake job machinery — KERNEL-classified.
+"""Generic background bake jobs (kernel).
 
-The job/status spine (pending/running/done/error, one-job-at-a-time guard,
-background daemon thread) every bakeable feature's ingest runner subclasses.
-:class:`mivnav.features.ocharts.install.Installer` keeps its own copy by
-decision, not deferral — chart-set install is a different shape. See
-docs/architecture/feature-package-boundaries.md.
+The job/status spine (pending/running/done/error, one job at a time, background
+daemon thread) every bakeable feature's ingest runner subclasses.
+:class:`mivnav.features.ocharts.install.Installer` keeps its own: installing a chart
+set has different stages.
 """
 
 from mivnav.ingest.runner import (

@@ -1,20 +1,13 @@
 /**
- * Regression: chart tiles were refetched and re-decoded after every settings
- * change.
- *
- * Measured against the real app in Chromium: a z12→z10→z12→z10 round trip
- * refetched 0 of 12 o-charts tiles, but one Soundings toggle emptied the
- * source's tile cache (12 → 0) and the identical zoom-out then refetched
- * 12 of 12. The cause is MapLibre's own: `Style._updateLayer` schedules a
- * source reload for any layout/filter/data-driven-paint change — i.e. every
- * chart layer on every settings change — and `TileManager.reload()` opens by
+ * Chart tiles must not be refetched after a settings change. MapLibre's
+ * `Style._updateLayer` schedules a source reload for any
+ * layout/filter/data-driven-paint change, and `TileManager.reload()` opens by
  * unloading the whole out-of-view cache. See tileCache.ts / sw.ts.
  *
- * So the invariant under test is the one the fix restores: a tile is fetched
- * over the network at most once, however many times it's requested, until its
- * (data or negative) entry actually expires or is cleared.
+ * So a tile is fetched over the network at most once, however many times it's
+ * requested, until its (data or negative) entry expires or is cleared.
  *
- * `resolveTile` is driven directly against a fake `CacheLike` — a real
+ * `resolveTile` is driven directly against a fake `CacheLike`: a real
  * `ServiceWorkerGlobalScope`/Cache Storage isn't available under `bun test`.
  */
 
@@ -101,10 +94,9 @@ describe("resolveTile", () => {
   });
 
   test("a stale empty self-heals after its TTL — a transient hole is not permanent", async () => {
-    // The reported bug: a tile that is momentarily not-ready (or not yet
-    // ingested) 404s, the empty is cached URL-keyed with no expiry, and it
-    // stays a tile-shaped hole on that device forever — even after the backend
-    // re-ingests the tile with data at a new sequence. The TTL must let it heal.
+    // A tile that is momentarily not ready (or not yet ingested) 404s. If the
+    // empty were cached with no expiry it would stay a hole on that device even
+    // after the backend has the data. The TTL lets it heal.
     let hasData = false;
     const fetchMock = fakeFetch(() => (hasData ? { status: 200, bytes: tile(9) } : { status: 404 }));
     let now = 1_000;
@@ -169,8 +161,8 @@ describe("resolveTile", () => {
   });
 
   test("a no-store tile (licensed o-charts) is served but never stored", async () => {
-    // o-charts licence (plan W2): Cache Storage is on disk, and licensed
-    // content may only live in RAM. The server marks it `private, no-store`.
+    // The server marks licensed tiles `private, no-store`: they must not be
+    // stored on the client.
     let n = 0;
     const fetchMock = mock(
       async () => new Response(tile(++n), { status: 200, headers: { "Cache-Control": "private, no-store" } }),
@@ -220,11 +212,8 @@ describe("isTileRequest", () => {
   });
 
   test("never matches weather, whose raster tiles a 0-byte 200 would break", () => {
-    // The bare `/tiles/` substring matched these, so the wash went through
-    // `resolveTile` and its 404-to-empty-200 synthesis handed MapLibre's image
-    // decoder an undecodable 0-byte body — `DOMException: The operation was
-    // aborted` out of `_loadTile`, and no wash on the chart. sw.ts's own
-    // docstring always said weather is not intercepted; now it is true.
+    // `resolveTile` turns a 404 into an empty 200, which MapLibre's image
+    // decoder rejects for a raster tile, so these routes must not match.
     const wash =
       "https://x/api/weather/tiles/wash/5/16/10.png" +
       "?path=grib%3Awx%2Fdwd_icon_eu%2F2026-07-29T09%3A00Z&variable=wind_u_component_10m&dark=false";
@@ -247,20 +236,14 @@ describe("isTileRequest", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// On-demand ATON symbol icons (qkmvmwps). Two invariants, and they pull in
-// opposite directions:
+// On-demand ATON symbol icons.
 //
-//  - FRESH: a chartcore-only deploy changes an icon's bytes without touching
-//    the frontend bundle, so nothing about the cache NAME can notice. Every
-//    request revalidates conditionally against the backend's content-hash
-//    ETag (jt uuzlmxzm — before this, the SW served pre-deploy artwork
-//    forever).
-//  - ROBUST: once a region has been drawn, every symbol it used must still be
-//    answerable when the Pi is unreachable — this is what replaced "the
-//    sprite sheet is a precached shell asset". So a failed revalidation
-//    serves the cached bytes rather than nothing.
-// ---------------------------------------------------------------------------
+// - fresh: a server update can change an icon's bytes without touching the
+//   frontend bundle, so the cache name can't notice. Every request revalidates
+//   against the backend's content-hash ETag.
+// - robust: once a region has been drawn, every symbol it used must still be
+//   answerable when the server is unreachable, so a failed revalidation serves
+//   the cached bytes.
 
 const ICON_URL = "https://mivnav.example/api/icons/BOYSHP/4/1/3,1.svg";
 
@@ -292,10 +275,9 @@ describe("resolveIcon", () => {
   });
 
   test("new artwork from a chartcore-only deploy lands on the very next request", async () => {
-    // The reported bug (jt uuzlmxzm): cache-first with no revalidation, keyed
-    // off the FRONTEND build manifest. A backend-only deploy leaves that key
-    // identical, so the pre-deploy SVG was served forever with nothing able to
-    // evict it. The ETag is content-derived, so it moves when the bytes do.
+    // Cache-first without revalidation would serve an old SVG forever after a
+    // backend-only update, since the cache name comes from the frontend build.
+    // The ETag is content-derived, so it moves when the bytes do.
     const cache = createFakeCache();
     let artwork = { bytes: tile(3), etag: '"old"' };
     const server = iconServer(() => artwork);
@@ -335,8 +317,8 @@ describe("resolveIcon", () => {
     });
     const res = await resolveIcon(req(ICON_URL), cache, offline as unknown as typeof fetch);
 
-    // Revalidation is ATTEMPTED — that is the point — but its failure must
-    // not blank out a symbol on a chart the user is already looking at.
+    // Revalidation is attempted, but its failure must not blank out a symbol
+    // already on the chart.
     expect(offline.mock.calls.length).toBe(1);
     expect(res.status).toBe(200);
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(tile(3));
@@ -349,13 +331,13 @@ describe("resolveIcon", () => {
 
     const restarting = fakeFetch(() => ({ status: 503 }));
     expect((await resolveIcon(req(ICON_URL), cache, restarting)).status).toBe(200);
-    // The Pi comes back: the entry is still there to revalidate against.
+    // The server comes back: the entry is still there to revalidate against.
     const back = await resolveIcon(req(ICON_URL), cache, good);
     expect(good.mock.calls[1]![0].headers.get("If-None-Match")).toBe('"a"');
     expect(new Uint8Array(await back.arrayBuffer())).toEqual(tile(3));
   });
 
-  test("a transient failure with nothing cached is NOT cached, so the next request is a real retry", async () => {
+  test("a transient failure with nothing cached is not cached, so the next request is a real retry", async () => {
     const cache = createFakeCache();
     let status = 503;
     const fetchMock = fakeFetch(() => ({ status, bytes: tile(1) }));
@@ -365,12 +347,11 @@ describe("resolveIcon", () => {
     expect(fetchMock.mock.calls.length).toBe(2);
   });
 
-  test("a 404 is NOT cached — a stale negative must not outlive a deploy (jt nvwptvtv)", async () => {
-    // Regression: a 404 cached during an earlier iteration of the icon
-    // pipeline used to be trusted forever, since ICON_CACHE_NAME never bumps
-    // and nothing purges it. `atonIcons.ts`'s own in-memory `unavailable` Set
-    // already dedupes repeat requests for a genuinely-missing key within a
-    // page session, so the SW cache does not need to remember a 404 too.
+  test("a 404 is not cached — a stale negative must not outlive a deploy", async () => {
+    // An old cache may hold a 404: it must not be trusted forever.
+    // `atonIcons.ts`'s in-memory `unavailable` Set already dedupes repeat
+    // requests for a missing key within a page session, so the SW cache need
+    // not remember one.
     const cache = createFakeCache();
     const fetchMock = fakeFetch(() => ({ status: 404 }));
     expect((await resolveIcon(req(ICON_URL), cache, fetchMock)).status).toBe(404);
@@ -378,7 +359,7 @@ describe("resolveIcon", () => {
     expect(fetchMock.mock.calls.length).toBe(2);
   });
 
-  test("a key whose artwork was REMOVED purges the cached entry and 404s", async () => {
+  test("a key whose artwork was removed purges the cached entry and 404s", async () => {
     // Unlike a 5xx, a 404 is a definite answer: chartcore no longer draws this
     // key. Holding on to the old SVG would put artwork on the chart that the
     // backend has retired.
@@ -392,9 +373,8 @@ describe("resolveIcon", () => {
   });
 
   test("a legacy cached 404 self-heals on the very next request", async () => {
-    // Simulates the reported bug's actual state: an old build cached a 404
-    // under the (never-bumped) ICON_CACHE_NAME before this fix shipped. The
-    // fixed resolveIcon must not trust it — purge and re-fetch.
+    // An old build may have cached a 404 under this ICON_CACHE_NAME.
+    // resolveIcon must not trust it: purge and re-fetch.
     const cache = createFakeCache();
     await cache.put(req(ICON_URL), new Response(null, { status: 404 }));
     const fetchMock = fakeFetch(() => ({ status: 200, bytes: tile(6) }));
@@ -418,18 +398,14 @@ describe("isIconRequest", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// clearAllClientState (jt zyrrxnno) — Launcher.tsx's manual "hard reset"
-// escape hatch. Real `caches`/`navigator.serviceWorker` aren't available
-// under `bun test` (see the file header), so this drives the function
-// against plain fakes, injected via `ClientResetDeps` exactly like
-// `resolveTile`/`resolveIcon` take a `CacheLike` above.
-// ---------------------------------------------------------------------------
+// clearAllClientState: the manual "hard reset". Real
+// `caches`/`navigator.serviceWorker` aren't available under `bun test`, so this
+// drives the function against plain fakes, injected via `ClientResetDeps`.
 
 describe("clearAllClientState", () => {
   test("deletes every Cache Storage entry, not just the tile/icon ones sw.ts names", async () => {
     // Standing in for the full real set: TILE_CACHE_NAME, ICON_CACHE_NAME,
-    // AND workbox's own precache — `caches.keys()` finds all three without
+    // and workbox's own precache — `caches.keys()` finds all three without
     // this function having to hardcode any of their names.
     const names = ["mivnav-tiles-v1", "mivnav-icons-v1", "workbox-precache-v2-https://x/"];
     const deleted: string[] = [];
@@ -467,23 +443,16 @@ describe("clearAllClientState", () => {
     expect(clear.mock.calls.length).toBe(1);
   });
 
-  test("clears storage even when neither caches nor serviceWorker is available (the boat's plain-HTTP deployment has neither)", async () => {
+  test("clears storage even when neither caches nor serviceWorker is available (plain HTTP has neither)", async () => {
     const clear = mock(() => {});
     await expect(clearAllClientState({ storage: { clear } })).resolves.toBeUndefined();
     expect(clear.mock.calls.length).toBe(1);
   });
 });
 
-// ---------------------------------------------------------------------------
-// Cache-name derivation and eviction (jt oquuwswk). Investigating whether the
-// Service Worker was the right tool surfaced a real, separate bug alongside
-// nvwptvtv's "don't cache 404s" fix: ICON_CACHE_NAME was a hand-bumped
-// version string that never actually got bumped, and even if it had, nothing
-// deleted the orphaned old-named cache. `buildHash`/`iconCacheName` fix the
-// first half (the name now changes on its own, every deploy); `staleCacheNames`
-// fixes the second (sw.ts's `activate` handler uses it to delete what the
-// name change orphans).
-// ---------------------------------------------------------------------------
+// Cache-name derivation and eviction. `buildHash`/`iconCacheName` make the name
+// change on every new build; `staleCacheNames` lets sw.ts's `activate` handler
+// delete what the change orphans.
 
 describe("buildHash", () => {
   test("is deterministic", () => {

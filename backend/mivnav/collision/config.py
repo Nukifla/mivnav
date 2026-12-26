@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The collision alarm's thresholds — boat-wide, because the alarm now lives
-on the server and is published to SignalK for every display at once."""
+"""The collision alarm's thresholds. Boat-wide, because the alarm is raised on the
+server and published to SignalK for every display at once.
+"""
 
 from __future__ import annotations
 
@@ -18,15 +19,11 @@ CpaMode = Literal["off", "show", "tell"]
 
 
 class CollisionConfig(Frozen):
-    """Read live on every snapshot — nothing is built from it, so there is no
-    ``Derived`` to rebuild and an edit takes effect on the next publish tick.
-    Also sent to every browser in the snapshot (``collisionSettings``), so
+    """Read live on every snapshot, so an edit takes effect on the next publish
+    tick. Also sent to every browser in the snapshot (``collisionSettings``), so
     every screen colours targets and sounds with the same settings.
 
-    Defaults are exactly what the browser-side alarm used before it moved
-    here (``chrome/core.ts``'s ``CPA_THRESHOLDS`` and the per-device
-    ``cpaAlarm*`` settings' defaults), so the move changes no alarm. Both
-    tiers are CPA *and* TCPA, OpenCPN's conjunction. The chart's target
+    Both tiers need CPA and TCPA, OpenCPN's conjunction. The chart's target
     colouring uses the same numbers: red on the chart is "the alarm fires".
     """
 

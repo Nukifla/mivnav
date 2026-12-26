@@ -1,6 +1,6 @@
-// The band model: where chrome is allowed to live. See docs/architecture/chrome-bands.md
-// — a band is the ONLY place a widget may render (the alarm band and autopilot
-// are deliberately NOT here, see RESERVED in ./registry). Pure: no DOM/map/reactive state.
+// The band model: where chrome is allowed to live. A band is the only place a
+// widget may render; the alarm band is not one (see RESERVED in ./registry).
+// Pure: no DOM/map/reactive state.
 
 import type { ChromeConfig, DashboardTab } from "./config";
 import { lerpDensity, type Density, type Instrument, type Registry } from "./registry";
@@ -8,9 +8,8 @@ import { lerpDensity, type Density, type Instrument, type Registry } from "./reg
 export type BandId = "rail" | "top";
 
 /**
- * How much room a band's CURRENT PRESENTATION gives one widget. Not a band —
- * the board is `band.rail` WIDENED, not a separate place (giving it its own
- * band was considered and rejected, see docs/architecture/chrome-bands.md).
+ * How much room a band's current presentation gives one widget. Not a band: the
+ * board is `band.rail` widened, not a separate place.
  */
 export type Room = "strip" | "board";
 
@@ -22,8 +21,10 @@ export interface BandSpec {
   axis: "x" | "y";
   /** `top` is the one exception to "chrome never covers the chart". */
   overChart: boolean;
-  /** A conditional band can go dark. Nothing alarm-grade may be seated in one
-   * — `defineFeature` refuses. See invariant #3 in registry.ts. */
+  /**
+   * A conditional band can go dark, so nothing alarm-grade may be seated in
+   * one; `defineFeature` refuses.
+   */
   conditional: boolean;
   /** The presentations this band actually has. Every band has a strip; only
    * the rail also widens into the board. */
@@ -44,9 +45,11 @@ export const isBandId = (id: string): id is BandId => id === "rail" || id === "t
 /** The room an instrument needs for its reading to be true. Most need none in particular. */
 export const roomOf = (i: Instrument): Room => i.needsRoom ?? "strip";
 
-/** Whether this presentation is roomy enough for that instrument (invariant #7,
- * counterpart to `desktopOnly`: that says "gloves do not hover", this says
- * "four glyphs is not a position"). */
+/**
+ * Whether this presentation is roomy enough for that instrument. Counterpart to
+ * `desktopOnly`: that says "gloves do not hover", this says "four glyphs is not
+ * a position".
+ */
 export const fitsRoom = (i: Instrument, room: Room): boolean => ROOM_RANK[room] >= ROOM_RANK[roomOf(i)];
 
 /** A widget is on unless the config says otherwise: adding a feature must never silently hide it. */
@@ -58,9 +61,9 @@ export function bandOf(cfg: ChromeConfig, id: string): BandId | null {
 }
 
 /**
- * Everything the config has seated in this band that still exists. `desktopOnly`
- * is filtered by POINTER, not screen width (invariant #10). `when()`/room are
- * NOT filtered here — this is the config editor's list, not the render.
+ * Everything the config has seated in this band that still exists.
+ * `desktopOnly` is filtered by pointer, not screen width. `when()`/room are not
+ * filtered here — this is the config editor's list, not the render.
  */
 export function configurable(reg: Registry, cfg: ChromeConfig, band: BandId): Instrument[] {
   return cfg.bands[band].order
@@ -69,17 +72,19 @@ export function configurable(reg: Registry, cfg: ChromeConfig, band: BandId): In
     .filter((i) => !(i.desktopOnly && cfg.pointerCoarse));
 }
 
-/** What this device COULD show in the band right now: `configurable`, minus
- * widgets whose feature isn't currently present. Enablement is deliberately
- * not applied here — see `bandList`. */
+/**
+ * What this device could show in the band right now: `configurable`, minus
+ * widgets whose feature isn't currently present. Enablement is not applied here
+ * — see `bandList`.
+ */
 export function available(reg: Registry, cfg: ChromeConfig, band: BandId): Instrument[] {
   return configurable(reg, cfg, band).filter((i) => i.when?.() ?? true);
 }
 
 /**
  * The resolved list: available, minus what's off, minus what this presentation
- * has no room for, in the order YOU put it in. Nothing here re-ranks, demotes
- * or drops to fit (invariant #5) — `room` is not an allocator.
+ * has no room for, in the user's order. Nothing here re-ranks, demotes or drops
+ * to fit.
  */
 export function bandList(
   reg: Registry,
@@ -90,16 +95,16 @@ export function bandList(
   return available(reg, cfg, band).filter((i) => isEnabled(cfg, i.id) && fitsRoom(i, room));
 }
 
-/** The cards a dashboard tab shows, in its OWN order (`DashboardTab.order`,
+/** The cards a dashboard tab shows, in its own order (`DashboardTab.order`,
  * decoupled from the rail band); filters mirror `bandList` at `room: "board"`. */
 export function boardTab(reg: Registry, cfg: ChromeConfig, tab: DashboardTab): Instrument[] {
   return resolveCards(reg, cfg, tab.order);
 }
 
 /**
- * The room the editor renders a TARGET's cards at — the roomiest the target
+ * The room the editor renders a target's cards at — the roomiest the target
  * has. A dashboard tab is always `board`; a band target is capped at the
- * roomiest room the BAND offers (`top` is strip-only, e.g.).
+ * roomiest room the band offers (`top` is strip-only, e.g.).
  */
 export function targetRoom(target: string): Room {
   if (isBandId(target)) return BANDS[target].rooms.includes("board") ? "board" : "strip";
@@ -107,9 +112,9 @@ export function targetRoom(target: string): Room {
 }
 
 /**
- * The board cards for an ORDER — shared body of `boardTab`, so a band target
+ * The board cards for an order — shared body of `boardTab`, so a band target
  * renders through the same filters. `opts.ignoreWhen` skips the `when()`
- * filter: the EDITOR's list must show CONFIGURED widgets even when absent.
+ * filter: the editor's list must show configured widgets even when absent.
  */
 export function resolveCards(
   reg: Registry,
@@ -128,12 +133,11 @@ export function resolveCards(
 }
 
 /**
- * The EDITOR's cards for a generic TARGET — a BAND or a dashboard tab, both
- * through `resolveCards`. Every target IGNORES `when()`/liveness: the editor
- * must show what is CONFIGURED, or a conditional widget (the route readings
- * with no route followed) is invisible in edit mode — it can't be moved or
- * removed, and adding one looks like nothing happened (#BOARD-PHONE). The
- * read-only board renders `boardTab`; the physical strips render `bandList`.
+ * The editor's cards for a generic target, a band or a dashboard tab. Every
+ * target ignores `when()`: a conditional widget (the route readings with no
+ * route followed) would otherwise be invisible in edit mode, where it can't be
+ * moved or removed. The read-only board renders `boardTab`; the physical strips
+ * render `bandList`.
  */
 export function targetCards(reg: Registry, cfg: ChromeConfig, target: string): Instrument[] {
   const order = isBandId(target)
@@ -154,9 +158,9 @@ export function bandLive(reg: Registry, cfg: ChromeConfig, band: BandId): boolea
 }
 
 /**
- * APPROXIMATE band capacity, for the config editor's overflow warning ONLY —
- * never feeds `bandList` and never removes a widget (invariant #5). Footprints
- * mirror `Rail.tsx`'s `rail-density.ts` tile sizes; keep the two in step.
+ * Approximate band capacity, for the config editor's overflow warning only —
+ * never feeds `bandList` and never removes a widget. Footprints mirror
+ * `Rail.tsx`'s `rail-density.ts` tile sizes; keep the two in step.
  */
 const CELL_PX_DESK = { height: 44, width: 56 };
 const CELL_PX_HELM = { height: 76, width: 84 };
@@ -182,7 +186,7 @@ export function bandCapacity(band: BandId, density: Density, vp: Viewport): numb
 
 /** The short labels appearing more than once across the given instruments —
  * a diagnostic, not enforcement: only a collision if the cells are on screen
- * TOGETHER (a fact about a resolved band list, not the registry). */
+ * together (a fact about a resolved band list, not the registry). */
 export function collisions(instruments: readonly Instrument[]): string[] {
   const seen = new Map<string, number>();
   for (const i of instruments) seen.set(i.short, (seen.get(i.short) ?? 0) + 1);

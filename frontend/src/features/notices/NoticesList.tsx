@@ -1,15 +1,15 @@
-// The Notices to Mariners list (efs.md §2.5): every current notice — the
-// only home of the ones with no geometry (general NMs, EfS A/B) — sorted by
-// distance from the boat (map centre without a fix), filterable by family and
-// text, with a "new since you last looked" badge and, in the header, how old
-// the data is: stale warnings are dangerous and the boat is often offline.
-// Same shell as RouteList: DockPanel (left) on desktop, modal Sheet on phone.
+// The Notices to Mariners list: every current notice (the only home of the
+// ones with no geometry: general NMs, EfS A/B), sorted by distance from the
+// boat (map centre without a fix), filterable by family and text, with a "new
+// since you last looked" badge and, in the header, how old the data is: stale
+// warnings are dangerous. Same shell as RouteList: DockPanel (left) on
+// desktop, modal Sheet on phone.
 //
-// Reads the feature's ONE client for status/version (no second poller). The
+// Reads the feature's one client for status/version (no second poller). The
 // list itself is `GET /notices/list`, refetched when the snapshot version
 // moves. With the overlay off the client is inert, so opening the list asks
-// `/notices/status` once itself (which is also what kicks the backend's lazy
-// pull) and, after a manual refresh, re-asks while the pull runs.
+// `/notices/status` once itself (which also kicks the backend's lazy pull)
+// and, after a manual refresh, re-asks while the pull runs.
 
 import RefreshCw from "lucide-solid/icons/refresh-cw";
 import {

@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Place names, harvested out of the baked basemap archives into the shared
-search index — the ONE source of settlement names in mivnav (task nvpxzxxq
-replaced POI's Overpass-fetched place carve-out with this). Indexed via an
-idempotent, mtime-keyed :func:`sync_places` rather than at bake time, since
-bake-time indexing would miss already-extracted archives and the generic
-ingest path. Scan zoom is capped by a tile budget, not a fixed zoom, so a
-world set lands shallow and a region set gets its full z12. See
-docs/architecture/osm-world-place-index.md for the full rationale and the
-measured cost table.
+"""Place names, harvested out of the baked basemap archives into the shared search
+index: the one source of settlement names in mivnav.
+
+:func:`sync_places` is idempotent and keyed on the archive's mtime rather than run
+at bake time, so an archive from any source gets indexed. The scan zoom is capped by
+a tile budget, not fixed: every scanned tile must be decompressed, so a world set is
+read at a shallow zoom and a region set at its full depth.
 """
 
 from __future__ import annotations
@@ -27,8 +25,8 @@ log = logging.getLogger(__name__)
 #: The MVT layer Protomaps' basemap schema puts place labels in.
 PLACES_LAYER = "places"
 
-#: The ``source`` every place row is baked under, attributing bytes back to
-#: the osm_world dataset (see docs/architecture/osm-world-place-index.md).
+#: The ``source`` every place row is baked under, so its bytes count towards the
+#: osm_world dataset.
 PLACE_SOURCE = "osm_world"
 
 #: Web-Mercator's latitude limit — the bound a PMTiles header reports for a
@@ -51,9 +49,9 @@ def _tile_y(lat: float, z: int) -> int:
 
 
 def tile_range(bounds: tuple[float, float, float, float], z: int) -> tuple[int, int, int, int]:
-    """``(x0, x1, y0, y1)`` INCLUSIVE tile range covering ``bounds``
-    (``min_lon, min_lat, max_lon, max_lat``, the order a PMTiles header
-    reports) at zoom ``z``."""
+    """``(x0, x1, y0, y1)`` inclusive tile range covering ``bounds`` (``min_lon,
+    min_lat, max_lon, max_lat``, the order a PMTiles header reports) at zoom ``z``.
+    """
     min_lon, min_lat, max_lon, max_lat = bounds
     return (
         _tile_x(min_lon, z),
@@ -69,10 +67,9 @@ def tile_count(bounds: tuple[float, float, float, float], z: int) -> int:
 
 
 def scan_zoom(header: Header, budget: int) -> int | None:
-    """The deepest zoom this archive can be scanned at within ``budget``
-    tiles, or ``None`` when even its shallowest zoom does not fit (budget
-    ``0`` — place indexing off). See the module docstring for why
-    deepest-that-fits, not a fixed zoom.
+    """The deepest zoom this archive can be scanned at within ``budget`` tiles, or
+    ``None`` when even its shallowest zoom does not fit (budget ``0`` — place
+    indexing off).
     """
     if budget <= 0:
         return None
@@ -83,11 +80,9 @@ def scan_zoom(header: Header, budget: int) -> int | None:
 
 
 def _record(lon: float, lat: float, props: dict) -> SearchRecord | None:
-    """One ``places`` feature → an index row, or ``None`` for a feature with
-    no name (an unlabelled place is nothing to search for). ``data`` keeps
-    only renderable properties, not the full Protomaps name:<lang>/wikidata
-    set; the English exonym goes only into FTS ``text`` so "Copenhagen"
-    finds "København". See docs/architecture/osm-world-place-index.md.
+    """One ``places`` feature → an index row, or ``None`` for a feature with no
+    name. ``data`` keeps only what a result shows. The English name goes only into
+    FTS ``text``, so "Copenhagen" finds "København".
     """
     name = props.get("name")
     if not isinstance(name, str) or not name.strip():
@@ -124,10 +119,9 @@ def _record(lon: float, lat: float, props: dict) -> SearchRecord | None:
 
 def scan_archive(archive: Archive, zoom: int) -> list[SearchRecord]:
     """Every named place in ``archive``, read out of its ``places`` layer at
-    ``zoom``. Deduplicated by row id (name + rounded coordinate) since a
-    place repeats across neighbouring tiles' label buffers; a tile that
-    fails to decode is skipped, not fatal. See
-    docs/architecture/osm-world-place-index.md.
+    ``zoom``. Deduplicated by row id (name + rounded coordinate), since a place
+    repeats across neighbouring tiles' label buffers; a tile that fails to decode is
+    skipped.
     """
     header = archive.header
     x0, x1, y0, y1 = tile_range(header.bounds, zoom)

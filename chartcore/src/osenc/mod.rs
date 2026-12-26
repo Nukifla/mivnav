@@ -5,9 +5,7 @@
 // (GPLv2, Andreas Vogel; in turn derived from OpenCPN's Osenc).
 
 //! OSENC decoder: the o-charts SENC record stream → the normalized
-//! [`crate::model`] feature model. Format notes, reference-bug fixups, and
-//! the `CELL_COVR` reverse-engineering: see
-//! docs/architecture/osenc-record-format.md.
+//! [`crate::model`] feature model.
 
 mod assemble;
 mod catalog;
@@ -160,8 +158,8 @@ struct PendingFeature {
 #[derive(Default)]
 struct Decoder {
     meta: CellMeta,
-    /// Real `oexserverd` streams carry an *empty* CELL_NAME record —
-    /// completeness tracks the record's presence, not its content.
+    /// Daemon streams carry an *empty* CELL_NAME record, so completeness tracks
+    /// the record's presence, not its content.
     name_seen: bool,
     edition_seen: bool,
     version: Option<u16>,
@@ -209,9 +207,9 @@ impl Decoder {
         Ok(())
     }
 
-    /// Done once the identification records are in **and** the coverage
-    /// block (which sits between CELL_EXTENT and the first FEATURE_ID) has
-    /// been passed — see docs/architecture/osenc-record-format.md.
+    /// Done once the identification records are in and the coverage block,
+    /// which sits between CELL_EXTENT and the first FEATURE_ID, has been
+    /// passed.
     fn header_complete(&self) -> bool {
         self.version.is_some()
             && self.name_seen
@@ -425,8 +423,8 @@ impl Decoder {
             rt::EDGE_NODE_TABLE | rt::EDGE_NODE_TABLE_EXT => {
                 let rp = self.ref_point()?;
                 let scale = if record.rtype == rt::EDGE_NODE_TABLE_EXT {
-                    // reference bug (OESUChart.cpp:575): computed but never
-                    // applied there; applied here
+                    // the reference (OESUChart.cpp:575) computes this but never
+                    // applies it
                     scale_factor(p.f64("edge table scale factor")?)
                 } else {
                     1.0
@@ -484,14 +482,13 @@ impl Decoder {
         Ok(())
     }
 
-    /// One `CELL_COVR`/`CELL_NOCOVR` ring: `u32 count`, then that many
-    /// absolute `(f32 lat, f32 lon)` pairs, already closed. Layout is
-    /// reverse-engineered, not ported — see
-    /// docs/architecture/osenc-record-format.md.
+    /// One `CELL_COVR`/`CELL_NOCOVR` ring: `u32 count`, then that many absolute
+    /// `(f32 lat, f32 lon)` pairs, already closed. The reference skips these
+    /// records; the layout is taken from observed streams.
     fn covr_ring(&self, p: &mut Payload) -> Result<Vec<WorldXy>, OsencError> {
         let n = p.u32("coverage point count")? as usize;
-        // a length mismatch means the layout assumption is wrong for this
-        // producer — error instead of silently truncating a ring
+        // a length mismatch means this producer uses another layout: error
+        // instead of silently truncating a ring
         let expect = 8 * n;
         if p.remaining() != expect {
             return Err(OsencError::Format(format!(

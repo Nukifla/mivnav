@@ -9,10 +9,10 @@ from mivnav.features.ocharts.runtime import OchartsRuntime
 
 
 def ocharts_data_provider(config: Config, runtime: OchartsRuntime) -> DataProvider:
-    """o-charts on-demand tiling — modelled as ONE provider: its three RAM
-    byte-LRUs (decoded cells, encoded tiles, routing `HazardIndex`es) share
-    one policy shape and one combined budget, with
-    ``stats()`` reporting their breakdown separately."""
+    """o-charts on-demand tiling — modelled as one provider: its three RAM byte-LRUs
+    (decoded cells, encoded tiles, routing `HazardIndex`es) share one policy shape
+    and one combined budget, with ``stats()`` reporting their breakdown separately.
+    """
     o = config.ocharts
     service = runtime.service()
 
@@ -41,9 +41,8 @@ def ocharts_data_provider(config: Config, runtime: OchartsRuntime) -> DataProvid
         prefetch="overview" if o.prefetch else None,
         config_slice="ocharts",
         stats=stats,
-        # No params_model/runner_factory (unlike POI/satellite): see
-        # docs/architecture/ocharts-runtime-lifecycle.md for why the shop
-        # Installer stays standalone.
+        # No params_model/runner_factory (unlike POI/satellite): the shop Installer
+        # has its own steps and is not a generic ingest runner.
         ingest=IngestSpec(
             id="ocharts",
             source="ocharts-shop",

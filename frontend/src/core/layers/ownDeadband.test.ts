@@ -1,8 +1,7 @@
 /**
- * `settledSelf` freezes own-ship's rendered pose at the last-committed fix
- * while GPS/compass jitter keeps arriving, so scenePush's byte-identical
- * dedup can skip a `setData` that would otherwise fire on every tick (see the
- * module header for the real-device trace that motivated this).
+ * `settledSelf` freezes own ship's rendered pose at the last-committed fix
+ * while compass and speed jitter keeps arriving, so scenePush's byte-identical
+ * dedup can skip a `setData` that would otherwise fire on every tick.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -38,7 +37,7 @@ describe("settledSelf", () => {
     const key = {};
     const first = vessel({ sogMs: 0.05 });
     settledSelf(key, first);
-    // ~0.3 m north: GPS wander at a berth, still a new fix
+    // ~0.3 m north: GPS wander at rest, still a new fix
     const next = vessel({ sogMs: 0.05, lat: first.lat + 0.0000027 });
     expect(settledSelf(key, next)).toBe(next);
   });

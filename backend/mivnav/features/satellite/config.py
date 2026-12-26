@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``satellite`` feature's config slice. See
-docs/architecture/satellite-config.md for the Feature-abstraction move and
-the keyless-source security posture.
+"""The ``satellite`` feature's config slice. Sources carry no API key, so
+config.json stays safe to copy.
 """
 
 from __future__ import annotations
@@ -10,10 +9,8 @@ from pydantic import Field, field_validator, model_validator
 
 from mivnav.config.base import Frozen
 
-# Every default source is KEYLESS — copy-safe. See
-# docs/architecture/satellite-config.md for the future-keyed-source plan.
 DEFAULT_SATELLITE_TILE_FORMAT = "jpg"
-# Bake zoom range for a region set — see docs/architecture/satellite-config.md.
+# Bake zoom range for a region set.
 DEFAULT_SATELLITE_MIN_ZOOM = 0
 DEFAULT_SATELLITE_MAX_ZOOM = 14
 
@@ -29,9 +26,10 @@ SATELLITE_CONTENT_TYPE_BY_FORMAT: dict[str, str] = {
 
 
 class SatelliteSource(Frozen):
-    """One imagery source the overlay can serve or bake — an XYZ raster tile
-    endpoint. See docs/architecture/satellite-config.md for the URL-template
-    axis-order convention and the ``bakeable`` online/offline split."""
+    """One imagery source the overlay can serve or bake: an XYZ raster tile
+    endpoint. The URL template names {z}, {x} and {y}, so either axis order works.
+    ``bakeable`` is false where the source's terms allow online use only.
+    """
 
     id: str = Field(min_length=1)
     name: str = Field(min_length=1)
@@ -47,7 +45,8 @@ class SatelliteSource(Frozen):
     def _slug_id(cls, value: str) -> str:
         # A source id may address a baked ``<id>.pmtiles`` file, so it must be a
         # safe single path component — same rule as a POI set id (no ``/``,
-        # ``..``). Rejected rather than silently slugged so config stays honest.
+        # ``..``). Rejected rather than silently slugged, so the config shows the id
+        # in use.
         stripped = value.strip()
         if not stripped or "/" in stripped or "\\" in stripped or ".." in stripped:
             raise ValueError(f"invalid satellite source id {value!r}")
@@ -84,8 +83,7 @@ class SatelliteSource(Frozen):
         return SATELLITE_CONTENT_TYPE_BY_FORMAT[self.tile_format]
 
 
-# Both keyless/copy-safe. ESRI is online-only (terms), EOX is the offline
-# bake source. A deployment edits/extends this list via config.
+# Both need no key. ESRI is online-only (terms), EOX is the offline bake source.
 def _default_satellite_sources() -> tuple["SatelliteSource", ...]:
     return (
         SatelliteSource(

@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``/notices`` — notices to mariners and navigational warnings, merged
-from every enabled notices dataset, and the ``FEATURE`` registration.
-Wire contract: efs.md §6 (frozen with the frontend).
-
-The one module in the package allowed to import ``mivnav.api.deps``.
+"""``/notices``: notices to mariners and navigational warnings, merged from every
+enabled notices dataset, and the ``FEATURE`` registration.
 """
 
 from __future__ import annotations
@@ -32,8 +29,7 @@ router = APIRouter(prefix="/notices", tags=["notices"])
 
 __all__ = ["FEATURE", "get_dataset_trigger", "get_notices", "router"]
 
-#: Revalidate every time — the body changes with each pull, and a
-#: conditional request costs a 304 on the LAN.
+#: Revalidate every time: the body changes with each pull.
 CACHE_CONTROL = "no-cache"
 
 _EMPTY_MAP = b'{"type":"FeatureCollection","features":[]}'
@@ -66,9 +62,10 @@ def status(
     notices: NoticesRuntime = Depends(get_notices),
     trigger: Callable[[str], bool] = Depends(get_dataset_trigger),
 ) -> dict[str, Any]:
-    """``{state, version, fetched_at, count, by_family, error}`` over every
-    enabled notices dataset. Also starts the FIRST pull of a new dataset on
-    an automatic schedule, rather than waiting for the scheduler's poll."""
+    """``{state, version, fetched_at, count, by_family, error}`` over every enabled
+    notices dataset. Also starts the first pull of a new dataset on an automatic
+    schedule.
+    """
     for dataset_id in notices.first_runs_due():
         _trigger(trigger, dataset_id)
     return notices.status()
@@ -79,9 +76,9 @@ def refresh(
     notices: NoticesRuntime = Depends(get_notices),
     trigger: Callable[[str], bool] = Depends(get_dataset_trigger),
 ) -> dict[str, Any]:
-    """Update every enabled notices dataset now, whatever its schedule (a
-    dataset already updating is left alone); returns the status right after
-    kicking them — poll ``/notices/status`` for the result."""
+    """Update every enabled notices dataset now, whatever its schedule. Returns the
+    status right after starting; poll ``/notices/status`` for the result.
+    """
     for ds in notices.datasets():
         _trigger(trigger, ds.id)
     return notices.status()
@@ -89,9 +86,9 @@ def refresh(
 
 @router.get("/sources")
 def sources() -> dict[str, Any]:
-    """The notices source catalog — what a notices dataset can name as its
-    ``implementation`` and the regions each offers (``params.regions``).
-    Read by the Datasets tab's region picker."""
+    """The notices sources a dataset can name as its ``implementation``, and the
+    regions each offers (``params.regions``).
+    """
     return {"default": DEFAULT_SOURCE, "sources": [s.summary() for s in SOURCES.values()]}
 
 
@@ -101,8 +98,9 @@ def sources() -> dict[str, Any]:
     responses={200: {"content": {"application/geo+json": {}}}, 304: {"description": "Not modified"}},
 )
 def map_geojson(request: Request, notices: NoticesRuntime = Depends(get_notices)) -> Response:
-    """Every notice's geometry as one FeatureCollection (efs.md §6).
-    ``ETag`` = the snapshot version."""
+    """Every notice's geometry as one FeatureCollection. ``ETag`` = the snapshot
+    version.
+    """
     served = notices.served()
     if served is None:
         return Response(_EMPTY_MAP, media_type="application/geo+json", headers={"Cache-Control": CACHE_CONTROL})
@@ -119,8 +117,9 @@ def map_geojson(request: Request, notices: NoticesRuntime = Depends(get_notices)
     responses={200: {"content": {"application/json": {}}}, 304: {"description": "Not modified"}},
 )
 def notice_list(request: Request, notices: NoticesRuntime = Depends(get_notices)) -> Response:
-    """Compact rows of every notice, including EfS A/B and notices with no
-    geometry (``lon``/``lat`` null). ``ETag`` = the snapshot version."""
+    """Compact rows of every notice, including those with no geometry
+    (``lon``/``lat`` null). ``ETag`` = the snapshot version.
+    """
     served = notices.served()
     if served is None:
         return Response(
@@ -137,8 +136,9 @@ def notice_list(request: Request, notices: NoticesRuntime = Depends(get_notices)
 
 @router.get("/attachments/{key}", response_class=FileResponse)
 def attachment(key: str, notices: NoticesRuntime = Depends(get_notices)) -> FileResponse:
-    """One message attachment, from the boat's disk cache (fetched through
-    once when not held yet)."""
+    """One message attachment, from the server's disk cache (fetched once when not
+    held yet).
+    """
     try:
         path, info = notices.attachment(key)
     except NoticesNotFound as e:
@@ -157,10 +157,10 @@ def attachment(key: str, notices: NoticesRuntime = Depends(get_notices)) -> File
 # Last: the catch-all would shadow every route registered after it.
 @router.get("/{ident:path}")
 def notice(ident: str, notices: NoticesRuntime = Depends(get_notices)) -> dict[str, Any]:
-    """One notice in full, both languages, by uuid or shortId (shortIds of
-    firing areas contain ``/`` and spaces, hence ``:path``). Not in the
-    current feed (e.g. a cancelled reference) → fetched from Niord once and
-    kept; 404 when Niord has none, 503 when it can't be asked."""
+    """One notice in full, both languages, by uuid or shortId (which may contain
+    ``/`` and spaces). One not in the current feed is fetched from Niord; 404 when
+    Niord has none, 503 when it can't be asked.
+    """
     try:
         return notices.detail(ident)
     except NoticesNotFound as e:

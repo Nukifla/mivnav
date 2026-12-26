@@ -1,5 +1,5 @@
 // Parse a coordinate a mariner typed: decimal degrees, degrees-decimal-minutes,
-// or degrees-minutes-seconds. PURE and map-free (see coordinate.test.ts).
+// or degrees-minutes-seconds. Pure and map-free (see coordinate.test.ts).
 // lat/lon order: a hemisphere letter pins the axis; else |v|>90 must be longitude; else lat-first.
 
 /** A parsed position. `lng` (not `lon`) to match MapLibre's naming everywhere
@@ -10,7 +10,7 @@ export interface ParsedCoordinate {
 }
 
 /** Result monad, same `{ ok }` shape the config code uses — the caller shows
- * `error` inline and does NOT move the map, or reads `value`. */
+ * `error` inline and does not move the map, or reads `value`. */
 export type CoordinateResult =
   | { ok: true; value: ParsedCoordinate }
   | { ok: false; error: string };
@@ -76,7 +76,7 @@ function assignUnits(events: Event[]): NumberTok[] | null {
 }
 
 /** Split the flat event stream into its two components. Decided once, globally,
- * by where the FIRST hemisphere letter sits: leading (`N55 E10`) or trailing
+ * by where the first hemisphere letter sits: leading (`N55 E10`) or trailing
  * (`55N 10E`). Letterless input must be exactly two bare numbers. */
 function toComponents(events: Event[]): Component[] | null {
   const firstNum = events.findIndex((e) => e.t === "num");
@@ -158,8 +158,7 @@ function toDegrees(c: Component): Axised | string {
 
   const magnitude = deg + min / 60 + sec / 3600;
   // A hemisphere letter is the sign; without one, the degrees number's own sign
-  // is. (An explicit minus AND a letter — `-55N` — lets the letter win rather
-  // than reject: no real input means both, and forgiving beats pedantic.)
+  // is. With both an explicit minus and a letter (`-55N`), the letter wins.
   let sign = n[0].value < 0 ? -1 : 1;
   let axis: "lat" | "lon" | null = null;
   if (c.hemi === "N" || c.hemi === "S") axis = "lat";

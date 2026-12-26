@@ -2,11 +2,9 @@
 """Pydantic models of the raw Niord JSON — exactly the fields
 :mod:`mivnav.features.notices.normalize` reads, nothing more.
 
-Tolerant on purpose (``extra="allow"``, everything optional that the
-public data does not always carry): Niord is someone else's server and a
-new field there must never break the boat's feed. One message that does
-not validate is skipped with a log line, never the whole feed (see
-:func:`parse_messages`).
+Tolerant (``extra="allow"``, optional fields): a new field in Niord must not break
+the feed. One message that does not validate is skipped with a log line, never the
+whole feed (see :func:`parse_messages`).
 
 Field names follow Niord's ``MessageVo`` family
 (github.com/NiordOrg/niord, niord-model ``org.niord.model.message``).

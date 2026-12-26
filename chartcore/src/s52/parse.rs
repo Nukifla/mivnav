@@ -1,9 +1,9 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Targeted `<lookup>` parser for `chartsymbols.xml` (machine-generated,
-//! stable formatting) — port of `S52Symbols::ProcessLookups`
-//! (`provider/src/s52/S52Symbols.cpp:124-237`).
+//! Targeted `<lookup>` parser for `chartsymbols.xml` (machine-generated, stable
+//! formatting): a port of `S52Symbols::ProcessLookups` in ochartsng (GPLv2,
+//! `provider/src/s52/S52Symbols.cpp:124-237`).
 
 use super::{Lup, LupTable, S52Data};
 

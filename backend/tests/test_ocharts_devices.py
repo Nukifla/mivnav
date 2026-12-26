@@ -139,10 +139,10 @@ def _build_east(d: Path) -> None:
 
 
 class Network:
-    """The gate's ``network_check`` for these tests: the TestClient's peer is
-    the non-address ``"testclient"``, which the real check refuses (fails
-    closed). Here it stands for ``peer`` — a boat-LAN screen unless a test
-    moves it — and everything else is the real classification."""
+    """The gate's ``network_check`` for these tests. The TestClient's peer is
+    ``"testclient"``, not an address, which the real check refuses; here it stands for
+    ``peer`` (a LAN screen unless a test moves it). Everything else is the real
+    classification."""
 
     def __init__(self) -> None:
         self.peer = "192.168.1.20"
@@ -237,9 +237,9 @@ def test_registering_needs_the_eula_and_then_serves_everything(env) -> None:
 
 
 def test_licensed_content_is_never_cacheable_free_content_is(env) -> None:
-    """o-charts licence (plan W2): licensed tiles and notes are `private,
-    no-store` with no ETag and no 304, so no client keeps them on disk; free
-    sets keep the revalidated `public, no-cache` + ETag caching."""
+    """o-charts licence: licensed tiles and notes are `private, no-store` with no ETag
+    and no 304, so no client keeps them on disk; free sets keep the revalidated `public,
+    no-cache` + ETag caching."""
     client, service, *_ = env
     for set_dir in ("set-A", "set-B"):
         (service.get(set_dir).directory / "NOTE.TXT").write_text("a note")
@@ -339,7 +339,7 @@ def test_rename(env) -> None:
     assert client.patch(f"/ocharts/devices/{device_id}", json={"name": " "}).status_code == 422
 
 
-# -- cell outlines (plan W12) ------------------------------------------------------
+# -- cell outlines -----------------------------------------------------------------
 
 # Inside WEST's coverage (set-A, licensed) only.
 WEST_SPOT = {"lon": 11.18, "lat": 54.2}
@@ -384,7 +384,7 @@ def test_cells_without_a_licensed_set_are_unchanged(env) -> None:
     assert _outline_sets(client) == {"set-A", "set-B"}
 
 
-# -- the boat network only (plan W11) ----------------------------------------------
+# -- the boat network only ---------------------------------------------------------
 
 
 def test_a_registered_screen_off_the_boat_network_gets_no_licensed_content(env) -> None:

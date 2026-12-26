@@ -1,7 +1,7 @@
 // The imagery-source picker (the Satellite theme, core/style/look.ts, turns
-// the imagery on). Always usable, so it can be set before. Filed in "Data on this
-// chart" beside Chart sets (task woqknwzy), as its own section so a build
-// without this feature just omits it instead of showing an empty heading.
+// the imagery on). Always usable, so it can be set before. Filed in "Data on
+// this chart" beside Chart sets, as its own section so a build without this
+// feature omits it instead of showing an empty heading.
 
 import { createSignal, For, onMount, Show, type Component } from "solid-js";
 import Satellite from "lucide-solid/icons/satellite";
@@ -21,10 +21,9 @@ import { resolveSatelliteSource, type SatelliteSourceInfo } from "./sources";
 const SOURCE_SECTION = "satellite-source";
 
 /**
- * `custom` control: the choice is the live list from `GET /api/satellite/sources`
- * (baked + online in one answer, jt zsukvvxq), plus AUTO. `badge` is display
- * text only; `requires_network` is the machine-readable half a future
- * offline/metered mode would filter on.
+ * `custom` control: the choice is the live list from `GET
+ * /api/satellite/sources` (baked + online in one answer), plus AUTO. `badge`
+ * is display text only; `requires_network` is the machine-readable half.
  */
 const SatelliteSourcePicker: Component<CustomControlProps<SettingsCtx>> = (props) => {
   const [sources, setSources] = createSignal<SatelliteSourceInfo[]>([]);

@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``/routing/plan``'s request contract and ``/routing/verify`` against the
-real ``backend/data/fnc/DE6OSTIM.S57`` fixture (a CC0 freenauticalchart.net
-cell, renamed ``.senc`` the way ``mivnav.features.ocharts.fnc`` does), plus
-the hazard-index caches ``/verify`` builds on and the routing log. The
-planner itself is covered in ``test_routing_mivnav.py`` and
-``test_routing_artifact.py``.
-"""
+"""``/routing/plan``'s request contract and ``/routing/verify`` against the real
+``backend/data/fnc/DE6OSTIM.S57`` fixture (a CC0 freenauticalchart.net cell, renamed
+``.senc`` the way ``mivnav.features.ocharts.fnc`` does), plus the hazard-index caches
+``/verify`` builds on and the routing log. The planner itself is covered in
+``test_routing_mivnav.py`` and ``test_routing_fine_search.py``. """
 
 from __future__ import annotations
 
@@ -64,10 +62,7 @@ def test_plan_rejects_out_of_range_coordinates() -> None:
 
 @pytest.fixture
 def ocharts_with_de6ostim(tmp_path: Path) -> OchartsService:
-    """A real ``OchartsService`` serving one real, unencrypted cell — same
-    shape as ``test_ocharts_s52.py``'s ``service_for``/``make_set``, but
-    with the real FNC fixture instead of a synthesized one (see the module
-    docstring for why)."""
+    """A real ``OchartsService`` serving one real, unencrypted cell."""
     set_dir = tmp_path / "ocharts" / "oeuSENC-DE6OSTIM"
     set_dir.mkdir(parents=True)
     shutil.copy(_FNC_FIXTURE, set_dir / "DE6OSTIM.senc")
@@ -86,11 +81,9 @@ def ocharts_with_de6ostim(tmp_path: Path) -> OchartsService:
 
 @pytest.fixture
 def hazard_client(ocharts_with_de6ostim: OchartsService):
-    """``TestClient`` wired to the real fixture set above and a live-but-
-    fixless ``SignalKService`` — same override-the-two-dependencies-
-    directly shape as ``test_autopilot.py``'s ``engage_client``, for the
-    same reason: the behaviour under test lives at exactly this seam, not
-    somewhere a full config-derived ``Runtime`` would also exercise."""
+    """``TestClient`` wired to the real fixture set above and a ``SignalKService``
+    without a fix, by overriding the two dependencies directly (as in
+    ``test_autopilot.py``'s ``engage_client``)."""
     signalk = SignalKService(None)
     app.dependency_overrides[get_ocharts] = lambda: ocharts_with_de6ostim
     app.dependency_overrides[get_signalk] = lambda: signalk
@@ -100,29 +93,17 @@ def hazard_client(ocharts_with_de6ostim: OchartsService):
     signalk.close()
 
 
-# DE6OSTIM's land polygon (0m safety depth, 0m margin) sits at roughly
-# (11.372, 53.989)-(11.377, 53.993) — measured directly against the real
-# fixture (`chartcore.Cell.hazard_index(3.0, 0.0).extent()`), not guessed.
-# A line straight across it at the vertical midpoint must cross land
-# regardless of draft; a point well inside it is unsafe at any plausible
-# draft; a line well outside the whole cell's extent must not be affected
-# at all.
+# DE6OSTIM's land polygon (0m safety depth, 0m margin), measured with
+# `chartcore.Cell.hazard_index(3.0, 0.0).extent()`. A line across it at the vertical
+# midpoint must cross land at any draft.
 _LAND_BBOX = (11.3718, 53.9895, 11.3770, 53.9932)  # (w, s, e, n)
 _ACROSS_THE_LAND = (
     {"lat": 53.9913, "lon": 11.3712},
     {"lat": 53.9913, "lon": 11.3790},
 )
-# Same shore, wider either side of `_LAND_BBOX` than `_ACROSS_THE_LAND` —
-# for the handful of tests below whose own premise needs BOTH ends to be
-# genuinely safe water, not just outside the land polygon itself.
-# `_ACROSS_THE_LAND[0]` (11.3712) is, measured directly: it sits inside a
-# real charted DEPARE band (drval1=0.0, a drying/shallow strip that hugs
-# this coastline well past LNDARE's own edge — `chartcore::routing::
-# hazards`' own drval1-based DEPARE fix correctly catches it, this isn't a
-# fixture bug). `_ACROSS_THE_LAND` itself is left exactly as-is — most
-# tests below only care that the line between its two points crosses real
-# land, not that either endpoint is itself safe, and changing a constant
-# this widely reused is its own risk independent of this one.
+# The same shore, wider either side than `_ACROSS_THE_LAND`, for tests that need both
+# ends in safe water. `_ACROSS_THE_LAND[0]` is not: it lies in a charted DEPARE band
+# (drval1=0.0, a drying strip along this coast).
 _CLEAR_OF_THE_LAND = (
     {"lat": 53.9913, "lon": 11.3680},
     {"lat": 53.9913, "lon": 11.3810},
@@ -136,8 +117,7 @@ _FAR_FROM_ANY_CHART = (
 
 # -- /routing/verify: exact per-leg check of a caller-supplied route --------
 #
-# ROUTING_TODO.md's standalone route-safety-check item: unlike `/plan`, this
-# endpoint never searches or simplifies anything — it reports back exactly
+# Unlike `/plan`, this endpoint never searches or simplifies: it reports back exactly
 # the legs it was given, flagged or not.
 
 
@@ -153,10 +133,8 @@ def test_verify_flags_a_leg_that_crosses_real_land(hazard_client: TestClient) ->
 
 
 def test_verify_reason_text_does_not_claim_anything_was_routed(hazard_client: TestClient) -> None:
-    # The whole point of this endpoint having its own reason text (not
-    # `/plan`'s `_unreachable_reason`/`_midroute_reason`): nothing here was
-    # ever auto-routed, so neither "routed as close as possible" nor "at
-    # this route's grid resolution" may appear.
+    # Nothing here was auto-routed, so neither of `/plan`'s reasons ("routed as close as
+    # possible", "at this route's grid resolution") may appear.
     a, b = _ACROSS_THE_LAND
     resp = hazard_client.post("/routing/verify", json={"waypoints": [a, b]})
     reason = resp.json()["reasons"][0]
@@ -176,9 +154,8 @@ def test_verify_passes_a_clear_line(hazard_client: TestClient) -> None:
 def test_verify_reports_every_leg_in_the_same_order_as_the_request(hazard_client: TestClient) -> None:
     a, b = _CLEAR_OF_THE_LAND
     clear = _FAR_FROM_ANY_CHART[0]
-    # clear -> across-land-leg -> clear: three waypoints the caller chose,
-    # in this exact order — the response must not reorder, drop, or add to
-    # them (contrast `/plan`, which can legitimately do all three).
+    # clear -> across-land-leg -> clear: three waypoints the caller chose; the response
+    # must not reorder, drop, or add to them.
     resp = hazard_client.post("/routing/verify", json={"waypoints": [clear, a, b]})
     assert resp.status_code == 200
     body = resp.json()
@@ -196,14 +173,9 @@ def test_verify_flags_a_waypoint_itself_inside_charted_danger(hazard_client: Tes
 
 
 def test_verify_wires_check_manually_legs(hazard_client: TestClient) -> None:
-    # DE6OSTIM charts neither UNSARE nor a BRIDGE (measured: `Cell.
-    # unsurveyed_union()`/`openable_bridge_union()` are both `None` for
-    # this fixture) — a wiring regression guard, not a proof of the
-    # underlying detection logic (that's `chartcore::routing::hazards`'
-    # own `an_openable_bridge_the_boat_cannot_clear_closed_is_not_a_hard_
-    # block`/`unsurveyed_area_is_never_a_hard_block` and friends): the
-    # field must still be PRESENT, real-shaped, and all-`False` here,
-    # never dropped or mis-lengthed for a chart with nothing to flag.
+    # DE6OSTIM charts neither UNSARE nor a BRIDGE, so this checks only the wiring: the
+    # field must be present, of the right length and all-`False`. The detection itself
+    # is tested in `chartcore::routing::hazards`.
     a, b = _CLEAR_OF_THE_LAND
     resp = hazard_client.post("/routing/verify", json={"waypoints": [a, b]})
     assert resp.status_code == 200
@@ -225,13 +197,8 @@ def test_verify_rejects_unknown_fields(hazard_client: TestClient) -> None:
 
 # -- the HazardIndex cache (OchartsService.hazard_index) --------------------
 #
-# ROUTING_TODO.md's "HazardIndex cache" item: before this existed,
-# `/routing/plan` rebuilt every candidate cell's unsafe-water union on
-# EVERY request, even with the decoded cell itself warm — measured as the
-# largest remaining per-request cost (~0.44s/request). These prove the
-# cache actually behaves like one: a repeat build for the same key is a hit,
-# not a rebuild, and a genuinely different key (depth or margin) gets its
-# own entry rather than being conflated with — or evicting — another.
+# Building a cell's unsafe-water union is expensive, so it is cached: a repeat build for
+# the same key is a hit, and a different key (depth or margin) gets its own entry.
 
 
 def test_hazard_index_is_cached_across_calls(ocharts_with_de6ostim: OchartsService) -> None:
@@ -257,11 +224,8 @@ def test_land_hazard_index_is_a_real_land_only_union_on_the_real_fixture(
     cell = cs.cells[0]
 
     land_only = ocharts_with_de6ostim.land_hazard_index(cs, cell, 30.0)
-    # depth-gated at an absurdly permissive "even bottomless water counts
-    # as safe" depth: if this fixture's LNDARE alone still shows up, the
-    # class really is unconditional end to end (chartcore's own unit
-    # tests already prove the Rust half; this proves the Python wiring
-    # reaches the real fixture the same way).
+    # At a safety depth where even bottomless water counts as safe, this fixture's
+    # LNDARE must still show up: the class is unconditional.
     full = ocharts_with_de6ostim.hazard_index(cs, cell, -100.0, 30.0)
     assert land_only is not None
     assert full is not None
@@ -286,9 +250,8 @@ def test_land_hazard_index_is_cached_across_calls(ocharts_with_de6ostim: Ocharts
 def test_land_hazard_key_never_collides_with_an_ordinary_hazard_key(
     ocharts_with_de6ostim: OchartsService,
 ) -> None:
-    # The "land_hazard" tag vs. cell_key's own "cell" tag — see
-    # land_hazard_key's own docstring for why this can never collide, even
-    # by coincidence of the trailing float(s).
+    # The "land_hazard" tag vs. cell_key's "cell" tag: see land_hazard_key for why the
+    # two can never collide.
     cs = ocharts_with_de6ostim.get("oeuSENC-DE6OSTIM")
     assert cs is not None
     cell = cs.cells[0]
@@ -308,8 +271,7 @@ def test_hazard_index_cache_keyed_on_depth_and_margin(ocharts_with_de6ostim: Och
     ocharts_with_de6ostim.hazard_index(cs, cell, 5.0, 30.0)  # different safety depth
     ocharts_with_de6ostim.hazard_index(cs, cell, 3.0, 60.0)  # different margin
 
-    # Three genuinely distinct unions built, not two of them silently
-    # served from a key collision with the first.
+    # Three distinct unions built, none served from a key collision.
     assert ocharts_with_de6ostim.hazards.stats()["loads"] == 3
 
 
@@ -320,15 +282,14 @@ def test_hazard_index_cache_keyed_on_air_draft_too(ocharts_with_de6ostim: Ochart
 
     ocharts_with_de6ostim.hazard_index(cs, cell, 3.0, 30.0)  # air_draft_m defaults to 0.0
     ocharts_with_de6ostim.hazard_index(cs, cell, 3.0, 30.0, 0.0)  # same key, explicit default
-    ocharts_with_de6ostim.hazard_index(cs, cell, 3.0, 30.0, 18.0)  # genuinely different key
+    ocharts_with_de6ostim.hazard_index(cs, cell, 3.0, 30.0, 18.0)  # different key
 
-    # Two distinct unions built (the explicit 0.0 call is a cache HIT on
-    # the first, default-omitted call — same key), not three.
+    # Two distinct unions built, not three: the explicit 0.0 call hits the first entry.
     assert ocharts_with_de6ostim.hazards.stats()["loads"] == 2
 
 
-# -- the "graph" algorithm (chartcore::routing::raster::graph) — a second,
-# structurally different search, over the SAME real chart data ------------
+# -- the "graph" algorithm (chartcore::routing::raster::graph), over the same chart data
+# --
 
 
 def test_plan_omits_timings_by_default(hazard_client: TestClient) -> None:
@@ -339,16 +300,9 @@ def test_plan_omits_timings_by_default(hazard_client: TestClient) -> None:
 
 # -- persisted routing log (mivnav.features.routing.hazards) ---------------
 #
-# `hazards.py`'s logger is configured once, at MODULE IMPORT time (see its
-# own docstring on why: the same "attach a handler directly, since nothing
-# in this app calls `logging.basicConfig`" reasoning as the live stream
-# handler it shipped with first) — by the time any test function runs,
-# that has already happened, using whatever `XDG_CACHE_HOME` was in the
-# environment at import time. So these tests don't monkeypatch the env and
-# expect a fresh handler to appear; they discover whatever file the
-# ALREADY-configured `RotatingFileHandler` is actually pointed at and
-# check content lands there — the same thing a real `tail -f` against it
-# would see, and correct regardless of what environment ran the import.
+# `hazards.py`'s logger is configured once, at import time, with the `XDG_CACHE_HOME` of
+# that moment. So these tests find the file the existing `RotatingFileHandler` writes to
+# and check that content lands there.
 
 
 def test_routing_log_has_a_persisted_rotating_file_handler() -> None:
@@ -379,9 +333,7 @@ def test_a_plan_request_appears_in_the_persisted_log(hazard_client: TestClient) 
 
 
 def test_default_log_dir_honors_xdg_cache_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # `default_log_dir` itself is a pure function, callable directly with
-    # no import-order concern — unlike the module-level handler wiring
-    # above, this one IS meaningfully testable with a redirected env.
+    # `default_log_dir` is a pure function, so it can be tested with a redirected env.
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     from mivnav.config.model import default_log_dir
 

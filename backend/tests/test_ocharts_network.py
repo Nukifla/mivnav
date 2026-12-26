@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Licensed o-charts for the boat network only (mivnav.features.ocharts.network,
-plan W11): the address classification and the forwarded-header trust rule.
-The route side is in test_ocharts_devices."""
+"""Licensed o-charts for the boat network only (mivnav.features.ocharts.network): the
+address classification and the forwarded-header trust rule. The route side is in
+test_ocharts_devices."""
 
 from __future__ import annotations
 

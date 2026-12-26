@@ -1,16 +1,12 @@
-// Depth & wind: the boat's own sensors as instruments, and the shallow-water
-// alarm's face. The data was already on the wire (`Vessel.depth*`, `aws/awa/
-// tws/twa`); the alarm is the SERVER's (`mivnav.shallow`), so a screen, the
+// Depth & wind: own ship's sensors as instruments, and the shallow-water
+// alarm's face. The alarm is the server's (`mivnav.shallow`), so a screen, the
 // MFD and KIP agree and it keeps watching with every screen closed.
 //
-// This revisits docs/architecture/core-instruments-omissions.md §1 ("no
-// data — do not ship a fake"): the data now exists, and the honest-absence
-// rule still holds — every tile here is `when`-gated on its sensor having
-// ever reported, so a boat with no sounder shows no DPT tile, never a "—"
-// that looks like a guard. The doc's other point (compare against
-// `safetyContour`) is NOT followed: that is a per-device chart setting,
-// while the alarm is boat-wide on the server, so its threshold is the boat's
-// draft + margin (or a set depth) — Settings → Alarms.
+// Every tile is `when`-gated on its sensor having ever reported: a boat with
+// no sounder shows no DPT tile, never a "—" that looks like a guard. The alarm
+// does not use `safetyContour`, which is a per-device chart setting; its
+// threshold is boat-wide, the draft plus margin or a set depth (Settings →
+// Alarms).
 
 import { defineFeature, type AppFeature } from "../../core/chrome/feature";
 import type { Instrument, Reading } from "../../core/chrome/registry";
@@ -54,7 +50,7 @@ export function createInstruments(deps: InstrumentsDeps): AppFeature {
     short: "DPT",
     label: "Depth",
     band: "rail",
-    // Alarm-grade: the rail is the unconditional band, as invariant #3 needs.
+    // Alarm-grade: the rail shows it unconditionally.
     maxUrgency: "alarm",
     when: () => primaryDepth(self()) !== null,
     staleAge: () => primaryDepth(self())?.staleAge ?? null,
@@ -120,7 +116,7 @@ export function createInstruments(deps: InstrumentsDeps): AppFeature {
     maxUrgency: "none",
     when: () => self()?.twsMs !== undefined || self()?.twaDeg !== undefined,
     // Its own stamps: the true pair is often plugin-derived and dies on its
-    // own while the vane keeps reporting (signalk-model.md, "Wind quartet").
+    // own while the vane keeps reporting.
     staleAge: () => staleOf(self(), ["twsMs", "twaDeg"]),
     read: (ctx) => {
       const s = self();

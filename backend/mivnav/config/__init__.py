@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Server-side configuration: the one source of truth for every tunable.
-No env vars; four files under ``$XDG_CONFIG_HOME/mivnav/``. See
-docs/architecture/config-store.md for the file layout and rationale."""
+"""Server-side configuration: the one source of truth for every tunable. No env
+vars; four files under ``$XDG_CONFIG_HOME/mivnav/``: config, credentials, profiles
+and layouts.
+"""
 
 from .derived import Derived
 from .model import (

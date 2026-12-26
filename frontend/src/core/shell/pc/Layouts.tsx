@@ -1,5 +1,5 @@
-// Saved arrangements, kept on the boat's server: the same store as before
-// (`createLayouts`), in the PC's own look.
+// Saved arrangements, kept on the server (`createLayouts`), in the PC's own
+// look.
 
 import { createSignal, For, Show, type JSX } from "solid-js";
 import Copy from "lucide-solid/icons/copy";

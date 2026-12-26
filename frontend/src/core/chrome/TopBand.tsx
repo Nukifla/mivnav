@@ -8,14 +8,12 @@ import { WidgetDropZone } from "./WidgetDropZone";
 import { lerpDensity, readInstrument, type Density, type Instrument, type Registry } from "./registry";
 import type { WidgetRegistry } from "./widget";
 
-// band.top — the ONE piece of chrome that lives transparently OVER the chart,
-// only while a route is being followed (IMPLEMENTATION §1, invariant #3).
-// Numbers survive with no background via a text-shadow HALO, same trick as
-// ModePill's hint. See docs/architecture/top-band.md.
+// band.top — transparent chrome over the chart, only while a route is being
+// followed. Numbers survive with no background via a text-shadow halo, same
+// trick as ModePill's hint.
 
-// #DENS-SLIDER: continuous `lerpDensity` sizing, not a Tailwind class lookup —
-// the scanner can't see a class built from a runtime number (see
-// `rail-density.ts`'s header, the same trick).
+// Continuous `lerpDensity` sizing, not a Tailwind class lookup: the scanner
+// can't see a class built from a runtime number.
 const DESK_SIZE: TopSizing = { value: 15, label: 8.5, unit: 9, sub: 8.5, gapX: 16, gapY: 4 };
 const HELM_SIZE: TopSizing = { value: 22, label: 10, unit: 12, sub: 10, gapX: 24, gapY: 6 };
 
@@ -28,12 +26,12 @@ const topDensity = (density: Density): TopSizing => ({
   gapY: lerpDensity(DESK_SIZE.gapY, HELM_SIZE.gapY, density),
 });
 
-// Phone-width override on top of density (a SETTING, not a breakpoint,
-// invariant #10): a phone at HELM density overflowed the screen. `isCompact()`
-// IS a breakpoint since layout is the one thing a viewport query may answer.
+// Phone-width override on top of density: at helm density the band overflows a
+// phone's screen. `isCompact()` is a breakpoint, since layout is the one thing
+// a viewport query may answer.
 const COMPACT: TopSizing = { value: 13, label: 8, unit: 8, sub: 8, gapX: 8, gapY: 2 };
 
-// Text-shadow HALO (never a blur — project UI rule), shared by the read-only
+// Text-shadow halo (never a blur — project UI rule), shared by the read-only
 // render and the in-place editor so both stay legible with no background slab.
 const HALO =
   "0 0 3px var(--color-chrome), 0 0 6px var(--color-chrome), 0 0 9px var(--color-chrome)";
@@ -102,8 +100,8 @@ const TopCell: Component<{ inst: Instrument; density: Density; d: TopSizing }> =
 export interface TopBandProps {
   reg: Registry;
   chrome: Accessor<ChromeConfig>;
-  /** The board's EDIT state. With `drag` + `onChrome`, the band renders IN
-   * PLACE as an editable {@link WidgetDropZone}, shown even with no route
+  /** The board's edit state. With `drag` + `onChrome`, the band renders in
+   * place as an editable {@link WidgetDropZone}, shown even with no route
    * followed (so there is something to edit). */
   editing?: Accessor<boolean>;
   /** The shared drag controller — the in-place editor drives it, and a card
@@ -126,7 +124,7 @@ const TopBand: Component<TopBandProps> = (props) => {
   const insts = () => bandList(props.reg, props.chrome(), "top");
 
   // Fades in/out with liveness rather than blinking; the instrument list is
-  // LATCHED so the leaving frame still has numbers to fade (./useEnterExit.ts).
+  // latched so the leaving frame still has numbers to fade (./useEnterExit.ts).
   const reduce = prefersReducedMotion;
   const live = () => bandLive(props.reg, props.chrome(), "top");
   const ee = createEnterExit({ open: live, closeProperty: "opacity" });
@@ -135,11 +133,9 @@ const TopBand: Component<TopBandProps> = (props) => {
     if (live()) setHeld(insts());
   });
 
-  // See docs/architecture/top-band.md for the in-place edit-mode rationale.
   // Wide screens only: on a phone the board sheet covers the band, which is
   // edited through the board's synthetic "Route band" tab instead
-  // (Dashboard.tsx `tabs`) — editing it in place there only left dead
-  // "Remove from here" cells over the strip of chart above the sheet.
+  // (Dashboard.tsx `tabs`).
   const editingActive = (): boolean =>
     !isCompact() && !!props.editing?.() && !!props.drag?.() && !!props.onChrome;
 
@@ -169,8 +165,8 @@ const TopBand: Component<TopBandProps> = (props) => {
           }
         }}
         // max-w + flex-wrap: caps the row like ModePill's max-w-[96%], and
-        // wraps to a second row rather than clipping. See top-band.md.
-        // pt-safe-area: PWA draws edge-to-edge under the notch; 0 in-browser.
+        // wraps to a second row rather than clipping. pt-safe-area: PWA draws
+        // edge-to-edge under the notch; 0 in-browser.
         class="absolute top-2 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-start justify-center pt-[env(safe-area-inset-top)]"
         classList={{
           "pointer-events-none": !props.onOpen || ee.stage() !== "open",
@@ -183,7 +179,7 @@ const TopBand: Component<TopBandProps> = (props) => {
       </div>
     </Show>
     }>
-      {/* EDIT mode: same drop zone, interactive (no pointer-events-none),
+      {/* Edit mode: same drop zone, interactive (no pointer-events-none),
           shown regardless of liveness. */}
       {(dnd) => (
         <div

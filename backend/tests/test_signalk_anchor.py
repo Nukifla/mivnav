@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The anchoralarm plugin's state, as the tracker folds it (anchor.md)."""
+"""The anchoralarm plugin's state, as the tracker folds it."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import pytest
 from mivnav.signalk import VesselTracker
 from tests.fake_signalk import SELF_ID
 
-#: The plugin's live notification, as measured on the boat 2026-10-21.
+#: The plugin's live notification.
 NORMAL = {
     "state": "normal",
     "method": ["visual", "sound"],
@@ -86,8 +86,8 @@ def test_raising_drops_everything_measured_against_the_anchor() -> None:
 
 
 def test_the_n2k_echo_of_the_alarm_is_ignored() -> None:
-    """Measured on the boat: the N2K emitter's stale `emergency` sits beside
-    the plugin's live `normal` on the same path. Only the plugin counts."""
+    """An N2K emitter may echo a stale `emergency` beside the plugin's live `normal` on
+    the same path. Only the plugin counts."""
     t = _tracker()
     _send(t, "anchoralarm", [{"path": "notifications.navigation.anchor", "value": NORMAL}])
     _send(t, "signalk-nmea2000-emitter-cannon", [
@@ -143,8 +143,8 @@ def test_the_swing_track_is_recorded_only_while_anchored_every_ten_seconds() -> 
     assert t.anchor_track() == []  # anchor up: nothing kept
     _send(t, "anchoralarm", [{"path": "navigation.anchor.position",
                               "value": {"latitude": 55.9, "longitude": 12.6}}])
-    # The drop message itself records where the boat is (any own-ship
-    # message offers the current fix), so the track starts at the drop.
+    # The drop message itself records the own position (any own-ship message offers the
+    # current fix), so the track starts at the drop.
     _fix(t, 55.9002, 12.6, now=5.0)  # < 10 s after the last kept: skipped
     _fix(t, 55.9003, 12.6, now=11.5)
     assert t.anchor_track() == [[12.6, 55.9, 0.0], [12.6, 55.9003, 11500.0]]
@@ -183,8 +183,8 @@ def _drop(t: VesselTracker, radius: float | None = 40) -> None:
 
 
 def test_a_silent_plugin_that_is_switched_on_means_the_anchor_is_up() -> None:
-    """After a restart anchoralarm publishes nothing until something is
-    dropped. Read as "no plugin", mivnav offered no way to drop."""
+    """After a restart anchoralarm publishes nothing until an anchor is dropped. That
+    must not be read as "no plugin", or there would be no way to drop."""
     t = _tracker()
     t.anchor.set_installed(True)
     assert _anchor(t) == {}

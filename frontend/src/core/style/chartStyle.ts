@@ -1,6 +1,9 @@
-// S-52 → MapLibre style generator (Phase 3 skin of the earth; Phase 5 in ./aidsHazards.ts).
-// Pure function, re-run per settings change and applied via `setStyle(style,{diff:true})` so a change diffs to setPaintProperty calls, never a tile refetch.
-// See docs/architecture/chart-style-generator.md for design rules and layer order.
+// S-52 → MapLibre style generator: depths, land and coast here, aids and
+// hazards in ./aidsHazards.ts, the other groups in their own files. A pure
+// function, re-run per settings change and applied via
+// `setStyle(style,{diff:true})`, so a change diffs to setPaintProperty calls,
+// never a tile refetch. S52CondRules.cpp and RenderHelper.cpp are files of
+// ochartsng (GPLv2).
 
 import type {
   DataDrivenPropertyValueSpecification,
@@ -59,78 +62,94 @@ import {
 import { DEFAULT_SETTINGS, normalizedContours, type ChartSettings } from "./settings";
 
 export interface StyleOptions {
-  /** Add hue-hashed debug layers for MVT layers the generator does not
-   * style yet (the Phase 1 debug view, now catalog-driven). */
+  /** Add hue-hashed debug layers for MVT layers the generator does not style. */
   debug?: boolean;
-  /** Introspection hook: `add()` records every source-layer it's called with
-   * into this, before the `present` gate — the ground truth
-   * `styledSourceLayers()` and the cross-language test build on. */
+  /**
+   * Introspection hook: `add()` records every source-layer it's called with
+   * into this, before the `present` gate. `styledSourceLayers()` and the
+   * cross-language test build on it.
+   */
   styled?: Set<string>;
-  /** ENC tile URL epoch (`?e=<n>`): bump when serving-detail config changes
-   * tile geometry so caches miss and the backend re-cuts. See
-   * docs/architecture/chart-style-options.md. */
+  /**
+   * ENC tile URL epoch (`?e=<n>`): bump when serving-detail config changes tile
+   * geometry so caches miss and the backend re-cuts.
+   */
   chartEpoch?: number;
-  /** The boat is saving data: OpenSeaMap (tiles off the internet) stays hidden. */
+  /** Data saving is on: OpenSeaMap (tiles off the internet) stays hidden. */
   saveData?: boolean;
-  /** Boat-wide SCAMIN bias (serverConfig `chart_detail*`). See
-   * docs/architecture/chart-style-options.md. */
+  /** SCAMIN bias, one for all screens (serverConfig `chart_detail*`). */
   chartDetail?: ScaminBias | number;
-  /** Set ids the mariner turned off (#snyzntrn). See
-   * docs/architecture/chart-style-options.md for why "ocharts"-kind sets
-   * filter client-side instead of being omitted like "pmtiles" ones. */
+  /**
+   * Set ids the user turned off. "ocharts"-kind sets share one source, so they
+   * are filtered client-side; "pmtiles" ones are left out by the caller.
+   */
   disabledSets?: string[];
   /** The "osm-world" source's live zoom range, off `/osm_world/catalog`;
    * unset falls back to `FALLBACK_OSM_WORLD_MIN_ZOOM`/`MAX_ZOOM`. */
   osmWorldMinZoom?: number;
   osmWorldMaxZoom?: number;
-  /** Which o-charts union the `chart-all` source draws: `all` (the default),
-   * or `free` — the unlicensed sets only, for a screen that is not a
-   * registered o-charts device (core/ochartsDevice.ts). A different URL, not
-   * a per-cookie answer, so URL-keyed tile caches can't mix the two. */
+  /**
+   * Which o-charts union the `chart-all` source draws: `all` (the default), or
+   * `free` (the unlicensed sets only, for a screen that is not a registered
+   * o-charts device; core/ochartsDevice.ts). A different URL, not a per-cookie
+   * answer, so URL-keyed tile caches can't mix the two.
+   */
   ochartsUnion?: "all" | "free";
 }
 
-/** Static fallback for {@link StyleOptions.osmWorldMinZoom}/`MaxZoom`, used
- * until a caller's own `/osm_world/catalog` fetch resolves. NOT re-derived
- * from backend config at build time — keep in sync by hand. */
+/**
+ * Static fallback for {@link StyleOptions.osmWorldMinZoom}/`MaxZoom`, used
+ * until a caller's own `/osm_world/catalog` fetch resolves. Not derived from
+ * backend config: keep in sync by hand.
+ */
 export const FALLBACK_OSM_WORLD_MIN_ZOOM = 0;
 export const FALLBACK_OSM_WORLD_MAX_ZOOM = 8;
 
-/** Source-layers the generator *deliberately* draws nothing for, kept out of
+/**
+ * Source-layers the generator deliberately draws nothing for, kept out of
  * `styledSourceLayers()` so the debug view doesn't hue-hash them back on:
- * LNDRGN's fill pattern is deferred (LANDA covers it meanwhile); `_nodata`
- * draws nothing per the PRIO.NODATA band below. */
+ * LNDRGN's fill pattern is not implemented (LANDA covers it); `_nodata` draws
+ * nothing, see the PRIO.NODATA band below.
+ */
 export const ADVERTISED_AS_NOTHING: ReadonlySet<string> = new Set(["_nodata", "LNDRGN"]);
 
-/** MVT layers the generator styles; everything else is debug-only. Derived
- * from the actual `add()` call sites so a styled class can't silently fall
- * out of the debug exclusion set. Lazily memoized: module consts it reads
- * are still in their TDZ at module-init. */
+/**
+ * MVT layers the generator styles; everything else is debug-only. Derived from
+ * the actual `add()` call sites so a styled class can't fall out of the debug
+ * exclusion set. Lazily memoized: module consts it reads are still in their TDZ
+ * at module-init.
+ */
 let _styledLayers: ReadonlySet<string> | undefined;
 function styledLayers(): ReadonlySet<string> {
   return (_styledLayers ??= new Set([...styledSourceLayers(), ...ADVERTISED_AS_NOTHING]));
 }
 
-/** Self-hosted glyphs: the boat's offline Pi can't reach MapLibre's demotiles
- * glyph server. Noto Sans Medium (OFL) PBF fontstack under
- * `frontend/public/fonts/`, root-relative to survive the reverse proxy. */
+/**
+ * Self-hosted glyphs, since the server may be offline. Noto Sans Medium (OFL)
+ * PBF fontstack under `frontend/public/fonts/`, root-relative to survive a
+ * reverse proxy.
+ */
 export const GLYPHS_URL = "/fonts/{fontstack}/{range}.pbf";
 
-/** Alpha of LNDARE when `showOsmOnLand` is on — deliberately neither 1 nor 0
- * (LNDARE is DISPLAYBASE, must stay legible with no basemap) and a constant,
- * not a slider. See docs/architecture/land-wash-and-nodata-pattern.md.
- * LNDMRK's and SILTNK/PRDARE's opaque `AC(CHBRN)` fills wash too, and further
- * (expr.ts's LAND_FEATURE_WASH_OPACITY), while their boundaries stay opaque. */
+/**
+ * Alpha of LNDARE when `showOsmOnLand` is on. Neither 1 nor 0: LNDARE is
+ * DISPLAYBASE and must stay legible with no basemap. LNDMRK's and
+ * SILTNK/PRDARE's opaque `AC(CHBRN)` fills wash too, and further (expr.ts's
+ * LAND_FEATURE_WASH_OPACITY), while their boundaries stay opaque.
+ */
 export { LAND_WASH_OPACITY } from "./expr";
 
-/** The S-52 "area of no chart data" pattern, AP(NODATA03), tiled over UNSARE,
- * drawn at runtime by ./nodataPattern.ts rather than off a sprite sheet. See
- * docs/architecture/land-wash-and-nodata-pattern.md. */
+/**
+ * The S-52 "area of no chart data" pattern, AP(NODATA03), tiled over UNSARE,
+ * drawn at runtime by ./nodataPattern.ts.
+ */
 const NODATA_PATTERN = NODATA_PATTERN_ID;
 
-/** Group-1 fills never carry `scamin` (resolved at chartcore build time), so
- * folding the fade in would just churn paint on every zoom for no visible
- * change. See docs/architecture/scamin-fade-and-enc-groups.md. */
+/**
+ * Group-1 fills never carry `scamin` (resolved at chartcore build time), so
+ * folding the fade in would re-evaluate paint on every zoom for no visible
+ * change.
+ */
 const NO_FADE_FILL: ReadonlySet<string> = new Set([
   "UNSARE",
   "DEPARE",
@@ -139,9 +158,10 @@ const NO_FADE_FILL: ReadonlySet<string> = new Set([
   "SLCONS",
 ]);
 
-/** Folds the uniform SCAMIN fade into a layer's opacity so a decluttered
- * feature fades instead of popping. See
- * docs/architecture/scamin-fade-and-enc-groups.md. */
+/**
+ * Folds the uniform SCAMIN fade into a layer's opacity so a decluttered feature
+ * fades instead of popping.
+ */
 function withScaminFade(
   layer: ChartLayer,
   sourceLayer: string,
@@ -168,8 +188,10 @@ function withScaminFade(
   return { ...layer, paint } as ChartLayer;
 }
 
-/** The opacity paint keys a layer of each kind actually carries, so a
- * group's opacity multiplies into exactly what the layer draws. */
+/**
+ * The opacity paint keys a layer of each kind carries, so a group's opacity
+ * multiplies into exactly what the layer draws.
+ */
 function opacityKeys(layer: ChartLayer): string[] {
   switch (layer.type) {
     case "fill":
@@ -190,9 +212,11 @@ function opacityKeys(layer: ChartLayer): string[] {
   }
 }
 
-/** Folds an ENC GROUP's visibility + opacity into a chart layer and stamps
- * it with the group id ({@link ENC_GROUP_META}). Opacity-1-and-visible diffs
- * to nothing. See docs/architecture/scamin-fade-and-enc-groups.md. */
+/**
+ * Folds an ENC group's visibility + opacity into a chart layer and stamps it
+ * with the group id ({@link ENC_GROUP_META}). Opacity 1 and visible diffs to
+ * nothing.
+ */
 function applyEncGroup(
   layer: ChartLayer,
   prio: Prio,
@@ -242,9 +266,10 @@ function seabed01(settings: ChartSettings): DataDrivenPropertyValueSpecification
   ];
 }
 
-/** Is this DEPCNT-layer feature the safety contour (DEPCNT02)? See
- * docs/architecture/scamin-fade-and-enc-groups.md for the two feature
- * shapes this must handle. */
+/**
+ * Is this DEPCNT-layer feature the safety contour (DEPCNT02)? Handles both
+ * shapes in that layer: a contour (VALDCO) and a line-primitive DEPARE.
+ */
 function isSafetyContour(settings: ChartSettings): ExpressionSpecification {
   const safety = settings.safetyContour;
   return [
@@ -272,10 +297,11 @@ function isSafetyContour(settings: ChartSettings): ExpressionSpecification {
   ];
 }
 
-/** Style layers for one chart set, tagged with its draw-order band. Returns
- * bands rather than a bottom-to-top array because `buildStyle` sorts across
- * sets; emission order here is kept nondecreasing in `prio` regardless, so a
- * single-set style's sort is the identity. */
+/**
+ * Style layers for one chart set, tagged with their draw-order band, which
+ * `buildStyle` sorts on across sets. Emission order here is kept nondecreasing
+ * in `prio`, so a single-set style's sort is the identity.
+ */
 export function chartSetLayers(
   set: ChartSet,
   settings: ChartSettings,
@@ -285,13 +311,12 @@ export function chartSetLayers(
   const C = paletteColors(settings.palette);
   const present = new Set(set.vector_layers.map((v) => v.id));
   const layers: PrioritizedLayer[] = [];
-  // SCAMIN gate is a filter, not a paint case (decluttering must free label
-  // space), always applied. See docs/architecture/scamin-fade-and-enc-groups.md.
+  // The SCAMIN gate is a filter, not a paint case: decluttering must free label
+  // space.
   const chartDetail = opts.chartDetail ?? 1;
   const gateExpr = scaminVisible(chartDetail);
   // disabledSets only matters for the chart-all union source, and holds tile
-  // tags there (buildStyle maps the ids); see
-  // docs/architecture/scamin-fade-and-enc-groups.md.
+  // tags there (buildStyle maps the ids).
   const disabled = opts.disabledSets;
   const setFilter: ExpressionSpecification | undefined =
     set.kind === "ocharts" && disabled && disabled.length > 0
@@ -325,9 +350,9 @@ export function chartSetLayers(
       visible: (grouped as { layout?: { visibility?: string } }).layout?.visibility !== "none",
       scaminExempt,
     });
-    // Order load-bearing: withScaminFade must run AFTER applyEncGroup and
-    // fold its already-multiplied opacity in, never wrap a built zoom
-    // expression — see docs/architecture/scamin-fade-and-enc-groups.md.
+    // withScaminFade must run after applyEncGroup and fold its
+    // already-multiplied opacity in: MapLibre allows a zoom expression only at
+    // the top level, so a built one can't be wrapped.
     const faded = withScaminFade(grouped, sourceLayer, chartDetail, scaminExempt);
     layers.push({
       prio,
@@ -341,10 +366,9 @@ export function chartSetLayers(
   };
 
   // -- PRIO.NODATA: no-data and unsurveyed ----------------------------------
-  // `_nodata` (M_COVR CATCOV=2, "no ENC coverage") is deliberately NOT
-  // painted, per USER 2026-07-17 override; UNSARE ("charted, unsurveyed") is
-  // a different S-52 statement and keeps full opaque treatment. See
-  // docs/architecture/nodata-not-painted.md.
+  // `_nodata` (M_COVR CATCOV=2, "no ENC coverage") is deliberately not painted:
+  // the basemap shows through. UNSARE ("charted, unsurveyed") is a different
+  // S-52 statement and keeps its opaque treatment.
   add(PRIO.NODATA, "UNSARE", {
     id: `${source}-unsare`,
     type: "fill",
@@ -353,8 +377,7 @@ export function chartSetLayers(
   add(PRIO.NODATA, "UNSARE", {
     id: `${source}-unsare-pattern`,
     type: "fill",
-    // The style's ONE fill pattern, and removing it is what let `sprite:` go
-    // entirely (jt sustkllt) — see docs/architecture/land-wash-and-nodata-pattern.md.
+    // The style's only fill pattern.
     paint: { "fill-pattern": NODATA_PATTERN },
   });
   add(PRIO.NODATA, "UNSARE", {
@@ -378,14 +401,14 @@ export function chartSetLayers(
     paint: { "fill-color": ramp },
   });
   // DEPARE01 gives dredged areas a dashed CHGRF boundary (the AP(DRGARE01)
-  // dredge pattern is deferred with the sprite builder)
+  // dredge pattern is not implemented)
   add(PRIO.GROUP1, "DRGARE", {
     id: `${source}-drgare-edge`,
     type: "line",
     paint: { "line-color": C.CHGRF, "line-width": 1, "line-dasharray": [4, 4] },
   });
-  // The one layer `showOsmOnLand` touches: LANDA opaque→wash. Alpha is
-  // written out in both states so the setStyle diff stays one setPaintProperty.
+  // The layer `showOsmOnLand` washes: LANDA opaque→wash. Alpha is written out
+  // in both states so the setStyle diff stays one setPaintProperty.
   add(PRIO.GROUP1, "LNDARE", {
     id: `${source}-lndare`,
     type: "fill",
@@ -395,9 +418,9 @@ export function chartSetLayers(
     },
   });
 
-  // -- PRIO.LAND_POINT: land as a point — SY(LNDARE01) sprite deferred, circle
-  // fallback. Stays opaque under showOsmOnLand: a 3px islet symbol has no
-  // OSM detail worth revealing. Unlike land areas these carry `scamin`
+  // -- PRIO.LAND_POINT: land as a point --------------------------------------
+  // SY(LNDARE01) has no artwork, so a circle. Stays opaque under showOsmOnLand:
+  // a 3px islet symbol hides nothing. Unlike land areas these carry `scamin`
   // (derive::land_point_scamin), so the shared gate hides them zoomed out.
   add(PRIO.LAND_POINT, "LNDARE", {
     id: `${source}-lndare-point`,
@@ -412,9 +435,9 @@ export function chartSetLayers(
   });
 
   // -- PRIO.HAZARD_FILL … PRIO.HAZARD_LINE: hazard/restricted-area fills,
-  // boundaries and line hazards (specs-12.md §3.0). Traffic-routes group
-  // rides the same loops except TSEZNE (PRIO.TSS_FILL), which has no derived
-  // attributes and gets its own call.
+  // boundaries and line hazards. The traffic-routes group uses the same loops
+  // except TSEZNE (PRIO.TSS_FILL), which has no derived attributes and gets its
+  // own call.
   aidsHazardsAreaLayers(add, source, settings);
   bridgesLineLayers(add, source, settings);
   trafficRoutesAreaLayers(add, source, settings);
@@ -444,8 +467,7 @@ export function chartSetLayers(
 
   // -- PRIO.CONTOUR: depth contours (DEPCNT02) -------------------------------
   // One layer, solid/dashed picked by a data-driven `line-dasharray` on the
-  // `lowacc` fact — see docs/architecture/dasharray-data-driven.md (#stkqsrtl).
-  // No labels: the reference emits none either.
+  // `lowacc` fact. No labels: the reference emits none either.
   const safe = isSafetyContour(settings);
   const contourWidth = contourWidthFor(settings.palette);
   const contourPaint = {
@@ -463,13 +485,13 @@ export function chartSetLayers(
       ["literal", [1, 0]],
     ] as DataDrivenPropertyValueSpecification<number[]>,
   };
-  // DEPCNT02 moves the safety contour to DISPLAYBASE (SCAMIN may never hide
-  // it, S52CondRules.cpp:1342); since that depends on the mariner's setting
-  // it can't be a tile fact, so `safe` is passed as the SCAMIN exemption here.
+  // DEPCNT02 moves the safety contour to DISPLAYBASE (SCAMIN may never hide it,
+  // S52CondRules.cpp:1342); since that depends on the mariner's setting it
+  // can't be a tile fact, so `safe` is passed as the SCAMIN exemption here.
   add(PRIO.CONTOUR, "DEPCNT", { id: `${source}-depcnt`, type: "line", paint: contourPaint }, safe);
 
   // -- PRIO.SOUNDING: soundings ---------------------------------------------
-  // Text-only, exact parity with the reference (it has no digit sprites).
+  // Text-only, like the reference (it has no digit sprites).
   add(PRIO.SOUNDING, "SOUNDG", {
     id: `${source}-soundg`,
     type: "symbol",
@@ -483,7 +505,7 @@ export function chartSetLayers(
       "text-padding": 0,
     },
     paint: {
-      // Emphasis compares against safetyDepth (S-52 SNDFRM02), NOT
+      // Emphasis compares against safetyDepth (S-52 SNDFRM02), not
       // safetyContour; drying heights (negative DEPTH) are always shallower
       // than any safety depth → SNDG2.
       "text-color": [
@@ -533,8 +555,8 @@ export function chartSetLayers(
     constr,
     ["all", ["!", wharf], wlDash],
   ];
-  // AP(CROSSX01) crosshatch deferred — faint CHBRN tint placeholder; the
-  // boundary line carries the information.
+  // The AP(CROSSX01) crosshatch is not implemented: a faint CHBRN tint instead;
+  // the boundary line carries the information.
   add(PRIO.COASTLINE, "SLCONS", {
     id: `${source}-slcons-fill`,
     type: "fill",
@@ -568,7 +590,7 @@ export function chartSetLayers(
   });
 
   // -- PRIO.LAND_LINE: construction points and land lines -------------------
-  // SLCONS points: SY(MORFAC03) deferred → CHBLK circle.
+  // SLCONS points: SY(MORFAC03) as a CHBLK circle.
   add(PRIO.LAND_LINE, "SLCONS", {
     id: `${source}-slcons-point`,
     type: "circle",
@@ -593,9 +615,9 @@ export function chartSetLayers(
     },
   });
 
-  // -- Phase 5 symbols and text: hoisted above every line/fill layer
-  // (specs-12.md §3.0 — restricted syms → hazards → cable/pipeline markers →
-  // topmarks → daymarks → buoys/beacons → lights topmost)
+  // -- Symbols and text: above every line/fill layer (restricted syms → hazards
+  // → cable/pipeline markers → topmarks → daymarks → buoys/beacons → lights
+  // topmost)
   seaareSymbolLayers(add, source, settings);
   aidsHazardsSymbolLayers(add, source, settings);
   bridgesSymbolLayers(add, source, settings);
@@ -607,14 +629,12 @@ export function chartSetLayers(
   cablesPipelinesSymbolLayers(add, source, settings);
   trafficRoutesSymbolLayers(add, source, settings);
 
-  // -- Interior tap targets: one invisible fill per class whose areas are
-  // drawn but not filled (boundary-only RESARE/MIPARE/…, symbol-only
-  // TSSLPT/SEAARE/…), so a tap anywhere inside answers. Derived from the
-  // layers just emitted, never a class list — see ./areaHit.ts. Unshifted to
-  // the bottom of the stack (paints nothing; bottom-most means a query
-  // returns the area's drawn layers first) and deliberately NOT in
-  // an ENC group: its visibility is already the union of the layers it stands
-  // in for, whichever groups those are in.
+  // -- Interior tap targets: one invisible fill per class whose areas are drawn
+  // but not filled (boundary-only RESARE/MIPARE/…, symbol-only
+  // TSSLPT/SEAARE/…), so a tap anywhere inside answers. Derived from the layers
+  // just emitted; see ./areaHit.ts. Unshifted to the bottom of the stack, so a
+  // query returns the area's drawn layers first. Not in an ENC group: its
+  // visibility is already the union of the layers it stands in for.
   const hitLayers: PrioritizedLayer[] = [];
   for (const [sourceLayer, drawn] of drawnBy) {
     const hit = areaHitFilter(sourceLayer, drawn, gateExpr);
@@ -645,9 +665,11 @@ export function chartSetLayers(
   return layers;
 }
 
-/** The source-layers the generator styles — ground truth from an empty probe
- * set (`add()` is unconditional, so `styled` fires before `present` drops
- * anything). Pinned against the backend by `chartStyle.vectorLayers.test.ts`. */
+/**
+ * The source-layers the generator styles, from an empty probe set (`add()` is
+ * unconditional, so `styled` fires before `present` drops anything). Pinned
+ * against the backend by `chartStyle.vectorLayers.test.ts`.
+ */
 export function styledSourceLayers(settings: ChartSettings = DEFAULT_SETTINGS): Set<string> {
   const styled = new Set<string>();
   const probe: ChartSet = {
@@ -664,13 +686,17 @@ export function styledSourceLayers(settings: ChartSettings = DEFAULT_SETTINGS): 
   return styled;
 }
 
-/** The reference's own depth-contour widths (RenderHelper.cpp's DEPCNT02) —
- * every theme without its own `contourWidth` draws exactly this, unchanged. */
+/**
+ * The reference's own depth-contour widths (RenderHelper.cpp's DEPCNT02), for
+ * every theme without its own `contourWidth`.
+ */
 const DEFAULT_CONTOUR_WIDTH = { safety: 2, other: 1 };
 
-/** The theme's own `contourWidth` (falling back to the reference default), merged
- * with the theme editor's session-only `contourWidth` override the way
- * `rasterPaint`/`basemapTintPaint` merge theirs. */
+/**
+ * The theme's own `contourWidth` (falling back to the reference default),
+ * merged with the theme editor's session-only `contourWidth` override as
+ * `rasterPaint`/`basemapTintPaint` merge theirs.
+ */
 function contourWidthFor(palette: Palette): { safety: number; other: number } {
   const base = THEME_BY_ID[palette]?.contourWidth ?? DEFAULT_CONTOUR_WIDTH;
   const patch = overrideField(palette, "contourWidth");
@@ -680,10 +706,11 @@ function contourWidthFor(palette: Palette): { safety: number; other: number } {
   };
 }
 
-/** Paint for a raster layer under the current palette. Uses
- * brightness/saturation, not opacity — opacity would wash the raster into a
- * grey mush. Must NOT be called for the weather wash. See
- * docs/architecture/raster-dim-and-tint.md. */
+/**
+ * Paint for a raster layer under the current palette. Uses
+ * brightness/saturation, not opacity, which would turn the raster into a grey
+ * mush. Must not be used for a plugin's data wash, whose colours carry meaning.
+ */
 export function rasterPaint(palette: Palette): { "raster-brightness-max"?: number; "raster-saturation"?: number } {
   const base = THEME_BY_ID[palette]?.rasterDim;
   const patch = overrideField(palette, "rasterDim");
@@ -694,10 +721,12 @@ export function rasterPaint(palette: Palette): { "raster-brightness-max"?: numbe
   };
 }
 
-/** Paint for the OSM base layer / satellite overlay's colour tint — `{}` for
- * every theme with no `basemapTint`. Never call for the weather raster wash.
- * `contrast` is MapLibre's `raster-contrast`, clamped `[-1,1]`, NOT a CSS
- * `filter: contrast()` multiplier. See docs/architecture/raster-dim-and-tint.md. */
+/**
+ * Paint for the OSM base layer / satellite overlay's colour tint; `{}` for
+ * every theme with no `basemapTint`. Must not be used for a plugin's data wash.
+ * `contrast` is MapLibre's `raster-contrast`, clamped `[-1,1]`, not a CSS
+ * `filter: contrast()` multiplier.
+ */
 export function basemapTintPaint(
   palette: Palette,
 ): { "raster-hue-rotate"?: number; "raster-contrast"?: number } {
@@ -710,9 +739,10 @@ export function basemapTintPaint(
   };
 }
 
-/** The synthetic `ChartSet` for the `chart-all` union source (#snyzntrn), one
- * source/call for every subscribed o-charts set. See
- * docs/architecture/ocharts-union-tile.md. */
+/**
+ * The synthetic `ChartSet` for the `chart-all` union source: one source for
+ * every installed o-charts set.
+ */
 function ochartsUnionSet(ochartsSets: ChartSet[], union: "all" | "free" = "all"): ChartSet {
   const layers = new Map<string, VectorLayer>();
   for (const s of ochartsSets) {
@@ -733,9 +763,11 @@ function ochartsUnionSet(ochartsSets: ChartSet[], union: "all" | "free" = "all")
   };
 }
 
-/** Register `set`'s vector source (`chart-<id>`), epoch-suffixed (see
+/**
+ * Register `set`'s vector source (`chart-<id>`), epoch-suffixed (see
  * `StyleOptions.chartEpoch`). Shared by the per-pmtiles-set path and the
- * `chart-all` union source, whose `set` is just synthetic ({@link ochartsUnionSet}). */
+ * `chart-all` union source ({@link ochartsUnionSet}).
+ */
 function addChartSource(
   style: StyleSpecification,
   set: ChartSet,
@@ -752,8 +784,10 @@ function addChartSource(
   };
 }
 
-/** The OSM basemap's layer ids, bottom to top — exported so callers don't
- * hand-copy the literals. See docs/architecture/osm-world-basemap.md. */
+/**
+ * The OSM basemap's layer ids, bottom to top, exported so callers don't copy
+ * the literals.
+ */
 export const OSM_WORLD_LAYER_IDS = [
   "world-earth",
   "world-green",
@@ -767,9 +801,7 @@ export const OSM_WORLD_LAYER_IDS = [
   "world-places",
 ] as const;
 
-/** The complete map style: the vector OSM basemap + every chart set. See
- * docs/architecture/osm-world-basemap.md for how the basemap replaced the
- * old raster OSM layer. */
+/** The complete map style: the vector OSM basemap + every chart set. */
 export function buildStyle(
   sets: ChartSet[],
   settings: ChartSettings,
@@ -779,12 +811,13 @@ export function buildStyle(
   const BC = basemapColors(settings.palette);
   const placeFont = themeFonts(settings.palette).upright ?? TEXT_FONT;
   const villagePlaceFont = themeFonts(settings.palette).italic ?? TEXT_FONT;
-  // ThemeDef.placeLabelTiers — see docs/architecture/osm-world-basemap.md.
+  // See ThemeDef.placeLabelTiers.
   const placeTiered = THEME_BY_ID[settings.palette]?.placeLabelTiers === true;
   const osmVisibility = settings.showOsmBase ? "visible" : "none";
-  // The two optional basemap knobs (`BasemapColors.green`/`roadCasing`). Their
-  // layers are ALWAYS emitted and only hidden when the theme lacks the field,
-  // so a theme switch stays a paint/layout diff rather than an add/remove.
+  // The two optional basemap colours (`BasemapColors.green`/`roadCasing`).
+  // Their layers are always emitted and only hidden when the theme lacks the
+  // field, so a theme switch stays a paint/layout diff rather than an
+  // add/remove.
   const greenVisibility = settings.showOsmBase && BC.green ? "visible" : "none";
   const casedRoads = BC.roadCasing !== undefined;
   const casingVisibility = settings.showOsmBase && casedRoads ? "visible" : "none";
@@ -797,8 +830,8 @@ export function buildStyle(
   const shoreWidth = (k: number): ExpressionSpecification =>
     ["interpolate", ["linear"], ["zoom"], 4, 1 * k, 8, 2 * k, 12, 3 * k];
   // Road fill width by zoom, in three tiers keyed on Protomaps' coarse road
-  // `kind` (highway/major_road/minor_road/path/…) — only for a cased theme;
-  // an uncased one keeps the hairline. The casing is the same plus 1.5 px.
+  // `kind` (highway/major_road/minor_road/path/…), only for a cased theme; an
+  // uncased one keeps the hairline. The casing is the same plus 1.5 px.
   const roadWidth = (extra: number): ExpressionSpecification => {
     const tier = (major: number, minor: number, other: number): ExpressionSpecification => [
       "match",
@@ -815,26 +848,24 @@ export function buildStyle(
     version: 8,
     glyphs: GLYPHS_URL,
     sources: {
-      // The OSM basemap (task suxmwpst, `mivnav.features.osm_world`) —
-      // See docs/architecture/osm-world-basemap.md.
+      // The OSM basemap (`mivnav.features.osm_world`).
       "osm-world": {
         type: "vector",
         tiles: [tileUrl("/api/osm_world/tiles/all/{z}/{x}/{y}")],
-        // Reflects whatever was actually BAKED (jt xqoyqxou); do NOT
-        // re-hardcode a number here — see StyleOptions.osmWorldMinZoom.
+        // The range that was actually baked, not a fixed number; see
+        // StyleOptions.osmWorldMinZoom.
         minzoom: opts.osmWorldMinZoom ?? FALLBACK_OSM_WORLD_MIN_ZOOM,
         maxzoom: opts.osmWorldMaxZoom ?? FALLBACK_OSM_WORLD_MAX_ZOOM,
         attribution: "&copy; OpenStreetMap contributors",
       },
     },
     layers: [
-      // Not-loaded-yet is an absence of information, not a claim about the
-      // world: CANVAS here (not NODTA) so a mariner never sees a meaningful
-      // grey flash on every pan while tiles are in flight.
+      // CANVAS, not NODTA: a tile not loaded yet must not flash the grey that
+      // means "no data".
       { id: "background", type: "background", paint: { "background-color": C.CANVAS } },
-      // Basemap bottom to top: earth, boundaries, roads, places (a fill
-      // after labels would bury them). No `world-water` layer — see
-      // BasemapColors' `land` docstring for why only land needs a fill here.
+      // Basemap bottom to top: earth, boundaries, roads, places (a fill after
+      // labels would bury them). The sea itself has no
+      // fill; see BasemapColors' `land`.
       {
         id: "world-earth",
         type: "fill",
@@ -845,11 +876,9 @@ export function buildStyle(
       },
       // Parks/woods (`BasemapColors.green`). Protomaps puts the high-zoom
       // polygons in `landuse` and a coarse low-zoom forest cover in
-      // `landcover`; this reads `landuse` only, which is what carries the
-      // town-scale green the coastal view needs. No `nature_reserve`: marine
-      // reserves (Kullaberg, Skälderviken) extend far offshore and, with no
-      // water layer above, painted the sea green; on land they're also
-      // tagged forest/wood/meadow, so nothing is lost.
+      // `landcover`; this reads `landuse` only, for the town-scale green. No
+      // `nature_reserve`: marine reserves extend far offshore and would paint
+      // the sea green; on land they're also tagged forest/wood/meadow.
       {
         id: "world-green",
         type: "fill",
@@ -918,8 +947,8 @@ export function buildStyle(
         },
         layout: { visibility: shown(waterwayColor), "line-cap": "round", "line-join": "round" },
       },
-      // A chart's shore where no ENC covers: a soft band just seaward of
-      // `earth` (negative offset = outside the ring) and a thin line on it.
+      // A shore where no ENC covers: a soft band just seaward of `earth`
+      // (negative offset = outside the ring) and a thin line on it.
       {
         id: "world-coast-band",
         type: "line",
@@ -950,8 +979,8 @@ export function buildStyle(
         type: "line",
         source: "osm-world",
         "source-layer": "boundaries",
-        // Deliberately understated, undifferentiated by admin level — a
-        // marine chart plotter has no use for a busy administrative map.
+        // Deliberately understated, not differentiated by admin level: a chart
+        // needs no administrative map.
         paint: {
           "line-color": BC.boundary,
           "line-width": 0.75,
@@ -998,7 +1027,7 @@ export function buildStyle(
         filter: ["has", "name"], // no name tag: nothing worth labelling
         layout: {
           "text-field": ["get", "name"],
-          // ThemeDef.placeLabelTiers — see docs/architecture/osm-world-basemap.md.
+          // See ThemeDef.placeLabelTiers.
           "text-font": placeTiered
             ? ["match", ["get", "kind_detail"], "village", ["literal", villagePlaceFont], ["literal", placeFont]]
             : placeFont,
@@ -1026,14 +1055,13 @@ export function buildStyle(
     ],
   };
   const chart: PrioritizedLayer[] = [];
-  // Only the ENC vector sources fold in the epoch — never the osm-world
-  // basemap or the openseamap raster, whose tiles are not affected by o-charts serving
+  // Only the ENC vector sources fold in the epoch, not the osm-world basemap or
+  // the openseamap raster, whose tiles are not affected by o-charts serving
   // config.
   const bumpEpoch = opts.chartEpoch !== undefined && opts.chartEpoch > 0;
-  // `"ocharts"`-kind sets fold into ONE `chart-all` source/layer-set
-  // (#snyzntrn) instead of one per set; disabling filters its layers by the
-  // tile's `set` tag rather than omitting the set. See
-  // docs/architecture/chart-style-options.md.
+  // `"ocharts"`-kind sets fold into one `chart-all` source/layer-set instead of
+  // one per set; disabling filters its layers by the tile's `set` tag rather
+  // than omitting the set.
   const disabledSets = opts.disabledSets ?? [];
   let unionAdded = false;
   for (const set of sets) {
@@ -1041,8 +1069,8 @@ export function buildStyle(
       if (unionAdded) continue; // already folded every ocharts set in below
       unionAdded = true;
       const ochartsSets = sets.filter((s) => s.kind === "ocharts");
-      // Skip entirely if every subscribed set is disabled — see
-      // docs/architecture/chart-style-options.md (tiles cost Pi CPU, not bandwidth).
+      // Skip entirely if every o-charts set is disabled, so the server cuts no
+      // tiles for it.
       if (ochartsSets.every((s) => disabledSets.includes(s.id))) continue;
       const unionSet = ochartsUnionSet(ochartsSets, opts.ochartsUnion);
       addChartSource(style, unionSet, bumpEpoch, opts.chartEpoch);
@@ -1058,14 +1086,14 @@ export function buildStyle(
     addChartSource(style, set, bumpEpoch, opts.chartEpoch);
     chart.push(...chartSetLayers(set, settings, opts));
   }
-  // Sorted TOGETHER across sets (stable sort, load-bearingly so) — see
-  // docs/architecture/layer-sort-and-weather-order.md.
+  // Sorted together across sets. The sort must be stable: ties keep emission
+  // order.
   chart.sort((a, b) => a.prio - b.prio);
   style.layers.push(...chart.map((p) => p.layer));
-  // The weather overlay is NOT added here — see
-  // docs/architecture/layer-sort-and-weather-order.md.
-  // OpenSeaMap seamark overlay, topmost. Source always declared; toggle is a
-  // layout visibility change (no tile fetch, single setLayoutProperty diff).
+  // Weather and other data overlays are not added here; they install
+  // themselves.
+  // OpenSeaMap seamark overlay, topmost. Source always declared; the toggle is
+  // a layout visibility change (no tile fetch, single setLayoutProperty diff).
   style.sources.openseamap = {
     type: "raster",
     tiles: ["https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png"],
@@ -1078,14 +1106,13 @@ export function buildStyle(
     type: "raster",
     source: "openseamap",
     layout: { visibility: settings.showOpenSeaMap && !opts.saveData ? "visible" : "none" },
-    // Same dimming as satellite: seamark symbols drawn for a day chart would
-    // otherwise be the brightest marks on a near-black night screen.
+    // Same dimming as satellite: seamark symbols would otherwise be the
+    // brightest marks on a night screen.
     paint: rasterPaint(settings.palette),
   });
   // `ThemeFonts.all`: one lettering for every text layer, applied last so it
-  // wins over each layer's own role-based choice (and over the shorthand
-  // layers that otherwise always keep TEXT_FONT). A post-pass rather than a
-  // change at ~30 call sites, and it cannot miss a layer added later.
+  // wins over each layer's own role-based choice (and over the shorthand layers
+  // that otherwise always keep TEXT_FONT), and covers layers added later.
   const allFont = themeFonts(settings.palette).all;
   if (allFont) {
     for (const layer of style.layers) {

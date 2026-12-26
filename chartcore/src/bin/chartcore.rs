@@ -1,9 +1,8 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! `chartcore` CLI — the ingest pipeline as a command. Argument parsing is
-//! hand-rolled (a few flags don't justify clap). S-52 data source
-//! precedence: docs/architecture/s52-lup-matcher.md
+//! `chartcore` CLI: the ingest pipeline as a command. S-52 data source:
+//! `--s52-data`, else `MIVNAV_S57DATA`, else the default cache dir.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -45,8 +44,8 @@ enum CliError {
     Fail(String),
 }
 
-/// Resolve S-52 lookup data per the module docs' precedence. `None` (with
-/// a warning) when no source is available — the documented graceful skip.
+/// Resolve S-52 lookup data per the module docs' precedence. `None`, with a
+/// warning, when no source is available.
 fn load_s52(arg: Option<&str>, fetch: bool) -> Result<Option<S52Data>, CliError> {
     let load = |path: &std::path::Path| -> Result<Option<S52Data>, CliError> {
         let data = s52::load(path)
@@ -143,8 +142,7 @@ fn ingest(args: &[String]) -> Result<(), CliError> {
         max_zoom,
         layers: tileset.layers.iter().cloned().collect(),
     };
-    // atomic temp+rename write: the backend mmaps served archives, so a
-    // re-ingest must never truncate the destination in place (SIGBUS)
+    // atomic temp+rename write: the backend mmaps served archives
     write_archive_to_path(&output, &tileset.tiles, &info)
         .map_err(|e| CliError::Fail(format!("writing {}: {e}", output.display())))?;
 

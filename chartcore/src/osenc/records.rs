@@ -3,9 +3,9 @@
 
 //! OSENC record framing and payload parsing.
 //!
-//! TLV stream: `u16 record_type`, `u32 record_length` (LE; length includes
-//! the 6-byte header), then payload. `record_length == 0` or type above 200
-//! (`SERVER_STATUS`) both end the stream — see docs/architecture/osenc-truncated-stream.md.
+//! TLV stream: `u16 record_type`, `u32 record_length` (LE; length includes the
+//! 6-byte header), then payload. `record_length == 0` or a type above 200
+//! (`SERVER_STATUS`) ends the stream.
 
 use std::io::{self, Read};
 
@@ -41,9 +41,9 @@ pub mod rt {
 }
 
 const HEADER_SIZE: u32 = 6;
-/// Cap on a single record payload — corrupt/hostile length fields must not
-/// trigger huge allocations. Real OSENC records are far smaller (the
-/// largest are sounding blocks and TXTDSC files).
+/// Cap on a single record payload, so a corrupt length field cannot trigger a
+/// huge allocation. Real records are far smaller (the largest are sounding
+/// blocks and TXTDSC files).
 const MAX_RECORD_PAYLOAD: u32 = 64 * 1024 * 1024;
 
 /// One decoded TLV record.
@@ -63,9 +63,10 @@ impl<R: Read> RecordReader<R> {
         RecordReader { input, done: false }
     }
 
-    /// The next record, or `None` at end of stream — several conditions
-    /// (torn header, truncated final payload, length 0, type >
-    /// `SERVER_STATUS`) all count as clean EOF; see docs/architecture/osenc-truncated-stream.md.
+    /// The next record, or `None` at end of stream. A torn header, a truncated
+    /// final payload, length 0 and a type above `SERVER_STATUS` all count as a
+    /// clean end: the daemon ends some streams that way, and the complete
+    /// records before it are good.
     pub fn next_record(&mut self) -> Result<Option<Record>, OsencError> {
         if self.done {
             return Ok(None);
@@ -99,8 +100,7 @@ impl<R: Read> RecordReader<R> {
         let mut payload = vec![0u8; payload_len as usize];
         let got = read_full(&mut self.input, &mut payload)?;
         if got < payload.len() {
-            // Truncated final record → clean EOF, not an error. See
-            // docs/architecture/osenc-truncated-stream.md.
+            // Truncated final record: clean end, not an error.
             self.done = true;
             return Ok(None);
         }
@@ -247,12 +247,8 @@ mod tests {
 
     #[test]
     fn truncated_final_payload_is_clean_eof() {
-        // Reproduces the live bug: oexserverd emits a short stream for some
-        // cells, ending mid-`GEOMETRY_AREA`. The reference keeps every
-        // complete record and stops rather than failing the whole cell, so
-        // an affected cell still renders. A complete record followed by one
-        // whose payload is cut short must yield the first record, then a
-        // clean end-of-stream — NOT an error.
+        // The daemon ends some streams mid-record. Like the reference, keep
+        // every complete record and stop, so the cell still renders.
         let mut bytes = frame(1, &201u16.to_le_bytes());
         let mut area = frame(rt::GEOMETRY_AREA, &[7u8; 40]);
         area.truncate(area.len() - 10); // cut the area record's payload short
@@ -266,7 +262,7 @@ mod tests {
     #[test]
     fn length_below_header_errors() {
         // A declared length shorter than the 6-byte header is structural
-        // corruption, not a ragged stream end — still a hard error.
+        // corruption, not a ragged stream end: a hard error.
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&2u16.to_le_bytes());
         bytes.extend_from_slice(&3u32.to_le_bytes());

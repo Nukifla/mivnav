@@ -1,17 +1,14 @@
 /**
- * The arithmetic behind the cursor readout and Measure.
- *
- * `rangeNm` is `cpa.ts`'s, whose own tests already pin it against a haversine
- * reference — so what is worth asserting here is the bearing, which is new, and
- * the formatting, which is where chrome and the chart label can quietly disagree
- * about how to round.
+ * The arithmetic behind the cursor readout and Measure. `rangeNm` is `cpa.ts`'s
+ * and tested there; asserted here are the bearing and the formatting, where
+ * chrome and the chart label could disagree about rounding.
  */
 
 import { describe, expect, test } from "bun:test";
 import { bearingDeg, rangeNm } from "./geo";
 import { formatClock, formatDuration, formatRange, formatRangeStr, padDeg } from "../format";
 
-/** Øresund, where the boat lives. */
+/** A test position. */
 const HOME = { lng: 12.6, lat: 55.9 };
 
 describe("bearingDeg", () => {
@@ -23,8 +20,8 @@ describe("bearingDeg", () => {
   });
 
   test("is always in [0, 360) — a bearing is never negative", () => {
-    // NW: the naive atan2 answer here is -45ish, and printing "-45°T" is the
-    // classic version of this bug.
+    // NW: the naive atan2 answer here is -45ish, which must not be printed as
+    // "-45°T".
     const nw = bearingDeg(HOME, { lng: 12.4, lat: 56.0 });
     expect(nw).toBeGreaterThan(270);
     expect(nw).toBeLessThan(360);
@@ -33,8 +30,7 @@ describe("bearingDeg", () => {
   test("east is compressed by the cosine of the latitude, not ignored", () => {
     // One degree north and one degree east from 55.9°N: a degree of longitude
     // is ~0.56 of a degree of latitude up here, so the bearing is well east of
-    // 45°. A flat-earth atan2(dLon, dLat) would answer exactly 45 — which is
-    // the whole reason this function is not one line.
+    // 45°. A flat-earth atan2(dLon, dLat) would answer exactly 45.
     const brg = bearingDeg(HOME, { lng: 13.6, lat: 56.9 });
     expect(brg).toBeGreaterThan(28);
     expect(brg).toBeLessThan(32);

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""A point in decimal degrees, and the one distance between two of them.
-Formerly ``mivnav.features.route.arrival``, see docs/architecture/route-geo-rename.md.
-Haversine, not flat-earth: costs nothing extra, no surprises near the poles."""
+"""A point in decimal degrees, and the one distance between two of them. Haversine,
+not flat-earth: no surprises near the poles.
+"""
 
 from __future__ import annotations
 

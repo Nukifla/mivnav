@@ -36,10 +36,8 @@ def test_single_flight_one_load_for_concurrent_gets() -> None:
 
 def test_none_is_a_valid_cached_value_served_on_re_hit() -> None:
     # An empty o-charts tile loads as None (no features → no bytes; see
-    # OchartsService._tile). `event.is_set()` is what marks an entry loaded, so a
-    # cached None is a real result — a re-request must return it from the cache,
-    # not crash. Regression: the hit path asserted the value was non-None, so the
-    # SECOND request for any empty tile raised AssertionError (HTTP 500).
+    # OchartsService._tile). `event.is_set()` marks an entry loaded, so a cached None is
+    # a result: a second request must return it from the cache.
     cache: SingleFlightLRU = SingleFlightLRU(budget_bytes=1 << 20)
     loads = []
 
@@ -48,7 +46,7 @@ def test_none_is_a_valid_cached_value_served_on_re_hit() -> None:
         return None, 1
 
     assert cache.get("empty", loader) is None
-    assert cache.get("empty", loader) is None  # cache hit — used to AssertionError
+    assert cache.get("empty", loader) is None  # cache hit
     assert len(loads) == 1  # loaded once, the re-hit came from the cache
 
 
@@ -66,15 +64,14 @@ def test_lru_eviction_under_byte_budget() -> None:
 
 
 def _true_sum(cache: SingleFlightLRU) -> int:
-    """The O(n) re-sum the running counter replaced: ground truth for `_bytes`."""
+    """The O(n) re-sum: ground truth for `_bytes`."""
     with cache._lock:
         return sum(e.size for e in cache._entries.values())
 
 
 def test_byte_counter_matches_true_sum_through_churn() -> None:
-    """The O(1) running counter must never drift from the actual sum of entry
-    sizes — checked after every insert-with-eviction, and against the O(n)
-    re-sum it replaced. Fails if a mutation forgets to update `_bytes`."""
+    """The O(1) running counter must never drift from the sum of entry sizes, checked
+    after every insert-with-eviction."""
     cache: SingleFlightLRU = SingleFlightLRU(budget_bytes=200)
     sizes = [30, 50, 20, 70, 40, 60, 10, 90, 25, 15, 80, 5]
     for i, s in enumerate(sizes):
@@ -85,8 +82,8 @@ def test_byte_counter_matches_true_sum_through_churn() -> None:
 
 
 def test_byte_counter_handles_overwrite_of_size() -> None:
-    """Overwriting an entry's size must subtract the old and add the new, or the
-    counter drifts. (`get` never overwrites today, so this guards the helper.)"""
+    """Overwriting an entry's size must subtract the old and add the new. (`get` never
+    overwrites, so this guards the helper.)"""
     cache: SingleFlightLRU = SingleFlightLRU(budget_bytes=10_000)
     cache.get("k", lambda: ("v", 100))
     assert cache._bytes == 100 == _true_sum(cache)
@@ -134,11 +131,9 @@ def test_error_memoized_and_clearable() -> None:
 
 
 def test_waiter_timeout_is_not_memoized() -> None:
-    """A waiter that gives up on someone else's still-in-flight load must not
-    poison the key: the load it raced may still succeed. Regression for the
-    naive fix (memoize the TimeoutError like any other exception), which
-    would make a key permanently unusable just because one caller happened
-    to time out watching it."""
+    """A waiter that gives up on someone else's still-running load must not poison the
+    key: that load may still succeed, so the TimeoutError is not memoized like other
+    exceptions."""
     cache: SingleFlightLRU = SingleFlightLRU(budget_bytes=100, wait_timeout=_SHORT_WAIT)
     stuck = threading.Event()
     started = threading.Event()
@@ -155,27 +150,21 @@ def test_waiter_timeout_is_not_memoized() -> None:
     with pytest.raises(TimeoutError):
         cache.get("k", lambda: (_ for _ in ()).throw(AssertionError("should not load")))
     assert cache.stats()["timeouts"] == 1
-    assert cache.stats()["errors"] == 0  # NOT memoized as a real error
+    assert cache.stats()["errors"] == 0  # not memoized as a real error
 
     stuck.set()
     t.join(5)
 
-    # now that the original load has actually resolved, a fresh get() must
-    # see the real (successful) outcome, not a fossilized timeout
+    # once the original load has finished, a fresh get() must see its result, not the
+    # timeout
     assert cache.get("k", lambda: ("reloaded", 10)) == "value"
 
 
 def test_timeout_from_a_nested_cache_does_not_poison_the_outer_key() -> None:
-    """Reproduces the real-device incident (lsyvyxww): `OchartsService`
-    nests a `cells` SingleFlightLRU load inside a `tiles` one
-    (`_cut_tile_all` calls `load_cell`, which waits on the cell cache). A
-    stuck cell decode made unrelated `/tiles/all` requests for OTHER
-    zoom/tile keys and OTHER chart sets time out waiting for that one cell
-    -- and, before this fix, the tile cache's generic
-    `except BaseException` memoized that TimeoutError as if the TILE were
-    broken, so every tile that raced the stuck cell stayed 503ing forever,
-    even long after the cell finished loading.
-    """
+    """`OchartsService` nests a `cells` load inside a `tiles` one (`_cut_tile_all` calls
+    `load_cell`, which waits on the cell cache). A tile that times out waiting for a
+    slow cell must not be memoized as broken, or it would stay a 503 after the cell has
+    loaded. """
     cells: SingleFlightLRU = SingleFlightLRU(budget_bytes=1 << 20, wait_timeout=_SHORT_WAIT)
     tiles: SingleFlightLRU = SingleFlightLRU(budget_bytes=1 << 20, wait_timeout=5.0)
     stuck = threading.Event()
@@ -191,8 +180,8 @@ def test_timeout_from_a_nested_cache_does_not_poison_the_outer_key() -> None:
     assert started.wait(2)
 
     def tile_loader():
-        # "tile T" composites cell-A among others -- exactly what
-        # OchartsService._cut_tile_all's `load_cell` callback does.
+        # "tile T" composites cell-A among others, as OchartsService._cut_tile_all's
+        # `load_cell` callback does.
         cells.get("cell-A", stuck_cell_loader)
         return "tile-data", 10
 
@@ -203,8 +192,7 @@ def test_timeout_from_a_nested_cache_does_not_poison_the_outer_key() -> None:
     t.join(5)
     assert cells.get("cell-A", stuck_cell_loader) == "cell-data"  # the cell is fine now
 
-    # THE BUG: tile-T must not still be poisoned by a race that resolved
-    # itself -- a fresh request for it should get a clean retry.
+    # tile-T must not stay poisoned: a fresh request gets a clean retry.
     assert tiles.get("tile-T", lambda: ("tile-data", 10)) == "tile-data"
 
 
@@ -224,8 +212,8 @@ def test_entry_overhead_is_charged_to_the_budget() -> None:
 
 
 def test_resolved_entries_hold_no_event() -> None:
-    """A per-entry threading.Event is ~1.1 KB; with ~1M tiles cached that
-    was ~1 GB nobody counted. Only waiters on an in-flight load get one."""
+    """A per-entry threading.Event is ~1.1 KB, about 1 GB for ~1M cached tiles, so only
+    waiters on an in-flight load get one."""
     cache: SingleFlightLRU = SingleFlightLRU(budget_bytes=1 << 20)
     cache.get("k", lambda: ("v", 1))
     assert cache._entries["k"].event is None

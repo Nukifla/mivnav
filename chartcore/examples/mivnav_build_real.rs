@@ -1,30 +1,21 @@
-// Build a real national `.mivnav` over an installed chart set and report
-// §20's "record per run" plus wall-clock — the measurement behind
-// `MIVNAV_NEXT_TASKS.md`'s "make a national build tractable" task and its
-// "Done when" (file size, tiles-per-rung, portal/shortcut counts).
+// Build a whole-region `.mivnav` over an installed chart set and print its size, tiles
+// per rung, portal/shortcut counts and timings. Works on plain .senc sets.
 //
 //   cargo run --release --example mivnav_build_real -- <dir-of-.senc> [out.mivnav]
 //
-// Default dir: backend/data/ocharts/fnc-de-2026-08-30 (the 314-cell CC0
-// FNC-DE set `POST /ocharts/fnc/install {"region":"de"}` lays down).
+// Default dir: backend/data/ocharts/fnc-de-2026-08-30, the CC0 FNC-DE set that `POST
+// /ocharts/fnc/install {"region":"de"}` installs.
 //
 // Env knobs:
-//   MIVNAV_LOAD_ONLY=1        with an out path: time only the read path
-//   MIVNAV_BUILD_BANDS=1      run the band pass without writing a file
-//   MIVNAV_BAND_PROFILE[=<i>] time each of one band's four build steps
-//                             separately (`label_band` / `detect_portals`
-//                             / `build_shortcuts` / `build_band_landmarks`)
-//                             — which step is the single-threaded pole
-//   MIVNAV_LEGACY=1           with an out path: the old in-memory region +
-//                             streamed-band publish instead of the bounded
-//                             build (`build_and_publish_region_bounded`,
-//                             what the backend runs) — for before/after
-//   MIVNAV_BUDGET_MB=<n>      the bounded build's working-set budget
-//   MIVNAV_RSS=1              print each phase's peak RSS (VmHWM, reset
-//                             between phases)
-//   MIVNAV_CATZOC=<mode>      off|half|depth_only|full — match the
-//                             backend's `artifact_catzoc_allowance_mode`
-//                             (default here: off)
+//   MIVNAV_LOAD_ONLY=1         with an out path: time only the read path
+//   MIVNAV_BUILD_BANDS=1       run the band pass without writing a file
+//   MIVNAV_BAND_PROFILE[=<i>]  time each of one band's four build steps
+//   MIVNAV_LEGACY=1            with an out path: the in-memory region and
+//                              streamed-band publish instead of the bounded
+//                              build the backend runs
+//   MIVNAV_BUDGET_MB=<n>       the bounded build's working-set budget
+//   MIVNAV_RSS=1               print each phase's peak RSS
+//   MIVNAV_CATZOC=<mode>       off|half|depth_only|full (default: off)
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -83,10 +74,8 @@ fn main() {
         });
     let out = args.next().filter(|s| !s.is_empty()).map(PathBuf::from);
 
-    // `MIVNAV_LOAD_ONLY=1` with an existing out path: skip the build,
-    // just time `ArtifactReader::from_file` + `load_region` + `load_band`
-    // — the per-request cost the artifact-cache go/no-go weighs against a
-    // per-request rebuild (`MIVNAV_NEXT_TASKS.md` / `MIVNAV_ARTIFACT_TODO.md`).
+    // `MIVNAV_LOAD_ONLY=1` with an existing out path: skip the build and time only the
+    // read path (`from_file`, `load_region`, `load_band`).
     if std::env::var_os("MIVNAV_LOAD_ONLY").is_some() {
         let path = out
             .as_deref()
@@ -118,9 +107,7 @@ fn main() {
         );
         return;
     }
-    // Band topology is `O(bands x region cells)` and 10x the peak RSS of
-    // build_region — skip it unless asked, so the region-phase profile
-    // can be taken on a memory-limited box.
+    // The band pass needs far more memory than the region build, so it is opt-in here.
     let do_bands = std::env::var_os("MIVNAV_BUILD_BANDS").is_some() || out.is_some();
 
     // `osenc::read_cell` parses SENC only — raw ISO 8211 `.S57`/`.000`
@@ -173,11 +160,9 @@ fn main() {
         region.ymax - region.ymin
     );
 
-    // `MIVNAV_CATZOC=off|half|depth_only|full` — the build-time survey-
-    // confidence policy the backend picks from `RoutingConfig.
-    // artifact_catzoc_allowance_mode` (default `full`). It changes which
-    // cells `build_region` keeps and how it unions them, so measurements
-    // here are only comparable to the backend at the SAME mode.
+    // The survey-confidence policy (the backend's `artifact_catzoc_allowance_mode`,
+    // default `full`). It changes which cells are kept, so timings only compare at the
+    // same mode.
     let catzoc = std::env::var("MIVNAV_CATZOC")
         .ok()
         .map(|s| CatzocMode::parse(&s))
@@ -270,10 +255,8 @@ fn main() {
     );
     println!("  tiles per rung (0=finest): {per_rung:?}  ladder {ladder:?}");
 
-    // `MIVNAV_BAND_PROFILE[=<band index>]`: time each of the four steps of
-    // ONE band's `build_band_topology` separately, so a "which step is the
-    // single-threaded long pole" question is answered by measurement, not
-    // by reading the code. Default band index 4 (3 m — a mid rung).
+    // Time each step of one band's `build_band_topology` separately. Default band index
+    // 4 (3 m, a middle rung).
     if let Some(v) = std::env::var_os("MIVNAV_BAND_PROFILE") {
         let bi: usize = v
             .to_str()
@@ -333,13 +316,8 @@ fn main() {
     }
 
     if let Some(out) = out {
-        // The path the backend bake job takes: build each band, write it
-        // straight into the artifact, drop it — so the ten finished bands
-        // are never all resident waiting for the write
-        // (`MIVNAV_NEXT_TASKS.md`'s "stream bands to disk" task; measured
-        // on FNC-DE: swap thrash gone, ~30 % less wall clock). The region
-        // is reused from above — `publish_region_streaming` takes the
-        // already-built one, so it is not rebuilt here.
+        // Build each band, write it straight into the artifact and drop it, so the
+        // finished bands are never all resident at once. Reuses the region built above.
         let hazard_rings = region_hazard_rings(&cells, catzoc);
         let directional = build_directional_semantics(&cells);
         rss_phase("hazard rings + semantics");
@@ -371,8 +349,7 @@ fn main() {
         return;
     }
 
-    // No out path: the in-memory band pass, for profiling the sweep on a
-    // box with the RAM to hold all ten bands at once.
+    // No out path: the in-memory band pass, which holds all ten bands at once.
     let t_bands = Instant::now();
     let bands = build_all_bands_reporting(&built, Some(&StderrProgress));
     let d_bands = t_bands.elapsed();

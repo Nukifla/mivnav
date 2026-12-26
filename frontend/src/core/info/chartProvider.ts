@@ -1,6 +1,6 @@
 // The chart-object info provider: S-57 features under the tap, as InfoHits.
-// See docs/architecture/chart-info-provider.md for what queryRenderedFeatures
-// returns, SCAMIN semantics, and the sector-light hit-test workaround.
+// Hits come from queryRenderedFeatures, so only what the style draws can
+// answer, and one object arrives once per style layer that draws it.
 
 import type { MapGeoJSONFeature, PointLike } from "maplibre-gl";
 import type { Component } from "solid-js";
@@ -37,14 +37,18 @@ import type {
 
 export const CHART_PROVIDER_ID = "chart";
 
-/** Source-id prefix the style generator gives every chart set
- * (`chart-${set.id}`, ../style/chartStyle.ts). Mirrored rather than imported:
- * chartStyle.ts does not export it. */
+/**
+ * Source-id prefix the style generator gives every chart set
+ * (`chart-${set.id}`, ../style/chartStyle.ts, which does not export it).
+ */
 const CHART_SOURCE_PREFIX = "chart-";
 
-/** The chart set a hit's feature came from (#snyzntrn): the tile's own `set`
- * tag first (o-charts sets share one `chart-all` source, so a plain slice
- * would misname them `"all"`), resolved to the installed edition, else the old `source.slice` fallback. */
+/**
+ * The chart set a hit's feature came from: the tile's own `set` tag first
+ * (o-charts sets share one `chart-all` source, so the source id would misname
+ * them `"all"`), resolved to the installed edition; else the source id's
+ * suffix.
+ */
 function chartSetIdOf(hit: { source: string; props: Props }, sets: readonly ChartSet[]): string {
   const tagged = hit.props.set;
   return typeof tagged === "string" && tagged
@@ -52,22 +56,28 @@ function chartSetIdOf(hit: { source: string; props: Props }, sets: readonly Char
     : hit.source.slice(CHART_SOURCE_PREFIX.length);
 }
 
-/** Layer-id prefix of the selection highlight (./highlight.ts): it also
- * matches `source: chart-*` and must be excluded — it sits topmost, so its
- * copy would arrive first and (first-of-run) override the real hit's answer. */
+/**
+ * Layer-id prefix of the selection highlight (./highlight.ts). It also matches
+ * `source: chart-*` but must be excluded: it is topmost, so its copy would
+ * arrive first and override the real hit.
+ */
 export const INFO_HIGHLIGHT_LAYER_PREFIX = "info-highlight";
 
-/** The chart provider's declared query scope (./queryGuard.ts): every hit
- * `queryAt` sees is already filtered to `chart-*` minus the highlight — a
- * foreign source (raster, SignalK/route/weather overlay) never reaches it. */
+/**
+ * The chart provider's declared query scope (./queryGuard.ts): every hit
+ * `queryAt` sees is `chart-*` minus the highlight, never a foreign source
+ * (raster, SignalK, route or plugin overlay).
+ */
 export const CHART_QUERY_SCOPE: QueryScope = {
   sourcePrefixes: [CHART_SOURCE_PREFIX],
   excludeLayerPrefixes: [INFO_HIGHLIGHT_LAYER_PREFIX],
 };
 
-/** How much a mariner cares about each class. The bands are the design: "what
- * can hurt me" → "what do I steer by" → "what's not allowed here" → "how deep"
- * → "where's the land" → background. An unlisted class falls to `context`. */
+/**
+ * How much a mariner cares about each class: what can hurt me → what do I steer
+ * by → what's not allowed here → how deep → where's the land → background. An
+ * unlisted class falls to `context`.
+ */
 const CLASS_PRIORITY: Record<string, InfoPriority> = {
   WRECKS: "hazard",
   OBSTRN: "hazard",
@@ -109,9 +119,11 @@ const CLASS_PRIORITY: Record<string, InfoPriority> = {
   _nodata: "context",
 };
 
-/** Layers excluded from info-at-point though drawn: SLCONS/COALNE are
- * render-only (chartcore strips their tags, #IAP-STRUCTURAL-STRIP); LNDARE/
- * LNDRGN (#INFO-LNDARE-STRIP) so tapping land selects nothing, not "Land". */
+/**
+ * Layers drawn but excluded from info-at-point: SLCONS/COALNE are render-only
+ * (chartcore strips their tags), and tapping land (LNDARE/LNDRGN) selects
+ * nothing.
+ */
 const INFO_EXCLUDE_LAYERS: ReadonlySet<string> = new Set([
   "SLCONS",
   "COALNE",
@@ -119,13 +131,13 @@ const INFO_EXCLUDE_LAYERS: ReadonlySet<string> = new Set([
   "LNDRGN",
 ]);
 
-/** Where a tap that only falls INSIDE a drawn-but-unfilled area ranks: the
- * background-area tier, with DEPARE — the same call features/notices makes
- * for its own areas (`INTERIOR_PRIORITY` there). The class's own tier
- * (`regulated`, …) would put a firing area spanning half a sea first on every
- * tap inside it; the user asked only that it be in the list ("maybe not first
- * but it should be there"). A tap on its boundary or centred symbol keeps the
- * class tier. See docs/architecture/chart-info-provider.md ("Area interiors"). */
+/**
+ * Where a tap that only falls inside a drawn-but-unfilled area ranks: the
+ * background-area tier, with DEPARE, as features/notices does for its own areas
+ * (`INTERIOR_PRIORITY` there). The class's own tier (`regulated`, …) would put
+ * a huge firing area first on every tap inside it. A tap on its boundary or
+ * centred symbol keeps the class tier.
+ */
 export const AREA_INTERIOR_PRIORITY: InfoPriority = "area";
 
 /** The tier of an interior-only hit: never promoted, only capped at
@@ -141,9 +153,11 @@ function num(props: Props, key: string): number | undefined {
   return typeof v === "number" ? v : undefined;
 }
 
-/** The official isolated-danger predicate. Lives ONCE in
+/**
+ * The S-52 isolated-danger predicate. Defined once in
  * ../style/isolatedDanger.ts; the chart's MapLibre expression
- * (../style/aidsHazards.ts) is generated from the same definition. */
+ * (../style/aidsHazards.ts) is generated from the same definition.
+ */
 export function isIsolatedDanger(
   sourceLayer: string,
   props: Props,
@@ -158,9 +172,11 @@ function precisionOf(type: string): InfoPrecision {
   return "area";
 }
 
-/** Identity of the S-57 object behind a style-layer hit: keyed on properties,
- * not the RCID right there in `feature.id` — dedup and identity are different
- * questions. See docs/architecture/chart-info-provider.md ("hitId"). */
+/**
+ * Identity of the S-57 object behind a style-layer hit, keyed on properties
+ * rather than on the RCID in `feature.id`: two cells of one merged tile can
+ * carry the same object under different RCIDs, and derived features carry none.
+ */
 function hitId(feature: MapGeoJSONFeature): string {
   const props = feature.properties ?? {};
   // An area cut at a sheet's edge has its border as a line of its own
@@ -172,9 +188,9 @@ function hitId(feature: MapGeoJSONFeature): string {
     .map((k) => `${k}=${String(props[k])}`)
     .join("");
   const base = `${feature.source}${feature.sourceLayer}${stable}`;
-  // Exception (#AID-PICK-PARTIAL): two components of one aid can be
-  // byte-identical in decoded props but are distinct S-57 objects, so a
-  // grouped aid component is also keyed by RCID (others still content-dedup).
+  // Exception: two components of one aid can be byte-identical in decoded props
+  // but are distinct S-57 objects, so a grouped aid component is also keyed by
+  // RCID.
   const rcid = rcidOf(feature);
   if (
     rcid !== undefined &&
@@ -195,25 +211,25 @@ function rcidOf(feature: MapGeoJSONFeature): number | undefined {
   return typeof feature.id === "number" ? feature.id : undefined;
 }
 
-/** The most identifying secondary fact, for the list row and the panel
- * header — a name where the chart gives one, else the number the class is
- * actually about. */
+/**
+ * The most identifying secondary fact, for the list row and the panel header: a
+ * name where the chart gives one, else the number the class is about.
+ */
 function subtitleOf(sourceLayer: string, props: Props): string | undefined {
   const name = props.OBJNAM;
   const named = typeof name === "string" && name.trim() ? name.trim() : undefined;
-  // LNDMRK titles as the generic "Landmark", so its name alone ("Timmendorf")
-  // never says it's a tower — name AND category both, the one class where the
-  // name doesn't short-circuit below.
+  // LNDMRK titles as the generic "Landmark", and a name alone ("Timmendorf")
+  // doesn't say it's a tower, so this class shows name and category.
   if (sourceLayer === "LNDMRK") return lndmrkSummary(named, props);
   if (named) return named;
   switch (sourceLayer) {
     case "ATON":
-      // A nameless buoy/beacon identifies by category + shape — the same summary
-      // the detail rows spell out, in one phrase. See `atonSummary`.
+      // A nameless buoy/beacon identifies by category + shape. See
+      // `atonSummary`.
       return atonSummary(props);
     case "LIGHTS":
       // The characteristic ("Fl(2)10s"): chartcore's baked `litdsn`, the same
-      // string the detail panel and the sector overlay show, not reinvented here.
+      // string the detail panel and the sector overlay show.
       return typeof props.litdsn === "string" ? props.litdsn : undefined;
     case "SOUNDG":
       return depthText(num(props, "DEPTH"));
@@ -234,7 +250,7 @@ function subtitleOf(sourceLayer: string, props: Props): string | undefined {
   }
 }
 
-/** One decimal at most, and no trailing ".0" — charts print 5 m, not 5.0 m. */
+/** One decimal at most, and no trailing ".0": charts print 5 m, not 5.0 m. */
 function metres(v: number): string {
   return Number.isInteger(v) ? `${v}` : v.toFixed(1);
 }
@@ -242,8 +258,8 @@ function metres(v: number): string {
 function depthText(v: number | undefined): string | undefined {
   // 99999 is chartcore's no-depth sentinel (see the SOUNDG layer's filter)
   if (v === undefined || Math.abs(v) > 40000) return undefined;
-  // A negative sounding is a drying height, not a depth — saying "-1.5 m"
-  // would invite exactly the sign error the wording exists to prevent.
+  // A negative sounding is a drying height, not a depth, so say so rather than
+  // show a minus sign.
   return v < 0 ? `${metres(-v)} m drying` : `${metres(v)} m`;
 }
 
@@ -256,9 +272,11 @@ function depthRangeText(props: Props): string | undefined {
   return lo === hi ? depthText(lo) : `${metres(lo)}–${metres(hi)} m`;
 }
 
-/** A buoy/beacon in a phrase — IALA category + physical shape — for the list
- * subtitle of an aid with no name: CATCAM=2 + BOYSHP=5 → "East cardinal · spar".
- * `undefined` when the aid names neither, rather than a bare dot. */
+/**
+ * A buoy/beacon in a phrase, IALA category + physical shape, for the list
+ * subtitle of an aid with no name: CATCAM=2 + BOYSHP=5 → "East cardinal ·
+ * spar". `undefined` when the aid names neither.
+ */
 function atonSummary(props: Props): string | undefined {
   const category = atonCategory(props);
   const shape =
@@ -286,9 +304,10 @@ function atonCategory(props: Props): string | undefined {
   return undefined;
 }
 
-/** A landmark in a phrase: name + category, joined the same way a composite
- * aid joins name and characteristic (../info/s57.ts `trimLitdsn`) — "Timmendorf
- * · tower". `undefined` when both are missing, rather than a bare dot. */
+/**
+ * A landmark in a phrase, name + category: "Timmendorf · tower". `undefined`
+ * when both are missing.
+ */
 function lndmrkSummary(name: string | undefined, props: Props): string | undefined {
   const parts = [name, lndmrkCategory(props)].filter((p): p is string => !!p);
   if (!parts.length) return undefined;
@@ -296,17 +315,21 @@ function lndmrkSummary(name: string | undefined, props: Props): string | undefin
   return phrase.charAt(0).toUpperCase() + phrase.slice(1);
 }
 
-/** FUNCTN codes that name a landmark better than its CATLMK shape: a church is
- * CATLMK=15/17/20 *plus* FUNCTN=20, and FUNCTN is what a mariner recognises it
- * by — chartcore's symbol pick makes the same call (`derive/lndmrk.rs`). */
+/**
+ * FUNCTN codes that name a landmark better than its CATLMK shape: a church is
+ * CATLMK=15/17/20 plus FUNCTN=20, and FUNCTN is what a mariner recognises it
+ * by. Chartcore's symbol pick makes the same call (`derive/lndmrk.rs`).
+ */
 const LNDMRK_FUNCTN_FIRST = new Set([20, 21, 22, 23, 24, 25, 26, 27]);
 
-/** The landmark's category as one lowercase word, from CATLMK/FUNCTN. Not read
- * off chartcore's baked `sym` — icon names aren't display words, and some
- * S-57 categories (cemetery, memorial plaque) have no icon at all. */
+/**
+ * The landmark's category as one lowercase word, from CATLMK/FUNCTN. Not read
+ * off chartcore's baked `sym`: icon names aren't display words, and some S-57
+ * categories (cemetery, memorial plaque) have no icon.
+ */
 function lndmrkCategory(props: Props): string | undefined {
-  // Both are S-57 list-valued attributes, so the tile carries them
-  // comma-joined ("15,17") — MVT has no list type (chartcore `attr_to_tag`).
+  // Both are S-57 list-valued attributes, which the tile carries comma-joined
+  // ("15,17"): MVT has no list type (chartcore `attr_to_tag`).
   const codes = (v: unknown): number[] =>
     v === undefined || v === null
       ? []
@@ -315,8 +338,8 @@ function lndmrkCategory(props: Props): string | undefined {
           .map((c) => Number(c.trim()))
           .filter(Number.isFinite);
   // A code outside the S-57 domain decodes back to its own number
-  // (`decodeAttr`'s honest fallback) — fine as a detail row, useless as a
-  // subtitle, so it counts as "no category" here.
+  // (`decodeAttr`'s fallback): fine as a detail row, useless as a subtitle, so
+  // it counts as "no category" here.
   const word = (acronym: string, code: number): string | undefined => {
     const text = decodeAttr(acronym, code);
     return text && !/^\d+$/.test(text) ? text : undefined;
@@ -325,17 +348,18 @@ function lndmrkCategory(props: Props): string | undefined {
   const preferred = functn.find((c) => LNDMRK_FUNCTN_FIRST.has(c));
   if (preferred !== undefined) return word("FUNCTN", preferred);
   const catlmk = codes(props.CATLMK);
-  // First code wins when a landmark claims several shapes — the chart lists
-  // them in its own order and there is no "most important" among them.
+  // First code wins when a landmark claims several shapes: the chart lists them
+  // in its own order.
   return (
     catlmk.map((c) => word("CATLMK", c)).find(Boolean) ??
     functn.map((c) => word("FUNCTN", c)).find(Boolean)
   );
 }
 
-/** chartcore's lowercase derived facts worth showing a mariner, and what to
- * call them. The rest (sym_s, lsty, dispcat, bcol, …) are presentation
- * plumbing and would be noise. */
+/**
+ * chartcore's lowercase derived facts worth showing a mariner, and what to call
+ * them. The rest (sym_s, lsty, dispcat, bcol, …) only drive the drawing.
+ */
 const DERIVED_LABELS: Record<string, string> = {
   depth_value: "Depth used for symbology (m)",
   encl_drval1: "Surrounding depth area, min (m)",
@@ -345,14 +369,18 @@ const DERIVED_LABELS: Record<string, string> = {
   floating: "Floating aid",
 };
 
-/** Attributes whose *value* names an external text file, not a fact to read —
- * rendered as a lazily-fetched note (`textNotes`, #87-fork) instead of a row.
- * TXTDSC/NTXTDS are the same fact in two languages, folded into one `InfoNote`. */
+/**
+ * Attributes whose value names an external text file, rendered as a
+ * lazily-fetched note (`textNotes`) instead of a row. TXTDSC/NTXTDS are the
+ * same fact in two languages, folded into one `InfoNote`.
+ */
 const TEXT_ATTR_KEYS = new Set(["TXTDSC", "NTXTDS"]);
 
-/** `suppressLitdsn` drops the derived "Light description" row when it merely
- * restates the hit's own subtitle — true for a standalone light, false when
- * folded into a composite aid (its own subtitle is the buoy's name, not litdsn). */
+/**
+ * `suppressLitdsn` drops the derived "Light description" row when it merely
+ * restates the hit's own subtitle: true for a standalone light, false when
+ * folded into a composite aid (whose subtitle is the buoy's name).
+ */
 function rowsFor(
   sourceLayer: string,
   props: Props,
@@ -367,8 +395,8 @@ function rowsFor(
       emphasis: true,
     });
   }
-  // Raw S-57 truth first, in ./s57.ts's reading order — minus the ones whose
-  // value is a filename, which become notes below rather than a bare row.
+  // Raw S-57 attributes first, in ./s57.ts's reading order, minus the ones
+  // whose value is a filename, which become notes below.
   const s57 = Object.keys(props)
     .filter((k) => isS57Attr(k) && !TEXT_ATTR_KEYS.has(k))
     .sort((a, b) => attrOrder(a) - attrOrder(b) || a.localeCompare(b));
@@ -377,8 +405,8 @@ function rowsFor(
     if (value === "") continue;
     rows.push({ label: attrLabel(key), value });
   }
-  // Then the derived facts, minus the ones that merely restate a raw
-  // attribute we just printed.
+  // Then the derived facts, minus the ones that restate a raw attribute already
+  // printed.
   for (const [key, label] of Object.entries(DERIVED_LABELS)) {
     if (props[key] === undefined || props[key] === null) continue;
     if (key === "drval1" && props.DRVAL1 !== undefined) continue;
@@ -390,46 +418,52 @@ function rowsFor(
   return rows;
 }
 
-/** What a chart hit carries beyond the seam's vocabulary: everything `detail`
- * prints and everything ./highlight.ts needs to find the object again in the
- * tiles. Provider-private — `chartHitPayload` is the only way in. */
+/**
+ * What a chart hit carries beyond the common InfoHit fields: everything
+ * `detail` prints and everything ./highlight.ts needs to find the object again
+ * in the tiles. Read it through `chartHitPayload`.
+ */
 export interface ChartHitPayload {
   sourceLayer: string;
   source: string;
   props: Props;
   danger: boolean;
-  /** The namespaced MVT feature id, unique per TILE not merely per cell (bare
-   * RCIDs collide across merged cells — measured on the DK set). See
-   * docs/architecture/chart-info-provider.md ("ChartHitPayload.rcid"). */
+  /**
+   * The namespaced MVT feature id, unique per tile and not merely per cell:
+   * bare RCIDs collide across merged cells.
+   */
   rcid?: number;
-  /** Set when the tap reached this object ONLY through its area's invisible
-   * interior tap target (../style/areaHit.ts) — neither its boundary nor its
-   * centred symbol was under the tap. Absent otherwise. Read through
-   * `chartInteriorOnlyArea`. */
+  /**
+   * Set when the tap reached this object only through its area's invisible
+   * interior tap target (../style/areaHit.ts), with neither its boundary nor
+   * its centred symbol under the tap. Read through `chartInteriorOnlyArea`.
+   */
   interiorOnly?: true;
-  /** The non-primary components of a *composite aid* hit (topmark/light/
-   * daymark), in section order. Absent on an ordinary hit; the primary's own
-   * fields are this payload's directly, so callers don't know it's composite. */
+  /**
+   * The non-primary components of a composite aid hit (topmark/light/daymark),
+   * in section order. Absent on an ordinary hit; the primary's own fields are
+   * this payload's directly, so callers needn't know it's composite.
+   */
   components?: ChartHitPayload[];
 }
 
-/** The chart provider's payload, or `undefined` for a hit that is not its —
- * routed on `providerId` like every other lookup in the seam (./registry.ts),
- * so a vessel hit cannot be mistaken for a chart object by shape alone. */
+/**
+ * The chart provider's payload, or `undefined` for a hit that is not its own.
+ * Routed on `providerId` (./registry.ts), so a vessel hit cannot be mistaken
+ * for a chart object by shape alone.
+ */
 export function chartHitPayload(hit: InfoHit | undefined): ChartHitPayload | undefined {
   if (!hit || hit.providerId !== CHART_PROVIDER_ID) return undefined;
   return hit.payload as ChartHitPayload | undefined;
 }
 
 /**
- * The class and attributes of a chart AREA hit that answered the tap only
- * because the tap fell inside it (see `AREA_INTERIOR_PRIORITY`), or
- * `undefined` for every other hit — a tap on the area's own boundary line or
- * centred symbol, a point or line object, another provider's hit. For a
- * provider that holds a better record of the same real area and wants to
- * supersede the chart's bare outline (`InfoProvider.supersedes`): "the user
- * tapped somewhere inside it" is superseded, "the user pointed at the charted
- * object" never is.
+ * The class and attributes of a chart area hit that answered the tap only
+ * because the tap fell inside it (see `AREA_INTERIOR_PRIORITY`), or `undefined`
+ * for every other hit. For a provider that holds a better record of the same
+ * real area and wants to supersede the chart's bare outline
+ * (`InfoProvider.supersedes`): a tap somewhere inside is superseded, a tap on
+ * the charted object never is.
  */
 export function chartInteriorOnlyArea(
   hit: InfoHit | undefined,
@@ -448,9 +482,11 @@ export interface ChartProviderOptions {
      * `queryRenderedFeatures`-only double just skips that re-query. */
     project?(lngLat: { lng: number; lat: number }): { x: number; y: number };
   };
-  /** Read live: the isolated-danger promotion compares against the mariner's
+  /**
+   * Read live: the isolated-danger promotion compares against the mariner's
    * safety contour, so the same tap answers differently after a settings
-   * change — exactly as the chart repaints. */
+   * change, as the chart repaints.
+   */
   settings: () => ChartSettings;
   /** The installed sets, to name the edition a tile's `set` tag stands for. */
   sets?: () => readonly ChartSet[];
@@ -460,9 +496,11 @@ export interface ChartProviderOptions {
   loadText?: (setId: string, name: string) => Promise<string>;
 }
 
-/** The default `loadText` (`mivnav.api.charts.text`). The 404 message, shown
- * verbatim (`NoteBlock`), separates "this set doesn't ship that note" (a
- * chart fact) from a real failure — they used to read alike. */
+/**
+ * The default `loadText` (`mivnav.api.charts.text`). The 404 message, shown as
+ * is (`NoteBlock`), separates "this set doesn't ship that note" (a chart fact)
+ * from a real failure.
+ */
 export async function fetchChartText(setId: string, name: string): Promise<string> {
   const url = `/api/text/${encodeURIComponent(setId)}/${encodeURIComponent(name)}`;
   let res: Response;
@@ -483,9 +521,11 @@ function textAttr(props: Props, key: string): string | undefined {
   return trimmed || undefined;
 }
 
-/** The lazily-fetched note a hit's TXTDSC/NTXTDS attributes turn into. `[]` if
- * neither is present; one `InfoNote` otherwise — TXTDSC is the default, NTXTDS
- * becomes `alt` when both are present so the panel offers a toggle (#87-fork). */
+/**
+ * The lazily-fetched note a hit's TXTDSC/NTXTDS attributes turn into. `[]` if
+ * neither is present; one `InfoNote` otherwise. TXTDSC is the default; NTXTDS
+ * becomes `alt` when both are present, so the panel offers a toggle.
+ */
 function textNotes(
   setId: string,
   props: Props,
@@ -520,8 +560,8 @@ function spriteName(payload: ChartHitPayload): string | undefined {
   if (payload.danger) return "ISODGR51";
   const props = payload.props;
   // A WRECKS with QUASOU=7 ("depth unknown") wears the dangerous-wreck symbol
-  // on the chart whatever its baked `sym` says (../style/aidsHazards.ts,
-  // lppokvtq); `quasou7` is derived for WRECKS only, so no other class sees it.
+  // on the chart whatever its baked `sym` says (../style/aidsHazards.ts);
+  // `quasou7` is derived for WRECKS only.
   if (props.quasou7) return "wreck-dangerous";
   const str = (key: string): string | undefined => {
     const v = props[key];
@@ -530,9 +570,10 @@ function spriteName(payload: ChartHitPayload): string | undefined {
   return str("sym") ?? str("sym_s") ?? str("sym_cs") ?? str("sym_pos");
 }
 
-/** `../style/aidsHazards.ts`'s own `-lights-sym` `icon-rotate`, evaluated
- * against a LIGHTS feature so the panel's flare matches the map's — off the
- * SAME expression, not a second copy that could drift. */
+/**
+ * The `-lights-sym` layer's own `icon-rotate` (../style/aidsHazards.ts),
+ * evaluated against a LIGHTS feature so the panel's flare matches the map's.
+ */
 function lightRotateDeg(sourceLayer: string, props: Props): number | undefined {
   return sourceLayer === "LIGHTS" ? lightFlareRotationDeg(props) : undefined;
 }
@@ -577,9 +618,11 @@ function litColor(token: string, C: S52Table): string {
   }
 }
 
-/** A LIGHTS hit's own sector geometry. Angles come from `sectorAngles`
- * (../style/sectorGate.ts), the exact function the sector-lights overlay
- * derives the SAME feature's on-chart arc from, so they can't disagree. */
+/**
+ * A LIGHTS hit's own sector geometry. Angles come from `sectorAngles`
+ * (../style/sectorGate.ts), the function the sector-lights overlay draws the
+ * same feature's arc from.
+ */
 export function lightSegments(
   payload: ChartHitPayload,
   settings: ChartSettings,
@@ -596,9 +639,10 @@ export function lightSegments(
   });
 }
 
-/** Dedicated, recognizable glyphs for classes the sprite path serves poorly.
- * LIGHTS is deliberately absent — `icon` builds its glyph directly, per-feature.
- * See docs/architecture/chart-info-provider.md ("CLASS_ICONS"). */
+/**
+ * Glyphs for classes the sprite path serves poorly. LIGHTS is deliberately
+ * absent: `icon` builds its glyph per feature.
+ */
 const CLASS_ICONS: Record<string, Component<InfoIconProps>> = {
   DEPARE: WavesHorizontal,
   DRGARE: WavesHorizontal,
@@ -608,16 +652,17 @@ const CLASS_ICONS: Record<string, Component<InfoIconProps>> = {
   WRECKS: WreckGlyph,
 };
 
-/** The last-resort glyph (#INFO-ICONS-COMPLETE) for a hit with neither a
- * `CLASS_ICONS` glyph nor an S-52 point symbol — replaces the priority chip
- * as the floor, so every info-at-point type shows a picture. */
+/**
+ * The last-resort glyph for a hit with neither a `CLASS_ICONS` glyph nor an
+ * S-52 point symbol, so every type shows a picture.
+ */
 const GENERIC_ICON: Component<InfoIconProps> = CircleQuestionMark;
 
 export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvider {
   const loadText = opts.loadText ?? fetchChartText;
   const setIdOf = (hit: { source: string; props: Props }) => chartSetIdOf(hit, opts.sets?.() ?? []);
-  // Bound once to CHART_QUERY_SCOPE, so the loop below never re-checks the
-  // source or excludes the highlight itself.
+  // Bound once to CHART_QUERY_SCOPE, so the loop below needn't check the source
+  // or exclude the highlight.
   const query = scopedQuery(opts.map, CHART_QUERY_SCOPE);
   return {
     id: CHART_PROVIDER_ID,
@@ -649,8 +694,9 @@ export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvide
         collectChartHits(requeried, settings, anchor, new Map(), out);
         return out;
       });
-      // Fold a lit buoy's components into one aid hit, then fold the tap's
-      // depth objects into one "Depth" hit — disjoint classes, order doesn't matter.
+      // Fold a lit buoy's components into one aid hit, then the tap's depth
+      // objects into one "Depth" hit. The classes are disjoint, so order
+      // doesn't matter.
       return mergeDepth(mergeAidComponents(augmented));
     },
 
@@ -659,7 +705,7 @@ export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvide
       if (!payload) {
         // A chart hit only exists as map-query output: its attributes come from
         // the tile the tap landed on, and the RCID addresses a drawn feature
-        // *within this set's tiles*, not a catalogue record (see `rcid`).
+        // within this set's tiles, not a catalogue record (see `rcid`).
         return { sections: [{ rows: [{ label: "Detail", value: "not available" }] }] };
       }
       const { sourceLayer, props, danger, components } = payload;
@@ -667,8 +713,8 @@ export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvide
       const sections: InfoSection[] = [{ rows: rowsFor(sourceLayer, props, danger) }];
       const notes = textNotes(setId, props, loadText);
       // One titled section per folded-in component. Each fetches text notes
-      // under its OWN set id (#snyzntrn: co-located components can in
-      // principle carry different owning sets; the wrong one 404s outright).
+      // under its own set id: co-located components can come from different
+      // sets, and the wrong one 404s.
       for (const comp of components ?? []) {
         sections.push({
           label: componentSectionLabel(comp.sourceLayer),
@@ -676,8 +722,7 @@ export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvide
         });
         notes.push(...textNotes(setIdOf(comp), comp.props, loadText));
       }
-      // One Chart section for the whole aid — the components share a set, so
-      // repeating the chart-set row per section would be noise.
+      // One Chart section for the whole aid, since the components share a set.
       sections.push({
         label: "Chart",
         rows: [
@@ -691,9 +736,10 @@ export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvide
       };
     },
 
-    /** Precedence: class glyph → S-52 symbol → generic question-mark, with a
-     * light and a composite aid resolved specially. See
-     * docs/architecture/chart-info-provider.md ("icon precedence"). */
+    /**
+     * Precedence: class glyph → S-52 symbol → generic question-mark, with a
+     * light and a composite aid resolved specially.
+     */
     icon(hit: InfoHit): Component<InfoIconProps> | undefined {
       const payload = chartHitPayload(hit);
       if (!payload) return undefined;
@@ -703,19 +749,22 @@ export function createChartInfoProvider(opts: ChartProviderOptions): InfoProvide
       }
       const classIcon = CLASS_ICONS[payload.sourceLayer];
       if (classIcon) return classIcon;
-      // Asked of the server, not of the map: what the map has loaded right now
-      // varies with the tiles in view, and a tapped buoy then lost its symbol.
+      // Asked of the server, not of the map: what the map has loaded varies
+      // with the tiles in view.
       const layers = aidIconLayers(payload);
-      // Icons fetch palette-neutral (`?roles=1`) and colour client-side, exactly
-      // as the map's own loader does; ./HitIcon.tsx re-derives on settings change.
+      // Icons are fetched palette-neutral (`?roles=1`) and coloured
+      // client-side, as the map's own loader does; ./HitIcon.tsx re-derives on
+      // settings change.
       return layers ? createChartIconStack(layers, iconRoleColors(settings.palette), GENERIC_ICON) : GENERIC_ICON;
     },
   };
 }
 
-/** Turn a query's raw features into deduped chart hits. Factored out of
- * `queryAt` so a re-query (`augmentLightOnlyAids`) builds hits by the same
- * rule. Deduped here, not left to `dedupeHits`, to adopt a duplicate's RCID. */
+/**
+ * Turn a query's raw features into deduped chart hits. Separate from `queryAt`
+ * so a re-query (`augmentLightOnlyAids`) builds hits by the same rule. Deduped
+ * here, not left to `dedupeHits`, to adopt a duplicate's RCID.
+ */
 function collectChartHits(
   features: MapGeoJSONFeature[],
   settings: ChartSettings,
@@ -723,9 +772,9 @@ function collectChartHits(
   byId: Map<string, InfoHit>,
   hits: InfoHit[],
 ): void {
-  // Hits seen so far ONLY through an area's invisible interior tap target
-  // (../style/areaHit.ts), with the tier they take back if a drawn layer of
-  // the same object — its boundary, its symbol — turns up under the tap too.
+  // Hits seen so far only through an area's invisible interior tap target
+  // (../style/areaHit.ts), with the tier they take back if a drawn layer of the
+  // same object (its boundary, its symbol) turns up under the tap too.
   const interiorOnly = new Map<string, InfoPriority>();
   for (const feature of features) {
     // `query` already dropped every foreign source and the highlight; a
@@ -738,15 +787,14 @@ function collectChartHits(
     const interior = isAreaHitLayerId(feature.layer?.id);
     const seen = byId.get(id);
     if (seen) {
-      // Query order is z-order, and the tap target sits at the bottom — but
-      // don't depend on it: whichever arrives first, a drawn layer wins.
+      // Whichever arrives first, a drawn layer wins over the tap target.
       const ownPriority = interiorOnly.get(id);
       if (!interior && ownPriority !== undefined) {
         seen.priority = ownPriority;
         interiorOnly.delete(id);
       }
-      // An area's derived label point carries no RCID and is normally *first*
-      // (drawn above the fill) — adopt a later duplicate's RCID instead.
+      // An area's derived label point carries no RCID and normally comes first
+      // (drawn above the fill): adopt a later duplicate's RCID instead.
       const payload = chartHitPayload(seen);
       if (!interior && payload) delete payload.interiorOnly;
       if (payload && payload.rcid === undefined) payload.rcid = rcid;
@@ -771,9 +819,8 @@ function collectChartHits(
       precision: precisionOf(feature.geometry?.type ?? "Polygon"),
       title: classTitle(sourceLayer, props),
       subtitle: subtitleOf(sourceLayer, props),
-      // A point object answers "where?" with itself; everything else answers
-      // with WHERE YOU ASKED — a depth area has no position, and deciding
-      // "in view" for a polygon bigger than the screen is ./highlight.ts's job.
+      // A point object is placed at itself; everything else is placed where the
+      // user tapped. A depth area has no single position.
       lngLat: pointLngLat(feature) ?? fallbackLngLat,
       payload,
     };
@@ -790,19 +837,22 @@ function pointLngLat(feature: MapGeoJSONFeature): { lng: number; lat: number } |
 }
 
 // Merging an aid's components: a lit buoy is 3 co-located S-57 objects, merged
-// on chartcore's `aid_group` tag, not a coordinate recomputed here. See
-// docs/architecture/chart-info-provider.md ("Merging an aid's components").
+// on chartcore's `aid_group` tag, not on a coordinate recomputed here.
 
 /** The S-57 classes that make up one physical aid and may be folded together
  * when co-located; DAYMAR sits on its beacon the same way TOPMAR sits on a buoy. */
 const AID_COMPONENT_CLASSES = new Set(["ATON", "TOPMAR", "LIGHTS", "DAYMAR"]);
 
-/** Primary-selection precedence: the structure wins, then a light, then the
- * marks. Lower index = more likely to be the aid the mariner tapped. */
+/**
+ * Primary-selection precedence: the structure wins, then a light, then the
+ * marks.
+ */
 const PRIMARY_ORDER = ["ATON", "LIGHTS", "TOPMAR", "DAYMAR"];
 
-/** Order the folded-in components appear as sections: topmark, then light, then
- * daymark — the primary's own rows come first, before any of these. */
+/**
+ * Order the folded-in components appear as sections: topmark, light, daymark.
+ * The primary's own rows come before them.
+ */
 const COMPONENT_SECTION_ORDER = ["TOPMAR", "LIGHTS", "DAYMAR"];
 
 /** The stacking role of a folded-in component's sprite in the composite icon
@@ -837,9 +887,10 @@ function orderIn(order: string[], value: string): number {
   return i < 0 ? order.length : i;
 }
 
-/** The grouping key of a hit eligible to merge, or `undefined`: the
- * chartcore-derived `aid_group` tag, emitted only on components of a
- * multi-object aid — the tile already decided which objects are one aid. */
+/**
+ * The grouping key of a hit eligible to merge, or `undefined`: the `aid_group`
+ * tag, which chartcore puts only on components of a multi-object aid.
+ */
 function aidComponentKey(hit: InfoHit): string | undefined {
   const payload = chartHitPayload(hit);
   if (!payload || !AID_COMPONENT_CLASSES.has(payload.sourceLayer)) return undefined;
@@ -847,18 +898,22 @@ function aidComponentKey(hit: InfoHit): string | undefined {
   return typeof group === "string" && group ? group : undefined;
 }
 
-/** A group is one physical aid — mergeable — when it has ≥2 co-located
- * components AND at most one structure (ATON): two buoys at one point are two
- * distinct aids, so a second structure leaves the group wholly unmerged. */
+/**
+ * A group is mergeable when it has ≥2 co-located components and at most one
+ * structure (ATON): two buoys at one point are two distinct aids, so a second
+ * structure leaves the group unmerged.
+ */
 function isMergeableGroup(group: InfoHit[]): boolean {
   if (group.length < 2) return false;
   const structures = group.filter((h) => classOf(h) === "ATON").length;
   return structures <= 1;
 }
 
-/** Recover the structure of a grouped aid that a tap on its light MISSED (the
+/**
+ * Recover the structure of a grouped aid when a tap hit only its light (the
  * flare draws offset from the pivot): re-queries the group's own anchor and
- * adopts same-group members, only when the structure is absent. */
+ * adopts same-group members, only when the structure is absent.
+ */
 export function augmentLightOnlyAids(
   hits: InfoHit[],
   requery: (anchor: { lng: number; lat: number }) => InfoHit[],
@@ -874,17 +929,17 @@ export function augmentLightOnlyAids(
   const seen = new Set(hits.map((h) => h.id));
   const added: InfoHit[] = [];
   for (const [key, group] of groups) {
-    // The structure is already here — the direct-buoy path folds this group as
-    // is. Re-querying would only risk pulling the same objects in twice.
+    // The structure is already here, so there is nothing to re-query for.
     if (group.some((h) => classOf(h) === "ATON")) continue;
-    // The group's anchor: a component's own point coordinate. Aid components are
-    // point objects, so `lngLat` is the shared aid coordinate, not the tap (a
-    // chart hit always carries one; the guard is only for the optional type).
+    // The group's anchor: a component's own point coordinate. Aid components
+    // are point objects, so `lngLat` is the shared aid coordinate, not the tap.
+    // The guard is only for the optional type.
     const anchor = group[0].lngLat;
     if (!anchor) continue;
     for (const hit of requery(anchor)) {
-      // Keep only co-located members of THIS group (a box can catch unrelated
-      // neighbours) that are not already in the set (the light re-finds itself).
+      // Keep only co-located members of this group (a box can catch unrelated
+      // neighbours) that are not already in the set (the light re-finds
+      // itself).
       if (aidComponentKey(hit) !== key) continue;
       if (seen.has(hit.id)) continue;
       seen.add(hit.id);
@@ -894,8 +949,10 @@ export function augmentLightOnlyAids(
   return added.length ? [...hits, ...added] : hits;
 }
 
-/** Fold co-located aid components into one composite hit each. A group of one
- * is not a merge — a plain unlit buoy passes straight through unchanged. */
+/**
+ * Fold co-located aid components into one composite hit each. A group of one
+ * passes straight through unchanged.
+ */
 function mergeAidComponents(hits: InfoHit[]): InfoHit[] {
   const groups = new Map<string, InfoHit[]>();
   for (const hit of hits) {
@@ -923,8 +980,8 @@ function mergeAidComponents(hits: InfoHit[]): InfoHit[] {
 /** One composite hit from a co-located group of ≥2 aid components. */
 function compositeHit(group: InfoHit[]): InfoHit {
   // Primary = the structure, by `PRIMARY_ORDER`; ties keep query order. Its
-  // payload is the composite's payload, so the primary object is what the icon
-  // draws and the highlight outlines.
+  // payload is the composite's payload, so the icon draws and the highlight
+  // outlines the primary object.
   const ordered = [...group].sort(
     (a, b) => orderIn(PRIMARY_ORDER, classOf(a)) - orderIn(PRIMARY_ORDER, classOf(b)),
   );
@@ -939,30 +996,32 @@ function compositeHit(group: InfoHit[]): InfoHit {
         orderIn(COMPONENT_SECTION_ORDER, a.sourceLayer) -
         orderIn(COMPONENT_SECTION_ORDER, b.sourceLayer),
     );
-  // Highest priority across the group: a component that outranks the structure
-  // (an isolated-danger promotion, say) keeps its rank on the merged hit.
+  // Highest priority across the group, so a promoted component (an isolated
+  // danger, say) keeps its rank on the merged hit.
   const priority = group.reduce(
     (best, h) => (priorityRank(h.priority) < priorityRank(best) ? h.priority : best),
     group[0].priority,
   );
   // Stable, content-derived id from the sorted component ids, so a repeat tap
-  // resolves to the same merged hit and dedupe/selection are well-behaved.
+  // resolves to the same merged hit.
   const id = `aid:${group.map((h) => h.id).sort().join("|")}`;
   const payload: ChartHitPayload = { ...primaryPayload, components };
   return {
     ...primary,
     id,
     priority,
-    // A lit aid states its light's characteristic after the name/summary
-    // ("No 3" → "No 3 · Fl(2)WR 5s"), so the row says colour/rhythm unopened.
+    // A lit aid states its light's characteristic after the name/summary: "No
+    // 3" → "No 3 · Fl(2)WR 5s".
     subtitle: withLightSubtitle(primary.subtitle, components),
     payload,
   };
 }
 
-/** Append the folded light's trimmed `litdsn` to an aid's subtitle, joined with
- * the same " · " middot the summary uses. Unchanged with no LIGHTS component or
- * a `litdsn` that trims to nothing. */
+/**
+ * Append the folded light's trimmed `litdsn` to an aid's subtitle, joined with
+ * " · ". Unchanged with no LIGHTS component or a `litdsn` that trims to
+ * nothing.
+ */
 function withLightSubtitle(
   subtitle: string | undefined,
   components: ChartHitPayload[],
@@ -978,16 +1037,20 @@ function classOf(hit: InfoHit): string {
 }
 
 // Merging depth at a point: DEPARE/DRGARE + DEPCNT share no coordinate or tag,
-// so this folds them by CLASS instead. SOUNDG stays its own hit (more precise
-// than a band). See docs/architecture/chart-info-provider.md ("depth").
+// so they fold by class. SOUNDG stays its own hit, being more precise than a
+// band.
 
-/** The depth classes that fold into one "Depth" hit. SOUNDG is intentionally
- * absent — see the note above. */
+/**
+ * The depth classes that fold into one "Depth" hit. SOUNDG is intentionally
+ * absent; see above.
+ */
 const DEPTH_CLASSES = new Set(["DEPARE", "DRGARE", "DEPCNT"]);
 
-/** Primary precedence within a Depth group: the filled band you float in wins
- * over a contour, so the composite highlights the area and ranks as the band.
- * DEPARE before DRGARE only to be deterministic — either is "the area". */
+/**
+ * Primary precedence within a Depth group: the filled band wins over a contour,
+ * so the composite highlights the area and ranks as the band. DEPARE before
+ * DRGARE only to be deterministic.
+ */
 const DEPTH_PRIMARY_ORDER = ["DEPARE", "DRGARE", "DEPCNT"];
 
 function isDepthHit(hit: InfoHit): boolean {
@@ -1031,29 +1094,27 @@ function mergeDepth(hits: InfoHit[]): InfoHit[] {
 /** One composite "Depth" hit from a group of ≥2 depth objects at a tap. */
 function depthCompositeHit(group: InfoHit[]): InfoHit {
   // Primary = the band the point is inside, by `DEPTH_PRIMARY_ORDER`; ties keep
-  // query order. Its payload is the composite's, so `icon`/./highlight.ts read
-  // the area without knowing it is a composite.
+  // query order. Its payload is the composite's, so `icon` and ./highlight.ts
+  // read the area without knowing it is a composite.
   const ordered = [...group].sort(
     (a, b) => orderIn(DEPTH_PRIMARY_ORDER, classOf(a)) - orderIn(DEPTH_PRIMARY_ORDER, classOf(b)),
   );
   const primary = ordered[0];
   const primaryPayload = chartHitPayload(primary)!;
-  // Components (everything but the primary), in the order they were tapped —
-  // there is no natural section order among contours, so query order is the
-  // least surprising.
+  // Components (everything but the primary), in query order: contours have no
+  // natural section order.
   const components = ordered.slice(1).map((h) => chartHitPayload(h)!);
   // Stable, content-derived id from the sorted member ids, so a repeat tap
-  // resolves to the same merged hit and dedupe/selection are well-behaved.
+  // resolves to the same merged hit.
   const id = `depth:${group.map((h) => h.id).sort().join("|")}`;
   const payload: ChartHitPayload = { ...primaryPayload, components };
   return {
-    // priority + precision ride along from the primary band — the depth band is
-    // what was tapped, and a contour folded in does not promote it.
+    // priority + precision come from the primary band; a contour folded in does
+    // not promote it.
     ...primary,
     id,
     title: "Depth",
-    // The primary band's own subtitle is its range ("X–Y m") — exactly what the
-    // list row should read for the whole Depth item.
+    // The primary band's own subtitle is its range ("X–Y m").
     subtitle: primary.subtitle,
     payload,
   };

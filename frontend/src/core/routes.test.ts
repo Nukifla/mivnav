@@ -1,13 +1,10 @@
 /**
- * The routes client: parsing the wire and round-tripping the per-route
- * planning speed. The fetch double is a small model of the backend's
- * /api/routes (mivnav/api/routes.py) — it stores what it is PUT and lists it
- * back, so anything the client gets wrong about the wire shape fails here
- * rather than on the boat.
+ * The routes client: parsing the wire and round-tripping the per-route planning
+ * speed. The fetch double is a small model of the backend's /api/routes
+ * (mivnav/api/routes.py): it stores what it is PUT and lists it back.
  *
- * NB: needs `--conditions=browser` (see the `test` script), like every other
- * reactive test here — bare `bun test` resolves solid-js's SSR build and the
- * effects never run.
+ * NB: needs `--conditions=browser` (see the `test` script): bare `bun test`
+ * resolves solid-js's SSR build and the effects never run.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -27,13 +24,15 @@ afterEach(() => {
 
 const WPS = [{ id: "w1", name: "A", lat: 1, lon: 1 }];
 
-/** A model of the backend store over fetch. Seed routes may omit
- * `plan_speed_kn` to stand in for an older server that never sent it.
+/**
+ * A model of the backend store over fetch. Seed routes may omit `plan_speed_kn`
+ * to stand in for an older server that never sent it.
  *
- * Tracks the active leg too, and exposes `setActive` to move it directly —
- * standing in for a server-side change this client didn't make (NavWatcher's
- * auto-advance, or a GO pressed on another device) — plus `getCalls` to
- * assert on how many times the poll actually hit the wire. */
+ * Tracks the active leg too, and exposes `setActive` to move it directly, as a
+ * server-side change this client didn't make (auto-advance, or go pressed on
+ * another device), plus `getCalls` to assert how many times the poll hit the
+ * wire.
+ */
 function fakeBackend(seed: Partial<Route>[] = []) {
   const store = new Map<string, Record<string, unknown>>();
   let rev = 0;
@@ -142,11 +141,11 @@ describe("the routes client and the planning speed", () => {
   });
 });
 
-// The active leg's steering `mode` (#RF-NAVMODE) is threaded off the wire: the
-// backend owns it, the client normalises an absent one to "line" (the pre-mode
-// behaviour) so a consumer always reads a concrete mode, and a "target" leg is
-// carried through untouched for the overlay to draw its yellow cue from.
-describe("the active leg's steering mode (#RF-NAVMODE)", () => {
+// The active leg's steering `mode` is threaded off the wire: the backend owns
+// it, the client normalises an absent one to "line" (the pre-mode behaviour) so
+// a consumer always reads a concrete mode, and a "target" leg is carried
+// through untouched for the overlay to draw its yellow cue from.
+describe("the active leg's steering mode", () => {
   test("an active leg without a mode is normalised to \"line\"", async () => {
     await createRoot(async (dispose) => {
       const backend = fakeBackend([{ id: "r1", name: "P", waypoints: WPS, rev: 1, updated: 1 }]);
@@ -172,11 +171,10 @@ describe("the active leg's steering mode (#RF-NAVMODE)", () => {
 });
 
 // A route's active leg can change on the server without this client asking —
-// NavWatcher auto-advances it on arrival, or another device presses GO — and
+// NavWatcher auto-advances it on arrival, or another device presses go — and
 // this client only learns that from GET /routes. `followPollMs` re-reads the
-// store on a short interval, but only while `active()` is non-null, so
-// band.top and the route overlay's highlight catch up within a few seconds
-// instead of sitting stale until the next general poll.
+// store on a short interval, but only while `active()` is non-null, so band.top
+// and the route overlay's highlight catch up within a few seconds.
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("polling the active leg while a route is followed", () => {
@@ -187,8 +185,8 @@ describe("polling the active leg while a route is followed", () => {
       await client.refresh();
       expect(client.active()).toBeNull();
 
-      // GO — starts the follow-poll. `mode` is defaulted to "line" on read
-      // (#RF-NAVMODE, `withSteerMode`) even though the write omitted it.
+      // Go — starts the follow-poll. `mode` is defaulted to "line" on read
+      // (`withSteerMode`) even though the write omitted it.
       await client.setActive({ route_id: "r1", waypoint_id: "w1" });
       expect(client.active()).toEqual({ route_id: "r1", waypoint_id: "w1", mode: "line" });
 
@@ -234,7 +232,7 @@ describe("polling the active leg while a route is followed", () => {
       await client.setActive({ route_id: "r1", waypoint_id: "w1" });
       await wait(20); // let the follow-poll tick a few times
 
-      // Clearing GO stops it — a further server-side change must not reach
+      // Clearing go stops it — a further server-side change must not reach
       // client.active().
       await client.setActive(null);
       backend.setActive({ route_id: "r1", waypoint_id: "w1" });
@@ -253,10 +251,9 @@ describe("polling the active leg while a route is followed", () => {
   });
 });
 
-// Each poll used to hand back brand-new route objects, so `<For>` lists keyed
-// by identity (RouteList, the palette) rebuilt their rows every 5 s and taps
-// landing mid-poll were lost. Unchanged routes must keep their identity; a
-// route that really changed must not.
+// Unchanged routes must keep their object identity across polls: `<For>` lists
+// keyed by identity (RouteList, the palette) would otherwise rebuild their rows
+// every 5 s and lose taps landing mid-poll. A route that changed must not.
 describe("polling keeps identity for unchanged routes", () => {
   const seed = () => [
     { id: "a", name: "A", waypoints: WPS, plan_speed_kn: 5, rev: 1, updated: 1 },

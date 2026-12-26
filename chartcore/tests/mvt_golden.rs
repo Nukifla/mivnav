@@ -5,11 +5,9 @@
 //! decode fixed z/x/y tiles and assert layer names, feature counts and
 //! spot-checked geometry.
 //!
-//! The pinned values were derived at development time and cross-validated
-//! against independent implementations: the archive structure and tile
-//! blobs with the `pmtiles` python package (the spec's reference reader)
-//! and `mapbox-vector-tile` (decoding every layer). If a pipeline change
-//! legitimately alters them, re-derive the same way.
+//! The pinned values are cross-validated against independent implementations:
+//! the `pmtiles` python package and `mapbox-vector-tile`. If a pipeline change
+//! legitimately alters them, re-derive them the same way.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,12 +23,9 @@ fn fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/US5OAKIQ.000")
 }
 
-/// The MVT feature id chartcore now writes for an object of RCID `rcid` in
-/// this fixture cell: `(cell_namespace(name) << 32) | rcid`. The bare RCID is
-/// unique only per cell, so the id is namespaced by the cell's dataset name to
-/// stay addressable once several cells merge into one served tile (see
-/// `chartcore::mvt::cell_namespace`). The golden values below are the RCIDs;
-/// this reapplies the same namespace the tiler did.
+/// The MVT feature id of an object of RCID `rcid` in this fixture cell:
+/// `(cell_namespace(name) << 32) | rcid` (see
+/// `chartcore::mvt::cell_namespace`). The golden values below are the RCIDs.
 fn fid(rcid: u32) -> u64 {
     chartcore::mvt::namespaced_id(chartcore::mvt::cell_namespace("US5OAKIQ.000"), rcid)
 }
@@ -108,14 +103,11 @@ fn archive_header() {
     assert!(!meta.contains("_nodata"));
 }
 
-/// The whole 1:12000 cell fits in one z10 tile — but that tile is now
-/// **decluttered server-side**: every feature the frontend would hide by
-/// SCAMIN at z10 (`display_scale_denom(10) ≈ 272_989`) is dropped before the tile is
-/// baked, because z10 is far below the tileset's z16 max and is never
-/// overzoomed (`chartcore::mvt::drop_scamin_hidden`). So the gated classes
-/// (soundings, depth contours, buoys, lights) are GONE here and only reappear
-/// on finer tiles — see `golden_scamin_gate`. The always-show group-1 / DISPLAYBASE
-/// classes remain, unchanged.
+/// The whole 1:12000 cell fits in one z10 tile, decluttered server-side: z10 is
+/// below the tileset's max, so every feature SCAMIN hides there
+/// (`display_scale_denom(10) ≈ 272_989`) is dropped
+/// (`chartcore::mvt::drop_scamin_hidden`). The gated classes reappear on finer
+/// tiles, see `golden_scamin_gate`.
 #[test]
 fn golden_tile_z10_overview_is_decluttered() {
     let bytes = archive().tile(10, 165, 394).unwrap().expect("tile exists");
@@ -141,8 +133,7 @@ fn golden_tile_z10_overview_is_decluttered() {
     sorted.sort();
     assert_eq!(names, sorted);
 
-    // golden feature counts of the surviving always-show classes (unchanged by
-    // the drop — none of these carry a SCAMIN gate)
+    // feature counts of the always-show classes (none carries a SCAMIN gate)
     for (name, count) in [
         ("COALNE", 26),
         ("DEPARE", 78),
@@ -158,16 +149,15 @@ fn golden_tile_z10_overview_is_decluttered() {
     }
 
     // the restricted-group areas resolved their group schema (RESARE is not
-    // SCAMIN-gated, so it survives at the overview). `no-entry` is the
-    // icon name the old chartsymbols.xml ENTRES51 token now maps to
+    // SCAMIN-gated). `no-entry` is the icon chartsymbols.xml's ENTRES51 maps to
     // (chartcore/assets/s52-icons/port-map.json).
     let resare = tile.layer("RESARE").unwrap();
     assert!(resare
         .features
         .iter()
         .all(|f| f.tags.get("sym") == Some(&TagValue::Str("no-entry".into()))));
-    // area label points (specs-12.md §1.5): exactly one Point per RESARE
-    // area in the whole-cell tile, alongside the 6 polygons
+    // area label points: exactly one Point per RESARE area in the whole-cell
+    // tile, alongside the 6 polygons
     let (pts, polys): (Vec<_>, Vec<_>) = resare
         .features
         .iter()
@@ -232,19 +222,12 @@ fn golden_tile_z16_center() {
     }
 }
 
-/// Named sea areas keep their NAME all the way to the tile, and get exactly
-/// one label point each per zoom.
+/// Named sea areas keep their name all the way to the tile, and get exactly one
+/// label point each per zoom.
 ///
-/// The first half pins a fact a previous change asserted the opposite of:
-/// SEAARE is not in `render_only_keep`, so OBJNAM/NOBJNM survive the tiler
-/// untouched and the bay/sound/channel names are a pure frontend styling
-/// question, not an ingest change. This cell's 12 SEAARE areas are all named.
-///
-/// The second half is why `wants_label_point` now covers SEAARE: these areas
-/// span many tiles (334 polygon features over the z10-z16 pyramid from 12
-/// source areas), and MapLibre labels each tile's clipped polygon at its own
-/// centroid — so the synthetic point is the only thing that stops a name
-/// repeating the length of a river.
+/// The areas span many tiles, and MapLibre labels each tile's clipped polygon
+/// at its own centroid, so without the synthetic point a name would repeat
+/// along the length of a river.
 #[test]
 fn golden_seaare_keeps_its_name_and_gets_one_label_point() {
     let mut polys_by_name: BTreeMap<String, usize> = BTreeMap::new();
@@ -288,8 +271,8 @@ fn golden_seaare_keeps_its_name_and_gets_one_label_point() {
             .all(|(n, c)| *c == 1 || n == "Big Break"),
         "one label point per area: {points_by_name:?}"
     );
-    // … while its polygon is cut across many tiles — the duplication the
-    // label point exists to avoid (Taylor Slough alone spans ~10 z16 tiles)
+    // … while its polygon is cut across many tiles, the duplication the label
+    // point avoids
     assert!(
         polys_by_name["Taylor Slough"] >= 8,
         "Taylor Slough polygons: {}",
@@ -299,18 +282,12 @@ fn golden_seaare_keeps_its_name_and_gets_one_label_point() {
 }
 
 /// The M_COVR coverage partition at z16 on real data. The cell carries one
-/// CATCOV=1 polygon — its bounding rectangle — and no CATCOV=2 feature, so
-/// it declares no area uncovered anywhere and `_nodata` never appears.
-///
-/// Regression: the tiler used to emit "buffered tile rect minus coverage"
-/// wherever the z16 grid overhung that rectangle, so all 64 perimeter tiles
-/// of the 15x19 grid carried a grey polygon over open water the cell simply
-/// does not reach. Multiplied over a chart set's cells and their bounding
-/// boxes, that is the grey that swamped the chart.
+/// CATCOV=1 polygon, its bounding rectangle, and no CATCOV=2 feature, so it
+/// declares no area uncovered and `_nodata` never appears, not even where the
+/// z16 grid overhangs that rectangle.
 #[test]
 fn golden_no_nodata_without_a_declared_no_coverage_area() {
-    // the former worst offender: a west-edge tile, ~64% of it grey
-    // (coverage started at x=2621 of the buffered rect)
+    // a west-edge tile, more than half of it outside the coverage
     let bytes = archive()
         .tile(16, 10608, 25264)
         .unwrap()
@@ -361,10 +338,9 @@ fn golden_light_feature() {
 }
 
 /// Derived attributes (chartcore::derive) in the encoded tiles: DEPARE and
-/// DRGARE carry the DEPARE01-resolved `drval1`/`drval2` next to the raw
-/// S-57 truth, DEPCNT carries `valdco_prev` (the next shallower distinct
-/// contour value in the cell — distinct VALDCOs of this cell are
-/// 0.0, 1.8, 3.6, 5.4, 9.1).
+/// DRGARE carry the DEPARE01-resolved `drval1`/`drval2` next to the raw S-57
+/// values, DEPCNT carries `valdco_prev`, the next shallower distinct contour
+/// value (this cell has 0.0, 1.8, 3.6, 5.4, 9.1).
 #[test]
 fn golden_derived_depth_attributes() {
     let bytes = archive()
@@ -444,12 +420,12 @@ fn golden_derived_depth_attributes() {
     }
 }
 
-/// Phase 3 derived attributes and raw carries in the whole-cell z10 tile:
-/// `quapos` lifted from spatial records, `catlnd_marsh` on LNDRGN, and the
-/// raw attributes the per-class styles branch on. Golden counts derived
-/// with ogrinfo on the fixture (RETURN_PRIMITIVES/RETURN_LINKAGES: 61
-/// spatial records carry QUAPOS=4; 9 COALNE / 15 DEPCNT / 7 LNDARE
-/// features reference at least one of them; no SLCONS does).
+/// More derived attributes and raw carries in the whole-cell z10 tile: `quapos`
+/// lifted from spatial records, `catlnd_marsh` on LNDRGN, and the raw
+/// attributes the per-class styles branch on. Golden counts derived with
+/// ogrinfo on the fixture (RETURN_PRIMITIVES/RETURN_LINKAGES: 61 spatial
+/// records carry QUAPOS=4; 9 COALNE / 15 DEPCNT / 7 LNDARE features reference
+/// at least one of them; no SLCONS does).
 #[test]
 fn golden_phase3_attributes() {
     let bytes = archive().tile(10, 165, 394).unwrap().expect("tile exists");
@@ -466,7 +442,7 @@ fn golden_phase3_attributes() {
     assert_eq!(quapos_count("COALNE"), 9);
     // DEPCNT is SCAMIN-gated, so it is dropped at the z10 overview (its quapos
     // lift is spot-checked on a z16 tile below); COALNE / LNDARE / SLCONS are
-    // always-show and stay here.
+    // always-show.
     assert_eq!(quapos_count("LNDARE"), 7);
     assert_eq!(quapos_count("SLCONS"), 0);
     // quapos is the only value the attribute takes here, and it never leaks
@@ -476,8 +452,8 @@ fn golden_phase3_attributes() {
             if let Some(q) = f.tags.get("quapos") {
                 assert_eq!(q, &TagValue::Int(4), "{}", layer.name);
                 assert!(
-                    // Phase 5 lifts quapos onto the hazard classes too
-                    // (OBSTRN rcid 186 sits on a QUAPOS=4 node)
+                    // the hazard classes get quapos too (OBSTRN rcid 186 sits
+                    // on a QUAPOS=4 node)
                     ["COALNE", "DEPCNT", "LNDARE", "OBSTRN", "WRECKS", "UWTROC"]
                         .contains(&layer.name.as_str()),
                     "{} must not carry quapos",
@@ -540,9 +516,9 @@ fn golden_phase3_attributes() {
     // this cell has no line-primitive DEPARE and no UNSARE layer
     assert!(tile.layer("UNSARE").is_none());
 
-    // DEPCNT is SCAMIN-gated and dropped at z10, so verify its Phase-3 carries
-    // on an overzoomed z16 (max) tile that keeps it: every DEPCNT is a true
-    // contour (VALDCO present, no drval1), and the quapos lift reaches it.
+    // DEPCNT is SCAMIN-gated and dropped at z10, so check it on a z16 (max)
+    // tile: every DEPCNT is a true contour (VALDCO present, no drval1), and the
+    // quapos lift reaches it.
     let bytes = archive()
         .tile(16, 10611, 25255)
         .unwrap()
@@ -612,23 +588,20 @@ fn signed_area2(ring: &[(i32, i32)]) -> i64 {
     sum
 }
 
-/// SCAMIN (`S57Object.cpp:659`) end to end: the derive pass writes a `scamin`
-/// gate next to the raw attribute only for the features S-52 actually gates
-/// (DISPLAYBASE / group-1 objects are exempt and get none), and chartcore now
-/// acts on that gate at bake time — dropping gated features from every tile
-/// below the tileset max, and keeping them on the overzoomed finest tile so
-/// MapLibre's re-filter still reveals them as you zoom in
-/// (`chartcore::mvt::drop_scamin_hidden`).
+/// SCAMIN (`S57Object.cpp:659` in ochartsng, GPLv2) end to end: the derive pass
+/// writes a `scamin` gate only on features S-52 gates (DISPLAYBASE / group-1
+/// objects are exempt), and gated features are dropped from every tile below
+/// the tileset max. The finest tile keeps them, so MapLibre's filter can reveal
+/// them on zooming in (`chartcore::mvt::drop_scamin_hidden`).
 #[test]
 fn golden_scamin_gate() {
-    // -- z10 overview (well below the z16 max): the gated overview clutter is
-    // dropped off the wire, the always-show classes stay.
+    // -- z10 overview (well below the z16 max): the gated clutter is dropped,
+    // the always-show classes stay.
     let bytes = archive().tile(10, 165, 394).unwrap().expect("tile exists");
     let tile = decode_tile(&bytes).unwrap();
 
-    // the reported bug: spot soundings (gated 1:17999) and depth contours
-    // (1:21999 / 1:44999) would clutter the overview; the frontend hid them at
-    // render time, now the server never ships them at z10.
+    // spot soundings (gated 1:17999) and depth contours (1:21999 / 1:44999)
+    // would clutter the overview
     assert!(
         tile.layer("SOUNDG").is_none(),
         "gated soundings dropped at z10"
@@ -639,7 +612,7 @@ fn golden_scamin_gate() {
     );
 
     // overhead cables are Displaybase: no gate, so they survive the drop with
-    // their raw SCAMIN intact (an always-show object is never dropped)
+    // their raw SCAMIN intact
     let cblohd = tile.layer("CBLOHD").unwrap();
     assert_eq!(cblohd.features.len(), 3);
     for f in &cblohd.features {
@@ -652,8 +625,7 @@ fn golden_scamin_gate() {
     }
 
     // -- z16 finest tile (== tileset max): overzoomed, so the drop is exempt
-    // and the gated features are present WITH their derived gate, ready for
-    // the client to re-filter above z16.
+    // and the gated features are present with their derived gate.
     let bytes = archive()
         .tile(16, 10616, 25266)
         .unwrap()

@@ -1,18 +1,16 @@
 /**
- * The server config client, and the two rules it exists to keep: a stored
- * password is never wiped by accident and never comes back out.
+ * The server config client, and its two rules: a stored password is never wiped
+ * by accident and never comes back out.
  *
- * The fetch double below is a *model of the real backend* (mivnav/config/
- * store.py + mivnav/api/config.py), not a stub of whatever the client
- * happens to send: it holds the password in the clear, deep-merges patches,
- * honours `password: null` as "leave unchanged", redacts on the way out and
- * reports `meta.ocharts_password_set` from what it actually has. So the trap
- * this UI has to avoid is a real trap in here — a client that blanked the
- * password would blank it in this store, visibly, rather than pass.
+ * The fetch double below models the backend (mivnav/config/store.py +
+ * mivnav/api/config.py): it holds the password in the clear, deep-merges
+ * patches, honours `password: null` as "leave unchanged", redacts on the way
+ * out and reports `meta.ocharts_password_set` from what it has. A client that
+ * blanked the password would visibly blank it in this store.
  *
  * NB: needs `--conditions=browser` (see the `test` script). Bare `bun test`
- * resolves solid-js's `node` export — the SSR build, whose createEffect
- * never runs, so every reactive assertion here would pass vacuously.
+ * resolves solid-js's SSR build, whose createEffect never runs, so every
+ * reactive assertion here would pass vacuously.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -78,12 +76,9 @@ function fakeBackend(overrides: Partial<StoredConfig> = {}) {
   /** Every PATCH body the client sent, as JSON. */
   const patches: ConfigPatch[] = [];
   let refuse: { status: number; detail: string } | null = null;
-  // Minted once per fakeBackend() — i.e. once per simulated backend
-  // process — the same way Runtime.__init__ mints it once per real process.
-  // Tests simulate a restart by calling a NEW fakeBackend() (a fresh
-  // instance, a fresh boot_id) and pointing globalThis.fetch at it — never
-  // by mutating this one, since the real backend cannot change its own
-  // boot_id without restarting either.
+  // Minted once per fakeBackend(), as Runtime.__init__ mints it once per real
+  // process. Tests simulate a restart by creating a new fakeBackend(), never by
+  // mutating this one.
   const bootId = `boot-${Math.random().toString(36).slice(2)}`;
 
   const json = (body: unknown, status = 200) =>
@@ -179,8 +174,8 @@ const onScreen = (cfg: ServerConfigController, login: OchartsLoginController) =>
   JSON.stringify([cfg.config(), cfg.meta(), login.user(), login.password(), cfg.status()]);
 
 describe("readableDetail", () => {
-  // Captured verbatim from the running backend (pydantic 2.13) — an invented
-  // fixture would only prove this function parses what it was written for.
+  // A real response from the backend (pydantic 2.13), so the parser is tested
+  // against the real shape.
   const PORT =
     "1 validation error for Config\nsignalk.port\n  Input should be greater than or equal to 1 [type=greater_than_equal, input_value=0, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/greater_than_equal";
   const EXTRA =
@@ -227,7 +222,7 @@ describe("the o-charts password", () => {
       expect(backend.patches).toEqual([
         { credentials: { ocharts: { user: "skipper@boat.example", password: null } } },
       ]);
-      // and the boat still knows its password
+      // and the server still knows its password
       expect(backend.stored.credentials.ocharts).toEqual({
         user: "skipper@boat.example",
         password: PASSWORD,
@@ -237,18 +232,16 @@ describe("the o-charts password", () => {
   });
 
   test("a username edit is dirty the instant it is typed, not once it blurs", async () => {
-    // Regression: Save is disabled until `dirty`, so if `dirty` only became
-    // true on blur, the disabled button would swallow the very tap meant to
-    // blur the field — type a username, press Save, watch nothing happen.
-    // The field commits live (ServerSettings `Field.live`); this is the half
-    // of that contract which lives here.
+    // Save is disabled until `dirty`. If `dirty` only became true on blur, the
+    // disabled button would swallow the tap meant to blur the field, so the
+    // field commits live (ServerSettings `Field.live`).
     fakeBackend();
     await withConfig(async (_cfg, login) => {
       expect(login.dirty()).toBe(false);
       login.setUser("skipper@boat.example");
       expect(login.dirty()).toBe(true);
 
-      // and typing the username back to what the boat has is not a change
+      // and typing the username back to what the server has is not a change
       login.setUser("skipper@example.com");
       expect(login.dirty()).toBe(false);
       // whitespace is not an edit either — save() trims before it sends
@@ -348,7 +341,7 @@ describe("a refused write", () => {
       expect(cfg.status()).toBe("");
       expect(cfg.scope()).toBe("signalk");
       expect(backend.stored.signalk.port).toBe(3000);
-      expect(cfg.config()!.signalk.port).toBe(3000); // shows the boat's truth
+      expect(cfg.config()!.signalk.port).toBe(3000); // shows the server's value
     });
   });
 
@@ -462,17 +455,13 @@ describe("the rest of the document", () => {
 });
 
 describe("restart detection (meta.boot_id)", () => {
-  // Both chartEpoch (chartProtocol.ts) and the `lastBootId` it is compared
-  // against (serverConfig.ts, module scope — deliberately NOT scoped to one
-  // ServerConfigController, since the settings panel that would own one is
-  // lazily mounted and a restart must be caught even if it never opens) are
-  // process-wide state, shared with every OTHER test file bun loads into the
-  // same run (CLAUDE.md's one-module-registry-per-run gotcha). So nothing
-  // here may assume "this is the very first fetch ever" — only that a KNOWN
-  // backend's boot_id, once primed, does or does not recur. Each test primes
-  // its own baseline first, then asserts the DELTA from there.
+  // chartEpoch (chartProtocol.ts) and `lastBootId` (serverConfig.ts, module
+  // scope) are process-wide state, shared with every other test file bun loads
+  // into the same run. So nothing here may assume "this is the very first fetch
+  // ever": each test primes its own baseline first, then asserts the delta from
+  // there.
 
-  test("two sessions against the SAME backend (no restart) never bump the epoch", async () => {
+  test("two sessions against the same backend (no restart) never bump the epoch", async () => {
     fakeBackend(); // one simulated backend process -> one fixed boot_id
     await withConfig(async () => {}); // primes lastBootId to this backend's id
     const before = chartEpoch();
@@ -480,7 +469,7 @@ describe("restart detection (meta.boot_id)", () => {
     expect(chartEpoch()).toBe(before);
   });
 
-  test("a session against a DIFFERENT backend (a restart) bumps the epoch exactly once", async () => {
+  test("a session against a different backend (a restart) bumps the epoch exactly once", async () => {
     fakeBackend();
     await withConfig(async () => {}); // primes lastBootId to backend #1's id
     const before = chartEpoch();
@@ -492,10 +481,9 @@ describe("restart detection (meta.boot_id)", () => {
   });
 
   test("seedChartDetail (no Settings panel involved) also catches the restart", async () => {
-    // The whole point of module-scoping `lastBootId`: seedChartDetail runs
-    // unconditionally at app boot and on a periodic re-poll (App.tsx) — a
-    // mariner who never opens Settings across a deploy must still get a
-    // fresh chart-tile cache.
+    // `lastBootId` is module-scoped because seedChartDetail runs at app boot
+    // and on a periodic re-poll (App.tsx): a mariner who never opens Settings
+    // across an update must still get a fresh chart-tile cache.
     fakeBackend();
     await seedChartDetail();
     const before = chartEpoch();

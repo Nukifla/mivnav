@@ -1,11 +1,11 @@
-// Notices client: the backend's Niord snapshot (efs.md §6), polled while the
-// overlay is on. The status endpoint is tiny and polled; the ~200 KB map
-// GeoJSON is fetched only when
-// the snapshot `version` moves. INERT when off: no status poll, no clock.
+// Notices client: the backend's Niord snapshot, polled while the overlay is
+// on. The status endpoint is tiny and polled; the ~200 KB map GeoJSON is
+// fetched only when the snapshot `version` moves. Inert when off: no status
+// poll, no clock.
 //
-// Also the shared STORE for the rest of the feature — the info provider and
-// the list panel (tasks 5/6) read `status`/`data` from here and fetch details
-// with `fetchNoticeDetail`/`fetchNoticesList` below, so nothing polls twice.
+// Also the shared store for the rest of the feature: the info provider and the
+// list panel read `status`/`data` from here and fetch details with
+// `fetchNoticeDetail`/`fetchNoticesList` below, so nothing polls twice.
 
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { NoticeDetail, NoticesList, NoticesMap, NoticesStatus } from "./types";
@@ -22,8 +22,10 @@ async function getJson<T>(url: string, fetchImpl: typeof fetch): Promise<T | und
   }
 }
 
-/** `GET /notices/status`; `undefined` on any failure (backend down, route
- * not there yet) — the caller keeps polling at the slow rate. */
+/**
+ * `GET /notices/status`; `undefined` on any failure (backend down); the caller
+ * keeps polling at the slow rate.
+ */
 export const fetchNoticesStatus = (fetchImpl: typeof fetch = fetch): Promise<NoticesStatus | undefined> =>
   getJson<NoticesStatus>(`${NOTICES_API}/status`, fetchImpl);
 

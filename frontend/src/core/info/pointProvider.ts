@@ -1,6 +1,7 @@
-// `queryAt` deliberately returns nothing — a bare-coordinate row on every tap
-// would turn every single-object tap into a two-row list. ./attach.tsx
-// synthesizes `pointHit` only when nothing else answered; this provider just owns the `providerId` (registry.ts).
+// `queryAt` deliberately returns nothing: a bare-coordinate row would turn
+// every single-object tap into a two-row list. ./attach.tsx synthesizes
+// `pointHit` only when nothing else answered; this provider owns its
+// `providerId` (registry.ts).
 
 import MapPin from "lucide-solid/icons/map-pin";
 import { degreesDecimalMinutes } from "../coordinate";

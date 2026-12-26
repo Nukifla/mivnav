@@ -1,16 +1,12 @@
 /**
- * The session-only theme-override signal (task mnsyyonx) — pure logic, no
- * DOM, so it runs under plain `bun test` (no `--conditions=browser` needed).
- * Covers the three things every `colors.ts`/`chartStyle.ts` consumer relies
- * on: a field only applies to the palette it targets, switching palettes
- * starts fresh, and clearing only clears the palette it was asked to.
+ * The session-only theme-override signal: a field only applies to the palette
+ * it targets, switching palettes starts fresh, and clearing only clears the
+ * palette it was asked to.
  */
 import { beforeEach, describe, expect, test } from "bun:test";
 import { clearThemeOverride, getThemeOverride, overrideField, setThemeOverrideField } from "./override";
 
-// The signal is a module-level singleton (deliberately — see override.ts's
-// header, it must be reachable from any file without prop-drilling), so
-// tests reset it explicitly rather than each getting a fresh instance.
+// The signal is a module-level singleton, so tests reset it explicitly.
 beforeEach(() => {
   clearThemeOverride("day");
   clearThemeOverride("night");

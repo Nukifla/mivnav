@@ -187,9 +187,8 @@ describe("selected-notice highlight", () => {
   });
 
   test("with the overlay OFF, a notice newer than the snapshot held refetches it (once per selection)", async () => {
-    // The on-demand snapshot used to be fetched once per page load, so a
-    // notice published after it (opened from the list or search, which read
-    // the live backend) was never highlighted.
+    // A notice published after the first on-demand snapshot (opened from the
+    // list or search, which read the live backend) must still be highlighted.
     const full = MAP_JSON as unknown as NoticesMap;
     const old = { ...full, features: full.features.filter((f) => f.properties!.msg !== "2d3e-nm-842") } as NoticesMap;
     let version = "v1";

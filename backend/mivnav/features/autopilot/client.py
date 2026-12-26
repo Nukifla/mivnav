@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Commands to the autopilot, over SignalK's v2 Autopilot API.
 
-Deliberately not ported from pypilot (incompatible GPL-3.0-or-later); every
-detail here comes from the boat's own SignalK OpenAPI document instead. See
-docs/architecture/autopilot-signalk-v2.md.
+Written from SignalK's own OpenAPI document. Not ported from pypilot, whose licence
+(GPL-3.0-or-later) is incompatible.
 """
 
 from __future__ import annotations
@@ -19,7 +18,8 @@ log = logging.getLogger(__name__)
 #: (`steering.autopilot.defaultPilot`); no pilot picker offered.
 DEFAULT_PILOT = "_default"
 
-#: Deliberately tight, no retry — see docs/architecture/autopilot-signalk-v2.md.
+#: Tight and without a retry: a steering command must take effect now or fail
+#: loudly, never land late.
 COMMAND_TIMEOUT = 4.0
 
 #: The valid target range the API documents (-180..360 degrees).
@@ -58,9 +58,7 @@ class AutopilotRefused(AutopilotError):
 class AutopilotClient:
     """The v2 Autopilot API, as far as this app commands it.
 
-    Not cached as a `Derived` (see `mivnav.config.model`) — credentials are
-    excluded from config slices, so caching by token would tear down state
-    on every token edit.
+    Not cached as a `Derived`: credentials are excluded from config slices.
     """
 
     def __init__(

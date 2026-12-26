@@ -1,9 +1,8 @@
-// Wire types of the backend's mivport routes: the detail route
-// (`GET /api/poi/mivport/details/{set}/{ref}`) and the editing routes under
-// `/api/mivport` (docs/architecture/mivport-editing.md). Hand-mirrored: the
-// host's generated `api.generated.ts` describes the core API only. Absent fields are
-// omitted, never null — but every reader still treats a value as untrusted
-// (wrong type, empty string) since the bytes come from user-edited data.
+// Wire types of the backend's mivport routes: the detail route (`GET
+// /api/poi/mivport/details/{set}/{ref}`) and the editing routes under
+// `/api/mivport`. Hand-mirrored. Absent fields are omitted, never null, but
+// every reader still treats a value as untrusted (wrong type, empty string)
+// since the bytes come from user-edited data.
 
 /** One mivport review of a place. */
 export interface MivportReview {
@@ -16,14 +15,18 @@ export interface MivportReview {
   visited_on?: string;
   /** ISO time. */
   created_at?: string;
-  /** Written on this boat and not uploaded yet (or failed): the boat's own
-   * copy, merged in by the backend's local overlay. */
+  /**
+   * Written here and not uploaded yet (or failed): the local copy, merged in
+   * by the backend's local overlay.
+   */
   local?: MivportLocalState;
 }
 
-/** One place photo. `url`/`thumb_url` are relative to the API root when the
- * bake kept the photo on the boat; absolute http(s) when `remote` (only loads
- * while online). */
+/**
+ * One place photo. `url`/`thumb_url` are relative to the API root when the
+ * bake kept the photo; absolute http(s) when `remote` (only loads while
+ * online).
+ */
 export interface MivportPhoto {
   id: string;
   url: string;
@@ -36,7 +39,7 @@ export interface MivportPhoto {
   remote?: boolean;
   /** The uploader, when known (own photos can be deleted). */
   user?: string;
-  /** Added on this boat, not uploaded yet (or failed). */
+  /** Added here, not uploaded yet (or failed). */
   local?: MivportLocalState;
 }
 
@@ -49,7 +52,7 @@ export interface MivportPlaceDetail {
   name?: string;
   /** `core`: mivport has its own data for it; `osm`: OpenStreetMap only. */
   source: "core" | "osm";
-  /** mivport's own attributes (mivport internal/edit/attrs.go keys). */
+  /** mivport's own attributes. */
   attrs?: Record<string, unknown>;
   /** ISO time each stale-able attr was set (diesel_price, petrol_price). */
   attrs_set_at?: Record<string, string>;
@@ -63,21 +66,29 @@ export interface MivportPlaceDetail {
   photos?: MivportPhoto[];
   /** The data attribution to show with it. */
   attribution: string;
-  /** The place in the mivport web client, when the boat knows where that is. */
+  /**
+   * The place in the mivport web client, when the server knows where that is.
+   */
   web_url?: string;
   /** Epoch seconds of the bake. */
   fetched_at: number;
-  /** The stored revision (the `base_rev` of a modify). Absent for a place
-   * that exists only on this boat so far, and for an OSM-only place. */
+  /**
+   * The stored revision (the `base_rev` of a modify). Absent for a place that
+   * exists only here so far, and for an OSM-only place.
+   */
   rev?: number;
-  /** This place was changed on the boat: `pending` until uploaded,
-   * `synced` once mivport took it (until a newer bake replaces it),
-   * `failed` when mivport refused it. Absent = the baked record as-is. */
+  /**
+   * This place was changed here: `pending` until uploaded, `synced` once
+   * mivport took it (until a newer bake replaces it), `failed` when mivport
+   * refused it. Absent = the baked record as-is.
+   */
   local?: MivportLocalState;
   /** The place is deleted (locally, pending upload, or in mivport). */
   deleted?: boolean;
-  /** Who created the place in mivport (contributors may delete only their
-   * own places). Absent when the boat doesn't know. */
+  /**
+   * Who created the place in mivport (contributors may delete only their own
+   * places). Absent when unknown.
+   */
   created_by?: string;
   /** Where the place is (stored with the bake; an edit's starting pin). */
   lat?: number;
@@ -85,8 +96,8 @@ export interface MivportPlaceDetail {
 }
 
 // ---------------------------------------------------------------------------
-// Editing (docs/architecture/mivport-editing.md). The backend's `/mivport/*`
-// routes — every write answers at once and is queued in the boat's outbox.
+// Editing: the backend's `/mivport/*` routes. Every write answers at once and
+// is queued in the server's outbox.
 
 /** The state of a locally changed place or item. */
 export type MivportLocalState = "pending" | "synced" | "failed";
@@ -158,7 +169,7 @@ export interface MivportAttr {
   sectors?: string[];
 }
 
-/** `GET /mivport/registry` — mivport's kinds and attrs, cached on the boat. */
+/** `GET /mivport/registry`: mivport's kinds and attrs, cached on the server. */
 export interface MivportRegistry {
   kinds: MivportKind[];
   attrs: MivportAttr[];
@@ -256,8 +267,10 @@ export interface MivportLocalFeature {
   };
 }
 
-/** `GET /poi/mivport/local`: the boat's own changes, and the refs the baked
- * layers must not draw. */
+/**
+ * `GET /poi/mivport/local`: the local changes, and the refs the baked layers
+ * must not draw.
+ */
 export interface MivportLocalLayer {
   features: MivportLocalFeature[];
   hide: string[];

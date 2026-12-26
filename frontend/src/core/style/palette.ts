@@ -1,6 +1,6 @@
 // The JS half of the palette switch: mirrors `ChartSettings.palette` onto
-// `:root[data-palette]` so CSS (which can't read a Solid signal) can theme
-// the chrome. See docs/architecture/chrome-tokens.md for the full mechanism.
+// `:root[data-palette]` so CSS (which can't read a Solid signal) can theme the
+// app around the chart.
 
 import { createEffect } from "solid-js";
 import { rememberSplashColors } from "../splash";
@@ -8,7 +8,7 @@ import { PALETTES, type Palette } from "./colors";
 
 /**
  * `day` removes the attribute rather than setting it, since an unattributed
- * root already resolves to the `@theme static` block (docs/architecture/chrome-tokens.md).
+ * root already resolves to the `@theme static` block in index.css.
  */
 export function applyPalette(palette: () => Palette): void {
   createEffect(() => {
@@ -21,8 +21,8 @@ export function applyPalette(palette: () => Palette): void {
 }
 
 /**
- * Inverse of `applyPalette`; scaffolding for one caller (sector-lights).
- * Prefer `settings.palette` for anything new.
+ * Inverse of `applyPalette`, for the sector-lights overlay. Prefer
+ * `settings.palette` for anything new.
  */
 export function currentPalette(): Palette {
   const attr = document.documentElement.dataset.palette;

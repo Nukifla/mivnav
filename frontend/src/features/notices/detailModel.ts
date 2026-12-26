@@ -1,8 +1,7 @@
-// `GET /notices/{id}` → what the info panel shows (efs.md §2.5): the
-// language-neutral rows (`InfoSection`s: type, state, area, windows, charts)
-// and, per language, the body model ./NoticeDetail.tsx renders (title, parts,
-// references, source, attachments). Pure, so the mapping is tested without a
-// DOM; the component only draws what this decides.
+// `GET /notices/{id}` → what the info panel shows: the language-neutral rows
+// (`InfoSection`s: type, state, area, windows, charts) and, per language, the
+// body model ./NoticeDetail.tsx renders (title, parts, references, source,
+// attachments). Pure, so the mapping is tested without a DOM.
 
 import type { InfoLink, InfoRow, InfoSection } from "../../core/info/types";
 import { classLabel, familyLabel, formatStamp, formatWindow, stateText } from "./labels";
@@ -165,21 +164,19 @@ const partKey = (p: NoticeDetail["parts"][number]): string =>
   `${p.type}\u0000${textOf(p.details?.da)}\u0000${textOf(p.details?.en)}`;
 
 /**
- * ONE record for a firing area that Niord describes twice: its permanent
+ * One record for a firing area that Niord describes twice: its permanent
  * definition (`fa`, "FA/EK-R-45 2026") and the firing-exercise warning (`fe`)
- * published for the same range while exercises are announced. Measured on the
- * Danish feed (12 of 32 areas paired, 2026-10-04): the warning repeats every
- * text part of the definition verbatim and adds a TIME part listing the firing
- * days; the definition alone carries the FA number, the reference to last
- * year's notice and today's periods from the firing schedule.
+ * published for the same range while exercises are announced. The warning
+ * repeats every text part of the definition and adds a TIME part listing the
+ * firing days; the definition alone carries the FA number, the reference to
+ * last year's notice and today's periods from the firing schedule.
  *
- * So the area's record is kept and the warning folded INTO it — nothing is
- * dropped: the warning's parts the area lacks lead the text (TIME first, as
+ * So the area's record is kept and the warning folded into it, dropping
+ * nothing: the warning's parts the area lacks lead the text (TIME first, as
  * Niord orders them), a part both carry appears once, windows and references
- * are unioned (today's scheduled periods + every announced firing day), and
- * what is left of the warning (its publication stamp and PDF) rides along in
- * `folded`. The result is still an `fa` record, so the state line reads
- * "Firing today" / "No firing today" over the union.
+ * are unioned, and the warning's publication stamp and PDF ride along in
+ * `folded`. The result is still an `fa` record, so the state line covers the
+ * union.
  */
 export function foldFiringExercises(area: NoticeDetail, exercises: readonly NoticeDetail[]): NoticeDetail {
   if (exercises.length === 0) return area;

@@ -1,5 +1,5 @@
-// The pieces behind docs/architecture/smooth-map.md: what to load ahead, what
-// stands in for a missing tile, which overlay tiles exist at all.
+// What to load ahead, what stands in for a missing tile, which overlay tiles
+// exist at all.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { calmPlacement } from "./calmPlacement";
@@ -28,7 +28,7 @@ describe("planTiles", () => {
     const order = [...new Set(plan.map((t) => t.z))];
     expect(order).toEqual([8, 10, 9, 11, 6]);
     expect(plan.some((t) => t.z === 10 && t.x === 498)).toBe(true); // beyond the view
-    expect(plan.length).toBeLessThan(60); // it is the boat's Pi that renders them
+    expect(plan.length).toBeLessThan(60); // a Raspberry Pi renders them
   });
 
   test("moving: the ground ahead, not behind", () => {
@@ -388,7 +388,7 @@ test("shaders of earlier sessions are kept for a while, this session's first", (
 });
 
 // None of this is public API. If an upgrade renames it the chart still works,
-// just without any of the above — which nobody would notice until underway.
+// but slower, and nothing else would say so.
 test("MapLibre still has the internals these hook into", () => {
   const code = readFileSync(new URL("../../../node_modules/maplibre-gl/dist/maplibre-gl.js", import.meta.url), "utf8");
   for (const name of ["_updateRetainedTiles(", "_removeTile(", "getAllIds(", "_inViewTiles", "_outOfViewCache", "getTileById(", "_addTile(", "_updatePlacement(", "stillRecent(", "commitTime", "hasTile(", "tileManagers", "getRenderableIds(", "_tileLoaded(", "getAllTiles(", "imageAtlasTexture", "glyphAtlasImage", "uploadPending(", "receive(", "dispatcher", "actors", "_order", "isHidden(", "latestFeatureIndex"]) {

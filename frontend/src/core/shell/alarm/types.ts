@@ -50,7 +50,7 @@ export interface AlarmLook {
   /** What can be done about it, once it is accepted. Reactive. */
   actions?: () => readonly AlarmAction[];
   /**
-   * How bad it is, on a scale where ONE more is clearly worse: an accepted
+   * How bad it is, on a scale where one more is clearly worse: an accepted
    * alarm asks again when this has gone up by 1 since. Null = can't tell now.
    */
   severity?: () => number | null;
@@ -59,7 +59,9 @@ export interface AlarmLook {
   /** What this alarm is about right now (a vessel's id). Another subject is
    * another alarm, even on the same instrument. */
   subject?: () => string;
-  /** Does the boat want this alarm to sound, accepted or not. Only used when
-   * this screen never heard it ring before it was accepted. */
+  /**
+   * Is this alarm set to sound, accepted or not. Only used when this screen
+   * never heard it ring before it was accepted.
+   */
   sounds?: () => boolean;
 }

@@ -67,7 +67,7 @@ export function AddMenu(p: { ctx: ShellCtx; place: Place; onAdded: (id: string) 
     const q = words();
     return q ? (paths() ?? []).filter((x) => findsAll(q, [x.path])).slice(0, PATHS_SHOWN) : [];
   });
-  /** A path the boat has not reported can still be asked for. */
+  /** A path the server has not reported can still be asked for. */
   const typed = (): string | undefined => {
     const q = query().trim();
     return q.includes(".") && !/\s/.test(q) && !(paths() ?? []).some((x) => x.path === q) ? q : undefined;

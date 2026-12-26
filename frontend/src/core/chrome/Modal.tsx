@@ -1,6 +1,6 @@
 // The centred modal: third desktop presentation, beside `DockPanel` and
 // `Sheet`'s edge drawer. Phone always uses `Sheet` instead (`!isCompact()`
-// gates this). See docs/architecture/settings-modal.md and sheet-component.md.
+// gates this).
 
 import { Dialog } from "@kobalte/core/dialog";
 import type { Component, JSX } from "solid-js";
@@ -9,8 +9,8 @@ import { useBackDismiss } from "./backStack";
 import { SHEET_Z } from "./Sheet";
 import { createEnterExit } from "./useEnterExit";
 
-/** The shadow token, not `shadow-2xl` — `--color-shadow` is a shadow COLOUR
- * (index.css) that goes the OTHER way from black: ~0.18 alpha by day, ~0.7 at
+/** The shadow token, not `shadow-2xl` — `--color-shadow` is a shadow colour
+ * (index.css) that goes the other way from black: ~0.18 alpha by day, ~0.7 at
  * night, so the card's edge survives the night palette that most needs it. */
 const MODAL_SHADOW = "0 10px 40px var(--color-shadow)";
 
@@ -60,8 +60,7 @@ const Modal: Component<ModalProps> = (props) => {
             transition: reduce() ? "none" : "opacity var(--duration-sheet) ease-out",
           }}
         />
-        {/* SHEET_Z.modal — the stacking ladder (#DRAWER-ZORDER), see
-            docs/architecture/sheet-component.md. */}
+        {/* SHEET_Z.modal — the stacking ladder. */}
         <div
           class="pointer-events-none fixed inset-0 flex items-center justify-center p-4"
           style={{ "z-index": SHEET_Z.modal }}
@@ -72,8 +71,7 @@ const Modal: Component<ModalProps> = (props) => {
             }`}
             style={cardStyle()}
             onTransitionEnd={ee.handleTransitionEnd}
-            // Restores Escape past Kobalte's Accordion swallowing it — see
-            // sheet-component.md's "Non-modal drawer survives its own gesture".
+            // Restores Escape past Kobalte's Accordion swallowing it.
             onEscapeKeyDown={() => props.onOpenChange(false)}
           >
             <div class="flex shrink-0 items-center justify-between gap-2 border-b border-line-2 py-1 pl-4 pr-1">

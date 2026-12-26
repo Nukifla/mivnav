@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Chart-set key/metadata provisioning. Port of ochartsng's ChartSetInfo
-(provider/src/ChartSetInfo.cpp). See
-docs/architecture/ocharts-key-provisioning.md for the file formats and
-key-resolution order.
+"""Chart-set metadata and licence material, read from the set's own files
+(``*.xml``, legacy ``Chartinfo.txt``). Port of ochartsng's ChartSetInfo
+(provider/src/ChartSetInfo.cpp). Keys are never logged.
 """
 
 from __future__ import annotations

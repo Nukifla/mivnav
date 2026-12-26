@@ -1,9 +1,8 @@
 /**
- * What reaches the map source, and a regression: `updateMeasureData` must read
- * the model BEFORE it looks for the source. Its first run can come before the
- * source exists, and an effect that returned early never subscribed to the
- * model: the line stood still for the session. See
- * docs/architecture/measure-overlay.md.
+ * What reaches the map source. `updateMeasureData` must read the model before
+ * it looks for the source: its first run can come before the source exists,
+ * and an effect that returns early never subscribes to the model, so the line
+ * would stand still for the session.
  *
  * NB: needs `--conditions=browser` (`bun run test`).
  */
@@ -60,7 +59,7 @@ describe("outside the mode", () => {
 });
 
 describe("the update effect survives the source-not-installed-yet race", () => {
-  test("a move after the late install still reaches the source (regression: it used to go silent forever)", async () => {
+  test("a move after the late install still reaches the source", async () => {
     const { map, install, setDataCalls, lastKinds } = fakeMap();
     const { model, feature } = createMeasure(fakeSignalK());
     feature.core.modes![0]!.enter!(); // measuring: nothing is drawn outside the mode
@@ -90,10 +89,9 @@ describe("the update effect survives the source-not-installed-yet race", () => {
     model.move("to", { lng: 12.6, lat: 56.0 });
     await tick();
 
-    // The bug: with the guard-before-read order, the effect's only-ever
-    // "live" run (the `setLoaded(true)` above) never touched `a`/`b`/`leg`,
-    // so it was never subscribed to them — this move would reach nobody and
-    // `setDataCalls` would stay empty forever.
+    // With the guard before the read, the effect's only live run (the
+    // `setLoaded(true)` above) would never touch `a`/`b`/`leg`, and this move
+    // would reach nobody.
     expect(setDataCalls.length).toBeGreaterThan(0);
     // And it is the real leg, not a stale/partial push: both ends, the leg
     // line, and its label.

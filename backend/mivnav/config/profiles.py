@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Named opaque-blob stores, stored server-side: visual-settings profiles
-and dashboard/band widget layouts. See docs/architecture/named-blob-store.md
-for why the blob is opaque and why this is separate from config.json.
+"""Named opaque-blob stores, stored server-side: visual-settings profiles and
+dashboard/band widget layouts.
+
+The blob is the frontend's own format and is not checked here. Separate from
+config.json, because saving a look is not a configuration change.
 """
 
 from __future__ import annotations
@@ -36,8 +38,7 @@ _DEFAULT_PATH_BY_KIND: dict[str, Callable[[], Path]] = {
 
 
 class ProfileError(Exception):
-    """An invalid entry name or body; kept its historical name though it
-    is raised for layouts too."""
+    """An invalid entry name or body, of a profile or a layout."""
 
 
 def validate_name(name: str, *, kind: str = "profile") -> str:
@@ -70,10 +71,7 @@ def validate_settings(settings: Any, *, kind: str = "profile") -> dict[str, Any]
 
 
 class NamedBlobStore:
-    """Named opaque blobs (profiles, or layouts), persisted as one JSON
-    document. See docs/architecture/named-blob-store.md for why this is
-    one class for both kinds, and the on-disk shape.
-    """
+    """Named opaque blobs (profiles, or layouts), persisted as one JSON document."""
 
     def __init__(
         self,
@@ -88,9 +86,8 @@ class NamedBlobStore:
         self._entry_key = entry_key
         self.path = path or _DEFAULT_PATH_BY_KIND[kind]()
         self._lock = threading.Lock()
-        # Name of the entry a brand-new client adopts on first boot.
-        # Layouts never expose this via the API but keep the field anyway
-        # since it's the same class (see docs/architecture/named-blob-store.md).
+        # Name of the entry a brand-new client adopts on first boot. Layouts have
+        # the field but no API for it.
         self._entries: dict[str, dict[str, Any]]
         self._default: str | None
         self._entries, self._default = self._read()
@@ -161,8 +158,9 @@ class NamedBlobStore:
             return self._entry(name)
 
     def set_default(self, name: str) -> bool:
-        """Anoint an existing entry as default. Returns `False` if no
-        such entry exists (endpoint turns that into a 404)."""
+        """Make an existing entry the default. Returns `False` if no such entry
+        exists (the endpoint turns that into a 404).
+        """
         name = name.strip()
         with self._lock:
             if name not in self._entries:

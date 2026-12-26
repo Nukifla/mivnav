@@ -1,94 +1,36 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Persistent on-disk cache of rendered ``/tiles/all`` union tiles.
 
-Why: the RAM tile cache (``OchartsService.tiles``) dies with the process,
-and every restart or deploy then pays for every tile again. Most tiles are
-cheap cold (0.1-0.2 s on the Pi at z10+), but the zoomed-out ones are not:
-a z7 union tile measured 4.2 s cold and z5/z6 ~9 s, because they composite
-up to ``max_cells_per_tile`` cells. Rendered tiles are small (300 tiles ~
-10 MB gzipped) and the boat's server has an NVMe SSD, so keeping them on
-disk makes zooming out instant across restarts. :mod:`.warm` fills this
-store ahead of time (its pre-render phase).
+The RAM tile cache (``OchartsService.tiles``) dies with the process. Most tiles are
+cheap to render again (0.1-0.2 s on a Raspberry Pi at z10+), but the zoomed-out ones
+take 4-9 s. :mod:`.warm` fills this store ahead of time.
 
-Encrypted at rest, bound to the machine
----------------------------------------
+Every file is encrypted at rest (ChaCha20-Poly1305; the Pi 4 has no AES
+instructions) under a key bound to this machine (:mod:`.licence`). Never expose the
+fingerprint over HTTP: the cache key derives from it. The store starts locked until
+:meth:`DiskTileStore.unlock` has the key and :meth:`DiskTileStore.mark_ready` says
+the startup licence check passed. A store sealed on another machine is wiped before
+anything is served.
 
-Every file this store writes — tiles, empty tiles, manifests — is
-ChaCha20-Poly1305 sealed (chosen over AES-GCM because the Pi 4's
-Cortex-A72 has no AES instructions; ChaCha is fast in software on both
-Pi 4 and Pi 5, ~0.3 ms for an average 33 KB tile at worst, against
-100 ms-9 s for the render it saves). The key is derived from the
-o-charts system fingerprint (``oexserverd -g``) — the very thing the
-o-charts licence is bound to — so a copied cache directory, SD card or
-backup is unreadable on any other machine. Only its stable part, the
-hardware MACs and a filesystem UUID (:func:`.licence.machine_identity`):
-the raw fingerprint changes every second, and keying on it wiped the cache
-on every restart. That is the key's only secret, and it is not a strong
-one: it is derived from this hardware (and the MACs are seen on the LAN),
-so whoever holds the Pi itself, or its card plus a LAN capture, can
-rebuild the key. What this guards against is a copy of the card alone — which is
-why no route hands the fingerprint out (``GET /ocharts/fpr`` existed and
-was removed: one unauthenticated LAN request plus a card copy opened the
-cache). Do not add one back. :mod:`.licence` supplies the
-key, and the store starts **locked**: no read, write or maintenance until
-:meth:`DiskTileStore.unlock` has the key and :meth:`DiskTileStore.mark_ready`
-says the startup licence check passed. A ``keycheck`` file in the root
-proves the key. A wrong one (another machine's fingerprint) wipes the
-store's version directories before anything is served; a missing one means
-a cache from before encryption, all plaintext, which is sealed in place
-(cheaper than re-rendering it) before anything is served.
+Invalidation: a tile is stored under ``root/<version>/<z>/<x>/<y>.mvt.gz``, where
+``version`` is a digest of everything that changes the bytes for a given z/x/y: the
+inputs of the RAM key and the HTTP ETag (``TILE_SCHEMA_VERSION``, every set's id +
+sequence, the SCAMIN bias), plus the selection knobs and the S-52 library.
 
-Invalidation
-------------
+Carry-over: a version covers every installed set, so without it one updated set
+would orphan every tile. Each version directory holds a ``manifest.json``
+(:meth:`OchartsService.disk_manifest`): a ``base`` digest of everything except the
+sets, plus each set's bounds and each cell's name, scale, zoom, extent and content
+digest (:mod:`.digests`). When only the sets changed,
+:meth:`DiskTileStore.carry_over` moves every tile that no changed cell reaches into
+the new directory. :class:`_Changes` errs toward re-rendering: a cell without a
+digest counts as changed unless it is the very same file, and so does one a render
+had to leave out (:meth:`DiskTileStore.taint`). Superseded directories stay as
+sources (``prune(retain=True)``) until the pre-render of the current version is
+complete.
 
-A tile is stored under ``root/<version>/<z>/<x>/<y>.mvt.gz``, where
-``version`` is a digest of everything that changes the bytes for a given
-z/x/y — the same inputs as the RAM key and the HTTP ETag
-(``TILE_SCHEMA_VERSION``, every set's id + sequence, the SCAMIN bias), plus
-the selection knobs and the S-52 library, which the RAM cache never needed
-(a config change rebuilds the service and so empties RAM) but a disk cache
-that outlives the process does. Anything else changing tile bytes for the
-same input must bump ``TILE_SCHEMA_VERSION`` — already the contract for the
-ETag (see CLAUDE.md), and this store relies on the same one. Superseded
-version directories are deleted by :meth:`DiskTileStore.prune`.
-
-Carry-over
-----------
-
-A version covers *every* installed set, so installing one more set (or
-updating one) used to orphan every tile on disk, everywhere, and the Pi spent
-up to ~17 hours re-rendering 238k tiles, most of them in waters the change
-never touched. Each version directory therefore holds a ``manifest.json``
-(:meth:`OchartsService.disk_manifest`): a ``base`` digest of everything in
-the version *except* the sets, plus, per set, its bounds and for each cell its
-name, scale, zoom, extent and **content digest** (:mod:`.digests`). When the
-version changes and the base did not, :meth:`DiskTileStore.carry_over` moves
-every tile that no *changed cell* reaches into the new directory. An update
-re-stamps every file but really changes a handful of cells, so comparing
-content keeps nearly everything.
-
-Why that is safe: a union tile's bytes depend only on the base, on the cells
-charting it, on each set's tag (:func:`.editions.tile_tags`, the same for every
-edition) and on whether any set's bounds reach it
-(``OchartsService._cut_tile_all``). :class:`_Changes` tests all of these and
-errs toward re-rendering. A cell that could not be decoded has no digest and
-counts as changed unless it is the very same file, and so does any cell a render in that version had to leave
-out (:meth:`DiskTileStore.taint`), or the hole would be carried along forever.
-
-Updates come in bursts, and for a moment the old and the new edition of a set
-are both installed, a version in which nearly every tile differs. So the
-superseded directories stay (:meth:`DiskTileStore.prune` with ``retain``) until
-the pre-render of the current version is complete, and every one of them is a
-source: a tile the short-lived version could not use is still there for the
-next. A schema bump or a settings change alters the base and still rebuilds
-everything.
-
-An empty tile (nothing charted there) is stored as a zero-length file:
-gzip output is never empty, so the two cannot be confused.
-
-Failure policy: the disk is an accelerator, never a dependency. Every I/O
-error is logged (once per kind) and treated as a miss; a request never
-fails because of this module.
+The disk is never a dependency: every I/O error is logged (once per kind) and
+treated as a miss.
 """
 
 from __future__ import annotations
@@ -112,8 +54,7 @@ log = logging.getLogger(__name__)
 #: (distinct from ``None``, which is a stored *empty* tile).
 MISSING = object()
 
-#: Default on-disk budget. ~10 MB per 300 tiles measured on the Pi, so this
-#: holds every tile a boat plausibly browses many times over.
+#: Default on-disk budget; 300 tiles take ~10 MB.
 DEFAULT_TILE_DISK_BUDGET = 4 << 30
 
 #: When over budget, evict down to this fraction of it, so the (full-scan)
@@ -129,7 +70,7 @@ TAINTED = "tainted.json"
 #: Superseded versions kept as carry-over sources, at most.
 _RETAIN = 4
 
-#: Proves the key at unlock: a sealed constant, see the module docs.
+#: Proves the key at unlock: a sealed constant, see :meth:`DiskTileStore.unlock`.
 KEYCHECK = "keycheck"
 _KEYCHECK_PLAIN = b"mivnav disk tile cache v1"
 
@@ -137,9 +78,9 @@ _KEYCHECK_PLAIN = b"mivnav disk tile cache v1"
 _MAGIC = b"MVE1"
 _NONCE = 12
 
-#: The only directories :meth:`DiskTileStore.wipe` deletes — what
-#: ``OchartsService.disk_version`` names them. A misconfigured
-#: ``tile_disk_dir`` (say, a home directory) must not lose anything else.
+#: The only directories :meth:`DiskTileStore.wipe` deletes, as named by
+#: ``OchartsService.disk_version``: a misconfigured ``tile_disk_dir`` (say, a home
+#: directory) must not lose anything else.
 _VERSION_DIR = re.compile(r"^[0-9a-f]{16}$")
 
 Rect = tuple[float, float, float, float]  # w, s, e, n degrees
@@ -212,9 +153,9 @@ class _Changes:
     ) -> None:
         self.regions: list[Rect] = []
         self.cells = 0
-        # Up to this zoom a changed cell reaches *every* tile: chartcore calls
-        # a coverage smaller than one MVT unit "partial" everywhere rather than
-        # lose it, so it takes part in selection for tiles nowhere near it.
+        # Up to this zoom a changed cell reaches every tile: chartcore calls a
+        # coverage smaller than one MVT unit "partial" everywhere rather than lose
+        # it, so it takes part in selection for tiles nowhere near it.
         self.whole_zoom = -1
         for tag in set(old) | set(new):
             a = old.get(tag, {}).get("cells", {})
@@ -280,12 +221,12 @@ class _Column:
 class DiskTileStore:
     """Byte-budgeted, versioned directory of sealed, gzipped MVT tiles.
 
-    Thread-safe: writes are atomic (temp file + ``os.replace``), and the
-    byte counter is guarded by a lock held only for arithmetic.
+    Thread-safe: writes are atomic (temp file + ``os.replace``), and the byte
+    counter is guarded by a lock held only for arithmetic.
 
-    Starts locked (see "Encrypted at rest" in the module docs): pass
-    ``key`` to unlock and mark it ready at once — what tests and tools
-    want; the service instead unlocks after its licence check.
+    Starts locked (see the module docs): pass ``key`` to unlock and mark it ready at
+    once, as tests and tools do; the service instead unlocks after its licence
+    check.
     """
 
     def __init__(self, root: Path, budget: int, key: bytes | None = None) -> None:
@@ -347,9 +288,8 @@ class DiskTileStore:
             return False
         wiped = False
         if sealed is None:
-            # A cache from before encryption: seal it where it lies rather
-            # than wipe it — re-rendering a full pre-render costs the Pi
-            # up to ~17 h; sealing is one read and write per file.
+            # An unencrypted cache is sealed where it lies rather than wiped: one
+            # read and write per file, against hours of re-rendering.
             self._seal_legacy(aead)
         if sealed is not None and self._open(aead, sealed, b"keycheck") != _KEYCHECK_PLAIN:
             self.wipe()
@@ -370,8 +310,9 @@ class DiskTileStore:
         return wiped
 
     def _seal_legacy(self, aead: ChaCha20Poly1305) -> None:
-        """Seal, in place, every plaintext file of a pre-encryption cache.
-        A file that cannot be sealed is deleted: nothing stays plaintext."""
+        """Seal, in place, every plaintext file of an unencrypted cache. A file that
+        cannot be sealed is deleted: nothing stays plaintext.
+        """
         sealed = 0
         try:
             versions = [e for e in self.root.iterdir() if e.is_dir() and _VERSION_DIR.match(e.name)]
@@ -530,9 +471,9 @@ class DiskTileStore:
             self.evict()
 
     def has(self, version: str, z: int, x: int, y: int) -> bool:
-        """Is the tile on disk? A ``stat``, no read and no recency bump —
-        for the pre-render walk, which must not make every tile look
-        recently used (or read 238k files to learn they exist)."""
+        """Is the tile on disk? A ``stat``, no read and no recency bump, so the
+        pre-render walk does not make every tile look recently used.
+        """
         return self.enabled and self._path(version, z, x, y).exists()
 
     # -- maintenance (background thread) ------------------------------------
@@ -629,13 +570,13 @@ class DiskTileStore:
     def carry_over(
         self, version: str, manifest: dict, pause: Callable[[], bool] | None = None
     ) -> tuple[str | None, int]:
-        """Move into ``version``, from every superseded version with the same
-        ``base``, each tile that no change between the two reaches — see
-        "Carry-over" in the module docs. A tile already in ``version``
-        (rendered by a request in the meantime, or carried from a newer
-        source) is kept. ``pause`` is called between columns; returning True
-        abandons the move (shutdown). Returns the newest source version and
-        the number of tiles moved."""
+        """Move into ``version``, from every superseded version with the same ``base``,
+        each tile that no change between the two reaches — see the module docs. A
+        tile already in ``version`` (rendered by a request in the meantime, or
+        carried from a newer source) is kept. ``pause`` is called between columns;
+        returning True abandons the move (shutdown). Returns the newest source
+        version and the number of tiles moved.
+        """
         sources = self.sources(version, manifest.get("base"))
         moved = 0
         for name, old in sources:
@@ -707,13 +648,13 @@ class DiskTileStore:
     def prune(
         self, keep: str, retain: bool = False, pause: Callable[[], bool] | None = None
     ) -> int:
-        """Delete every version directory except ``keep`` (superseded by a
-        chart install/update, a schema bump or a settings change), then
-        (re)measure the store. With ``retain``, the versions ``keep`` could
-        still carry tiles over from stay too (see "Carry-over"); call again
-        without it once ``keep`` is complete. ``pause`` is called while
-        measuring, and stops that when it returns true. Returns the number of
-        directories removed."""
+        """Delete every version directory except ``keep`` (superseded by a chart
+        install/update, a schema bump or a settings change), then (re)measure the
+        store. With ``retain``, the versions ``keep`` could still carry tiles over
+        from stay too; call again without it once ``keep`` is complete. ``pause`` is
+        called while measuring, and stops that when it returns true. Returns the
+        number of directories removed.
+        """
         if not self._unlocked:
             return 0
         self._current = keep

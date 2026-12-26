@@ -11,12 +11,11 @@ import {
   type SettingsSection,
 } from "./registry";
 
-// Composed renderer for the settings registry: walks one CATEGORY's sections
-// and settings in order, emitting each through the SHARED primitives in
-// Controls.tsx so a generated control is byte-for-byte the hand-authored one
-// it replaced. `custom`/render-only sections are escape hatches receiving the
-// live `ctx`. Every binding calls `setting.read(ctx)` INSIDE the JSX
-// expression so Solid tracks the backing signal directly — no store, no memo.
+// Renderer for the settings registry: walks one category's sections and
+// settings in order, emitting each through the shared primitives in
+// Controls.tsx. `custom`/render-only sections are escape hatches receiving the
+// live `ctx`. Every binding calls `setting.read(ctx)` inside the JSX expression
+// so Solid tracks the backing signal directly.
 
 /** One generated control, dispatched on its `control.kind`. */
 function SettingControl<C>(props: {
@@ -27,7 +26,7 @@ function SettingControl<C>(props: {
   const s = () => props.setting;
   const disabled = () => !isSettingEnabled(props.reg, props.setting, props.ctx);
   // read/write are guaranteed present for a generated (non-custom) control by
-  // `defineSetting`; the `!` is that invariant, not a hope.
+  // `defineSetting`; so the `!` is safe.
   const read = () => props.setting.read!(props.ctx);
   const write = (v: boolean | number | string) => props.setting.write!(props.ctx, v);
 
@@ -65,9 +64,9 @@ function SettingControl<C>(props: {
                 />
               }
             >
-              {/* COMMITS ON BLUR, not per-drag-frame: a boat number is a
-                  network write. Guard mirrors the old Field's onCommit:
-                  finite and within [min, max], else dropped. */}
+              {/* Commits on blur, not per-drag-frame: each commit is a network
+                  write. Accepted only when finite and within [min, max], else
+                  dropped. */}
               <label class="block">
                 <span class="text-xs text-fg-2">{s().label}</span>
                 <input
@@ -114,8 +113,7 @@ function SettingControl<C>(props: {
                 </label>
               }
             >
-              {/* Same idiom as the weather-field picker. `capitalize` items
-                  reproduce the former bespoke `PaletteControl` verbatim. */}
+              {/* Options are capitalized for display (`capitalize`). */}
               <Segmented
                 value={read() as string}
                 onChange={(v) => write(v)}
@@ -155,7 +153,7 @@ function SettingControl<C>(props: {
       </Match>
 
       <Match when={s().control.kind === "custom"}>
-        {/* ESCAPE HATCH: the setting renders itself, handed the live ctx. */}
+        {/* Escape hatch: the setting renders itself, handed the live ctx. */}
         <Dynamic
           component={(s().control as Extract<Setting<C>["control"], { kind: "custom" }>).component}
           setting={props.setting}
@@ -185,7 +183,7 @@ function GeneratedSection<C>(props: {
             when={setting.dependsOn}
             fallback={<SettingControl reg={props.reg} setting={setting} ctx={props.ctx} />}
           >
-            {/* The indent IS the cascade: a sub-setting sits under its master. */}
+            {/* The indent is the cascade: a sub-setting sits under its master. */}
             <div class="pl-4">
               <SettingControl reg={props.reg} setting={setting} ctx={props.ctx} />
             </div>
@@ -197,8 +195,8 @@ function GeneratedSection<C>(props: {
 }
 
 /**
- * ONE CATEGORY'S PANE — every section that named this category, in order.
- * The pane DECLARES the section chrome (single section renders bare; more
+ * One CATEGORY'S pane — every section that named this category, in order.
+ * The pane declares the section chrome (single section renders bare; more
  * than one each gets a static subheading), not each section — so a
  * contribution joining a pane adds a heading and never restructures it.
  */

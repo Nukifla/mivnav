@@ -1,40 +1,23 @@
-// The theming gate — the color half of the RATCHET (v1.0 plan, Decision 10).
-//
-// Mandate 3 says every surface reads design tokens and nothing hardcodes a
-// colour outside the token layer. This test makes NEW violations impossible by
-// FAILING the build on them, so the invariant is enforced, not review-hoped.
-//
-// It gates the two things the color half is about:
-//   (a) raw hex literals anywhere in product source EXCEPT `style/colors.ts`.
-//       Most such literals are MapLibre-paint / Canvas / SVG values that
-//       structurally cannot read a CSS var — the whole point of the carve-out
-//       is that they still live in ONE file, so this asserts exactly that.
-//   (b) `text-white` / `text-black` in product source — the on-fill colour
-//       bypass, which now goes through --color-alarm-fg / --color-on-scrim.
-//
-// SCOPE / what it does NOT gate (deliberately, per RATCHET):
-//   - Arbitrary text sizes (`text-[11px]` &c). The ~316 arbitrary utilities are
-//     migrated file-by-file across D2/D3/D5; the size gate flips at Phase-3
-//     exit, not here.
-//   - `bg-black/*` scrims (Panel/CommandPalette backdrops, the readout pill).
-//     Those are dimming overlays, not text-on-a-fill; a different question.
-//   - CSS (`index.css`). The @theme tokens ARE hex, legitimately; only .ts/.tsx
-//     is scanned, so index.css is out of scope by construction.
-//
-// ALLOWLIST (minimal, documented):
-//   - `style/colors.ts` — the sanctioned home for hex that ISN'T one theme's
-//     own fact (marker/debug/grid literals, the derivation glue).
-//   - `style/themes/*.ts` — the theme layer. It used to be one hand-authored
-//     file per theme; the themes are now JSON in the Python backend, and what
-//     remains here is `bundled.generated.ts` (the offline/first-paint copy of
-//     that JSON) and `iconRoles.ts` (the role vocabulary generated from
-//     chartcore's `icon-roles.json`). Both are GENERATED, so the directory is
-//     now closed by construction rather than by convention — nothing
-//     hand-written may add hex to it.
-//   - `style/s52Tables.generated.ts` — machine-generated S-52 tables (hex).
-//   - `*.test.ts` / `*.test.tsx` — tests assert on concrete values (this file
-//     included: it contains planted hex to prove the detector works), and tests
-//     render no UI, so they are excluded from the scan.
+// The theming gate: every surface reads design tokens and nothing hardcodes a
+// colour outside the token layer. Fails on two things:
+// - raw hex literals anywhere in product source except the allowlist.
+//   MapLibre-paint / Canvas / SVG values cannot read a CSS var, so those
+//   literals live in `style/colors.ts`;
+// - `text-white` / `text-black` in product source, which should be
+//   --color-alarm-fg / --color-on-scrim.
+// Not checked:
+// - arbitrary text sizes (`text-[11px]` &c);
+// - `bg-black/*` scrims: dimming overlays, not text on a fill;
+// - CSS: the @theme tokens in `index.css` are hex. Only .ts/.tsx is scanned.
+// Allowlist:
+// - `style/colors.ts`: hex that isn't one theme's own (marker/debug/grid
+//   literals).
+// - `style/themes/*.ts`: `bundled.generated.ts` (the offline/first-paint copy
+//   of the backend's theme JSON) and `iconRoles.ts` (the role vocabulary from
+//   chartcore's `icon-roles.json`). Nothing hand-written there may add hex.
+// - `style/s52Tables.generated.ts`: machine-generated S-52 tables.
+// - `*.test.ts` / `*.test.tsx`: tests assert on concrete values, and render no
+//   UI.
 
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
@@ -57,11 +40,10 @@ const HEX_RE = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})
 const COLOR_CLASS_RE = /\btext-(?:white|black)\b/g;
 
 /**
- * Strip `//` and block comments so hex/classes that appear only in explanatory
- * comments (e.g. Controls.tsx documenting a contrast ratio) are not flagged,
- * while keeping string contents intact — a hex inside a real string IS code and
- * must still be caught. Newlines are preserved so reported line numbers hold.
- * A small hand tokenizer, because comment vs string vs template needs state.
+ * Strip `//` and block comments so hex/classes that appear only in comments are
+ * not flagged, while keeping string contents: a hex inside a string is code and
+ * must be caught. Newlines are preserved so reported line numbers hold. A small
+ * hand tokenizer, because comment vs string vs template needs state.
  */
 function stripComments(src: string): string {
   let out = "";
@@ -175,8 +157,8 @@ describe("theming gate (RATCHET color half)", () => {
     }
   });
 
-  // The detector itself, on planted violations — so a green suite proves the
-  // gate can actually fail, not just that the tree is currently clean.
+  // The detector itself, on planted violations, so a green suite proves the
+  // gate can fail.
   describe("the detector catches planted violations", () => {
     test("hex in a string is caught", () => {
       expect(scan('const c = "#abc123";', HEX_RE).map((h) => h.text)).toEqual(["#abc123"]);

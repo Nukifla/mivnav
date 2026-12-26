@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``themes`` feature's ``/providers`` descriptor (``kind="static-asset"``
-— see docs/architecture/feature-abstraction-backend.md's ``Kind`` section).
-``refresh`` IS honest: :class:`.ThemeStore` rescans every request."""
+"""The ``themes`` feature's ``/providers`` descriptor (``kind="static-asset"``).
+:class:`.ThemeStore` rescans on every request.
+"""
 
 from __future__ import annotations
 
@@ -19,8 +19,7 @@ def themes_data_provider(config: Config, runtime: ThemesRuntime) -> DataProvider
         return {
             "themes": len(snapshot.themes),
             "ids": list(snapshot.ids),
-            # Reported because "my edit did nothing" is the one support
-            # question this feature will generate, and this is the answer.
+            # Shown so a user can check where an edited theme should go.
             "user_dir": str(user_theme_dir()),
         }
 

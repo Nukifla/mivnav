@@ -12,7 +12,7 @@ import type { Vessel } from "./signalk";
 
 /** Zoom for a device's first-ever fix: ~21 m/px at 56°N, roughly the next 1-2
  * hours of sailing — deep enough to navigate by, shallow enough to still be
- * a chart. Only the FIRST answer; the crew's own zoom is remembered after. */
+ * a chart. Only the first answer; the crew's own zoom is remembered after. */
 export const DEFAULT_ZOOM = 12;
 
 const AUTO = { mivnavAuto: true };
@@ -71,9 +71,8 @@ export interface InitialViewOptions {
 
 /**
  * Open centred on the boat at the remembered zoom; fall back to the catalog
- * bounds when there's no fix yet, and never move the camera again once it
- * has been placed deliberately. Full rationale (the arrival-order state
- * machine, the "deliberate" test): docs/architecture/initial-view.md.
+ * bounds when there's no fix yet, and never move the camera again once it has
+ * been placed deliberately (any centre or zoom change that isn't our own).
  *
  * Must be called under a reactive owner; the caller owns the map.
  */

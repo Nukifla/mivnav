@@ -1,65 +1,23 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §4.2's boundary-cell table: "adjacent tiles may differ by any number of
-//! levels; stitching is handled once, at tile boundaries, by an explicit
-//! boundary-cell table rather than at every neighbour lookup."
+//! The boundary-cell table between adjacent tiles, which may differ by any number of
+//! ladder rungs.
 //!
-//! # What this solves
+//! [`super::field::RegionLattice`] makes every rung a power-of-two multiple of the
+//! finest one with aligned origins, so across a boundary each coarse cell borders `ratio
+//! = coarse.cell_world / fine.cell_world` consecutive fine cells; see
+//! [`StitchRun::expand`]. [`compute_stitch`] finds every touching tile pair once and
+//! records it as [`StitchRun`]s, so the per-band passes walk a flat list.
 //!
-//! [`super::field`] fixes tile cell count ([`super::field::TILE_CELLS`])
-//! but lets resolution vary tile-to-tile, so two side-by-side tiles can
-//! have wildly different `cell_world` — a 2 m harbour tile next to a
-//! 1024 m open-water one. [`super::field::RegionLattice`] guarantees every
-//! rung is a power-of-two multiple of the finest one and every tile's
-//! origin lands on every finer lattice, which is exactly what makes the
-//! mapping across such a boundary a clean integer division rather than a
-//! geometric search: `ratio` consecutive fine cells along the shared edge
-//! correspond to each one coarse cell, where `ratio = coarse.cell_world /
-//! fine.cell_world` is itself a power of two — see [`StitchRun::expand`]
-//! for turning that ratio into the actual per-cell pairing.
-//!
-//! [`compute_stitch`] finds every touching tile pair once, for the whole
-//! region, and records that mapping as a table of [`StitchRun`]s — so
-//! Phase 3's per-band union-find sweep (the actual consumer) walks a flat
-//! list instead of re-deriving tile adjacency from world coordinates for
-//! every boundary cell of every band.
-//!
-//! # Judgment calls
-//!
-//! * **Tile-pair adjacency is an O(n²) scan over the region's tile list.**
-//!   Correct and simple; for the tile counts a `.mivnav` region actually
-//!   produces (thousands, not millions — [`super::field::TILE_CELLS`]
-//!   keeps per-tile byte cost roughly uniform specifically so tile COUNT
-//!   stays the scaling knob) this runs in well under a second. A
-//!   sweep-line or spatial-index version is a legitimate later
-//!   optimisation, not a Phase 2 requirement — noted rather than built
-//!   speculatively.
-//! * **A run is emitted in BOTH directions** (once with `tile` as the fine
-//!   side, once as the coarse side) rather than once with the consumer
-//!   expected to know which side of the pair it holds. Phase 3 looks up
-//!   "this tile's boundary cells" by `tile` id alone; making it also
-//!   branch on which side of a `StitchRun` it is defeats the "handled
-//!   once" promise §4.2 asks for.
-//! * **Only rectangular, axis-aligned tile extents are considered** — true
-//!   for every tile [`super::field::RegionLattice::tile_at`] produces.
-//!   Nothing here assumes a strict recursive quadtree partition (no gaps,
-//!   no overlaps): the scan only asks "do these two extents share a
-//!   positive-length edge segment", which is well-defined even if
-//!   [`super::build`]'s tiling leaves gaps (uncovered ground, itself
-//!   `FLAG_NO_COVERAGE`) or, in a future revision, deliberately overlaps
-//!   at a seam.
-//! * **Tiles that touch only at a single POINT get no run at all, and
-//!   deliberately so.** Every interior split of a quadtree region
-//!   produces exactly this (two diagonal siblings sharing one corner),
-//!   and it looks at first like a gap this module should also close. It
-//!   is not one: [`super::topology`]'s own module docs carry the proof
-//!   that ordinary edge stitching through the shared orthogonal sibling
-//!   already provides the identical connectivity a direct corner union
-//!   would, in every case corner-cut prevention would ever permit one. A
-//!   `compute_corner_contacts`-shaped function was written, tested, and
-//!   then removed once that proof held up — read `topology`'s docs
-//!   before reintroducing it.
+//! - Adjacency is an O(n²) scan over the tiles, which is fast enough for the thousands a
+//!   region has.
+//! - A run is emitted in both directions, so a lookup by `tile` id alone works from
+//!   either side.
+//! - The scan only asks whether two axis-aligned extents share a positive-length edge;
+//!   gaps in the tiling are fine.
+//! - Tiles that touch only at a corner get no run: [`super::topology`]'s module docs
+//!   show that edge stitching already gives the same connectivity.
 
 use crate::coords::Extent;
 
@@ -67,10 +25,8 @@ use super::field::TileEntry;
 
 /// Which edge of `tile` a [`StitchRun`] lies on.
 ///
-/// World y grows SOUTHWARD (`coords::lat_to_worldy`'s own doc: "north =
-/// smaller y"; [`Extent`]'s own: "(xmin, ymin) is the north-west corner"),
-/// so it is `origin_y` (`ymin`) that is North here and `extent().ymax`
-/// that is South — the opposite of what the field names alone suggest.
+/// World y grows southward, so `origin_y` (`ymin`) is North and `extent().ymax` is
+/// South.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     /// `x == tile.origin_x`.
@@ -103,12 +59,8 @@ impl Side {
         }
     }
 
-    /// The edge `neighbour_tile` sees the SAME contact on — a run whose
-    /// `tile` side is `East` always has its `neighbour_tile` on `West`,
-    /// and likewise `North`/`South`. [`super::topology`]'s cross-tile
-    /// pass uses this to find which of `neighbour_tile`'s OWN cells
-    /// `neighbour_start`/`neighbour_end` are indexing, without a second
-    /// lookup into `built.stitch` for the reverse-direction run.
+    /// The edge `neighbour_tile` sees the same contact on: `East` for `West`, `North`
+    /// for `South`, and vice versa.
     pub fn opposite(self) -> Side {
         match self {
             Side::West => Side::East,
@@ -119,21 +71,12 @@ impl Side {
     }
 }
 
-/// One directed boundary contact: a contiguous run of `tile`'s own
-/// edge-cell indices (`[start, end)`, row index for an East/West edge,
-/// column index for a North/South one) and the run of `neighbour_tile`'s
-/// edge-cell indices on the OTHER side of the same ground segment.
+/// One directed boundary contact: a contiguous run of `tile`'s edge-cell indices
+/// (`[start, end)`, rows for an East/West edge, columns for North/South) and the run of
+/// `neighbour_tile`'s edge-cell indices on the other side of the same ground.
 ///
-/// The two runs cover the identical stretch of ground by construction,
-/// and `(end - start)` is always a whole power-of-two MULTIPLE or
-/// fraction of `(neighbour_end - neighbour_start)` — never independent
-/// numbers — because that ratio is exactly `neighbour_tile.cell_world /
-/// tile.cell_world` (or its reciprocal). It is NOT true in general that
-/// one side is a single cell: two leaves several ladder rungs apart, or
-/// two same-rung leaves sharing a full tile edge, both produce runs where
-/// BOTH lengths exceed one. [`expand`](StitchRun::expand) is the one
-/// place that turns this ratio back into actual per-cell correspondences
-/// — use it rather than assuming either side's shape.
+/// One length is always a power-of-two multiple of the other, and both can exceed one.
+/// Use [`expand`](StitchRun::expand) to get the per-cell pairs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StitchRun {
     pub tile: u32,
@@ -179,35 +122,19 @@ impl StitchRun {
         })
     }
 
-    /// Expand this run into actual per-cell `(tile_local, neighbour_local)`
-    /// correspondences — the one place the power-of-two ratio between the
-    /// two run lengths turns back into which cell touches which.
+    /// Expand this run into per-cell `(tile_local, neighbour_local)` pairs.
     ///
-    /// `(end - start)` and `(neighbour_end - neighbour_start)` are each
-    /// positive, and one is always a whole multiple of the other —
-    /// [`RegionLattice`](super::field::RegionLattice) guarantees the
-    /// ratio between any two rungs' cell sizes is a power of two, and
-    /// both lengths are the SAME world-unit overlap divided by each
-    /// side's own cell size, so the division is always exact, never a
-    /// remainder. The shorter side's cell `i` borders the longer side's
-    /// `ratio` consecutive cells `[i*ratio, (i+1)*ratio)` — the two runs
-    /// walk the identical ground segment in the same direction, so
-    /// there is no reordering to account for.
+    /// Both lengths are the same ground divided by each side's cell size, so one is a
+    /// whole multiple of the other. The shorter side's cell `i` borders the longer
+    /// side's cells `[i*ratio, (i+1)*ratio)`.
     pub fn expand(&self) -> Vec<(u16, u16)> {
         let len_a = self.end.saturating_sub(self.start);
         let len_b = self.neighbour_end.saturating_sub(self.neighbour_start);
         if len_a == 0 || len_b == 0 {
             return Vec::new();
         }
-        // Genuinely exact for every run `super::field::RegionLattice`'s
-        // own guarantees produce (see the module docs). A future
-        // lattice-misalignment bug that broke this WOULD have shown up
-        // as "no `StitchRun` at all" before `local_row_range`/
-        // `local_col_range` moved to floor/ceil — this keeps that same
-        // loud signal for the one case still worth distinguishing from
-        // an honest partial-cell touch: a remainder here means the two
-        // sides disagree about where cell boundaries fall, not just
-        // about how much of one cell the other's edge reaches.
+        // Exact for every run on one `RegionLattice`. A remainder means the two sides
+        // disagree about where cell boundaries fall.
         debug_assert!(
             len_a.is_multiple_of(len_b) || len_b.is_multiple_of(len_a),
             "StitchRun {self:?} has a non-power-of-two length ratio ({len_a}:{len_b}) — \
@@ -235,10 +162,8 @@ impl StitchRun {
 
 const STITCH_TABLE_HEADER_LEN: usize = 8;
 
-/// Serialize a stitch table: `count`, entry stride, then the runs — same
-/// skip-what-you-do-not-know shape as
-/// [`super::field::encode_tile_index`], for the same reason (a reader
-/// built against an older [`STITCH_RUN_LEN`] still walks a newer file).
+/// Serialize a stitch table: `count`, entry stride, then the runs. The stride lets an
+/// older reader walk a newer file, as in [`super::field::encode_tile_index`].
 pub fn encode_stitch(runs: &[StitchRun]) -> Vec<u8> {
     let mut out = Vec::with_capacity(STITCH_TABLE_HEADER_LEN + runs.len() * STITCH_RUN_LEN);
     out.extend_from_slice(&(runs.len() as u32).to_le_bytes());
@@ -273,19 +198,12 @@ pub fn decode_stitch(bytes: &[u8]) -> Option<Vec<StitchRun>> {
     Some(runs)
 }
 
-/// The `(col, row)` on `tile`'s own `side` at edge-local index `idx` —
-/// the inverse of how [`local_row_range`]/[`local_col_range`] derived
-/// that index in the first place. Shared by [`super::topology`] (which
-/// side of the seam each cross-tile union touches) and
-/// [`super::portals`] (which side each portal's member cells sit on).
+/// The `(col, row)` on `tile`'s own `side` at edge-local index `idx`, the inverse of
+/// [`local_row_range`]/[`local_col_range`]. Shared by [`super::topology`] and
+/// [`super::portals`].
 pub fn edge_cell(tile: &TileEntry, side: Side, idx: u16) -> (u32, u32) {
-    // `saturating_sub`, not a bare `- 1`: a `TileEntry` with `cols == 0`
-    // or `rows == 0` is nonsensical (nothing this crate's own build
-    // pipeline ever produces) but is exactly the shape a corrupted or
-    // version-skewed decoded file could hand this function, and it must
-    // not underflow-panic on the way to whatever bounds check the
-    // caller runs next (see [`resolve_run_pair`], the caller that
-    // actually performs that check).
+    // `saturating_sub`: a corrupted file could hold a tile with zero `cols` or `rows`,
+    // which must not underflow before [`resolve_run_pair`]'s bounds check.
     match side {
         Side::West => (0, u32::from(idx)),
         Side::East => (u32::from(tile.cols).saturating_sub(1), u32::from(idx)),
@@ -294,16 +212,10 @@ pub fn edge_cell(tile: &TileEntry, side: Side, idx: u16) -> (u32, u32) {
     }
 }
 
-/// Resolve one [`StitchRun::expand`] pair `(a_idx, b_idx)` into
-/// validated global SoA cell indices `(global_a, global_b)` — `None` if
-/// either index falls outside its OWN tile's `cols`/`rows`. Never `None`
-/// for a run this crate's own [`super::build`] produced (its indices are
-/// always in range by construction); real for a `StitchRun` decoded from
-/// a corrupted or version-skewed on-disk file, which is exactly the case
-/// [`super::topology::union_stitch_run`] and
-/// [`super::portals::detect_portals`] both need to not panic on — shared
-/// here so hardening it once reaches both, rather than needing the same
-/// fix applied twice (or, before this existed, applied to only one).
+/// Resolve one [`StitchRun::expand`] pair `(a_idx, b_idx)` into global SoA cell indices
+/// `(global_a, global_b)`, or `None` if either index is outside its own tile, which only
+/// a corrupted file can cause. Shared by [`super::topology::union_stitch_run`] and
+/// [`super::portals::detect_portals`].
 pub fn resolve_run_pair(
     tile: &TileEntry,
     side: Side,
@@ -326,13 +238,10 @@ pub fn resolve_run_pair(
     ))
 }
 
-/// Every boundary contact between the tiles in `tiles`, in both
-/// directions (see the module docs' second judgment call).
+/// Every boundary contact between the tiles in `tiles`, in both directions.
 ///
-/// `tiles` is indexed positionally — `StitchRun::tile`/`neighbour_tile`
-/// are indices into THIS slice, which must be the same order the caller
-/// persists as the artifact's own `TileIndex` section, or the runs point
-/// at the wrong tiles.
+/// `StitchRun::tile`/`neighbour_tile` are indices into this slice, so it must be in the
+/// order the caller persists as the `TileIndex` section.
 pub fn compute_stitch(tiles: &[TileEntry]) -> Vec<StitchRun> {
     let extents: Vec<Extent> = tiles.iter().map(TileEntry::extent).collect();
     let mut runs = Vec::new();
@@ -358,10 +267,8 @@ fn contact(tiles: &[TileEntry], extents: &[Extent], i: usize, j: usize, out: &mu
         push_vertical_contact(tiles, j, Side::East, i, Side::West, b, a, out);
     }
 
-    // Horizontal shared edge (one tile's south side against the other's
-    // north — y grows SOUTHWARD, so `a.ymax == b.ymin` means `a` sits
-    // north of `b`, and it is `a`'s own SOUTH edge that touches `b`'s
-    // own NORTH edge): touching in y, overlapping in x.
+    // Horizontal shared edge: touching in y, overlapping in x. y grows southward, so
+    // `a.ymax == b.ymin` means `a` sits north of `b`.
     if a.ymax == b.ymin {
         push_horizontal_contact(tiles, i, Side::South, j, Side::North, a, b, out);
     } else if b.ymax == a.ymin {
@@ -416,12 +323,9 @@ fn push_vertical_contact(
     });
 }
 
-/// The column-indexed equivalent of [`push_vertical_contact`]: `upper_idx`
-/// is the tile with the SMALLER y (i.e. geographically north, since world
-/// y grows southward) whose own SOUTH edge touches `lower_idx`'s own
-/// NORTH edge. Each tile's OWN contact side is passed explicitly rather
-/// than derived here — `contact` computes it, so a future north/south mixup
-/// can only happen in one place, not silently inside this generic helper.
+/// The column-indexed equivalent of [`push_vertical_contact`]: `upper_idx` is the
+/// northern tile (smaller y), whose South edge touches `lower_idx`'s North edge. The
+/// contact sides are passed in, so `contact` is the only place that decides them.
 #[allow(clippy::too_many_arguments)]
 fn push_horizontal_contact(
     tiles: &[TileEntry],
@@ -466,26 +370,12 @@ fn push_horizontal_contact(
     });
 }
 
-/// World-y range `[lo, hi)` as `tile`-local row indices — every row this
-/// tile touches ANY part of, not only a range that happens to land on
-/// this tile's own cell boundaries at BOTH ends.
+/// World-y range `[lo, hi)` as `tile`-local row indices: every row the range touches any
+/// part of.
 ///
-/// That distinction used to be invisible: for every rung pair up to a
-/// 256x ratio, one whole tile's overlap edge always DOES land on an
-/// exact cell boundary of the other (`TILE_CELLS` cells per tile, so a
-/// ratio at or under `TILE_CELLS` never lets one tile's full extent fall
-/// short of the other's single cell). The ladder's own top step is 4x
-/// rather than 2x, though, so its FULL span (2 m to 1024 m) is 512x —
-/// past `TILE_CELLS`. A rung-0 tile immediately beside an untouched
-/// rung-8 tile then spans less than ONE of the coarse tile's own cells,
-/// and no position ever lands both of that span's edges on a coarse
-/// cell boundary at once — `(hi - lo)` there is provably not a whole
-/// multiple of `cw`, regardless of alignment. Floor/ceil answers "which
-/// cell(s) does this span touch" instead of "does this span exactly
-/// equal a whole number of cells", which is what every caller actually
-/// needs and what the exactness check quietly assumed without needing
-/// to, until [`super::build`]'s real recursive refinement made the
-/// 512x case reachable.
+/// Floor/ceil rather than an exact boundary match, because the ladder spans 512x, more
+/// than `TILE_CELLS`: a rung-0 tile beside a rung-8 tile covers less than one of its
+/// cells, so the range cannot land on coarse cell boundaries at both ends.
 fn local_row_range(tile: &TileEntry, lo: i32, hi: i32) -> Option<(u16, u16)> {
     let cw = i64::from(tile.cell_world);
     if cw <= 0 {
@@ -572,25 +462,14 @@ mod tests {
 
     #[test]
     fn a_full_ladder_span_gap_still_stitches() {
-        // rung 0 (finest) directly adjacent to rung 8 (coarsest): ratio
-        // 512, the ONE pairing where a whole fine tile (256 cells) spans
-        // LESS than one coarse cell (cw_coarse = 512 * cw_fine, since
-        // TILE_CELLS=256 < the ladder's own 512x total span). Regression
-        // for a real bug: `local_row_range`/`local_col_range` used to
-        // require the overlap to land on an EXACT cell boundary on BOTH
-        // sides, which is mathematically impossible here (256*cw_fine is
-        // not a whole multiple of 512*cw_fine), so this pair silently
-        // produced zero StitchRuns despite genuinely sharing an edge —
-        // exactly the "adjacent tiles may differ by any number of
-        // levels" case §4.2 itself names.
+        // rung 0 (finest) next to rung 8 (coarsest), ratio 512: the one pairing where a
+        // whole fine tile (256 cells) spans less than one coarse cell, so the overlap
+        // cannot land on exact cell boundaries. It must still give a run.
         let l = lattice();
         let p = lat_lon_to_world(LAT, LON);
         let fine = l.tile_at(0, p.x, p.y);
-        // Hand-built, not `tile_at()` — at a 512x size ratio, `tile_at`
-        // would snap the coarse tile to whichever HUGE coarse cell
-        // CONTAINS that point, generally nowhere near actually touching
-        // `fine`'s edge (see `a_coarse_tile_stitches_many_to_one...`'s
-        // own precedent for the same reasoning at a smaller ratio).
+        // Hand-built, not `tile_at()`, which would snap the coarse tile to its own grid,
+        // generally not touching `fine`'s edge.
         let coarse = TileEntry {
             origin_x: fine.origin_x + i32::from(fine.cols) * fine.cell_world,
             origin_y: fine.origin_y,
@@ -613,9 +492,8 @@ mod tests {
             (0, fine.rows),
             "the whole fine edge touches"
         );
-        // The coarse side touches exactly ONE cell — the fine tile's
-        // whole height (256 cells) is half of one coarse cell's own
-        // width (512 fine-cell-widths), so it can never straddle two.
+        // The coarse side touches exactly one cell: the fine tile's whole height is half
+        // of one coarse cell.
         assert_eq!(f2c.neighbour_end - f2c.neighbour_start, 1);
         let pairs = f2c.expand();
         assert_eq!(pairs.len(), fine.rows as usize);
@@ -653,10 +531,8 @@ mod tests {
 
     #[test]
     fn north_south_sides_match_the_codebases_own_y_grows_south_convention() {
-        // `north` is the tile at the GEOGRAPHICALLY northern position (a
-        // higher latitude — `lat_to_worldy`'s own doc: "north = smaller
-        // y"), constructed independently via lat/lon so this test does
-        // not just re-derive whatever `Side` happens to encode.
+        // `north` is built independently via lat/lon, so this test does not just repeat
+        // what `Side` encodes.
         let l = lattice();
         let north_pt = lat_lon_to_world(LAT + 0.05, LON);
         let north = l.tile_at(3, north_pt.x, north_pt.y);
@@ -687,15 +563,11 @@ mod tests {
     fn a_coarse_tile_stitches_many_to_one_against_a_finer_neighbour() {
         let l = lattice();
         let p = lat_lon_to_world(LAT, LON);
-        // The coarse tile is anchored normally, to ITS OWN grid...
+        // The coarse tile is anchored normally, to its own grid...
         let coarse = l.tile_at(4, p.x, p.y);
-        // ...and the fine tile is placed BY HAND immediately to its west,
-        // rather than via `tile_at` (which snaps to the FINE tile grid
-        // and would generally miss `coarse.origin_x` — only cell
-        // boundaries, not tile boundaries, are guaranteed to coincide
-        // across rungs; see the module docs' third judgment call). This
-        // is exactly the shape a real quadtree build produces: a coarse
-        // leaf next to a run of finer leaves subdividing its neighbour.
+        // ...and the fine tile is placed by hand immediately to its west; `tile_at`
+        // would snap to the fine tile grid and generally miss `coarse.origin_x`. This is
+        // the shape a quadtree build produces.
         let fine_cell_world = l.cell_world(3);
         let cells = TILE_CELLS as u16;
         let fine = TileEntry {
@@ -722,17 +594,16 @@ mod tests {
         let f2c = runs.iter().find(|r| r.tile == 0).unwrap();
         assert_eq!(f2c.side, Side::East);
         // The fine tile's own edge is untouched — always its own full
-        // row range on ITS side, regardless of what is across the seam.
+        // row range on its side, regardless of what is across the seam.
         assert_eq!((f2c.start, f2c.end), (0, fine.rows));
 
         let c2f = runs.iter().find(|r| r.tile == 1).unwrap();
         assert_eq!(c2f.side, Side::West);
-        // The coarse tile's own row range, in ITS OWN cell units, is
-        // proportionally narrower — this is the actual "many fine cells
-        // per one coarse cell" contact, expressed on the coarse side.
+        // The coarse tile's own row range, in its own cell units, is proportionally
+        // narrower.
         assert_eq!(c2f.end - c2f.start, fine.rows / ratio);
 
-        // And each side's NEIGHBOUR range matches the other side's own
+        // And each side's neighbour range matches the other side's own
         // range exactly — same ground segment, described from both ends.
         assert_eq!(
             (f2c.neighbour_start, f2c.neighbour_end),
@@ -817,9 +688,7 @@ mod tests {
         let runs = compute_stitch(&[fine, coarse]);
         let f2c = runs.iter().find(|r| r.tile == 0).unwrap();
         let pairs = f2c.expand();
-        // Both sides have MORE than one cell here (the coarse side's own
-        // range is fine.rows/ratio, not 1) — exactly the general case the
-        // module docs warn is not "one side is always a single cell".
+        // Both sides have more than one cell here, the general case.
         assert!(f2c.end - f2c.start > 1);
         assert_eq!(
             pairs.len(),
@@ -847,11 +716,8 @@ mod tests {
 
     #[test]
     fn a_coarse_tile_gets_two_separate_runs_against_two_finer_neighbours() {
-        // One coarse tile, two DIFFERENT finer leaves each bordering only
-        // half its edge (the shape a real quadtree split-then-refine
-        // produces: a sibling stays coarse, the other sibling's own
-        // children end up finer still). compute_stitch must not merge
-        // these into one run or drop either.
+        // One coarse tile, two different finer leaves each bordering half its edge.
+        // compute_stitch must not merge these into one run or drop either.
         let l = lattice();
         let p = lat_lon_to_world(LAT, LON);
         let coarse = l.tile_at(4, p.x, p.y);
@@ -869,9 +735,8 @@ mod tests {
             triggers: 0,
             payload_offset: 0,
         };
-        // Immediately follows fine_a along the same edge — not derived
-        // from coarse's own height, so this does not rely on the ratio
-        // between these two particular rungs happening to be 2.
+        // Immediately follows fine_a along the same edge, independent of the ratio
+        // between the two rungs.
         let fine_b = TileEntry {
             origin_y: fine_a.origin_y + i32::from(cells) * fine_cell_world,
             ..fine_a

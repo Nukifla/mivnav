@@ -1,22 +1,12 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<!-- QUAPOS03 — CSQUAPNT01's "reported position" marker: the abbreviation
-     `Rep` set up and to the left of the feature, with a leader line pointing
-     back down-right at it. QUAPOS02 (`PD`) is the same symbol, one letter
-     narrower; read its header for the full note.
+<!-- QUAPOS03: reported position (`Rep`), with a leader to the feature.
 
-     DRAWN FOR MIVNAV (jt task lppokvtq), replacing a PNG crop of the retired
-     raster atlas.
+     Drawn for mivnav, after the symbol of that name in OpenCPN's raster
+     symbol sheet. Same geometry as QUAPOS02, 4 units wider.
 
-     THE CANVAS IS LOAD-BEARING, DO NOT TIGHTEN IT. 50x40, feature position at
-     the canvas centre (25,20), label offset up-left, leader tip 6.5 units
-     short of the centre on both axes — measured off the crop, and identical
-     to QUAPOS02's. `composite` centre-anchors this on its canvas centre, so
-     the authored viewBox IS the placement.
-
-     COLOUR: `#000000` -> the `ink` role via `icons::roles`' ASSET_HEXES.
-
-     Do NOT resize by editing width/height alone — chartcore normalises to the
-     viewBox user units and ignores the outer attributes (see no-anchor.svg). -->
+     The feature's position is the canvas centre (25,20) and the leader points
+     at it: do not crop the canvas.
+     Resize through the viewBox: chartcore ignores the outer width and height. -->
 <svg version="1.0" width="50" height="40" viewBox="0 0 50 40"
      xmlns="http://www.w3.org/2000/svg">
   <g fill="none" stroke="#000000" stroke-width="1"

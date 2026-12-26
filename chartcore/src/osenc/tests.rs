@@ -329,8 +329,8 @@ fn server_status_verdicts() {
         other => panic!("{other:?}"),
     }
 
-    // the verdict is enforced in header-only mode too (divergence from the
-    // reference, which skips record 200 when reading headers)
+    // the verdict is enforced in header-only mode too (the reference skips
+    // record 200 when reading headers)
     let mut w = SencWriter::new();
     w.server_status(ServerStatus {
         decrypt_status: 0,
@@ -451,8 +451,8 @@ fn ring_area2(ring: &[WorldXy]) -> i128 {
     sum
 }
 
-/// The coverage block reaches a *header* read: it sits after CELL_EXTENT
-/// and before the first feature, which is the whole reason serving can know
+/// The coverage block reaches a *header* read: it sits after CELL_EXTENT and
+/// before the first feature, so coverage is known without a full decode.
 /// a cell's coverage without decoding it.
 #[test]
 fn header_read_carries_cell_coverage() {
@@ -485,9 +485,8 @@ fn header_without_coverage_records_yields_none() {
     assert!(read_header(&w.into_bytes()[..]).unwrap().coverage.is_none());
 }
 
-/// The layout is load-bearing and was reverse-engineered, so a payload that
-/// does not match it must fail loudly rather than truncate a coverage ring
-/// into a wrong shape.
+/// A payload that does not match the expected layout must fail rather than
+/// yield a coverage ring of the wrong shape.
 #[test]
 fn malformed_coverage_ring_is_an_error() {
     let mut w = header(201);
@@ -499,9 +498,8 @@ fn malformed_coverage_ring_is_an_error() {
     }
 }
 
-/// The coverage records and the M_COVR features say the same thing, so a
-/// cell carrying both must not disagree with itself — the premise the
-/// serving path's coverage-based selection rests on (module docs).
+/// The coverage records and the M_COVR features say the same thing, so a cell
+/// carrying both must not disagree with itself.
 #[test]
 fn covr_records_agree_with_m_covr_features() {
     let mut w = header(201);

@@ -1,7 +1,7 @@
-// The pure rules of mivport editing on the boat: which place actions the
-// account may use (mivport's roles), the badge on a locally changed place,
-// the outbox as the settings panel lists it, and the account's status line.
-// No DOM, no Solid — ./editing.ts and the panels use these.
+// The pure rules of mivport editing: which place actions the account may use
+// (mivport's roles), the badge on a locally changed place, the outbox as the
+// settings panel lists it, and the account's status line. No DOM, no Solid;
+// ./editing.ts and the panels use these.
 
 import type {
   MivportAccount,
@@ -13,7 +13,7 @@ import type {
 // ---------------------------------------------------------------------------
 // Roles and place actions
 
-/** mivport's roles, lowest first (mivport README, "Moderation"). */
+/** mivport's roles, lowest first. */
 export const ROLES = ["contributor", "trusted", "moderator", "admin"] as const;
 
 /** `role` is at least `min`. An unknown role counts as a contributor. */
@@ -90,7 +90,7 @@ export interface LocalBadge {
   hint: string;
 }
 
-/** The badge on a place changed on the boat, or none for a baked one. */
+/** The badge on a locally changed place, or none for a baked one. */
 export function localBadge(local: MivportLocalState | undefined, deleted = false): LocalBadge | undefined {
   switch (local) {
     case "pending":

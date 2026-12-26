@@ -1,14 +1,11 @@
 // Compile the shaders of earlier sessions while the map is still starting.
-//
-// MapLibre compiles a program the first time a layer needs it and waits for
-// the result, so the first frames of a chart (27 programs) stall one by one,
-// just when the workers want answers. The GPU process can do that work on its
-// own time: given the same sources as soon as the context exists, it has them
-// in its program cache when MapLibre asks. Nothing waits on these; a wrong or
-// outdated list costs a little GPU time and fades out of memory.
-//
+// MapLibre compiles a program the first time a layer needs it and waits for the
+// result, so the first frames of a chart (27 programs) stall one by one. Given
+// the same sources as soon as the context exists, the GPU process has them in
+// its program cache when MapLibre asks. Nothing waits on these; an outdated
+// list costs a little GPU time.
 // The whole session is remembered, not just its start: a program first needed
-// at another zoom used to stall the chart mid-gesture, every session again.
+// at another zoom would otherwise stall the chart mid-gesture.
 
 import type { Map as MLMap } from "maplibre-gl";
 import { remember, remembered } from "../bootMemory";
@@ -26,8 +23,10 @@ const KEY = "shaders";
 const SETTLED_MS = 10_000;
 /** Write the list this long after the last new program: never mid-gesture. */
 const SAVE_MS = 5_000;
-/** Forget a program nobody has needed for this many sessions, and never keep
- * more than MAX (the boat's few themes and zooms need ~50). */
+/**
+ * Forget a program nobody has needed for this many sessions, and never keep
+ * more than MAX (a few themes and zooms need ~50).
+ */
 const MAX_UNUSED = 8;
 const MAX = 120;
 

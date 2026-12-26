@@ -1,20 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The notices SOURCE catalog: which publishers' notices a dataset can
-hold, and the regions each one offers.
+"""The notices source catalog: which publishers' notices a dataset can hold, and the
+regions each one offers.
 
-A notices dataset names one source (``DatasetConfig.implementation``) and a
-subset of its regions (``params.regions``). Regions are a publisher's own
-areas of responsibility, not bounding boxes — Niord files every message
-under an area tree rooted at a country — so they are this catalog's ids,
-not ``Config.regions`` entries. Adding a country later (a Swedish or German
-source, should one ever publish a machine-readable feed — efs.md §1.1 found
-none today) is a new :class:`NoticeSource` here plus its fetcher; the
-Datasets tab reads ``GET /notices/sources`` and needs no change.
+A notices dataset names one source (``DatasetConfig.implementation``) and a subset
+of its regions (``params.regions``). Regions are a publisher's own areas of
+responsibility, not bounding boxes, so they are this catalog's ids, not
+``Config.regions`` entries. A new country is a new :class:`NoticeSource` here plus
+its fetcher.
 
-Faroe Islands: Niord has a Faroe area (``urn:mrn:iho:country:fo``) but no
-messages in it — none in any public domain's feed, and the message search
-for that area returned 0 hits (checked 2026-10-03) — so it is not offered: a
-region that can only ever be empty would read as "covered" when it is not.
+The Faroe Islands are left out: Niord has the area (``urn:mrn:iho:country:fo``) but
+no messages in it, and an always empty region would read as "covered".
 """
 
 from __future__ import annotations

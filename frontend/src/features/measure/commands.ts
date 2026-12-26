@@ -1,6 +1,6 @@
-// The measure feature's `M` launcher — moved from `chrome/commands.ts` since a
-// mode's launcher belongs to the feature that owns the mode; the composition
-// root fans it in via `featureCommands`, closing over the shared `CommandDeps`.
+// The measure feature's `M` launcher. A mode's launcher belongs to the feature
+// that owns the mode; the composition root fans it in via `featureCommands`,
+// closing over the shared `CommandDeps`.
 
 import { defineCommand, type Command } from "../../core/chrome/command";
 import type { CommandDeps } from "../../core/chrome/commands";

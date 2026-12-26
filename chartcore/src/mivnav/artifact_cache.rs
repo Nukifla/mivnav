@@ -1,59 +1,22 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! A process-global cache of one opened `.mivnav`, keyed on
-//! `(path, chart-set identity)`.
+//! A process-global cache of one opened `.mivnav`, keyed on `(path, chart-set identity,
+//! key)`.
 //!
-//! # Why this exists
+//! A national artifact is gigabytes, so it is opened once, its tile lattice decoded
+//! once, and each band, the hazard rings and the semantics decoded at most once and
+//! shared behind an [`Arc`]. A rebuild publishes at the same path with a new
+//! `dir_sequence`, so the key changes and the old [`OpenArtifact`] drops.
 //!
-//! The served `"mivnav"` path ([`crate::python`]'s `topology_from_artifact`)
-//! used to call [`ArtifactReader::from_file`] — a full owned
-//! `std::fs::read` of the whole artifact — then [`super::persist::load_region`] and
-//! [`super::persist::load_band`] on **every** `/routing/plan` request. On the one small
-//! fixture that was 7× faster than rebuilding the region; on a real
-//! national set the artifact is gigabytes and the measurement (see
-//! `MIVNAV_ARTIFACT_TODO.md`, "What's explicitly NOT proven" item 2) put
-//! it at ~2 s and ~6 GB resident **per request**. §0's whole promise is
-//! an `O(1)` load, not an `O(region)` one.
+//! Only what a query reads is decoded: [`load_region_lattice`] (tiles and stitch) and
+//! [`load_band_for_query`] (portals, shortcuts, landmarks, component count), not the
+//! per-cell columns or labels. The per-cell columns a query needs are read in place:
+//! from the mmap for a plaintext file, through the sealed reader's bounded block cache
+//! for a sealed one.
 //!
-//! This module makes the load `O(1)` in the steady state: the file is
-//! opened once per `(path, identity, key)`, its tile lattice decoded
-//! once, and each band / the hazard rings / the semantics decoded at most
-//! once and then shared behind an [`Arc`]. A rebuild publishes at the same
-//! path with a new `dir_sequence`, so the key changes, the miss reloads,
-//! and the old [`OpenArtifact`] (and its file) drops.
-//!
-//! # Resident memory
-//!
-//! Only what a query reads is decoded: [`load_region_lattice`] (tiles +
-//! stitch, NOT the per-cell `flags`/`depth_*` columns) and
-//! [`load_band_for_query`] (portals, shortcuts, landmarks and the
-//! component COUNT, NOT the per-cell component labels). On the national
-//! DK artifact (~9.7×10⁸ cells) the full decode was ~4.8 GB of region
-//! columns plus ~3.9 GB per cached band on top of a 4.9 GB owned file
-//! buffer — enough for the OOM killer on a 16 GB desktop, and impossible
-//! on the Pi. The per-cell columns a query does read
-//! ([`OpenArtifact::depth_min_at`], [`OpenArtifact::surely_navigable_cell`])
-//! are read in place: from the mmap for a plaintext file (reclaimable
-//! page cache), through the sealed reader's bounded block cache
-//! ([`super::sealed::DEFAULT_CACHE_BYTES`], 32 MiB) for a sealed one.
-//!
-//! # What it deliberately does NOT do yet
-//!
-//! - **No config byte-budget.** Capacity is one artifact plus
-//!   [`MAX_CACHED_BANDS`] decoded bands; with the per-cell labels gone a
-//!   band is portals + shortcuts + landmarks, small next to the old
-//!   footprint.
-//!
-//! # Staleness
-//!
-//! [`get`] runs §19's [`ArtifactReader::staleness`] against
-//! [`ArtifactVersions::CURRENT`] before caching, and returns the same
-//! human string the direct path did on a stale or unreadable file — so
-//! the caller's rebuild-and-say-why fallback is unchanged. Only a
-//! artifact that is present, structurally sound, and NOT stale is ever
-//! cached, which means a cached [`OpenArtifact`] for a key is always safe
-//! to serve for that key.
+//! [`get`] runs [`ArtifactReader::staleness`] before caching, so a cached artifact is
+//! always safe to serve for its key.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -69,29 +32,19 @@ use super::persist::{load_band_for_query, load_hazard_rings, load_region_lattice
 use super::sealed::ArtifactKey;
 use super::{BandTopology, BuiltRegion};
 
-/// How many decoded [`BandTopology`]s one [`OpenArtifact`] keeps. The
-/// band ladder has ten rungs but a given vessel's draft selects one; a
-/// boat that changes its configured draft a few times still only touches
-/// a handful. When full, the OLDEST decoded band is dropped (FIFO), one
-/// at a time — a workload that cycles more than this many distinct bands
-/// keeps re-decoding the evicted ones, but never thrashes the whole set.
+/// How many decoded [`BandTopology`]s one [`OpenArtifact`] keeps. A vessel's draft
+/// selects one of the ten rungs, so a few are enough. The oldest is dropped first.
 pub const MAX_CACHED_BANDS: usize = 6;
 
-/// Take a lock, recovering the guard if a previous holder panicked. The
-/// cache protects only a capacity-one slot and a short band list — there
-/// is nothing an interrupted write can leave half-consistent — and a
-/// poisoned mutex here would otherwise turn every later `/routing/plan`
-/// into a panic across the pyo3 boundary with no rebuild fallback.
+/// Take a lock, recovering the guard if a previous holder panicked. An interrupted write
+/// cannot leave the slot or band list half-consistent, and a poisoned mutex would make
+/// every later request panic.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// One opened, staleness-checked `.mivnav`: the file opened once,
-/// the tile lattice decoded once, bands / hazard rings / semantics
-/// decoded lazily and shared.
-///
-/// `Debug` prints only shapes and counts, never the gigabyte payload —
-/// [`ArtifactReader`]'s own `Debug` already elides its bytes.
+/// One opened, staleness-checked `.mivnav`. `Debug` prints only shapes and counts, never
+/// the payload.
 #[derive(Debug)]
 pub struct OpenArtifact {
     /// Owns the file: memory-mapped (plaintext) or sealed (pread +
@@ -168,14 +121,11 @@ impl OpenArtifact {
             .map(u16::from_le_bytes)
     }
 
-    /// Is cell `global` DEFINITELY deep enough for `draft_dm` — no
-    /// blocking flag, and its shallowest charted depth (`depth_min`) at
-    /// least `draft_dm`? Stricter than the band labelling (`depth_max`) on
-    /// purpose: it is what [`super::straighten_polyline`] cuts corners
-    /// across, and a straight line through "may be deep enough" water
-    /// (DRVAL1 short, DRVAL2 enough) drags the fine search through it.
-    /// Read in place from the columns. `false` for a missing column, an
-    /// out-of-range index, or a read that fails.
+    /// Is cell `global` definitely deep enough for `draft_dm`: no blocking flag, and
+    /// `depth_min` at least `draft_dm`? Stricter than the band labelling (`depth_max`),
+    /// because [`super::straighten_polyline`] cuts corners across it and must not draw a
+    /// line through water that only may be deep enough. `false` for a missing column, an
+    /// out-of-range index, or a failed read.
     pub fn surely_navigable_cell(&self, global: usize, draft_dm: u16) -> bool {
         use super::format::DEPTH_NO_COVERAGE;
         let (Some([f]), Some(depth_min)) = (
@@ -189,16 +139,11 @@ impl OpenArtifact {
             && super::bands::navigable_dm(f, depth_min, draft_dm)
     }
 
-    /// The topology for one band of [`super::BAND_LADDER_M`], decoded on
-    /// first use and shared after. `Err` carries the same
-    /// `"artifact band N is unusable: …"` string the direct
-    /// [`super::persist::load_band`] path produced.
+    /// The topology for one band of [`super::BAND_LADDER_M`], decoded on first use and
+    /// shared after.
     pub fn band(&self, band_index: u8) -> Result<Arc<BandTopology>, String> {
-        // Held across the decode: `load_band` on this fixture is a few
-        // ms, the whole point of the artifact is that a request does NOT
-        // pay a region-scale decode, and serialising two first-touches of
-        // the SAME band is strictly better than both allocating a full
-        // `u32` component column at once on a memory-tight Pi.
+        // Held across the decode, so two first uses of the same band do not both
+        // allocate it.
         let mut bands = lock(&self.bands);
         if let Some((_, b)) = bands.iter().find(|(i, _)| *i == band_index) {
             return Ok(Arc::clone(b));
@@ -214,14 +159,11 @@ impl OpenArtifact {
         Ok(decoded)
     }
 
-    /// §12.4 pre-clipped HARD hazard rings, decoded on first use. Empty
-    /// for an artifact written before the `HazardRings` section existed —
-    /// not corruption, not staleness ([`load_hazard_rings`]' own docs);
-    /// the caller re-derives from the request's cells. A genuine decode
-    /// error (a structurally broken `HazardRings` section in an
-    /// otherwise-sound file) is logged once and then also treated as
-    /// empty — the route itself still comes from the fine search + §16
-    /// exact verification, which never read this file.
+    /// Pre-clipped hard hazard rings, decoded on first use. Empty for an artifact
+    /// without the `HazardRings` section, which is not staleness
+    /// ([`load_hazard_rings`]); the caller then derives them from the request's cells. A
+    /// decode error is logged once and also treated as empty, which is safe because the
+    /// fine search and its exact verification never read this section.
     pub fn hazard_rings(&self) -> Arc<Vec<Vec<WorldXy>>> {
         Arc::clone(self.hazard_rings.get_or_init(|| {
             Arc::new(match load_hazard_rings(&self.reader) {
@@ -237,10 +179,9 @@ impl OpenArtifact {
         }))
     }
 
-    /// §11 directional / buoyage semantics, decoded on first use. Empty
-    /// for an artifact predating the `Semantics` section — same
-    /// not-staleness rule as [`Self::hazard_rings`], and a real decode
-    /// error is likewise logged once and treated as "no rules".
+    /// Directional and buoyage semantics, decoded on first use. Empty for an artifact
+    /// without the `Semantics` section; a decode error is logged once and treated as "no
+    /// rules".
     pub fn semantics(&self) -> Arc<DirectionalSemantics> {
         Arc::clone(self.semantics.get_or_init(|| {
             Arc::new(match load_semantics(&self.reader) {
@@ -292,27 +233,18 @@ pub fn clear() {
     *lock(cache()) = None;
 }
 
-/// The opened, staleness-checked artifact for `path` under `identity`,
-/// from cache when the last opened one matches, otherwise read and
-/// decoded now and cached.
+/// The opened, staleness-checked artifact for `path` under `identity`: from cache when
+/// it matches, otherwise opened now and cached.
 ///
-/// `key`: the machine key a sealed artifact is opened with — given, the
-/// file must be sealed; `None`, it must be plaintext (see
-/// [`ArtifactReader::open`]).
+/// `key`: the machine key a sealed artifact is opened with. Given, the file must be
+/// sealed; `None`, it must be plaintext (see [`ArtifactReader::open`]).
 ///
-/// `Err` is the human string for "never built" / "unreadable" /
-/// "sealed and no key" / "$COMPONENT is stale" — the exact text the
-/// direct-read path returned, so the caller's fallback-and-explain
-/// behaviour does not change.
+/// `Err` is a message for the user: never built, unreadable, sealed without a key, or
+/// stale.
 ///
-/// The cache lock is held across the read+decode of a miss. That is
-/// seconds on a national artifact and it blocks a concurrent request for
-/// a *different* key — but `"mivnav"` routing is a sailor planning a
-/// route, not a hot path, there is one chart set per boat, and the
-/// alternative (decode outside the lock) lets N concurrent cold-cache
-/// requests each decode the region at once, which is the exact memory
-/// spike this cache exists to remove. Serialising the rare cold open is
-/// the safe trade.
+/// The cache lock is held across a miss. That can take seconds on a national artifact,
+/// but lets concurrent cold requests share one decode instead of each allocating its
+/// own.
 pub fn get(
     path: &Path,
     identity: ChartSetIdentity,
@@ -327,8 +259,8 @@ pub fn get(
         }
     }
     CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
-    // Let go of the previous artifact BEFORE opening the next: two
-    // national lattices resident at once is exactly the spike to avoid.
+    // Let go of the previous artifact before opening the next, so two are never resident
+    // at once.
     *guard = None;
     let art = Arc::new(open(path, identity, key)?);
     *guard = Some((cache_key, Arc::clone(&art)));

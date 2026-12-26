@@ -2,10 +2,9 @@
 """The ``themes`` feature's runtime: one :class:`~mivnav.features.themes.
 store.ThemeStore` for the process.
 
-Not a :class:`~mivnav.config.derived.Derived`: there is no themes config
-slice to key a rebuild on, and holding one store across requests is what
-makes the per-request file-stamp check cheap. See
-docs/architecture/themes-runtime-updatable.md.
+Not a :class:`~mivnav.config.derived.Derived`: there is no themes config slice to
+key a rebuild on, and holding one store across requests is what makes the
+per-request file-stamp check cheap.
 """
 
 from __future__ import annotations

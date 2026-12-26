@@ -23,7 +23,7 @@ export interface EncCatalog {
   provider: EncProvider;
   /** NOAA's whole-US catalogue (10 MB): offered last, labelled large. */
   large?: boolean;
-  /** Epoch seconds of the copy on the boat; null if never fetched. */
+  /** Epoch seconds of the server's copy; null if never fetched. */
   fetched_at?: number | null;
 }
 
@@ -36,8 +36,10 @@ export interface EncInstalledSet {
   installed_at: string;
 }
 
-/** Above this the UI asks before downloading (nothing is refused but what
- * does not fit on the boat's disk — the server checks that). */
+/**
+ * Above this the UI asks before downloading (nothing is refused but what does
+ * not fit on the server's disk — the server checks that).
+ */
 export const CONFIRM_BYTES = 1_000_000_000;
 
 export interface EncCatalogList {
@@ -113,7 +115,10 @@ export interface EncFilter {
   boxes: readonly BBox[] | null;
   /** Usage band ("1".."6"), "" = every band. */
   band: string;
-  /** "installed" = only what is on the boat; "updates" = only those with a newer version. */
+  /**
+   * "installed" = only what is installed; "updates" = only those with a newer
+   * version.
+   */
   show: "all" | "installed" | "updates";
 }
 

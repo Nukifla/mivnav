@@ -1,17 +1,15 @@
 /**
- * The ENC split into GROUPS, proved end-to-end through the style generator.
- *
- *  (a) groupForLayer maps every draw-order band to its group, and the `-snd`
- *      hazard soundings ride "Soundings" despite sharing the hazard band;
- *  (b) buildStyle stamps each chart layer with its group metadata (the runtime
- *      reorder pass reads this back);
- *  (c) a group at opacity 1 + visible emits BYTE-IDENTICAL paint — no wrapper,
- *      no visibility — so the default style is unchanged;
- *  (d) group opacity MULTIPLIES into the layer's own opacity (composing with the
- *      SCAMIN fade / land wash rather than clobbering it), and an absent key
- *      takes the group opacity directly;
- *  (e) group visibility off forces `layout.visibility: "none"`;
- *  (f) coerceEncGroups is a total field-by-field coercer.
+ * The ENC split into groups, end-to-end through the style generator.
+ * - groupForLayer maps every draw-order band to its group, and the `-snd`
+ *   hazard soundings belong to "Soundings" despite sharing the hazard band.
+ * - buildStyle stamps each chart layer with its group metadata, which the
+ *   runtime reorder pass reads back.
+ * - A group at opacity 1 + visible emits unchanged paint.
+ * - Group opacity multiplies into the layer's own opacity (composing with the
+ *   SCAMIN fade / land wash), and an absent key takes the group opacity
+ *   directly.
+ * - Group visibility off forces `layout.visibility: "none"`.
+ * - coerceEncGroups is a total field-by-field coercer.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -90,8 +88,8 @@ describe("(c) opacity 1 + visible is byte-identical", () => {
     const layers = buildStyle([set], DEFAULT_SETTINGS).layers.filter((l) => l.id.startsWith("chart-dk-"));
     for (const l of layers) {
       const vis = (l as { layout?: Record<string, unknown> }).layout?.visibility;
-      // DEPCNT etc. never carry a `none`; only the setting-gated ones might, and
-      // all those settings are ON in DEFAULT_SETTINGS.
+      // DEPCNT etc. never carry a `none`; only the setting-gated ones might,
+      // and all those settings are on in DEFAULT_SETTINGS.
       expect(vis === "none").toBe(false);
     }
   });
@@ -106,7 +104,7 @@ describe("(d) group opacity multiplies, composing with existing paint", () => {
   test("a present numeric opacity is multiplied, not clobbered (LNDARE fill-opacity 1)", () => {
     const s = withGroups(patch(DEFAULT_ENC_GROUPS, "fills", { opacity: 0.5 }));
     const paint = (layerOf(s, "chart-dk-lndare") as { paint: Record<string, unknown> }).paint;
-    // LNDARE ships fill-opacity 1 (showOsmOnLand off) — the group multiplies in.
+    // LNDARE ships fill-opacity 1 (showOsmOnLand off); the group multiplies in.
     expect(paint["fill-opacity"]).toEqual(["*", 0.5, 1]);
   });
   test("a soundings opacity folds into the SCAMIN-fade text-opacity expression's stops", () => {
@@ -115,15 +113,11 @@ describe("(d) group opacity multiplies, composing with existing paint", () => {
     const outer = paint["text-opacity"] as unknown[];
     expect(outer[0]).toBe("let"); // which MapLibre looks through
     const op = outer.at(-1) as unknown[];
-    // The soundg text-opacity is the scamin-fade interpolate, and MUST STAY a
-    // top-level zoom `interpolate` — MapLibre rejects a "zoom" expression
-    // nested inside another expression (e.g. `["*", 0.4, interpolate(...)]`,
-    // the bug this composition order fixes: layers[N].paint.fill-opacity:
-    // "zoom" expression may only be used as input to a top-level "step" or
-    // "interpolate" expression). So the group opacity folds into EACH STOP's
-    // output instead (scaminFadeOpacity's own `base` parameter), applied
-    // BEFORE the fade is built (chartStyle.ts's `add` composes
-    // applyEncGroup → withScaminFade, not the other way around).
+    // The soundg text-opacity must stay a top-level zoom `interpolate`:
+    // MapLibre rejects a "zoom" expression nested inside another one (e.g.
+    // `["*", 0.4, interpolate(...)]`). So the group opacity folds into each
+    // stop's output (scaminFadeOpacity's `base` parameter), before the fade is
+    // built.
     expect(op[0]).toBe("interpolate");
     expect(op[2]).toEqual(["zoom"]);
     for (let i = 4; i < op.length; i += 2) {
@@ -141,9 +135,9 @@ describe("(e) group visibility off hides the whole group", () => {
     expect(vis).toBe("none");
   });
   test("the soundings group is the SOLE gate — off hides SOUNDG and the hazard -snd", () => {
-    // No `showSoundings` setting exists any more: the `enc:soundings` group
-    // alone drives soundings visibility, and it reaches the cross-band `-snd`
-    // hazard sounding too (groupForLayer maps it to "soundings").
+    // The `enc:soundings` group alone drives soundings visibility, and it
+    // reaches the cross-band `-snd` hazard sounding too (groupForLayer maps it
+    // to "soundings").
     const s = withGroups(patch(DEFAULT_ENC_GROUPS, "soundings", { visible: false }));
     const soundg = (layerOf(s, "chart-dk-soundg") as { layout?: Record<string, unknown> }).layout?.visibility;
     const snd = (layerOf(s, "chart-dk-obstrn-snd") as { layout?: Record<string, unknown> }).layout?.visibility;

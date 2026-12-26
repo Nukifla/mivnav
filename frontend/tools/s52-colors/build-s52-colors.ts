@@ -1,30 +1,20 @@
 /**
- * S-52 colour-table generator: emits src/style/s52Tables.generated.ts.
+ * S-52 colour-table generator: emits src/core/style/s52Tables.generated.ts.
  *
- * The chart's colours are not ours to invent. S-52 ships a <color-table> per
- * palette in chartsymbols.xml, and DAY_BRIGHT/DUSK/NIGHT are three columns of
- * one table — the same token set, three sets of values. This tool transcribes
- * the subset we actually use into the tree so that `style/colors.ts` can hold
- * the *semantics* (what NODTA means, why CANVAS exists) while upstream holds
- * the *values*.
- *
- * WHY GENERATE RATHER THAN HAND-COPY. chartsymbols.xml is a git-ignored fetch
- * cache (tools/s52-colors/.cache/, see .gitignore) — a fresh workspace does
- * not have it, and we do not vendor ochartsng (CLAUDE.md). Hand-copying 69
- * numbers off a file that isn't in the tree leaves no way to check them again;
- * generating them leaves the command in the header. Same pattern as
- * tools/mid-table/build-mid-table.ts -> src/midTable.generated.ts.
+ * S-52 ships a <color-table> per palette in chartsymbols.xml. This tool
+ * transcribes the subset we use into the tree, so `src/core/style/colors.ts`
+ * holds the semantics (what NODTA means, why CANVAS exists) while upstream
+ * holds the values. chartsymbols.xml itself is a git-ignored fetch cache
+ * (tools/s52-colors/.cache/).
  *
  * Source data provenance: ochartsng (GPLv2, github.com/wellenvogel/ochartsng)
- * pinned to UPSTREAM_COMMIT below — the same commit chartcore compiled its
- * symbol names against, so colours and symbology cannot drift apart. Cached in
- * tools/s52-colors/.cache/ (this tool is now the only thing that fetches
- * chartsymbols.xml: the HPGL sprite pipeline that used to share the cache is
- * gone). Set MIVNAV_S57DATA=<dir> to seed from a local clone's s57data/
- * instead of the network.
+ * pinned to UPSTREAM_COMMIT below, the same commit chartcore compiled its
+ * symbol names against, so colours and symbology cannot drift apart. Set
+ * MIVNAV_S57DATA=<dir> to seed from a local clone's s57data/ instead of the
+ * network.
  *
- * Regenerate:  cd frontend && bun run s52-colors
- * Validate:    cd frontend && bun test src/style/colors.test.ts
+ * - Regenerate: cd frontend && bun run s52-colors
+ * - Validate: cd frontend && bun test src/core/style/colors.test.ts
  */
 
 import { existsSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -57,13 +47,14 @@ const OUT_FILE = join(TOOL_DIR, "..", "..", "src", "core", "style", "s52Tables.g
 const XML_FILE = "chartsymbols.xml";
 const UPSTREAM_BASE = `https://raw.githubusercontent.com/wellenvogel/ochartsng/${UPSTREAM_COMMIT}/s57data`;
 
-/** Our palette names -> the S-52 <color-table> each is drawn from.
+/**
+ * Our palette names -> the S-52 <color-table> each is drawn from.
  *
  * DAY_WHITEBACK/DAY_BLACKBACK are the same day palette re-tuned for a display
- * whose *surround* is fixed white or black — a bridge-hardware fact we cannot
- * guess, so they were left out for years. The theming pass turned that into a
- * mariner's own choice instead of a guess: `whiteback`/`blackback` are now
- * selectable themes (`style/colors.ts`), not an unresolved hardware question. */
+ * whose surround is fixed white or black. Which one fits is the mariner's
+ * choice: `whiteback`/`blackback` are selectable themes
+ * (`src/core/style/colors.ts`).
+ */
 const TABLES: { palette: string; table: string }[] = [
   { palette: "day", table: "DAY_BRIGHT" },
   { palette: "dusk", table: "DUSK" },
@@ -73,16 +64,14 @@ const TABLES: { palette: string; table: string }[] = [
 ];
 
 /**
- * The tokens we use, and what each one *means*.
+ * The tokens we use, and what each one means.
  *
- * This map is the manifest twice over: its keys select the subset transcribed
- * out of upstream's ~60-token tables, and its values are the prose emitted as
- * JSDoc onto the generated interface. The split is deliberate — upstream ships
- * numbers, not documentation, so the numbers are generated and the meanings
- * are written here by hand and reviewed like any other prose in the tree.
+ * Its keys select the subset transcribed out of upstream's ~60-token tables,
+ * and its values are emitted as JSDoc onto the generated interface: upstream
+ * ships numbers, not documentation.
  *
  * Keep the order: it is the generated file's order, so a re-run after an
- * upstream bump produces a diff of *values* and nothing else.
+ * upstream bump produces a diff of values and nothing else.
  */
 const DOC: Record<string, string> = {
   NODTA: "No data covered by any chart cell.",
@@ -99,7 +88,7 @@ const DOC: Record<string, string> = {
   CHGRD: "Chart grey (unsurveyed-area edge).",
   CHMGF: "Magenta glow (radar-conspicuous coastline underlay).",
   CHBRN: "Chart brown (shoreline-construction area tint).",
-  LANDF: "Land-structure boundary brown (SILTNK/PRDARE's non-conspicuous LS boundary — a genuinely distinct token from CHBRN, not an alias: checked directly against all 5 upstream <color-table>s before assuming otherwise, unlike TRFCF==CHMGF).",
+  LANDF: "Land-structure boundary brown (SILTNK/PRDARE's non-conspicuous LS boundary — a distinct token from CHBRN, not an alias).",
   CSTLN: "Coastline / shoreline constructions.",
   SNDG1: "Soundings deeper than the safety depth (deemphasized).",
   SNDG2: "Soundings at or shallower than the safety depth.",
@@ -110,11 +99,10 @@ const DOC: Record<string, string> = {
   TRFCD: "Traffic/caution boundary (CTNARE).",
   TRFCF: "Traffic separation zone fill (TSEZNE, AC(TRFCF,3) — ochartsng's AreaRule drops the trailing transparency arg and draws opaque like every other AC(), so this is a plain fill colour, not a wash).",
   OUTLW: "Symbol outline (black on the day palette; light-ring halo).",
-  // The UI-overlay foreground/background pair. Everything above is chart data;
-  // these two are for what is drawn *over* it and is not the chart — AIS
-  // targets above all. They are the only tokens here that invert across the
-  // palettes, and that inversion is the whole reason they are transcribed
-  // rather than hand-picked: see the note on halos in ../../src/layers/aisSymbols.ts.
+  // The UI-overlay foreground/background pair, for what is drawn over the
+  // chart and is not the chart, AIS targets above all. They are the only
+  // tokens here that invert across the palettes: see the note on halos in
+  // ../../src/core/layers/aisSymbols.ts.
   UINFD: "User-info foreground: outlines and labels of overlays that are not chart data (AIS). Inverts — near-black rgb(7,7,7) on day, light grey rgb(43,48,48) at night.",
   UIBCK: "User-info background: the halo behind such an overlay. UINFD's other half, and it inverts with it — near-white rgb(212,234,238) on day, near-black rgb(7,7,7) at night.",
 };

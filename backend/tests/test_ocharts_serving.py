@@ -47,21 +47,12 @@ def ocharts_env(tmp_path: Path):
         sets_dir=sets_dir,
         daemon_dir=tmp_path / "daemon",
         work_dir=tmp_path / "work",
-        # detect directory changes on every access, so the serving tests
-        # below see an out-of-band edit immediately; the rate limiting the
-        # default carries has its own tests (sets_scan_is_rate_limited).
+        # detect directory changes on every access; the default's rate limiting has its
+        # own tests (sets_scan_is_rate_limited).
         rescan_interval=0,
-        # Pin "no S-52 lookup data" explicitly (#P0-S52-AMBIENT) rather than
-        # relying on `_load_s52`'s fallback to `chartcore.s52_default_cache_dir()`
-        # happening to be empty on whoever's machine runs this. That fallback is a
-        # real, git-ignored, machine-local cache (`chartcore ingest --fetch-s52`
-        # populates it once, forever, per the docs) — so this test file silently
-        # depended on nobody ever having run that command on this checkout.
-        # Several tests below (test_etag_versions_on_chart_detail_so_a_declutter_
-        # change_isnt_stale's docstring, _cell_with_landmark's) already assert in
-        # prose that "no S-52 data" holds; this makes it true instead of assumed.
-        # A nonexistent directory makes `_load_s52` fail closed to `self._s52 =
-        # None` without ever touching the ambient cache.
+        # Pin "no S-52 lookup data": the default is `chartcore.s52_default_cache_dir()`,
+        # a cache that may be filled on a developer's machine. With a nonexistent
+        # directory `_load_s52` leaves `self._s52 = None`.
         s52_path=tmp_path / "no-s52-data",
     )
     saved = dict(app.dependency_overrides)
@@ -89,8 +80,8 @@ def test_catalog_entry_shape(ocharts_env) -> None:
     assert entry["tiles"] == "/tiles/oeuSENC-TEST1/{z}/{x}/{y}"
     assert (entry["min_zoom"], entry["max_zoom"]) == (10, 16)
     assert {v["id"] for v in entry["vector_layers"]} >= {"DEPARE", "_nodata"}
-    # #snyzntrn: the frontend style generator's own/union source split keys
-    # on this, unlike a PMTiles entry (test_tiles.py's kind == "pmtiles").
+    # the frontend style generator tells this from a PMTiles entry by its kind
+    # (test_tiles.py's kind == "pmtiles").
     assert entry["kind"] == "ocharts"
 
 
@@ -114,10 +105,10 @@ def test_tile_served_gzipped_and_valid_mvt(ocharts_env) -> None:
 
 
 def test_aid_group_tag_reaches_the_served_tile(tmp_path: Path) -> None:
-    """A lit buoy with a topmark is three co-located S-57 objects; the chartcore
-    derive stamps a shared `aid_group` id on each (co-location fallback here —
-    the OSENC path carries no LNAM_REFS). It must survive tiling into the served
-    tile so the info panel can fold them into one aid."""
+    """A lit buoy with a topmark is three co-located S-57 objects; the chartcore derive
+    stamps a shared `aid_group` id on each (by co-location here, as the OSENC path
+    carries no LNAM_REFS). It must reach the served tile, so the info panel can show
+    them as one aid."""
     from senc_fixture import aid_group_cell
 
     def build(set_dir: Path) -> None:
@@ -161,8 +152,8 @@ def test_empty_tile_404_no_body(ocharts_env) -> None:
     r = client.get(f"/tiles/oeuSENC-TEST1/12/{x}/{y}")
     assert r.status_code == 404
     assert r.content == b""
-    # negative result: no-store, so a transient empty never becomes a durable
-    # per-device hole (the successful tiles keep their no-cache + ETag).
+    # negative result: no-store, so a transient empty tile is never kept (successful
+    # tiles keep their no-cache + ETag).
     assert r.headers["cache-control"] == "no-store"
 
 
@@ -191,30 +182,18 @@ def test_etag_304_and_sequence_bump(ocharts_env) -> None:
 def test_etag_versions_on_chart_detail_so_a_declutter_change_isnt_stale(
     ocharts_env, tmp_path: Path
 ) -> None:
-    """Regression: the tile ETag must fold in the chart_detail SCAMIN bias, or a
-    change to what a tile shows is served stale off the browser cache.
+    """The tile ETag must include the chart_detail SCAMIN bias, or a change in what a
+    tile shows is answered with a 304 from the browser cache.
 
-    The overview tile below carries a VALNMR-gated light that survives at high
-    detail (B=8.0) but is decluttered away at neutral detail (B=1.0). Before this
-    fix the ETag was ``id-sequence`` only — unchanged across bias values — so a
-    client that cached the light-bearing tile revalidated on the same ETag and
-    the server handed back a content-blind 304, keeping the light on screen
-    forever (the "one slider nudge fixes it, next load it's back" bug). The ETag
-    must now differ per bias, and a conditional request carrying the *other*
-    bias's ETag must re-serve rather than 304."""
+    The overview tile below carries a VALNMR-gated light that survives at high detail
+    (B=8.0) but is decluttered away at neutral detail (B=1.0). A conditional request
+    carrying the other bias's ETag must be served again."""
     client, service, _ = ocharts_env
 
-    # `derive::lights` computes the VALNMR-derived SCAMIN gate independent of
-    # S-52, but chartcore's final `derive::scamin` pass only *publishes* a
-    # feature's gate onto the tile once S-52 lookup data resolves it as
-    # non-exempt — with no lookup data nothing is gated at all (see
-    # `scamin_needs_lookup_data` in chartcore's derive tests), which is also why
-    # `ocharts_env`'s "no S-52 lookup data" warning is normally harmless (only
-    # ATON symbols go unresolved). This test specifically exercises the SCAMIN
-    # bias, so it needs that gate to actually reach the wire: load a minimal
-    # LIGHTS lookup (mirrors test_ocharts_s52.py's synthetic LUPS_XML) and drop
-    # the cell cache so the already-decoded (S-52-less) fixture cells are
-    # re-derived against it.
+    # chartcore's `derive::scamin` pass publishes a feature's gate onto the tile only
+    # once S-52 lookup data shows it is not exempt. This test needs that gate, so load a
+    # minimal LIGHTS lookup (like test_ocharts_s52.py's LUPS_XML) and drop the cell
+    # cache, so the fixture cells are derived again with it.
     s52_file = tmp_path / "chartsymbols.xml"
     s52_file.write_text(
         '<lookups><lookup id="1" RCID="1" name="LIGHTS"><type>Point</type>'
@@ -225,13 +204,10 @@ def test_etag_versions_on_chart_detail_so_a_declutter_change_isnt_stale(
     service._s52 = chartcore.S52.load(str(s52_file))
     service.cells.clear()
 
-    # The light's gate is `SCAMIN_PER_NM(60000) * VALNMR(20)` = 1:1,200,000, and
-    # the drop compares it against the scale the tile is DISPLAYED at
-    # (`RENDER_SCALE_DENOM_Z0/2^z`, #kyxkoonq): z7 shows 1:2,184,000 — coarser,
-    # so the light is decluttered at B=1 — while z8 shows 1:1,092,000, finer, so
-    # the light survives there and the bias would make no difference. z7 is the
-    # overview zoom where the gate actually bites now (it was z8 before the
-    # render-denominator fix, when the gate believed z8 was 1:2,184,000).
+    # The light's gate is `SCAMIN_PER_NM(60000) * VALNMR(20)` = 1:1,200,000, compared
+    # with the scale the tile is displayed at (`RENDER_SCALE_DENOM_Z0/2^z`): z7 shows
+    # 1:2,184,000, coarser, so the light is dropped at B=1; z8 shows 1:1,092,000, where
+    # it survives anyway.
     x, y = tile_of(54.1, 11.1, 7)
     url = f"/tiles/oeuSENC-TEST1/7/{x}/{y}"
 
@@ -241,9 +217,8 @@ def test_etag_versions_on_chart_detail_so_a_declutter_change_isnt_stale(
     assert "LIGHTS" in chartcore.tile_layers(hi.content)
     etag_hi = hi.headers["etag"]
 
-    # Drop to neutral detail and revalidate carrying the high-detail ETag, as a
-    # browser holding the cached light-bearing tile would. It must NOT 304 — the
-    # tile now declutters to empty, and the client has to see that.
+    # Drop to neutral detail and revalidate with the high-detail ETag, as a browser
+    # holding the cached tile would. The tile is now empty, so this must not be a 304.
     service.chart_detail = 1.0
     reserved = client.get(
         url, headers={"if-none-match": etag_hi, "accept-encoding": "identity"}
@@ -251,7 +226,7 @@ def test_etag_versions_on_chart_detail_so_a_declutter_change_isnt_stale(
     assert reserved.status_code != 304
     etag_lo = reserved.headers["etag"]
     assert etag_lo != etag_hi  # ETag versions on the bias
-    assert reserved.content != hi.content  # and the bytes genuinely changed
+    assert reserved.content != hi.content  # and the bytes changed
 
     # Revalidation still works when nothing changed: the *matching* current ETag
     # short-circuits to 304.
@@ -261,12 +236,9 @@ def test_etag_versions_on_chart_detail_so_a_declutter_change_isnt_stale(
 def test_etag_versions_on_tile_schema_so_a_derive_change_isnt_stale(
     ocharts_env,
 ) -> None:
-    """Regression: the tile ETag must fold in TILE_SCHEMA_VERSION, bumped by hand
-    when chartcore's tile bytes change for the same SENC input (a derive/tiling
-    change). `sequence` bumps only on chart-set reinstall, so without the schema
-    token such a change would be served stale to every existing client. A
-    conditional request carrying an ETag from a different schema version must
-    re-serve, not 304."""
+    """The tile ETag must include TILE_SCHEMA_VERSION, which is bumped by hand when
+    chartcore's tile bytes change for the same SENC input. `sequence` only changes on a
+    chart-set reinstall, so without it clients would keep stale tiles."""
     client, _, _ = ocharts_env
     x, y = tile_of(54.1, 11.1, 12)
     url = f"/tiles/oeuSENC-TEST1/12/{x}/{y}"
@@ -311,12 +283,9 @@ def test_delete_unknown_set_404(ocharts_env) -> None:
 
 # ---- scan rate limiting: the tile path must not re-stat the set per request --
 #
-# `get()` is on the tile path and MapLibre fires a viewport of tile requests at
-# once. Change detection is a stat per cell file under a global lock (~9 ms for
-# a 664-file national set, pure Python so it neither parallelizes nor overlaps),
-# which put that cost serialized in front of every tile — cache hits and 304s
-# included. These pin the rate limiting that fixed it, and the freshness it is
-# still required to preserve.
+# `get()` is on the tile path, and MapLibre asks for a viewport of tiles at once. Change
+# detection is a stat per cell file under a global lock (~9 ms for a 664-file set), so
+# it is rate limited. These tests pin the limit and the freshness it must preserve.
 
 
 def _counting_store(sets_dir: Path, **kw):
@@ -388,14 +357,9 @@ def test_unchanged_set_is_not_re_headered_on_rescan(ocharts_env) -> None:
 
 # ---- a header read that failed is not a cached fact ------------------------
 #
-# The other half of "the plotter is chartless forever", and the half no client
-# retry can reach: a header read that fails (the daemon still starting, busy,
-# or bounced) yields a set with fewer cells — or none at all — and the result
-# used to be cached against the directory's sequence. That sequence is the
-# directory's mtime, which does not move when the daemon comes back, so the
-# set stayed crippled or invisible until the next install, delete or restart,
-# and /catalog served the survivors as a normal 200 with no hint that anything
-# was missing. A cell that read is a fact; a cell that failed to read is not.
+# A header read can fail while the daemon is starting or busy, giving a set with missing
+# cells. That result must not be cached against the directory's sequence: the sequence
+# is the directory's mtime, which does not change when the daemon comes back.
 
 
 def _flaky_store(sets_dir: Path, down: list[bool], **kw):
@@ -415,11 +379,9 @@ def _flaky_store(sets_dir: Path, down: list[bool], **kw):
 
 
 def test_set_hidden_by_a_transient_header_failure_comes_back(ocharts_env) -> None:
-    """The daemon is down when the first scan lands: every cell fails, the set
-    has nothing to chart with, and /catalog skips it entirely. When the daemon
-    returns the set must come back on its own — the directory has not changed,
-    so nothing else will ever bring it back, and a client retry gets the same
-    confident 200 saying the boat has no charts."""
+    """The daemon is down at the first scan: every cell fails and /catalog skips the
+    set. When the daemon returns the set must come back on its own, although the
+    directory has not changed."""
     _, _, set_dir = ocharts_env
     down = [True]
     store, _ = _flaky_store(set_dir.parent, down, rescan_interval=0)
@@ -435,8 +397,8 @@ def test_set_hidden_by_a_transient_header_failure_comes_back(ocharts_env) -> Non
 
 
 def test_partial_header_failure_recovers_the_missing_cell(ocharts_env) -> None:
-    """Half a set is worse than none of it: the chart draws, so nothing looks
-    wrong, and the cells that failed are simply not on it."""
+    """With half a set the chart draws and nothing looks wrong, but the cells that
+    failed are missing."""
     _, _, set_dir = ocharts_env
     store, _ = _flaky_store(set_dir.parent, [False], rescan_interval=0)
 
@@ -457,9 +419,8 @@ def test_partial_header_failure_recovers_the_missing_cell(ocharts_env) -> None:
 
 
 def test_retry_costs_only_the_cells_that_failed(ocharts_env) -> None:
-    """The retry must not re-read the whole set: on the 391-cell national set
-    that would be exactly the rescan cost this store's rate limiting exists to
-    avoid, paid every interval for one permanently broken cell."""
+    """The retry must not re-read the whole set, or one permanently broken cell would
+    cost a full rescan every interval."""
     _, _, set_dir = ocharts_env
     store, calls = _flaky_store(set_dir.parent, [False], rescan_interval=0)
 
@@ -474,43 +435,27 @@ def test_retry_costs_only_the_cells_that_failed(ocharts_env) -> None:
     calls.clear()
     for _ in range(5):
         store.sets()
-    # Five rescans, five reads: the one cell still failing. The cell that read
-    # once is never asked again while the sequence holds.
+    # Five rescans, five reads: only the cell that is still failing.
     assert [p.name for p in calls] == ["OC-TEST-2.senc"] * 5
 
 
 # ---- per-zoom cell selection (_cut_tile) -----------------------------------
 #
-# A cell's zoom band (chartcore.zoom_range_for_scale) answers "which zooms is
-# this compilation scale good for" — the question the *pre-baking* path asks,
-# where the archive declares one maxzoom and MapLibre overzooms past it
-# client-side. The on-demand path must not reuse the band's upper end as
-# "which cells may serve this tile": a set advertises a single max_zoom (the
-# max over its cells), so the client asks for zooms finer than most cells'
-# bands, and gating on the band makes those cells contribute *nothing* there
-# instead of being overzoomed. Measured on the Danish national set (391
-# cells): inland Jutland is charted only by the 1:1,500,000 general cell
-# (band z3-z9), so every tile over it at z10+ came back with no features;
-# open water charted only at 1:90000/1:180000 went blank at z14+.
+# A cell's zoom band (chartcore.zoom_range_for_scale) says which zooms its compilation
+# scale is good for. Pre-baking uses it, where MapLibre overzooms past the archive's
+# maxzoom. On-demand serving must not use the band's upper end to pick cells: a set
+# advertises one max_zoom (the max over its cells), so the client asks for zooms finer
+# than most cells' bands. An area charted only by a 1:1,500,000 cell (band z3-z9) would
+# be empty from z10 on.
 
 
 def _cell_with_landmark(path: Path, name: str, scale: int, bounds, lat, lon, label: str):
     """A cell of `scale` spanning `bounds` with one named LNDMRK (landmark) point.
 
-    These are *cell-selection* tests: the probe only has to answer "did this
-    cell's content reach the tile", so it must survive on selection alone and
-    never be second-guessed by SCAMIN. These fixtures configure no S-52 lookup
-    data, so `derive::scamin` is inert (it early-returns without S-52, which is
-    the *publish* step — the light forms' VALNMR-derived gate is still computed
-    independent of S-52 in `derive::lights`, but with no S-52 data it is never
-    turned into a `scamin` tile tag, so a light would NOT actually be dropped
-    here). The probe is still a *named* class that is NOT a light, on general
-    principle — it is not stripped of its info tags at the tile level either:
-    LNDMRK carries OBJNAM through the cut (unlike LNDARE, which is render-only
-    now: #IAP-STRIP-LNDARE-BACKEND drops its OBJNAM). A landmark point then
-    stays present at every overview zoom these tests query — including the
-    coarsest (z3/z4/z9) — without depending on SCAMIN behaviour at all.
-    """
+    The cell-selection tests only ask whether this cell's content reached the tile, so
+    the probe must not depend on SCAMIN. Without S-52 lookup data `derive::scamin` is
+    inert, and LNDMRK is a named, non-light class that keeps its OBJNAM through the cut
+    (LNDARE does not), so it is present at every zoom these tests query. """
     from senc_fixture import ATT_OBJNAM, OBJ_LNDMRK, SencWriter
 
     w, s, e, n = bounds
@@ -543,11 +488,8 @@ def _serving_env(tmp_path: Path, build, **service_kwargs):
     from mivnav.charts.store import ChartStore
     from mivnav.features.ocharts.service import OchartsService
 
-    # Pin "no S-52 lookup data" explicitly (#P0-S52-AMBIENT) — see the matching
-    # comment on `ocharts_env`. `_cell_with_landmark`'s docstring already claims
-    # "these fixtures configure no S-52 lookup data"; this is what makes that
-    # true rather than an ambient-cache accident. A caller may still override via
-    # `service_kwargs` (none currently do).
+    # No S-52 lookup data, as in `ocharts_env`. A caller may override it via
+    # `service_kwargs`.
     kwargs = {"s52_path": tmp_path / "no-s52-data", **service_kwargs}
     service = OchartsService(
         sets_dir=sets_dir,
@@ -562,15 +504,9 @@ def _serving_env(tmp_path: Path, build, **service_kwargs):
     saved = dict(app.dependency_overrides)
     app.dependency_overrides[get_store] = lambda: ChartStore(tmp_path / "empty-pmtiles")
     app.dependency_overrides[get_service] = lambda: service
-    # try/finally, not bare code after the yield: callers that manually
-    # `next(gen)` then `gen.close()` (rather than exhausting the generator)
-    # send GeneratorExit AT the yield, which unwinds straight past
-    # unprotected cleanup code — leaking this override into every later
-    # test in the session (they share the same `app` singleton). Found via
-    # a full-suite run: test_tiles.py/test_robustness.py's session-scoped
-    # `client` fixture started seeing a stale two-set override from
-    # `_two_set_env` (below, same bug) once a test using it ran first in
-    # file order — undiagnosed until now (tpkonpry).
+    # try/finally, not bare code after the yield: callers that `next(gen)` then
+    # `gen.close()` raise GeneratorExit at the yield. Without the finally the override
+    # would leak into every later test, as they share the `app` singleton.
     try:
         with TestClient(app) as client:
             yield client, service
@@ -580,7 +516,7 @@ def _serving_env(tmp_path: Path, build, **service_kwargs):
 
 
 # A general cell blanketing a region (the only chart over "inland"), plus one
-# harbour-scale cell in a corner of it — the Danish set's shape in miniature.
+# harbour-scale cell in a corner of it.
 GENERAL = (1_500_000, (8.0, 54.0, 13.0, 58.0))  # band z3-z9
 HARBOUR = (4_000, (10.60, 57.70, 10.66, 57.76))  # band z10-z16
 INLAND = (56.3, 9.6)  # only the general cell charts this
@@ -597,8 +533,8 @@ def zoom_env(tmp_path: Path):
         _cell_with_landmark(set_dir / "HARB.senc", "HARB", HARBOUR[0], HARBOUR[1],
                          *PORT, "harbour-port")
 
-    # The gate's mechanism at a headroom of 4, pinned rather than read from
-    # DEFAULT_OVER_ZOOM (the boat runs 8), so these tests keep their edges.
+    # A headroom of 4, pinned rather than read from DEFAULT_OVER_ZOOM, so these tests
+    # keep their edges.
     yield from _serving_env(tmp_path, build, over_zoom=4, under_zoom=4)
 
 
@@ -608,10 +544,8 @@ def _landmark_names(content: bytes) -> list[str]:
 
 @pytest.mark.parametrize("z", [9, 10, 12, 14, 16])
 def test_general_cell_serves_zooms_past_its_own_band(zoom_env, z: int) -> None:
-    """The reported hole: at z10+ the only cell charting inland Jutland is
-    the 1:1.5M general one, whose band stops at z9. Gating on the band's
-    upper end left a rectangular region of empty tiles under the OSM
-    basemap; overzooming the cell is what a plotter must do instead."""
+    """Inland, the only chart is the 1:1.5M general cell, whose band stops at z9. From
+    z10 on it must be overzoomed, not leave empty tiles."""
     client, _ = zoom_env
     x, y = tile_of(*INLAND, z)
     r = client.get(f"/tiles/oeuSENC-ZOOM/{z}/{x}/{y}")
@@ -620,8 +554,8 @@ def test_general_cell_serves_zooms_past_its_own_band(zoom_env, z: int) -> None:
 
 
 def test_harbour_cell_not_regressed_at_its_own_zoom(zoom_env) -> None:
-    """The opposite failure: a harbour at z16 must still get its harbour
-    plan, and the general cell must merge *under* it (coarse-to-detailed)."""
+    """A harbour at z16 must still get its harbour plan, and the general cell must merge
+    under it (coarse-to-detailed)."""
     client, _ = zoom_env
     x, y = tile_of(*PORT, 16)
     r = client.get(f"/tiles/oeuSENC-ZOOM/16/{x}/{y}")
@@ -632,19 +566,12 @@ def test_harbour_cell_not_regressed_at_its_own_zoom(zoom_env) -> None:
 
 @pytest.fixture()
 def crowded_env(tmp_path: Path):
-    """One general cell plus more same-band cells than MAX_CELLS_PER_TILE,
-    all inside a single overview tile.
+    """One general cell plus more same-band cells than MAX_CELLS_PER_TILE, all inside a
+    single overview tile.
 
-    They are 1:90000 (native z13, so within the serving headroom of z10)
-    rather than harbour plans, because harbour plans no longer reach an
-    overview tile at all — that is what DEFAULT_OVER_ZOOM does, and
-    it is tested separately below. This fixture is about the cap, which now
-    only bites within a band the zoom is genuinely asking for.
-
-    The count tracks MAX_CELLS_PER_TILE: the point is a tile that crowds the
-    cap, and the cap moved to 16 when it turned out 8 was dropping real
-    chart at z9 on the Danish set.
-    """
+    They are 1:90000 (native z13, within the serving headroom of z10) because
+    DEFAULT_OVER_ZOOM keeps harbour plans off an overview tile; that is tested
+    separately below. """
 
     def build(set_dir: Path) -> None:
         _cell_with_landmark(set_dir / "GEN.senc", "GEN", GENERAL[0], GENERAL[1],
@@ -659,11 +586,9 @@ def crowded_env(tmp_path: Path):
 
 
 def test_cap_drops_detail_not_coverage(crowded_env, caplog) -> None:
-    """MAX_CELLS_PER_TILE must never drop the cell that covers the tile.
-    Taking the *most detailed* cells first meant an overview tile spent its
-    whole budget on postage-stamp harbour plans and discarded the general
-    cell blanketing it — an empty-looking tile, and a cold decode of eight
-    cells to produce it (backlog #35)."""
+    """MAX_CELLS_PER_TILE must never drop the cell that covers the tile. Taking the most
+    detailed cells first would spend the budget on small harbour plans and lose the
+    general cell under them."""
     from mivnav.features.ocharts.service import MAX_CELLS_PER_TILE
 
     client, service = crowded_env
@@ -678,15 +603,10 @@ def test_cap_drops_detail_not_coverage(crowded_env, caplog) -> None:
 
 
 def test_broken_only_cell_503s_instead_of_a_false_no_data_claim(tmp_path: Path) -> None:
-    """The empty-after-filtering edge of #lsyvyxww: when the ONLY cell that
-    would chart a tile is broken, excluding it (see
-    `OchartsService._drop_broken_cells`) must not leave `chartcore.serve_tile`
-    an empty spec list with `claim_allowed` still true -- `select()` would
-    then honestly (from its now-empty point of view) conclude "no ENC data
-    here" and paint the `_nodata` grey. That is FALSE: the set does chart
-    here, the decode just failed. The tile must come back as a retryable
-    failure (503) -- the same shape of answer as before this containment
-    existed -- never a confident lie."""
+    """When the only cell that charts a tile is broken, excluding it
+    (`OchartsService._drop_broken_cells`) must not leave `chartcore.serve_tile` an empty
+    spec list with `claim_allowed` still true: it would claim "no ENC data here". The
+    set does chart this place, so the answer must be a retryable 503."""
 
     def build(set_dir: Path) -> None:
         _cell_with_landmark(
@@ -715,31 +635,13 @@ def test_broken_only_cell_503s_instead_of_a_false_no_data_claim(tmp_path: Path) 
 
 
 def test_serving_fixtures_ignore_the_ambient_s52_cache(monkeypatch, tmp_path: Path) -> None:
-    """Pins the P0 flake (mqsyvnrv): 9 of this file's tests failed
-    deterministically, but only on a machine where *some* earlier session had
-    run ``chartcore ingest --fetch-s52`` at least once — populating the
-    git-ignored, machine/build-local ``chartcore.s52_default_cache_dir()``
-    once, forever (that command's whole point per its docstring). ``jj diff``
-    on chartcore/service.py showed nothing because nothing there had changed;
-    the difference was this ambient cache, which ``_serving_env``/
-    ``ocharts_env`` never pinned despite ``_cell_with_landmark``'s docstring
-    *claiming* "these fixtures configure no S-52 lookup data".
+    """The fixtures must not use a developer's S-52 cache
+    (``chartcore.s52_default_cache_dir()``, filled by ``chartcore ingest --fetch-s52``).
+    With S-52 data ``derive::scamin`` puts the default point gate (45000) on LNDMRK, so
+    the probes would vanish at coarse zooms.
 
-    Once S-52 data resolves an object class as a non-``displaybase`` point
-    symbol, ``derive::scamin`` (chartcore/src/derive/mod.rs) starts publishing
-    the synthetic ``DEFAULT_POINT_SCAMIN`` (45000) gate on it — with no S-52
-    data the whole pass is a no-op (see its docstring). LNDMRK then vanishes
-    at every zoom coarser than that gate, which is exactly the reported
-    symptom: general/harbour-cell assertions collapsing to ``[]``, and
-    z3/z4 dropping to a bare 404 once nothing survives to chart the tile.
-
-    Reproduces the poisoned *process* state directly (no network, no touching
-    the real machine-global cache): point
-    ``chartcore.s52_default_cache_dir()`` at a lookup table shaped like the
-    real government one (a Simplified/Standard/"Point Symbol" LUP for LNDMRK,
-    non-exempt) and prove the fixture's own service construction never
-    resolves it.
-    """
+    Points the default cache at a lookup table that resolves LNDMRK as a non-exempt
+    point symbol, and checks that the fixture's service never reads it. """
     ambient = tmp_path / "ambient-s52-cache"
     ambient.mkdir()
     (ambient / "chartsymbols.xml").write_text(
@@ -757,8 +659,7 @@ def test_serving_fixtures_ignore_the_ambient_s52_cache(monkeypatch, tmp_path: Pa
     client, service = next(gen)
     try:
         assert service._s52 is None, "resolved the ambient cache it must ignore"
-        # z9: past the general cell's own band (z3-z9's edge) — the exact
-        # zoom the original report saw come back empty.
+        # z9: the edge of the general cell's own band (z3-z9).
         x, y = tile_of(*INLAND, 9)
         r = client.get(f"/tiles/oeuSENC-ZOOM/9/{x}/{y}")
         assert r.status_code == 200
@@ -768,17 +669,10 @@ def test_serving_fixtures_ignore_the_ambient_s52_cache(monkeypatch, tmp_path: Pa
 
 
 def test_a_tile_request_brackets_the_warmer_off(tmp_path: Path) -> None:
-    """The service's end of the warming contract (mivnav.features.ocharts.warm): a
-    tile request holds background warming off for the whole time it runs,
-    not merely for the instant it arrived.
-
-    Marking only the arrival is a real hole, not a nicety: a cold first
-    tile takes ~1.6 s (it starts oexserverd), which is longer than the idle
-    grace, so the warmer would take the daemon *while that very request was
-    still waiting for it*. The pairing is what makes the warmer's in-flight
-    count true, so it is asserted at this end too — the counter cannot
-    balance if the service leaks a start.
-    """
+    """A tile request holds background warming (mivnav.features.ocharts.warm) off for as
+    long as it runs, not only when it arrives. A cold first tile can take longer than
+    the idle grace, and the warmer would then take the daemon that request is waiting
+    for. """
     from mivnav.features.ocharts.service import OchartsService
 
     service = OchartsService(
@@ -795,8 +689,8 @@ def test_a_tile_request_brackets_the_warmer_off(tmp_path: Path) -> None:
         service.tile(cs, 10, 0, 0)
         assert marks == ["start", "done"]
 
-        # and the pair balances even when the tile fails, or a request that
-        # raised would hold warming off for the life of the process
+        # the pair balances when the tile fails too, or a request that raised would hold
+        # warming off for good
         def boom(*a):
             raise RuntimeError("cut failed")
 
@@ -810,33 +704,25 @@ def test_a_tile_request_brackets_the_warmer_off(tmp_path: Path) -> None:
 
 # ---- serving detail headroom (DEFAULT_OVER_ZOOM) ---------------------
 #
-# The base gate runs at a tight default of 4 (``ocharts.serving_headroom``).
-# The cold fan-out of backlog #35 is why: a cell whose band starts `native - 6`
-# lets every 1:4000 harbour plan be decoded to draw a z10 overview tile.
-# Measured on the real 391-cell Danish set, distinct cold decodes per 8x5-tile
-# z10 viewport fell 53 -> 10 (Aarhus), 61 -> 8 (inland), 64 -> 12 (Copenhagen)
-# at headroom 4, and z12+ is unaffected. Those cells serialize through
-# oexserverd's one FIFO at ~400 ms each, which is what made a cold overview
-# viewport take ~25 s and trip the cache's 30 s waiter timeout into a 503. The
-# detail a tight gate would otherwise defer is recovered by the finest-per-
-# region fill (its own tests further below), not by widening this gate.
+# The base gate defaults to a tight 4 (``ocharts.serving_headroom``). With a wider one,
+# every 1:4000 harbour plan would be decoded to draw a z10 overview tile (over 50 cells
+# per viewport instead of about 10), and the decodes run one at a time at ~400 ms each.
+# The detail this defers is recovered by the finest-per-region fill (tested further
+# below).
 #
-# (These tests build the service with fill OFF, so they exercise the base gate
-# at the default headroom of 4 in isolation.)
+# These tests build the service with fill off, so they exercise the base gate alone.
 
 
 def test_harbour_cell_does_not_serve_overview_zooms(zoom_env) -> None:
-    """A 1:4000 harbour plan (native z16) is 6 zooms out of its depth at
-    z10. With the headroom at 4 it stops being decoded there — the whole
-    point — while the general cell the zoom is asking for still serves."""
+    """A 1:4000 harbour plan (native z16) is 6 zooms out of its depth at z10. With the
+    headroom at 4 it is not decoded there, while the general cell still serves."""
     client, service = zoom_env
     x, y = tile_of(*PORT, 10)
     r = client.get(f"/tiles/oeuSENC-ZOOM/10/{x}/{y}")
     assert r.status_code == 200
     assert _landmark_names(r.content) == ["general-port"]  # not harbour-port
-    # and it was not merely filtered out of the tile — it was never decoded,
-    # which is the cost this is here to remove (only the two general cells,
-    # GEN and GENPORT, both reach this tile)
+    # never decoded, not merely filtered out of the tile (only the two general cells,
+    # GEN and GENPORT, reach this tile)
     assert service.cells.stats()["loads"] == 2
 
 
@@ -856,13 +742,9 @@ def test_harbour_cell_returns_at_its_own_band(zoom_env, z: int, expected) -> Non
 def test_coarsest_cells_serve_below_the_headroom(zoom_env, z: int) -> None:
     """The headroom may cost detail, never coverage.
 
-    The general cell is native z9, so a bare headroom of 4 refuses it at z3
-    and z4 — and refuses *every* cell there, because it is the coarsest one
-    the set has. The set still advertises min_zoom 3 (it is baked from the
-    cells' own bands), so the client asks, and a bare gate would answer 404:
-    Denmark would vanish at world zoom. Measured on the real Danish set: 2
-    cells serve a z3 viewport today, 0 with a bare headroom gate.
-    """
+    The general cell is native z9, so a bare headroom of 4 would refuse it at z3 and z4,
+    and with it every cell of the set. The set advertises min_zoom 3, so the client
+    asks, and the chart would vanish at world zoom. """
     client, _ = zoom_env
     x, y = tile_of(*INLAND, z)
     r = client.get(f"/tiles/oeuSENC-ZOOM/{z}/{x}/{y}")
@@ -872,10 +754,8 @@ def test_coarsest_cells_serve_below_the_headroom(zoom_env, z: int) -> None:
 
 # -- the coverage partition -----------------------------------------------
 #
-# Both bugs below were measured on the real 391-cell Danish set and are
-# reproduced here against synthetic cells with the same shape. A cell's
-# *coverage* (chartcore.Coverage, from the header's CELL_COVR/NOCOVR) is
-# what decides these, not its extent rectangle.
+# A cell's coverage (chartcore.Coverage, from the header's CELL_COVR/NOCOVR) decides
+# these, not its extent rectangle.
 
 
 class _FakeCoverage:
@@ -958,12 +838,9 @@ def _cell(name, scale, coverage=None, extent=(-180.0, -85.0, 180.0, 85.0)):
 
 # -- the set-level no-data claim ------------------------------------------
 #
-# "This chart set has no data here" has to render one way, whatever the
-# cell layout happens to be. It used to render two: a cell's *declared*
-# no-coverage got AC(NODTA) grey, while ground no cell reached at all got a
-# 404 and the bare basemap — a hard-edged square of OpenStreetMap inside the
-# chart whose edges were the tile grid, which is the tell that the boundary
-# was an artifact of our tiling rather than of any real coverage edge.
+# "This chart set has no data here" has to render one way, whether a cell declares no
+# coverage or no cell reaches the ground at all. Otherwise the tile grid would show as a
+# hard edge inside the chart.
 
 
 def _set_of(cells) -> OchartsSet:
@@ -990,11 +867,8 @@ def _bare_service(tmp_path: Path):
 
 
 def test_no_claim_is_made_outside_the_set_bounds(tmp_path: Path) -> None:
-    """The claim is scoped to the region the set is about. It is true of the
-    whole planet, but a set is not a statement about the whole planet, and
-    painting one grey everywhere it is not would make every set fight every
-    other one.
-    """
+    """The claim is scoped to the region the set is about; otherwise every set would
+    paint the rest of the planet as having no data. """
     z, x, y = 10, 548, 317  # inside the extents below; the Pacific is not
     cells = [_cell("dk", 180_000, coverage=_FakeCoverage(), extent=(3.2, 54.3, 16.5, 58.2))]
     service = _bare_service(tmp_path)
@@ -1006,14 +880,9 @@ def test_no_claim_is_made_outside_the_set_bounds(tmp_path: Path) -> None:
 
 
 def test_the_per_tile_seam_is_gone_by_construction(tmp_path: Path) -> None:
-    """status()["seam_tiles"] stays 0 now: the per-*tile* detail seam it once
-    counted — two cells composited, neither blanketing, their generalizations
-    disagreeing along the coverage boundary — is exactly what region-based
-    authority selection removes. The boundary is cut from the cells' global
-    coverage rings, so both sides of any tile edge draw the same authoritative
-    cell. Two cells splitting a tile still composite; they just no longer
-    disagree, so no seam is recorded.
-    """
+    """status()["seam_tiles"] stays 0. The boundary between two cells is cut from their
+    global coverage rings, so both sides of any tile edge draw the same authoritative
+    cell. Two cells splitting a tile still composite, without a seam. """
     from mivnav.features.ocharts.service import OchartsService
 
     sets_dir = tmp_path / "ocharts"
@@ -1021,9 +890,8 @@ def test_the_per_tile_seam_is_gone_by_construction(tmp_path: Path) -> None:
     z = 13
     x, y = tile_of(54.2, 11.2, z)  # spans lon 11.162..11.206
 
-    # Two cells split the tile at lon 11.19: WEST covers up to it, EAST from it.
-    # Each partially covers the tile and neither blankets it — the shape that
-    # used to record a seam.
+    # Two cells split the tile at lon 11.19: WEST covers up to it, EAST from it. Neither
+    # blankets it.
     d = sets_dir / "set-A"
     d.mkdir(parents=True)
     point_cell(
@@ -1052,37 +920,28 @@ def test_the_per_tile_seam_is_gone_by_construction(tmp_path: Path) -> None:
         service.close()
 
 
-# ---- reference-scale detail equalization (the staircase killer) ------------
+# ---- reference-scale detail equalization ------------------------------------
 
 
-# ---- cross-tile authority consistency (the whole point) --------------------
+# ---- cross-tile authority consistency --------------------------------------
 #
-# Region-based authority selection resolves the SAME ground to the SAME
-# authoritative cell in every tile it falls in: the residual predicate and the
-# finest->coarsest order depend only on the global coverage rings and (z, x, y),
-# never on per-tile overlap counts. So a cell authoritative over some ground is
-# kept in every tile covering it, and a cell fully covered by finer cells is
-# dropped in every one -- which is what makes the composite seam-free, replacing
-# the per-tile finest-fill + cap-count truncations that made detail differ
-# across a tile boundary.
+# The same ground resolves to the same authoritative cell in every tile it falls in: the
+# residual predicate and the finest->coarsest order depend only on the global coverage
+# rings and (z, x, y). A cell with authority over some ground is kept in every tile
+# covering it, and a cell fully covered by finer cells is dropped in every one.
 
 
-# ---- /tiles/all: union serving across chart sets (#qwxtvtwo) ---------------
+# ---- /tiles/all: union serving across chart sets ---------------------------
 #
-# chartcore::mvt::select is set-agnostic (coverage rings + scalars only, no
-# notion of "set"), so cross-set authority is the exact same algorithm as the
-# single-set path's cross-cell authority, run once over cells pooled from
-# every subscribed set instead of one. These tests exercise the two things
-# that ARE new: the flattened index still lines up with the right owning set
-# (mislabelling is silent -- wrong provenance, not a crash), and the route
-# itself is reachable (it is same-shape as /tiles/{set_id}/... and would be
-# shadowed by a naive route registration order).
+# chartcore::mvt::select knows nothing of sets, so cross-set authority is the single-set
+# algorithm run over the cells of every subscribed set. These tests check what is
+# specific to the union: the flattened index lines up with the right owning set, and the
+# route is not shadowed by /tiles/{set_id}/..., which has the same shape.
 
 
 def _two_set_env(tmp_path: Path, build_a, build_b, **service_kwargs):
-    """A client+service over TWO o-charts sets ("set-A", "set-B"), each built
-    by its own ``build(set_dir)`` callback. Mirrors ``_serving_env``, doubled,
-    for the union-serving tests below."""
+    """A client+service over two o-charts sets ("set-A", "set-B"), each built by its own
+    ``build(set_dir)`` callback, for the union-serving tests below."""
     sets_dir = tmp_path / "ocharts"
     a_dir = sets_dir / "set-A"
     b_dir = sets_dir / "set-B"
@@ -1110,8 +969,7 @@ def _two_set_env(tmp_path: Path, build_a, build_b, **service_kwargs):
     saved = dict(app.dependency_overrides)
     app.dependency_overrides[get_store] = lambda: ChartStore(tmp_path / "empty-pmtiles")
     app.dependency_overrides[get_service] = lambda: service
-    # try/finally — see the identical comment in `_serving_env` above; this
-    # generator has the same manual-`gen.close()` callers and the same leak.
+    # try/finally: see `_serving_env` above.
     try:
         with TestClient(app) as client:
             yield client, service
@@ -1121,19 +979,12 @@ def _two_set_env(tmp_path: Path, build_a, build_b, **service_kwargs):
 
 
 def test_tiles_all_composites_both_sets_and_tags_provenance(tmp_path: Path) -> None:
-    """The primary union-serving case: two sets whose cells split a tile side
-    by side (neither blankets it -- the WEST/EAST shape from
-    test_the_per_tile_seam_is_gone_by_construction, split across SET
-    directories instead of cells of one set). /tiles/all must carry BOTH
-    sets' features, each stamped with its own set id.
+    """Two sets whose cells split a tile side by side. /tiles/all must carry both sets'
+    features, each stamped with its own set id.
 
-    This also pins the route-registration order: /tiles/all/{z}/{x}/{y} and
-    /tiles/{set_id}/{z}/{x}/{y} are the same 5-segment shape, so if the
-    per-set route were registered first (or matched first) it would swallow
-    "all" as a literal set id and this request would 404 as an unknown set
-    instead of compositing -- a call through the real HTTP client, not a
-    direct service call, is the only thing that would catch that.
-    """
+    This also pins the route-registration order: /tiles/{set_id}/{z}/{x}/{y} has the
+    same shape and would otherwise take "all" as a set id. Only a call through the HTTP
+    client can catch that. """
     z = 13
     x, y = tile_of(54.2, 11.2, z)  # spans lon 11.162..11.206, as in the seam test
 
@@ -1165,19 +1016,10 @@ def test_tiles_all_composites_both_sets_and_tags_provenance(tmp_path: Path) -> N
 
 
 def test_one_broken_cell_does_not_poison_the_union_tile_for_other_sets(tmp_path: Path) -> None:
-    """Real-device incident (lsyvyxww): oexserverd stopped responding on one
-    cell of one chart set (`ChartError: I/O error: timeout waiting for
-    oexserverd response data`). `chartcore.serve_tile_union`'s `load_cell`
-    callback re-raises ANY cell's exception via PyO3's `?`, aborting the
-    WHOLE composite (chartcore/src/python.rs's `load_cell.call1(py, ...)?`
-    sites) -- so, unfixed, that one cell's failure would fail the tile even
-    though a completely different, healthy chart set has perfectly good
-    data of its own for it, and -- worse -- the *tile cache* then memoizes
-    that as a permanent failure, so EVERY future request for that tile
-    503s forever (until the next daemon restart), never mind that the
-    broken cell is now known and excludable. `_cut_tile_all` must retry
-    once, excluding the cell that just failed, so a single stuck decode
-    costs one failed attempt internally -- not a standing outage."""
+    """`chartcore.serve_tile_union` passes on any exception from its `load_cell`
+    callback, which aborts the whole composite. One cell that fails to decode must not
+    cost the healthy sets their tile, nor be memoized as a failed tile. `_cut_tile_all`
+    retries once without the failed cell."""
     z = 13
     x, y = tile_of(54.2, 11.2, z)  # WEST/EAST split, as in the seam/union tests above
 
@@ -1208,8 +1050,8 @@ def test_one_broken_cell_does_not_poison_the_union_tile_for_other_sets(tmp_path:
         service.open_cell = flaky_open_cell  # type: ignore[method-assign]
 
         url = f"/tiles/all/{z}/{x}/{y}"
-        # WEST (set-A) fails to decode; the retry inside this SAME request
-        # excludes it and serves set-B's EAST cell instead of 503ing.
+        # WEST (set-A) fails to decode; the retry inside this request excludes it and
+        # serves set-B's EAST cell.
         r1 = client.get(url)
         assert r1.status_code == 200, (
             "set-A's broken cell must not fail the whole union tile when "
@@ -1220,9 +1062,8 @@ def test_one_broken_cell_does_not_poison_the_union_tile_for_other_sets(tmp_path:
             "set-B"
         }
 
-        # WEST stays broken (no daemon restart happened) -- a second,
-        # independent request must not re-hit the daemon for it (memoized,
-        # instant exclusion) nor be dragged down by set-A's problem.
+        # WEST stays broken: a second request must neither ask the daemon for it again
+        # (the failure is memoized) nor fail because of it.
         r2 = client.get(url)
         assert r2.status_code == 200
         assert {t.get("set") for t in chartcore.tile_feature_tags(r2.content, "LIGHTS")} == {
@@ -1233,12 +1074,9 @@ def test_one_broken_cell_does_not_poison_the_union_tile_for_other_sets(tmp_path:
 
 
 def test_tiles_all_authority_picks_the_finer_set_and_tags_it(tmp_path: Path) -> None:
-    """Overlap merge-authority: when two sets both fully chart the SAME
-    ground, the finer-scale cell wins region authority (reusing
-    chartcore::mvt::select unchanged -- see select.rs's
-    a_finer_full_cell_silences_all_coarser for the same rule within one set)
-    and the union tile's `set` tag must name the WINNING set, not the
-    coarser, masked-out one."""
+    """When two sets both fully chart the same ground, the finer-scale cell wins (as in
+    select.rs's a_finer_full_cell_silences_all_coarser within one set), and the tile's
+    `set` tag must name the winning set."""
     z = 12
     bounds = (11.0, 54.0, 11.2, 54.2)
     x, y = tile_of(54.1, 11.1, z)
@@ -1266,13 +1104,9 @@ def test_tiles_all_authority_picks_the_finer_set_and_tags_it(tmp_path: Path) -> 
 
 
 def test_tiles_set_route_carries_no_set_tag(ocharts_env) -> None:
-    """Additive, not a replacement: /tiles/{set_id}/... must stay exactly
-    what it was before /tiles/all existed -- no `set` property on its
-    features. The tagging machinery (chartcore::mvt::merge::merge_tiles_tagged
-    / merge_tiles_reconciled_tagged) only ever engages on the union path; the
-    untouched merge_tiles/merge_tiles_reconciled wrappers it replaced add
-    nothing, so this tile's bytes are exactly what they were before this
-    feature existed."""
+    """Features on /tiles/{set_id}/... carry no `set` property: the tagging
+    (chartcore::mvt::merge::merge_tiles_tagged / merge_tiles_reconciled_tagged) only
+    applies to the union."""
     client, _, _ = ocharts_env
     x, y = tile_of(54.1, 11.1, 12)
     r = client.get(f"/tiles/oeuSENC-TEST1/12/{x}/{y}")
@@ -1283,11 +1117,10 @@ def test_tiles_set_route_carries_no_set_tag(ocharts_env) -> None:
 
 
 def test_tiles_free_etag_304_and_bump_on_either_set(tmp_path: Path) -> None:
-    """The union ETag derives from `union_version()` -- (id, sequence) of
-    EVERY subscribed set -- so a 304 must stop matching when either set
-    changes, not just whichever one the client happens to think of. Pinned
-    on `/tiles/free` (both plain .senc sets are free here): `/tiles/all` has
-    no validator at all, see test_tiles_all_is_private_no_store."""
+    """The union ETag derives from `union_version()`, the (id, sequence) of every
+    subscribed set, so a 304 must stop matching when either set changes. Tested on
+    `/tiles/free` (both plain .senc sets are free): `/tiles/all` has no validator, see
+    test_tiles_all_is_private_no_store."""
     z = 13
     x, y = tile_of(54.2, 11.2, z)
 
@@ -1323,10 +1156,9 @@ def test_tiles_free_etag_304_and_bump_on_either_set(tmp_path: Path) -> None:
 
 
 def test_tiles_all_is_private_no_store(tmp_path: Path) -> None:
-    """o-charts licence (plan W2): the licensed union is never cached on the
-    client's disk -- `private, no-store`, no ETag, and a conditional request
-    is answered in full, never 304 (a 304 implies the client kept a copy).
-    Holds even when no set is licensed: one rule for the route."""
+    """o-charts licence: the licensed union is never kept on the client's disk.
+    `private, no-store`, no ETag, and a conditional request is answered in full, never
+    304. This holds even when no set is licensed: one rule for the route."""
     z = 13
     x, y = tile_of(54.2, 11.2, z)
 
@@ -1355,16 +1187,10 @@ def test_tiles_all_is_private_no_store(tmp_path: Path) -> None:
 
 
 def test_tiles_all_parallel_cut_matches_serial(tmp_path: Path) -> None:
-    """serve_tile_union's parallel cut-fan-out (#snyzntrn, wired in as the
-    prerequisite for the frontend flipping to /tiles/all as its ONLY o-charts
-    source) must be byte-identical to the serial path -- the same guarantee
-    chartcore's cut_tiles_parallel_matches_serial pins for serve_tile's own
-    parallel branch, exercised here through the union's extra bookkeeping
-    (each cut zipped back with its owning set's id for the `set` tag, see
-    serve_tile_union's doc comment in python.rs). Two side-by-side cells
-    (WEST/EAST, as above) both survive selection, so this actually drives
-    >1 kept cell through the parallel branch rather than the parallelism=1
-    fallback the serial path would take anyway."""
+    """serve_tile_union's parallel cut must be byte-identical to the serial path, like
+    serve_tile's (chartcore's cut_tiles_parallel_matches_serial), including the `set`
+    tag zipped back onto each cut. Two side-by-side cells survive selection, so more
+    than one goes through the parallel branch."""
     z = 13
     x, y = tile_of(54.2, 11.2, z)
 
@@ -1380,9 +1206,8 @@ def test_tiles_all_parallel_cut_matches_serial(tmp_path: Path) -> None:
             bounds=(11.16, 54.19, 11.21, 54.21), covr=(11.19, 54.0, 11.4, 54.4),
         )
 
-    # Two separate tmp trees -- `_two_set_env` lays out `ocharts/set-A|B`
-    # directly under whatever path it is given, so reusing `tmp_path` for
-    # both env instances would collide creating the second one's directories.
+    # Two separate tmp trees: `_two_set_env` creates `ocharts/set-A|B` under the path it
+    # is given.
     serial_gen = _two_set_env(tmp_path / "serial", build_west, build_east, parallelism=1)
     serial_client, _ = next(serial_gen)
     try:
@@ -1414,14 +1239,9 @@ def test_tiles_all_parallel_cut_matches_serial(tmp_path: Path) -> None:
 
 
 def test_daemon_recovery_clears_both_cell_and_tile_errors(tmp_path, monkeypatch) -> None:
-    """A cold daemon fails a decode; that failure is memoized in BOTH caches (a
-    tile error is downstream of a cell error). When the daemon recovers,
-    `daemon()` must un-memoize both.
-
-    The bug: it cleared cells only, so a transient cold-daemon failure left the
-    tile cache re-raising its 503 for the life of the sequence even after the
-    daemon was back — a permanent tile hole no client retry could reach.
-    """
+    """A cold daemon fails a decode, and the failure is memoized in both caches (a tile
+    error follows from a cell error). When the daemon recovers, `daemon()` must clear
+    both, or the tile would stay a 503. """
     from mivnav.features.ocharts.service import OchartsService
 
     service = OchartsService(
@@ -1487,32 +1307,22 @@ def test_daemon_recovery_clears_both_cell_and_tile_errors(tmp_path, monkeypatch)
         assert service.cells.get("cell", load_cell) == "v"
         assert service.tiles.get("tile", load_tile) == b"x"
         assert ran == ["cell", "tile"], (
-            "recovery must clear tile errors too; old code cleared cells only "
-            "and left the tile permanently poisoned"
+            "recovery must clear tile errors too, or the tile stays a 503"
         )
     finally:
         service.close()
 
 
 def test_gdal_errors_are_captured_not_printed_and_not_lost() -> None:
-    """The backend routes GDAL's output away from stderr — and somewhere a
-    human can still find it.
+    """The backend routes GDAL's output away from stderr but keeps it readable.
 
-    The user's log, panning the Øresund, was buried in lines like
-    "ERROR 1: TopologyException: side location conflict at 247 4160",
-    roughly one per composited tile. GEOS prints those when a boolean fails;
-    the tile mask repairs the input and retries, so the tile is correct and
-    the line is noise. But a log where a real error cannot be seen is a
-    broken log, and this is the device the boat is debugged from.
-
-    Silencing them into a black hole would be worse than the flood, so both
-    halves are asserted here: quiet stderr, and the error still reachable.
-    """
+    GEOS prints a line when a boolean operation fails; the tile mask repairs the input
+    and retries, so those lines are noise that would bury real errors. Both halves are
+    checked: quiet stderr, and the error still reachable. """
     import chartcore
 
-    # Importing the app is what installs the handler — deliberately not done
-    # here, or this would pass with the backend's wiring removed and prove
-    # only that chartcore *can* capture, never that mivnav *does*.
+    # Importing the app installs the handler. An explicit install here would pass even
+    # without the backend's wiring.
     import mivnav.api.app  # noqa: F401
 
     before = chartcore.gdal_log()

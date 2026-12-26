@@ -1,6 +1,6 @@
-// Submarine cables and pipelines — the *line* half of the IHO Cables-and-
-// Pipelines group. Area half is in ./aidsHazards.ts. See
-// docs/architecture/cables-pipelines.md for the chartcore contract.
+// Submarine cables and pipelines: the line half of the IHO Cables-and-Pipelines
+// group. The area half is in ./aidsHazards.ts. S57Object.cpp is an ochartsng
+// (GPLv2) file.
 
 import type { ExpressionSpecification as Expr } from "maplibre-gl";
 import { line, PRIO, TEXT_FONT, type AddLayer } from "./expr";
@@ -8,9 +8,8 @@ import { noIcon } from "./aidsHazards";
 import { haloPaint, paletteColors, s52ColourToHex, type S52Table } from "./colors";
 import type { ChartSettings } from "./settings";
 
-// `lsty` is fixed per class, never per-feature, so it's a plain constant
-// here rather than a `["get","lsty"]` expression — `line-dasharray` isn't a
-// data-drivable paint property anyway. See docs/architecture/cables-pipelines.md.
+// `lsty` is fixed per class, so it's a plain constant here rather than a
+// `["get","lsty"]` expression.
 const LINE_CLASSES = ["CBLSUB", "CBLOHD", "PIPSOL", "PIPOHD"] as const;
 const DASHARRAY: Record<(typeof LINE_CLASSES)[number], [number, number] | undefined> = {
   CBLSUB: [3, 1], // S57Object.cpp:389-393
@@ -19,27 +18,30 @@ const DASHARRAY: Record<(typeof LINE_CLASSES)[number], [number, number] | undefi
   PIPOHD: undefined, // SOLD, matching aidsHazards.ts's `-edge-sold` layers
 };
 
-/** The CBLSUB `LC(CBLSUB06)` pattern asset — a submarine cable. */
+/** The CBLSUB `LC(CBLSUB06)` pattern asset: a submarine cable. */
 export const CABLE_PATTERN_ASSET = "cable";
 
-/** The line-pattern asset name per class with an `LC(...)` row —
- * CBLOHD/PIPOHD never have one. */
+/**
+ * The line-pattern asset name per class with an `LC(...)` row; CBLOHD/PIPOHD
+ * never have one.
+ */
 const LINE_PATTERN_ASSET: Partial<Record<(typeof LINE_CLASSES)[number], string>> = {
   CBLSUB: CABLE_PATTERN_ASSET,
   PIPSOL: "pipeline",
 };
 
-/** `line-width` sets the pattern's BAND HEIGHT, not a pen width — NOT `bwid`
- * (see docs/architecture/cables-pipelines.md). 1.5x the drawing's 4 units. */
+/**
+ * `line-width` sets the pattern's band height, not a pen width, so not `bwid`.
+ * 1.5x the drawing's 4 units.
+ */
 export const PATTERN_BAND_PX = 6;
 
 /**
  * The `line-pattern` image id of a cable/pipeline `LC(...)` row in this
  * palette: `<asset>,<hex>` (loaded on demand through the same
- * `styleimagemissing` path as the ATON icons), CHGRD when `bcol` says so,
- * else CHMGD. Exported so an overlay drawing a cable (features/notices)
- * gets the chart's own pattern, palette included. `bcol` defaults to the
- * baked chart fact.
+ * `styleimagemissing` path as the ATON icons), CHGRD when `bcol` says so, else
+ * CHMGD. Exported so an overlay drawing a cable (features/notices) gets the
+ * chart's own pattern. `bcol` defaults to the baked chart fact.
  */
 export function linePatternImage(
   asset: string,
@@ -65,25 +67,22 @@ export function cablesPipelinesLineLayers(
     const dasharray = DASHARRAY[cls];
     const patternAsset = LINE_PATTERN_ASSET[cls];
     if (patternAsset) {
-      // `,<hex>` suffix matches the same `bcol` test `line-color` uses below,
-      // so the pattern is never a colour the line wouldn't otherwise draw.
+      // The `,<hex>` suffix follows the same `bcol` test as `line-color` below.
       const patternId = linePatternImage(patternAsset, C);
       add(PRIO.CABLE_PIPELINE_LINE, cls, {
         id: `${source}-${cls.toLowerCase()}-line-pattern`,
         type: "line",
         filter: ["all", line, ["has", "lc"]],
         paint: {
-          // `line-color` still rides along: it paints nothing under an
-          // opaque pattern, but is what shows before the lazily-loaded
-          // pattern image arrives (or forever, if the fetch fails).
+          // `line-color` paints nothing under an opaque pattern, but shows
+          // until the pattern image arrives (or if the fetch fails).
           "line-color": lineColor,
           "line-width": PATTERN_BAND_PX,
           "line-pattern": patternId,
         },
       });
-      // No-op for PIPSOL (its `lc` is unconditional); kept for symmetry
-      // rather than special-cased away. CBLSUB's CATCBL=6 power-line row
-      // has no `lc` and falls through to this dash layer.
+      // No-op for PIPSOL (its `lc` is unconditional). CBLSUB's CATCBL=6
+      // power-line row has no `lc` and falls through to this dash layer.
       add(PRIO.CABLE_PIPELINE_LINE, cls, {
         id: `${source}-${cls.toLowerCase()}-line-dash`,
         type: "line",

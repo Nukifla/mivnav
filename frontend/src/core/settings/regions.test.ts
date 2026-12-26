@@ -1,33 +1,28 @@
 /**
  * The shared region list/edit/delete controller (`createRegionForm`) and its
- * supporting pure helpers — the DOM-free half `RegionForm`/`RegionListSection`
- * mount. Asserted without a DOM:
+ * pure helpers, without a DOM:
  *
- *   1. `regionPatch` emits `id` + country XOR `bboxes` on the wire, never
- *      both — kolmnrsk: a region is a LIST of boxes now, not the old four
- *      flat fields (GET /api/config always returns every field, so a
- *      country region comes back with an empty `bboxes` alongside a real
- *      `country`) — while also never letting an untouched entry's id drift;
- *   2. `regionUsageCounts` — the "used by N dataset(s)" input, by region id;
- *   3. the installed-chart prefill list merges `/api/catalog` +
- *      `/api/satellite/catalog`, and picking one APPENDS a box to the draft
- *      (without saving anything);
- *   4. `save()` on a fresh draft mints an id (slugified from Name, deduped
- *      against `existingIds`), reads the CURRENT regions fresh (not a stale
- *      prop), appends the new one, and PATCHes the whole list back
- *      normalised;
- *   5. `save()` on an edit REPLACES the matching entry in place (never
- *      appends a duplicate) and keeps the existing id verbatim even when the
- *      name changes — the whole reason `Region.id` exists;
- *   6. editing a country region only ever touches its name — `bboxes` is
- *      empty for that variant, so this form has nothing to prefill or edit
- *      there;
- *   7. a region needs at least one box to save (kolmnrsk);
- *   8. a `draft` resumes an unsaved form (new or edit) — the draw-to-
- *      create completion step: the sailor drew the shape on the map first,
- *      the form just fills it in and still asks for a Name (kolmnrsk TESTED
- *      feedback: drawing must be able to create a region, not just PATCH an
- *      already-saved one).
+ * 1. `regionPatch` emits `id` + country or `bboxes` on the wire, never both,
+ * and never lets an untouched entry's id drift;
+ *
+ * 2. `regionUsageCounts`: the "used by N dataset(s)" input, by region id;
+ *
+ * 3. the installed-chart prefill list merges `/api/catalog` +
+ * `/api/satellite/catalog`, and picking one appends a box to the draft without
+ * saving;
+ *
+ * 4. `save()` on a fresh draft mints an id (slugified from Name, deduped
+ * against `existingIds`), reads the current regions fresh, appends the new one,
+ * and PATCHes the whole list back normalised;
+ *
+ * 5. `save()` on an edit replaces the matching entry in place and keeps the
+ * existing id even when the name changes;
+ *
+ * 6. editing a country region only touches its name;
+ *
+ * 7. a region needs at least one box to save;
+ *
+ * 8. a `draft` resumes an unsaved form (new or edit) after drawing on the map.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -322,7 +317,7 @@ describe("createRegionForm — add", () => {
       dispose();
     }));
 
-  test("a drawn draft seeds a fresh form — the draw-to-create completion step (kolmnrsk)", () =>
+  test("a drawn draft seeds a fresh form — the draw-to-create completion step", () =>
     createRoot(async (dispose) => {
       const fake = fakeBackend();
       const ctrl = createRegionForm({
@@ -484,7 +479,7 @@ describe("createRegionForm — edit", () => {
       dispose();
     }));
 
-  test("save() keeps the id and REPLACES the matching entry in place, even on rename", () =>
+  test("save() keeps the id and replaces the matching entry in place, even on rename", () =>
     createRoot(async (dispose) => {
       const other: Region = {
         id: "solent",
@@ -498,7 +493,7 @@ describe("createRegionForm — edit", () => {
         onSaved: () => {},
         fetchJson: fake.fetchJson,
       });
-      ctrl.setName("Kattegat Strait"); // renamed — id must NOT be re-derived from this
+      ctrl.setName("Kattegat Strait"); // renamed — id must not be re-derived from this
       ctrl.setBoxField(0, "maxLat", "58.0");
       await ctrl.save();
 

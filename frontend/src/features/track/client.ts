@@ -1,6 +1,6 @@
 // Ship-track client: the boat's past track from `/api/track`, polled while the
-// overlay is on. A 501 means this box has no history provider (permanent) and
-// latches off polling. See docs/architecture/track-client.md.
+// overlay is on. A 501 means SignalK has no history provider (permanent) and
+// latches off polling.
 
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 

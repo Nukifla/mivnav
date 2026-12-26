@@ -1,8 +1,7 @@
-// Which SignalK history provider the ship's track is read from — a dropdown of
-// the providers the box itself has registered (`GET /track/providers`). Exists
-// because a second plugin registering as a history provider can become
-// SignalK's default and silently empty the track (KIP did, on this boat:
-// mivnav.features.track.config).
+// Which SignalK history provider the ship's track is read from: a dropdown of
+// the providers SignalK has registered (`GET /track/providers`). Any plugin
+// registering as a history provider can become SignalK's default and silently
+// empty the track, so the choice is explicit.
 
 import { createResource, For, Show, type Component } from "solid-js";
 import { Button } from "../ui/Button";
@@ -34,9 +33,11 @@ export interface ProviderOption {
   label: string;
 }
 
-/** The dropdown's options: SignalK's default first, then every registered
- * provider — and the configured one even when the box no longer registers
- * it, so the select never silently shows a different choice than is saved. */
+/**
+ * The dropdown's options: SignalK's default first, then every registered
+ * provider — and the configured one even when SignalK no longer registers it,
+ * so the select never silently shows a different choice than is saved.
+ */
 export function providerOptions(
   providers: readonly HistoryProvider[],
   selected: string | null,

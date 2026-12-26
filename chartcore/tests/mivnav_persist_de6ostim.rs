@@ -1,39 +1,13 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! The load-bearing proof that a `.mivnav` file is real: build the whole
-//! artifact for a REAL chart cell, publish it, re-open it FRESH from
-//! disk, and show that a topology route computed off the LOADED
-//! structures is identical — every hop, every id, every millimetre of
-//! cost — to the same route computed off the never-persisted in-memory
-//! build of the same input.
+//! Build the whole artifact for a real chart cell (`backend/data/fnc/DE6OSTIM.S57`),
+//! publish it, re-open it from disk, and check that a topology route off the loaded
+//! structures is identical to the route off the in-memory build.
 //!
-//! That equality is the entire architectural claim `chartcore::mivnav`
-//! rests on. §0's split is "build a complete navigation database at
-//! chart-import time; at route-request time, perform only thresholding, a
-//! search over a compiled topology, and localised refinement" — and until
-//! a persisted artifact can answer a query with the SAME answer a fresh
-//! build would, that split is aspirational. Everything else in this
-//! module tree is downstream of it: if a route off a loaded file could
-//! differ from a route off a fresh build, no amount of correct
-//! precomputation would matter, because the boat would be navigating on
-//! whichever of the two happened to be in memory.
-//!
-//! The fixture is `backend/data/fnc/DE6OSTIM.S57`, the same real, small,
-//! CC0 freenauticalchart.net cell every other `mivnav_*` integration test
-//! in this directory uses, at the same two known-good query points — so a
-//! difference in outcome between files means something real changed, not
-//! that two files picked different ground truth.
-//!
-//! # What this file does NOT prove
-//!
-//! Nothing here goes near the backend. `chartcore.mivnav_route`'s pyo3
-//! binding DOES open a `.mivnav` now (Phase 9), through the process-global
-//! `(path, sequence)` cache in `chartcore::mivnav::artifact_cache` — that
-//! wiring and the cache are proven in `mivnav_artifact_cache_de6ostim.rs`
-//! and `backend/tests/test_routing_mivnav.py`. This file proves the layer
-//! underneath both: the file format and the raw `load_region`/`load_band`
-//! path, with no cache in the picture.
+//! This covers the file format and `load_region`/`load_band` only. The cache on top is
+//! tested in `mivnav_artifact_cache_de6ostim.rs`, the backend in
+//! `backend/tests/test_routing_mivnav.py`.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -63,37 +37,26 @@ fn cell() -> &'static Cell {
     })
 }
 
-/// Identical to every other `mivnav_*_de6ostim.rs` file's own region:
-/// the cell's extent plus a quarter of its width of padding, so the "no
-/// chart reaches here" rule is exercised at the margins in the same
-/// build.
+/// The cell's extent plus a quarter of its width of padding, so the no-coverage rule is
+/// exercised at the margins.
 fn region_extent() -> Extent {
     let e = cell().extent;
     let pad = (e.xmax - e.xmin) / 4;
     Extent::new(e.xmin - pad, e.xmax + pad, e.ymin - pad, e.ymax + pad)
 }
 
-/// (lon, lat) — the same two real points every other file in this suite
-/// uses for this cell: the west channel, the only substantial navigable
-/// stretch here at a small draft.
+/// (lon, lat) of two points in the west channel, the only substantial navigable stretch
+/// here at a small draft.
 const CHANNEL_NORTH: (f64, f64) = (11.3711, 53.9930);
 const CHANNEL_SOUTH: (f64, f64) = (11.3711, 53.9896);
 
-/// The draft every test here queries at, and the band it selects. 1.0 m
-/// is `BAND_LADDER_M`'s own shallowest rung, so `select_band_index`
-/// answers 0 exactly and the quantised-feasibility caveat
-/// (`query::select_band`'s docs) never enters into it.
+/// The draft every test here queries at, and the band it selects. 1.0 m is the
+/// shallowest rung of `BAND_LADDER_M`, so `select_band_index` answers 0 without
+/// rounding.
 const REQUIRED_M: f64 = 1.0;
 
-/// The freshly-built, NEVER-PERSISTED artifact — the reference every
-/// assertion in this file compares a loaded one against.
-///
-/// Built once for the whole binary: `build_artifact` is
-/// `O(bands × region size)` by construction (ten `label_band` →
-/// `detect_portals` → `build_shortcuts` sweeps, see `persist.rs`'s own
-/// docs on why that cost is the point rather than a regression), and
-/// re-running it per test would dominate this file's wall clock without
-/// testing anything a second time.
+/// The freshly built, never persisted artifact that every loaded one is compared
+/// against. Built once for the whole binary, because the ten-band build is slow.
 fn fresh() -> &'static RegionArtifact {
     static A: OnceLock<RegionArtifact> = OnceLock::new();
     A.get_or_init(|| build_artifact(&[cell().clone()], region_extent(), CatzocMode::Off))
@@ -125,9 +88,7 @@ impl Drop for TestDir {
     }
 }
 
-/// Publish `fresh()` and hand back the file's bytes — the artifact
-/// exactly as it lands on disk. Built once per binary for the same
-/// reason `fresh()` is.
+/// Publish `fresh()` and hand back the file's bytes. Built once per binary.
 fn published_bytes() -> &'static [u8] {
     static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
     BYTES.get_or_init(|| {
@@ -144,8 +105,7 @@ fn published_bytes() -> &'static [u8] {
 
 #[test]
 fn a_route_off_a_loaded_artifact_is_identical_to_one_off_the_fresh_build() {
-    // Publish to a real file and re-open it through the real
-    // file-opening path — not `from_slice` over bytes still in hand.
+    // Publish to a file and re-open it through the file-opening path.
     let dir = TestDir::new("round-trip");
     let path = dir.path("DE6OSTIM.mivnav");
     publish_artifact(&path, chart_set(), fresh()).expect("atomic publish succeeds");
@@ -167,9 +127,8 @@ fn a_route_off_a_loaded_artifact_is_identical_to_one_off_the_fresh_build() {
         .band(band_index)
         .expect("the fresh build has band 0");
 
-    // The structures themselves come back identical, so the route
-    // comparison below is a check on the QUERY, not a coincidence of two
-    // different inputs happening to agree.
+    // The structures themselves come back identical, so the route comparison below
+    // checks the query.
     assert_eq!(loaded_built.tiles, fresh_built.tiles);
     assert_eq!(loaded_built.depth_min, fresh_built.depth_min);
     assert_eq!(loaded_built.depth_max, fresh_built.depth_max);
@@ -181,7 +140,7 @@ fn a_route_off_a_loaded_artifact_is_identical_to_one_off_the_fresh_build() {
         "the real cell must produce real portals at 1.0 m"
     );
 
-    // ---- the actual claim ----
+    // ---- the routes must match ----
     let from = chartcore::coords::lat_lon_to_world(CHANNEL_NORTH.1, CHANNEL_NORTH.0);
     let to = chartcore::coords::lat_lon_to_world(CHANNEL_SOUTH.1, CHANNEL_SOUTH.0);
 
@@ -214,8 +173,7 @@ fn a_route_off_a_loaded_artifact_is_identical_to_one_off_the_fresh_build() {
         loaded_route, fresh_route,
         "a route off the persisted artifact must equal the route off the fresh build"
     );
-    // Not a vacuous route: it really crosses the region rather than
-    // starting where it ends.
+    // The route crosses the region rather than starting where it ends.
     assert_ne!(loaded_route.start_tile, loaded_route.goal_tile);
     assert!(!loaded_route.hops.is_empty());
     assert!(loaded_route.cost_mm > 0);
@@ -232,18 +190,14 @@ fn a_route_off_a_loaded_artifact_is_identical_to_one_off_the_fresh_build() {
         loaded_route.cost_mm
     );
 
-    // The corridor derived from each is the same too — the thing a
-    // caller would actually hand onward to the fine search.
+    // The corridor derived from each is the same too.
     assert_eq!(
         corridor_extent(&loaded_built, &loaded_route, 250.0),
         corridor_extent(fresh_built, &fresh_route, 250.0)
     );
 
-    // And the same holds for the graced entry point and for a WEIGHTED
-    // search, so the equality is not an artifact of one code path: the
-    // soft-cost multipliers read `touches_fairway`/`touches_tss` off the
-    // decoded portal records, which a flag-bit mix-up in the encoding
-    // would silently change.
+    // The same must hold for the graced entry point and for a weighted search, which
+    // reads `touches_fairway`/`touches_tss` off the decoded portal records.
     for weights in [
         TopologyWeights::default(),
         TopologyWeights {
@@ -279,8 +233,7 @@ fn a_route_off_a_loaded_artifact_is_identical_to_one_off_the_fresh_build() {
 
 #[test]
 fn every_band_of_the_real_region_round_trips_through_the_file() {
-    // Band 0 is what the route proof above exercises; this covers the
-    // other nine, which a query at a different draft would reach.
+    // The route test above uses band 0; this covers the other nine.
     let reader = ArtifactReader::from_slice(published_bytes()).expect("published file parses");
     let loaded = load_artifact(&reader).expect("the whole artifact loads");
     let fresh = fresh();
@@ -295,10 +248,8 @@ fn every_band_of_the_real_region_round_trips_through_the_file() {
         assert_eq!(a, b, "band {i} did not round-trip");
     }
 
-    // The bands genuinely differ from one another on this real chart —
-    // without that, ten identical labellings would round-trip just as
-    // well with the band tag ignored entirely, and this test would prove
-    // nothing about per-band addressing.
+    // The bands must differ from one another, or this test would pass with the band tag
+    // ignored.
     let distinct_portal_counts: std::collections::BTreeSet<usize> =
         loaded.bands.iter().map(|b| b.portals.len()).collect();
     assert!(
@@ -323,12 +274,8 @@ fn every_band_of_the_real_region_round_trips_through_the_file() {
 
 #[test]
 fn the_streamed_publish_writes_the_identical_file_one_band_at_a_time() {
-    // `publish_region_streaming` builds and writes each band in turn,
-    // never holding more than one resident — the national-scale memory
-    // fix (`MIVNAV_NEXT_TASKS.md`'s "stream bands to disk" task). Hold the
-    // region input fixed (reuse `fresh()`), so this isolates the WRITE:
-    // the bytes must equal `publish_artifact`'s over the same
-    // `RegionArtifact`, to the byte.
+    // `publish_region_streaming` builds and writes each band in turn. Over the same
+    // region its bytes must equal `publish_artifact`'s.
     let dir = TestDir::new("streamed");
     let path = dir.path("DE6OSTIM.streamed.mivnav");
     let a = fresh();
@@ -349,8 +296,8 @@ fn the_streamed_publish_writes_the_identical_file_one_band_at_a_time() {
         "the streamed artifact must be byte-for-byte the non-streamed one"
     );
 
-    // The summary carries exactly what the in-memory `RegionArtifact`
-    // would have let the caller compute, and nothing else is kept.
+    // The summary carries what the in-memory `RegionArtifact` would have let the caller
+    // compute.
     assert_eq!(summary.bands as usize, a.bands.len());
     assert_eq!(summary.bands, 10);
     assert_eq!(summary.report, a.built.report);
@@ -373,10 +320,8 @@ fn the_streamed_publish_writes_the_identical_file_one_band_at_a_time() {
 
 #[test]
 fn build_and_publish_region_streaming_matches_the_in_memory_build_end_to_end() {
-    // The whole-pipeline entry the backend's `mivnav_build_artifact` now
-    // calls (region build included). Byte-identical to `build_artifact` +
-    // `publish_artifact` on the same cell — proving the streaming change
-    // is about WHEN a band is held resident, never what is written.
+    // The streamed build from cells to file must be byte-identical to `build_artifact` +
+    // `publish_artifact` on the same cell.
     let dir = TestDir::new("streamed-e2e");
     let in_memory = dir.path("in-memory.mivnav");
     let streamed = dir.path("streamed.mivnav");
@@ -414,14 +359,9 @@ fn build_and_publish_region_streaming_matches_the_in_memory_build_end_to_end() {
 
 #[test]
 fn the_bounded_build_matches_the_in_memory_one_even_on_a_starved_budget() {
-    // `build_and_publish_region_bounded` spills the grid and labels each
-    // band two-level (per-tile pieces, then a union-find over pieces),
-    // re-deriving tiles through a bounded cache. An 8 MiB budget (below
-    // `BuildBudget::new`'s floor, so set directly) drives the knobs near
-    // their minimum: a handful of rasters queued in the refine, a ~30-tile
-    // cache (of this region's 52) and a few stitch runs per portal step —
-    // tiles are evicted and recomputed over and over.
-    // The file must not change.
+    // An 8 MiB budget (below `BuildBudget::new`'s floor, so set directly) gives a
+    // ~30-tile cache for this region's 52 tiles, so tiles are evicted and recomputed
+    // over and over. The file must not change.
     let dir = TestDir::new("bounded-starved");
     let path = dir.path("bounded.mivnav");
     let refs = [cell()];
@@ -456,12 +396,8 @@ fn the_bounded_build_matches_the_in_memory_one_even_on_a_starved_budget() {
 
 #[test]
 fn a_corrupted_portals_section_never_panics_and_never_answers_anyway() {
-    // §19's own posture, one layer down: a damaged artifact must be
-    // REFUSED, not misread. A portal record misparsed by even one field
-    // is a route through a channel the vessel does not fit — the exact
-    // failure this whole module tree's "checked reads, never indexing
-    // that can panic" rule exists to prevent — and a reader that panics
-    // instead takes the boat's server down with it.
+    // A damaged artifact must be refused, not misread, and must not panic: a misparsed
+    // portal record could send a route through a channel the vessel does not fit.
     let base = published_bytes().to_vec();
     let reader = ArtifactReader::from_slice(&base).expect("published file parses");
     let built = load_region(&reader).expect("the spatial field loads");
@@ -480,19 +416,9 @@ fn a_corrupted_portals_section_never_panics_and_never_answers_anyway() {
     let end = (target.offset + target.len) as usize;
     assert!(target.len > 16, "band 3 must have a non-trivial payload");
 
-    // Seven kinds of STRUCTURALLY IMPOSSIBLE damage to the same
-    // section, each of which a bad SD card, a half-finished copy or a
-    // version skew could plausibly produce. Every one must be refused
-    // by name.
-    //
-    // Note which layer each reaches, because it is not obvious and an
-    // earlier draft of this test got it wrong (found by code review):
-    // blanking the WHOLE payload also destroys its `BandTag`, so
-    // `find_band_section(Portals, 3)` simply does not find the section
-    // and `decode_portals` is never called at all. Those cases test the
-    // band LOOKUP. The `_body` variants below leave the 8-byte tag
-    // intact and blank everything after it, which is what actually puts
-    // the corrupted bytes in front of the decoder.
+    // Structurally impossible damage to the same section, all of which must be refused.
+    // Blanking the whole payload also destroys its `BandTag`, so those cases test the
+    // band lookup; the `_body` variants keep the tag and reach `decode_portals`.
     let mut damaged: Vec<(&str, Vec<u8>)> = Vec::new();
 
     let mut all_ff = base.clone();
@@ -522,8 +448,7 @@ fn a_corrupted_portals_section_never_panics_and_never_answers_anyway() {
     bad_stride[start + 12..start + 16].copy_from_slice(&1u32.to_le_bytes());
     damaged.push(("stride = 1", bad_stride));
 
-    // A band tag claiming a depth this build's rung 3 is not — §19's
-    // stale-ladder case, which must be named rather than silently read.
+    // A band tag claiming a depth this build's rung 3 is not: the stale-ladder case.
     let mut wrong_band = base.clone();
     let bogus_dm = BandTag::parse(&base[start..end]).unwrap().band_dm + 7;
     wrong_band[start + 2..start + 4].copy_from_slice(&bogus_dm.to_le_bytes());
@@ -531,17 +456,15 @@ fn a_corrupted_portals_section_never_panics_and_never_answers_anyway() {
 
     for (what, bytes) in damaged {
         let Ok(reader) = ArtifactReader::from_slice(&bytes) else {
-            // Refusing the whole file is also an acceptable answer; what
-            // is not acceptable is a panic or a wrong route.
+            // Refusing the whole file is also acceptable; a panic or a wrong route is
+            // not.
             continue;
         };
         // The spatial field is untouched and must still load...
         let built_again = load_region(&reader).expect("the field survives a damaged band section");
         assert_eq!(built_again.tiles, built.tiles, "{what}");
-        // ...band 3 must be refused. (`Debug`-printing a whole
-        // `BandTopology` on failure would dump a million component
-        // labels, so the assertion is spelled out by hand rather than
-        // left to `expect_err`.)
+        // ...band 3 must be refused. (Spelled out by hand, because `expect_err` would
+        // `Debug`-print a million component labels.)
         match load_band(&reader, &built_again, 3) {
             Err(e) => assert!(
                 !e.to_string().is_empty(),
@@ -549,13 +472,9 @@ fn a_corrupted_portals_section_never_panics_and_never_answers_anyway() {
             ),
             Ok(_) => panic!("{what}: a damaged portals section must not load"),
         }
-        // ...and every other band must be unaffected, so one damaged
-        // section does not cost the whole artifact. Band 0 is in this
-        // list on purpose: the all-zero case retags the damaged section
-        // as `band_index = 0`, so there are then TWO sections claiming
-        // band 0 and this is also asserting that `find_band_section`'s
-        // documented first-wins rule picks the real one (written
-        // earlier in file order) rather than the wreckage.
+        // ...and every other band must be unaffected. The all-zero case retags the
+        // damaged section as `band_index = 0`, so including band 0 also checks that
+        // `find_band_section` picks the first of two.
         for other in [0u8, 1, 2, 4, 9] {
             assert!(
                 load_band(&reader, &built_again, other).is_ok(),
@@ -564,26 +483,14 @@ fn a_corrupted_portals_section_never_panics_and_never_answers_anyway() {
         }
     }
 
-    // The case that does NOT get refused, recorded honestly rather than
-    // asserted away: zero the RECORDS but leave the section header
-    // intact, and the payload is still structurally valid — `count`
-    // records of `stride` bytes each, every field a legal integer. It
-    // loads. `decode_portals` checks structure, not semantics, on
-    // purpose (its own docs say so), and there is no per-section
-    // checksum in the format, so an in-record bit flip is simply not
-    // detectable at this layer.
+    // Zeroed records behind an intact header are still structurally valid, so they load:
+    // `decode_portals` does not check meaning and the format has no per-section
+    // checksum. A zeroed record reads as `max_draft_dm == 0`, an unusable edge, so the
+    // band answers "no route".
     //
-    // What DOES hold, and is worth pinning, is the direction the damage
-    // takes: a zeroed record reads as `max_draft_dm == 0`, which
-    // `topology_route_with` filters out as an unusable edge, so the
-    // corrupted band answers "no route" rather than inventing one. The
-    // generous direction (a record flipped to 0xFFFF, claiming 6553.5 m
-    // of water) is NOT excluded by anything here — see this test's own
-    // note below and `persist.rs`'s docs. It is bounded elsewhere: the
-    // topology layer only ever picks a CORRIDOR, and the route a caller
-    // actually gets comes from `routing::artifact`'s fine search over
-    // real decoded cells plus §16's exact verification, neither of which
-    // reads this file.
+    // Damage in the other direction (a record flipped to 0xFFFF) is not detected here.
+    // It can only pick a wrong corridor: the route comes from the fine search and its
+    // exact verification, which do not read this file.
     let mut torn = base.clone();
     torn[start + 16..end].fill(0x00);
     let reader = ArtifactReader::from_slice(&torn).expect("a zeroed record table still parses");
@@ -613,8 +520,8 @@ fn a_corrupted_portals_section_never_panics_and_never_answers_anyway() {
         "zero-capacity portals must route nothing, not everything"
     );
 
-    // Finally: every truncation of the whole file at 4 KiB steps. Some
-    // parse and some do not; none may panic, at any layer.
+    // Every truncation of the file at 4 KiB steps: some parse and some do not, none may
+    // panic.
     for len in (0..base.len()).step_by(4096) {
         if let Ok(reader) = ArtifactReader::from_slice(&base[..len]) {
             if let Ok(built) = load_region(&reader) {
@@ -626,10 +533,7 @@ fn a_corrupted_portals_section_never_panics_and_never_answers_anyway() {
 
 #[test]
 fn the_real_artifact_is_a_sane_size_and_the_run_length_labelling_pays_for_itself() {
-    // `topology::encode_components`' own docs claim a run-length
-    // labelling is worth its cost on real data rather than in principle.
-    // This is that measurement, on the real cell, printed so a future
-    // change to the encoding shows its effect rather than merely passing.
+    // Measures how much the run-length labelling saves on a real cell, and prints it.
     let bytes = published_bytes();
     let reader = ArtifactReader::from_slice(bytes).expect("published file parses");
 
@@ -698,9 +602,8 @@ fn the_real_artifact_is_a_sane_size_and_the_run_length_labelling_pays_for_itself
          {components} B vs {flat} B"
     );
 
-    // The section table accounts for the whole file bar the header, the
-    // 8-byte alignment padding between payloads, and the table itself —
-    // i.e. nothing is being written that the table does not describe.
+    // The section table accounts for the whole file apart from the header, the alignment
+    // padding and the table itself.
     let payload: u64 = reader.sections().map(|e| e.len).sum();
     assert_eq!(
         payload,

@@ -1,9 +1,10 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Aid-to-navigation grouping (specs-12.md §1.1): a shared `aid_group` id on
-//! every component of one *physical* aid. See docs/architecture/aid-group.md
-//! for the relationship-vs-co-location algorithm and id-determinism rules.
+//! Aid-to-navigation grouping: a shared `aid_group` id on every component of
+//! one physical aid. Components are bound by LNAM_REFS relationships, with
+//! exact co-location as the fallback where those are missing. The id comes from
+//! the group's master, so it is deterministic per cell.
 
 use std::collections::BTreeMap;
 

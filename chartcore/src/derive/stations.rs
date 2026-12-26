@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 //! Pilot, signal, rescue and radio-station point facilities: PILBOP, RSCSTA,
-//! SISTAT, SISTAW, RDOCAL, RDOSTA — flat `findLUPrecord` row picks, the same
-//! shape as [`crate::derive::cables`]/[`crate::derive::tss`]. See
-//! docs/architecture/stations-derive.md for the per-class S-52 rationale
-//! (the CATROS=10 data-slip repair, PILBOP/RDOCAL label deviations).
+//! SISTAT, SISTAW, RDOCAL, RDOSTA. Flat `findLUPrecord` row picks, the same
+//! shape as [`crate::derive::cables`]/[`crate::derive::tss`]. For CATROS=10 the
+//! Paper row is used: the Simplified row names a symbol that does not exist.
 
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 
@@ -36,8 +35,7 @@ pub fn apply(cell: &mut Cell) {
                         .insert("txt".into(), AttrValue::Str("DGPS".into()));
                 }
             }
-            // Symbol only, no `txt` — deliberate deviation, see
-            // docs/architecture/stations-derive.md.
+            // Symbol only: the LUP row's `Plt` label is deliberately not drawn.
             "PILBOP" if is_point => set_sym(f, "pilot-boarding"),
             "RDOCAL" if is_point || is_line => {
                 set_sym(f, rdocal_sym(f));
@@ -68,15 +66,13 @@ fn int_list(f: &Feature, key: &str) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-/// `ORIENT` present AND a recognised `TRAFIC` value -> oriented RDOCAL02/03;
-/// otherwise the unconditional `RCLDEF01` default (never `None` — RDOCAL
-/// always draws something, unlike `restricted.rs`'s `fairway_sym`).
+/// `ORIENT` present and a recognised `TRAFIC` value -> oriented RDOCAL02/03;
+/// otherwise the `RCLDEF01` default. RDOCAL always draws something.
 fn rdocal_sym(f: &Feature) -> &'static str {
     if f.attr("ORIENT").is_some() {
         match f.attr("TRAFIC").and_then(AttrValue::as_int) {
-            // RDOCAL02/03 differ only in arrow direction; there
-            // is one VHF symbol, so both land on it and the frontend rotates
-            // by ORIENT.
+            // RDOCAL02/03 differ only in arrow direction; there is one VHF
+            // symbol, which the frontend rotates by ORIENT.
             Some(1) | Some(2) | Some(3) | Some(4) => return "VHF",
             _ => {}
         }
@@ -84,9 +80,8 @@ fn rdocal_sym(f: &Feature) -> &'static str {
     "RCLDEF01"
 }
 
-/// The side label: `OBJNAM` verbatim, or nothing. The `'ch %s','COMCHA'`
-/// clause is deliberately NOT folded in — the style already draws that
-/// number inside the symbol's circle (docs/architecture/stations-derive.md).
+/// The side label: `OBJNAM` verbatim, or nothing. The `'ch %s','COMCHA'` clause
+/// is left out because the style draws that number inside the symbol's circle.
 fn rdocal_txt(f: &Feature) -> Option<String> {
     f.attr("OBJNAM")
         .and_then(AttrValue::as_str)
@@ -162,7 +157,7 @@ mod tests {
         assert_eq!(s(&f, "txt"), None);
 
         // the Paper row's `SY(RDOSTA02);TX('DGPS')`, not the Simplified row's
-        // undefined `SY(DGPS01DRFSTA01)` — see the module doc
+        // undefined `SY(DGPS01DRFSTA01)`
         let f = derive(point("RDOSTA", &[("CATROS", AttrValue::IntList(vec![10]))]));
         assert_eq!(s(&f, "sym").as_deref(), Some("radio-mast"));
         assert_eq!(s(&f, "txt").as_deref(), Some("DGPS"));
@@ -182,9 +177,9 @@ mod tests {
         assert_eq!(s(&f, "sym").as_deref(), Some("pilot-boarding"));
         assert!(f.attr("txt").is_none());
 
-        // A NAMED one gets no label either: the `TE('Plt %s','OBJNAM',…)` half
-        // of the S-52 row is deliberately not drawn (module doc, jt qqmoqkul).
-        // OBJNAM itself is untouched, so the info panel still names it.
+        // A named one gets no label either: the `TE('Plt %s','OBJNAM',…)` half
+        // of the S-52 row is deliberately not drawn. OBJNAM itself is
+        // untouched, so the info panel still names it.
         let f = derive(point(
             "PILBOP",
             &[("OBJNAM", AttrValue::Str("Pilot Station".into()))],
@@ -195,7 +190,7 @@ mod tests {
 
     #[test]
     fn pilbop_area_untouched() {
-        // Deferred to a future slice (module doc) — not this module's scope.
+        // Areas belong to derive::restricted.
         let f = feature("PILBOP", Geometry::Areas(vec![]), &[]);
         let f = derive(f);
         assert!(f.attr("sym").is_none());
@@ -213,12 +208,11 @@ mod tests {
             ],
         ));
         assert_eq!(s(&f, "sym").as_deref(), Some("VHF"));
-        // The side label is OBJNAM alone. COMCHA is NOT folded in: the style
-        // draws it inside the symbol's circle, and baking it here too drew
-        // the channel twice on every oriented calling-in point.
+        // The side label is OBJNAM alone; the style draws COMCHA inside the
+        // symbol's circle.
         assert_eq!(s(&f, "txt").as_deref(), Some("Rotterdam Port Control"));
 
-        // A channel with no name leaves `txt` ABSENT, not empty — an empty
+        // A channel with no name leaves `txt` absent, not empty: an empty
         // string would still lay out a halo box next to the symbol.
         let f = derive(point(
             "RDOCAL",
@@ -231,8 +225,8 @@ mod tests {
         assert_eq!(s(&f, "sym").as_deref(), Some("VHF"));
         assert!(f.attr("txt").is_none(), "COMCHA alone is not a side label");
 
-        // No ORIENT at all -> unconditional fallback, COMCHA dropped even
-        // though present.
+        // No ORIENT -> unconditional fallback, COMCHA dropped even though
+        // present.
         let f = derive(point(
             "RDOCAL",
             &[

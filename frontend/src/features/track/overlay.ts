@@ -1,7 +1,7 @@
-// Ship-track overlay: one GeoJSON MultiLineString of where the boat has been —
-// several lines, because the server breaks the track at holes in the record.
+// Ship-track overlay: one GeoJSON MultiLineString of where the boat has been,
+// several lines because the server breaks the track at holes in the record.
 // `TRACK_LAYER_IDS` must be in the overlay's `layerIds` for MapView's
-// re-hoist. See docs/architecture/track-overlay.md.
+// re-hoist.
 
 import type { Feature, FeatureCollection, MultiLineString } from "geojson";
 import type { ExpressionSpecification, GeoJSONSource, Map as MLMap } from "maplibre-gl";

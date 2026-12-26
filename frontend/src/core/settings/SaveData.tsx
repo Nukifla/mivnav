@@ -5,9 +5,10 @@ import type { ServerConfigController } from "../serverConfig";
 /** Its own feedback scope, so a refused toggle reports here. */
 const SAVE_DATA_SCOPE = "save-data";
 
-/** The boat-wide "Save data" switch (`network.save_data`), at the top of the
- * Datasets section. What it holds back is decided where each download lives;
- * see docs/architecture/data-use.md. */
+/**
+ * The boat-wide "Save data" switch (`network.save_data`), at the top of the
+ * Datasets section. What it holds back is decided where each download lives.
+ */
 const SaveData: Component<{ cfg: ServerConfigController }> = (props) => (
   <div class="space-y-1 border-b border-line-2 pb-2">
     <Toggle

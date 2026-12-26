@@ -1,12 +1,8 @@
 /**
  * The chart provider: the layer↔S-57 mapping, the isolated-danger promotion,
- * and the identity that collapses one object's many style-layer hits.
- *
- * Driven against a queryRenderedFeatures-shaped double, the same way
- * MapView.test.ts drives wireMap against a FakeMap — no WebGL, no DOM, and no
- * mock.module (bun shares one module registry per run and mocks leak across
- * files; nothing here needs one, because the provider takes its map and its
- * settings as arguments).
+ * and the identity that collapses one object's many style-layer hits. Driven
+ * against a queryRenderedFeatures-shaped double: no WebGL, no DOM, no
+ * mock.module.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -42,14 +38,13 @@ const lineGeom = { type: "LineString", coordinates: [] } as unknown as Geom;
 const pointGeom = (lng = 12.6, lat = 55.9) =>
   ({ type: "Point", coordinates: [lng, lat] }) as unknown as Geom;
 
-/** One queryRenderedFeatures result. `styleLayer` matters only in that a real
- * object arrives once per style layer with identical properties — which is
- * exactly what the identity rule has to survive.
- *
+/**
+ * One queryRenderedFeatures result. A real object arrives once per style layer
+ * with identical properties, which `styleLayer` lets a test reproduce.
  * `extra.id` is the MVT feature id, where chartcore writes the S-57 RCID;
- * `extra.layer` is the *style* layer the hit came through, which matters only
- * where the seam has to recognise its own highlight. Both default to what a
- * plain tile feature looks like, so the tests that predate them read unchanged. */
+ * `extra.layer` is the style layer the hit came through. Both default to what a
+ * plain tile feature looks like.
+ */
 function feat(
   sourceLayer: string,
   props: Record<string, unknown>,
@@ -96,9 +91,9 @@ describe("layer → object class", () => {
   });
 
   test("DEPCNT also carries line-primitive DEPARE, which has no VALDCO", () => {
-    // Queried one at a time so each contour's subtitle is read on its own — two
-    // depth objects in one tap fold into a single Depth hit (see the depth-merge
-    // suite), which is not what this asserts about.
+    // Queried one at a time so each contour's subtitle is read on its own: two
+    // depth objects in one tap fold into a single Depth hit (see the
+    // depth-merge suite).
     const [contour] = providerOver([feat("DEPCNT", { VALDCO: 10 }, lineGeom)]).queryAt(QUERY);
     const [depare] = providerOver([feat("DEPCNT", { drval1: 5, drval2: 10 }, lineGeom)]).queryAt(QUERY);
     expect(contour.title).toBe("Depth contour");
@@ -116,8 +111,8 @@ describe("layer → object class", () => {
   });
 
   test("geometry type becomes precision", () => {
-    // OBSTRN stands in for the line case: COALNE/SLCONS/LNDARE are excluded now
-    // and never reach a hit (see the exclusion test below).
+    // OBSTRN stands in for the line case: COALNE/SLCONS/LNDARE never reach a
+    // hit (see the exclusion test below).
     const hits = providerOver([
       feat("SOUNDG", { DEPTH: 5 }, pointGeom()),
       feat("OBSTRN", {}, lineGeom),
@@ -127,11 +122,9 @@ describe("layer → object class", () => {
   });
 
   test("render-only / uninformative structural classes never answer as info", () => {
-    // #IAP-STRUCTURAL-STRIP + #INFO-LNDARE-STRIP: drawn on the map, but "not
-    // interesting as info features at all" — excluded from hit building outright.
-    // LNDARE (land fill) and LNDRGN (named land region) join SLCONS/COALNE:
-    // tapping land must select nothing, so neither reaches a hit — only the
-    // depth area answers.
+    // Drawn on the map but excluded from hits: land and shoreline structures
+    // (LNDARE, LNDRGN, SLCONS, COALNE). Tapping there selects nothing but the
+    // depth area.
     const hits = providerOver([
       feat("SLCONS", { CATSLC: 6 }, lineGeom),
       feat("COALNE", { CATCOA: 6 }, lineGeom),
@@ -153,14 +146,10 @@ describe("layer → object class", () => {
   });
 
   test("a point hit is placed at itself; a hit with extent, at where you asked", () => {
-    // Two different questions with one field. A light *is* somewhere, and the
-    // marker must be on it and not near it. A depth area is not anywhere — but
-    // the hit is: the mariner pointed at a spot inside it, and that spot is
-    // what the panel is about and what the camera has to keep in view. The
-    // area's shape is ./highlight.ts's answer, not this field's.
-    // The area + contour fold into one Depth hit (see the depth-merge suite);
-    // the light stays its own point hit. Both placements are still exercised:
-    // the light at itself, the merged depth band at where you asked.
+    // A light is somewhere, so the marker must be on it. A depth area isn't at
+    // one spot, so its hit is placed where the user tapped. The area and
+    // contour fold into one Depth hit (see the depth-merge suite); the light
+    // stays its own point hit.
     const hits = providerOver([
       feat("LIGHTS", { litdsn: "Fl(2)10s" }, pointGeom(11.1, 57.2)),
       feat("DEPARE", {}, areaGeom),
@@ -173,7 +162,7 @@ describe("layer → object class", () => {
   });
 });
 
-describe("#INFO-SUBTITLE-AIDS: buoy and light subtitles", () => {
+describe("buoy and light subtitles", () => {
   test("a nameless buoy summarises as category + shape", () => {
     // East cardinal spar: CATCAM=2 + BOYSHP=5, decoded through the same table
     // the detail rows use, capitalised and joined with a middot.
@@ -203,11 +192,10 @@ describe("#INFO-SUBTITLE-AIDS: buoy and light subtitles", () => {
 });
 
 describe("LNDMRK: the category a generic 'Landmark' title does not say", () => {
-  test("a named landmark shows its name AND its category, not one or the other", () => {
-    // The real DE6OSTIM light tower (backend/data/fnc's fixture cell):
-    // CATLMK=17 tower, FUNCTN=33 light support, OBJNAM Timmendorf. The name
-    // alone never told the mariner it is a tower; the shape is the useful
-    // word here, not FUNCTN's "light support".
+  test("a named landmark shows its name and its category, not one or the other", () => {
+    // A light tower from the DE6OSTIM fixture cell: CATLMK=17 tower, FUNCTN=33
+    // light support, OBJNAM Timmendorf. The shape is the useful word here, not
+    // FUNCTN's "light support".
     const [hit] = providerOver([
       feat("LNDMRK", { CATLMK: "17", FUNCTN: "33", OBJNAM: "Timmendorf", CONVIS: 1 }, pointGeom()),
     ]).queryAt(QUERY);
@@ -223,9 +211,9 @@ describe("LNDMRK: the category a generic 'Landmark' title does not say", () => {
   });
 
   test("a place of worship reads by function, not by the shape it is charted as", () => {
-    // CATLMK=20 spire/minaret + FUNCTN=20 church — "Church" is what it is,
-    // "Spire/minaret" only what it looks like. Same precedence chartcore's
-    // symbol pick uses.
+    // CATLMK=20 spire/minaret + FUNCTN=20 church: "Church" is what it is,
+    // "Spire/minaret" only what it looks like. Same precedence as chartcore's
+    // symbol pick.
     const [hit] = providerOver([
       feat("LNDMRK", { CATLMK: "20", FUNCTN: "20" }, pointGeom()),
     ]).queryAt(QUERY);
@@ -267,11 +255,11 @@ describe("the RCID: the identity the highlight needs, next to the one the panel 
   });
 
   test("a hit adopts an RCID from a duplicate when its first representative had none", () => {
-    // The area-wreck case, in the order MapLibre really returns it: the derived
-    // label point (mvt/mod.rs wants_label_point) carries the polygon's
-    // attributes and no id, and its symbol layer draws above the fill, so it
-    // arrives first. One hit either way — the two say the same words — but only
-    // the polygon's id can find the geometry to draw around.
+    // The area-wreck case, in MapLibre's order: the derived label point
+    // (mvt/mod.rs wants_label_point) carries the polygon's attributes and no
+    // id, and its symbol layer draws above the fill, so it arrives first. One
+    // hit either way, but only the polygon's id can find the geometry to draw
+    // around.
     const hits = providerOver([
       feat("WRECKS", { CATWRK: 2 }, pointGeom(11.1, 57.2), "chart-DK", { id: undefined }),
       feat("WRECKS", { CATWRK: 2 }, areaGeom, "chart-DK", { id: 512 }),
@@ -283,9 +271,8 @@ describe("the RCID: the identity the highlight needs, next to the one the panel 
 
   test("the RCID does not split what the panel would say twice", () => {
     // Two cells of one merged tile can carry the same class with the same
-    // attributes and *different* RCIDs. Keying identity on the RCID would list
-    // the same sentence twice; content-keying is what collapses them, and it is
-    // still right now that the id exists.
+    // attributes and different RCIDs. Keying identity on the RCID would list
+    // the same sentence twice, so identity is keyed on content.
     const hits = providerOver([
       feat("DEPARE", { drval1: 3, drval2: 6 }, areaGeom, "chart-DK", { id: 838 }),
       feat("DEPARE", { drval1: 3, drval2: 6 }, areaGeom, "chart-DK", { id: 1902 }),
@@ -295,9 +282,9 @@ describe("the RCID: the identity the highlight needs, next to the one the panel 
 
   test("the highlight's own layers are not a source of hits", () => {
     // The highlight draws the selected object out of the chart source, so its
-    // features pass the `chart-` check and arrive first (it sits on top). Left
-    // in, an area wreck's highlight polygon would displace the label point that
-    // answers for it — a rendering of the answer becoming an input to it.
+    // features pass the `chart-` check and arrive first. Left in, an area
+    // wreck's highlight polygon would displace the label point that answers for
+    // it.
     const hits = providerOver([
       feat("WRECKS", { CATWRK: 2 }, areaGeom, "chart-DK", {
         id: 512,
@@ -312,13 +299,10 @@ describe("the RCID: the identity the highlight needs, next to the one the panel 
 });
 
 describe("area interiors: a drawn area answers a tap anywhere inside it", () => {
-  // User: "some areas only show up in the poi list if i click the outline not
-  // in the middle of it eg Restricted area at 55°19.1′N 015°09.4′E […] if a
-  // area is drawn then clicking anywhere in that area should show it in the
-  // list, maybe not first but it should be there". The real object (DK set,
-  // RESARE "Ertholmene"): boundary line + centred symbol, no fill. Its
-  // interior now reaches the query through the style's invisible tap target
-  // (../style/areaHit.ts), which arrives as an ordinary RESARE polygon.
+  // A restricted area drawn as a boundary line and a centred symbol, no fill.
+  // Its interior reaches the query through the style's invisible tap target
+  // (../style/areaHit.ts), as an ordinary RESARE polygon, so a tap anywhere
+  // inside lists it.
   const ERTHOLMENE = {
     CATREA: "4",
     INFORM: "Speed limit is 12 knots",
@@ -349,8 +333,8 @@ describe("area interiors: a drawn area answers a tap anywhere inside it", () => 
   });
 
   test("interior-only ranks with the depth area, not ahead of everything in it", () => {
-    // "maybe not first": the class tier (`regulated`) would put an area the
-    // size of a firing range first on every tap inside it.
+    // The class tier (`regulated`) would put an area the size of a firing range
+    // first on every tap inside it.
     const sounding = feat("SOUNDG", { DEPTH: 42 }, pointGeom(), "chart-all", { layer: "chart-all-soundg" });
     const hits = rankHits(providerOver([sounding, depth(), interior()]).queryAt(QUERY));
     expect(hits.map((h) => chartHitPayload(h)?.sourceLayer)).toEqual(["SOUNDG", "DEPARE", "RESARE"]);
@@ -382,8 +366,8 @@ describe("area interiors: a drawn area answers a tap anywhere inside it", () => 
   });
 
   test("chartInteriorOnlyArea: the class and attributes of an interior-only hit, nothing for a drawn one", () => {
-    // What another provider's `supersedes` reads: "the tap merely fell
-    // inside" may be superseded, "the user pointed at the object" never.
+    // What another provider's `supersedes` reads: a tap that merely fell inside
+    // may be superseded, a tap on the object itself never.
     const [inside] = providerOver([interior()]).queryAt(QUERY);
     expect(chartInteriorOnlyArea(inside)).toEqual({ sourceLayer: "RESARE", props: ERTHOLMENE });
     // boundary or symbol under the tap as well — in either arrival order
@@ -407,9 +391,9 @@ describe("area interiors: a drawn area answers a tap anywhere inside it", () => 
 });
 
 describe("the isolated-danger promotion", () => {
-  // The official S-52 UDWHAZ03 predicate over the tiles' derived facts. This
-  // is the one place the panel's answer depends on a user setting, and it is
-  // why a hit is ranked at query time and not at ingest.
+  // The S-52 UDWHAZ03 predicate over the tiles' derived facts. The answer
+  // depends on a user setting, which is why a hit is ranked at query time and
+  // not at ingest.
   const wreck = { depth_value: 3, encl_drval1: 10 };
 
   test("shallow hazard in deep water is a danger, and outranks everything", () => {
@@ -454,10 +438,10 @@ describe("identity", () => {
     const hits = providerOver(Array.from({ length: 7 }, () => feat("WRECKS", props))).queryAt(
       QUERY,
     );
-    // Collapsed here rather than left for ./rank.ts, because a duplicate can
-    // carry an RCID the first representative lacked and the registry never sees
-    // the feature it came from. `dedupeHits` still runs, and still must — it is
-    // what dedupes *across* providers — so this asserts the two agree.
+    // Collapsed here rather than in ./rank.ts, because a duplicate can carry an
+    // RCID the first representative lacked and the registry never sees the
+    // feature it came from. `dedupeHits` still dedupes across providers, so
+    // this asserts the two agree.
     expect(hits).toHaveLength(1);
     expect(dedupeHits(hits)).toHaveLength(1);
   });
@@ -537,12 +521,10 @@ describe("detail", () => {
   });
 
   /**
-   * #snyzntrn: under the `chart-all` union source every o-charts feature's
-   * MapLibre `source` is just `"chart-all"` (../style/chartStyle.ts
-   * `buildStyle`), so slicing `CHART_SOURCE_PREFIX` off it no longer names a
-   * real set — chartcore instead stamps every served feature with a `set`
-   * property (`merge_tiles_tagged`), and provenance must read THAT. This is
-   * the frontend half of the #qwxtvtwo backend contract.
+   * Under the `chart-all` union source every chart feature's MapLibre `source`
+   * is just `"chart-all"` (../style/chartStyle.ts `buildStyle`), which names no
+   * real set. Chartcore stamps every served feature with a `set` property
+   * (`merge_tiles_tagged`), and provenance must read that.
    */
   test("under chart-all, provenance comes from the feature's `set` tag, not the source id", () => {
     const [hit] = providerOver([
@@ -551,7 +533,7 @@ describe("detail", () => {
     const provider = providerOver([]);
     const detail = provider.detail(hit) as { sections: { label?: string; rows: unknown[] }[] };
     const chart = detail.sections.find((s) => s.label === "Chart");
-    // NOT "all" — the slice of "chart-all" a naive source-id read would give.
+    // Not "all", the slice of "chart-all" a plain source-id read would give.
     expect(chart?.rows).toContainEqual({ label: "Chart set", value: "US5OAKIQ" });
   });
 
@@ -597,7 +579,7 @@ describe("external text descriptions (TXTDSC/NTXTDS)", () => {
     const allRows = detail.sections.flatMap((s) => s.rows);
     expect(allRows.map((r) => r.value)).not.toContain("US389IQB.TXT");
 
-    // ...it is a note, and nothing is fetched until the thunk is called.
+    // It is a note, and nothing is fetched until the thunk is called.
     expect(detail.notes).toHaveLength(1);
     expect(detail.notes?.[0].label).toBe("Text description");
     expect(calls).toEqual([]);
@@ -615,12 +597,12 @@ describe("external text descriptions (TXTDSC/NTXTDS)", () => {
       notes?: { label: string; load: () => Promise<string>; alt?: { label: string; load: () => Promise<string> } }[];
     };
 
-    // One note, not two — TXTDSC (international) is the default...
+    // One note, not two: TXTDSC (international) is the default.
     expect(detail.notes).toHaveLength(1);
     expect(detail.notes?.[0].label).toBe("Text description");
     expect(await detail.notes?.[0].load()).toBe("body of INTL.TXT");
 
-    // ...NTXTDS (national) rides along as `alt`, its own independent fetch.
+    // NTXTDS (national) rides along as `alt`, its own independent fetch.
     expect(detail.notes?.[0].alt?.label).toBe("Text description (national language)");
     expect(await detail.notes?.[0].alt?.load()).toBe("body of LOCAL.TXT");
     expect(calls).toEqual([
@@ -667,10 +649,10 @@ describe("external text descriptions (TXTDSC/NTXTDS)", () => {
     expect(chartSetRow([])).toBe("fnc-de"); // catalog not there (yet)
   });
 
-  test("#snyzntrn: under chart-all, the text fetch keys on the feature's `set` tag", async () => {
-    // Same as the plain TXTDSC test above, but the feature came from the
-    // union source — /text/{set_id}/{name} would 404 against "all" (the
-    // source-slice fallback), so this pins the fetch uses the tag instead.
+  test("under chart-all, the text fetch keys on the feature's `set` tag", async () => {
+    // As the plain TXTDSC test above, but the feature came from the union
+    // source: /text/{set_id}/{name} would 404 against "all", so the fetch must
+    // use the tag.
     const feature = feat(
       "ACHARE",
       { OBJNAM: "Anchorage", TXTDSC: "US389IQB.TXT", set: "US5OAKIQ" },
@@ -696,9 +678,8 @@ describe("the chart object's own S-52 sprite (icon)", () => {
   });
 
   test("names the class's `sym`, the same on every palette", () => {
-    // Was `dark_LIGHTS11` at night. Symbol ids are palette-neutral now — the
-    // colour comes from the theme's icon role table, applied where the SVG is
-    // rasterised, not from picking a differently-baked atlas by name.
+    // Symbol ids are palette-neutral: the colour comes from the theme's icon
+    // role table, applied where the SVG is rasterised.
     expect(chartSpriteId(payload({ sym: "LIGHTS11" }))).toBe("LIGHTS11");
   });
 
@@ -707,18 +688,16 @@ describe("the chart object's own S-52 sprite (icon)", () => {
   });
 
   test("a QUASOU=7 wreck wears wreck-dangerous here too, outranking its baked sym", () => {
-    // lppokvtq: the chart stopped stacking a WRECKS07 overbar and now selects
-    // the dangerous-wreck symbol outright (../style/aidsHazards.ts). If the
-    // panel kept reading `sym` it would show bare masts for the object the
-    // water shows a full dotted ellipse for.
+    // The chart selects the dangerous-wreck symbol outright
+    // (../style/aidsHazards.ts), so the panel must not read the plain `sym` for
+    // such a wreck.
     const props = { sym: "wreck-hull_showing", quasou7: true };
     expect(chartSpriteId(payload(props))).toBe("wreck-dangerous");
   });
 
   test("an ATON body with no class `sym` names its `sym_s`", () => {
-    // There is exactly one ATON symbol attribute now — the `sym_p` paper twin
-    // and the `symbolStyle` toggle that chose between them are gone (qpznkrtr),
-    // so the name is no longer settings-dependent at all.
+    // There is one ATON symbol attribute, so the name does not depend on
+    // settings.
     expect(chartSpriteId(payload({ sym_s: "TOPMAR02S" }))).toBe("TOPMAR02S");
   });
 
@@ -734,10 +713,8 @@ describe("the chart object's own S-52 sprite (icon)", () => {
 });
 
 describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
-  // The classes whose only picture used to be the chip (two areas, and a wreck
-  // whose label point carries no sym) or a faint sprite (a sounding). A per-class
-  // glyph, taking precedence over the sprite path so it works even against the
-  // sprite-less unit-test double.
+  // A per-class glyph takes precedence over the sprite path, so it works even
+  // against the sprite-less test double.
   test("DEPARE, DRGARE, SOUNDG and WRECKS resolve their class glyph without any sprite sheet", () => {
     const provider = providerOver([]);
     const iconFor = (sourceLayer: string, geom: Geom, props: Record<string, unknown> = {}) => {
@@ -745,26 +722,24 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
       return provider.icon?.(hit);
     };
     expect(iconFor("DEPARE", areaGeom)).toBe(WavesHorizontal);
-    // DRGARE (dredged area) carries a custom class glyph too — the same water
-    // waves. (Land, LNDARE and LNDRGN both, is excluded from info now, so it has
-    // no class glyph; see the exclusion test below.)
+    // DRGARE (dredged area) shares the water-waves glyph.
     expect(iconFor("DRGARE", areaGeom)).toBe(WavesHorizontal);
     expect(iconFor("SOUNDG", pointGeom(), { DEPTH: 5 })).toBe(ArrowDownToLine);
     expect(iconFor("WRECKS", areaGeom, { CATWRK: 2 })).toBe(WreckGlyph);
   });
 
-  test("#INFO-ICONS-COMPLETE: UNSARE resolves the question-mark, and it is the generic floor", () => {
-    // Every info-at-point type shows a picture, never a bare chip. UNSARE
-    // (unsurveyed area) had no icon → the circle-with-question-mark; and that
-    // same glyph is the fallback for any class with neither a class glyph nor an
-    // S-52 point symbol, so an otherwise-unmapped class cannot render iconless.
+  test("UNSARE resolves the question-mark, and it is the generic floor", () => {
+    // Every type shows a picture, never a bare chip: a class with neither a
+    // class glyph nor an S-52 point symbol falls back to the
+    // circle-with-question-mark.
     const provider = providerOver([]);
     const iconFor = (sourceLayer: string, props: Record<string, unknown> = {}) => {
       const [hit] = providerOver([feat(sourceLayer, props, areaGeom)]).queryAt(QUERY);
       return provider.icon?.(hit);
     };
     expect(iconFor("UNSARE")).toBe(CircleQuestionMark);
-    // M_QUAL: a real class with no glyph here and no sym — the generic fallback.
+    // M_QUAL: a real class with no glyph here and no sym, so the generic
+    // fallback.
     expect(iconFor("M_QUAL")).toBe(CircleQuestionMark);
   });
 
@@ -782,7 +757,8 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
 
   test("a sounding's class glyph wins over the sprite it could otherwise resolve", () => {
     // SOUNDG is a point and could name a sprite, but the depth number is the
-    // subject — so the class icon comes first, even when the sprite IS on sheet.
+    // subject, so the class icon comes first even when the sprite is on the
+    // sheet.
     const provider = createChartInfoProvider({
       map: {
         queryRenderedFeatures: () => [],
@@ -795,8 +771,7 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
 
   test("a wreck's class glyph wins over the sprite/ISODGR it could otherwise resolve", () => {
     // A wreck with an on-sheet sym, and even a promoted isolated danger (which
-    // would otherwise overpaint ISODGR51), still shows the recognizable wreck
-    // glyph — the class icon takes precedence for WRECKS too.
+    // would otherwise overpaint ISODGR51), still shows the wreck glyph.
     const provider = createChartInfoProvider({
       map: {
         queryRenderedFeatures: () => [],
@@ -809,45 +784,40 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
     expect(provider.icon?.(hit)).toBe(WreckGlyph); // ...but the icon is the wreck glyph
   });
 
-  test("classes NOT in the lookup draw their own symbol", () => {
+  test("classes not in the lookup draw their own symbol", () => {
     const [hit] = providerOver([feat("CTNARE", { sym: "caution" }, pointGeom())]).queryAt(QUERY);
     expect(aidIconLayers(chartHitPayload(hit)!)).toEqual([{ spriteId: "caution", role: "base" }]);
   });
 
   test("a sectored (or ring-only) light resolves the sector glyph, with no sprite sheet needed", () => {
-    // A light with a real sector has no sprite at all (derive/lights.rs never
-    // bakes `sym` alongside SECTR1/SECTR2) — the sector glyph is the only
-    // picture it can ever show, sheet or not.
+    // A light with a real sector has no sprite (derive/lights.rs never bakes
+    // `sym` alongside SECTR1/SECTR2), so the sector glyph is the only picture
+    // it can show.
     const provider = providerOver([]);
     const [sectored] = providerOver([
       feat("LIGHTS", { SECTR1: 100, SECTR2: 200, lit_col: "LITRD", litdsn: "OcWRG 4s" }, pointGeom()),
     ]).queryAt(QUERY);
     expect(typeof provider.icon?.(sectored)).toBe("function");
 
-    // A ring-only major light (no SECTR1/2, no `sym` either — VALNMR>=10)
-    // keeps the sector glyph too, degraded to its one full-circle segment: a
-    // reasonable stand-in for "there is a range ring here" absent a sprite.
+    // A ring-only major light (no SECTR1/2, no `sym`, VALNMR>=10) keeps the
+    // sector glyph too, as one full circle.
     const [ringOnly] = providerOver([feat("LIGHTS", { lit_col: "LITYW" }, pointGeom())]).queryAt(QUERY);
     expect(typeof provider.icon?.(ringOnly)).toBe("function");
   });
 
-  test("yqxkluqv: a light with a baked `sym` (flare/QUESMRK1) uses its real sprite, not the glyph", () => {
-    // rkmzlpxy retired the flare/QUESMRK1 sprite in favour of a themed dot
-    // drawn by the sector-arc overlay for every non-sectored light; the
-    // user's own eyes on that (yqxkluqv) came back against it, so
-    // aidsHazards.ts's `-lights-sym` icon layer is back for exactly the
-    // lights that carry `sym` — the info panel must show that SAME icon, not
-    // the abstract sector glyph, or the two would disagree again.
+  test("a light with a baked `sym` (flare/QUESMRK1) uses its real sprite, not the glyph", () => {
+    // A light that carries `sym` is drawn by aidsHazards.ts's `-lights-sym`
+    // icon layer; the info panel must show that same icon, not the sector
+    // glyph.
     const [hit] = providerOver([feat("LIGHTS", { sym: "LIGHTS11", lit_col: "LITYW" }, pointGeom())]).queryAt(QUERY);
     expect(aidIconLayers(chartHitPayload(hit)!)?.[0]?.spriteId).toBe("LIGHTS11");
     expect(typeof providerOver([]).icon?.(hit)).toBe("function");
   });
 
   test("a non-sectored light degenerates to one full-circle segment in its own colour", () => {
-    // Pinned to `day` rather than DEFAULT_SETTINGS: this asserts the OUTLINE
-    // is present, so it needs a theme that keeps one. The default palette is
-    // `paper2` since uqolozkr, and paper2 sets `sectorOutline: false` — see
-    // the paper case below, which is the same assertion the other way.
+    // Pinned to `day` rather than DEFAULT_SETTINGS: this asserts the outline is
+    // present, and the default theme (paper2) sets `sectorOutline: false`. See
+    // the paper case below.
     const outlined = { ...DEFAULT_SETTINGS, palette: "day" } as const;
     const [hit] = providerOver([feat("LIGHTS", { lit_col: "LITYW" }, pointGeom())]).queryAt(QUERY);
     const payload = chartHitPayload(hit)!;
@@ -876,10 +846,9 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
   });
 
   test("a light with several sectors (shared aid_group) resolves one segment each", () => {
-    // Several LIGHTS objects at one coordinate — chartcore's `derive::
-    // aid_group` co-location fold (no LNAM_REFS between siblings) — merge
-    // into one hit whose `components` carry the other sectors (see the
-    // "merging a lit buoy's components" describe block below, same mechanism).
+    // Several LIGHTS objects at one coordinate (chartcore's `derive::aid_group`
+    // co-location fold, no LNAM_REFS between siblings) merge into one hit whose
+    // `components` carry the other sectors.
     const at = pointGeom(12.6, 55.9);
     const G = "@1000:2000";
     const red = feat("LIGHTS", { SECTR1: 0, SECTR2: 90, lit_col: "LITRD", aid_group: G }, at, "chart-DK", {
@@ -901,9 +870,9 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
 
 describe("merging a lit buoy's components by aid_group", () => {
   // A lit buoy with a topmark is three S-57 objects: the ATON (buoy), a TOPMAR
-  // and a LIGHTS. chartcore's derive binds them from the S-57 master/slave
-  // relationship (LNAM_REFS, co-location fallback) and stamps a shared
-  // `aid_group` tag on each; the merge groups by that tag, not by coordinate.
+  // and a LIGHTS. Chartcore binds them from the S-57 master/slave relationship
+  // (LNAM_REFS, co-location fallback) and stamps a shared `aid_group` tag on
+  // each; the merge groups by that tag, not by coordinate.
   const at = pointGeom(12.6, 55.9);
   const G = "022612409D780001"; // shared aid_group id, as chartcore would emit
   const buoy = () =>
@@ -923,9 +892,8 @@ describe("merging a lit buoy's components by aid_group", () => {
     expect(hits).toHaveLength(1);
     const [hit] = hits;
     expect(hit.title).toBe("Buoy"); // the structure, not the topmark or light
-    // the buoy's name, then the light's characteristic appended — the folded
-    // LIGHTS component's baked `litdsn` trimmed of its "12m 10M" height/range
-    // tail (the standalone light's subtitle minus that tail)
+    // the buoy's name, then the light's characteristic: the folded LIGHTS
+    // component's baked `litdsn` without its "12m 10M" height/range tail
     expect(hit.subtitle).toBe("No 3 · FlG 5s");
     expect(hit.precision).toBe("point");
     expect(hit.priority).toBe("aid");
@@ -957,8 +925,7 @@ describe("merging a lit buoy's components by aid_group", () => {
     // topmark shape decoded in its own section
     const topSec = detail.sections.find((s) => s.label === "Topmark");
     expect(topSec?.rows).toContainEqual({ label: "Topmark shape", value: "cone, point down" });
-    // the light's characteristics, including the description that would
-    // otherwise be swallowed as a subtitle
+    // the light's characteristics, including the description
     const lightSec = detail.sections.find((s) => s.label === "Light");
     expect(lightSec?.rows).toContainEqual({ label: "Colour", value: "green" });
     expect(lightSec?.rows).toContainEqual({ label: "Light character", value: "flashing" });
@@ -970,10 +937,9 @@ describe("merging a lit buoy's components by aid_group", () => {
   });
 
   test("the composite icon resolves the primary structure's sprite", () => {
-    // Give the buoy a `sym` so the sprite path has something to resolve; the
-    // composite payload is the buoy's, so `icon` finds it through the merge.
-    // Only the buoy's sprite is on the sheet here, so the stack collapses to
-    // the single base sprite — still a rendered component.
+    // Give the buoy a `sym` so the sprite path has something to resolve. Only
+    // the buoy's sprite is on the sheet here, so the stack collapses to the
+    // single base sprite, still a rendered component.
     const provider = createChartInfoProvider({
       map: {
         queryRenderedFeatures: () => [
@@ -989,8 +955,8 @@ describe("merging a lit buoy's components by aid_group", () => {
   });
 
   test("the composite icon stacks the on-sheet component sprites over the base", () => {
-    // Buoy base + a light flare both on the sheet → the composite path fires
-    // (a distinct component from the single-sprite one, still a function).
+    // Buoy base + a light flare both on the sheet → the composite path (a
+    // distinct component from the single-sprite one).
     const provider = createChartInfoProvider({
       map: {
         queryRenderedFeatures: () => [
@@ -1005,15 +971,10 @@ describe("merging a lit buoy's components by aid_group", () => {
     expect(typeof provider.icon?.(hit)).toBe("function");
   });
 
-  test("#BUOY-ICON-TOPMARK: the extracted icon keeps the topmark's mark", () => {
-    // The reported bug: an East cardinal spar buoy (topmark "2 cones, base
-    // together") showed the spar body only — no topmark, because the composite
-    // dropped a component whose styled sprite was absent, even though the detail
-    // panel still listed a TOPMARK section from raw props. The original fix was
-    // an `iconFallback` opt-in to the `sym_p` paper mark; that opt-in is gone
-    // with the paper/simplified split itself (qpznkrtr) — a TOPMAR now always
-    // carries `sym_s` — but the regression it guards is the same: the topmark
-    // must survive into the stacked icon.
+  test("the extracted icon keeps the topmark's mark", () => {
+    // An East cardinal spar buoy with topmark "2 cones, base together": the
+    // topmark must survive into the stacked icon, not only into the TOPMARK
+    // section.
     const baseSym = "BOYCAR01"; // the spar body
     const topmarkSym = "TOPMAR13"; // 2 cones base together
     const provider = createChartInfoProvider({
@@ -1033,15 +994,14 @@ describe("merging a lit buoy's components by aid_group", () => {
       { spriteId: baseSym, role: "base" },
       { spriteId: topmarkSym, role: "topmark" },
     ]);
-    // the same TOPMAR tapped on its own resolves to that same sprite — base and
-    // component resolution are one path now, no opt-in between them.
+    // the same TOPMAR tapped on its own resolves to that same sprite: base and
+    // component resolution are one path.
     const topmarkPayload = payload!.components![0];
     expect(chartSpriteId(topmarkPayload)).toBe(topmarkSym);
   });
 
   test("a light on a buoy keeps the buoy's danger/aid rank as the max across the group", () => {
-    // All aid components are `aid`, so the max is `aid`; the reducer is what
-    // would carry a higher-ranked component through if one ever appeared.
+    // All aid components are `aid`, so the max is `aid`.
     const [hit] = providerOver([buoy(), light()]).queryAt(QUERY);
     expect(hit.priority).toBe("aid");
   });
@@ -1050,22 +1010,18 @@ describe("merging a lit buoy's components by aid_group", () => {
     const [hit] = providerOver([topmark(), light()]).queryAt(QUERY);
     expect(hit.title).toBe("Light");
     // the light is the primary here (no ATON), so its subtitle is the full
-    // baked litdsn — the standalone form, untrimmed (only a FOLDED light trims)
+    // baked litdsn; only a folded light trims it
     expect(hit.subtitle).toBe("FlG 5s 12m 10M");
     expect(chartHitPayload(hit)?.components?.map((c) => c.sourceLayer)).toEqual(["TOPMAR"]);
   });
 
-  test("#AID-PICK-PARTIAL: every group member is folded even when co-located components share identical props and the primary is tapped last", () => {
-    // The boat bug: tapping an aid sometimes shows only PART of its group,
-    // "primarily when it is NOT the first target". Two distinct S-57 objects of
-    // ONE aid can be byte-identical in their decoded tile props — here a buoy
-    // carrying two same-characteristic sector LIGHTS (distinct RCIDs, identical
-    // attributes). The content-only `hitId` dedup, keep-first, would collapse the
-    // second light into the first BEFORE `mergeAidComponents` groups by
-    // `aid_group`, so the composite lost a member — the one that was not the
-    // first-seen representative. Arrange the group NOT first in the hit list and
-    // the structure (the eventual primary) LAST, so a naive forward scan/keep-
-    // first is maximally exposed: both lights must still survive into components.
+  test("every group member is folded even when co-located components share identical props and the primary is tapped last", () => {
+    // Two distinct S-57 objects of one aid can be byte-identical in their
+    // decoded tile props: here a buoy with two same-characteristic sector
+    // LIGHTS (distinct RCIDs, identical attributes). A content-only `hitId`
+    // dedup before `mergeAidComponents` would lose one of them. The group is
+    // not first in the hit list and the structure comes last, the hardest order
+    // for a keep-first scan: both lights must survive into components.
     const litProps = { COLOUR: "3,1", LITCHR: 4, litdsn: "QRW 5s", aid_group: G };
     const hits = providerOver([
       feat("DEPARE", { drval1: 0, drval2: 5 }, areaGeom, "chart-DK", { id: 90 }), // unrelated, first
@@ -1079,15 +1035,10 @@ describe("merging a lit buoy's components by aid_group", () => {
     expect(chartHitPayload(aid)?.components?.map((c) => c.sourceLayer)).toEqual(["LIGHTS", "LIGHTS"]);
   });
 
-  test("#trsowlwt: several standalone lights on one structure (no ATON, no OBJNAM) fold into ONE info-panel entry", () => {
-    // The reported symptom: several LIGHTS on one physical structure (no BOY*/
-    // BCN* — e.g. a lighthouse charted as LNDMRK, not a buoy) each showing as
-    // its own separate info-panel row. The merge already keys purely off
-    // `aid_group` (mergeAidComponents/isMergeableGroup: "a light with no
-    // structure still merges" — no ATON is required), so this collapses the
-    // same way #AID-PICK-PARTIAL's buoy+2-lights case does; this test just
-    // exercises the no-structure shape end to end, including `detail()`,
-    // which #AID-PICK-PARTIAL does not check.
+  test("several standalone lights on one structure (no ATON, no OBJNAM) fold into one info-panel entry", () => {
+    // Several LIGHTS on one structure with no BOY*/BCN* (e.g. a lighthouse
+    // charted as LNDMRK) merge into one hit too: the merge keys on `aid_group`
+    // and needs no ATON. Checked end to end, including `detail()`.
     const red = feat("LIGHTS", { SECTR1: 0, SECTR2: 120, COLOUR: 3, lit_col: "LITRD", litdsn: "FR", aid_group: G }, at, "chart-DK", {
       id: 11,
     });
@@ -1108,8 +1059,7 @@ describe("merging a lit buoy's components by aid_group", () => {
     // not just the primary's own.
     expect(lightSegments(payload!, DEFAULT_SETTINGS)).toHaveLength(2);
     // detail(): the primary's own rows, then one more "Light" section for the
-    // folded sibling — two lights' worth of attributes, not one hit silently
-    // dropped.
+    // folded sibling.
     const provider = providerOver([]);
     const detail = provider.detail(hit) as {
       sections: { label?: string; rows: { label: string; value: string }[] }[];
@@ -1120,14 +1070,13 @@ describe("merging a lit buoy's components by aid_group", () => {
     expect(foldedLight?.rows).toContainEqual({ label: "Colour", value: "green" });
   });
 
-  test("#SECTOR-LIGHT-TAP: a sectored light is tappable through its opacity-0 hit-target circle alone", () => {
+  test("a sectored light is tappable through its opacity-0 hit-target circle alone", () => {
     // A sectored light draws its arcs from a custom WebGL layer that
-    // queryRenderedFeatures cannot see; its symbol/description layers may be off.
-    // aidsHazards.ts keeps it tappable with a deliberately opacity-0 circle on the
-    // LIGHTS source-layer (`-lights-sector`). MapLibre hit-tests geometry, not
-    // alpha, so that hit reaches queryAt as an ordinary LIGHTS feature — and folds
-    // into its aid_group like any other light. Simulate the circle being the ONLY
-    // queryable representative of the light.
+    // queryRenderedFeatures cannot see, and its symbol/description layers may
+    // be off. aidsHazards.ts keeps it tappable with an opacity-0 circle on the
+    // LIGHTS source-layer (`-lights-sector`); MapLibre hit-tests geometry, not
+    // alpha. Here that circle is the only queryable representative of the
+    // light.
     const hits = providerOver([
       feat("ATON", { BOYSHP: 4, OBJNAM: "No 3", aid_group: G }, at, "chart-DK", { id: 1 }),
       feat("LIGHTS", { lit_arc: true, litdsn: "OcWRG 4s", aid_group: G }, at, "chart-DK", {
@@ -1194,13 +1143,12 @@ describe("merging a lit buoy's components by aid_group", () => {
   });
 });
 
-describe("#AID-DOUBLE-COUNT: a light-only tap re-queries at the light's anchor for its buoy", () => {
-  // The S-52 flare draws its graphic OFFSET from the icon pivot, so a tap on the
-  // flare tip can land on the LIGHTS feature alone — the co-located buoy is not
-  // under the finger. The light carries only its `aid_group` id, none of the
-  // buoy's props, so a bare "Light" is all the one query can build. The fix
-  // re-queries at the light's OWN anchor (shared with the buoy) to pull the buoy
-  // in, then folds as normal so it presents identically to a direct buoy tap.
+describe("a light-only tap re-queries at the light's anchor for its buoy", () => {
+  // The S-52 flare is drawn offset from the icon pivot, so a tap on the flare
+  // tip can land on the LIGHTS feature alone, which carries its `aid_group` id
+  // but none of the buoy's props. The provider then re-queries at the light's
+  // own anchor to pull the buoy in, and the result folds like a direct buoy
+  // tap.
   const at = pointGeom(12.6, 55.9);
   const G = "022612409D780001"; // shared aid_group id, as chartcore would emit
   const lightFeat = () =>
@@ -1214,19 +1162,19 @@ describe("#AID-DOUBLE-COUNT: a light-only tap re-queries at the light's anchor f
   const buoyFeat = () =>
     feat("ATON", { BOYSHP: 4, CATLAM: 2, OBJNAM: "No 3", aid_group: G }, at, "chart-DK", { id: 1 });
 
-  /** A queryRenderedFeatures double whose Nth call returns `responses[N]` (the
+  /**
+   * A queryRenderedFeatures double whose Nth call returns `responses[N]` (the
    * last entry repeats), and that projects any lngLat to a fixed screen point.
-   * `calls` records each query's geometry so a test can assert whether — and how
-   * many times — a re-query fired. */
+   * `calls` records each query's geometry so a test can assert how many times a
+   * re-query fired.
+   */
   function requeryMap(responses: MapGeoJSONFeature[][]) {
     const calls: unknown[] = [];
     return {
       calls,
       // Screen origin read through `this` on purpose: MapLibre's `Map.project`
-      // reads `this.transform`, so `project` must be called on its receiver.
-      // A method (not an arrow) that touches `this` makes a DETACHED call throw
-      // ("this is undefined") — reproducing the crash from pulling
-      // `opts.map.project` into a bare variable, and guarding the fix.
+      // reads `this.transform`, so a detached `project` must throw here as it
+      // does there.
       _origin: { x: 100, y: 100 },
       queryRenderedFeatures: (geometry?: unknown) => {
         const response = responses[Math.min(calls.length, responses.length - 1)];
@@ -1263,7 +1211,7 @@ describe("#AID-DOUBLE-COUNT: a light-only tap re-queries at the light's anchor f
     expect(map.calls).toHaveLength(2); // tried once, then gave up — no re-query loop
   });
 
-  test("no-regression: an ATON already present is not re-queried or double-counted", () => {
+  test("an ATON already present is not re-queried or double-counted", () => {
     const map = requeryMap([[buoyFeat(), lightFeat()]]);
     const hits = createChartInfoProvider({ map, settings: () => DEFAULT_SETTINGS }).queryAt(QUERY);
     expect(hits).toHaveLength(1);
@@ -1274,10 +1222,10 @@ describe("#AID-DOUBLE-COUNT: a light-only tap re-queries at the light's anchor f
 });
 
 describe("merging depth at a point", () => {
-  // A tap in shoal water lands on the depth AREA it is inside and, near a
-  // boundary, on the depth CONTOURS around it — separate S-57 objects with no
-  // shared coordinate or tag. They fold into one "Depth" hit by class (unlike
-  // aids, which fold by the chartcore `aid_group` tag). SOUNDG is left out.
+  // A tap in shoal water lands on the depth area it is inside and, near a
+  // boundary, on the depth contours around it: separate S-57 objects with no
+  // shared coordinate or tag. They fold into one "Depth" hit by class (aids
+  // fold by the `aid_group` tag). SOUNDG is left out.
   const area = (drval1: number, drval2: number, id: number, cls = "DEPARE") =>
     feat(cls, { drval1, drval2, DRVAL1: drval1, DRVAL2: drval2 }, areaGeom, "chart-DK", { id });
   const contour = (valdco: number, id: number) =>
@@ -1289,7 +1237,7 @@ describe("merging depth at a point", () => {
     const [hit] = hits;
     expect(hit.title).toBe("Depth");
     expect(hit.subtitle).toBe("4–6 m"); // the band's range, not a contour value
-    // Priority/precision are the band's — the area, not the contour.
+    // Priority and precision are the area's, not the contour's.
     expect(hit.priority).toBe("area");
     expect(hit.precision).toBe("area");
     const payload = chartHitPayload(hit);
@@ -1410,8 +1358,10 @@ function provider_rows(hit: Parameters<ReturnType<typeof providerOver>["detail"]
 }
 
 describe("fetchChartText (the default note loader)", () => {
-  /** Swap `fetch` for a canned response, always restoring — bun shares one
-   * global per run, so a leaked stub would poison every later file. */
+  /**
+   * Swap `fetch` for a canned response, always restoring: bun shares one global
+   * per run, so a leaked stub would break every later file.
+   */
   async function withFetch<T>(
     reply: () => Promise<Response>,
     body: (url: () => string | undefined) => Promise<T>,

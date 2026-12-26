@@ -15,7 +15,7 @@ use crate::model::{AttrValue, CellMeta, Feature, Geometry, PointZ, Polygon};
 
 /// OGR S57 bookkeeping fields, not S-57 object attributes (RCID/LNAM/GRUP/
 /// LNAM_REFS are lifted into typed `Feature` fields instead). FFPT_RIND is
-/// dropped: `aid_group` treats LNAM_REFS edges as undirected, so direction is unneeded.
+/// dropped: `aid_group` needs no direction.
 const CONTROL_FIELDS: &[&str] = &[
     "RCID",
     "PRIM",

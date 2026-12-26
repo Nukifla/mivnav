@@ -1,15 +1,16 @@
 /**
- * The DEVICE settings declarations (C3) — proved on the REAL registry the panel
- * renders, without a DOM (an on-screen eyeball of the generated sections is a
- * Phase-3 item). Asserts the four things the chunk requires:
+ * The device settings declarations, on the registry the panel renders, without
+ * a DOM:
  *
- *  (a) a declared simple setting generates the RIGHT control and its read/write
- *      binding drives the backing `ChartSettings` signal;
- *  (b) the escape hatches are honoured — the bespoke sections register as
- *      render-only (no generic generation), and the ODbL note as a `custom`
- *      control — so a bespoke component is emitted unchanged;
- *  (c) no layer has a switch here, and Theme offers Satellite;
- *  (d) a declared coercion falls a malformed stored value back to its default.
+ * (a) a declared simple setting generates the right control and its read/write
+ * binding drives the backing `ChartSettings` signal;
+ *
+ * (b) the bespoke sections register as render-only, and the ODbL note as a
+ * `custom` control;
+ *
+ * (c) no layer has a switch here, and Theme offers Satellite;
+ *
+ * (d) a declared coercion falls a malformed stored value back to its default.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -30,9 +31,7 @@ import {
   type DeviceCtx,
 } from "./device";
 
-// The registry is no longer a module const (C4 un-static'd it — App.tsx builds it
-// from the base declarations plus feature contributions). This proves the SAME
-// base declarations the app assembles, so the C3 guarantees still hold.
+// Built from the same base declarations App.tsx assembles.
 const reg = createSettingsRegistry(DEVICE_SETTINGS, DEVICE_SECTIONS, DEVICE_CATEGORIES);
 
 /** A DeviceCtx backed by real signals, so read/write can be exercised. */
@@ -89,12 +88,9 @@ describe("(a) generation — the right control, and read/write drives the signal
     ]);
   });
 
-  // The "This device" RAIL — one row per pane, in rail order (task xpstmort).
-  // Profiles is FIRST now (promoted — a profile snapshots every setting on the
-  // tab, not one slice of it, see DEVICE_CATEGORIES' own comment). Appearance is
-  // the one device category besides "Data on this chart" that holds more than
-  // one section — Depth/Display/Dashboard, the "how this draws" sections. Diagnostics
-  // is last and deliberately low-traffic.
+  // The "This device" rail, one row per pane, in rail order. Profiles is first:
+  // a profile snapshots every setting on the tab. Appearance holds
+  // Depth/Display/Dashboard; Diagnostics is last.
   test("the device rail is the declared category order", () => {
     expect(reg.categoriesIn("device").map((c) => c.id)).toEqual([
       "profiles",
@@ -108,7 +104,7 @@ describe("(a) generation — the right control, and read/write drives the signal
     for (const cat of reg.categoriesIn("device")) expect(cat.icon).toBeDefined();
   });
 
-  test("Chart sets is a section OF the 'Data on this chart' pane, not a pane of its own", () => {
+  test("Chart sets is a section of the 'Data on this chart' pane, not a pane of its own", () => {
     expect(reg.sectionsFor(CHART_DATA).map((s) => s.id)).toEqual(["sets"]);
     expect(reg.categoryById("sets")).toBeUndefined();
   });
@@ -174,8 +170,7 @@ describe("(a) generation — the right control, and read/write drives the signal
   test("the palette enum is a dropdown over every theme", () => {
     const p = reg.byId("palette")!;
     expect(p.control).toMatchObject({ kind: "enum", as: "select" });
-    // Dropdown order: the day/dusk/night ROLES first (uqolozkr — `paper2` and
-    // `graphite2` hold the day and dusk roles now), then the old S-52 tables
+    // Dropdown order: the day/dusk/night roles first, then the old S-52 tables
     // under their unchanged ids, offered as "S52-Day"/"S52-Dusk".
     expect((p.control as { options: readonly string[] }).options).toEqual([
       "paper2",
@@ -199,14 +194,14 @@ describe("(a) generation — the right control, and read/write drives the signal
     ]);
   });
 
-  test("debugLayers is generated but backed by its OWN signal, not ChartSettings", () =>
+  test("debugLayers is generated but backed by its own signal, not ChartSettings", () =>
     createRoot((dispose) => {
       const { ctx, debug, settings } = makeCtx();
       const s = reg.byId("debugLayers")!;
       expect(s.read!(ctx)).toBe(false);
       s.write!(ctx, true);
       expect(debug()).toBe(true);
-      // it must NOT have leaked into the ChartSettings blob
+      // it must not have leaked into the ChartSettings blob
       expect((settings() as unknown as Record<string, unknown>).debugLayers).toBeUndefined();
       dispose();
     }));
@@ -217,7 +212,7 @@ describe("(b) escape hatches — bespoke sections render-only, prose as custom",
     for (const id of ["ais", "sets", "chrome", "profiles"]) {
       const sec = reg.sectionById(id)!;
       expect(typeof sec.render).toBe("function");
-      // render-only means NO generic settings target it — it is emitted verbatim
+      // render-only means no generic settings target it — it is emitted verbatim
       expect(reg.settingsFor(id)).toHaveLength(0);
     }
   });
@@ -275,10 +270,11 @@ describe("(d) coercion of a malformed stored value falls back to the default", (
 });
 
 describe("(e) profile scope — a profile is a snapshot of the device-scoped settings", () => {
-  // The profile-scope adapter (B4): loading a profile blob coerces every
-  // ChartSettings-backed device setting from it (a copy into the device signals,
-  // not a live binding), realized by `settingsFromProfile`. `deviceScopedSettings`
-  // is the registry's statement of WHICH settings a profile is a snapshot of.
+  // The profile-scope adapter: loading a profile blob coerces every
+  // ChartSettings-backed device setting from it (a copy into the device
+  // signals, not a live binding), realized by `settingsFromProfile`.
+  // `deviceScopedSettings` is the registry's statement of which settings a
+  // profile is a snapshot of.
   test("loading a blob coerces every ChartSettings-backed device setting", () =>
     createRoot((dispose) => {
       // a hand-editable blob: good values, plus one corrupt field
@@ -289,12 +285,12 @@ describe("(e) profile scope — a profile is a snapshot of the device-scoped set
       };
       const { ctx } = makeCtx(settingsFromProfile(blob));
 
-      // every profiled device setting emerges COERCED — a value valid for its own
+      // every profiled device setting emerges coerced — a value valid for its own
       // domain, never a raw blob entry.
       for (const s of deviceScopedSettings(reg)) {
         if (s.control.kind === "custom") continue; // attribution: no value
         // device-only toggles backed by their own signals, not ChartSettings —
-        // deliberately not part of a visual profile snapshot.
+        // not part of a visual profile snapshot.
         if (
           s.id === "debugLayers" ||
           s.id === "debugTiles" ||

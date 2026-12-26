@@ -1,6 +1,6 @@
-// Enter/exit stage machine (D5) — extracted from ~80 lines duplicated across
-// 4 surfaces, each with its own fallback-timer constant. Owns mount/animate/
-// unmount timing only; a surface's own state threads through the callbacks.
+// Enter/exit stage machine shared by the animated surfaces. Owns
+// mount/animate/unmount timing only; a surface's own state threads through the
+// callbacks.
 
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import { prefersReducedMotion } from "../media";
@@ -19,7 +19,7 @@ export interface EnterExitOptions {
   /** Runs when the exit completes (real `transitionend` or the fallback) —
    *  reset surface state (a sheet's resting offset back to 0). */
   onFinishClose?: () => void;
-  /** Only a `transitionend` for THIS CSS property finishes the close. Omit
+  /** Only a `transitionend` for this CSS property finishes the close. Omit
    *  for a surface whose exit animates several properties with no single
    *  one to key off (the palette's opacity+scale). */
   closeProperty?: string;
@@ -39,7 +39,7 @@ export interface EnterExit {
   rendered: Accessor<boolean>;
   /** The animation phase — the surface reads this to pick its transform/opacity. */
   stage: Accessor<EnterExitStage>;
-  /** Begin the exit animation NOW, idempotently — for a drag-dismiss that
+  /** Begin the exit animation now, idempotently — for a drag-dismiss that
    *  must paint the closing frame synchronously, not wait a tick for the
    *  `open`-prop round-trip. */
   beginClose: () => void;

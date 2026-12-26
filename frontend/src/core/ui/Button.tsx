@@ -1,17 +1,18 @@
 import { splitProps, type Component, type JSX } from "solid-js";
 
-// Shared button family (v1.0 plan, D2), replacing ~70 raw `<button>`s that
-// each re-derived the same tokens by hand. `buttonClass` is a pure, tested
-// function so variant→token mapping is asserted without a DOM.
+// Shared button family. `buttonClass` is a pure, tested function so the
+// variant→token mapping is asserted without a DOM.
 
-/** The button's colour intent. `primary`/`danger`/`success` are saturated FILLS
+/** The button's colour intent. `primary`/`danger`/`success` are saturated fills
  * (white-on-colour); `secondary` is the neutral bordered button; `tinted` is a
  * tone-coloured outline whose hover is a wash of its own tone (see {@link ButtonTone}). */
 export type ButtonVariant = "primary" | "secondary" | "tinted" | "danger" | "success";
 
-/** Tone of a `tinted` button. `notice` deliberately keeps a full-opacity
- * border where `accent`/`alarm` use `/40` — preserves existing weighting
- * (amber "Overwrite…" reads heavier than in-list Unset/Delete). */
+/**
+ * Tone of a `tinted` button. `notice` keeps a full-opacity border where
+ * `accent`/`alarm` use `/40`, so an amber "Overwrite…" reads heavier than an
+ * in-list Unset/Delete.
+ */
 export type ButtonTone = "accent" | "notice" | "alarm";
 
 /** `sm` is the dense in-panel button (`text-xs`); `md` is the standard action
@@ -88,7 +89,7 @@ export const iconButtonClass =
   "flex size-7 shrink-0 items-center justify-center rounded border border-line bg-chrome-2 text-fg-2 transition-colors hover:border-accent hover:text-accent disabled:cursor-default disabled:opacity-30 disabled:hover:border-line disabled:hover:text-fg-2 pointer-coarse:size-9";
 
 export type IconButtonProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "title"> & {
-  /** Titles the button AND labels it for a screen reader — an icon has no text. */
+  /** Titles the button and labels it for a screen reader — an icon has no text. */
   title: string;
 };
 

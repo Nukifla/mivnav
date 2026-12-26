@@ -1,13 +1,12 @@
-// Turns a picked image into the two JPEGs mivport takes (mivport README,
-// "Photos"): mivport never decodes or resizes, so all image work happens in
-// the browser. Ported from the poi-testclient's photo.js.
-//   view   long edge at most 1600 px, at most 2 MB
-//   thumb  the view scaled to a long edge of 320 px, at most 200 KB
+// Turns a picked image into the two JPEGs mivport takes: mivport never decodes
+// or resizes, so all image work happens in the browser.
+// - view: long edge at most 1600 px, at most 2 MB
+// - thumb: the view scaled to a long edge of 320 px, at most 200 KB
 // Also reads the time taken and the GPS position from the EXIF before the
 // pixels are re-encoded (which drops all metadata).
 //
-// `scaled`, `parseExif` and `exifTime` are pure (unit-tested); the canvas
-// work in `preparePhoto` needs a browser.
+// `scaled`, `parseExif` and `exifTime` are pure (unit-tested); the canvas work
+// in `preparePhoto` needs a browser.
 
 export const PHOTO_SIZES = {
   view: { edge: 1600, max: 2 << 20 },

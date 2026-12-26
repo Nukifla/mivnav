@@ -1,16 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The server-side SignalK connection: the rules, the socket, the fan-out.
 
-The claims worth proving are all about *lifetime*, so most of these drive
-a real client against a real (fake) SignalK server over loopback and count
+Most of these drive a real client against a fake SignalK server over loopback and count
 upstream sessions:
 
 - one upstream connection serves N devices, and outlives all of them;
 - ``enabled: false`` is a state, not an error;
-- an unreachable SignalK box cannot touch the chart path;
-- editing the host takes effect with no restart, and reaches a client that
-  was already connected — the Derived invalidation, which is the thing
-  that fails silently if it fails at all.
+- an unreachable SignalK server cannot touch the chart path;
+- editing the host takes effect with no restart, and reaches a client that was already
+  connected.
 """
 
 from __future__ import annotations
@@ -40,8 +38,8 @@ from tests.test_tiles import center_tile
 
 
 def receive_json(ws: Any, timeout: float = 10.0) -> Any:
-    """``ws.receive_json()``, but a message that never comes fails the test
-    rather than hanging the suite forever (Starlette's is unbounded)."""
+    """``ws.receive_json()`` with a timeout, so a message that never comes fails the
+    test instead of hanging the suite."""
     out: queue.Queue = queue.Queue(maxsize=1)
 
     def pump() -> None:
@@ -91,17 +89,12 @@ def upstream() -> Any:
 
 @pytest.fixture
 def app_client(tmp_path: Path, isolated_runtime, charts_dir: Path) -> Any:
-    """``(client, runtime)`` on a Runtime this test alone owns.
+    """``(client, runtime)`` on a Runtime this test alone owns, because these tests edit
+    the config and rebuild the connection.
 
-    Its own, because these tests edit the config and rebuild the
-    connection; the session-wide runtime is shared. Charts come from the
-    real ingested fixture set so that "the chart path stays up" is a claim
-    about charts and not about an empty directory.
-
-    The session `client` fixture's get_store/get_service overrides are
-    lifted for the duration: they would shadow this runtime, and the point
-    is to exercise it.
-    """
+    Charts come from the ingested fixture set, so "the chart path stays up" is checked
+    with real tiles. The session `client` fixture's get_store/get_service overrides are
+    lifted for the duration, as they would shadow this runtime. """
     import shutil
 
     from mivnav.api.app import app
@@ -110,11 +103,8 @@ def app_client(tmp_path: Path, isolated_runtime, charts_dir: Path) -> Any:
     from mivnav.features.ocharts.routes import get_service
 
     runtime = isolated_runtime_at(tmp_path)
-    # M-DATA-3: no more `charts.dir` — the chart-set directory is
-    # `data_root/charts`. `charts_dir` (the session fixture) is a flat dir of
-    # `<id>.pmtiles` files, not itself named `charts`, so copy its one
-    # archive into a fresh `data_root/charts/` instead of pointing at it
-    # directly.
+    # The chart-set directory is `data_root/charts`; copy the fixture's one archive
+    # there.
     data_root = tmp_path / "signalk-data"
     charts_subdir = data_root / "charts"
     charts_subdir.mkdir(parents=True)
@@ -181,9 +171,8 @@ def test_other_vessels_are_targets_and_unpositioned_ones_are_not_drawn() -> None
 
 
 def test_snapshot_hides_stale_targets_without_mutating() -> None:
-    """The bug this port fixes: the browser's `targets()` deleted stale
-    entries *from inside a read*. Reads are pure here, and expiry is the
-    publisher's separate, explicit business."""
+    """Reads are pure: hiding a stale target must not delete it. Expiry is the
+    publisher's separate business."""
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=0.0)
     tracker.apply(
@@ -203,8 +192,7 @@ def test_snapshot_hides_stale_targets_without_mutating() -> None:
 
 
 def test_the_own_ship_never_expires() -> None:
-    """A GPS gone quiet has not sailed away; blanking the boat off its own
-    chart is the worst available answer."""
+    """A quiet GPS must not blank the own ship off its chart."""
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=0.0)
     tracker.apply(
@@ -218,9 +206,8 @@ def test_the_own_ship_never_expires() -> None:
 
 # -- the active course, read back from what SignalK reports ----------------
 #
-# The read side of `mivnav.features.route.client`'s v2 Course API writes: the
-# yellow steering cue must trust this, not mivnav's own local active-leg
-# state, so these pin the fold that makes the wire mirror trustworthy.
+# The read side of `mivnav.features.route.client`'s v2 Course API writes. The steering
+# line is drawn from this, not from mivnav's own active-leg state.
 
 
 def test_course_is_none_until_any_course_path_arrives() -> None:
@@ -249,10 +236,8 @@ def test_the_v2_course_paths_fold_into_next_and_previous() -> None:
 
 
 def test_the_legacy_great_circle_paths_map_onto_the_same_fields() -> None:
-    """Some servers mirror the course to the older `courseGreatCircle`
-    subtree instead of (or as well as) the v2 API's own paths — asked for
-    defensively (unverified on the real boat; see the service module's
-    subscription comment)."""
+    """Some servers mirror the course to the older `courseGreatCircle` subtree instead
+    of, or as well as, the v2 API's own paths, so both are subscribed."""
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=0.0)
     tracker.apply(
@@ -288,7 +273,7 @@ _SET_COURSE = (
 @pytest.mark.parametrize(
     "values",
     [
-        # What the real server sends on Stop following: v2 nulls the point...
+        # What a real server sends on Stop following: v2 nulls the point...
         '{"path": "navigation.course.nextPoint", "value": null},'
         '{"path": "navigation.course.previousPoint", "value": null}',
         # ...the legacy mirror nulls its `.position`...
@@ -299,7 +284,7 @@ _SET_COURSE = (
     ],
 )
 def test_a_cleared_course_stops_drawing(values: str) -> None:
-    """A stale point kept the yellow line drawn after Stop following."""
+    """A stale point would keep the steering line drawn after Stop following."""
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=0.0)
     tracker.apply(_SET_COURSE, now=0.0)
@@ -334,9 +319,7 @@ def test_half_a_course_point_is_not_a_point() -> None:
 
 
 def test_another_vessels_course_is_not_ours() -> None:
-    """Own-ship only, like the autopilot: a course belongs to the vessel
-    steering it, and a neighbour's AIS report never carries one anyway — but
-    if a box somehow emitted it under another context, it must not be
+    """Own-ship only: a course reported under another vessel's context must not be
     mistaken for ours."""
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=0.0)
@@ -350,9 +333,8 @@ def test_another_vessels_course_is_not_ours() -> None:
 
 
 def test_a_course_nested_under_its_root_path_is_walked_like_the_autopilot_is() -> None:
-    """`{"path": ""}` (or a `navigation.course` leaf) can deliver the whole
-    course subtree as one object rather than two leaf deltas — the same
-    dialect split `_apply_value`/`AutopilotState` already handle."""
+    """`{"path": ""}` (or a `navigation.course` leaf) can deliver the whole course
+    subtree as one object rather than as leaf deltas."""
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=0.0)
     tracker.apply(
@@ -437,15 +419,8 @@ def apply_delta(tracker: VesselTracker, vessel: str, values: list, now: float = 
 
 
 def test_every_vessel_carries_its_signalk_key_and_keeps_it_when_it_moves() -> None:
-    """Identity, which the snapshot used to throw away.
-
-    The tracker has always keyed vessels by SignalK's own vessel key and
-    then dropped it while building the wire shape, leaving the client to
-    fall back on a *positional* id — unique within one snapshot, and stale
-    the instant the target moves. So a target list, a search or a collision
-    alarm could not durably re-resolve a vessel it was holding. The key is
-    the fix, and this is the claim: same vessel, moved, same id.
-    """
+    """Same vessel, moved, same id: the key is SignalK's own vessel key, so a target
+    list, a search or a collision alarm can find a vessel again after it has moved. """
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=100.0)
     apply_delta(tracker, CARGO, [("navigation.position", {"latitude": 1.0, "longitude": 2.0})])
@@ -460,21 +435,15 @@ def test_every_vessel_carries_its_signalk_key_and_keeps_it_when_it_moves() -> No
     assert (after["lat"], after["lng"]) != (before["lat"], before["lng"])
     assert after["id"] == before["id"]  # the point: it survived the move
 
-    # The own ship gets its key too. The frontend keys itself on the `self`
-    # slot rather than on this (a boat whose own MMSI was never configured
-    # is exactly the boat whose skipper wants to check what it transmits),
-    # but a vessel without identity is not a vessel.
+    # The own ship gets its key too, although the frontend finds it by the `self` slot.
     apply_delta(tracker, SELF_ID, [("navigation.position", {"latitude": 3.0, "longitude": 4.0})])
     assert tracker.snapshot(now=160.0, ttl=600.0)["self"]["id"] == SELF_ID
 
 
 def test_a_class_a_target_arrives_whole() -> None:
-    """Every field the panel can show, end to end, in one delta.
-
-    Whole-dict equality on purpose: this is the wire contract, so a field
-    that quietly stops being normalized has to fail here, and so does one
-    that appears with a name or a unit the frontend does not expect.
-    """
+    """Every field the panel can show, end to end, in one delta. Whole-dict equality on
+    purpose: this is the wire contract, so a missing field, a new name or a changed unit
+    has to fail here. """
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=100.0)
     apply_delta(tracker, CARGO, CARGO_DELTA)
@@ -482,9 +451,8 @@ def test_a_class_a_target_arrives_whole() -> None:
 
 
 def test_the_own_ship_is_told_the_same_way() -> None:
-    """"What am I transmitting?" is the same question as "what is that
-    ship transmitting?", so it must get the same answer — no separate
-    own-ship shape, and nothing withheld."""
+    """The own ship is reported in the same shape as any other vessel, with nothing
+    withheld."""
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=100.0)
     apply_delta(tracker, SELF_ID, CARGO_DELTA)
@@ -492,10 +460,8 @@ def test_the_own_ship_is_told_the_same_way() -> None:
 
 
 def test_the_nav_status_goes_out_under_the_one_name_the_frontend_reads() -> None:
-    """`navigation.state` reaches two consumers — the details panel and the
-    symbol renderer — which briefly disagreed about its name. Settled on
-    `navStatus`, the AIS term of art; `navStatus` is gone. This test is the
-    guard against a second name creeping back."""
+    """`navigation.state` has two consumers, the details panel and the symbol renderer;
+    both read `navStatus`. This guards against a second name."""
     tracker = VesselTracker()
     apply_delta(
         tracker,
@@ -511,12 +477,10 @@ def test_the_nav_status_goes_out_under_the_one_name_the_frontend_reads() -> None
 
 
 def test_the_symbol_renderer_gets_the_two_fields_it_draws_from() -> None:
-    """The renderer (frontend/src/layers/aisSymbols.ts) picks a day-shape
-    from nav status, falling back to ship type — Class B carries no status
-    at all, so type is the only thing that will ever say "sailing" for a
-    yacht. Without both, every target is a bare triangle: correct and
-    uninformative. `shipTypeId` is the numeric ITU-R M.1371 code out of
-    `design.aisShipType` = `{id, name}`, not the label."""
+    """The renderer (frontend/src/layers/aisSymbols.ts) picks a day-shape from nav
+    status, falling back to ship type, as Class B carries no status. `shipTypeId` is the
+    numeric ITU-R M.1371 code out of `design.aisShipType` = `{id, name}`, not the
+    label."""
     tracker = VesselTracker()
     apply_delta(
         tracker,
@@ -542,10 +506,9 @@ def test_the_symbol_renderer_gets_the_two_fields_it_draws_from() -> None:
 
 
 def test_a_class_b_target_reports_position_and_nothing_is_invented() -> None:
-    """Class B carries no nav status, no ROT, no draft, no destination, no
-    IMO — and never will. Partial data is the normal case, so what it does
-    not say must be *absent*, not defaulted, not nulled: the panel renders
-    absence deliberately, and a fabricated 0 draft is a wrong answer."""
+    """Class B carries no nav status, ROT, draft, destination or IMO. What a target does
+    not say must be absent, not defaulted or null: a made-up 0 draft is a wrong
+    answer."""
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=100.0)
     apply_delta(
@@ -568,11 +531,9 @@ def test_a_class_b_target_reports_position_and_nothing_is_invented() -> None:
         "name": "Kraka",
         "mmsi": "219000001",
     }
-    # Said explicitly, because the failure this guards against is a key
-    # arriving with a plausible-looking default rather than not arriving.
-    # `navStatus`/`navStatus` most of all: the symbol renderer promotes ship
-    # type into a *missing* status, so a defaulted status would make a
-    # yacht under sail claim to be motoring.
+    # Checked explicitly, to catch a key arriving with a plausible default. The symbol
+    # renderer uses ship type when the status is missing, so a defaulted status would
+    # make a yacht under sail claim to be motoring.
     for absent in (
         "navStatus",
         "navStatus",
@@ -587,10 +548,9 @@ def test_a_class_b_target_reports_position_and_nothing_is_invented() -> None:
 
 
 def test_both_dialects_report_a_draft() -> None:
-    """The trap: n2k-signalk writes AIS message 5's draft to
-    `design.draft.maximum`, nmea0183-signalk writes the same field to
-    `design.draft.current`. Reading one dialect silently loses the draft of
-    every ship arriving by the other."""
+    """n2k-signalk writes AIS message 5's draft to `design.draft.maximum`,
+    nmea0183-signalk writes the same field to `design.draft.current`. Both must be
+    read."""
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=100.0)
     pos = ("navigation.position", {"latitude": 1.0, "longitude": 2.0})
@@ -606,9 +566,8 @@ def test_both_dialects_report_a_draft() -> None:
 
 
 def test_a_current_draft_wins_over_the_maximum() -> None:
-    """When a ship reports both, `current` is the draft it is at now and
-    `maximum` is the hull's limit. The panel shows one number, so the
-    live one is the one worth showing."""
+    """When a ship reports both, `current` is the draft it has now and `maximum` is the
+    hull's limit. The panel shows one number: the current one."""
     tracker = VesselTracker()
     apply_delta(
         tracker,
@@ -622,10 +581,8 @@ def test_a_current_draft_wins_over_the_maximum() -> None:
 
 
 def test_the_off_spec_special_maneuver_path_is_read() -> None:
-    """`navigation.specialManeuver` is not in the SignalK schema (which
-    says `navigation.maneuver`) and is nonetheless what both parsers emit.
-    Reality wins; the spec path is accepted too, in case one is ever
-    fixed."""
+    """`navigation.specialManeuver` is not in the SignalK schema (which says
+    `navigation.maneuver`), but it is what both parsers emit. Both are accepted."""
     tracker = VesselTracker()
     pos = ("navigation.position", {"latitude": 1.0, "longitude": 2.0})
     apply_delta(tracker, "real", [pos, ("navigation.specialManeuver", "engaged")])
@@ -635,9 +592,8 @@ def test_the_off_spec_special_maneuver_path_is_read() -> None:
 
 
 def test_static_data_is_read_however_deeply_it_is_nested() -> None:
-    """Some transports send AIS static data as one root-path object
-    holding a whole vessel subtree rather than as leaf deltas. Same
-    fields, same result — that is why unknown objects are walked."""
+    """Some transports send AIS static data as one root-path object holding a whole
+    vessel subtree rather than as leaf deltas, so unknown objects are walked."""
     tracker = VesselTracker()
     apply_delta(
         tracker,
@@ -671,9 +627,8 @@ def test_static_data_is_read_however_deeply_it_is_nested() -> None:
 
 
 def test_blank_and_wrong_typed_values_read_as_absent() -> None:
-    """AIS pads its string fields, and an unset destination arrives as
-    spaces. A blank is not a value: it must not become an empty row that
-    claims the target told us something."""
+    """AIS pads its string fields, and an unset destination arrives as spaces. A blank
+    must read as absent, not as an empty row."""
     tracker = VesselTracker()
     apply_delta(
         tracker,
@@ -694,7 +649,7 @@ def test_blank_and_wrong_typed_values_read_as_absent() -> None:
 
 
 def test_half_a_position_is_not_a_position() -> None:
-    """Keeping the last fix beats plotting the boat on the equator."""
+    """Keeping the last fix beats plotting the vessel on the equator."""
     tracker = VesselTracker()
     apply_delta(tracker, "drifter", [("navigation.position", {"latitude": 1.0, "longitude": 2.0})])
     apply_delta(tracker, "drifter", [("navigation.position", {"latitude": 9.0})])
@@ -702,25 +657,21 @@ def test_half_a_position_is_not_a_position() -> None:
 
 
 def test_garbage_on_the_stream_is_dropped_not_raised() -> None:
-    """One unparseable NMEA-derived frame must not take the boat's
-    connection down with it."""
+    """One unparseable frame must not take the connection down."""
     tracker = VesselTracker()
     for junk in ["", "not json", "[]", '"hello"', '{"updates": "nope"}', '{"updates": [null]}']:
         tracker.apply(junk, now=0.0)
     assert tracker.snapshot(now=0.0, ttl=600.0) == {"self": None, "targets": [], "autopilot": None, "course": None}
 
 
-# -- the boat's own sensors, and how old they are --------------------------
+# -- the own ship's sensors, and how old they are --------------------------
 #
-# The depth instrument is a GUARD, and invariant #6 says a stale instrument
-# cannot alarm. That makes a WRONG staleness signal worse than none: it
-# silently disarms the guard. So these are the tests that matter most in
-# this file, and they are about the three states the wire can express —
-# absent (no sensor), present-and-not-listed (fresh), present-and-listed
-# (that old) — and about the property that pays for the design: an idle
-# healthy boat says nothing at all.
+# The depth instrument is a guard, and a stale instrument cannot alarm, so a wrong
+# staleness signal would silently disarm it. The wire has three states: absent (no
+# sensor), present and not listed (fresh), present and listed (that old). An idle vessel
+# with healthy sensors publishes nothing.
 
-#: One SignalK box reporting a sounder and a masthead unit, in SI.
+#: A SignalK server reporting a sounder and a masthead unit, in SI.
 SENSOR_DELTA = [
     ("navigation.position", {"latitude": 55.9, "longitude": 12.6}),
     ("environment.depth.belowTransducer", 4.2),
@@ -740,18 +691,12 @@ def sensors(tracker: VesselTracker, now: float = 100.0, values: list | None = No
 
 
 def test_the_sounder_and_the_wind_arrive_in_plotter_units() -> None:
-    """The wire contract for the four instruments that had no data at all.
+    """The wire contract for the depth and wind instruments. Whole-dict equality, like
+    the Class A test: a changed unit or field name would be a silently wrong number.
 
-    Whole-dict equality, like the Class A test: a unit that quietly changes,
-    or a field that appears under a name the frontend does not read, is a
-    silently wrong number on a chart plotter and has to fail here.
-
-    Both depths go out. They are different questions — `belowTransducer` is
-    the raw echo, `belowSurface` is the same echo with the boat's configured
-    offset added and is the one comparable to a charted sounding — and the
-    offset between them is known only to the boat's own SignalK config, so
-    neither is ever synthesized from the other.
-    """
+    Both depths go out: `belowTransducer` is the raw echo, `belowSurface` has the
+    configured offset added and is comparable to a charted sounding. The offset is known
+    only to SignalK, so neither is synthesized from the other. """
     assert sensors(VesselTracker()) == {
         "id": SELF_ID,
         "lng": 12.6,
@@ -766,11 +711,9 @@ def test_the_sounder_and_the_wind_arrive_in_plotter_units() -> None:
 
 
 def test_a_boat_with_no_sensors_says_nothing_about_them() -> None:
-    """Absence, not zero and not "stale". A boat with no sounder has no
-    depth field and no `stale` entry for one — for ever, however long we
-    wait. If a never-fitted sensor reported an age, every guard on every
-    boat without one would be permanently "disarmed", which is a statement
-    about a thing that does not exist."""
+    """Absence, not zero and not "stale": without a sounder there is no depth field and
+    no `stale` entry, however long we wait. An age for a sensor that was never fitted
+    would show every guard as disarmed."""
     tracker = VesselTracker()
     own = sensors(tracker, values=[("navigation.position", {"latitude": 1.0, "longitude": 2.0})])
     assert own == {"id": SELF_ID, "lng": 2.0, "lat": 1.0}
@@ -781,10 +724,9 @@ def test_a_boat_with_no_sensors_says_nothing_about_them() -> None:
 
 
 def test_a_fresh_reading_is_not_listed_and_a_stale_one_is() -> None:
-    """Fresh is expressed by ABSENCE from the map, which is what lets an
-    idle boat stay silent — and the value never disappears when it goes
-    stale, because "4.2 m, five minutes ago" is worth more to a mariner than
-    nothing at all. It just must not be allowed to shout."""
+    """Fresh is expressed by absence from the map, so an idle vessel stays silent. A
+    value never disappears when it goes stale: "4.2 m, five minutes ago" is still
+    useful, it just must not alarm."""
     tracker = VesselTracker()
     sensors(tracker)
 
@@ -792,7 +734,7 @@ def test_a_fresh_reading_is_not_listed_and_a_stale_one_is() -> None:
     assert "stale" not in tracker.snapshot(now=100.0, ttl=600.0)["self"]
     assert "stale" not in tracker.snapshot(now=100.0 + STALE_AFTER - 0.1, ttl=600.0)["self"]
 
-    # Past the threshold: every sensor at once, since one box fell silent.
+    # Past the threshold: every sensor at once, since the whole server fell silent.
     old = tracker.snapshot(now=100.0 + 300.0, ttl=600.0)["self"]
     assert old["depthBelowTransducerM"] == 4.2  # still shown...
     assert old["stale"] == {  # ...and now struck through
@@ -806,17 +748,10 @@ def test_a_fresh_reading_is_not_listed_and_a_stale_one_is() -> None:
 
 
 def test_a_live_vane_and_a_dead_derivation_are_told_apart() -> None:
-    """The reason there is a stamp per FIELD and not one per sensor group.
-
-    Apparent wind is measured at the masthead; true wind is computed from it
-    by a SignalK plugin. The plugin can die while the vane keeps reporting —
-    and then AWS is live while TWS is minutes old. Grouping them would force
-    one lie or the other: either strike a working instrument through, or
-    show a dead one as current.
-
-    Depth is the same claim in the case that matters: a sounder that has
-    lost the bottom must not be kept "fresh" by a chatty wind vane.
-    """
+    """Why there is a stamp per field and not per sensor group: apparent wind is
+    measured at the masthead, true wind is computed by a SignalK plugin that can stop
+    while the vane keeps reporting. Likewise a sounder that has lost the bottom must not
+    be kept fresh by the wind vane. """
     tracker = VesselTracker()
     sensors(tracker)
     # Only the vane speaks again, 200s on.
@@ -829,8 +764,8 @@ def test_a_live_vane_and_a_dead_derivation_are_told_apart() -> None:
     own = tracker.snapshot(now=300.0, ttl=600.0)["self"]
     assert own["awsMs"] == 9.0
     assert "awsMs" not in own["stale"] and "awaDeg" not in own["stale"]
-    # The derived pair, and the sounder, are old and say so. 200s reports as
-    # 120: the ladder rounds DOWN, so the age is a floor and never a boast.
+    # The derived pair and the sounder are old and say so. 200s reports as 120: the
+    # ladder rounds down.
     assert own["stale"] == {
         "depthBelowSurfaceM": 120,
         "depthBelowTransducerM": 120,
@@ -840,23 +775,19 @@ def test_a_live_vane_and_a_dead_derivation_are_told_apart() -> None:
 
 
 def test_an_idle_boat_publishes_nothing() -> None:
-    """THE property the whole design is paid for with.
+    """The publisher sends only when the snapshot changes (see
+    `SignalKService._publish`), so a raw per-path age would be broadcast to every device
+    at 5 Hz for ever. The two idle cases:
 
-    The publisher sends only when the snapshot CHANGES (see
-    `SignalKService._publish`), so anything that ticks on the wire ticks at
-    5 Hz to every device on the boat, for ever. A raw per-path age would do
-    exactly that. This asserts the two idle cases:
-
-      - a boat at anchor with LIVE sensors reporting a constant depth: the
-        snapshot must be equal to itself as the clock runs;
-      - a boat whose sensors are DEAD: the snapshot must go quiet again once
-        the bucket ladder tops out, rather than counting seconds for ever.
+    - live sensors reporting a constant depth at anchor: the snapshot stays equal to
+      itself as the clock runs;
+    - dead sensors: the snapshot goes quiet again once the bucket ladder tops out.
     """
     tracker = VesselTracker()
     sensors(tracker, now=100.0)
 
-    # At anchor: the same reading every second, for a minute. The clock is
-    # moving the whole time and the snapshot never changes.
+    # At anchor: the same reading every second, for a minute. The snapshot never
+    # changes.
     seen = set()
     for tick in range(60):
         at = 100.0 + tick
@@ -864,30 +795,25 @@ def test_an_idle_boat_publishes_nothing() -> None:
         seen.add(json.dumps(tracker.snapshot(now=at, ttl=600.0), sort_keys=True))
     assert len(seen) == 1, "an idle boat with live sensors changed the snapshot"
 
-    # Dead sensors: count how many DISTINCT snapshots a full day of silence
-    # produces. It is the bucket ladder, once, and then silence.
+    # Dead sensors: a full day of silence gives one distinct snapshot per rung.
     silent = {
         json.dumps(tracker.snapshot(now=160.0 + t, ttl=600.0), sort_keys=True)
         for t in range(0, 86_400, 1)
     }
-    # One per rung, plus the fresh state it starts the day in. Twelve
-    # snapshots for 24 hours of a dead sounder; a raw age would be 432,000.
+    # One per rung, plus the fresh state it starts the day in.
     assert len(silent) == len(model._AGE_BUCKETS) + 1, (
         "a dead sensor must cost one publish per rung and then nothing"
     )
 
-    # And the top rung really is the end of it: an hour dead and a week dead
-    # are the same message.
+    # An hour dead and a week dead are the same message.
     assert tracker.snapshot(now=160.0 + 3600.0, ttl=600.0)["self"]["stale"] == tracker.snapshot(
         now=160.0 + 7 * 86_400.0, ttl=600.0
     )["self"]["stale"]
 
 
 def test_the_reported_age_never_overstates_freshness() -> None:
-    """Bucketing rounds DOWN, so the age on the wire is a lower bound and a
-    consumer is never told a reading is newer than it is. The direction is
-    the point: rounding up would be harmless, rounding down is what makes
-    "this is at least N seconds old" true."""
+    """Bucketing rounds down, so the age on the wire is a lower bound ("at least N
+    seconds old")."""
     assert model.stale_age(0.0) is None
     assert model.stale_age(9.999) is None  # fresh right up to the threshold
     assert model.stale_age(STALE_AFTER) == 10
@@ -899,11 +825,9 @@ def test_the_reported_age_never_overstates_freshness() -> None:
 
 
 def test_the_server_uses_its_own_clock_and_not_the_sensors() -> None:
-    """A delta's `timestamp` is the sensor's clock, and on a boat every
-    clock is a different clock. An NMEA gateway with a dead RTC dates a live
-    sounding to 1970; believing it would mark the depth permanently stale,
-    and since a stale instrument cannot alarm, that would permanently disarm
-    the depth guard. The arrival time cannot do that."""
+    """A delta's `timestamp` is the sensor's clock. An NMEA gateway with a dead RTC
+    dates a live sounding to 1970, which would mark the depth stale for good and disarm
+    the depth guard. So the arrival time is used."""
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=1_000_000.0)
     tracker.apply(
@@ -933,12 +857,9 @@ def test_the_server_uses_its_own_clock_and_not_the_sensors() -> None:
 
 
 def test_a_rejected_value_does_not_refresh_the_sensor() -> None:
-    """Only an ACCEPTED reading stamps. A box emitting `null` depth — which
-    is what a sounder that has lost the bottom emits — is a sensor that has
-    stopped telling us the depth, and must read as one. If the rejected
-    frame refreshed the stamp, a sounder in deep water would show its last
-    shallow reading as current for ever, with the guard armed on it. That is
-    the worst bug this file can have."""
+    """Only an accepted reading stamps. A sounder that has lost the bottom emits `null`
+    depth; if that refreshed the stamp, its last shallow reading would show as current
+    for ever."""
     tracker = VesselTracker()
     sensors(tracker, now=100.0)
     for junk in (None, "4.2", True, {"value": 4.2}):
@@ -949,10 +870,8 @@ def test_a_rejected_value_does_not_refresh_the_sensor() -> None:
 
 
 def test_the_sensors_are_read_however_the_box_nests_them() -> None:
-    """The same walk that resolves the two draft dialects. A box that sends
-    `environment.wind` as one object must be understood exactly like one
-    that sends the leaves — including the stamp, or a nesting box's depth
-    would read fresh for ever."""
+    """A server that sends `environment.wind` as one object must be understood like one
+    that sends the leaves, including the stamp."""
     tracker = VesselTracker()
     own = sensors(
         tracker,
@@ -971,13 +890,13 @@ def test_the_sensors_are_read_however_the_box_nests_them() -> None:
 
 # -- user-chosen extra paths (dashboard widgets) ---------------------------
 #
-# A path with no typed handler, subscribed because a device added a widget
-# for it. The typed model discards it; the `paths` map passes it through raw.
+# A path with no typed handler, subscribed because a device added a widget for it. The
+# `paths` map passes it through raw.
 
 
 def test_a_configured_extra_path_is_passed_through_raw_with_units() -> None:
-    """The point of an extra path: a value the backend has no opinion about
-    reaches a widget, with SignalK's own units for it and untouched."""
+    """A value the backend knows nothing about reaches a widget untouched, with
+    SignalK's own units."""
     tracker = VesselTracker(extra_paths=["electrical.batteries.house.voltage"])
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=100.0)
     tracker.apply(
@@ -1010,8 +929,8 @@ def test_a_configured_extra_path_is_passed_through_raw_with_units() -> None:
 
 
 def test_an_unconfigured_path_is_still_discarded() -> None:
-    """The Pi-CPU discipline: only chosen paths are captured. A path nobody
-    asked for is dropped exactly as before, never landing in `paths`."""
+    """Only configured paths are captured; any other is dropped and never lands in
+    `paths`."""
     tracker = VesselTracker(extra_paths=["electrical.batteries.house.voltage"])
     apply_delta(
         tracker,
@@ -1019,7 +938,7 @@ def test_an_unconfigured_path_is_still_discarded() -> None:
         [
             ("navigation.position", {"latitude": 1.0, "longitude": 2.0}),
             ("electrical.batteries.house.voltage", 12.6),  # configured
-            ("propulsion.port.revolutions", 42.0),  # NOT configured
+            ("propulsion.port.revolutions", 42.0),  # not configured
         ],
     )
     # self_id is unknown (no hello), so nothing is own-ship: even the
@@ -1040,17 +959,15 @@ def test_an_unconfigured_path_is_still_discarded() -> None:
 
 
 def test_a_boat_with_no_extra_paths_has_no_paths_key() -> None:
-    """Omitted-when-empty, so a boat with no dashboard paths is byte-for-byte
-    the old snapshot and the publish-on-change guard is untouched."""
+    """Omitted when empty, so without dashboard paths the snapshot has no extra key."""
     tracker = VesselTracker()
     apply_delta(tracker, SELF_ID, [("electrical.batteries.house.voltage", 12.6)])
     assert "paths" not in tracker.snapshot(now=100.0, ttl=600.0)
 
 
 def test_an_extra_path_ages_but_keeps_its_last_value() -> None:
-    """Same rule as the typed sensors: `age` appears only when stale and is
-    bucketed, so a dead widget path ticks per rung and then goes quiet — it
-    does not blank, and it does not broadcast forever."""
+    """Same rule as the typed sensors: `age` appears only when stale and is bucketed.
+    The value does not blank, and it is not broadcast forever."""
     tracker = VesselTracker(extra_paths=["tanks.fuel.0.currentLevel"])
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=100.0)
     apply_delta(tracker, SELF_ID, [("tanks.fuel.0.currentLevel", 0.8)], now=100.0)
@@ -1063,8 +980,8 @@ def test_an_extra_path_ages_but_keeps_its_last_value() -> None:
 
 
 def test_a_null_extra_value_does_not_overwrite_the_last_real_one() -> None:
-    """A box that stops reporting a path is silent, not reporting `None`;
-    keeping the last real value (which then ages) beats blanking the widget."""
+    """A `null` on a path that reported before keeps the last real value, which then
+    ages, instead of blanking the widget."""
     tracker = VesselTracker(extra_paths=["propulsion.port.revolutions"])
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=100.0)
     apply_delta(tracker, SELF_ID, [("propulsion.port.revolutions", 42.0)], now=100.0)
@@ -1074,9 +991,8 @@ def test_a_null_extra_value_does_not_overwrite_the_last_real_one() -> None:
 
 
 def test_an_ais_target_is_never_given_a_staleness_map() -> None:
-    """Targets are settled the other way — by dropping them — and AIS
-    carries neither a sounder nor a wind vane, so a target has nothing to be
-    stale about. The map must not leak onto them."""
+    """Stale targets are dropped instead, and AIS carries neither a sounder nor a wind
+    vane."""
     tracker = VesselTracker()
     tracker.apply('{"self": "vessels.%s"}' % SELF_ID, now=100.0)
     apply_delta(tracker, CARGO, CARGO_DELTA, now=100.0)
@@ -1085,14 +1001,11 @@ def test_an_ais_target_is_never_given_a_staleness_map() -> None:
 
 
 def test_search_targets_matches_name_or_mmsi_case_insensitively() -> None:
-    """The backend half of AIS-in-search (mivnav.api.search): live, not
-    indexed, so this drives the tracker directly rather than through a
-    socket — the same shortcut the model-level tests above take.
+    """The backend half of AIS-in-search (mivnav.api.search), driven through the tracker
+    directly.
 
-    Applied with the real clock (unlike the model-level tests, which fix
-    "now"): `search_targets` reads through `snapshot()`, which staleness-
-    filters against `time.time()`, so a delta stamped at a fixed fake `now`
-    would read as ancient and be dropped."""
+    Uses the real clock: `search_targets` reads through `snapshot()`, which filters
+    staleness against `time.time()`."""
     service = SignalKService(None)
     try:
         service._tracker.apply(
@@ -1139,13 +1052,11 @@ def test_the_service_subscribes_to_every_vessel_and_tracks_them(upstream: FakeSi
 
 
 def test_the_subscription_asks_for_everything_a_vessel_can_say(upstream: FakeSignalK) -> None:
-    """The paths are half the contract: a field the box is never asked for
-    is a field the panel never shows, and nothing else in the stack can
-    tell the difference between that and a target that stayed quiet.
+    """A field that is never subscribed is a field the panel never shows, and nothing
+    else in the stack can tell that from a quiet target.
 
-    Asserted as a subset, not an exact list, so that adding a path is not
-    a two-place edit — the exact wire shape is pinned by the model tests.
-    """
+    Asserted as a subset, so that adding a path is not a two-place edit; the wire shape
+    is pinned by the model tests. """
     service = SignalKService(upstream.url)
     try:
         upstream.wait_sessions(1)
@@ -1176,20 +1087,12 @@ def test_the_subscription_asks_for_everything_a_vessel_can_say(upstream: FakeSig
 
 
 def test_the_subscription_asks_for_nothing_it_does_not_consume(upstream: FakeSignalK) -> None:
-    """The discipline, as an assertion rather than a comment.
+    """`SUBSCRIPTION` rejects `{"path": "*"}` on purpose: engines, tanks, batteries and
+    the like would be parsed only to be thrown away, on the same Raspberry Pi that
+    serves tiles.
 
-    `SUBSCRIPTION` rejects `{"path": "*"}` on purpose: the bus on a real
-    boat carries engines, tanks, batteries and a cabin thermometer, and the
-    cost of parsing them in order to throw them away lands on the Pi that
-    also serves tiles. Adding depth and wind was the first time in this
-    file's life that something on the excluded side gained a consumer, and
-    the answer was six named paths — not `environment.*`, and not the
-    wildcard the exclusion was written to prevent.
-
-    So: every path asked for is either a leaf we have a handler for, or one
-    of the narrow static subtrees the comment justifies. A future `*` fails
-    here, loudly, next to the reasoning.
-    """
+    So every path asked for is either a leaf we have a handler for, or one of the narrow
+    static subtrees justified next to `SUBSCRIPTION`. """
     service = SignalKService(upstream.url)
     try:
         upstream.wait_sessions(1)
@@ -1198,7 +1101,7 @@ def test_the_subscription_asks_for_nothing_it_does_not_consume(upstream: FakeSig
 
         assert "*" not in asked
         assert "environment.*" not in asked
-        # The exclusion's own examples. None of these has a consumer.
+        # Examples of what is excluded. None of these has a consumer.
         for absent in ("propulsion.*", "tanks.*", "electrical.*", "environment.outside.*"):
             assert absent not in asked
 
@@ -1209,28 +1112,18 @@ def test_the_subscription_asks_for_nothing_it_does_not_consume(upstream: FakeSig
             "registrations.*",
             "communication.*",
             "navigation.destination.*",
-            # Not static, but small and ours: one leaf per alarming target,
-            # keyed by its urn, which no named leaf could spell. Read by
-            # `mivnav.collision.notices.NoticeState` (our own echo).
+            # Not static, but small and ours: one leaf per alarming target, keyed by its
+            # urn. Read by `mivnav.collision.notices.NoticeState` (our own echo).
             "notifications.navigation.closestApproach.*",
-        }, "a new wildcard: is it a small static subtree, or is it the mistake?"
-        # Every non-wildcard path (bar the root object) is one we parse —
-        # either a leaf with a handler, or a parent whose children have one
-        # and which `_apply_value` walks (`navigation.destination` arrives as
-        # an object from one dialect and as leaves from the other).
+            }, "a new wildcard: only small static subtrees are allowed"
+        # Every non-wildcard path (bar the root object) is one we parse: a leaf with a
+        # handler, or a parent whose children have one and which `_apply_value` walks
+        # (`navigation.destination` arrives as an object from one dialect and as leaves
+        # from the other).
         #
-        # There are FIVE consumers, not one: the vessel model, the autopilot
-        # sink, the course sink, the arrival sink and the anchor sink, each handed every
-        # own-ship path `VesselTracker.apply` sees. A `steering.*` path has
-        # no entry in `model._HANDLERS` and never will — it is read by
-        # `autopilot.model._HANDLERS` instead; a `navigation.course*` path
-        # lives only in `model._COURSE_HANDLERS`; a
-        # `notifications.navigation.course.*` path (#yprzuqtt) lives only in
-        # `model._ARRIVAL_HANDLERS`; an anchor path lives only in
-        # `signalk.anchor._HANDLERS`. Checking only a subset would call the
-        # rudder (or the active course, or an arrival) unconsumed, which is
-        # how this assertion would end up deleted for being wrong rather
-        # than fixed for being narrow.
+        # The handlers are spread over several consumers (vessel model, autopilot,
+        # course, arrival, anchor), each handed every own-ship path, so all their tables
+        # are checked.
         readers = (
             set(model._HANDLERS)
             | set(autopilot_model._HANDLERS)
@@ -1251,9 +1144,8 @@ def test_the_subscription_asks_for_nothing_it_does_not_consume(upstream: FakeSig
 
 
 def test_the_subscription_carries_configured_extra_paths(upstream: FakeSignalK) -> None:
-    """A user-chosen dashboard path rides the one subscription alongside the
-    curated set — the curated paths are still all asked for, and the extra
-    one is added, not substituted."""
+    """A dashboard path chosen by the user is added to the curated subscription and
+    replaces nothing in it."""
     service = SignalKService(
         upstream.url, extra_paths=["electrical.batteries.house.voltage"]
     )
@@ -1269,10 +1161,8 @@ def test_the_subscription_carries_configured_extra_paths(upstream: FakeSignalK) 
 
 
 def test_depth_and_wind_survive_the_real_socket(upstream: FakeSignalK) -> None:
-    """End to end over loopback: a box reports a sounding and a masthead
-    unit, and it reaches a snapshot in plotter units. The unit tests above
-    drive the tracker directly; this is the one that would catch the path
-    being subscribed but never delivered."""
+    """End to end over loopback: a sounding and a masthead unit reach a snapshot in
+    plotter units. Catches a path that is subscribed but never delivered."""
     service = SignalKService(upstream.url)
     try:
         upstream.wait_sessions(1)
@@ -1304,9 +1194,7 @@ def test_depth_and_wind_survive_the_real_socket(upstream: FakeSignalK) -> None:
 
 
 def test_a_whole_class_a_ship_survives_the_real_socket(upstream: FakeSignalK) -> None:
-    """The model tests drive the tracker directly. This one puts the same
-    ship through an actual websocket, JSON and all, because that is what
-    the boat does."""
+    """The same ship as in the model tests, through an actual websocket."""
     service = SignalKService(upstream.url)
     try:
         upstream.wait_sessions(1)
@@ -1319,8 +1207,8 @@ def test_a_whole_class_a_ship_survives_the_real_socket(upstream: FakeSignalK) ->
 
 
 def test_a_disabled_service_is_live_and_silent() -> None:
-    """No SignalK box on this boat is a normal boat: an object that
-    answers "off", not a missing one."""
+    """Running without SignalK is normal: an object that answers "off", not a missing
+    one."""
     before = threading.active_count()
     service = SignalKService(None)
     try:
@@ -1353,8 +1241,8 @@ def test_an_unreachable_box_never_raises_and_keeps_retrying() -> None:
 
 
 def test_subscribers_are_told_when_the_service_closes(upstream: FakeSignalK) -> None:
-    """The signal a connected client uses to go and fetch the connection
-    that replaced this one."""
+    """The signal a connected client uses to fetch the connection that replaced this
+    one."""
     service = SignalKService(upstream.url)
     seen: list = []
     service.subscribe(seen.append)
@@ -1377,7 +1265,7 @@ def test_one_upstream_connection_serves_many_clients_and_outlives_them(
         with client.websocket_connect("/signalk/stream") as second:
             wait_for(second, lambda s: s["status"] == "connected")
             upstream.broadcast(upstream.position(55.9, 12.6))
-            # Both devices see the same boat, from one session upstream.
+            # Both devices see the same picture, from one session upstream.
             for ws in (first, second):
                 assert wait_for(ws, lambda s: s["self"] is not None)["self"]["lat"] == 55.9
         # `second` has left.
@@ -1389,8 +1277,7 @@ def test_one_upstream_connection_serves_many_clients_and_outlives_them(
     assert runtime.signalk().snapshot()["status"] == "connected"
     assert runtime.signalk().snapshot()["self"] == {"id": SELF_ID, "lng": 12.6, "lat": 55.9}
 
-    # A device arriving later gets the whole picture immediately, rather
-    # than an empty sea until every vessel next reports.
+    # A device arriving later gets the whole picture immediately.
     with client.websocket_connect("/signalk/stream") as third:
         assert receive_json(third)["self"] == {"id": SELF_ID, "lng": 12.6, "lat": 55.9}
     assert upstream.sessions == 1
@@ -1408,7 +1295,7 @@ def test_disabled_signalk_streams_off(app_client: Any) -> None:
         "targets": [],
         "autopilot": None,
         "course": None,
-        # The boat's collision settings ride on every snapshot, off or not.
+        # The collision settings ride on every snapshot, off or not.
         "collisionSettings": CollisionConfig().model_dump(mode="json"),
         "gnssSettings": GnssConfig().model_dump(mode="json"),
         # ... and the shallow-water alarm's.
@@ -1422,8 +1309,7 @@ def test_disabled_signalk_streams_off(app_client: Any) -> None:
 
 
 def test_an_unreachable_box_leaves_the_chart_service_alone(app_client: Any) -> None:
-    """The chart service stays independent of SignalK. A dead
-    SignalK box must never take the chart plotter down."""
+    """A dead SignalK server must never take the chart plotter down."""
     client, runtime = app_client
     dead = FakeSignalK().start()
     port = dead.port
@@ -1446,13 +1332,10 @@ def test_an_unreachable_box_leaves_the_chart_service_alone(app_client: Any) -> N
 
 
 def test_editing_the_host_moves_the_connection_with_no_restart(app_client: Any) -> None:
-    """The Derived invalidation, which is the one thing here that would
-    fail *silently*: a config UI that reports success and changes nothing.
+    """If this failed, a config UI would report success and change nothing.
 
-    Proven the hard way — through a client that was already connected, so
-    it covers the rebuild, the settling that makes it happen without
-    another request, and the client's re-subscription to the replacement.
-    """
+    Checked through a client that was already connected, so it covers the rebuild, that
+    it happens without another request, and the client's re-subscription. """
     client, runtime = app_client
     first = FakeSignalK(self_id="boat-a").start()
     second = FakeSignalK(self_id="boat-b").start()
@@ -1470,8 +1353,7 @@ def test_editing_the_host_moves_the_connection_with_no_restart(app_client: Any) 
                 f"ws://127.0.0.1:{second.port}/"
             )
 
-            # The new box is dialled straight away — not on some later
-            # request that happens to touch the connection.
+            # The new server is dialled straight away, not on some later request.
             second.wait_sessions(1)
             second.broadcast(second.position(2.0, 2.0))
             # …and the already-connected client follows it across.
@@ -1488,17 +1370,15 @@ def test_editing_the_host_moves_the_connection_with_no_restart(app_client: Any) 
 def test_adding_an_extra_path_resubscribes_and_reaches_a_connected_client(
     app_client: Any, upstream: FakeSignalK
 ) -> None:
-    """The config-driven end of it, through a client that was already
-    connected: PATCHing a new dashboard path rebuilds the connection (option
-    b — a clean full re-subscribe, the same path a host edit takes), the new
-    session asks for the path, and its raw value reaches the client that
-    never re-requested anything."""
+    """PATCHing a new dashboard path rebuilds the connection (a full re-subscribe, like
+    a host edit), the new session asks for the path, and its raw value reaches a client
+    that was already connected."""
     client, runtime = app_client
     enable(runtime, upstream)
     with client.websocket_connect("/signalk/stream") as ws:
         wait_for(ws, lambda s: s["status"] == "connected")
 
-        # A device adds a widget → PATCHes the boat-wide path list.
+        # A device adds a widget → PATCHes the shared path list.
         response = client.patch(
             "/config",
             json={"signalk": {"extra_paths": ["electrical.batteries.house.voltage"]}},
@@ -1525,8 +1405,7 @@ def test_adding_an_extra_path_resubscribes_and_reaches_a_connected_client(
 
 
 def test_a_wildcard_extra_path_is_a_hard_config_error(app_client: Any) -> None:
-    """The Pi-CPU rule, enforced at the config door: `*` cannot be smuggled
-    in through extra_paths any more than through the curated list."""
+    """`*` is refused in extra_paths as it is in the curated list."""
     client, _ = app_client
     response = client.patch("/config", json={"signalk": {"extra_paths": ["*"]}})
     assert response.status_code == 422

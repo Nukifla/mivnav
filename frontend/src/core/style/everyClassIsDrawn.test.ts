@@ -1,5 +1,5 @@
 // The map's half of chartcore/tests/every_class_is_drawn.rs: each chart class
-// with a layer of its own really has one for every shape it can take.
+// with a layer of its own has one for every shape it can take.
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

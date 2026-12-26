@@ -1,6 +1,6 @@
-// The assembled widget-KIND list. Adding a dashboard widget kind is ONE
+// The assembled widget-KIND list. Adding a dashboard widget kind is one
 // `defineWidget({...})` here + one line in `WIDGETS` — the picker, forms, and
-// `withWidgets` all derive from this list. See docs/architecture/widget-registry.md.
+// `withWidgets` all derive from this list.
 
 import { subscribeExtraPath } from "../serverConfig";
 import { listedUnitsFor } from "../signalk";
@@ -27,9 +27,9 @@ const asSkSpec = (spec: WidgetSpec): SkWidgetSpec => ({
 });
 
 /**
- * Any SignalK path as a card — replaces the old bespoke `skWidget.ts` bridge.
- * `onCommit` subscribes the boat to the path. Picker body is custom
- * (DashboardEditor.tsx, keyed by "sk"); others get the generated spec form.
+ * Any SignalK path as a card. `onCommit` subscribes the server to the path. The
+ * picker body is custom (DashboardEditor.tsx, keyed by "sk"); others get the
+ * generated spec form.
  */
 export const SK_WIDGET: Widget = defineWidget({
   id: "sk",
@@ -50,5 +50,5 @@ export const SK_WIDGET: Widget = defineWidget({
   },
 });
 
-/** Every widget KIND this build has, in picker/registration order. */
+/** Every widget kind this build has, in picker/registration order. */
 export const WIDGETS: readonly Widget[] = [SK_WIDGET];

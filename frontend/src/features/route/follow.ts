@@ -1,8 +1,8 @@
-// FOLLOWING A ROUTE, planner-independent: start following a saved route, skip to
-// the next/previous waypoint, restart at a chosen waypoint. No autorouting and
-// no hazard checks — every action here is one `PUT /routes/active` naming a
-// waypoint (invariant #8); the backend publishes it to SignalK and its
-// NavWatcher keeps auto-advancing on arrival exactly as for any other GO.
+// Following a route, planner-independent: start following a saved route, skip
+// to the next/previous waypoint, restart at a chosen waypoint. No autorouting
+// and no hazard checks: every action here is one `PUT /routes/active` naming a
+// waypoint; the backend publishes it to SignalK and its NavWatcher keeps
+// auto-advancing on arrival exactly as for any other GO.
 //
 // Pure helpers first (`followStartIndex`, `skipTarget`), then the controller
 // `createFollow` that `./index.ts` folds into the routes model.
@@ -21,19 +21,12 @@ const wpLabel = (r: Route, i: number): string => r.waypoints[i]?.name.trim() || 
 
 /**
  * Which waypoint "Follow" makes the active target.
- *
  * - With a fix: the arrival waypoint of the leg the boat is nearest
- *   (`nearestLegTargetIndex`, the autorouting editor's "Start route" rule) — beside
- *   the middle of leg 3→4 that is 4, never 3 behind the boat.
- *   Short of the start (still in the marina, the route beginning at the
- *   harbour entrance) it is point 1 itself, not point 2 across the corner.
- * - With NO fix: index 1 — the first LEG (point 1 → point 2), not point 1
- *   itself. A route's first point is conventionally where it departs from;
- *   targeting it would make the opening "leg" a bearing-only steer to the
- *   start (no track, no XTE), and with the boat sitting at the start the
- *   watcher would advance straight past it anyway. Leg 1 gives a real track
- *   (XTE) from the start. A boat that is genuinely elsewhere can press
- *   "Previous waypoint" to steer to point 1 first.
+ *   (`nearestLegTargetIndex`). Short of the start it is point 1 itself, not
+ *   point 2 across the corner.
+ * - With no fix: index 1, the first leg (point 1 → point 2). Targeting point
+ *   1, where a route conventionally departs from, would be a bearing-only
+ *   steer with no track and no XTE. "Previous waypoint" steers to point 1.
  * - A one-point route has only that point: 0. Empty: -1.
  * - Never a point on land (`steerable`): the next one after it, else the last
  *   before it.

@@ -1,14 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The one shared distance function, pinned. See :mod:`mivnav.features.route.geo`.
 
-Formerly ``test_arrival.py``: this module used to also pin the
-circle-OR-passing-line arrival rule (``arrived()``), which decided whether a
-route advanced. #yprzuqtt moved that decision to SignalK's own
-course-provider (see :mod:`mivnav.features.route.watcher`), so that rule and
-its tests are gone along with it — what is left, ``haversine_m``, is genuine
-shared geometry with two callers (the watcher's course-point matching,
-``mivnav.api.search``'s proximity sort).
-"""
+``haversine_m`` has two callers: the watcher's course-point matching and
+``mivnav.api.search``'s proximity sort. """
 
 from __future__ import annotations
 

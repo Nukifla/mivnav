@@ -914,7 +914,7 @@ fn pleasant_water_does_not_buy_a_far_longer_way() {
 #[test]
 fn a_shallow_channel_between_shoals_beats_a_far_longer_way() {
     // 100 m wide and 3.5 m deep all along, or 2.5 times as far round the land
-    // north of it. The Limfjord, in short.
+    // north of it.
     let shallow = [
         ("drval1", AttrValue::Float(3.5)),
         ("drval2", AttrValue::Float(4.0)),

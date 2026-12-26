@@ -322,9 +322,8 @@ mod tests {
         assert!(decode_tile(&[0x0c]).is_err()); // wire type 4
     }
 
-    /// Regression (finding #6): a length-delimited field whose declared
-    /// length is near u64::MAX used to overflow `pos + len` and panic in
-    /// debug builds instead of erroring.
+    /// A length-delimited field whose declared length is near u64::MAX must
+    /// give an error, not overflow `pos + len`.
     #[test]
     fn oversized_length_is_an_error_not_a_panic() {
         // field 3 (layers), wire type 2, length = u64::MAX
@@ -334,9 +333,9 @@ mod tests {
         assert!(decode_tile(&bytes).is_err());
     }
 
-    /// Plausible finding #8: repeated occurrences of packed fields must
-    /// concatenate (per protobuf semantics), and packed fields are also
-    /// valid unpacked as repeated wire-type-0 fields.
+    /// Repeated occurrences of packed fields must concatenate (per protobuf
+    /// semantics), and packed fields are also valid unpacked as repeated
+    /// wire-type-0 fields.
     #[test]
     fn packed_fields_concatenate_across_occurrences() {
         // layer: version=2, name="L", one feature

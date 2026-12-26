@@ -4,11 +4,9 @@ import { paletteColors } from "./colors";
 import type { AddLayer, ChartLayer } from "./expr";
 import { DEFAULT_SETTINGS } from "./settings";
 
-// BRIDGE used to be decoded (and consulted by the routing hazard engine for
-// air-draft blocking) but never drawn — chartcore/src/derive/bridges.rs now
-// bakes bcol/bwid/lsty (outline, Line/Area only) and sym/txt (clearance
-// marker, any geometry). These pin the frontend half: one line layer, two
-// symbol layers.
+// BRIDGE: chartcore/src/derive/bridges.rs bakes bcol/bwid/lsty (outline,
+// Line/Area only) and sym/txt (clearance marker, any geometry). These pin the
+// frontend half: one line layer, two symbol layers.
 
 function lineLayersFor(sourceLayer: string): ChartLayer[] {
   const layers: ChartLayer[] = [];

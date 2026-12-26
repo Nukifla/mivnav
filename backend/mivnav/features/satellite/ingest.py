@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The satellite region-bake job: XYZ fetch → raster ``<id>.pmtiles`` → rescan.
-Same job spine as :mod:`mivnav.features.poi.ingest`. See
-docs/architecture/satellite-ingest.md for the pipeline shape."""
+"""The satellite region-bake job: XYZ fetch → raster ``<id>.pmtiles`` → rescan. Same
+job spine as :mod:`mivnav.features.poi.ingest`.
+"""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 
 # Public imagery front-ends (ESRI, EOX) apply the OSM-style tile usage policy
 # and may reject a generic/library UA — same reason Overpass sets one.
-USER_AGENT = "mivnav/0.1 (chart plotter; satellite imagery bake; +https://github.com/mivnav)"
+USER_AGENT = "mivnav/0.1 (chart plotter; satellite imagery bake; +https://github.com/nukifla/mivnav)"
 
 # Bounded concurrency within a zoom level: fetch order doesn't matter (the
 # writer sorts/dedups by tile-id), and unbounded concurrency would trip a
@@ -51,7 +51,7 @@ PROGRESS_LOG_EVERY = 500
 
 
 #: Tiles in flight at once. ``pool.map`` queues a zoom's every tile up front:
-#: millions for "All charts", which filled the Pi's memory.
+#: millions for "All charts", which fills a Raspberry Pi's memory.
 FETCH_WINDOW = SAT_FETCH_WORKERS * 4
 
 _T = TypeVar("_T")
@@ -103,9 +103,10 @@ def zoom_tile_count(bboxes: Sequence[BBox], z: int) -> int:
 
 
 def total_tile_count(bboxes: Sequence[BBox], min_zoom: int, max_zoom: int) -> int:
-    """The number of tiles a bake will ATTEMPT to fetch, not how many land —
-    the progress bar's denominator, so it reaches 100% even over an area with
-    partial coverage."""
+    """The number of tiles a bake will attempt to fetch, not how many land — the
+    progress bar's denominator, so it reaches 100% even over an area with partial
+    coverage.
+    """
     return sum(zoom_tile_count(bboxes, z) for z in range(min_zoom, max_zoom + 1))
 
 
@@ -191,9 +192,7 @@ class _BakeTarget:
 
 
 class SatelliteIngestRunner(IngestRunner[JobStatus]):
-    """One background satellite bake at a time; status is poll-able. Mirrors
-    :class:`mivnav.features.poi.ingest.PoiIngestRunner`'s job spine — see
-    docs/architecture/satellite-ingest.md."""
+    """One background satellite bake at a time; status is poll-able."""
 
     status_cls = JobStatus
     busy_error = SatelliteIngestError
@@ -212,9 +211,8 @@ class SatelliteIngestRunner(IngestRunner[JobStatus]):
             timeout=httpx.Timeout(60.0, connect=15.0), follow_redirects=True
         )
         self._satellite_config = satellite_config or SatelliteConfig
-        # Set ONLY by the generic-dataset factory (satellite.provider.
-        # _satellite_runner_factory); see PoiIngestRunner's own dataset_id
-        # for the shared reasoning (wptyyquu).
+        # Set only by the generic-dataset factory
+        # (satellite.provider._satellite_runner_factory).
         self._dataset_id = dataset_id
 
     def ingest(

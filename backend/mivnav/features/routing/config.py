@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The routing feature's settings, ``Config.routing``: vessel dimensions,
-safety margins and the soft preferences for ``POST /routing/plan``
-(:mod:`.routes`). A leaf module: the kernel's ``Config`` imports it.
+"""The routing feature's settings, ``Config.routing``: vessel dimensions, safety
+margins and the soft preferences for ``POST /routing/plan`` (:mod:`.routes`). A leaf
+module: the kernel's ``Config`` imports it.
 
-Read live on every request: a change takes effect on the next one with
-nothing to rebuild. While autorouting was a plugin this was
-``plugins.autorouting``; ``mivnav.config.migrate`` moves that block back
-here on load and drops the retired keys.
+Read live on every request: a change takes effect on the next one with nothing to
+rebuild.
 """
 
 from __future__ import annotations
@@ -19,11 +17,11 @@ from mivnav.config.base import Frozen
 
 
 class RoutingConfig(Frozen):
-    """Vessel dimensions and safety thresholds (HARD: never crossed at any
-    weight), then soft preferences (weights, `0` = off) for the fine search
-    (`chartcore::routing::artifact`), then the `.mivnav` engine's own
-    knobs. All of them reach chartcore through
-    `routes._artifact_leg_kwargs`."""
+    """Vessel dimensions and safety thresholds (never crossed at any weight), then
+    soft preferences (weights, `0` = off) for the fine search
+    (`chartcore::routing::artifact`), then the `.mivnav` engine's own knobs. All of
+    them reach chartcore through `routes._artifact_leg_kwargs`.
+    """
 
     #: Which router answers `/routing/plan`. ``"mivnav"``: the standard one
     #: (grid search guided by the `.mivnav` graph). ``"mesh"``: the search on
@@ -32,9 +30,9 @@ class RoutingConfig(Frozen):
     #: ``algorithm``: that retired key is dropped on load.
     engine: Literal["mivnav", "mesh"] = "mivnav"
 
-    #: Metres. Used only when a `/routing/plan` request omits `draft_m`
-    #: AND SignalK reports no draft (`boat.draft_from_signalk`). A
-    #: conservative placeholder, not a real boat's draft.
+    #: Metres. Used only when a `/routing/plan` request omits `draft_m` and SignalK
+    #: reports no draft (`boat.draft_from_signalk`). A conservative placeholder, not
+    #: a real boat's draft.
     default_draft_m: float = Field(default=2.0, gt=0)
     #: Metres added to draft to get the depth the route must not go below.
     #: The skipper's to set: nothing is added unless they ask for it.
@@ -44,8 +42,8 @@ class RoutingConfig(Frozen):
     #: margin. Set once for the boat, not per route: the map is prepared for it
     #: ahead of any route (:mod:`.ready`).
     safety_depth_m: float = Field(default=0.0, ge=0, le=50)
-    #: Metres. HARD clearance grown onto every hard hazard (land, too
-    #: shallow, obstructions) for the fine search.
+    #: Metres. Hard clearance grown onto every hard hazard (land, too shallow,
+    #: obstructions) for the fine search.
     lateral_margin_m: float = Field(default=0.0, ge=0)
 
     #: Metres beyond a hazard's edge over which the shallow-water
@@ -88,11 +86,10 @@ class RoutingConfig(Frozen):
     soft_prefer_depth_below_m: float = Field(default=6.0, ge=0)
     soft_prefer_depth_weight: float = Field(default=0.8, ge=0, le=5.0)
 
-    #: Metres, mast height above the waterline. A `BRIDGE`/`CBLOHD` the boat
-    #: cannot clear is a HARD block (an openable bridge is flagged check
-    #: manually instead). `0` = off: no clearance check at all — there is
-    #: no safe universal default, a wrong guess either blocks for nothing
-    #: or falsely clears a bridge.
+    #: Metres, mast height above the waterline. A `BRIDGE`/`CBLOHD` the boat cannot
+    #: clear is a hard block (an openable bridge is flagged check manually instead).
+    #: `0` = off: no clearance check at all — there is no safe universal default, a
+    #: wrong guess either blocks for nothing or falsely clears a bridge.
     air_draft_m: float = Field(default=0.0, ge=0)
 
     #: IALA buoyage region a lateral mark's `COLOUR` is read against when
@@ -106,26 +103,23 @@ class RoutingConfig(Frozen):
     #: direction), cardinal marks on their named quadrant. 0 = off.
     buoyage_avoidance_weight: float = Field(default=2.0, ge=0, le=5.0)
 
-    #: Metres. How far from the requested start and destination the first
-    #: and last leg alone may cross UNKNOWN water (`UNSARE`, or no chart
-    #: coverage) — never land, obstructions or too-shallow water. Such a
-    #: leg comes back check manually. An endpoint inside a blocking feature
-    #: is also snapped to the nearest navigable point within this radius
-    #: (reported when the move exceeds a grid cell). `0` disables grace.
+    #: Metres. How far from the requested start and destination the first and last
+    #: leg alone may cross unknown water (`UNSARE`, or no chart coverage), never
+    #: land, obstructions or too-shallow water. Such a leg comes back check
+    #: manually. An endpoint inside a blocking feature is also snapped to the
+    #: nearest navigable point within this radius. `0` disables grace.
     artifact_endpoint_grace_radius_m: float = Field(default=150.0, ge=0, le=2000)
-    #: How hard hazards are derated by survey quality (`M_QUAL` `CATZOC`):
-    #: `"full"` grows each hazard by a horizontal buffer (A1 5 m … D/U
-    #: 1000 m) AND subtracts a depth allowance from charted depth; `"half"`
-    #: halves both; `"depth_only"` skips the buffer; `"off"` does neither.
-    #: Default `"off"` (2026-11-23): on a chart with no `M_QUAL` `"full"`
-    #: buffers every hazard by a kilometre, closing most inshore water, and
-    #: caps the `.mivnav` build at 256 m tiles. Part of the `.mivnav` file
-    #: name — a graph built under another mode is not used. Anything
-    #: unrecognised reads as `"full"` in chartcore (strictest).
+    #: How hard hazards are derated by survey quality (`M_QUAL` `CATZOC`): `"full"`
+    #: grows each hazard by a horizontal buffer (A1 5 m … D/U 1000 m) and subtracts
+    #: a depth allowance from charted depth; `"half"` halves both; `"depth_only"`
+    #: skips the buffer; `"off"` does neither. Default `"off"`: on a chart with no
+    #: `M_QUAL` `"full"` buffers every hazard by a kilometre, closing most inshore
+    #: water. Part of the `.mivnav` file name: a graph built under another mode is
+    #: not used. Anything unrecognised reads as `"full"` in chartcore (strictest).
     artifact_catzoc_allowance_mode: Literal["full", "half", "depth_only", "off"] = "off"
-    #: Releases, together, entry-RESTRICTED areas (`RESTRN=8`), marine
-    #: farms (`MARCUL`) and fishing facilities (`FSHFAC`) from hard block
-    #: to a soft cost. Entry-PROHIBITED (`RESTRN=7`) stays hard regardless.
+    #: Releases, together, entry-restricted areas (`RESTRN=8`), marine farms
+    #: (`MARCUL`) and fishing facilities (`FSHFAC`) from hard block to a soft cost.
+    #: Entry-prohibited (`RESTRN=7`) stays hard regardless.
     artifact_allow_restricted_entry: bool = False
     #: Metres, the vessel's beam. When `> 0`, a portal on the topology
     #: route narrower than this is re-routed locally against the chart's

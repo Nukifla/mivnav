@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Niord → the efs.md §6 shapes: geometry explosion and roles, anchors,
-position numbering, classification, firing windows, sanitising. Pure
-functions over the recorded fixtures (tests/fixtures/niord) plus small
-synthetic messages for what today's real data never carries (buffers,
-multi-geometries)."""
+"""Niord → mivnav's notice features: geometry explosion and roles, anchors, position
+numbering, classification, firing windows, sanitising. Pure functions over the recorded
+fixtures (tests/fixtures/niord) plus small synthetic messages for what the recordings
+lack (buffers, multi-geometries)."""
 
 from __future__ import annotations
 
@@ -409,8 +408,7 @@ def test_classification_table(text, lang, expected):
 
 
 def test_title_prefix_is_not_classified():
-    """A bridge named in the LOCALITY must not make a works notice a bridge
-    notice."""
+    """A bridge named in the locality must not make a works notice a bridge notice."""
     title = "Danmark. Smålandsfarvandet. Guldborgsund. Kong Frederik IX's Bro. Anlægsarbejde."
     subject = strip_prefix(title, ["Danmark", "Smålandsfarvandet", "Guldborgsund. Kong Frederik IX's Bro"])
     assert subject == "Anlægsarbejde"

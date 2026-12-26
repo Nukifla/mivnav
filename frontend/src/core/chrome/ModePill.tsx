@@ -5,12 +5,10 @@ import { createEnterExit } from "./useEnterExit";
 import type { ModeState } from "./modes";
 import { lerpDensity, type Density, type Mode } from "./registry";
 
-// The mode pill — a mode's whole UI, not a panel: carries only what the
-// chart cannot show (name, options, the way out) plus one status line.
-// See docs/architecture/mode-pill.md for the rationale and layout history.
+// The mode pill — a mode's whole UI, not a panel: carries only what the chart
+// cannot show (name, options, the way out) plus one status line.
 
-/** Density is a SETTING (invariant #10), computed off config, never a media
- * query — see docs/architecture/mode-pill.md for the sizing math. */
+/** Density is a setting, computed off config, never a media query. */
 interface PillSizing {
   pillBottom: number;
   pillPad: number;
@@ -44,8 +42,10 @@ const pillSizing = (density: Density, pointerCoarse: boolean): PillSizing => ({
 export interface ModePillProps {
   modes: ModeState;
   density: Accessor<Density>;
-  /** A SEPARATE device fact from `density` since #DENS-SLIDER — see
-   * `registry.ts`'s `Density` doc and `ChromeConfig.pointerCoarse`. */
+  /**
+   * A separate device fact from `density`: see `registry.ts`'s `Density` doc
+   * and `ChromeConfig.pointerCoarse`.
+   */
   pointerCoarse: Accessor<boolean>;
 }
 
@@ -55,7 +55,7 @@ const ModePill: Component<ModePillProps> = (props) => {
   const button =
     "flex-none whitespace-nowrap rounded-full border border-line bg-chrome-2 font-semibold text-fg transition-colors enabled:hover:border-accent enabled:hover:text-accent enabled:active:brightness-90 disabled:opacity-40 focus-ring";
 
-  // A SOLO mode (the route tool) draws no pill — its own surface (the plan
+  // A solo mode (the route tool) draws no pill — its own surface (the plan
   // sheet) already carries status/actions/exit; the pill would duplicate it.
   const shownMode = () => {
     const mode = props.modes.current();
@@ -63,7 +63,7 @@ const ModePill: Component<ModePillProps> = (props) => {
   };
 
   // Fade + rise on enter/exit; `useEnterExit` keeps the pill in the tree
-  // through exit so the leaving frame can play. Content is LATCHED: since
+  // through exit so the leaving frame can play. Content is latched: since
   // `shownMode()` goes null on leave, `held` keeps the last mode rendered.
   const reduce = prefersReducedMotion;
   const ee = createEnterExit({ open: () => !!shownMode(), closeProperty: "opacity" });
@@ -102,11 +102,11 @@ const ModePill: Component<ModePillProps> = (props) => {
           </Show>
 
           <div
-            // 96%, not the mockup's 92%: on a 390px phone, 92% (359px) is one
-            // pixel short of 360px of unshrinkable 44px touch-target buttons.
-            // Tagged so a sheet that co-exists with a mode can sit ABOVE the
-            // pill, keeping the mode's actions and its way out reachable
-            // (Sheet.tsx measureKeepClearInset).
+            // 96%, not 92%: on a 390px phone, 92% (359px) is one pixel short of
+            // 360px of unshrinkable 44px touch-target buttons. Tagged so a
+            // sheet that co-exists with a mode can sit above the pill, keeping
+            // the mode's actions and its way out reachable (Sheet.tsx
+            // measureKeepClearInset).
             data-keep-clear
             class="pointer-events-auto absolute left-1/2 z-20 flex max-w-[96%] items-center gap-1 rounded-full border border-accent bg-chrome"
             style={{
@@ -156,9 +156,8 @@ const ModePill: Component<ModePillProps> = (props) => {
                 </button>
               )}
             </For>
-            {/* The way out is always last and never a mode's to omit — same
-                invariant (#1) that bars `defineFeature` from seating a widget
-                over the alarm band; a mode may not take the chart hostage. */}
+            {/* The way out is always last and never a mode's to omit — a mode
+                may not trap the user in it. */}
             <button
               type="button"
               aria-label={`Leave ${mode().label}`}

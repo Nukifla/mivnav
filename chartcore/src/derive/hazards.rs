@@ -1,10 +1,14 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! WRECKS / OBSTRN / UWTROC derived facts (specs-12.md §1.3), the
-//! settings-independent split of OBSTRN04/WRECKS02. Full rationale,
-//! attribute list and documented reference divergences (D1-D3):
-//! see docs/architecture/derive-facts.md.
+//! WRECKS / OBSTRN / UWTROC derived facts: the settings-independent split of
+//! OBSTRN04 and WRECKS02 (`S52CondRules.cpp:289-719` in ochartsng, GPLv2). What
+//! compares against a user setting stays client-side: the isolated-danger test,
+//! the DANGER51/52 pick for wrecks with VALSOU, the sounding colour.
+//!
+//! Differences from the reference: without VALSOU the official S-52 WRECKS02
+//! branches are used (the reference never reaches them), and `encl_drval1` is
+//! emitted so the client can draw isolated dangers as UDWHAZ03 says.
 
 use crate::coords::WorldXy;
 use crate::model::{AttrValue, Cell, Feature, Geometry, Polygon};
@@ -63,7 +67,7 @@ pub fn apply(cell: &mut Cell) {
         });
         derived.push(("depth_value", AttrValue::Float(depth_value)));
 
-        // encl_drval1 — official UDWHAZ03's enclosing-depth-area input
+        // encl_drval1: UDWHAZ03's enclosing-depth-area input
         if let Some(encl) = enclosing_drval1(f, &depth_areas) {
             derived.push(("encl_drval1", AttrValue::Float(encl)));
         }
@@ -84,11 +88,9 @@ pub fn apply(cell: &mut Cell) {
 
         match &f.geometry {
             Some(Geometry::Point(_)) => {
-                // CSQUAPNT01 (S52CondRules.cpp:243-280). LOWACC03 is absent
-                // from the reference xml — the retired sprite atlas aliased it
-                // to QUESMRK1, and jt task ntyrwnnr drew it for real off
-                // LOWACC01, the symbol upstream's own SLCONS03 uses for this
-                // exact QUAPOS range (see LOWACC03.svg's header).
+                // CSQUAPNT01 (S52CondRules.cpp:243-280). LOWACC03 is not in
+                // chartsymbols.xml; it is drawn after LOWACC01, which SLCONS03
+                // uses for the same QUAPOS range.
                 if let Some(q) = quapos {
                     let sym_pos = match q {
                         4 => "QUAPOS01",
@@ -157,7 +159,7 @@ pub fn apply(cell: &mut Cell) {
     }
 }
 
-/// Point symbol tables (specs-12.md §1.3a) → (sym, snd, dispcat).
+/// Point symbol tables → (sym, snd, dispcat).
 fn point_symbol(
     class: &str,
     valsou: Option<f64>,
@@ -167,18 +169,18 @@ fn point_symbol(
 ) -> (Option<&'static str>, bool, &'static str) {
     match class {
         "WRECKS" => {
-            // LUP-direct row: CATWRK=3 -> "foul" (user call 2026-07-29). See
-            // docs/architecture/derive-facts.md ("CATWRK=3 row").
+            // LUP-direct row: CATWRK=3 (distributed remains) -> "foul". The LUP
+            // names FOULGND1, an area pattern with no point symbol.
             if catwrk == Some(3) {
                 return (Some("foul"), false, "standard");
             }
             if valsou.is_some() {
-                // settings-dependent DANGER51/52 pick stays client-side (S2);
+                // the settings-dependent DANGER51/52 pick stays client-side;
                 // the reference appends the sounding unconditionally (:620)
                 return (None, true, "standard");
             }
-            // official no-VALSOU branching (divergence D1): both CATWRK and
-            // WATLEV must be present, else no symbol
+            // official no-VALSOU branching: both CATWRK and WATLEV must be
+            // present, else no symbol
             let sym = match (catwrk, watlev) {
                 (Some(1), Some(3)) => Some("wreck-hull_showing"),
                 (Some(2), Some(3)) => Some("wreck-hull_showing"),
@@ -211,10 +213,10 @@ fn point_symbol(
             (Some(sym), true, "standard")
         }
         _ => {
-            // OBSTRN — LUP-direct rows bypass the CS (chartsymbols.xml
-            // Simplified OBSTRN block; dispcat per specs-12.md §1.3).
-            // `SY(FLTHAZ02)` (booms and anything WATLEV=floating) resolves to
-            // the `obstruction` symbol — see [`obstrn_area`]'s note.
+            // OBSTRN: LUP-direct rows bypass the CS (chartsymbols.xml
+            // Simplified OBSTRN block). `SY(FLTHAZ02)` (booms and anything
+            // WATLEV=floating) becomes the `obstruction` symbol, see
+            // [`obstrn_area`].
             match catobs {
                 Some(7) => return (Some("foul"), false, "standard"),
                 Some(8) | Some(10) => return (Some("obstruction"), false, "base"),
@@ -247,9 +249,8 @@ fn point_symbol(
 
 /// OBSTRN area table → (sym, lsty, fill, snd, dispcat).
 ///
-/// `SY(FLTHAZ02)` row (CATOBS 8/10, WATLEV=7) emits the
-/// `obstruction`, not the unrenderable `FLTHAZ02` token — see
-/// docs/architecture/derive-facts.md ("SY(FLTHAZ02) row").
+/// The `SY(FLTHAZ02)` row (CATOBS 8/10, WATLEV=7) emits `obstruction`:
+/// chartsymbols.xml defines no `FLTHAZ02` symbol.
 fn obstrn_area(
     valsou: Option<f64>,
     watlev: Option<i64>,
@@ -325,7 +326,7 @@ fn wrecks_area(
     match valsou {
         Some(v) => (None, lsty, None, v <= 20.0, "standard"),
         None => {
-            // official (D1): fill only without VALSOU
+            // official S-52: fill only without VALSOU
             let fill = match watlev {
                 Some(1) | Some(2) => "chbrn",
                 Some(4) => "depit",
@@ -336,9 +337,10 @@ fn wrecks_area(
     }
 }
 
-/// Post-DEPARE01-default `drval1` of the enclosing depth area(s): points
-/// take the max over containing polygons, lines/areas the max over depth
-/// areas containing any vertex (see module docs).
+/// Post-DEPARE01-default `drval1` of the enclosing depth area(s): points take
+/// the max over containing polygons, lines/areas the max over depth areas
+/// containing any vertex. An area crossed only by an edge is missed, which
+/// gives a lower value, the cautious side.
 fn enclosing_drval1(f: &Feature, depth_areas: &[(Vec<Polygon>, f64)]) -> Option<f64> {
     let vertices: Vec<WorldXy> = match &f.geometry {
         Some(Geometry::Point(p)) => vec![*p],
@@ -559,7 +561,7 @@ mod tests {
     fn wrecks_point_symbols() {
         let c = |c: i64| ("CATWRK", AttrValue::Int(c));
         let w = |w: i64| ("WATLEV", AttrValue::Int(w));
-        // with VALSOU: no sym (client S2), sounding always
+        // with VALSOU: no sym (the client picks one), sounding always
         let f = derive_one(feat(
             "WRECKS",
             pt(0, 0),
@@ -567,7 +569,7 @@ mod tests {
         ));
         assert!(f.attr("sym").is_none());
         assert_eq!(f.attr("snd"), Some(&AttrValue::Bool(true)));
-        // official no-VALSOU table (D1)
+        // official no-VALSOU table
         for (attrs, sym) in [
             (vec![c(1), w(3)], Some("wreck-hull_showing")),
             (vec![c(2), w(3)], Some("wreck-hull_showing")),

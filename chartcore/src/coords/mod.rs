@@ -4,10 +4,9 @@
 // Port of ochartsng's provider/include/Coordinates.h
 // (Copyright (C) 2022 by Andreas Vogel, GPLv2).
 
-//! WebMercator "world" integer coordinates: fixed-zoom pixel coords with a
-//! sub-pixel bit, shifted towards negative by [`HALF_SHIFT`] for ±180°
-//! overflow headroom. Bit-layout rationale: see
-//! docs/architecture/world-coordinates.md.
+//! WebMercator "world" integer coordinates: pixels at a fixed zoom plus a
+//! sub-pixel bit, shifted towards negative by [`HALF_SHIFT`] so that geometry
+//! crossing ±180° still fits an `i32`.
 
 mod extent;
 mod point;
@@ -115,9 +114,9 @@ pub fn unwrap_anchor(pts: &mut [WorldXy], anchor: i64) {
     }
 }
 
-/// Sign-preserving bit shift (`shift > 0` shifts left); negative values are
-/// negated before shifting, so right shifts round toward zero — unlike
-/// Rust's `>>`. Matches the reference; downstream geometry depends on this.
+/// Sign-preserving bit shift (`shift > 0` shifts left). Negative values are
+/// negated before shifting, so right shifts round toward zero, unlike Rust's
+/// `>>`, as in the reference.
 #[inline]
 pub fn bitshift(v: i32, shift: i32) -> i32 {
     if v == 0 || shift == 0 {
@@ -153,8 +152,8 @@ pub fn lon_to_worldx(mut lon: LatLon) -> World {
 /// ±180°). Range checking is the caller's job.
 #[inline]
 pub fn lon_to_worldx_no_clip(lon: LatLon) -> World {
-    // f64→i32 `as` saturates in Rust; the reference's implicit double→int32
-    // conversion is UB when out of range, so saturation is a strict improvement.
+    // f64→i32 `as` saturates in Rust; the reference's implicit conversion is
+    // undefined when out of range.
     world_shift(
         ((lon + 180.0) / 360.0 * COORD_FACTOR).floor() as World,
         HALF_SHIFT,

@@ -1,4 +1,4 @@
-// see docs/architecture/own-ship-deadband.md
+// Own ship's pose, held still while compass and speed noise keeps arriving.
 
 import { rangeNm, wrapLonDeltaDeg } from "../cpa";
 import type { Vessel } from "../signalk";
@@ -13,15 +13,15 @@ function angleDelta(a: number | undefined, b: number | undefined): number {
   return Math.abs(wrapLonDeltaDeg(a - b));
 }
 
-/** True iff `next` is within the deadband of `prev` on every field feeding
- * own-ship's rendered geometry or `computeCpa`'s track. SOG is included since
- * it feeds predictor length, so real acceleration off anchor breaks the freeze.
- *
- * Position has NO deadband: any new fix moves the boat, at rest too (user,
- * 2026-10-03: "the boat should move as soon as the gps has a new position";
- * the track's live tail ends at every fix, and a frozen icon drifted off
- * it). GPS is 1 Hz, so that bounds own-ship rebuilds at one a second; the
- * angle/speed bands still swallow compass and SOG noise between fixes. */
+/**
+ * True iff `next` is within the deadband of `prev` on every field feeding own
+ * ship's rendered geometry or `computeCpa`'s track. SOG is included since it
+ * feeds predictor length, so accelerating from rest breaks the freeze.
+ * Position has no deadband: any new fix moves the boat, at rest too, or a
+ * frozen icon would drift off the live end of the track. GPS is 1 Hz, which
+ * bounds own-ship rebuilds at one a second; the angle and speed bands still
+ * swallow noise between fixes.
+ */
 export function withinOwnDeadband(prev: Vessel, next: Vessel): boolean {
   return (
     rangeNm(prev, next) === 0 &&
@@ -31,9 +31,11 @@ export function withinOwnDeadband(prev: Vessel, next: Vessel): boolean {
   );
 }
 
-/** Per-map last-committed own-ship pose. Keyed on an opaque handle (the `Map`
- * instance in production; tests use a plain object) so unrelated maps in the
- * same process never share a baseline. */
+/**
+ * Per-map last-committed own-ship pose. Keyed on an opaque handle (the `Map`
+ * instance in production; a plain object in tests) so maps never share a
+ * baseline.
+ */
 export type DeadbandKey = object;
 
 const lastCommitted = new WeakMap<DeadbandKey, Vessel>();

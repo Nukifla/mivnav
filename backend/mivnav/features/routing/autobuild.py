@@ -1,38 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Idle-time automatic ``.mivnav`` builds, and the artifact clean-up.
 
-Chart sets update roughly weekly, each update under a new set id, so a
-boat that only builds by hand soon has no current artifact and every
-route rebuilds its topology (90–240 s and up to 5.5 GB on the Pi for a
-DK route). This builds the missing one when the boat is idle: no route
-request for ``RoutingConfig.artifact_auto_build_idle_min`` minutes, none
-running, no build running. After the installed charts change (a download
-or an update) it waits only :data:`AFTER_CHARTS_IDLE_S` instead, once
-the installs are finished and the sets have held still for a tick. One build at a time, through the same runner,
-child process and memory checks as a manual one
+Chart sets update roughly weekly, each update under a new set id; without a current
+artifact every route rebuilds its topology, which takes minutes and gigabytes. This
+builds the missing one when the server is idle: no route request for
+``RoutingConfig.artifact_auto_build_idle_min`` minutes, none running, no build
+running. After the installed charts or the chosen router change, or when this
+version cannot read the mesh there is, it waits only :data:`AFTER_CHARTS_IDLE_S`.
+One build at a time, through the same runner and memory checks as a manual one
 (:mod:`.artifact_build`); ``artifact_auto_build: false`` turns it off.
 
-It builds what the chosen router reads (``RoutingConfig.engine``): the
-`.mivnav` graph, or the routing mesh. Choosing the other router counts as a
-chart change, so its files are built within minutes. So does a start of the
-server that finds a mesh this version cannot read: routes have no choices
-until it is built again.
+A failed or refused build of a set is not retried for :data:`RETRY_AFTER_FAILURE_S`;
+a cancelled one not again for that set edition while the server runs.
 
-Until it is built the previous edition's artifact serves
-(:mod:`.artifact_editions`); the clean-up here deletes what nothing can
-use any more.
-
-A failed or refused build of a set is not retried for
-:data:`RETRY_AFTER_FAILURE_S` (memory may be freer later, e.g. after a
-server restart); a cancelled one not again for that set edition while
-the server runs.
-
-The scheduler starts with the server (the feature's ``startup`` hook,
-:meth:`AutoBuilder.start`) and resolves the live chart service through
-the host's ``FeatureCtx.ocharts`` on each tick, so a set installed while
-nobody routes still gets built after a restart. Without that accessor (a
-test's hand-built builder) it uses the service the route and artifact
-endpoints last handed it (:meth:`AutoBuilder.saw_service`).
+The scheduler starts with the server and resolves the live chart service on each
+tick (``FeatureCtx.ocharts``). Without that accessor (a test's hand-built builder)
+it uses the service the endpoints last handed it (:meth:`AutoBuilder.saw_service`).
 """
 
 from __future__ import annotations

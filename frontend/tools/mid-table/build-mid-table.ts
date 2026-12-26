@@ -1,43 +1,20 @@
 /**
  * MID (Maritime Identification Digits) table generator.
  *
- * Emits `src/midTable.generated.ts` — the MID → country map that `src/mmsi.ts`
- * reads to answer "what country is that AIS target from?".
+ * Emits `src/core/midTable.generated.ts`, the MID → country map that
+ * `src/core/mmsi.ts` reads to answer "what country is that AIS target from?".
  *
- * ## Provenance: the ITU, directly
- *
- * Source: https://www.itu.int/gladapp/Allocation/MIDs — the ITU's own "Table of
- * MIDs", served by the GLAD application that backs the human-facing page at
+ * Source: https://www.itu.int/gladapp/Allocation/MIDs, the ITU's own "Table of
+ * MIDs", served by the GLAD application behind
  * https://www.itu.int/en/ITU-R/terrestrial/fmd/Pages/mid.aspx (that page is a
- * SharePoint shell which loads this endpoint; scraping the shell gets you
- * nothing).
+ * shell; scraping it gets nothing). The ITU assigns MIDs, so every other copy
+ * can only be equal or staler. Country names are emitted verbatim.
  *
- * The ITU is not merely *a* source for this table, it is the body that
- * *assigns* MIDs — every other copy in the wild (OpenCPN's, and the various
- * AIS libraries') is a snapshot of this list and can only be equal or staler.
- * So this generator goes to the origin. Our own reference implementation,
- * ochartsng, was checked and ships no MID table at all — it is a chart
- * renderer and never resolves an MMSI — so there was nothing to port.
+ * A developer tool, run by hand; its output is committed. Nothing at runtime,
+ * build time or test time fetches anything.
  *
- * Country names are emitted **verbatim** from the ITU. See `src/mmsi.ts` for
- * why they are not prettified.
- *
- * ## Why a generator and not a hand-written table
- *
- * ~250 rows of country data is exactly the shape of thing that rots silently
- * and that nobody proofreads. Committing the *generator* next to its output
- * means the next person can re-run it and diff, rather than wonder. It also
- * means no one hand-types a country name, which would be a real navigation
- * error rather than a typo.
- *
- * ## This never runs on the boat
- *
- * The boat has no internet. This is a developer tool, run by hand; its output
- * is committed and is the only thing shipped. Nothing at runtime, build time or
- * test time fetches anything.
- *
- * Regenerate:  cd frontend && bun run mids
- * Validate:    cd frontend && bun run test src/mmsi.test.ts
+ * - Regenerate: cd frontend && bun run mids
+ * - Validate: cd frontend && bun run test src/core/mmsi.test.ts
  */
 
 import { writeFileSync } from "node:fs";
@@ -45,7 +22,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SOURCE_URL = "https://www.itu.int/gladapp/Allocation/MIDs";
-const OUT_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "midTable.generated.ts");
+const OUT_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "core", "midTable.generated.ts");
 
 /**
  * One `<tr>` of the ITU table: a cell holding one or more MID `<span>`s, then a
@@ -74,13 +51,10 @@ function unescapeHtml(s: string): string {
 /**
  * The one genuine many-to-one in the ITU table.
  *
- * MID 306 is listed three times — for Bonaire/Sint Eustatius and Saba, for
- * Curaçao, and for Sint Maarten. That is not a scraping bug and not something
- * to pick a winner from: an MMSI beginning 306 genuinely does not say which of
- * the three Dutch Caribbean territories it is. What it *does* say
- * unambiguously is the sovereign state, which is what all three share and what
- * "country of origin" asks for. So the shared prefix is the answer, and it is
- * derived from the data rather than typed in.
+ * MID 306 is listed three times: for Bonaire/Sint Eustatius and Saba, for
+ * Curaçao, and for Sint Maarten. An MMSI beginning 306 does not say which of
+ * the three it is; what it does say is the sovereign state they share. So the
+ * shared prefix is the answer, derived from the data rather than typed in.
  */
 function reconcile(mid: string, existing: string, incoming: string): string {
   const a = existing.split(" - ")[0].trim();
@@ -127,8 +101,7 @@ async function main(): Promise<void> {
 // Source: ${SOURCE_URL} (the ITU's Table of MIDs; the ITU assigns them).
 // Regenerate: cd frontend && bun run mids
 //
-// ${entries.length} MIDs. Country names are the ITU's own, verbatim — see
-// src/mmsi.ts for why they are not shortened.
+// ${entries.length} MIDs. Country names are the ITU's own, verbatim.
 
 /** MID (3 digits, as a string — leading digits are significant) to the ITU's
  * name for the administration that owns it. */

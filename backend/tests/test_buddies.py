@@ -12,7 +12,7 @@ from mivnav.features.buddies.runtime import BuddiesRuntime, DuplicateBuddy
 from mivnav.signalk.model import VesselTracker
 
 NOW = 1_800_000_000.0
-#: Trimmed from the live reply of 2026-10-31.
+#: Trimmed from a real aiscast reply.
 AISCAST_BODY = {
     "features": [
         {

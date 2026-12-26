@@ -1,8 +1,8 @@
 /**
- * The rules of mivport editing on the boat (./model.ts): which place actions
- * an account sees (mivport's roles: delete only own places unless trusted),
- * the badge on a place changed on the boat, the outbox as listed, the
- * account's status line, the review form, and the photo-licence notice.
+ * The rules of mivport editing (./model.ts): which place actions an account
+ * sees (mivport's roles: delete only own places unless trusted), the badge on
+ * a locally changed place, the outbox as listed, the account's status line,
+ * the review form, and the photo-licence notice.
  */
 
 import { describe, expect, test } from "bun:test";

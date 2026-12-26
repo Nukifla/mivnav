@@ -5,12 +5,12 @@ import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
  * shown (`keepScreenOn`, default on). The browser drops the lock whenever the
  * tab hides, so it is re-requested on `visibilitychange`.
  *
- * Degrades SILENTLY to nothing where `navigator.wakeLock` is absent — which
+ * Degrades silently to nothing where `navigator.wakeLock` is absent — which
  * includes every non-secure context: the API exists only over HTTPS (or on
- * `localhost`). The stock boat install serves plain `http://<pi>:8230/`, so
- * there it does nothing; behind an HTTPS reverse proxy (deploy/README.md) or
- * `tailscale serve` it works. A failed request (battery saver, permissions
- * policy) is swallowed too — this is a convenience, never an error.
+ * `localhost`). A stock install serves plain `http://<host>:8230/`, so there it
+ * does nothing; behind an HTTPS reverse proxy (deploy/README.md) or `tailscale
+ * serve` it works. A failed request (battery saver, permissions policy) is
+ * swallowed too — this is a convenience, never an error.
  */
 
 /** The bits of `WakeLockSentinel` we use. */

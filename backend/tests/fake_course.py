@@ -1,63 +1,34 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """A SignalK v2 Course/Resources API, faked, on a real loopback port.
 
-The same approach as :mod:`tests.fake_autopilot`, and for the same reason:
-the thing that can actually be wrong is the *request* — the URL, the bearer
-header, the body shape — so a mock at the client seam would only assert our
-own beliefs back at us. This serves the routes the app writes to over real
-TCP and records exactly what arrived.
+The same approach as :mod:`tests.fake_autopilot`: what can be wrong is the *request* —
+the URL, the bearer header, the body shape — so this serves the routes the app writes to
+over real TCP and records what arrived.
 
-Faithful to the published SignalK v2 Course/Resources APIs, verified by
-reading ``SignalK/signalk-server``'s ``src/api/course/index.ts`` (GPLv2,
-#yprzuqtt — see :mod:`mivnav.features.route.client`'s module docstring for
-the same source read applied to the client):
+Modelled on ``SignalK/signalk-server``'s ``src/api/course/index.ts``:
 
-- ``GET``/``PUT``/``DELETE …/resources/routes[/<id>]``  the route STORE
-  (#vozswkrl). ``PUT`` is idempotent by id; ``GET`` on the collection
-  answers ``{id: resource}`` (the shape signalk-server's resource API
-  returns) and on one id answers the resource or 404; ``DELETE`` 404s what
-  it does not have. A route resource is a GeoJSON ``Feature``/
-  ``LineString``.
+- ``GET``/``PUT``/``DELETE …/resources/routes[/<id>]``  the route store. ``PUT`` is
+  idempotent by id; ``GET`` on the collection answers ``{id: resource}`` and on one id
+  the resource or 404; ``DELETE`` 404s what it does not have. A route resource is a
+  GeoJSON ``Feature``/``LineString``. An empty or one-point LineString is accepted,
+  because mivnav can hold a route that is still being drawn (see
+  :mod:`mivnav.features.route.wire`).
+- ``PUT …/vessels/self/navigation/course/activeRoute`` ``{"href", "pointIndex",
+  "reverse"}`` — activate a registered route at a point. Fails if ``href`` does not
+  resolve to a registered resource (the real server 400s the same way).
+- ``PUT …/vessels/self/navigation/course/activeRoute/nextPoint``  ``{}`` — step the
+  active route on by (default) one point, clamped to the last index (the real server's
+  ``parsePointIndex``).
+- ``DELETE …/vessels/self/navigation/course``  clears everything, like the real server's
+  ``clearDestination()``.
+- ``bearerAuth``: a write with a wrong/missing token is 401.
 
-  Deliberately permissive about the COORDINATE COUNT: an empty or
-  one-point LineString is accepted here, because mivnav can hold a route
-  that is still being drawn and whether the real server's schema imposes
-  ``minItems`` is exactly the sort of thing this fake cannot know (see
-  :mod:`mivnav.features.route.wire`'s verification note). A fake that
-  guessed strict would fail tests the box might pass, and vice versa; what
-  it must not do is quietly change the answer.
-- ``PUT …/vessels/self/navigation/course/activeRoute``
-  ``{"href", "pointIndex", "reverse"}`` — activate a registered route at a
-  point. Fails if ``href`` does not resolve to a registered resource (the
-  real server 400s the same way).
-- ``PUT …/vessels/self/navigation/course/activeRoute/nextPoint``  ``{}`` —
-  step the active route on by (default) one point, clamped to the last
-  index (never past it — the real server's ``parsePointIndex``).
-- ``DELETE …/vessels/self/navigation/course``  clears everything —
-  destination-shaped state, ``activeRoute``, the derived next/previous
-  point — matching the real server's ``clearDestination()``, which resets
-  its whole ``courseInfo``.
-- ``bearerAuth``: a write with a wrong/missing token is 401, matching the
-  boat's ``readOnlyAccess: true`` posture.
+``previousPoint`` at a non-zero index comes from the registered route's own coordinates,
+never a vessel position. At ``pointIndex == 0`` the real server anchors it at the
+vessel; this fake has no vessel, so there :attr:`FakeCourse.previous_point` is ``None``,
+meaning "not from route data".
 
-**``previousPoint`` at a non-zero index comes from the registered route's
-OWN coordinates, never a vessel position (#yprzuqtt's whole point).** This
-fake has no notion of the vessel's position at all — there is nothing here
-it COULD derive a live-position previousPoint from — so
-:attr:`FakeCourse.previous_point` being the exact stored waypoint coordinate
-after an ``activeRoute``/``nextPoint`` call is not a coincidence of the
-fake being lenient; it is the one thing this fake is faithful about
-checking. ``pointIndex == 0`` is the one case the real server anchors
-``previousPoint`` at the vessel instead (the old ``"target"`` leg's
-semantics, now the server's own default) — this fake represents that case
-as ``previous_point is None`` (nothing to derive it from), which is exactly
-the assertion surface a test needs: "did NOT come from route data."
-
-No more bare ``…/destination`` — the verb this app used before #yprzuqtt
-(and the resource/``activeRoute`` verbs this fake faked before that, until
-#vpxkyynv reverted to the bare verb) is not modelled here; nothing in this
-app writes it any more.
-"""
+A bare ``…/destination`` write is not modelled; the app never sends one. """
 
 from __future__ import annotations
 
@@ -98,10 +69,8 @@ class FakeCourse:
         self.previous_point: dict[str, float] | None = None
         #: Every request that arrived: (method, path, body).
         self.requests: list[tuple[str, str, Any]] = []
-        #: The `Authorization` header of every request that arrived, in the
-        #: same order as :attr:`requests` — how the wire-contract test pins
-        #: the bearer scheme itself, not just that SOME token passed the
-        #: fake's own check (#zsswlmpz).
+        #: The `Authorization` header of every request, in the same order as
+        #: :attr:`requests`, so a test can check the bearer scheme itself.
         self.authorizations: list[str | None] = []
         #: Set to (status, body) to make the next write fail.
         self.fail_with: tuple[int, dict[str, Any]] | None = None
@@ -219,8 +188,8 @@ def _handler(course: FakeCourse) -> type[BaseHTTPRequestHandler]:
             self._send(404, {"message": "not found"})
 
         def _put_route(self, path: str, body: Any) -> None:
-            # The geometry has to BE a LineString; how many points it has is
-            # not this fake's to judge — see the module docstring.
+            # The geometry has to be a LineString of any length — see the module
+            # docstring.
             if not isinstance(body, dict) or _coordinates(body) is None:
                 self._send(*_failed("invalid route resource"))
                 return
@@ -267,9 +236,8 @@ def _handler(course: FakeCourse) -> type[BaseHTTPRequestHandler]:
                 "pointTotal": len(coords),
             }
             course.next_point = _point_at(coords, point_index)
-            # The real server anchors previousPoint at the VESSEL for a fresh
-            # activation at index 0 — this fake has no vessel position to
-            # derive that from, so it is None (see the module docstring).
+            # The real server anchors previousPoint at the vessel at index 0; None here
+            # (see the module docstring).
             course.previous_point = _point_at(coords, point_index - 1) if point_index > 0 else None
             self._send(*_completed())
 
@@ -287,9 +255,8 @@ def _handler(course: FakeCourse) -> type[BaseHTTPRequestHandler]:
             new_index = _clamp_point_index(course.active_route["pointIndex"] + step, len(coords))
             course.active_route["pointIndex"] = new_index
             course.next_point = _point_at(coords, new_index)
-            # ALWAYS from the route's own coordinates here — never the
-            # vessel — which is exactly what #yprzuqtt's arrival advance
-            # depends on (see the module docstring).
+            # Always from the route's own coordinates, never the vessel; advancing on
+            # arrival depends on it.
             course.previous_point = _point_at(coords, new_index - 1) if new_index > 0 else None
             self._send(*_completed())
 
@@ -323,9 +290,8 @@ def _route_id_in(path: str) -> str:
 
 
 def _coordinates(resource: dict[str, Any]) -> list[list[float]] | None:
-    """The resource's LineString coordinates, or ``None`` if it has no
-    LineString at all — which is the only thing that makes it not a route.
-    An EMPTY list is a real answer, not a rejection."""
+    """The resource's LineString coordinates, or ``None`` if it has no LineString. An
+    empty list is a valid answer."""
     feature = resource.get("feature") if isinstance(resource, dict) else None
     geometry = feature.get("geometry") if isinstance(feature, dict) else None
     if not isinstance(geometry, dict) or geometry.get("type") != "LineString":
@@ -341,10 +307,8 @@ def _point_at(coords: list[list[float]], index: int) -> dict[str, float] | None:
     return {"latitude": lat, "longitude": lon}
 
 
-#: The SHORT resource reference `activeRoute.href` carries — NOT the full v2
-#: API URL (`_RESOURCES_BASE` is that; this is the wire value the real
-#: server's own `parseHref` expects, and what `CourseClient.activate_route`
-#: actually sends).
+#: The short resource reference `activeRoute.href` carries, not the full v2 API URL
+#: (`_RESOURCES_BASE`). The server's `parseHref` expects this form.
 _HREF_ROUTES_PREFIX = "/resources/routes/"
 
 

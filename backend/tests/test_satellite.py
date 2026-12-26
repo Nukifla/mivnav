@@ -1,14 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The satellite feature module: raster PMTiles writer, serving, and the
-region-bake ingest — all against isolated tmp dirs, never the live data dir and
-never the network.
+"""The satellite feature module: raster PMTiles writer, serving, and the region-bake
+ingest, all against isolated tmp dirs and never the network.
 
-Mirrors ``tests/test_poi.py`` (serve: catalog, tile content-type + ETag,
-404-empty, delete) and ``tests/test_ingest_poi.py`` (bake: a tiny fixture bake
-with the tile fetch stubbed). The imagery-specific assertions are the two things
-that differ from POI: a served tile carries an IMAGE content-type, and the tile
-ETag versions on the schema token.
-"""
+Same structure as ``tests/test_poi.py`` and ``tests/test_ingest_poi.py``. Specific to
+imagery: a served tile carries an image content-type, and the tile ETag includes the
+schema token. """
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,9 +13,8 @@ from mivnav.charts.pmtiles import Archive, TILE_TYPE_JPEG, TILE_TYPE_PNG
 from mivnav.features.satellite.pmtiles_writer import write_raster_pmtiles
 from mivnav.features.satellite.routes import SATELLITE_TILE_SCHEMA_VERSION
 
-# A one-pixel PNG and a two-byte JPEG-ish blob. The bytes need not be valid
-# images — the serving path returns them untouched and never decodes them; only
-# the Content-Type (branched off the PMTiles tile_type) is under test.
+# A one-pixel PNG and a two-byte JPEG-ish blob. The bytes need not be valid images: the
+# serving path never decodes them, and only the Content-Type is under test.
 PNG_1PX = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
     b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
@@ -148,8 +143,7 @@ def test_catalog_lists_the_set(sat_client):
 
 
 def test_served_tile_has_image_content_type(sat_client):
-    """The imagery-specific assertion: a raster tile is served as an image, not
-    as MVT/octet-stream."""
+    """A raster tile is served as an image, not as MVT/octet-stream."""
     s = fixture_set(sat_client)
     resp = sat_client.get(f"/satellite/tiles/{s['id']}/0/0/0")
     assert resp.status_code == 200
@@ -238,14 +232,9 @@ def test_delete_removes_pmtiles_and_sidecar(tmp_path, isolated_runtime):
 
 @pytest.fixture
 def bake_client(tmp_path, monkeypatch, isolated_runtime):
-    """A TestClient wired to a real SatelliteStore (for the surviving catalog/
-    tile/sources routes), plus a plain ``SatelliteIngestRunner`` driven
-    directly — the ``POST|GET /ingest/satellite`` trigger/poll pair it used to
-    be reached through is retired (superseded by the generic ``PUT
-    /datasets/{id}`` + ``POST /datasets/{id}/ingest``), so these tests call
-    the runner instead of going through HTTP for the bake itself. The per-tile
-    HTTP fetch is stubbed so a real raster PMTiles is baked without touching
-    the network."""
+    """A TestClient wired to a real SatelliteStore for the catalog/tile/sources routes,
+    plus a ``SatelliteIngestRunner`` driven directly. The per-tile HTTP fetch is
+    stubbed, so a real raster PMTiles is baked without the network."""
     from mivnav.api.app import app
     from mivnav.features.satellite.routes import get_satellite_store
     from mivnav.features.satellite.config import SatelliteConfig
@@ -299,15 +288,14 @@ def test_bake_writes_readable_pmtiles_and_serves_it(bake_client):
     assert status["state"] == "done", status
     assert status["tile_count"] > 0
     assert calls["n"] > 0  # tiles were fetched
-    # Progress reporting (BaseJobStatus.task/current/total/log): the finished
-    # bake attempted every addressable tile (current == total, the attempted
-    # count, not just written), and the log recorded real per-zoom activity.
+    # Progress reporting (BaseJobStatus.task/current/total/log): the finished bake
+    # attempted every addressable tile, and the log recorded per-zoom activity.
     assert status["current"] == status["total"] > 0
     assert len(status["log"]) > 0
     assert any("wrote" in line for line in status["log"])
 
-    # A real, readable raster archive landed on disk (id = slug of the source's
-    # display name, since no explicit name was given).
+    # A readable raster archive landed on disk (id = slug of the source's display name,
+    # since no explicit name was given).
     set_id = "eox-sentinel-2-cloudless"
     baked = root / f"{set_id}.pmtiles"
     assert baked.is_file()
@@ -344,14 +332,10 @@ def test_bake_named_set_slugs_the_name(bake_client):
 def test_dataset_scoped_runner_names_the_archive_after_the_dataset_id(
     tmp_path, monkeypatch
 ):
-    """The generic ``/datasets/{id}/ingest`` path
-    (``_satellite_runner_factory``, mivnav.features.satellite.provider) binds
-    a runner to ``data_root/satellite/<dataset id>`` and passes that id
-    through as ``dataset_id`` — the bake must write ``<dataset_id>.pmtiles``,
-    not a slug of the display name (which a dataset's own id can freely
-    differ from), or the file is invisible to
-    mivnav.rescan.pmtiles_candidates's nested-layout lookup even though the
-    bake itself reports success (wptyyquu)."""
+    """``/datasets/{id}/ingest`` binds a runner to ``data_root/satellite/<dataset id>``
+    and passes that id as ``dataset_id``. The bake must write ``<dataset_id>.pmtiles``,
+    not a slug of the display name, or mivnav.rescan.pmtiles_candidates's nested-layout
+    lookup cannot find it."""
     from mivnav.features.satellite import ingest as sat_ingest
     from mivnav.features.satellite.config import SatelliteConfig
     from mivnav.features.satellite.ingest import SatelliteIngestRunner
@@ -361,8 +345,7 @@ def test_dataset_scoped_runner_names_the_archive_after_the_dataset_id(
     root.mkdir(parents=True)
     store = SatelliteStore(root, rescan_interval=0)
     cfg = SatelliteConfig(min_zoom=0, max_zoom=2)
-    # dataset_id != the "Denmark" display name's slug ("denmark") — the
-    # whole point being tested.
+    # dataset_id differs from the "Denmark" display name's slug ("denmark").
     runner = SatelliteIngestRunner(
         store, satellite_config=lambda: cfg, dataset_id="my-dataset"
     )
@@ -378,9 +361,8 @@ def test_dataset_scoped_runner_names_the_archive_after_the_dataset_id(
 
 
 def test_bake_rejects_online_only_source(bake_client):
-    """ESRI is configured online-only (not bakeable); ``ingest()`` raises
-    synchronously (the retired route turned this into a 409; the new generic
-    ``POST /datasets/{id}/ingest`` does too, via the same runner)."""
+    """ESRI is configured online-only (not bakeable), so ``ingest()`` raises
+    synchronously, which ``POST /datasets/{id}/ingest`` turns into a 409."""
     from mivnav.features.satellite.ingest import SatelliteIngestError
 
     _, root, _, runner = bake_client
@@ -407,17 +389,10 @@ def test_sources_endpoint_lists_configured_sources(bake_client):
 
 
 def test_unified_sources_list_baked_first_with_requires_network(bake_client):
-    """``GET /satellite/sources`` (jt zsukvvxq) answers "what imagery can I
-    show" in ONE list — the join the frontend used to do across
-    ``/satellite/catalog`` and ``/ingest/satellite/sources``.
-
-    Pins the three properties a consumer depends on: every row carries
-    ``requires_network`` (the machine-readable state an offline mode filters
-    on, so the client never infers a tier from an id), a backend-supplied
-    ``tiles`` template for BOTH tiers, and baked-first ordering so a
-    first-match lookup keeps the offline-wins precedence of the retired
-    client-side resolve. A baked set also inherits its origin source's
-    attribution here rather than in the client."""
+    """``GET /satellite/sources`` lists baked and online imagery in one list. Every row
+    carries ``requires_network`` (which an offline mode filters on) and a ``tiles``
+    template; baked sets come first, so a first-match lookup prefers offline; and a
+    baked set inherits its origin source's attribution."""
     client, _, _, runner = bake_client
     runner.ingest(
         source_id="eox-sentinel2-cloudless", bbox=(8.0, 54.5, 13.0, 57.8), name="Danish Waters"
@@ -437,8 +412,7 @@ def test_unified_sources_list_baked_first_with_requires_network(bake_client):
     assert baked["tiles"] == "/satellite/tiles/danish-waters/{z}/{x}/{y}"
     assert baked["bounds"] is not None and len(baked["bounds"]) == 4
     assert baked["sequence"] > 0
-    # Credit borrowed from the source it was cut from — the client no longer
-    # has to know a baked set has an origin.
+    # Credit taken from the source it was cut from.
     assert baked["attribution"] and baked["attribution"] != "Satellite imagery"
     assert baked["badge"].startswith("Offline")
 
@@ -492,7 +466,7 @@ def test_tile_range_covers_bbox():
 
 
 def test_a_bake_keeps_only_a_few_tiles_queued() -> None:
-    """``pool.map`` took every coordinate up front: millions of futures."""
+    """``pool.map`` would take every coordinate up front: millions of futures."""
     from concurrent.futures import ThreadPoolExecutor
 
     from mivnav.features.satellite.ingest import _map_window

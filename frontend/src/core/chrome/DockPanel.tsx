@@ -1,7 +1,7 @@
 // The docked desktop panel (route list, etc): slides over the left of the
 // chart, which keeps its size and is told what is covered (core/shell/
 // geometry.ts), so nothing is laid out or resized on the way. Desktop only:
-// compact screens keep the bottom `Sheet`. See docs/architecture/dock-panel.md.
+// compact screens keep the bottom `Sheet`.
 
 import { Show, createEffect, createSignal, onCleanup, onMount, type Component, type JSX } from "solid-js";
 import { cover, setCover, trackCover } from "../shell/geometry";
@@ -110,13 +110,12 @@ const DockPanel: Component<DockPanelProps> = (props) => {
         <div
           class={`flex h-full flex-col $ border-line bg-chrome text-sm text-fg`}
           style={{ width: PANEL_WIDTH }}
-          // Escape with focus INSIDE closes this panel, as the edge-drawer it
-          // replaces did (with focus elsewhere it closes as the topmost layer,
-          // via ./escape.ts). Claimed with `preventDefault` so the app-level
-          // Escape does not close a second window on the same press; and only a
-          // free Escape — a non-empty filter field clears first. No focus trap
-          // and no scroll lock — a docked panel is non-modal by nature (the chart
-          // beside it stays live), matching the board.
+          // Escape with focus inside closes this panel (with focus elsewhere it
+          // closes as the topmost layer, via ./escape.ts). Claimed with
+          // `preventDefault` so the app-level Escape does not close a second
+          // window on the same press; a non-empty filter field clears first. No
+          // focus trap and no scroll lock: the chart beside the panel stays
+          // live.
           onKeyDown={(e) => {
             if (!isFreeEscape(e)) return;
             e.preventDefault();

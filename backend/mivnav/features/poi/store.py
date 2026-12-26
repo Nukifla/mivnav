@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """POI-set registry: pre-baked PMTiles archives in ``data_root/poi``, via
-:class:`mivnav.rescan.RescanRegistry` (see docs/architecture/rescan-registry.md).
-One POI set is a ``<id>.pmtiles`` file whose vector layer id is ``pois`` —
-a Protomaps-style OSM extract with ``{name, kind, min_zoom, kind_detail}``
-keys, unlike a chart set's S-57-derived layers."""
+:class:`mivnav.rescan.RescanRegistry`. One POI set is a ``<id>.pmtiles`` file whose
+vector layer id is ``pois``, with ``{name, kind, min_zoom, kind_detail}`` keys.
+"""
 
 from __future__ import annotations
 
@@ -45,11 +44,12 @@ class PoiStore(RescanRegistry[PoiSet]):
         self.root = root
 
     def delete(self, set_id: str) -> bool:
-        """Delete a baked POI set's ``.pmtiles`` file (plus its sidecar and
-        any files a plugin source keeps beside it) from disk, then rescan.
-        Returns ``True`` if removed, ``False`` if ``set_id`` is unknown. The
-        path is resolved from the store's OWN scan, never string-built from
-        ``set_id``, so a path-traversal id can never escape ``root``."""
+        """Delete a baked POI set's ``.pmtiles`` file (plus its sidecar and any files a
+        plugin source keeps beside it) from disk, then rescan. Returns ``True`` if
+        removed, ``False`` if ``set_id`` is unknown. The path is resolved from the
+        store's own scan, never string-built from ``set_id``, so a path-traversal id
+        can never escape ``root``.
+        """
         ps = self.get(set_id)
         if ps is None:
             return False
@@ -62,16 +62,15 @@ class PoiStore(RescanRegistry[PoiSet]):
             return False
         ps.archive.close()
         path.unlink(missing_ok=True)
-        # Remove the sidecar too, so a delete never leaves an orphan <id>.json
-        # behind. `dataset_dir` is `path.parent` — the flat root for a legacy
-        # set, or the set's own nested `<id>/` folder (M-DATA-3 layout).
+        # Remove the sidecar too. `dataset_dir` is `path.parent`: the root for a
+        # flat set, or the set's own nested `<id>/` folder.
         dataset_dir = path.parent
         sidecar = sidecar_path(dataset_dir, ps.id).resolve()
         if root in sidecar.parents:
             sidecar.unlink(missing_ok=True)
         # Whatever a plugin source keeps beside the archive (details, photos…).
         self.remove_source_files(dataset_dir, ps.id)
-        # A failed Overpass bake's kept tiles (poi-overpass-fetch.md, "Resume").
+        # A failed Overpass bake's kept tiles.
         resume = overpass_resume.resume_path(dataset_dir, ps.id).resolve()
         if root in resume.parents:
             resume.unlink(missing_ok=True)
@@ -150,8 +149,8 @@ class PoiStore(RescanRegistry[PoiSet]):
             archive.close()  # unpublished: eager close is safe
             log.warning("skipping %s: %s", path, e)
             return None
-        # `path.parent` is `root` for a flat (legacy) set, or the set's own
-        # nested `<id>/` folder (M-DATA-3) — where the sidecar lives either way.
+        # `path.parent` is `root` for a flat set, or the set's own nested `<id>/`
+        # folder; the sidecar lives there either way.
         name, updated_at, region = resolve_metadata(path.parent, set_id, sequence)
         return PoiSet(
             id=set_id,
@@ -164,10 +163,11 @@ class PoiStore(RescanRegistry[PoiSet]):
         )
 
     def set_dir(self, set_id: str) -> Path | None:
-        """The folder set ``set_id``'s archive lives in (flat or nested
-        layout alike), or ``None`` for an unknown set — resolved from the
-        store's OWN scan, never string-built from a request's id, so a
-        plugin route can look up its files beside a set safely."""
+        """The folder set ``set_id``'s archive lives in (flat or nested layout alike),
+        or ``None`` for an unknown set — resolved from the store's own scan, never
+        string-built from a request's id, so a plugin route can look up its files
+        beside a set safely.
+        """
         ps = self.get(set_id)
         if ps is None:
             return None

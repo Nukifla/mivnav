@@ -1,13 +1,11 @@
 // Pure half of the grouped dataset cards (DatasetGroupCard.tsx).
 //
-// The backend stays one-dataset-per-(region, source): a dataset has ONE
-// `region_id` and one `implementation`/`params`, and bakes into its own
-// directory, so deleting one deletes exactly that region's data. Grouping is
-// a UI concern only (user, 2026-11-05: "keep it like it is now in the
-// backend and just change the ui … behind the scene it can be a lot of
-// different datasets"). One card per region-based provider (POI, satellite)
-// shows its datasets as a regions × sources grid; editing the card plans
-// the PUTs/DELETEs that turn the old grid into the new one.
+// The backend keeps one dataset per (region, source): each has one `region_id`
+// and one `implementation`/`params`, and bakes into its own directory, so
+// deleting one deletes exactly that region's data. Grouping is a UI concern
+// only. One card per region-based provider shows its datasets as a regions ×
+// sources grid; editing the card plans the PUTs/DELETEs that turn the old grid
+// into the new one.
 
 import type { DatasetEntry, DatasetPutBody, ProviderCatalogEntry } from "./DatasetList";
 import type { Region } from "./regions";
@@ -34,9 +32,11 @@ export interface DatasetGroup {
   variants: GroupVariant[];
 }
 
-/** Which providers get a grouped card: creatable, baked per region (POI,
- * satellite, osm_world). Notices (its own region list in params), weather
- * (no region) and o-charts (own UI) keep their plain rows. */
+/**
+ * Which providers get a grouped card: creatable, baked per region (POI,
+ * satellite, osm_world). Notices (its own region list in params), providers
+ * without a region and o-charts (own UI) keep their plain rows.
+ */
 export function isGroupedProvider(p: ProviderCatalogEntry | undefined): boolean {
   return !!p && p.creatable && (p.region_kind === "bbox" || p.region_kind === "country");
 }

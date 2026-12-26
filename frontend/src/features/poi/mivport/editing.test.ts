@@ -1,9 +1,9 @@
 /**
- * mivport editing against an injected fake of the boat's `/api/mivport`
- * (never the network): what it reads at start and every 30 s, the actions a
- * mivport point gets and what each one queues, the place editor's draft and
- * its pin mode (add, move, cancel), "Add to mivport" on a mark, the outbox's
- * Discard, and a refused write said out loud.
+ * mivport editing against an injected fake of `/api/mivport` (never the
+ * network): what it reads at start and every 30 s, the actions a mivport point
+ * gets and what each one queues, the place editor's draft and its pin mode
+ * (add, move, cancel), "Add to mivport" on a mark, the outbox's Discard, and a
+ * refused write said out loud.
  */
 
 import { describe, expect, test } from "bun:test";

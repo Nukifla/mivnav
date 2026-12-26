@@ -56,13 +56,14 @@ def _atomic_write(path: Path, payload: Any) -> None:
 
 
 def read_buddies(path: Path) -> list[Buddy]:
-    """The list. A corrupt file RAISES: treating it as empty would let the
-    next add overwrite the skipper's list with one entry."""
+    """The list. A corrupt file raises: treating it as empty would let the next add
+    overwrite the skipper's list with one entry.
+    """
     if not path.exists():
         return []
     raw = json.loads(path.read_text(encoding="utf-8"))
     return [
-        # `name` is what the field was called before it became `nickname`.
+        # `name` is the field's old key.
         Buddy(
             id=str(b["id"]),
             nickname=b.get("nickname", b.get("name")),

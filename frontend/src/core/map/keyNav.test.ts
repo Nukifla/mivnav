@@ -1,6 +1,6 @@
-// Keyboard chart navigation (docs/architecture/map-key-nav.md): "the arrow
-// keys should move us around the map" — app-wide, but never at the expense of
-// a text field, a control that uses the arrows itself, or a modal.
+// Keyboard chart navigation: the arrow keys move the chart app-wide, but never
+// at the expense of a text field, a control that uses the arrows itself, or a
+// modal.
 
 import { describe, expect, test } from "bun:test";
 import {
@@ -129,7 +129,7 @@ describe("ownsChartKeys — the focused control keeps its own arrows", () => {
     // A Kobalte tab trigger is a <button role="tab"> inside the tablist.
     const tablist = el("DIV", { role: "tablist" }, body);
     expect(ownsChartKeys(at(el("BUTTON", {}, tablist)))).toBe(true);
-    // The slider thumb inside the weather ruler.
+    // The slider thumb inside a plugin's time ruler.
     expect(ownsChartKeys(at(el("SPAN", {}, el("DIV", { role: "slider" }, body))))).toBe(true);
   });
 
@@ -151,7 +151,7 @@ describe("ownsChartKeys — the focused control keeps its own arrows", () => {
     const scrolls = (e: KeyTargetElement) => e.getAttribute?.("data-scroller") === "1";
     expect(ownsChartKeys(at(button), scrolls)).toBe(true);
     expect(ownsChartKeys(at(button), () => false)).toBe(false);
-    // <body>/<html> are never asked — the app shell does not scroll.
+    // <body>/<html> are never asked: the app shell does not scroll.
     expect(ownsChartKeys(at(body), () => true)).toBe(false);
   });
 });
@@ -181,7 +181,7 @@ describe("freeChartKey — the routing decision", () => {
     expect(freeChartKey(key("ArrowLeft", { target: input }), FREE)).toBeNull();
   });
 
-  test("a slider that forgot preventDefault still keeps its arrows (the weather ruler)", () => {
+  test("a slider that forgot preventDefault still keeps its arrows (a plugin's time ruler)", () => {
     const slider = at(el("DIV", { role: "slider" }, body));
     expect(freeChartKey(key("ArrowRight", { target: slider }), FREE)).toBeNull();
   });

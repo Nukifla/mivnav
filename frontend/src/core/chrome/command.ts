@@ -1,6 +1,6 @@
-// The COMMAND registry — the ONE place a "thing you can do" is declared, read
-// by the command palette, the accelerators (App.tsx), and the
-// shortcuts editor (settings/Shortcuts.tsx). Split rationale: docs/architecture/command-registry.md.
+// The command registry — the one place a "thing you can do" is declared, read
+// by the command palette, the accelerators (App.tsx), and the shortcuts editor
+// (settings/Shortcuts.tsx).
 
 import type { Component } from "solid-js";
 
@@ -18,14 +18,14 @@ export interface PromptSpec<T = unknown> {
   placeholder?: string;
   /** A one-line hint under the field (accepted formats), optional. */
   hint?: string;
-  /** PURE — no side effects. Drives both the inline error and whether Enter is
+  /** Pure — no side effects. Drives both the inline error and whether Enter is
    * allowed to commit. */
   parse: (raw: string) => ParseResult<T>;
   /** Run the command with the parsed value. The palette closes afterward. */
   submit: (value: T) => void;
 }
 
-/** What a command is handed when it RUNS — effect capabilities only; the read
+/** What a command is handed when it runs — effect capabilities only; the read
  * side is closed over by `enabled`/`label` at build time (see module doc). */
 export interface CommandContext {
   /** Dismiss the palette. A one-shot command calls this itself when done. */
@@ -36,12 +36,12 @@ export interface CommandContext {
   prompt: (spec: PromptSpec<never>) => void;
 }
 
-/** A keybinding as DATA (see module doc). `mod` is platform-primary, so ONE
- * declaration binds Cmd-K and Ctrl-K. A `mod`/`alt` binding is a CHORD (fires
+/** A keybinding as data (see module doc). `mod` is platform-primary, so one
+ * declaration binds Cmd-K and Ctrl-K. A `mod`/`alt` binding is a chord (fires
  * even while a field/palette is focused); a bare-key binding is guarded (`dispatchKey`). */
 export interface Keybinding {
   /** The KeyboardEvent.key to match. Single letters match case-insensitively
-   * ("m" matches "m" AND Shift+m's "M"); named keys ("Escape") match exactly. */
+   * ("m" matches "m" and Shift+m's "M"); named keys ("Escape") match exactly. */
   key: string;
   /** ⌘ on macOS / Ctrl elsewhere — matched as `metaKey || ctrlKey`. */
   mod?: boolean;
@@ -51,7 +51,7 @@ export interface Keybinding {
   shift?: boolean;
 }
 
-/** ONE command. Declared once; drives the palette entry, the keystroke and
+/** One command. Declared once; drives the palette entry, the keystroke and
  * the shortcuts-editor row. */
 export interface Command {
   /** Stable id — the palette's list key, the accelerator's handle, and the
@@ -71,13 +71,15 @@ export interface Command {
   /** Optional glyph for the palette row / editor. Declared here as data; the
    * palette need not render it. */
   icon?: Component<{ size?: number | string; class?: string }>;
-  /** The keystroke(s) that run this command — FIRST-CLASS and REBINDABLE.
-   * Absent = palette/menu only. May declare several bindings for one action;
-   * `commandKeybindings` normalizes to a list. */
+  /**
+   * The keystroke(s) that run this command — rebindable. Absent = palette/menu
+   * only. May declare several bindings for one action; `commandKeybindings`
+   * normalizes to a list.
+   */
   keybinding?: Keybinding | readonly Keybinding[];
   /** Availability predicate, closing over live accessors (like
    * `Instrument.when`). Absent = always available; `false` filters the
-   * command from the palette AND its keybinding from `dispatchKey`. */
+   * command from the palette and its keybinding from `dispatchKey`. */
   enabled?: () => boolean;
   /** Whether the command appears in the palette's browsable list. Default true;
    * `false` = keybinding-only (Escape, the palette toggle) — still in the
@@ -103,8 +105,10 @@ export function commandKeybindings(cmd: Command): readonly Keybinding[] {
   return isKeybindingArray(cmd.keybinding) ? cmd.keybinding : [cmd.keybinding];
 }
 
-/** Validate and freeze a command — throws rather than trusting review: a
- * non-empty id, a label, and every keybinding with an actual key. */
+/**
+ * Validate and freeze a command — throws unless it has a non-empty id, a label,
+ * and an actual key in every keybinding.
+ */
 export function defineCommand(cmd: Command): Command {
   if (!cmd.id) throw new Error("command needs a non-empty id");
   if (!cmd.label) throw new Error(`command "${cmd.id}" needs a label`);
@@ -145,7 +149,7 @@ function firstDuplicate(ids: readonly string[]): string | null {
 /** Is this command available right now? Absent `enabled` = yes. */
 export const commandAvailable = (cmd: Command): boolean => cmd.enabled?.() ?? true;
 
-/** The commands the palette offers: available AND not keybinding-only. */
+/** The commands the palette offers: available and not keybinding-only. */
 export function paletteCommands(commands: readonly Command[]): Command[] {
   return commands.filter((c) => c.palette !== false && commandAvailable(c));
 }
@@ -212,7 +216,7 @@ function isSubsequence(q: string, text: string): boolean {
 
 /** Does this keyboard event match this binding? Pure (tested with a plain
  * event stub). A single-letter binding matches case-insensitively and
- * IGNORES shift (Shift+m yields "M"); a named key matches exactly. */
+ * ignores shift (Shift+m yields "M"); a named key matches exactly. */
 export function matchesKeybinding(kb: Keybinding, e: KeyboardEvent): boolean {
   const single = kb.key.length === 1;
   const keyMatch = single ? e.key.toLowerCase() === kb.key.toLowerCase() : e.key === kb.key;
@@ -223,8 +227,8 @@ export function matchesKeybinding(kb: Keybinding, e: KeyboardEvent): boolean {
   return true;
 }
 
-/** A modifier-carrying binding is a CHORD — safe to fire in a text field / with
- * the palette open. Shift alone does NOT make a chord (Shift+letter is text). */
+/** A modifier-carrying binding is a chord — safe to fire in a text field / with
+ * the palette open. Shift alone does not make a chord (Shift+letter is text). */
 const isChord = (kb: Keybinding): boolean => !!(kb.mod || kb.alt);
 
 /** The display chip: `{key:"m"}`→"M", `{key:"k",mod:true}`→"⌘K",
@@ -253,13 +257,13 @@ function canonicalKeybinding(kb: Keybinding): string {
 export interface KeyGuard {
   /** `isTypingTarget(e.target)` — focus is in a field where keys are text. */
   typing: boolean;
-  /** The palette is open (it IS a text field, and owns its own Escape). */
+  /** The palette is open (it is a text field, and owns its own Escape). */
   paletteOpen: boolean;
 }
 
-/** THE ONE key→action site. First matching (available) command's keybinding
+/** The one key→action site. First matching (available) command's keybinding
  * wins; a bare-key binding is suppressed while typing or with the palette
- * open, but a modifier CHORD (Ctrl-K) fires regardless — even from inside its own input. */
+ * open, but a modifier chord (Ctrl-K) fires regardless — even from inside its own input. */
 export function dispatchKey(
   commands: readonly Command[],
   e: KeyboardEvent,

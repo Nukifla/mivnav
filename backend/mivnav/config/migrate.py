@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Load-time migration of a config document: field NAMES (:func:`migrate`)
-plus two VALUE-level migrations (:func:`migrate_region_ids`,
-:func:`migrate_notices_datasets`), all run once on read, before
-``Config.model_validate`` (``extra="forbid"``). See
-docs/architecture/config-migrate.md for the full rename table and rationale.
+"""Load-time migration of a config document: field names (:func:`migrate`) plus
+value-level migrations (:func:`migrate_region_ids`,
+:func:`migrate_notices_datasets`), run on read, before ``Config.model_validate``,
+which rejects unknown keys.
 """
 
 from __future__ import annotations
@@ -25,8 +24,8 @@ from mivnav.features.notices.config import (
 
 log = logging.getLogger(__name__)
 
-#: ``section -> {old field name: new field name}``. Renames a key only
-#: inside its own section object. See docs/architecture/config-migrate.md.
+#: ``section -> {old field name: new field name}``. Renames a key only inside its
+#: own section object.
 RENAMES: dict[str, dict[str, str]] = {
     "ocharts": {
         "cell_budget": "cell_budget_bytes",
@@ -49,7 +48,7 @@ PLUGIN_SECTIONS: dict[str, str] = {"weather": "weather"}
 BUILT_IN_PLUGINS: dict[str, str] = {"autorouting": "routing"}
 
 #: ``section -> {retired field names}``, stripped before validation
-#: (``extra="forbid"``). See docs/architecture/config-migrate.md (M-DATA-3).
+#: (``extra="forbid"``).
 DROPS: dict[str, set[str]] = {
     "ocharts": {
         "finest_fill",
@@ -57,14 +56,13 @@ DROPS: dict[str, set[str]] = {
         "finest_fill_max_cells",
         "finest_fill_reach",
         "sets_dir",
-        # The raster router's land-bake cache, removed with it.
         "land_bake_budget_bytes",
     },
     "poi": {"dir"},
     "satellite": {"dir"},
     "routing": {
         "beta_enabled",
-        # The engines other than mivnav, removed 2026-11-30.
+        # Settings of routing engines that no longer exist.
         "algorithm",
         "routeiq_beam_m",
         "routeiq_air_draft_m",
@@ -75,26 +73,20 @@ DROPS: dict[str, set[str]] = {
     },
 }
 
-#: ``(old_section, old_field, new_top_level_field)`` — a field relocated to a
-#: new top-level key rather than renamed in place. See
-#: docs/architecture/config-migrate.md for why these two specifically.
+#: ``(old_section, old_field, new_top_level_field)``: a field moved to a new
+#: top-level key.
 MOVES: tuple[tuple[str, str, str], ...] = (
     ("poi", "regions", "regions"),
     ("charts", "dir", "data_root"),
 )
 
-#: Top-level sections retired OUTRIGHT (the section itself no longer exists,
-#: unlike a DROPS field within a section the model still declares). See
-#: docs/architecture/config-migrate.md.
+#: Top-level sections and fields retired outright.
 RETIRED_SECTIONS: frozenset[str] = frozenset(
-    # `routeiq_client_id`: a top-level field, gone with the RouteIQ engine.
-    # `plugins_switched_on`: which default-on plugins had been switched on once.
     {"charts", "osm", "routeiq_client_id", "plugins_switched_on"}
 )
 
-#: Provider ids retired outright — a ``datasets`` entry naming one is DROPPED
-#: on load; baked bytes are left on disk (logged), not deleted. See
-#: docs/architecture/config-migrate.md.
+#: Provider ids retired outright: a ``datasets`` entry naming one is dropped on
+#: load. Baked files are left on disk (logged), not deleted.
 RETIRED_PROVIDERS: frozenset[str] = frozenset({"osm"})
 
 
@@ -133,11 +125,8 @@ def migrate(raw: Mapping[str, Any]) -> dict[str, Any]:
         moved = dict(block)
         value = moved.pop(old_field)
         if new_top not in out:
-            # Only relocate when nothing already occupies the new top-level
-            # key — a document that already has the new vocabulary (or a
-            # patch that set it in the same call) keeps that value; the stale
-            # old-section key is still dropped either way, so it cannot trip
-            # extra="forbid" beside a section that no longer declares it.
+            # Only when nothing already occupies the new top-level key. The old key
+            # is dropped either way, or extra="forbid" would reject it.
             out[new_top] = value
         out[section] = moved
     for section in RETIRED_SECTIONS:
@@ -204,10 +193,10 @@ def run_once(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def drop_retired_provider_datasets(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Drop every ``datasets`` entry naming a :data:`RETIRED_PROVIDERS`
-    provider. Loud, not silent: each drop is logged at WARNING with its id
-    and provider, so a sailor can find an explanation for the disappearance.
-    A malformed ``datasets`` value is left for ``Config.model_validate``."""
+    """Drop every ``datasets`` entry naming a :data:`RETIRED_PROVIDERS` provider. Each
+    drop is logged at WARNING with its id and provider. A malformed ``datasets``
+    value is left for ``Config.model_validate``.
+    """
     datasets = raw.get("datasets")
     if not isinstance(datasets, list):
         return dict(raw)
@@ -245,10 +234,10 @@ def _slugify_region_name(name: str) -> str:
 
 
 def migrate_region_ids(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Give every region lacking an ``id`` a stable one MINTED from its
-    ``name``, and repoint any dataset's ``region_id`` that named that
-    region. Idempotent; see docs/architecture/config-migrate.md for the
-    name-collision tie-break and why this isn't keyed on CONFIG_VERSION."""
+    """Give every region lacking an ``id`` a stable one made from its ``name``, and
+    repoint any dataset's ``region_id`` that named that region. On a name collision
+    the first region wins. Idempotent.
+    """
     regions = raw.get("regions")
     if not isinstance(regions, list):
         return dict(raw)  # absent/malformed — nothing to migrate; validation will say why
@@ -285,27 +274,27 @@ def migrate_region_ids(raw: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-#: The ``notices`` slice's keys from before notices were datasets — WHAT to
-#: pull (Greenland or not), WHEN (``refresh_s``) and whether at all
-#: (``enabled``) now live on a notices ``DatasetConfig``.
+#: The ``notices`` slice's old keys: these settings now live on a notices
+#: ``DatasetConfig``.
 LEGACY_NOTICES_KEYS: tuple[str, ...] = ("enabled", "refresh_s", "include_greenland")
 
 
 def migrate_notices_datasets(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Turn the retired notices slice keys into the one notices dataset
-    they described: regions Denmark (+ Greenland if ``include_greenland``
-    was on), ``schedule: "ttl"`` every ``refresh_s``, ``enabled`` carried
-    over — unless the document already declares a notices dataset. The
-    legacy keys are dropped either way. A document with no notices slice
-    at all (written before the feature) gets the default dataset too. Idempotent: once the keys are gone
-    (the next write), nothing re-runs — so a sailor who deletes the dataset
-    keeps it deleted. A brand-new config gets the same dataset from
-    :func:`mivnav.config.model.first_start_datasets` instead."""
+    """Turn the retired notices slice keys into the one notices dataset they
+    described: regions Denmark (+ Greenland if ``include_greenland`` was on),
+    ``schedule: "ttl"`` every ``refresh_s``, ``enabled`` carried over, unless the
+    document already declares a notices dataset. A document with no notices slice at
+    all gets the default dataset.
+
+    Idempotent: the legacy keys are gone after the next write, so a deleted dataset
+    stays deleted. A brand-new config gets the same dataset from
+    :func:`mivnav.config.model.first_start_datasets`.
+    """
     block = raw.get("notices")
     if block is None:
-        # A config written before notices existed at all: it gets them the
-        # way a first start does. (Every write since dumps the slice, so a
-        # deleted notices dataset is never re-added.)
+        # A config from before notices existed gets them the way a first start does.
+        # Every write includes the slice, so a deleted notices dataset is never
+        # re-added.
         block = {}
     elif not isinstance(block, Mapping) or not any(k in block for k in LEGACY_NOTICES_KEYS):
         return dict(raw)

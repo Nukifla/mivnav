@@ -1,7 +1,8 @@
-// Own ship + AIS targets: canvas symbols and MapLibre wiring. Decision logic
-// (day-shapes, risk colours, predictor length, CPA) lives in aisSymbols.ts.
-// See docs/architecture/signalk-canvas-layers.md for why these layers live
-// outside the generated style and are rebuilt via ensure() every style load.
+// Own ship + AIS targets: canvas symbols and MapLibre wiring. The decisions
+// (day-shapes, risk colours, predictor length, CPA) are in aisSymbols.ts. These
+// layers live outside the generated style, because they change with every
+// position and not with the settings, so ensure() re-adds them after every
+// style load. OpenCPN line numbers below refer to its GPLv2 source.
 
 import { lazyImage } from "../map/lazyImages";
 import { userGestureActive } from "../map/userGesture";
@@ -54,9 +55,11 @@ import { addLayer } from "./addLayer";
 
 const OWN_SOURCE = "signalk-own";
 const TARGET_SOURCE = "signalk-targets";
-/** Own source, separate from the ~73-feature `TARGET_SOURCE`: the CPA figure
- * redraws on every own-ship (GPS-rate) fix while targets move at AIS rate, so
- * splitting them avoids reparsing all targets on every GPS tick. */
+/**
+ * Own source, separate from the big `TARGET_SOURCE`: the CPA figure redraws on
+ * every own-ship (GPS-rate) fix while targets move at AIS rate, so splitting
+ * them avoids reparsing all targets on every GPS tick.
+ */
 const CPA_SOURCE = "signalk-cpa-source";
 export const OWN_SHIP_LAYER_ID = "signalk-own-ship";
 export const TARGETS_LAYER_ID = "signalk-targets";
@@ -66,19 +69,22 @@ const TARGET_SHAPE_LAYER_ID = "signalk-target-shape";
 const TARGET_STATION_LAYER_ID = "signalk-target-station";
 const AP_TARGET_LAYER_ID = "signalk-ap-target";
 
-/** All SignalK layer ids, bottom to top — MapView re-hoists in this order, so
- * this order IS the stacking: own ship must never be lost behind a target. */
+/**
+ * All SignalK layer ids, bottom to top. MapView re-hoists in this order, so own
+ * ship is never hidden behind a target.
+ */
 export const SIGNALK_LAYER_IDS = [
   "signalk-target-predictor",
   "signalk-own-predictor",
   "signalk-cpa",
   "signalk-cpa-points",
   "signalk-target-heading",
-  // Under the own-ship heading stick/body: the line emanates past the icon,
-  // and the boat must never be lost behind it.
+  // Under the own-ship heading stick/body: the line starts at the boat and must
+  // not hide it.
   AP_TARGET_LAYER_ID,
   "signalk-own-heading",
-  // Under the solid target hull it belongs to — a faded hint, not a second target.
+  // Under the solid target hull it belongs to: a faded hint, not a second
+  // target.
   TARGET_GHOST_LAYER_ID,
   TARGET_BUDDY_RING_LAYER_ID,
   TARGETS_LAYER_ID,
@@ -87,11 +93,13 @@ export const SIGNALK_LAYER_IDS = [
   OWN_SHIP_LAYER_ID,
 ] as const;
 
-/** Heading stick length, pixels not metres — see
- * docs/architecture/signalk-canvas-layers.md. */
+/**
+ * Heading stick length, in pixels, not metres: it shows a direction, not a
+ * distance.
+ */
 const HEADING_STICK_PX = 26;
 // Hull/day-shape/station box sizes live in aisSymbols.ts, shared with the
-// info-panel icon so both renderings compose at the identical ratio.
+// info-panel icon so both renderings use the same ratio.
 
 /** Canvas supersampling; MapLibre is told via `{ pixelRatio: RATIO }`. */
 const RATIO = 2;
@@ -100,22 +108,21 @@ const RATIO = 2;
 const GHOST_OPACITY = 0.4;
 
 /**
- * An S-52 token at `alpha`, as a Canvas-2D colour string — halos are
- * deliberately translucent so a symbol reads as a glow, not a sticker.
- * Goes through `colors.ts`'s `s52ColourToRgb`, not a local regex: an earlier
- * regex matched only `rgb(r, g, b)` and passed anything else through
- * unchanged, which since the theme files became `#rrggbb` would silently
- * make every halo fully opaque with no error and no failing test.
+ * An S-52 token at `alpha`, as a Canvas-2D colour string: halos are
+ * deliberately translucent. Goes through `colors.ts`'s `s52ColourToRgb`, not a
+ * local regex: theme colours come in more than one notation, and an unmatched
+ * one would silently make every halo opaque.
  */
 function alpha(token: string, a: number): string {
   const c = s52ColourToRgb(token);
-  if (!c) return token; // assertion, not a real fallback — every caller passes a table value
+  if (!c) return token; // every caller passes a table value, so this never returns early in practice
   return `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`;
 }
 
-/** Halo alphas for the two halos stroked by hand (canvas only — MapLibre's own
- * `text-halo-color`/`circle-stroke-color` take the token opaque; those are
- * feathered by width/blur/geometry instead). */
+/**
+ * Alphas for the two halos stroked by hand (canvas only; MapLibre's own
+ * `text-halo-color`/`circle-stroke-color` take the token opaque).
+ */
 const HALO_A = {
   stick: 0.85,
   shape: 0.9,
@@ -125,9 +132,8 @@ function canvas(w: number, h: number): CanvasRenderingContext2D {
   const el = document.createElement("canvas");
   el.width = w * RATIO;
   el.height = h * RATIO;
-  // `willReadFrequently`: every icon is read back with getImageData (~600 at
-  // boot: all palettes × risks × hulls) — keep the canvas CPU-side so each
-  // read isn't a GPU readback.
+  // `willReadFrequently`: every icon is read back with getImageData, so keep
+  // the canvas CPU-side and avoid a GPU readback each time.
   const ctx = el.getContext("2d", { willReadFrequently: true })!;
   ctx.scale(RATIO, RATIO);
   return ctx;
@@ -136,7 +142,7 @@ function canvas(w: number, h: number): CanvasRenderingContext2D {
 const imageData = (ctx: CanvasRenderingContext2D): ImageData =>
   ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
 
-/** Boat-shaped own-ship icon (bow up — rotated by heading at render time). */
+/** Boat-shaped own-ship icon (bow up, rotated by heading at render time). */
 function ownShipImage(C: SymbolColors, fill: string): ImageData {
   const w = 18;
   const h = 40;
@@ -149,9 +155,8 @@ function ownShipImage(C: SymbolColors, fill: string): ImageData {
   ctx.lineTo(1, h * 0.75);
   ctx.quadraticCurveTo(1, h * 0.4, w / 2, 1);
   ctx.closePath();
-  // Own ship's red is not a risk colour (see AIS_COLORS); the caller passes
-  // the palette's `vesselColors().own` — the same red, dimmed on a night
-  // theme that asks for it — or its grey for the link-lost variant.
+  // Own ship's red is not a risk colour (see AIS_COLORS). The caller passes the
+  // palette's `vesselColors().own`, or its grey for the link-lost variant.
   ctx.fillStyle = fill;
   ctx.fill();
   ctx.lineWidth = 1.5;
@@ -160,8 +165,10 @@ function ownShipImage(C: SymbolColors, fill: string): ImageData {
   return imageData(ctx);
 }
 
-/** Trace the sailing LEAF outline (see `leafPoints` in aisSymbols.ts, pure and
- * tested) onto the current path as four cubic Béziers. */
+/**
+ * Trace the sailing leaf outline (see `leafPoints` in aisSymbols.ts) onto the
+ * current path as four cubic Béziers.
+ */
 function traceLeaf(ctx: CanvasRenderingContext2D, s: number): void {
   const { bow, segments } = leafPoints(s);
   ctx.moveTo(bow[0], bow[1]);
@@ -172,16 +179,16 @@ function traceLeaf(ctx: CanvasRenderingContext2D, s: number): void {
 }
 
 /**
- * An AIS target body (dart or one of the three type-bodies), filled with the
- * risk colour and outlined in the foreground token. Body never carries risk —
- * colour does (OpenCPN ais.cpp:1039). Two passes (fill every subpath, then
- * stroke every subpath) so one multi-part body's outline never paints over
- * the part stacked in front of it.
+ * An AIS target body (dart or a type-body), filled with the risk colour and
+ * outlined in the foreground token. The body's shape never carries risk; colour
+ * does (OpenCPN ais.cpp:1039). Two passes (fill every subpath, then stroke
+ * every subpath) so one part's outline never paints over the part stacked in
+ * front of it.
  */
 function hullImage(body: HullBody, fill: string, C: SymbolColors, rotorDeg = 0, hollow = false): ImageData {
   const s = HULL_PX;
   const ctx = canvas(s, s);
-  ctx.lineJoin = "round"; // clean nicks, not frayed spikes, at the notch/reflex vertices
+  ctx.lineJoin = "round"; // clean corners, not spikes, at the notch/reflex vertices
   // `rotorDeg` spins the heli's blades; every other body ignores it.
   const subpaths: [number, number][][] =
     body === "leaf" ? [] : bodyPoints(body, s, rotorDeg);
@@ -214,9 +221,9 @@ function hullImage(body: HullBody, fill: string, C: SymbolColors, rotorDeg = 0, 
 
 /**
  * A non-vessel station symbol (AtoN diamond-`+`, base-station antenna, SART
- * circle-`X`): a body in the station's FIXED colour (`STATION_COLORS`, never
- * risk), outlined/haloed in the palette tokens. Three passes so nothing
- * paints over its own halo — see the numbered steps below.
+ * circle-`X`): a body in the station's fixed colour (`STATION_COLORS`, never
+ * risk), outlined/haloed in the palette tokens. Three passes so nothing paints
+ * over its own halo; see the numbered steps below.
  */
 function stationImage(symbol: StationSymbol, C: SymbolColors, fill: string): ImageData {
   const s = STATION_PX;
@@ -251,7 +258,8 @@ function stationImage(symbol: StationSymbol, C: SymbolColors, fill: string): Ima
     }
   };
 
-  // 2. The antenna IS the body — fixed colour, halo first, like the heading stick.
+  // 2. The antenna is the body: fixed colour, halo first, like the heading
+  // stick.
   if (fixedMarks.length) {
     ctx.lineWidth = 3;
     ctx.strokeStyle = alpha(C.uiHalo, HALO_A.stick);
@@ -261,7 +269,7 @@ function stationImage(symbol: StationSymbol, C: SymbolColors, fill: string): Ima
     strokeSegs(fixedMarks);
   }
 
-  // 3. Foreground marks over the body (`+`, `X`) — halo first, then ui token.
+  // 3. Foreground marks over the body (`+`, `X`): halo first, then ui token.
   if (fgMarks.length) {
     ctx.lineWidth = 3;
     ctx.strokeStyle = alpha(C.uiHalo, HALO_A.shape);
@@ -284,8 +292,7 @@ function headingStickImage(C: SymbolColors): ImageData {
   ctx.moveTo(w / 2, h - 1);
   ctx.lineTo(w / 2, 1.5);
   // Halo first, then the stick: it crosses the hull's own outline and would
-  // vanish there without one. The pair inverts with the palette so it
-  // survives whichever way round chart and hull sit.
+  // vanish there without one. The pair inverts with the palette.
   ctx.lineWidth = 3.5;
   ctx.strokeStyle = alpha(C.uiHalo, HALO_A.stick);
   ctx.stroke();
@@ -296,11 +303,10 @@ function headingStickImage(C: SymbolColors): ImageData {
 }
 
 /**
- * The autopilot's committed target line — fixed-pixel like the heading stick
- * and for the same reason, but told apart by PATTERN (long dashes + end bar)
- * rather than hue, because `--color-ap` shares a night green with safe AIS
- * targets. `color` is the resolved `--color-ap` token (the one own-ship glyph
- * coloured by CSS, not an S-52 table value).
+ * The autopilot's committed target line: fixed-pixel like the heading stick,
+ * but told apart by pattern (long dashes + end bar) and not hue, because
+ * `--color-ap` shares a night green with safe AIS targets. `color` is the
+ * resolved `--color-ap` token.
  */
 const AP_LINE_PX = 60;
 function apTargetLineImage(color: string, halo: string): ImageData {
@@ -332,9 +338,10 @@ function apTargetLineImage(color: string, halo: string): ImageData {
   return imageData(ctx);
 }
 
-/** A day-shape primitive (`dayShapePrims`, aisSymbols.ts) as a `Path2D` — the
- * seam where shared geometry becomes canvas pixels. `path` is a verbatim SVG
- * `d` string, which `Path2D` parses directly. */
+/**
+ * A day-shape primitive (`dayShapePrims`, aisSymbols.ts) as a `Path2D`. `path`
+ * is an SVG `d` string, which `Path2D` parses directly.
+ */
 function primToPath2D(prim: ShapePrim): Path2D {
   const p = new Path2D();
   if ("circle" in prim) {
@@ -358,7 +365,7 @@ function shapeImage(shape: Exclude<DayShape, "none">, C: SymbolColors): ImageDat
   const s = SHAPE_PX;
   const ctx = canvas(s, s);
   const paths = dayShapePrims(shape, s).map(primToPath2D);
-  // Halo pass for every path, then the glyph pass — so one ball's halo never
+  // Halo pass for every path, then the glyph pass, so one ball's halo never
   // paints over the ball above it.
   ctx.lineJoin = "round";
   ctx.lineWidth = 2.5;
@@ -371,20 +378,25 @@ function shapeImage(shape: Exclude<DayShape, "none">, C: SymbolColors): ImageDat
 
 const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
 
-/** Every layer is filtered by `kind`, never by geometry type — so a CPA
- * end-point can never be mistaken for a vessel. */
+/**
+ * Every layer is filtered by `kind`, never by geometry type, so a CPA end-point
+ * can never be mistaken for a vessel.
+ */
 const isKind = (kind: string): ExpressionSpecification => ["==", ["get", "kind"], kind];
 
-/** Idempotent: (re-)create images, sources and layers after any style
- * application. Takes no settings — see docs/architecture/signalk-canvas-layers.md. */
+/**
+ * Idempotent: (re-)create images, sources and layers after any style
+ * application. Takes no settings: everything that depends on them is in the
+ * feature properties.
+ */
 export function ensureSignalkLayers(map: MLMap): void {
   const image = (id: string, data: () => ImageData) => {
     lazyImage(map, id, data, RATIO);
   };
 
-  // Every palette's symbols are registered up front, drawn on first use (this function cannot
-  // know which is current — see the doc above); the scene names the icon it
-  // wants per feature, so a palette switch stays a `setData`, never a rebuild.
+  // Every palette's symbols are registered up front, drawn on first use. The
+  // scene names the icon it wants per feature, so a palette switch stays a
+  // `setData`.
   const risks: Risk[] = ["green", "yellow", "red", "unknown"];
   for (const palette of PALETTES) {
     const C = symbolColors(palette);
@@ -409,17 +421,16 @@ export function ensureSignalkLayers(map: MLMap): void {
   for (const id of [OWN_SOURCE, TARGET_SOURCE, CPA_SOURCE]) {
     if (!map.getSource(id)) map.addSource(id, { type: "geojson", data: EMPTY });
   }
-  // A style reload re-creates the sources EMPTY, but scenePush's dedup cache
+  // A style reload re-creates the sources empty, but scenePush's dedup cache
   // still remembers the last-pushed GeoJSON and would skip the refill as
-  // "unchanged" — leaving vessels off the chart until something moves. So
-  // forget it here, forcing the next push to refill regardless.
+  // unchanged. Forget it here, forcing the next push to refill.
   invalidateScenePush(map);
 
   const layer = (spec: Parameters<MLMap["addLayer"]>[0]) => {
     if (!map.getLayer(spec.id)) addLayer(map, spec);
   };
 
-  // COG/SOG predictor — dashed (a forecast, not a fact), coloured by risk.
+  // COG/SOG predictor: dashed (a forecast), coloured by risk.
   const predictor = (id: string, source: string) =>
     layer({
       id,
@@ -435,8 +446,8 @@ export function ensureSignalkLayers(map: MLMap): void {
   predictor("signalk-target-predictor", TARGET_SOURCE);
   predictor("signalk-own-predictor", OWN_SOURCE);
 
-  // The CPA gap at closest approach — heavier than a predictor, the one line
-  // meant to say "look at me". Same figure OpenCPN draws (ais.cpp:1073-1140).
+  // The CPA gap at closest approach: heavier than a predictor, since it should
+  // draw the eye. Same figure as OpenCPN's (ais.cpp:1073-1140).
   layer({
     id: "signalk-cpa",
     type: "line",
@@ -483,9 +494,9 @@ export function ensureSignalkLayers(map: MLMap): void {
   headingStick("signalk-target-heading", TARGET_SOURCE);
   headingStick("signalk-own-heading", OWN_SOURCE);
 
-  // A translucent copy of the SAME hull icon the target draws (`targetFeatures`
-  // picks body/colour/palette), made secondary purely via `icon-opacity` — no
-  // redraw, no label/day-shape/stick. A position hint, not a second target.
+  // A translucent copy of the target's own hull icon (`targetFeatures` picks
+  // body/colour/palette), made secondary purely via `icon-opacity`. No label,
+  // day-shape or stick: a position hint, not a second target.
   layer({
     id: TARGET_GHOST_LAYER_ID,
     type: "symbol",
@@ -535,9 +546,9 @@ export function ensureSignalkLayers(map: MLMap): void {
       "text-optional": true,
     },
     paint: {
-      // textColor/haloColor are data-driven (from `symbolColors(settings.palette)`)
-      // because they were once CHBLK (day table) over hard-coded white: on a
-      // night chart every target's name was black text in a white glare.
+      // textColor/haloColor are data-driven (from
+      // `symbolColors(settings.palette)`), so names stay readable on a night
+      // chart.
       "text-color": ["get", "textColor"],
       "text-halo-color": ["get", "haloColor"],
       "text-halo-width": ["coalesce", ["get", "haloWidth"], 0],
@@ -546,7 +557,7 @@ export function ensureSignalkLayers(map: MLMap): void {
   });
 
   // Viewport-aligned, never rotated: the glyph pictures a shape hanging from a
-  // stay, and gravity doesn't care which way the boat is heading.
+  // stay.
   layer({
     id: TARGET_SHAPE_LAYER_ID,
     type: "symbol",
@@ -603,8 +614,8 @@ export function ensureSignalkLayers(map: MLMap): void {
   });
 
   // AP target line + its `AP NNN°` label: icon map-aligned/rotated to the
-  // bearing, label viewport-aligned (upright) and offset to the line's end
-  // via per-feature `labelOffset`. Image built lazily — see `ensureApImage`.
+  // bearing, label viewport-aligned (upright) and offset to the line's end via
+  // per-feature `labelOffset`. Image built lazily; see `ensureApImage`.
   layer({
     id: AP_TARGET_LAYER_ID,
     type: "symbol",
@@ -635,17 +646,20 @@ export function ensureSignalkLayers(map: MLMap): void {
   });
 }
 
-/** Read the current palette's `--color-ap` design token off the DOM — the one
- * own-ship glyph coloured by CSS rather than an S-52 table value, so chart and
- * chrome (the AP rail tile/board card) never disagree about the pilot colour.
- * `applyPalette` has already reflected the palette onto `:root` by the time
- * the SignalK effect runs, so this resolves correctly. */
+/**
+ * The current palette's `--color-ap` design token, read off the DOM so the
+ * chart and the AP tile and board card use the same pilot colour.
+ * `applyPalette` has already put the palette on `:root` by the time the SignalK
+ * effect runs.
+ */
 function apColor(): string {
   return getComputedStyle(document.documentElement).getPropertyValue("--color-ap").trim();
 }
 
-/** Build the AP line icon for `palette` if not already registered — keyed by
- * palette so a switch rebuilds it, cached by `hasImage` after the first draw. */
+/**
+ * Build the AP line icon for `palette` if not already registered. Keyed by
+ * palette so a switch rebuilds it, cached by `hasImage` after the first draw.
+ */
 function ensureApImage(map: MLMap, palette: Palette): string {
   const id = apTargetIcon(palette);
   if (!map.hasImage(id)) {
@@ -656,9 +670,9 @@ function ensureApImage(map: MLMap, palette: Palette): string {
 }
 
 /**
- * The own-ship AP target feature. ⚠️ Caller-gated: `updateSignalkData` passes
- * `ap = null` unless `status === "connected"`, so a frozen snapshot never
- * paints a green target line; `engaged` absent is not `true` either.
+ * The own-ship AP target feature. The caller gates it: `updateSignalkData`
+ * passes `ap = null` unless `status === "connected"`, so a frozen snapshot
+ * never paints a target line; an absent `engaged` is not `true` either.
  */
 function apFeature(self: Vessel, palette: Palette, apIcon: string, targetDeg: number): Feature {
   const pos: Position = [self.lng, self.lat];
@@ -684,16 +698,17 @@ function apFeature(self: Vessel, palette: Palette, apIcon: string, targetDeg: nu
 }
 
 // ---- the SAR helicopter's spinning rotor ----------------------------------
-//
-// A still rotor reads as a wreck, not an asset on task, so while a SAR heli is
-// on the chart a `requestAnimationFrame` loop re-rasters its icons in place
-// via `map.updateImage` (stable icon ids, no `setData`/layer churn). Gated
-// hard on presence — started/stopped as the last one arrives/leaves — since
-// it drives a continuous repaint; only the active palette's five images are
-// redrawn per frame.
+// While a SAR helicopter is on the chart a `requestAnimationFrame` loop
+// re-rasters its icons in place via `map.updateImage` (stable icon ids, no
+// `setData` or layer changes). It drives a continuous repaint, so it is started
+// and stopped as the first one arrives and the last one leaves, and only the
+// active palette's five images are redrawn.
 
-/** Each step redraws five icons and the whole chart, for as long as any SAR
- * aircraft is in AIS range: 12 a second read as running, 60 cost the gestures. */
+/**
+ * Each step redraws five icons and the whole chart, for as long as any SAR
+ * aircraft is in AIS range. 12 steps a second look like running; 60 would slow
+ * the gestures.
+ */
 const ROTOR_STEP_MS = 80;
 /** Rotor angular speed, degrees/ms: ~24° a step, well short of the 90° at
  * which the blades look the same again and seem to stand still or run back. */
@@ -756,8 +771,8 @@ function startRotor(map: MLMap, palette: Palette): void {
     try {
       drawRotorFrame(map, state.palette, state.deg);
     } catch {
-      // The map was torn down mid-flight (no teardown hook reaches this file);
-      // give up rather than throw into rAF forever.
+      // The map was torn down mid-flight (no teardown hook reaches this file):
+      // stop rather than throw on every frame.
       stopRotor();
       return;
     }
@@ -769,9 +784,10 @@ function startRotor(map: MLMap, palette: Palette): void {
 
 // ── The scene push: coalesced + deduped (see `scenePush.ts`) ─────────────────
 
-/** Build the payload one frame's worth of deltas collapses to. Run at most
- * once per frame by the coalescer, on the LATEST delta's closure — never run
- * for a delta a later one supersedes. */
+/**
+ * Build the payload one frame's worth of deltas collapses to. Run at most once
+ * per frame by the coalescer, on the latest delta's closure.
+ */
 function buildScenePayload(
   map: MLMap,
   rawSelf: Vessel | null,
@@ -784,9 +800,9 @@ function buildScenePayload(
   const tgt = map.getSource(TARGET_SOURCE) as GeoJSONSource | undefined;
   const cpa = map.getSource(CPA_SOURCE) as GeoJSONSource | undefined;
   const self = settledSelf(map, rawSelf);
-  // The ghost's clock, QUANTIZED to whole seconds: an un-quantized Date.now()
-  // would shift every ghost by millimetres on every GPS-rate own-ship fix,
-  // defeating scenePush's dedup and re-pushing all ~73 target features per tick.
+  // The ghost's clock, quantized to whole seconds: an un-quantized Date.now()
+  // would shift every ghost by millimetres on every own-ship fix, defeating
+  // scenePush's dedup and re-pushing all targets.
   const nowMs = Math.floor(Date.now() / 1000) * 1000;
   const ownData = buildOwnScene(self, settings, ownStale);
   // Built when first asked for: scenePush may hold the other boats back during
@@ -795,8 +811,9 @@ function buildScenePayload(
   const rest = () => (others ??= buildTargetScene(self, targets, settings, nowMs));
 
   // Appended here, not in buildAisScene, because it needs the DOM (--color-ap)
-  // and the map (its lazily-built icon). ⚠️ Caller gates `ap` to non-null only
-  // while connected; `engaged === true` is explicit, absent is not `true`.
+  // and the map (its lazily-built icon). The caller passes a non-null `ap` only
+  // while connected; `engaged === true` is explicit, since absent is not
+  // `true`.
   if (
     self &&
     hasFix(self) &&
@@ -808,8 +825,8 @@ function buildScenePayload(
     ownData.features.push(apFeature(self, settings.palette, icon, ap.targetDeg));
   }
 
-  // Same `bodyShape` decision the scene made for the icon, so the rotor
-  // animation can never disagree with the symbol about who's a helicopter.
+  // The same `bodyShape` decision the scene made for the icon, so the rotor
+  // animation can't disagree with the symbol.
   const anySar = targets.some((t) => hasFix(t) && bodyShape(t) === "sar-heli");
   return {
     own,
@@ -831,12 +848,11 @@ function buildScenePayload(
 }
 
 /**
- * Push the current SignalK state into the (ensured) sources — COALESCED to at
- * most one build + push per frame, DEDUPED so an unchanged scene pushes
- * nothing (see `scenePush.ts`).
- *
- * `settings` carries the boat's collision settings (`AisSettings.collision`)
- * — required, so the safety-relevant thresholds are never defaulted here.
+ * Push the current SignalK state into the (ensured) sources, coalesced to at
+ * most one build + push per frame, deduped so an unchanged scene pushes nothing
+ * (see `scenePush.ts`).
+ * `settings` carries the collision settings (`AisSettings.collision`):
+ * required, so the safety-relevant thresholds are never defaulted here.
  */
 export function updateSignalkData(
   map: MLMap,

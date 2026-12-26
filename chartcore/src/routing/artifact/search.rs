@@ -1,76 +1,21 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! The corridor grid, the search over it, and the cost-integrating
-//! line-of-sight discipline of §12.3.
+//! The corridor grid, the search over it, and the string-pull.
 //!
-//! # Which search, and why
+//! An 8-connected grid A\* with corner-cut prevention, then a string-pull
+//! ([`simplify`]) through [`Traversal::los`]. That line of sight returns the
+//! integrated cost of the chord or nothing. There is no passability-only mode,
+//! because a shortcut that ignores the soft costs would cut straight across
+//! expensive water.
 //!
-//! A plain **8-connected grid A\*** with corner-cut prevention, followed
-//! by a cost-integrating string-pull. NOT an any-angle search (Theta\*/
-//! Lazy Theta\*).
+//! Lines visit every cell they touch ([`Supercover`]), corner-adjacent ones
+//! included, so nothing slips between two diagonally touching blocked cells;
+//! the A\* refuses such a diagonal step too. `mivnav::field` rasterizes with
+//! the same walk, so both agree on every barrier.
 //!
-//! §12.3's complaint about Lazy Theta\* is not that any-angle search is
-//! wrong, it is that its line-of-sight check "asks only 'is the straight
-//! line free?' and then charges Euclidean distance, so every soft cost in
-//! §10.3 is invisible to the shortcut and the router silently cuts across
-//! expensive water". The fix — integrate the cost field along the segment
-//! — is what makes an any-angle LOS check expensive, and it is needed
-//! ANYWAY for the string-pull in §17. So this MVP pays for it exactly
-//! once, in [`Traversal::los`], and uses it only where it buys something:
-//! simplification. The dense search itself stays on the grid, where every
-//! step's cost is exact by construction and there is no shortcut to get
-//! wrong. §12.4's local vector refinement — the thing that would justify
-//! any-angle search in the fine stage — is out of scope (see [`super`]).
-//!
-//! The discipline §12.3 actually demands holds absolutely: **there is no
-//! passability-only LOS check anywhere in this module.** [`Traversal::los`]
-//! returns the integrated cost or nothing; it has no "is this clear"
-//! mode, so a future caller cannot accidentally get one.
-//!
-//! # Supercover, not centre-sampling
-//!
-//! §4.4: "A centre-sampling DDA will hop a one-cell diagonal barrier,
-//! which is a silent, safety-relevant failure." Two things implement
-//! that here:
-//!
-//! * [`Traversal::los`] walks the segment with an Amanatides–Woo grid
-//!   traversal extended at exact corner crossings to visit BOTH
-//!   corner-adjacent cells, so no segment slips between two diagonally
-//!   touching blocked cells.
-//! * The A\* successor rule refuses a diagonal step unless both of its
-//!   orthogonal components are also walkable — the same barrier, in the
-//!   dense search.
-//!
-//! That walk itself lives in [`Supercover`], a `pub(crate)` iterator over
-//! *cell-unit* coordinates that knows nothing about fields, flags or
-//! costs. THREE call sites share it and there is deliberately no second
-//! copy of the DDA anywhere in the crate:
-//!
-//! 1. [`Traversal::los`] — cost-integrating, using each step's
-//!    `t_enter`/`t_exit` span.
-//! 2. [`stamp_segment`] — mark-only, stamping a ring boundary into this
-//!    module's own corridor field.
-//! 3. `mivnav::field`'s §4.4 thin-blocking-feature rasterizer, which
-//!    needs the identical "every cell the line touches" guarantee on the
-//!    persisted artifact's grid.
-//!
-//! A second, subtly-different copy of a supercover walk is exactly the
-//! failure §4.4 warns about: the two would disagree about one diagonal
-//! barrier and the disagreement would be invisible.
-//!
-//! # Grid anchoring
-//!
-//! The lattice is anchored to a GLOBAL multiple of the cell size in
-//! world units, not to the corridor's own `xmin`. §13.1 asks for
-//! "canonical endpoints ... two clicks 30 cm apart must produce the same
-//! route", which in v3 means snapping to the artifact's own precomputed
-//! cell. There is no artifact here, so the closest honest analogue is a
-//! lattice that does not move when the query does: with a global anchor,
-//! two nearby clicks that resolve to the same ladder rung snap to the
-//! same cell centre and produce byte-identical output. A corridor-relative
-//! anchor (what `routing::raster` uses) would shift the whole grid by the
-//! click delta and defeat the rule entirely.
+//! The lattice is anchored to a global multiple of the cell size, not to the
+//! corridor, so two nearby clicks snap to the same cell centre.
 
 use std::collections::{BinaryHeap, VecDeque};
 
@@ -90,52 +35,28 @@ use super::ladder::{finest_allowed_cell_m, next_coarser_rung};
 use super::{ArtifactConstraints, ArtifactWeights};
 use crate::routing::buoyage::{CardinalQuadrant, LateralSide, MarkKind};
 
-/// The dimension cap that applies **only** when
-/// [`super::ArtifactParams::force_finest_resolution`] is set — the
-/// finest-everywhere test oracle. A corridor needing more than this many
-/// finest cells on its long side is declined (`build_field` returns
-/// `None`) rather than searched, so [`crate::mivnav::reference_route`]
-/// answers "too large to brute-force" instead of running out of memory or
-/// truncating. `3000` = at most 9 M grid cells (~90 MB of `Field`
-/// buffers); a single fixture cell is well under it. Never consulted on a
-/// normal request — [`HARD_MAX_DIM`] still bounds those.
+/// The dimension cap that applies only when
+/// [`super::ArtifactParams::force_finest_resolution`] is set, the
+/// finest-everywhere test oracle. A corridor needing more cells than this on
+/// its long side is declined (`build_field` returns `None`). `3000` = at most
+/// 9 M grid cells (~90 MB of `Field` buffers). Normal requests are bounded by
+/// [`HARD_MAX_DIM`].
 pub(super) const FORCE_FINEST_MAX_DIM: u32 = 3000;
 
-// `HARD_MAX_DIM`, `CORRIDOR_PAD_FACTORS`, `CORRIDOR_PAD_FLOOR_M` and
-// `CORRIDOR_PAD_CAP_M` are `routing::corridor`'s, imported above rather
-// than copy-duplicated at the same literal values — the same "cost is a
-// function of grid resolution, not of route length or coastline density"
-// bound, and the same corridor-widen ladder `routing::raster`'s own docs
-// explain (a very short hop still needs a real corridor; an uncapped pad
-// on a 400nm route produces a bbox spanning half the planet). Sharing the
-// constant, not just the number, is what keeps the two algorithms'
-// worst-case behaviour provably comparable if either is ever retuned.
-
-/// §10.3's "Area to be avoided ... +5.0" as an internal base penalty.
-/// The shared `caution_area_avoidance_weight` is ADDED on top rather than
-/// multiplied in, so the ATBA tier is always genuinely heavy (a user who
-/// has never touched the caution dial still gets §10.3's own figure)
-/// while the dial still moves it. A pure multiplication would make an
-/// area-to-be-avoided completely free at the config default of `0.0`,
-/// which is the opposite of what "heavy soft cost, not blocked" means.
+/// Base penalty of an area to be avoided. `caution_area_avoidance_weight` is
+/// added on top, not multiplied in, so such an area still costs something at
+/// the config default of `0.0`.
 const ATBA_BASE_PENALTY: f64 = 5.0;
 
-/// What a graced leg pays for crossing unknown water. Deliberately large
-/// relative to every §10.3 tier: grace exists so a marina berth is
-/// REACHABLE, not so unknown water becomes an ordinary shortcut. Bounded
-/// (not a hard block) precisely because §9.3 says the first and last legs
-/// may pass through it.
+/// What a graced leg pays for crossing unknown water. Larger than every other
+/// penalty: grace exists so a berth is reachable, not so unknown water becomes
+/// a shortcut.
 const GRACE_UNKNOWN_PENALTY: f64 = 8.0;
 
 /// Per-cell penalty on [`ArtifactConstraints::depth_band`] ("may be deep
-/// enough" DEPARE) in the relaxed pass — that pass only runs when nothing
-/// else connects, and this keeps it to the shortest band crossing it can
-/// find rather than wandering through the band.
+/// enough" DEPARE) in the relaxed pass, which only runs when nothing else
+/// connects. Keeps the band crossing as short as possible.
 const DEPTH_BAND_PENALTY: f64 = 20.0;
-
-// `SHORTCUT_COST_TOLERANCE` is `routing::corridor`'s, imported above —
-// same reasoning: generous enough never to reject a shortcut over
-// sampling noise, tight enough to still catch a real difference.
 
 // Per-cell flag bits.
 const F_HARD: u8 = 1 << 0;
@@ -147,7 +68,7 @@ const F_PREFERRED: u8 = 1 << 5;
 const F_SURVEY: u8 = 1 << 6;
 const F_ATBA: u8 = 1 << 7;
 
-// ── The shared supercover walk (§4.4) ─────────────────────────────────
+// ── The shared supercover walk ────────────────────────────────────────
 
 /// One cell a [`Supercover`] walk touches, and how much of the segment
 /// lies inside it.
@@ -158,10 +79,9 @@ pub(crate) struct SupercoverCell {
     /// Parameter `t ∈ [0, 1]` along `a→b` at which the segment enters
     /// this cell.
     pub t_enter: f64,
-    /// …and at which it leaves it. Equal to `t_enter` for the two extra
-    /// cells an exact corner crossing visits: those are *touched*, not
-    /// traversed, so they carry no length and integrate no cost — while
-    /// still being visited, which is the whole point of supercover.
+    /// …and at which it leaves it. Equal to `t_enter` for the two extra cells
+    /// an exact corner crossing visits: those are touched, not traversed, so
+    /// they integrate no cost.
     pub t_exit: f64,
 }
 
@@ -191,20 +111,14 @@ pub(crate) enum SupercoverEnd {
 }
 
 /// Amanatides–Woo grid traversal of the segment `a→b`, extended at exact
-/// corner crossings to visit BOTH corner-adjacent cells — §4.4's
-/// supercover rule.
+/// corner crossings to visit both corner-adjacent cells.
 ///
-/// Coordinates are in **cell units**: the caller has already subtracted
-/// its grid origin and divided by its cell size, so this type knows
-/// nothing about world coordinates, latitude, flags or cost. That is what
-/// lets the corridor search, the corridor rasterizer and the persisted
-/// artifact's own rasterizer (`mivnav::field`) share one walk instead of
-/// three that drift apart — see the module docs.
+/// Coordinates are in cell units: the caller has already subtracted its grid
+/// origin and divided by its cell size. The corridor search, the corridor
+/// rasterizer and `mivnav::field`'s rasterizer share this one walk.
 ///
-/// The walk yields the primary cell first, then (on a corner crossing)
-/// the two corner-adjacent cells, then continues — the exact visiting
-/// ORDER the cost-integrating consumer needs, since it charges the
-/// primary cell's span before the corner pair is examined.
+/// Yields the primary cell first, then (on a corner crossing) the two
+/// corner-adjacent cells. The cost-integrating consumer relies on that order.
 pub(crate) struct Supercover {
     cx: i32,
     cy: i32,
@@ -332,9 +246,9 @@ impl Iterator for Supercover {
         }
         self.t_prev = t_next;
 
-        // An exact corner crossing: queue BOTH corner-adjacent cells
-        // before stepping diagonally, so no segment slips between two
-        // diagonally touching blocked cells (§4.4).
+        // An exact corner crossing: queue both corner-adjacent cells before
+        // stepping diagonally, so no segment slips between two diagonally
+        // touching blocked cells.
         if (self.t_max_x - self.t_max_y).abs() <= f64::EPSILON * 8.0 {
             self.pending = [
                 Some((self.cx + self.step_x, self.cy)),
@@ -378,17 +292,14 @@ impl Corridor {
 }
 
 /// The distinct `(pad_factor_index, pad_m)` attempts for a route of this
-/// length — two factors can clamp to the identical pad, and rebuilding a
-/// byte-identical grid twice changes nothing but the clock. Same dedup
-/// `routing::raster::widen_attempts_for` performs.
+/// length. Two factors can clamp to the same pad, which would rebuild the same
+/// grid.
 ///
-/// Short legs first get a TIGHT attempt (`TIGHT_PAD_FACTOR` of the leg,
-/// at least `TIGHT_PAD_FLOOR_M`): with only the 2 km floor, every leg
-/// searched a box of at least ~4.4 km, which the cell budget caps at
-/// 8 m cells — even in a harbour charted at 1:4000, where 2 m is
-/// allowed. A 20–30 m marina entrance (Aarhus) was then 2–3 cells wide
-/// and came out as a staircase. Nothing that found a path before stops
-/// finding one: the floor-padded attempts still follow.
+/// Short legs first get a tight attempt (`TIGHT_PAD_FACTOR` of the leg, at
+/// least `TIGHT_PAD_FLOOR_M`): with only the 2 km floor every leg searches a
+/// box of at least ~4.4 km, which the cell budget caps at 8 m cells, and a
+/// 20–30 m marina entrance is then 2–3 cells wide and comes out as a
+/// staircase.
 pub(super) fn widen_attempts(from: WorldXy, to: WorldXy) -> Vec<(u32, f64)> {
     let (ex, ey) = sm_from_world(to, from);
     let direct_m = (ex * ex + ey * ey).sqrt();
@@ -514,22 +425,20 @@ pub(super) struct Field {
     /// Global lattice anchor (see the module docs).
     origin_x: i32,
     origin_y: i32,
-    /// Cell size in world units — an INTEGER, so the lattice does not
-    /// drift with float noise between two nearly-identical queries.
+    /// Cell size in world units, an integer, so the lattice does not drift
+    /// with float noise between two nearly identical queries.
     cell_world: i32,
     pub cell_size_m: f64,
-    /// The §4.1/§4.2 rung this corridor actually searched at.
+    /// The ladder rung this corridor actually searched at.
     pub ladder_cell_m: f64,
-    /// The rung §4.1 alone asked for, before the cell budget forced
-    /// anything coarser — a diagnostic, so "why is this channel closed"
-    /// is answerable (v3 §18's resolution overlay, in one number).
+    /// The rung the charts alone asked for, before the cell budget forced
+    /// anything coarser. A diagnostic for "why is this channel closed".
     pub finest_allowed_cell_m: f64,
     flags: Vec<u8>,
     /// Per-cell `1 + Σ penalty`, already floored — precomputed once so
     /// the search and the LOS integrator cannot disagree about it.
     mult: Vec<f64>,
-    /// Cells where §9.3 grace applies (within the grace radius of a
-    /// requested endpoint).
+    /// Cells where endpoint grace applies.
     graced: Vec<bool>,
     /// Cells already carrying the side-of-mark penalty, so overlapping
     /// zones (or a mark charted twice) cost it once.
@@ -549,8 +458,7 @@ impl Field {
         x >= 0 && y >= 0 && (x as u32) < self.cols && (y as u32) < self.rows
     }
 
-    /// Out-of-range is NOT walkable — never a valid move off the grid,
-    /// the same convention `routing::raster::Grid::blocked` uses.
+    /// Out of range is not walkable.
     #[inline]
     pub(super) fn walkable(&self, x: i32, y: i32) -> bool {
         if !self.in_range(x, y) {
@@ -586,8 +494,8 @@ impl Field {
         )
     }
 
-    /// The CENTRE of a cell — §13.1's canonical endpoint, and the only
-    /// coordinate this algorithm ever emits as a waypoint.
+    /// The centre of a cell: the only coordinate this search emits as a
+    /// waypoint.
     pub(super) fn centre_of(&self, cell: (i32, i32)) -> WorldXy {
         WorldXy::new(
             self.origin_x + cell.0 * self.cell_world + self.cell_world / 2,
@@ -603,9 +511,9 @@ impl Field {
         self.flags.iter().filter(|f| *f & F_UNKNOWN != 0).count() as u32
     }
 
-    /// One byte per cell, row-major from the NORTH-WEST corner (world Y
-    /// increases southward, so row 0 is the northernmost) — the debug
-    /// overlay's raster. See [`FieldSnapshot`].
+    /// One byte per cell, row-major from the north-west corner (world Y
+    /// increases southward, so row 0 is the northernmost), for the debug
+    /// overlay. See [`FieldSnapshot`].
     fn debug_codes(&self) -> Vec<u8> {
         (0..self.flags.len() as u32)
             .map(|i| {
@@ -651,12 +559,10 @@ pub(super) const DBG_UNKNOWN_BLOCKED: u8 = 2;
 pub(super) const DBG_UNKNOWN_GRACED: u8 = 3;
 pub(super) const DBG_SOFT: u8 = 4;
 
-/// The largest cell count [`search_debug`] will serialise a raster for.
-/// A normal corridor tops out at `HARD_MAX_DIM² ≈ 810 k` cells (one byte
-/// each), which is fine for an opt-in debug call on the boat LAN; this
-/// only guards the `force_finest` oracle path, which nothing served
-/// reaches. Above it the reason and dimensions still come back, just no
-/// `codes`.
+/// The largest cell count [`search_debug`] will serialise. A normal corridor
+/// tops out at `HARD_MAX_DIM² ≈ 810 k` cells of one byte each; this only
+/// guards the `force_finest` oracle path. Above it the reason and dimensions
+/// still come back, without `codes`.
 const DBG_MAX_CELLS: usize = 1_000_000;
 
 /// A snapshot of one built [`Field`] for the debug overlay.
@@ -675,10 +581,10 @@ pub(crate) struct FieldSnapshot {
     pub goal_cell: Option<(u32, u32)>,
 }
 
-/// What [`search`] would do for this request, and — when it would fail —
-/// which of its four failure points fired, plus the field it got that far
-/// with. Runs the SAME first corridor attempt `search` uses; it does not
-/// widen, because `search` itself gives up on the first `astar` miss.
+/// What [`search`] would do for this request and, when it would fail, which of
+/// its failure points fired, plus the field it got that far with. Runs the
+/// same first corridor attempt `search` uses; it does not widen, because
+/// `search` itself gives up on the first `astar` miss.
 pub(crate) struct SearchDebug {
     /// `"ok"` · `"no_field"` · `"start_blocked"` · `"goal_blocked"` ·
     /// `"severed"` (a walkable start and goal with no walkable path
@@ -806,20 +712,16 @@ fn build_field(
     let span_y_m = ((y1 - y0).abs() * ground_scale).max(1.0);
     let long_span_m = span_x_m.max(span_y_m);
 
-    // §4.1/§4.2: start at the finest rung the SOURCE allows, then step
-    // COARSER along the ladder until the corridor fits the cell budget.
-    // Only when even the top rung cannot is the ladder abandoned — a
-    // budget decision, never a resolution-policy one.
+    // Start at the finest rung the source allows, then step coarser along the
+    // ladder until the corridor fits the cell budget. Only when even the top
+    // rung does not fit is the ladder abandoned.
     let finest = finest_allowed_cell_m(
         constraints.compilation_scale,
         constraints.catzoc_horizontal_m,
     );
-    // §4.1/§4.2 coarsening, UNLESS a test oracle asked for finest
-    // everywhere (`ArtifactParams::force_finest_resolution`). In that
-    // mode a corridor that would need more than `FORCE_FINEST_MAX_DIM`
-    // cells on a side is declined outright — a finest brute force at that
-    // size is an OOM, not an oracle — rather than silently truncated at
-    // the dimension clamp below.
+    // With `ArtifactParams::force_finest_resolution` there is no coarsening: a
+    // corridor of more than `FORCE_FINEST_MAX_DIM` cells on a side is declined
+    // rather than cut off at the clamp below.
     let mut ladder_cell_m = finest;
     if !force_finest {
         while long_span_m / ladder_cell_m > HARD_MAX_DIM as f64 {
@@ -872,12 +774,8 @@ fn build_field(
 
     for (rings, bit) in [
         (&constraints.hard, F_HARD),
-        // `constraints.unsurveyed` is dead — `build_one_cell`'s `UNSARE`
-        // arm stopped filling it when charted-depth tiers replaced the
-        // survey-quality block. `F_UNKNOWN` now comes only from the
-        // coverage complement below (genuine absent `M_COVR`). Left as
-        // an empty pass rather than removed, so re-enabling an
-        // `unsurveyed`-blocking rule later is a one-line change.
+        // Always empty today: UNSARE does not block, so `F_UNKNOWN` comes only
+        // from the coverage complement below.
         (&constraints.unsurveyed, F_UNKNOWN),
         (&constraints.caution, F_CAUTION),
         (&constraints.cable, F_CABLE),
@@ -893,31 +791,23 @@ fn build_field(
         rasterize_into(&mut field, &constraints.depth_band, F_HARD);
     }
 
-    // Absent coverage is unknown water — but only when SOME cell
-    // actually made a coverage statement. With none, the rule has no
-    // ground to stand on and marking the whole corridor unknown would be
-    // inventing a claim no chart made.
+    // Absent coverage is unknown water, but only when some cell made a
+    // coverage statement at all.
     //
-    // `F_UNKNOWN` alone would hard-block it (`walkable`: only graced
-    // `F_UNKNOWN` is passable). A cell outside `M_COVR` that STILL has a
-    // real charted `DEPARE` depth under it (`constraints.charted_depth` —
-    // ~⅓ of the o-charts DK base region, depth bled in from a coarse
-    // overview cell) is instead marked `graced` so it is passable at the
-    // `GRACE_UNKNOWN_PENALTY` cost, matching the "route on charted depth,
-    // not on the coverage declaration" call `bands::BAND_BLOCKING_FLAGS`
-    // makes for the topology. A no-coverage cell with NO charted depth
-    // stays hard-blocked.
+    // `F_UNKNOWN` alone blocks (`walkable`: only graced `F_UNKNOWN` is
+    // passable). A cell outside `M_COVR` that still has a charted `DEPARE`
+    // depth under it (`constraints.charted_depth`) is marked `graced`, so it
+    // is passable at `GRACE_UNKNOWN_PENALTY`. The topology's
+    // `bands::BAND_BLOCKING_FLAGS` makes the same choice.
     if !constraints.coverage.is_empty() {
         let mut covered = Field {
             flags: vec![0u8; n],
             ..clone_shape(&field)
         };
         rasterize_into(&mut covered, &constraints.coverage, F_HARD);
-        // Only rasterize the (corridor-wide, potentially thousands of
-        // rings on a Danish corridor) charted-depth set when there is
-        // one AND some cell is actually uncovered — a corridor wholly
-        // inside `M_COVR` never reads it. Same guard shape as the
-        // `depth_avoid`/`depth_soft` scratch passes above.
+        // Only rasterize the charted-depth set (thousands of rings on a long
+        // corridor) when there is one and some cell is uncovered: a corridor
+        // wholly inside `M_COVR` never reads it.
         let any_uncovered = (0..n).any(|i| covered.flags[i] & F_HARD == 0);
         let charted = (any_uncovered && constraints.may_have_charted_depth()).then(|| {
             let mut s = Field {
@@ -937,16 +827,9 @@ fn build_field(
         }
     }
 
-    // §9.3: grace is anchored to the REQUESTED endpoints, not to every
-    // endpoint the search happens to touch.
-    //
-    // Bounded to a box around each anchor sized by the grace radius
-    // itself, not a full grid scan: on a corridor near `HARD_MAX_DIM`
-    // (900×900 = 810,000 cells), the default 150m radius covers only a
-    // few hundred to ~1,100 cells, so scanning every cell for both
-    // anchors was ~2 orders of magnitude more work than needed — on a
-    // Raspberry Pi, where CPU (not storage or bandwidth) is what's
-    // constrained, per this project's own conventions.
+    // Grace is anchored to the requested endpoints. Only a box around each
+    // anchor is scanned, sized by the grace radius: a fraction of a percent of
+    // a full-size grid at the default 150 m.
     let grace_world = radius_world_units(centre, grace_radius_m.max(0.0));
     if grace_world > 0.0 {
         let r2 = grace_world * grace_world;
@@ -971,15 +854,10 @@ fn build_field(
         }
     }
 
-    // §6 charted-depth tiers. Two scratch rasterizations (same
-    // scratch-`Field` + `rasterize_into(_, _, F_HARD)` shape the coverage
-    // complement above uses), read per cell in the multiplier loop.
-    // Nested at query time: a cell in `depth_avoid` gets ONLY the heavy
-    // weight even though its polygon is a subset of nothing here — the
-    // tiers were made exclusive back in `constraints::build_one_cell`.
-    // Skip the whole scratch pass when the weight is zero — a threshold
-    // set with no weight would rasterize a `HARD_MAX_DIM` grid for a
-    // `m += 0.0` that does nothing.
+    // Charted-depth tiers: two scratch rasterizations, read per cell in the
+    // multiplier loop. The tiers are exclusive
+    // (`constraints::build_one_cell`), so a cell pays one weight at most.
+    // Skipped when the weight is zero.
     let depth_avoid = (weights.avoid_depth_weight != 0.0 && !constraints.depth_avoid.is_empty())
         .then(|| {
             let mut s = Field {
@@ -1008,9 +886,9 @@ fn build_field(
         s.flags
     });
 
-    // Soft clearance from hard-blocked cells — exact distance transform
-    // over this grid's own F_HARD mask. Additive, never negative, so the
-    // heuristic's `lowest_mult` floor is unaffected.
+    // Soft clearance from hard-blocked cells: an exact distance transform of
+    // this grid's F_HARD mask. Additive, never negative, so the heuristic's
+    // `lowest_mult` floor is unaffected.
     let shallow = (weights.shallow_avoidance_weight > 0.0
         && weights.shallow_avoidance_radius_m > 0.0)
         .then(|| {
@@ -1072,13 +950,11 @@ fn build_field(
         }
     }
     field.lowest_mult = if lowest.is_finite() { lowest } else { 1.0 };
-    // Cardinal marks: direction-independent, so stamped up front. Purely
-    // additive, so `lowest_mult` (the heuristic's floor) stays valid.
-    // Wrong is the half towards the danger the mark stands off (south
-    // of a north cardinal), out to `CARDINAL_REACH_M`, plus a fence from
-    // the mark into it. 40 m and one half-plane let a route pass 250 m
-    // south of a north cardinal, or round the south-west of an east
-    // one, for nothing (Ostindiefarer Grund / Søborghoved, Gilleleje).
+    // Cardinal marks do not depend on direction, so they are stamped up front.
+    // Purely additive, so `lowest_mult` (the heuristic's floor) stays valid.
+    // Wrong is the half towards the danger the mark stands off (south of a
+    // north cardinal), out to `CARDINAL_REACH_M`, plus a fence from the mark
+    // into it.
     if buoyage_on(weights) {
         let mut newly = Vec::new();
         let reach_m = weights.buoyage_avoidance_radius_m.max(CARDINAL_REACH_M);
@@ -1090,9 +966,9 @@ fn build_field(
                 m.at,
                 weights.buoyage_avoidance_radius_m * MARK_CLEARANCE_FRACTION,
             );
-            // World Y grows southward. Wrong = the half towards the
-            // danger (passing north of a north cardinal crosses its west
-            // and east quadrants too — that is not wrong).
+            // World Y grows southward. Only the half towards the danger is
+            // wrong: passing north of a north cardinal crosses its west and
+            // east quadrants too, and that is fine.
             let danger: (f64, f64) = match q {
                 CardinalQuadrant::North => (0.0, 1.0),
                 CardinalQuadrant::South => (0.0, -1.0),
@@ -1175,11 +1051,10 @@ fn stamp_mark_zone(
     }
 }
 
-/// The channel axis near `at`, read off a found path (cell centres): the
-/// chord across the stretch of path nearest the mark, `span` cells either
-/// side. Its sign is irrelevant — which side of a mark is right never
-/// depends on the direction of travel (see [`stamp_lateral_marks`]).
-/// `None` for a degenerate path.
+/// The channel axis near `at`, read off a found path (cell centres): the chord
+/// across the stretch of path nearest the mark, `span` cells either side. Its
+/// sign does not matter (see [`stamp_lateral_marks`]). `None` for a degenerate
+/// path.
 fn local_axis(path: &[WorldXy], at: WorldXy, span: usize) -> Option<(f64, f64)> {
     let k = (0..path.len()).min_by_key(|&i| {
         let dx = (path[i].x - at.x) as i64;
@@ -1200,19 +1075,16 @@ fn local_axis(path: &[WorldXy], at: WorldXy, span: usize) -> Option<(f64, f64)> 
 /// side of the same channel.
 const PARTNER_MAX_M: f64 = 500.0;
 
-/// The fraction of the buoyage radius around every mark that costs on
-/// BOTH sides — so a route on the right side still does not scrape it.
+/// The fraction of the buoyage radius around every mark that costs on both
+/// sides, so a route on the right side still does not scrape it.
 const MARK_CLEARANCE_FRACTION: f64 = 0.25;
 
-/// How far out a lateral mark's FENCE reaches: a thin strip from the
-/// mark away from the channel, costing as much to cross as sailing
-/// [`WRONG_SIDE_REACH_M`] along it. Crossing it is passing the mark on
-/// the wrong side, however far out — the half-disc alone only reaches
-/// the buoyage radius (40 m), so a route 35 m outside a harbour gate
-/// paid a few metres and one 220 m inside a reef-end buoy (Tunø Røn)
-/// nothing. A strip, not a bigger half-disc: that also covered the
-/// approach to the gate itself, so going through cost about as much as
-/// cutting outside.
+/// How far out a lateral mark's fence reaches: a thin strip from the mark away
+/// from the channel, costing as much to cross as sailing
+/// [`WRONG_SIDE_REACH_M`] along it. Crossing it is passing the mark on the
+/// wrong side, however far out, which the half-disc (only the buoyage radius)
+/// does not catch. A strip and not a bigger half-disc, because that would also
+/// cover the approach to the gate itself.
 const WRONG_SIDE_REACH_M: f64 = 300.0;
 
 /// How far a cardinal mark's wrong quadrants reach. Longer than a
@@ -1221,25 +1093,24 @@ const WRONG_SIDE_REACH_M: f64 = 300.0;
 /// side.
 const CARDINAL_REACH_M: f64 = 500.0;
 
-/// Stamp every lateral mark's wrong side, plus a small all-round
-/// clearance disc. Returns the newly penalised cells.
+/// Stamp every lateral mark's wrong side, plus a small all-round clearance
+/// disc. Returns the newly penalised cells.
 ///
-/// A lateral mark's right side is the CHANNEL side, and that is not a
-/// function of the direction of travel: IALA keeps a port-hand mark to
-/// port only when proceeding in the conventional direction of buoyage
-/// (from seaward), and to starboard when leaving. So instead:
+/// A lateral mark's right side is the channel side, whatever the direction of
+/// travel: IALA keeps a port-hand mark to port only when proceeding in the
+/// conventional direction of buoyage, and to starboard when leaving. So:
 ///
-/// * the axis the wrong half-disc is split along is the direction to
-///   the nearest same-hand mark within [`PARTNER_MAX_M`] (the channel
-///   edge), else the first-pass path's local heading ([`local_axis`]);
-/// * the channel side is the side the nearest opposite-hand mark within
-///   [`PARTNER_MAX_M`] lies on (the other side of a gate: go between
-///   them) — when that mark is actually ACROSS the axis, not along it;
-/// * failing that, the side with less hard-blocked water within twice
+/// - the axis the wrong half-disc is split along is the direction to the
+///   nearest same-hand mark within [`PARTNER_MAX_M`] (the channel edge), else
+///   the first-pass path's local heading ([`local_axis`]);
+/// - the channel side is the side the nearest opposite-hand mark within
+///   [`PARTNER_MAX_M`] lies on (the other side of a gate), when that mark is
+///   across the axis, not along it;
+/// - failing that, the side with less hard-blocked water within twice
 ///   [`WRONG_SIDE_REACH_M`] (a lone mark marks a danger on its far side);
-/// * failing both, only the clearance disc applies;
-/// * with a channel side, a fence ([`stamp_fence`]) from the mark
-///   outward, away from the channel.
+/// - failing both, only the clearance disc applies;
+/// - with a channel side, a fence ([`stamp_fence`]) from the mark outward,
+///   away from the channel.
 fn stamp_lateral_marks(
     field: &mut Field,
     constraints: &ArtifactConstraints,
@@ -1261,11 +1132,9 @@ fn stamp_lateral_marks(
     let partner_reach = |at: WorldXy| radius_world_units(at, PARTNER_MAX_M);
     let dup = |at: WorldXy| radius_world_units(at, 10.0);
     for &(at, side) in &lateral {
-        // The channel edge this mark sits on: towards the nearest
-        // same-hand mark (the next buoy along that edge), else the
-        // first-pass path's heading. The path alone is not enough — when
-        // it is the wrong approach (cutting outside a harbour gate) its
-        // heading is the wrong axis too.
+        // The channel edge this mark sits on: towards the nearest same-hand
+        // mark, else the first-pass path's heading. The path alone is not
+        // enough: when it cuts outside a gate its heading is wrong too.
         let along_edge = lateral
             .iter()
             .filter(|&&(_, s)| s == side)
@@ -1316,9 +1185,9 @@ fn stamp_lateral_marks(
             },
             &mut newly,
         );
-        // The channel edge to the next same-hand mark: entering between
-        // two reds from outside is passing one of them on the wrong side
-        // too. Harbour-scale spacing only; stamped once per pair.
+        // The channel edge to the next same-hand mark: entering between two
+        // reds from outside passes one of them on the wrong side too.
+        // Harbour-scale spacing only; stamped once per pair.
         if let Some((vx, vy, d)) = along_edge {
             let edge_m = d * 1000.0 / radius_world_units(at, 1000.0);
             let first = (vx, vy) > (0.0, 0.0);
@@ -1465,9 +1334,7 @@ fn danger_free_side(field: &Field, at: WorldXy, normal: (f64, f64), radius_m: f6
     Some(if pos < neg { 1.0 } else { -1.0 })
 }
 
-/// A same-shape, empty-flags `Field` — for the throwaway coverage
-/// rasterization above, which needs the identical lattice but none of the
-/// derived state.
+/// A same-shape, empty-flags `Field`, for the throwaway rasterizations above.
 fn clone_shape(f: &Field) -> Field {
     Field {
         cols: f.cols,
@@ -1488,17 +1355,12 @@ fn clone_shape(f: &Field) -> Field {
 }
 
 /// Nonzero-winding scanline fill of `rings` onto the `(cols, rows)` grid
-/// anchored at `(origin_x, origin_y)` with `cell_world`-sized cells,
-/// reporting every filled run as `(row, col_start, col_end)` — `col_end`
-/// exclusive — instead of writing anywhere itself.
+/// anchored at `(origin_x, origin_y)` with `cell_world`-sized cells, reporting
+/// every filled run as `(row, col_start, col_end)`, `col_end` exclusive.
+/// `mivnav::field`'s rasterizer uses the same fill.
 ///
-/// The crossing sign is **per EDGE**, not per ring — copy-adapted from
-/// `routing::raster::rasterize`, whose own docs record the real bug a
-/// per-RING sign produced (a winding number that never closes across a
-/// ring's own two crossings). Handing back spans rather than filling a
-/// specific buffer is what lets `mivnav::field`'s artifact rasterizer
-/// share this exact fill (it writes three SoA columns, not one flag
-/// array) instead of carrying a fourth near-copy of the same scanline.
+/// The crossing sign is per edge, not per ring: with a per-ring sign the
+/// winding number would never close across a ring's own two crossings.
 pub(crate) fn scanline_spans(
     rings: &[Vec<WorldXy>],
     origin_x: i32,
@@ -1586,33 +1448,15 @@ fn rasterize_into(field: &mut Field, rings: &[Vec<WorldXy>], bit: u8) {
         },
     );
 
-    // §4.4, and the property that makes conservative rasterization plus
-    // supercover LOS actually SOUND rather than merely careful: every
-    // cell a ring's BOUNDARY touches is stamped too, not only the cells
-    // whose centre the interior covers.
+    // Also stamp every cell a ring's boundary touches. The scanline pass
+    // samples centres, so a hazard could poke into a cell that still reads
+    // clear, and a feature thinner than a cell would vanish. With the boundary
+    // stamped, a chord can only cross a ring inside a stamped cell, and
+    // `Traversal::los` visits every cell it touches.
     //
-    // The scanline pass above is a centre-sample fill, so a hazard can
-    // poke into a cell without covering its centre — and then a chord
-    // between two "free" cell centres crosses real hazard geometry while
-    // every cell it visits reads clear. That is the exact gap
-    // `routing::raster` lives with (its `approximate_legs` mechanism
-    // exists partly to report it). Stamping the boundary closes it: a
-    // chord can only cross a ring inside a cell the ring's boundary
-    // passes through, `Traversal::los` visits every cell a chord touches
-    // (supercover), so a crossing chord is always rejected. The same
-    // argument covers the dense A* path, whose steps lie inside the union
-    // of two adjacent cells.
-    //
-    // It is also what makes a THIN feature exist at all — a breakwater
-    // narrower than one cell has no interior to fill, and §4.4 calls its
-    // disappearance the specific silent failure to avoid.
-    //
-    // Applied to the SOFT bits as well, where it merely grows a
-    // preference zone by one cell (harmless), and to the coverage bit,
-    // where it grows the COVERED area by one cell — mildly
-    // anti-conservative, and deliberately accepted: one cell of chart
-    // edge is far inside the §9.3 grace radius that already governs the
-    // uncharted boundary.
+    // On the soft bits this only grows a zone by one cell. On the coverage bit
+    // it grows the covered area by one cell, which is well inside the endpoint
+    // grace radius.
     for ring in rings {
         let n = ring.len();
         for i in 0..n {
@@ -1645,24 +1489,16 @@ fn stamp_segment(field: &mut Field, bit: u8, a: WorldXy, b: WorldXy) {
         set(field, c.x, c.y);
     }
     if walk.end() == SupercoverEnd::Overshot {
-        // Past the far endpoint (only reachable through float slop) —
-        // stamp it anyway, the conservative direction for a rasterizer.
+        // Past the far endpoint (only through float slop): stamp it anyway,
+        // the conservative direction for a rasterizer.
         let (ex, ey) = walk.end_cell();
         set(field, ex, ey);
     }
 }
 
-/// §4.4's corner-cut rule: refuse a diagonal step unless BOTH orthogonal
-/// neighbours it would cut across are also navigable. Not diagonal at
-/// all (`is_diagonal = false`) always passes — this predicate exists
-/// only to gate the diagonal case.
-///
-/// Shared by this module's own `astar` successor rule below and
-/// `mivnav::topology::union_within_tile`'s identical rule over the
-/// persisted artifact's own grid: that module's docs say "one rule,
-/// defined once, used by both", and a copy-pasted boolean check is
-/// exactly the kind of thing that quietly stops being one rule the next
-/// time either side gets edited.
+/// Refuse a diagonal step unless both orthogonal neighbours it would cut
+/// across are navigable. A step that is not diagonal always passes. Shared
+/// with `mivnav::topology::union_within_tile`.
 pub(crate) fn diagonal_step_allowed(
     is_diagonal: bool,
     orth_a_navigable: bool,
@@ -1671,9 +1507,8 @@ pub(crate) fn diagonal_step_allowed(
     !is_diagonal || (orth_a_navigable && orth_b_navigable)
 }
 
-/// 8-connected neighbour offsets, in a FIXED order — the search never
-/// depends on it (the open set is totally ordered, §13.1) but a fixed
-/// order keeps the expansion trace itself reproducible for debugging.
+/// 8-connected neighbour offsets, in a fixed order. The result does not depend
+/// on it, but the expansion trace is reproducible for debugging.
 const NEIGHBORS_8: [(i32, i32); 8] = [
     (1, 0),
     (1, 1),
@@ -1685,23 +1520,14 @@ const NEIGHBORS_8: [(i32, i32); 8] = [
     (1, -1),
 ];
 
-/// The nearest walkable cell to `anchor` (the ACTUAL requested endpoint,
-/// not `start`'s own discretized cell), never farther than `max_ground_m`
-/// true ground metres — §9.3's "if the endpoint itself is on land or
-/// inside a blocking feature, snap to the nearest navigable cell within
-/// the radius".
+/// The nearest walkable cell to `anchor` (the requested endpoint, not
+/// `start`'s discretized cell), never farther than `max_ground_m` true ground
+/// metres.
 ///
-/// BFS over grid steps, but grid steps are Chebyshev distance and the
-/// radius is a real-world circle: an 8-connected step bound alone would
-/// accept a diagonal cell up to `sqrt(2)` times farther than
-/// `max_ground_m`, silently blowing the configured grace radius. So the
-/// step count only bounds how far the search LOOKS (`max_ground_m /
-/// cell_size_m` steps is provably enough — Chebyshev distance never
-/// exceeds Euclidean distance, so every cell within `max_ground_m` of
-/// `anchor` is reached within that many steps); the actual ACCEPTANCE
-/// test is the true ground distance from `anchor`, checked per candidate.
-/// Neighbours are visited in [`NEIGHBORS_8`] order, which keeps the
-/// answer deterministic even when several cells tie on that test.
+/// BFS over grid steps. The step count only bounds how far the search looks: a
+/// diagonal step reaches `sqrt(2)` times farther than a straight one, so the
+/// acceptance test is the true ground distance from `anchor`. Neighbours are
+/// visited in [`NEIGHBORS_8`] order, which keeps ties deterministic.
 fn nearest_walkable(
     field: &Field,
     start: (i32, i32),
@@ -1746,14 +1572,11 @@ fn nearest_walkable(
     None
 }
 
-/// A\* over `field`'s walkable cells. Returns the raw cell path (as
-/// cell ids), its integer cost, and the node-expansion count.
+/// A\* over `field`'s walkable cells. Returns the raw cell path (as cell ids),
+/// its integer cost, and the node-expansion count.
 ///
-/// The open set is a `BinaryHeap<Reverse<OpenNode>>`, i.e. ordered
-/// exactly `(f, line_dev, h, cell_id)` — §13.1 plus the start→goal line
-/// tie-break (see [`OpenNode`]). `g` is an `i64` array indexed by
-/// cell id, never a `HashMap`, so no hash iteration order exists to leak
-/// into the result.
+/// The open set is ordered by [`OpenNode`]. `g` is an array indexed by cell
+/// id, never a `HashMap`, so no hash order can leak into the result.
 fn astar(field: &Field, start: (i32, i32), goal: (i32, i32)) -> Option<(Vec<u32>, i64, u32)> {
     let n = field.cols as usize * field.rows as usize;
     let start_id = field.id(start.0, start.1);
@@ -1817,8 +1640,7 @@ fn astar(field: &Field, start: (i32, i32), goal: (i32, i32)) -> Option<(Vec<u32>
             if !field.walkable(nx, ny) {
                 continue;
             }
-            // §4.4: never squeeze between two diagonally touching
-            // blocked cells.
+            // Never squeeze between two diagonally touching blocked cells.
             if !diagonal_step_allowed(
                 dx != 0 && dy != 0,
                 field.walkable(x + dx, y),
@@ -1835,10 +1657,9 @@ fn astar(field: &Field, start: (i32, i32), goal: (i32, i32)) -> Option<(Vec<u32>
             } else {
                 field.cell_size_m
             };
-            // The AVERAGE of the two cells' multipliers, not the
+            // The average of the two cells' multipliers, not the
             // destination's: a direction-dependent step cost would make
-            // `route(A,B)` and `route(B,A)` genuinely different problems,
-            // not merely differently tie-broken ones.
+            // `route(A,B)` and `route(B,A)` different problems.
             let step = step_cost_mm(len_m, 0.5 * (here_mult + field.multiplier(nx, ny)));
             let tentative = g[id as usize].saturating_add(step);
             if tentative < g[nid as usize] {
@@ -1861,19 +1682,18 @@ fn astar(field: &Field, start: (i32, i32), goal: (i32, i32)) -> Option<(Vec<u32>
 pub(super) struct Traversal {
     /// Integrated cost in millimetre-equivalents.
     pub cost_mm: i64,
-    /// Did the chord cross any unknown (UNSARE / no-coverage) cell?
+    /// Did the chord cross any unknown (no-coverage) cell?
     pub touched_unknown: bool,
     /// How many side-of-mark cells the chord crosses (with real span).
     pub buoy_cells: u32,
 }
 
 impl Traversal {
-    /// Supercover traversal of the chord `a`→`b`, integrating the cost
-    /// field along it. `None` when ANY cell it touches is not walkable.
+    /// Supercover traversal of the chord `a`→`b`, integrating the cost field
+    /// along it. `None` when the chord is not passable.
     ///
-    /// This is the only line-of-sight primitive in this module, and it
-    /// has no passability-only mode by design — §12.3, and see the module
-    /// docs.
+    /// The only line-of-sight primitive in this module; it has no
+    /// passability-only mode by design, see the module docs.
     pub(super) fn los(field: &Field, a: WorldXy, b: WorldXy) -> Option<Traversal> {
         let cw = field.cell_world as f64;
         let ax = (a.x - field.origin_x) as f64 / cw;
@@ -1891,16 +1711,13 @@ impl Traversal {
         let mut cost = 0.0f64;
         let mut touched_unknown = false;
         let mut buoy_cells = 0u32;
-        // A corner crossing touches its two corner-adjacent cells at a
-        // single point. One blocked corner cell is not entered (the
-        // chord stays in the two open cells it actually traverses) and
-        // cannot hide a hazard there: hazard outlines are stamped by
-        // supercover, so an outline through that corner point would have
-        // blocked the traversed cells too. Only BOTH blocked is a
-        // diagonal wall the chord would slip through — §4.4's rule, and
-        // the corner doubling's documented purpose. Refusing on either
-        // left a staircase along every diagonal wall (Aarhus marina
-        // entrance), since no chord between stair points could pass.
+        // A corner crossing touches its two corner-adjacent cells at a single
+        // point. One blocked corner cell is not entered and cannot hide a
+        // hazard there: hazard outlines are stamped by supercover, so an
+        // outline through that point would have blocked the traversed cells
+        // too. Only both blocked is a diagonal wall the chord would slip
+        // through. Refusing on either would leave a staircase along every
+        // diagonal wall.
         let mut corner_blocked: Option<bool> = None;
         for c in &mut walk {
             let walkable = field.walkable(c.x, c.y);
@@ -1920,15 +1737,14 @@ impl Traversal {
             }
             touched_unknown |= field.unknown(c.x, c.y);
             // A corner-adjacent cell has a zero span: it is checked for
-            // passability and unknown-ness but charges no cost, exactly
-            // as it is not traversed.
+            // passability and unknown-ness but charges no cost.
             cost += c.span() * len_m * field.multiplier(c.x, c.y);
             if field.buoy.get(field.id(c.x, c.y) as usize) == Some(&true) {
                 buoy_cells += 1;
             }
         }
-        // Anything but reaching `b`'s own cell means the chord was never
-        // proven clear all the way across — refuse it.
+        // Anything but reaching `b`'s own cell means the chord was not proven
+        // clear all the way: refuse it.
         if walk.end() != SupercoverEnd::Reached {
             return None;
         }
@@ -1941,8 +1757,7 @@ impl Traversal {
 }
 
 /// The heading of `a`→`b` in degrees, from world deltas. WebMercator is
-/// conformal, so an angle measured in world units is the true angle — no
-/// latitude correction needed for a TURN, unlike for a distance.
+/// conformal, so no latitude correction is needed for an angle.
 fn heading_deg(a: WorldXy, b: WorldXy) -> f64 {
     ((b.y - a.y) as f64).atan2((b.x - a.x) as f64).to_degrees()
 }
@@ -1958,12 +1773,10 @@ fn turn_deg(prev: WorldXy, at: WorldXy, next: WorldXy) -> f64 {
     d.abs()
 }
 
-/// The raw sub-path's own integrated cost from `points[i]` to
-/// `points[mid]`, INCLUDING the turn cost of every bend it contains —
-/// §12.5's cheap option (turn cost applied at simplification, where the
-/// polyline already exists). Without the turn term here a shortcut that
-/// removes three bends would be judged purely on distance and rejected
-/// whenever it happened to cost a metre more.
+/// The raw sub-path's integrated cost from `points[i]` to `points[mid]`,
+/// including the turn cost of every bend it contains. Without the turn term a
+/// shortcut that removes three bends would be rejected whenever it cost a
+/// metre more.
 fn raw_subpath_cost_mm(
     field: &Field,
     points: &[WorldXy],
@@ -1987,13 +1800,10 @@ fn raw_subpath_cost_mm(
     Some((total, buoy))
 }
 
-/// §17 string-pulling with a COST-INTEGRATING line of sight — a shortcut
-/// is accepted only when it is both traversable and no more expensive
-/// than the sub-path it replaces. Copy-adapted from
-/// `routing::raster::simplify_path`, whose own docs record the real bug
-/// the cost half closes (an unconditional shortcut collapses every
-/// cost-motivated bulge straight back to the direct line, making the
-/// preference a silent no-op exactly where it mattered).
+/// String-pulling with a cost-integrating line of sight: a shortcut is
+/// accepted only when it is traversable and no more expensive than the
+/// sub-path it replaces. Without the cost half every cost-motivated bulge
+/// would collapse back to the direct line.
 fn simplify(field: &Field, points: &[WorldXy], turn_weight: f64) -> Vec<WorldXy> {
     if points.len() <= 2 {
         return points.to_vec();
@@ -2003,16 +1813,15 @@ fn simplify(field: &Field, points: &[WorldXy], turn_weight: f64) -> Vec<WorldXy>
     while i < points.len() - 1 {
         let (mut lo, mut hi) = (i + 1, points.len() - 1);
         while lo < hi {
-            let mid = lo + (hi - lo).div_ceil(2); // bias high: find the FURTHEST reachable index
+            let mid = lo + (hi - lo).div_ceil(2); // bias high: find the furthest reachable index
             let ok = match Traversal::los(field, points[i], points[mid]) {
                 None => false,
                 Some(t) => match raw_subpath_cost_mm(field, points, i, mid, turn_weight) {
                     None => false,
-                    // Also never cross MORE side-of-mark cells than the
-                    // raw sub-path: those zones are a few cells across,
-                    // so the grid staircase's own length overhead (which
-                    // the shortcut saves) would otherwise pay for cutting
-                    // straight through them, well inside the tolerance.
+                    // Also never cross more side-of-mark cells than the raw
+                    // sub-path: those zones are a few cells across, so the
+                    // length the shortcut saves over the grid staircase would
+                    // otherwise pay for cutting straight through them.
                     Some((raw, raw_buoy)) => {
                         (t.cost_mm as f64) <= (raw as f64) * (1.0 + SHORTCUT_COST_TOLERANCE)
                             && t.buoy_cells <= raw_buoy
@@ -2035,9 +1844,9 @@ fn simplify(field: &Field, points: &[WorldXy], turn_weight: f64) -> Vec<WorldXy>
 /// for every attempt (an [`ArtifactConstraints`] itself), or a set
 /// cropped to each attempt's own corridor (`super::AttemptCrops`).
 pub(super) trait AttemptConstraints {
-    /// The set widen attempt `attempt` (its index in [`widen_attempts`]
-    /// for the canonical endpoints) searches on — holding at least every
-    /// piece of geometry that attempt's fields read, either `relax` pass.
+    /// The set widen attempt `attempt` (its index in [`widen_attempts`] for
+    /// the canonical endpoints) searches on, holding at least every piece of
+    /// geometry that attempt's fields read, in either `relax` pass.
     fn attempt(&self, attempt: u32) -> &ArtifactConstraints;
     /// `false` only when no attempt's set has any `depth_band` ring, so
     /// a `relax` pass would rebuild the very fields the strict one had.
@@ -2071,11 +1880,8 @@ pub(super) struct SearchOutcome {
     pub end_snap_m: f64,
 }
 
-/// Run the widen ladder until a corridor produces a path. `None` when
-/// none does — this algorithm has no partial/"as close as it can get"
-/// fallback of its own (the same scope call `routing::raster::graph`
-/// makes); the caller's existing straight-line-with-a-warning path is the
-/// honest answer.
+/// Run the widen ladder until a corridor produces a path. `None` when none
+/// does: there is no partial route.
 pub(super) fn search(
     from: WorldXy,
     to: WorldXy,
@@ -2100,10 +1906,8 @@ pub(super) fn search(
         ) else {
             continue;
         };
-        // §9.3: an endpoint may be snapped only within the grace radius —
-        // a true ground-distance bound, enforced inside `nearest_walkable`
-        // itself (see its own docs for why a step count alone is not
-        // enough).
+        // An endpoint may be snapped only within the grace radius, a true
+        // ground distance (see `nearest_walkable`).
         let max_ground_m = grace_radius_m.max(0.0);
         let Some(start) = nearest_walkable(&field, field.cell_of(from), from, max_ground_m) else {
             continue;
@@ -2120,12 +1924,11 @@ pub(super) fn search(
             astar(&field, start, goal)?
         };
 
-        // Lateral marks need the channel axis AT the mark, which only a
-        // found path gives: stamp their wrong sides along this path's
-        // local heading, then search again only if the path itself
-        // crosses a newly penalised cell. If it does not, raising the cost
-        // of cells off the path cannot make any other path cheaper, so
-        // the first path is already the answer.
+        // Lateral marks need the channel axis at the mark, which only a found
+        // path gives: stamp their wrong sides along this path's local heading,
+        // then search again only if the path itself crosses a newly penalised
+        // cell. If it does not, raising the cost of cells off the path cannot
+        // make any other path cheaper.
         if buoyage_on(weights) && start != goal {
             let centres: Vec<WorldXy> = raw
                 .iter()
@@ -2151,11 +1954,10 @@ pub(super) fn search(
             .iter()
             .map(|&id| field.centre_of(((id % field.cols) as i32, (id / field.cols) as i32)))
             .collect();
-        // Two passes: the raw path is an octile staircase, and charging
-        // turn cost on its 45° grid steps made any chord look cheap — a
-        // route cut ~1 km of 4–6 m water across the Hals bend rather than
-        // follow the 10 m channel round it. Straighten without turn cost
-        // first, so the second pass only pays for the real bends.
+        // Two passes: the raw path is an octile staircase, and charging turn
+        // cost on its 45° grid steps would make any chord look cheap, cutting
+        // across shallows in a bend. Straighten without turn cost first, so
+        // the second pass only pays for the real bends.
         let mut waypoints = simplify(&field, &dense, 0.0);
         if weights.turn_cost_weight > 0.0 {
             waypoints = simplify(&field, &waypoints, weights.turn_cost_weight);
@@ -2193,11 +1995,9 @@ pub(super) fn search(
     None
 }
 
-/// The padded box for one widen attempt. Symmetric in `from`/`to` by
-/// construction (`min`/`max`, and a midpoint that is the same either way
-/// round) — one of the two things that make `route(A,B)` and `route(B,A)`
-/// see an identical search space, the other being [`super`]'s canonical
-/// endpoint ordering.
+/// The padded box for one widen attempt. Symmetric in `from`/`to`
+/// (`min`/`max`, and a midpoint that is the same either way round), so
+/// `route(A,B)` and `route(B,A)` see the same search space.
 fn corridor_with_pad(from: WorldXy, to: WorldXy, pad_m: f64) -> Corridor {
     let centre = WorldXy::new(
         ((from.x as i64 + to.x as i64) / 2) as i32,
@@ -2220,15 +2020,10 @@ pub(super) fn ground_distance_m(a: WorldXy, b: WorldXy, ground_scale: f64) -> f6
 
 /// Sum of ground-metre distances along consecutive `points`.
 ///
-/// The `ground_scale` reference is the MIDPOINT of the path's own y
-/// range, not `points[0]` — an order-independent choice, so reversing the
-/// point list cannot change the answer. (`routing::raster::path_distance_m`
-/// uses `points[0]`, which is fine there because nothing asserts
-/// reversal equality on its output; here §13.2 does.) The summation
-/// itself is only run once per route, on the CANONICAL point order, and
-/// the reversed direction reuses that number rather than re-summing —
-/// float addition is not associative, so re-summing in the other order
-/// could differ in the last bit even with an identical reference.
+/// The `ground_scale` reference is the midpoint of the path's own y range, not
+/// `points[0]`, so reversing the point list does not change it. The sum itself
+/// is run once per route, on the canonical point order, because float addition
+/// is not associative.
 pub(super) fn path_distance_m(points: &[WorldXy]) -> f64 {
     if points.len() < 2 {
         return 0.0;
@@ -2310,9 +2105,8 @@ mod tests {
 
     #[test]
     fn the_grid_lattice_is_globally_anchored_not_corridor_anchored() {
-        // Two queries whose corridors differ by a few world units must
-        // land on the SAME lattice, which is what makes two nearby clicks
-        // produce the same canonical endpoints (§13.1).
+        // Two queries whose corridors differ by a few world units must land on
+        // the same lattice, so two nearby clicks give the same endpoints.
         let f = field_with(vec![]);
         assert_eq!(f.origin_x % f.cell_world, 0);
         assert_eq!(f.origin_y % f.cell_world, 0);
@@ -2387,9 +2181,8 @@ mod tests {
 
     #[test]
     fn a_diagonal_barrier_is_not_hopped_by_the_search() {
-        // Two blocked cells touching only at a corner: an 8-connected
-        // search without corner-cut prevention walks straight between
-        // them. §4.4 calls this "a silent, safety-relevant failure".
+        // Two blocked cells touching only at a corner: an 8-connected search
+        // without corner-cut prevention walks straight between them.
         let f = field_with(vec![]);
         let mut f = f;
         let mid = (f.cols as i32 / 2, f.rows as i32 / 2);
@@ -2433,15 +2226,9 @@ mod tests {
         );
     }
 
-    /// The bug this guards against: an 8-connected step count is a
-    /// Chebyshev bound, not a Euclidean one. A radius wide enough to
-    /// reach a walkable cell only in a DIAGONAL direction must reject a
-    /// cell that is that same step count away but in an ORTHOGONAL
-    /// direction beyond the true radius — the two are not
-    /// interchangeable once `sqrt(2)` enters, and accepting the diagonal
-    /// case while getting the orthogonal one right (or vice versa) would
-    /// mean the true ground-distance gate, not the step count, is what's
-    /// actually doing the work.
+    /// The radius is a true ground distance, not a step count: a diagonal
+    /// neighbour is one step away but `sqrt(2)` cells off, so it must be
+    /// rejected at a radius of one cell and accepted at its true distance.
     #[test]
     fn the_grace_radius_is_ground_distance_not_chebyshev_steps() {
         let mut f = field_with(vec![]);
@@ -2452,20 +2239,18 @@ mod tests {
         f.flags[id] |= F_HARD;
         let anchor = f.centre_of(mid);
 
-        // A radius of exactly one cell's diagonal (cs * sqrt(2)) reaches
-        // the diagonal neighbour...
+        // A radius of one cell's diagonal (cs * sqrt(2)) reaches the diagonal
+        // neighbour...
         let diagonal_radius = cs * std::f64::consts::SQRT_2;
         assert!(
             nearest_walkable(&f, mid, anchor, diagonal_radius).is_some(),
             "a diagonal neighbour at exactly cs*sqrt(2) must be reachable"
         );
 
-        // ...but a radius of one cell (cs), comfortably short of the
-        // diagonal, must NOT accept that same diagonal neighbour even
-        // though it is one grid step away. Every orthogonal neighbour is
-        // blocked too (the 4-neighbourhood around `mid`), so the only
-        // walkable cells within one step are the four diagonals — all of
-        // them out of true range at radius `cs`.
+        // ...but a radius of one cell (cs) must not accept it, even though it
+        // is one grid step away. Every orthogonal neighbour is blocked too, so
+        // the only walkable cells within one step are the four diagonals, all
+        // out of range at radius `cs`.
         for &(dx, dy) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let (nx, ny) = (mid.0 + dx, mid.1 + dy);
             let id = f.id(nx, ny) as usize;

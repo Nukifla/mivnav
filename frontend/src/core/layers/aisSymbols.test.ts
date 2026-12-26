@@ -1,10 +1,6 @@
 /**
- * The AIS presentation rules — the half of the rendering that can be wrong
- * without looking wrong.
- *
- * No mocks and no DOM: `aisSymbols.ts` is pure by construction, which is what
- * lets this file exist. (bun shares one module registry per run, so a
- * `mock.module` here would leak into every other test file.)
+ * The AIS presentation rules. `aisSymbols.ts` is pure, so there are no mocks
+ * and no DOM here.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -75,9 +71,8 @@ const boat = (patch: Partial<CollisionSettings>): AisSettings =>
   settings({ collision: { ...DEFAULT_COLLISION_SETTINGS, ...patch } });
 
 // The palette every `settings()`-built scene paints in. Icon ids carry the
-// palette as a suffix, and the default palette is `paper2` since uqolozkr —
-// spelling "day" here would compare the default scene against a theme it is
-// not painted in. Tests that mean a SPECIFIC palette still name it.
+// palette as a suffix, so follow the default; tests that mean a specific
+// palette name it.
 const PAL = DEFAULT_SETTINGS.palette;
 
 const KN_TO_MS = 1852 / 3600;
@@ -94,20 +89,16 @@ function distanceNm(a: Position, b: Position): number {
   const h =
     Math.sin(dLat / 2) ** 2 +
     Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLng / 2) ** 2;
-  // Radius in nm on the sphere where 1 arcmin == 1 nm — the navigator's
-  // convention, so this measures the code against how a chart is read.
+  // Radius in nm on the sphere where 1 arcmin == 1 nm, the navigator's
+  // convention.
   return 2 * Math.asin(Math.sqrt(h)) * ((180 * 60) / Math.PI);
 }
 
 /**
- * Assert a distance in nm, within 0.1%.
- *
- * Not slop. `destination()` converts metres on a 6371 km sphere, while a nm is
- * defined as one arcmin of latitude — two spheres that differ by ~0.07%, which
- * is the same convention bias `cpa.ts` names in its `## Projection` section and
- * accepts. It is 12 m in 10 nm, against AIS position noise of 5-10 m and a
- * predictor built from a *reported* course. The tolerance is still three orders
- * of magnitude tighter than any unit or factor error it exists to catch.
+ * Assert a distance in nm, within 0.1%. `destination()` converts metres on a
+ * 6371 km sphere, while a nm is one arcmin of latitude: the two differ by
+ * ~0.07%, a bias `cpa.ts` accepts in its `## Projection` section. Still far
+ * tighter than any unit or factor error this should catch.
  */
 function expectNm(actual: number, expected: number): void {
   expect(Math.abs(actual - expected) / expected).toBeLessThan(0.001);
@@ -125,20 +116,20 @@ function symbolOf(scene: { targets: { features: Feature[] } }): Record<string, u
 
 describe("dayShape — type and status are orthogonal", () => {
   test("a fishing vessel AT ANCHOR shows the anchor ball, not the fishing shape", () => {
-    // The case the whole rule exists for. Ship type says fishing; status says
-    // at anchor. She is not fishing — she is anchored — so she hoists a ball.
+    // Ship type says fishing; status says at anchor. She is anchored, so she
+    // hoists a ball.
     expect(dayShape({ shipTypeId: 30, navStatus: "anchored" })).toBe("anchor");
   });
 
   test("status wins even when it says the mast is empty", () => {
     // A sailing yacht (type 36) motoring in reports "motoring". Promoting her
-    // static type over that would fly a sail she has just dropped.
+    // static type over that would show a sail she has just dropped.
     expect(dayShape({ shipTypeId: 36, navStatus: "motoring" })).toBe("none");
   });
 
   test("ship type is promoted only when the status is missing", () => {
-    // Class B (message 18) carries no navigational status at all, which is
-    // most yachts — without promotion, "an icon for sailing" would never draw.
+    // Class B (message 18) carries no navigational status at all, which is most
+    // yachts, so without promotion the sailing icon would never draw.
     expect(dayShape({ shipTypeId: 36 })).toBe("sailing");
     expect(dayShape({ shipTypeId: 30 })).toBe("fishing");
     expect(dayShape({ shipTypeId: 45 })).toBe("hsc"); // 40-49, OpenCPN's own promotion
@@ -164,20 +155,18 @@ describe("dayShape — type and status are orthogonal", () => {
   });
 
   test("a type that says nothing about activity draws a bare triangle", () => {
-    // A cargo ship's hull does not tell you what she is doing. OpenCPN draws
-    // her a plain triangle too; there is no cargo glyph anywhere in the lineage.
+    // A cargo ship's type does not tell you what she is doing. OpenCPN draws
+    // her a plain triangle too.
     expect(dayShape({ shipTypeId: 70 })).toBe("none");
     expect(dayShape({ shipTypeId: 80 })).toBe("none"); // tanker
     expect(dayShape({})).toBe("none");
   });
 });
 
-describe("the dart body shape — ported from the UI mockup", () => {
-  // The port is pinned to the mockup's literal path so this test IS the diff
-  // against docs/ui-chrome/merged/mockup.html:1596 — `M0,-10 L5.5,7 L0,4 L-5.5,7`.
-  // If someone re-tunes the glyph, they change the mockup and this together, on
-  // purpose; a silent drift from the agreed design fails here.
-  test("is the mockup's four vertices, verbatim", () => {
+describe("the dart body shape", () => {
+  // The dart's vertices are pinned as `M0,-10 L5.5,7 L0,4 L-5.5,7`, so retuning
+  // the glyph has to be deliberate.
+  test("is four vertices", () => {
     expect(HULL_DART).toEqual([
       [0, -10],
       [5.5, 7],
@@ -187,18 +176,17 @@ describe("the dart body shape — ported from the UI mockup", () => {
   });
 
   test("the nose points forward — COG-up before the render rotation", () => {
-    // Forward is −y in the glyph's own frame (MapLibre rotates the whole icon by
-    // heading/COG afterwards). So the nose must be the single most-forward vertex
-    // and must sit on the centreline, or the dart would render off-axis.
+    // Forward is −y in the glyph's own frame (MapLibre rotates the icon by
+    // heading/COG afterwards). The nose must be the single most-forward vertex,
+    // on the centreline, or the dart would render off-axis.
     const minY = Math.min(...HULL_DART.map(([, y]) => y));
     const forward = HULL_DART.filter(([, y]) => y === minY);
     expect(forward).toEqual([[0, -10]]); // unique, and on x = 0
   });
 
   test("it is NOTCHED — a dart, not a plain triangle", () => {
-    // The bottom-centre vertex is pulled UP into the base: its y is above (less
-    // than) the two base corners' y. Remove that inequality and you have an
-    // ordinary isosceles triangle, which is the shape this port exists to change.
+    // The bottom-centre vertex is pulled up into the base: its y is less than
+    // the two base corners' y. Otherwise it is a plain isosceles triangle.
     const [, starboard, notch, port] = HULL_DART;
     expect(notch[0]).toBe(0); // on the centreline
     expect(starboard[1]).toBe(port[1]); // the two base corners share a y
@@ -225,8 +213,7 @@ describe("the dart body shape — ported from the UI mockup", () => {
     // The nose is the topmost pixel (smallest canvas y) and on the box centre.
     expect(nose[0]).toBeCloseTo(s / 2, 6);
     expect(nose[1]).toBe(Math.min(...pts.map(([, y]) => y)));
-    // The transom sits AFT of the fix (below box centre): the reference point is
-    // at the stern, the AIS convention the mockup follows.
+    // The transom sits aft of the fix (below box centre).
     expect(starboard[1]).toBeGreaterThan(s / 2);
     // Symmetry survives the mapping.
     expect(port[0]).toBeCloseTo(s - starboard[0], 6);
@@ -239,14 +226,14 @@ describe("bodyShape — the three sanctioned type-bodies, and the dart for every
   });
 
   test("high-speed craft (ship type 40-49) get the notched house", () => {
-    // The whole 40-49 band OpenCPN already promotes to NavStatus HSC.
+    // The whole 40-49 band, which OpenCPN also promotes to NavStatus HSC.
     expect(bodyShape({ shipTypeId: 40 })).toBe("hsc-notch");
     expect(bodyShape({ shipTypeId: 45 })).toBe("hsc-notch");
     expect(bodyShape({ shipTypeId: 49 })).toBe("hsc-notch");
   });
 
   test("a SAR aircraft (MMSI 111 production) gets the helicopter", () => {
-    // AIS message 9 — the only reliable signal for a SAR aircraft (it carries no
+    // AIS message 9, the only reliable signal for a SAR aircraft (it carries no
     // ship type). 111MIDXXX; see mmsi.ts.
     expect(bodyShape({ mmsi: "111219123" })).toBe("sar-heli");
   });
@@ -256,8 +243,8 @@ describe("bodyShape — the three sanctioned type-bodies, and the dart for every
   });
 
   test("a commercial / cargo-tanker vessel (ship type 70-89) gets the house", () => {
-    // The user's second named type-body: a boxy hull that reads as commercial
-    // traffic. Cargo (70-79) and tanker (80-89) share it.
+    // A boxy hull that reads as commercial traffic, shared by cargo (70-79) and
+    // tanker (80-89).
     expect(bodyShape({ shipTypeId: 70 })).toBe("house");
     expect(bodyShape({ shipTypeId: 79 })).toBe("house");
     expect(bodyShape({ shipTypeId: 80 })).toBe("house");
@@ -281,15 +268,15 @@ describe("bodyShape — the three sanctioned type-bodies, and the dart for every
 });
 
 describe("overlayShape — a body suppresses only the day shape it would repeat", () => {
-  test("a leaf under sail shows NO overlay — the leaf is the sail", () => {
-    // Type 36 with no status promotes to the sailing mainsail; on a leaf that
+  test("a leaf under sail shows no overlay — the leaf is the sail", () => {
+    // Type 36 with no status promotes to the mainsail shape; on a leaf that
     // would be the sail drawn twice, so it is dropped.
     expect(dayShape({ shipTypeId: 36 })).toBe("sailing");
     expect(overlayShape({ shipTypeId: 36 }, "leaf")).toBe("none");
   });
 
   test("a leaf AT ANCHOR still shows the anchor ball — the safety shape survives", () => {
-    // She is a sailing vessel AND she is anchored; the second fact is the one a
+    // She is a sailing vessel and she is anchored; the second fact is the one a
     // mariner acts on, so it is kept over the leaf.
     expect(overlayShape({ shipTypeId: 36, navStatus: "anchored" }, "leaf")).toBe("anchor");
   });
@@ -332,7 +319,7 @@ describe("dayShapePrims — the shared day-shape geometry", () => {
     expect(dayShapePrims("draught", SHAPE_PX)[0]).toHaveProperty("rect");
     expect(dayShapePrims("fishing", SHAPE_PX).every((p) => "poly" in p)).toBe(true);
     expect(dayShapePrims("hsc", SHAPE_PX).every((p) => "poly" in p)).toBe(true);
-    // The sail is the one non-primitive glyph — a quadratic path.
+    // The sail is the one non-primitive glyph: a quadratic path.
     expect(dayShapePrims("sailing", SHAPE_PX)[0]).toHaveProperty("path");
   });
 
@@ -411,19 +398,17 @@ describe("the type-body glyphs — geometry", () => {
     for (const body of ["hsc-notch", "sar-heli", "house"] as const) {
       expect(JSON.stringify(bodyPoints(body, s))).not.toBe(dart);
     }
-    // The leaf is a curved LEAF/teardrop, described by cubic Béziers rather than
-    // a polygon: its starboard beam (segment 2's end) sits at a different point
-    // than the dart's starboard base corner, so the two are a genuinely
-    // different shape, not just a relabelling.
+    // The leaf is a teardrop of cubic Béziers, not a polygon: its starboard
+    // beam (segment 2's end) sits at a different point than the dart's
+    // starboard base corner.
     expect(leafPoints(s).segments[2][2]).not.toEqual(hullDartPoints(s)[1]);
   });
 
   test("the leaf is a slender drop: pointed bow forward, a rounded stern aft", () => {
-    // A pointed-bow water-drop: tapering to a POINT at the bow (forward, −y),
-    // ROUNDED/bulbous at the stern (aft, +y) — fore-aft ASYMMETRIC, and that
-    // asymmetry IS the heading cue this glyph carries. The sharp tip leads.
+    // A water-drop: a point at the bow (forward, −y), rounded at the stern
+    // (aft, +y). That fore-aft asymmetry is the glyph's heading cue.
 
-    // The bow is the forward point, on the centreline at −y — the sharp tip.
+    // The bow is the forward point, on the centreline at −y.
     expect(LEAF.bow[0]).toBe(0);
     expect(LEAF.bow[1]).toBeLessThan(0);
 
@@ -444,19 +429,19 @@ describe("the type-body glyphs — geometry", () => {
     expect(portBeam[0]).toBe(-stbdBeam[0]);
     expect(portBeam[1]).toBe(stbdBeam[1]);
 
-    // Slender: taller than wide — the bow reach (|y|) exceeds the beam (|x|).
+    // Slender: the bow reach (|y|) exceeds the beam (|x|).
     expect(Math.abs(LEAF.bow[1])).toBeGreaterThan(stbdBeam[0]);
 
     const s = 26;
     const { bow, segments } = leafPoints(s);
     // The bow tip is the topmost pixel (smallest canvas y) and the aft tip the
-    // bottommost — the point leads, the rounded end trails.
+    // bottommost.
     const aft = segments[1][2];
     expect(bow[1]).toBeLessThan(aft[1]);
     expect(aft[0]).toBeCloseTo(s / 2, 6); // aft tip on the box centre
     expect(bow[0]).toBeCloseTo(s / 2, 6); // bow on the box centre
-    // The beam is AFT of amidships — down at the bulb, not at mid-length — which
-    // is what makes the drop bulge aft and taper forward. Port mirrors starboard.
+    // The beam is aft of amidships, which makes the drop bulge aft and taper
+    // forward. Port mirrors starboard.
     const beamStbd = segments[2][2];
     const beamPort = segments[0][2];
     expect(beamStbd[1]).toBeGreaterThan((bow[1] + aft[1]) / 2);
@@ -480,8 +465,8 @@ describe("the type-body glyphs — geometry", () => {
   });
 
   test("the HSC body is the tanker house pentagon with a V-slot notched into the stern", () => {
-    // One outline, six vertices — the cargo house (a pointed bow over a boxy
-    // hull) plus one extra vertex where the transom is cut forward.
+    // One outline, six vertices: the cargo house (a pointed bow over a boxy
+    // hull) plus one vertex where the transom is cut forward.
     expect(HSC_NOTCH).toHaveLength(1);
     const outline = HSC_NOTCH[0];
     expect(outline).toHaveLength(6);
@@ -491,39 +476,38 @@ describe("the type-body glyphs — geometry", () => {
     expect(outline.filter(([, y]) => y === minY)).toEqual([[0, -10]]);
     expect(minY).toBe(Math.min(...HULL_DART.map(([, y]) => y)));
     // Boxy like the house: two vertices share the max x (a straight starboard
-    // side) and their mirror shares the min x — parallel sides, not a taper.
+    // side) and their mirror shares the min x.
     const maxX = Math.max(...outline.map(([x]) => x));
     const starboard = outline.filter(([x]) => x === maxX);
     expect(starboard.length).toBeGreaterThanOrEqual(2);
-    // The SIGNATURE: a V-slot in the stern. The two quarters sit at the aftmost y
-    // (max y) and mirror across the centreline; BETWEEN them on the centreline is
-    // the notch vertex, pulled FORWARD (smaller y). This `[0, 5]` vertex is what
-    // tells the express hull apart from the plain cargo house's flat transom.
+    // A V-slot in the stern: the two quarters sit at the aftmost y and mirror
+    // across the centreline, with the `[0, 5]` notch vertex between them pulled
+    // forward. That vertex tells the express hull apart from the cargo house's
+    // flat transom.
     expect(outline).toContainEqual([0, 5]);
     const maxY = Math.max(...outline.map(([, y]) => y));
     const quarters = outline.filter(([, y]) => y === maxY);
     expect(quarters).toHaveLength(2); // the two stern corners
     expect(quarters.map(([x]) => x).sort((a, b) => a - b)).toEqual([-maxX, maxX]); // mirrored
-    // The stern-centreline vertex sits FORWARD of the quarters — a V cut INTO the
-    // transom, not a point hanging off the back.
+    // The stern-centreline vertex sits forward of the quarters: a V cut into
+    // the transom, not a point off the back.
     const sternCentre = outline.find(([x, y]) => x === 0 && y > 0) as [number, number];
     expect(sternCentre[1]).toBeLessThan(maxY);
   });
 
   test("the house is a pentagon: a pointed bow over a square, boxy hull", () => {
-    // One outline, five vertices — a rectangle with a pointed top.
+    // One outline, five vertices: a rectangle with a pointed top.
     expect(HOUSE).toHaveLength(1);
     const outline = HOUSE[0];
     expect(outline).toHaveLength(5);
-    // The bow apex is the single most-forward vertex, on the centreline, and at
-    // |y| = 10 like the dart's and leaf's nose so all bodies share a scale.
+    // The bow apex is the single most-forward vertex, on the centreline, at |y|
+    // = 10 like the other bodies so all share a scale.
     const minY = Math.min(...outline.map(([, y]) => y));
     expect(outline.filter(([, y]) => y === minY)).toEqual([[0, -10]]);
     expect(minY).toBe(Math.min(...HULL_DART.map(([, y]) => y)));
-    // The hull is BOXY: two vertices share the max x (a straight starboard side)
-    // and their mirror shares the min x — parallel sides, not a taper. And the
-    // transom is SQUARE: the two aftmost corners share a y and mirror across the
-    // centreline, unlike the dart's single notch vertex.
+    // Boxy: two vertices share the max x (a straight starboard side) and their
+    // mirror shares the min x. The transom is square: the two aftmost corners
+    // share a y and mirror across the centreline.
     const maxX = Math.max(...outline.map(([x]) => x));
     const starboard = outline.filter(([x]) => x === maxX);
     expect(starboard.length).toBeGreaterThanOrEqual(2); // a parallel side, not a point
@@ -534,8 +518,7 @@ describe("the type-body glyphs — geometry", () => {
   });
 
   test("the SAR helicopter is a nose-forward fuselage under a crossed rotor", () => {
-    // Fuselage first, then two rotor blades — the crossed "×" that reads as a
-    // helicopter from above.
+    // Fuselage first, then two crossed rotor blades.
     expect(SAR_HELI).toHaveLength(3);
     const [fuselage, blade1, blade2] = SAR_HELI;
     expect(fuselage[0]).toEqual([0, -8]); // nose on the centreline, forward
@@ -564,7 +547,7 @@ describe("the helicopter rotor spins — the airframe does not", () => {
   test("the rotor angle moves the blades but never the fuselage", () => {
     const rest = sarHeliSubpaths(0);
     const turned = sarHeliSubpaths(37);
-    // Fuselage (subpath 0) is byte-for-byte identical: only the blades turn.
+    // Fuselage (subpath 0) is identical: only the blades turn.
     expect(turned[0]).toEqual(rest[0]);
     // Both blades have moved.
     expect(turned[1]).not.toEqual(rest[1]);
@@ -573,8 +556,8 @@ describe("the helicopter rotor spins — the airframe does not", () => {
 
   test("a half turn brings the two-blade rotor back onto itself", () => {
     // The rotor has 180° symmetry (two blades), so a 180° turn draws the same
-    // pair of blades — which is why the size is taken over just a half-turn. The
-    // vertices come back reordered, so compare the two blades as a point set.
+    // pair, which is why the size is taken over a half-turn. The vertices come
+    // back reordered, so compare the two blades as a point set.
     const bladeSet = (deg: number): string[] =>
       [...sarHeliSubpaths(deg)[1], ...sarHeliSubpaths(deg)[2]]
         .map(([x, y]) => `${x.toFixed(6)},${y.toFixed(6)}`)
@@ -583,8 +566,8 @@ describe("the helicopter rotor spins — the airframe does not", () => {
   });
 
   test("the spinning rotor never leaves the box, at any angle", () => {
-    // The reason the reach is taken over a whole revolution: a blade swung
-    // vertical reaches farther than the rest pose, and must still fit.
+    // A blade swung vertical reaches farther than the rest pose, and must still
+    // fit.
     const s = 26;
     for (let deg = 0; deg < 180; deg += 5) {
       for (const sp of bodyPoints("sar-heli", s, deg)) {
@@ -618,7 +601,7 @@ describe("the type-body reaches the scene's icon", () => {
     expect(props.shape).toBeUndefined();
   });
 
-  test("an anchored sailing vessel keeps its leaf body AND its anchor overlay", () => {
+  test("an anchored sailing vessel keeps its leaf body and its anchor overlay", () => {
     const scene = buildAisScene(own, [target({ shipTypeId: 36, navStatus: "anchored" })], settings());
     const props = symbolOf(scene);
     expect(props.icon).toBe(hullIcon("unknown", PAL, "leaf"));
@@ -641,9 +624,8 @@ describe("the type-body reaches the scene's icon", () => {
   });
 
   test("a cargo/tanker draws the house body — and is still risk-coloured", () => {
-    // The house is a VESSEL body: it stays in the risk/CPA path, unlike the
-    // fixed-colour stations. Here, unassessable, so grey — but a grey HOUSE, not
-    // a grey dart.
+    // The house is a vessel body, so it stays in the risk/CPA path, unlike the
+    // fixed-colour stations. Unassessable here, so a grey house.
     const scene = buildAisScene(own, [target({ shipTypeId: 74 })], settings());
     const props = symbolOf(scene);
     expect(props.icon).toBe(hullIcon("unknown", PAL, "house"));
@@ -680,9 +662,9 @@ describe("stationSymbol — the non-vessel classes, from the MMSI grammar", () =
     expect(stationSymbol({ mmsi: "974315123" })).toBe("sart"); // EPIRB-AIS
   });
 
-  test("a ship, a SAR aircraft, and an absent MMSI are NOT stations", () => {
-    // A plain ship flows through bodyShape; the SAR aircraft is a MOVING target
-    // (the sar-heli body) and deliberately stays a vessel, not a fixed station.
+  test("a ship, a SAR aircraft, and an absent MMSI are not stations", () => {
+    // A plain ship flows through bodyShape; the SAR aircraft is a moving target
+    // (the sar-heli body), not a fixed station.
     expect(stationSymbol({ mmsi: "219000001" })).toBeUndefined();
     expect(stationSymbol({ mmsi: "111219123" })).toBeUndefined();
     expect(stationSymbol({})).toBeUndefined();
@@ -719,7 +701,7 @@ describe("the station glyphs — geometry", () => {
     // Mast vertical on the centreline.
     expect(mast[0][0]).toBe(0);
     expect(mast[1][0]).toBe(0);
-    // The two arms fork from the SAME point and mirror across the centreline.
+    // The two arms fork from the same point and mirror across the centreline.
     expect(rightArm[0]).toEqual(leftArm[0]);
     expect(rightArm[1][0]).toBe(-leftArm[1][0]);
     expect(rightArm[1][1]).toBe(leftArm[1][1]);
@@ -735,7 +717,7 @@ describe("the station glyphs — geometry", () => {
     // Each diagonal passes through the origin (its endpoints are negatives).
     expect(a[0]).toEqual([-a[1][0], -a[1][1]]);
     expect(b[0]).toEqual([-b[1][0], -b[1][1]]);
-    // Two different diagonals — a real X, not one line drawn twice.
+    // Two different diagonals: an X, not one line drawn twice.
     expect(JSON.stringify(a)).not.toBe(JSON.stringify(b));
   });
 
@@ -800,9 +782,9 @@ describe("stations render outside the risk/CPA machinery", () => {
     expect(stationsOf(scene)[0].properties?.icon).toBe(stationIcon("sart", PAL));
   });
 
-  test("an AtoN on a dangerous geometry is STILL never risk-coloured and never in the CPA figure", () => {
-    // The heart of it. Give the AtoN a closing course — if it flowed through the
-    // vessel path it would go red and hang a CPA line. It must do neither.
+  test("an AtoN on a dangerous geometry is still never risk-coloured and never in the CPA figure", () => {
+    // An AtoN with a closing course. Through the vessel path it would go red
+    // and get a CPA line; it must do neither.
     const danger: Vessel = {
       lng: 0.2 * NM_TO_LAT,
       lat: 2 * NM_TO_LAT,
@@ -836,7 +818,7 @@ describe("predictor — length is SOG x time", () => {
     expectNm(distanceNm([v.lng, v.lat], end!), 3);
   });
 
-  test("the default is half an hour, as the boat runs it", () => {
+  test("the default is half an hour", () => {
     expect(DEFAULT_SETTINGS.predictorMinutes).toBe(30);
   });
 
@@ -849,7 +831,7 @@ describe("predictor — length is SOG x time", () => {
 
   test("it runs along COG, not heading — they are different lines", () => {
     // 6 kn due east over the ground while pointing north: the predictor goes
-    // east. This is the whole reason both lines are drawn.
+    // east. This is why both lines are drawn.
     const v: Vessel = { lng: 0, lat: 0, cogDeg: 90, headingDeg: 0, sogMs: 6 * KN_TO_MS };
     const end = predictorEnd(v, 60)!;
     expect(end[0]).toBeGreaterThan(0); // east
@@ -877,15 +859,15 @@ describe("dead-reckoned ghost — where the target should be now", () => {
   test("runs forward along COG at SOG by the elapsed time — 10 kn x 60 s", () => {
     const g = ghostPosition({ ...base, receivedAtMs: RECEIVED }, now(60_000));
     expect(g).toBeDefined();
-    // 10 kn for 60 s = 1/6 nm, and it must be to the EAST (cog 90), not north.
+    // 10 kn for 60 s = 1/6 nm, to the east (cog 90), not north.
     expectNm(distanceNm([base.lng, base.lat], g!), 10 / 60);
     expect(g![0]).toBeGreaterThan(base.lng); // east
     expect(g![1]).toBeCloseTo(base.lat, 4); // not north
   });
 
   test("the ghost distance is the predictor's, per unit time (same geodesy)", () => {
-    // 5 min of ghost age must reach exactly where a 5-min predictor points —
-    // both are last-posn + COG*SOG*t, so they cannot disagree.
+    // 5 min of ghost age must reach exactly where a 5-min predictor points:
+    // both are last-posn + COG*SOG*t.
     const g = ghostPosition({ ...base, receivedAtMs: RECEIVED }, now(5 * 60_000))!;
     const p = predictorEnd(base as Vessel, 5)!;
     expect(g[0]).toBeCloseTo(p[0], 9);
@@ -930,7 +912,7 @@ describe("dead-reckoned ghost — where the target should be now", () => {
     const ghosts = only(on.targets.features, KIND.ghost);
     expect(ghosts).toHaveLength(1);
     // Same hull icon as the solid target (body + risk colour + palette), faded
-    // only by the layer's opacity — so a ghost is that same ship, translucent.
+    // only by the layer's opacity.
     const solid = symbolOf(on);
     expect(ghosts[0].properties?.icon).toBe(solid.icon);
     expect(ghosts[0].properties?.rotation).toBe(solid.rotation);
@@ -979,8 +961,10 @@ describe("heading stick — a direction, not a length", () => {
 
 describe("risk colouring", () => {
   const own: Vessel = { lng: 0, lat: 0, cogDeg: 0, sogMs: 0 };
-  /** A target `nm` north and `offsetNm` east, steaming due south at 12 kn — so
-   * it passes `offsetNm` away from us, `nm / 12` hours from now. */
+  /**
+   * A target `nm` north and `offsetNm` east, steaming due south at 12 kn, so it
+   * passes `offsetNm` away from us, `nm / 12` hours from now.
+   */
   const closing = (nm: number, offsetNm: number): Vessel => ({
     lng: offsetNm * NM_TO_LAT,
     lat: nm * NM_TO_LAT,
@@ -1025,7 +1009,7 @@ describe("risk colouring", () => {
     // and no collision figure to go with it
     expect(only(scene.cpa.features, KIND.cpa)).toHaveLength(0);
 
-    // Even with the rings opened wide enough to swallow it.
+    // Even with the rings wide enough to include it.
     const greedy = buildAisScene(own, [receding], boat({ danger_nm: 10, horizon_min: 60 }));
     expect(symbolOf(greedy).icon).not.toBe(hullIcon("red", PAL));
     expect(symbolOf(greedy).icon).toBe(hullIcon("green", PAL));
@@ -1035,7 +1019,7 @@ describe("risk colouring", () => {
     const target = closing(2, 0.9); // CPA 0.9 nm, TCPA 10 min
 
     test("widening the danger ring turns the same target red", () => {
-      // Same boat, same geometry, same instant — only the setting differs.
+      // Same boat, same geometry, same instant; only the setting differs.
       expect(symbolOf(buildAisScene(own, [target], settings())).icon).toBe(hullIcon("yellow", PAL));
       expect(symbolOf(buildAisScene(own, [target], boat({ danger_nm: 1.5 }))).icon).toBe(
         hullIcon("red", PAL),
@@ -1102,19 +1086,17 @@ describe("risk colouring", () => {
   test("switching risk colour off makes every target one neutral colour", () => {
     const scene = buildAisScene(own, [closing(2, 0.2)], settings({ showAisRisk: false }));
     expect(symbolOf(scene).icon).toBe(hullIcon("off", PAL));
-    // ...but the collision figure STAYS. Colour and the CPA line are orthogonal:
-    // per-device `showAisRisk` owns the hull colour, the boat's mode (default
-    // "tell") owns the line. Turning colour off is not the same as going quiet
-    // — that is a separate control, tested in "CPA mode gates the collision line" below.
+    // The collision figure stays: per-device `showAisRisk` owns the hull
+    // colour, the boat's mode (default "tell") owns the line. See "CPA mode
+    // gates the collision line" below.
     expect(only(scene.cpa.features, KIND.cpa).length).toBeGreaterThan(0);
   });
 });
 
 describe("CPA mode gates the collision line", () => {
   const own: Vessel = { lng: 0, lat: 0, cogDeg: 0, sogMs: 0 };
-  // A target that will pass close, soon — red under the default thresholds, so
-  // it is exactly the one that draws the collision figure. Same geometry as the
-  // "risk colouring" red case; only the boat's mode moves.
+  // A target that will pass close, soon: red under the default thresholds, so
+  // it draws the collision figure. Only the boat's mode changes here.
   const red: Vessel = {
     lng: 0.2 * NM_TO_LAT,
     lat: 2 * NM_TO_LAT,
@@ -1124,7 +1106,7 @@ describe("CPA mode gates the collision line", () => {
 
   test("off — no collision line, even for a red target", () => {
     const scene = buildAisScene(own, [red], boat({ mode: "off" }));
-    // Still red, still drawn as a target — only the line is gone.
+    // Still red, still drawn as a target; only the line is gone.
     expect(symbolOf(scene).icon).toBe(hullIcon("red", PAL));
     expect(only(scene.cpa.features, KIND.cpa)).toHaveLength(0);
     expect(only(scene.cpa.features, KIND.cpaPoint)).toHaveLength(0);
@@ -1169,7 +1151,8 @@ describe("risk 'unknown' — never green, never safe-looking", () => {
 
   test("a vessel holding station alongside is unknown, not green", () => {
     // Identical course and speed: no relative motion, so there is no closest
-    // approach in time. cpa.ts refuses to answer; we must not paint it safe.
+    // approach in time. cpa.ts refuses to answer, and it must not be painted
+    // safe.
     const parallel: Vessel = { lng: 0.001, lat: 0.001, cogDeg: 90, sogMs: 5 };
     const alongside: Vessel = { lng: 0, lat: 0, cogDeg: 90, sogMs: 5 };
     const scene = buildAisScene(alongside, [parallel], settings());
@@ -1182,18 +1165,17 @@ describe("risk 'unknown' — never green, never safe-looking", () => {
   });
 
   test("a ghost — non-finite position — is dropped, not drawn at null island", () => {
-    // The colour was never the bug: cpa.ts validates positions, so a ghost
-    // already scored `unknown`. The geometry was. [NaN, NaN] serialises to
-    // [null, null] through setData — corrupt GeoJSON, and the cost is not the
-    // ghost but every other target in the same collection.
+    // cpa.ts validates positions, so a target without one scores `unknown`. The
+    // geometry must be dropped too: [NaN, NaN] serialises to [null, null]
+    // through setData, corrupt GeoJSON that can cost every other target in the
+    // collection.
     const ghost: Vessel = { lng: NaN, lat: NaN, cogDeg: 180, sogMs: 6 };
     const scene = buildAisScene(own, [ghost], settings());
     expect(scene.targets.features).toHaveLength(0);
   });
 
   test("a ghost never takes the red target down with it", () => {
-    // The whole reason the filter exists. One unplaceable vessel in the list
-    // must not cost us the one we needed to see.
+    // One unplaceable vessel must not cost us the others.
     const ghost: Vessel = { lng: NaN, lat: Infinity, cogDeg: 180, sogMs: 6 };
     const danger: Vessel = { lng: 0.2 * NM_TO_LAT, lat: 2 * NM_TO_LAT, cogDeg: 180, sogMs: 12 * KN_TO_MS };
     const scene = buildAisScene(own, [ghost, danger], settings());
@@ -1202,8 +1184,7 @@ describe("risk 'unknown' — never green, never safe-looking", () => {
   });
 
   test("every coordinate in the scene is a real number", () => {
-    // The property that matters, asserted directly rather than via a shape:
-    // nothing non-finite may reach setData, from any vessel, by any path.
+    // Nothing non-finite may reach setData, from any vessel, by any path.
     const scene = buildAisScene(own, [
       { lng: NaN, lat: NaN, cogDeg: 180, sogMs: 6 },
       { lng: 0.2 * NM_TO_LAT, lat: 2 * NM_TO_LAT, cogDeg: 180, sogMs: 12 * KN_TO_MS },
@@ -1221,9 +1202,8 @@ describe("risk 'unknown' — never green, never safe-looking", () => {
   });
 
   test("an own ship with no fix makes every target unknown, and draws no own ship", () => {
-    // Own ship is the other half: unplaceable own ship means nothing can be
-    // assessed against it. Grey, not green — and no own-ship symbol at [null,
-    // null] either.
+    // Unplaceable own ship means nothing can be assessed against it: grey, not
+    // green, and no own-ship symbol at [null, null] either.
     const ghostSelf: Vessel = { lng: NaN, lat: NaN, cogDeg: 0, sogMs: 5 };
     const scene = buildAisScene(ghostSelf, [{ lng: 0.01, lat: 0.01, cogDeg: 180, sogMs: 6 }], settings());
     expect(scene.own.features).toHaveLength(0);
@@ -1252,7 +1232,7 @@ describe("the collision figure", () => {
     expect(line).toBeDefined();
     const coords = (line.geometry as LineString).coordinates;
     expect(coords).toHaveLength(2);
-    // The line's length IS the miss distance — that is what makes it worth drawing.
+    // The line's length is the miss distance.
     expect(distanceNm(coords[0], coords[1])).toBeLessThan(DEFAULT_COLLISION_SETTINGS.danger_nm);
     // Neither end is where the boats are now: both were run forward to the CPA.
     expect(distanceNm(coords[0], [own.lng, own.lat])).toBeGreaterThan(0.1);
@@ -1272,10 +1252,10 @@ describe("the collision figure", () => {
     expect(only(scene.cpa.features, KIND.cpaPoint)).toHaveLength(0);
   });
 
-  test("the CPA figure lives in the `cpa` collection, NOT the target source", () => {
-    // The split that stops the ~73-feature target source being re-parsed at GPS
-    // rate: the collision figure is redrawn every own-ship fix, so it must not
-    // ride the target source. The red target's hull still IS in `targets`.
+  test("the CPA figure lives in the `cpa` collection, not the target source", () => {
+    // The collision figure is redrawn every own-ship fix, so it must not ride
+    // the big target source, which would then be re-parsed at GPS rate. The red
+    // target's hull is still in `targets`.
     const target: Vessel = { lng: 2 * NM_TO_LAT, lat: 1 * NM_TO_LAT, cogDeg: 270, sogMs: 12 * KN_TO_MS };
     const scene = buildAisScene(own, [target], settings());
     expect(symbolOf(scene).icon).toBe(hullIcon("red", PAL)); // hull stays in targets
@@ -1288,21 +1268,21 @@ describe("the collision figure", () => {
   });
 
   test("an own-ship-only move leaves the target collection byte-identical", () => {
-    // The heart of the optimisation, as a property. Own ship moves (a GPS tick)
-    // while the target stays put and stays red: the target source's JSON is
-    // UNCHANGED — so scenePush's dedup skips its `setData` and MapLibre reparses
-    // none of the 73 — while the CPA figure (own-ship-dependent) DOES change.
+    // Own ship moves (a GPS tick) while the target stays put and stays red: the
+    // target source's JSON is unchanged, so scenePush's dedup skips its
+    // `setData`, while the CPA figure (which depends on own ship) does change.
     const target: Vessel = { lng: 2 * NM_TO_LAT, lat: 1 * NM_TO_LAT, cogDeg: 270, sogMs: 12 * KN_TO_MS };
     const before = buildAisScene(own, [target], settings());
     const ownMoved: Vessel = { ...own, lat: 0.001 * NM_TO_LAT }; // nudged north
     const after = buildAisScene(ownMoved, [target], settings());
 
-    // Both still red — no risk flip to muddy the comparison.
+    // Both still red, so no risk flip affects the comparison.
     expect(symbolOf(before).icon).toBe(hullIcon("red", PAL));
     expect(symbolOf(after).icon).toBe(hullIcon("red", PAL));
-    // The target collection did not change at all — this is what dedup skips on.
+    // The target collection did not change at all, so the dedup skips it.
     expect(JSON.stringify(after.targets)).toBe(JSON.stringify(before.targets));
-    // The CPA figure DID change — both boats ran forward from a new own position.
+    // The CPA figure did change: both boats ran forward from a new own
+    // position.
     expect(JSON.stringify(after.cpa)).not.toBe(JSON.stringify(before.cpa));
   });
 });
@@ -1339,23 +1319,15 @@ describe("the scene as a whole", () => {
 });
 
 /**
- * The palette reaching the targets — the bug this half of the file exists for.
- *
- * On a night chart the AIS targets were the brightest thing on the screen by a
- * wide margin: white halos and a day-pinned label colour, both hard-coded, on
- * an otherwise properly dark chart. The fix is that the *halo* follows the
- * palette while the *risk colours* do not, and both halves are pinned here —
- * the second one at least as firmly as the first, because dimming a red target
- * into a tasteful night palette would be a safety regression, and it is exactly
- * the kind of tasteful that a future reskin would think it was fixing.
+ * The palette reaches the targets: the halo and label colour follow it, so a
+ * night chart has no white halos. The risk colours do not: dimming a red target
+ * to match a dark theme would be a safety regression.
  */
 describe("the palette reaches the targets", () => {
   const named = (): Vessel => ({ lng: 0, lat: 0, cogDeg: 0, sogMs: 3, name: "SÆRIMNER" });
   const own: Vessel = { lng: 0, lat: 0, cogDeg: 0, sogMs: 0 };
 
-  /** WCAG relative luminance — "how much light does this throw at the eye".
-   *  Notation via the production parser: the theme tables are `#rrggbb` since
-   *  task zrtxyypv, and what is measured here is light, not format. */
+  /** WCAG relative luminance: how much light a colour throws at the eye. */
   function luminance(css: string): number {
     const rgb = s52ColourToRgb(css);
     if (!rgb) throw new Error(`unparsed colour: ${css}`);
@@ -1367,8 +1339,8 @@ describe("the palette reaches the targets", () => {
   }
 
   test("the halo inverts: bright on day, dark at night", () => {
-    // The bug, as a number. The day halo is nearly white and should stay that
-    // way; the night halo has to be dark or it *is* the glare.
+    // The day halo is nearly white; the night halo has to be dark or it is the
+    // glare.
     expect(luminance(symbolColors("day").uiHalo)).toBeGreaterThan(0.5);
     expect(luminance(symbolColors("night").uiHalo)).toBeLessThan(0.01);
     expect(luminance(symbolColors("dusk").uiHalo)).toBeLessThan(0.01);
@@ -1376,7 +1348,7 @@ describe("the palette reaches the targets", () => {
 
   test("the foreground inverts with it, so the pair never collapses", () => {
     // Day: dark ink on a light halo. Night: light ink on a dark one. If these
-    // ever moved the same way the symbol would vanish into its own halo.
+    // moved the same way the symbol would vanish into its own halo.
     for (const palette of ["day", "dusk", "night"] as const) {
       const { ui, uiHalo } = symbolColors(palette);
       const gap = Math.abs(luminance(ui) - luminance(uiHalo));
@@ -1391,8 +1363,8 @@ describe("the palette reaches the targets", () => {
   });
 
   test("a red target is still literally red at night — the safety rule", () => {
-    // Not "reddish", not "the night table's LITRD" (which is rgb(59,17,10), a
-    // dark brown). The alarm colour does not have a night column, on purpose.
+    // Not the night table's LITRD (rgb(59,17,10), a dark brown): the alarm
+    // colour deliberately has no night column.
     const collision: Vessel = { lng: 0, lat: 2 * NM_TO_LAT, cogDeg: 180, sogMs: 12 * KN_TO_MS };
     for (const palette of ["day", "dusk", "night"] as const) {
       const scene = buildAisScene(own, [collision], settings({ palette }));
@@ -1405,8 +1377,7 @@ describe("the palette reaches the targets", () => {
   });
 
   test("the whole risk ladder is palette-independent", () => {
-    // The colours a mariner acts on. If a reskin ever makes this fail, the
-    // reskin is wrong.
+    // The colours a mariner acts on. A theme must not change them.
     expect(RISK_COLORS).toEqual({
       green: AIS_COLORS.green,
       yellow: AIS_COLORS.yellow,
@@ -1427,7 +1398,7 @@ describe("the palette reaches the targets", () => {
     expect(day.haloColor).toBe(symbolColors("day").uiHalo);
     expect(night.textColor).toBe(symbolColors("night").ui);
     expect(night.haloColor).toBe(symbolColors("night").uiHalo);
-    // the actual regression: a white halo behind the name at night
+    // no white halo behind the name at night
     expect(luminance(String(night.haloColor))).toBeLessThan(0.01);
   });
 
@@ -1461,7 +1432,8 @@ describe("the palette reaches the targets", () => {
 });
 
 describe("vesselColors: a theme may dim the vessel ladder, never reorder it", () => {
-  // User: AIS targets and own boat "way too bright and not night theme at all".
+  // A theme with a `vessels` table dims targets and own ship; one without keeps
+  // the fixed colours.
   test("a theme without `vessels` keeps the fixed AIS_COLORS ladder", () => {
     expect(vesselColors("day")).toBe(AIS_COLORS);
     expect(riskColor("day", "red")).toBe(AIS_COLORS.red);

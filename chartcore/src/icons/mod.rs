@@ -5,17 +5,15 @@
 //! `scripts/draw_icons.py`), painted in the colours a chart asks for
 //! ([`recolor`]) and stacked into whole marks ([`composite`]).
 //!
-//! [`resolve`] closes the loop with `derive::aton`, which emits symbol names
-//! in exactly this addressing:
+//! [`resolve`] understands the symbol names `derive::aton` emits:
 //!
 //! * `PREFIX/shape/colpat/colour[,colour...]` (`PREFIX` one of `BOYSHP`,
-//!   `BCNSHP`, `TOPSHP`) — raw S-57 attribute values, resolved against
+//!   `BCNSHP`, `TOPSHP`): raw S-57 attribute values, resolved against
 //!   [`catalog`]'s shape table.
-//! * `<icon>/<colourword>` (`sphere/red`, `flag/generic`) — one colour,
-//!   by word. `generic` means a real
-//!   colour for `light`/`floodlight` but "no colour" for everything else
-//!   (see `palette` module doc).
-//! * A bare name (`withy-starboard`, `pilpnt`, …) — a fixed, non-parametric
+//! * `<icon>/<colourword>` (`sphere/red`, `flag/generic`): one colour, by
+//!   word. `generic` is a real colour for `light`/`floodlight` but "no
+//!   colour" for everything else.
+//! * A bare name (`withy-starboard`, `pilpnt`, …): a fixed, non-parametric
 //!   base icon, passed through [`recolor::normalize`] unchanged.
 
 pub mod catalog;
@@ -30,8 +28,8 @@ use std::fmt;
 pub use recolor::RecolorError;
 
 /// Which colour surface an icon renders onto. [`ColourMode::Roles`] bakes a
-/// `#fe00XX` sentinel per [`roles`] role for client-side substitution;
-/// strictly OPT-IN (`Day` default) — pinned by `pack`'s day-round-trip test.
+/// `#fe00XX` sentinel per [`roles`] role for client-side substitution; the
+/// default is `Day`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ColourMode {
     #[default]
@@ -44,13 +42,12 @@ pub enum IconError {
     /// `key` doesn't match any of the three address forms `resolve`
     /// understands.
     BadKey(String),
-    /// A bare/word-form name that isn't a drawn base icon at all (not a
-    /// "no artwork for this variant" gap — a genuinely unknown icon name).
+    /// A bare/word-form name that isn't a drawn base icon at all (not merely a
+    /// variant without artwork).
     UnknownIcon(String),
     Recolor(RecolorError),
-    /// [`composite::stack`] was called with no [`composite::Role::Base`]
-    /// layer — every other layer places relative to the base's own pivot,
-    /// so there is nothing to place them against.
+    /// [`composite::stack`] was called with no [`composite::Role::Base`] layer,
+    /// against which every other layer is placed.
     NoBaseLayer,
 }
 
@@ -73,15 +70,14 @@ impl From<RecolorError> for IconError {
     }
 }
 
-/// Separates a topmark/daymark key from the base-body key whose mast it
-/// rides: `TOPSHP/3/0/0@BOYSHP/3/0/1` (jt task vplwqzmr). See
-/// docs/architecture/icon-key-addressing.md ("OVERLAY_REF_SEP").
+/// Separates a topmark/daymark key from the base-body key whose mast it rides:
+/// `TOPSHP/3/0/0@BOYSHP/3/0/1`. The topmark is drawn on its own map layer, and
+/// its sprite must be padded for that body's mast height and lean.
 pub const OVERLAY_REF_SEP: char = '@';
 
 /// Split a key into its symbol address and its optional reference-body key.
-/// Anything malformed (empty side, a second separator) comes back whole, so
-/// the ordinary resolution path reports it instead of it being silently
-/// half-parsed into an asset lookup.
+/// Anything malformed (empty side, a second separator) comes back whole, so the
+/// ordinary resolution path reports it.
 pub fn split_overlay_ref(key: &str) -> (&str, Option<&str>) {
     match key.split_once(OVERLAY_REF_SEP) {
         Some((k, r)) if !k.is_empty() && !r.is_empty() && !r.contains(OVERLAY_REF_SEP) => {
@@ -91,16 +87,16 @@ pub fn split_overlay_ref(key: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// Render the icon `aton.rs`'s `sym_s`/`sym_topmark` key names — see the
-/// module doc for the three address forms understood. A [`OVERLAY_REF_SEP`]
-/// mount reference is placement, not shape, and is ignored here.
+/// Render the icon `aton.rs`'s `sym_s`/`sym_topmark` key names; see the module
+/// doc for the three address forms. An [`OVERLAY_REF_SEP`] mount reference is
+/// placement, not shape, and is ignored here.
 pub fn resolve(key: &str) -> Result<String, IconError> {
     resolve_with(key, ColourMode::Day)
 }
 
-/// [`resolve`], on a chosen colour surface — see [`ColourMode`]. In
-/// [`ColourMode::Roles`], [`roles::ASSET_HEXES`] runs after the recolor pass
-/// to catch inline-style colours baked into asset text, even for parametric icons.
+/// [`resolve`], on a chosen colour surface, see [`ColourMode`]. In
+/// [`ColourMode::Roles`], [`roles::ASSET_HEXES`] runs after the recolor pass to
+/// catch colours baked into the asset text, even for parametric icons.
 pub fn resolve_with(key: &str, mode: ColourMode) -> Result<String, IconError> {
     let (key, _mount) = split_overlay_ref(key);
     let parts: Vec<&str> = key.split('/').collect();
@@ -109,8 +105,8 @@ pub fn resolve_with(key: &str, mode: ColourMode) -> Result<String, IconError> {
             resolve_numeric(prefix, shape, colpat, colours, mode)?
         }
         [icon, colourword] => resolve_word(icon, colourword, mode)?,
-        // The literal form applies the pass itself: its `,RRGGBB` override
-        // has to land AFTER it, on the sentinel rather than on the hex.
+        // The literal form applies the pass itself: its `,RRGGBB` override has
+        // to land after it, on the sentinel rather than on the hex.
         [name] => return resolve_literal(name, mode),
         _ => return Err(IconError::BadKey(key.to_string())),
     };
@@ -121,9 +117,8 @@ pub fn resolve_with(key: &str, mode: ColourMode) -> Result<String, IconError> {
 }
 
 /// The base icon name for a `PREFIX/shape` pair (`BOYSHP/4` -> `"pillar"`),
-/// shared with [`composite`] so it reads pivot geometry off the exact same
-/// asset `resolve` recolors — the two can never disagree on which file a
-/// numeric key names.
+/// shared with [`composite`] so it reads pivot geometry off the same asset
+/// `resolve` recolors.
 pub(crate) fn numeric_icon_name(prefix: &str, shape: &str) -> Result<&'static str, IconError> {
     let shape_id: u32 = shape
         .parse()
@@ -190,22 +185,19 @@ fn resolve_word(icon: &str, colourword: &str, mode: ColourMode) -> Result<String
 
     let colour: Option<&str> = if colourword == "generic" {
         // `light`/`floodlight` treat "generic" as a real purple; every other
-        // icon (light_float included, despite the name) treats it as
-        // blank/no-colour (see module doc).
+        // icon (light_float included, despite the name) treats it as no colour.
         if is_light {
             Some("generic")
         } else {
             None
         }
     } else if is_light && palette::light_colour_hex(colourword).is_none() {
-        // An unknown light colour falls back to
-        // the colour-agnostic "generic" purple rather than fail outright.
+        // An unknown light colour falls back to the "generic" purple.
         Some("generic")
     } else {
-        // `light_float`'s word set is the ordinary object-colour palette;
-        // every word `light_vessel_symbol` emits is a real entry there
-        // except "x" (its unrecognised-COLOUR fallback), which resolves to
-        // None here and is left uncoloured — no special case needed.
+        // `light_float`'s words are the ordinary object colours; "x"
+        // (`light_vessel_symbol`'s unrecognised-COLOUR fallback) resolves to
+        // None here and is left uncoloured.
         Some(colourword)
     };
 
@@ -217,18 +209,17 @@ fn is_hex6(s: &str) -> bool {
     s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Split a literal icon name from its optional `,RRGGBB` colour-override
-/// suffix (valid or not), returning just the base name — the geometry a
-/// colour override rides on is identical to the unsuffixed icon's, so
-/// [`composite`]'s own raw-asset lookup (which needs the base file, not the
-/// recoloured one) shares this rather than re-deriving the same split.
+/// Split a literal icon name from its optional `,RRGGBB` colour-override suffix
+/// (valid or not), returning just the base name. Shared with [`composite`]'s
+/// raw-asset lookup.
 pub(crate) fn literal_base_name(name: &str) -> &str {
     name.split_once(',').map_or(name, |(n, _)| n)
 }
 
 /// A bare drawn-icon name, optionally suffixed `,RRGGBB` (a caller colour
-/// override). In [`ColourMode::Roles`] the art is role-substituted FIRST, then
-/// the override replaces THAT sentinel — reversed, a real `bcol` could alias a theme role.
+/// override). In [`ColourMode::Roles`] the art is role-substituted first, then
+/// the override replaces that sentinel; the other way round a real `bcol` could
+/// be taken for a theme role.
 fn resolve_literal(name: &str, mode: ColourMode) -> Result<String, IconError> {
     let base_name = literal_base_name(name);
     let override_hex = name
@@ -238,9 +229,8 @@ fn resolve_literal(name: &str, mode: ColourMode) -> Result<String, IconError> {
     let base =
         catalog::load_icon(base_name).map_err(|_| IconError::UnknownIcon(base_name.to_string()))?;
     if mode == ColourMode::Roles {
-        // Substituted AFTER `normalize`, where every value is guaranteed
-        // lowercase `#rrggbb` — raw assets mix `#231F20`, inline styles and
-        // bare colour names, none of which source-text substitution catches.
+        // Substituted after `normalize`, where every value is lowercase
+        // `#rrggbb`; raw assets also hold inline styles and colour names.
         let svg = roles::substitute_asset_hexes(&recolor::normalize(&base)?);
         return Ok(match override_hex {
             Some(hex) => svg.replace(roles::WARN_MAGENTA, &format!("#{hex}")),
@@ -274,8 +264,8 @@ mod tests {
 
     #[test]
     fn numeric_topshp_default_sphere_no_colour() {
-        // TOPSHP defaults: shape 3 (sphere), COLPAT 0, COLOUR 0 — the
-        // "no attribute present at all" case `topshp_symbol` produces.
+        // TOPSHP defaults: shape 3 (sphere), COLPAT 0, COLOUR 0, which
+        // `topshp_symbol` produces when no attribute is present.
         let svg = resolve("TOPSHP/3/0/0").unwrap();
         well_formed(&svg);
     }
@@ -302,24 +292,16 @@ mod tests {
             "pilpnt",
             "dir-buoyage-a",
             "dir-buoyage-b",
-            // derive::restricted's MARCUL/FERYRT point symbols — real
-            // artwork, not the old chartsymbols.xml sheet's
-            // abstract MARCUL02/FRYARE51/52 tokens.
+            // derive::restricted's MARCUL/FERYRT point symbols
             "marine-farm",
             "ferry",
-            // derive::restricted's TSSLPT ORIENT-branch symbol — real
-            // drawn artwork (TSS-arrow.svg), not the old chartsymbols.xml
-            // TSSLPT51 token.
+            // derive::restricted's TSSLPT ORIENT-branch symbol
             "TSS-arrow",
-            // derive::industrial's SILTNK/PRDARE point symbols — real
-            // artwork, not the old chartsymbols.xml TOWERS12/
-            // FLASTK11/01 tokens.
+            // derive::industrial's SILTNK/PRDARE point symbols
             "watertower",
             "flare-stack",
-            // derive::lndmrk's CATLMK/FUNCTN point symbols — real
-            // artwork, not the old chartsymbols.xml CAIRNS/CHIMNY/DSHAER/
-            // FLGSTF/MSTCON/MONUMT/DOMES/RASCAN/TOWERS/WNDMIL/WIMCON/BUIREL
-            // tokens. "flare-stack" (above) is reused, not re-listed.
+            // derive::lndmrk's CATLMK/FUNCTN point symbols. "flare-stack"
+            // (above) is reused, not re-listed.
             "cairn-lmk",
             "chimney",
             "dish_aerial",
@@ -340,13 +322,10 @@ mod tests {
         }
     }
 
-    /// szrwnlum: the light position star (`derive::lights`'s `sym_star`) must
-    /// follow the THEME PALETTE, not bake the asset's literal black. Both
-    /// stars are plain literal art whose only colours are `#000000` (the star
-    /// itself) and, for the major, `#ffffff` (the punched-out centre), so
-    /// `roles::ASSET_HEXES` already maps them onto `ink`/`paper` — this pins
-    /// that, because a baked black star on a night palette is exactly the
-    /// regression this epic's palette work just removed elsewhere.
+    /// The light position star (`derive::lights`'s `sym_star`) must follow the
+    /// theme palette. Both stars are literal art whose only colours are
+    /// `#000000` (the star itself) and, for the major, `#ffffff` (the
+    /// punched-out centre), which `roles::ASSET_HEXES` maps to `ink`/`paper`.
     #[test]
     fn the_light_stars_follow_the_theme_palette() {
         for name in ["light-major", "light-minor"] {
@@ -377,9 +356,8 @@ mod tests {
 
     #[test]
     fn literal_colour_override_substitutes_the_drawn_warning_magenta() {
-        // yxnrrtwk: TSS-arrow.svg bakes a fixed magenta that never matches any
-        // of the frontend's theme-dependent CHMGD hexes. The frontend asks for
-        // its own resolved hex via a `,RRGGBB` suffix on the literal name.
+        // TSS-arrow.svg has a fixed magenta; the frontend asks for its theme's
+        // own CHMGD hex via a `,RRGGBB` suffix on the literal name.
         let day = resolve("TSS-arrow").unwrap();
         assert!(day.contains(palette::WARNING_MAGENTA), "{day}");
 
@@ -389,14 +367,14 @@ mod tests {
             !recoloured.contains(palette::WARNING_MAGENTA),
             "{recoloured}"
         );
-        // Only the colour changed — same silhouette (same non-colour markup).
+        // Only the colour changed: same silhouette (same non-colour markup).
         assert_eq!(day.replace(palette::WARNING_MAGENTA, "#c545c3"), recoloured,);
     }
 
     #[test]
     fn literal_colour_override_degrades_to_default_on_malformed_hex() {
-        // A missing/non-hex suffix is a display nuance, not a "no artwork"
-        // gap: it must still resolve, at the drawn default colour.
+        // A missing/non-hex suffix must still resolve, at the drawn default
+        // colour.
         for key in ["TSS-arrow,not-a-colour", "TSS-arrow,fff", "TSS-arrow,"] {
             let svg = resolve(key).unwrap_or_else(|e| panic!("{key}: {e}"));
             assert!(svg.contains(palette::WARNING_MAGENTA), "{key}: {svg}");
@@ -414,12 +392,11 @@ mod tests {
 
     #[test]
     fn light_vessel_colour_words_aton_rs_can_emit_all_resolve() {
-        // derive::aton::light_vessel_symbol emits white/black/red/green/
-        // yellow/grey/x, all against the "light_float/<word>" key —
-        // palette::OBJECT_COLOURS covers
-        // white/black/red/green/yellow/grey directly; "x" (its raw-
-        // COLOUR-unrecognised fallback) is not a real colour anywhere and
-        // must degrade to an uncoloured segment rather than error.
+        // derive::aton::light_vessel_symbol emits
+        // white/black/red/green/yellow/grey/x against the "light_float/<word>"
+        // key. "x" (its fallback for an unrecognised COLOUR) is not a real
+        // colour and must degrade to an uncoloured segment rather than an
+        // error.
         for word in ["white", "black", "red", "green", "yellow", "grey", "x"] {
             let key = format!("light_float/{word}");
             well_formed(&resolve(&key).unwrap_or_else(|e| panic!("{key}: {e}")));
@@ -434,7 +411,7 @@ mod tests {
 
     #[test]
     fn unknown_colpat_falls_back_to_uniform() {
-        // COLPAT=3 (diagonal) has no icon set artwork for any icon.
+        // COLPAT=3 (diagonal) has no split in any drawing.
         well_formed(&resolve("BOYSHP/4/3/3").unwrap());
     }
 
@@ -451,13 +428,12 @@ mod tests {
         assert!(matches!(resolve("BOYSHP/x/y"), Err(IconError::BadKey(_))));
     }
 
-    /// wvrlupqx: the same by-construction contract as
-    /// `every_sym_key_derive_aton_can_emit_for_these_features_resolves`
-    /// below, but for `derive::lights` — run `derive::lights::apply` over
-    /// synthetic LIGHTS features spanning every colour bucket and CATLIT
-    /// arm, and resolve whatever `sym`/`sym_extra` it emits (`light/<word>`,
-    /// `floodlight/<word>`, or the literal QUESMRK1/LIGHTS81 it still emits
-    /// for the two cases drawn from chartsymbols.xml).
+    /// As `every_sym_key_derive_aton_can_emit_for_these_features_resolves`
+    /// below, but for `derive::lights`: run `derive::lights::apply` over
+    /// synthetic LIGHTS features spanning every colour bucket and CATLIT arm,
+    /// and resolve whatever `sym`/`sym_extra` it emits (`light/<word>`,
+    /// `floodlight/<word>`, or the literal QUESMRK1/LIGHTS81 traced from
+    /// chartsymbols.xml).
     #[test]
     fn every_sym_key_derive_lights_can_emit_resolves() {
         use crate::coords::{Extent, WorldXy};
@@ -517,15 +493,9 @@ mod tests {
         };
         lights::apply(&mut cell);
 
-        // EVERY sym/sym_extra value must resolve — including QUESMRK1
-        // (directional) and LIGHTS81 (strip light), which
-        // are drawn from chartsymbols.xml's own
-        // HPGL instead. That is the whole point of the single-icon-source
-        // migration: chartcore's catalogue answers for every name derive can
-        // emit, so the frontend needs no second pipeline to cover the gaps.
-        // This test used to assert the OPPOSITE for these two — that they
-        // must NOT resolve — back when they were served by
-        // ./lightSymIcons.ts's separate static-SVG path.
+        // Every sym/sym_extra value must resolve, including QUESMRK1
+        // (directional) and LIGHTS81 (strip light): the frontend has no other
+        // source of symbols.
         let mut checked = 0;
         let mut placeholders = 0;
         for f in &cell.features {
@@ -540,27 +510,22 @@ mod tests {
                 checked += 1;
             }
         }
-        // 7 sym/sym_extra + one `sym_star` per feature: the position star is
-        // branch-independent, so ALL 7 lights carry one (stlozvlo widened
-        // szrwnlum's ring/arc-only emission — see derive/lights.rs).
+        // 7 sym/sym_extra + one `sym_star` per feature: every light carries the
+        // position star.
         assert_eq!(
             checked, 14,
             "expected 14 sym/sym_extra/sym_star values above"
         );
         assert_eq!(
             placeholders, 0,
-            "nothing here may resolve via a TEMPORARY placeholder — one that \
-             does is served day-fixed under every theme. QUESMRK1 and \
-             LIGHTS81 were the last two; xytoltso recoloured them onto role \
-             hexes and emptied `placeholders.json`"
+            "nothing here may resolve via a temporary placeholder, which is \
+             served in day colours under every theme"
         );
     }
 
-    /// The actual `uzosnxzs`<->`nomqnsqw` contract: run `derive::aton::apply`
-    /// over synthetic features (not hand-written key strings) and resolve
-    /// whatever `sym_s`/`sym_topmark` it emits. Proves the two tasks agree
-    /// on the addressing scheme by construction, not by us independently
-    /// guessing the same string twice.
+    /// Run `derive::aton::apply` over synthetic features (not hand-written key
+    /// strings) and resolve whatever `sym_s`/`sym_topmark` it emits, so the two
+    /// modules agree on the addressing scheme.
     #[test]
     fn every_sym_key_derive_aton_can_emit_for_these_features_resolves() {
         use crate::coords::{Extent, WorldXy};

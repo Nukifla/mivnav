@@ -1,8 +1,8 @@
-// Display-unit picker for a SignalK-path widget. A NATIVE <select> of the
-// units valid for the path's quantity (core/units.ts) — native so it is never
-// trapped behind a modal sheet on a phone — plus a "Custom label…" escape to
-// free text. An unknown quantity (no/odd `meta.units`) is free text only,
-// exactly the old behaviour. The stored value is the unit's id, or the label.
+// Display-unit picker for a SignalK-path widget. A native <select> of the units
+// valid for the path's quantity (core/units.ts) — native so it is never trapped
+// behind a modal sheet on a phone — plus a "Custom label…" escape to free text.
+// An unknown quantity (no/odd `meta.units`) is free text only. The stored value
+// is the unit's id, or the label.
 
 import { createMemo, createResource, createSignal, Show, type Component } from "solid-js";
 import { enumerateSignalKPaths } from "../signalk";

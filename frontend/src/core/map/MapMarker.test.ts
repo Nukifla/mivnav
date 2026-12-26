@@ -1,16 +1,11 @@
 /**
  * The core marker primitive: does it land where the map says, follow the
- * camera, and — the safety-relevant part — is its root always absolutely
- * positioned and shrink-wrapped rather than the `position:relative` block that
- * shoved the crosshair half a map sideways (../MapView.tsx's documented
- * regression, now impossible by construction).
- *
- * Driven against a four-method map double — no WebGL, no DOM, no `mock.module`,
- * the same seam info/marker.ts uses.
- *
- * NB: needs `--conditions=browser` (the `test` script). Bare `bun test` resolves
- * solid-js's `node` export, whose reactive graph never flushes — the reproject
- * assertions would then pass by never happening.
+ * camera, and is its root always absolutely positioned and shrink-wrapped, so
+ * the centring resolves against the marker and not the container.
+ * Driven against a four-method map double: no WebGL, no DOM, no `mock.module`.
+ * Needs `--conditions=browser` (the `test` script): solid-js's `node` export
+ * never flushes the reactive graph, so the reproject assertions would pass by
+ * never happening.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -23,9 +18,9 @@ import {
 } from "./MapMarker";
 
 /**
- * A map whose projection is a plain scale — 1 degree is 10 px, origin at the
- * container's top-left — so a screen expectation reads as arithmetic. Panning
- * shifts the origin and fires `move`, exactly as MapLibre would.
+ * A map whose projection is a plain scale (1 degree is 10 px, origin at the
+ * container's top-left) so a screen expectation reads as arithmetic. Panning
+ * shifts the origin and fires `move`, as MapLibre would.
  */
 function fakeMap() {
   let originLng = 0;
@@ -83,19 +78,16 @@ describe("createMarkerPosition — where the marker lands", () => {
     });
   });
 
-  test("does NOT subscribe to the camera while there is no point to place", () => {
-    // The framerate regression: several of these markers are permanently mounted
-    // (../MapView.tsx: the weather pin, the delete ×, the go-to pin) and idle for
-    // most of a session, yet each subscribed to `move` AND `zoom` unconditionally
-    // and reprojected a point it then threw away on every frame. An idle marker
-    // must not listen at all — it starts only once it has a point, and stops when
-    // the point goes.
+  test("does not subscribe to the camera while there is no point to place", () => {
+    // Several of these markers are permanently mounted (../MapView.tsx) and
+    // idle for most of a session. An idle marker must not listen to
+    // `move`/`zoom` at all: it starts once it has a point, and stops when the
+    // point goes.
     const map = fakeMap();
     const [lngLat, setLngLat] = createSignal<{ lng: number; lat: number } | undefined>(undefined);
-    // Create under the root, but drive the toggles OUTSIDE it — a write inside a
+    // Create under the root, but drive the toggles outside it: a write inside a
     // root's synchronous body is batched and would not flush the subscription's
-    // render effect before the assertion (the same reason info/marker.test.ts
-    // runs its body outside the root).
+    // render effect before the assertion.
     const [place, dispose] = createRoot((dispose) => {
       return [createMarkerPosition({ map: map.map, lngLat }), dispose] as const;
     });
@@ -141,9 +133,9 @@ describe("createMarkerPosition — where the marker lands", () => {
   });
 
   test("a screenAnchored offset shifts the anchor off centre, and reacts", () => {
-    // Weather's compact crosshair: it rides the visible-strip centre, so its
-    // offset from the geometric centre changes when the sheet opens. A live
-    // accessor, and still no camera subscription (it is viewport-nailed).
+    // The compact crosshair rides the visible-strip centre, so its offset from
+    // the geometric centre changes when the sheet opens. A live accessor, and
+    // still no camera subscription.
     const map = fakeMap();
     const [off, setOff] = createSignal<[number, number]>([0, 0]);
     const [place, dispose] = createRoot((dispose) => {
@@ -152,7 +144,7 @@ describe("createMarkerPosition — where the marker lands", () => {
         dispose,
       ] as const;
     });
-    // Zero offset is byte-identical to the plain centre — the measure crosshair.
+    // Zero offset is identical to the plain centre.
     expect(place()).toEqual({ left: "50%", top: "50%" });
     setOff([0, -280]); // the sheet opens: ride up
     expect(place()).toEqual({ left: "50%", top: "calc(50% + -280px)" });
@@ -180,23 +172,23 @@ describe("markerTransform — anchoring and offset", () => {
   });
 });
 
-describe("markerRootStyle — the regression guard (MapView.tsx:216-224)", () => {
+describe("markerRootStyle", () => {
   const style = markerRootStyle({ left: "100px", top: "200px" }, "translate(-50%, -50%)");
 
   test("the root is position:absolute, INLINE — never relative/static", () => {
-    // The whole bug in one assertion. `position:relative` (or static) drops the
-    // root into normal flow, it goes full container WIDTH, and the -50% centring
-    // resolves against that width — the crosshair lands ~half the map away. Inline
-    // absolute wins over any class a caller could pass, so it cannot happen.
+    // `position:relative` (or static) would drop the root into normal flow at
+    // full container width, and the -50% centring would resolve against that,
+    // putting the marker half the map away. Inline absolute wins over any class
+    // a caller could pass.
     expect(style.position).toBe("absolute");
     expect(style.position).not.toBe("relative");
     expect(style.position).not.toBe("static");
   });
 
   test("the root shrink-wraps — no width/height/display forcing it to a block", () => {
-    // An absolutely positioned element with only left/top/transform shrink-wraps
-    // to its content, which is what makes the -50% resolve against the marker's
-    // OWN width. A width/display here would be the block that breaks it.
+    // An absolutely positioned element with only left/top/transform
+    // shrink-wraps to its content, which makes the -50% resolve against the
+    // marker's own width. A width/display here would break it.
     expect("width" in style).toBe(false);
     expect("height" in style).toBe(false);
     expect("display" in style).toBe(false);

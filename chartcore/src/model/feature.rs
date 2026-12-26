@@ -29,8 +29,8 @@ pub struct Feature {
     /// used by feature-to-feature linkages (e.g. lights on buoys).
     pub lnam: Option<String>,
     /// LNAMs from S-57 FFPT/LNAM_REFS pointers (structure -> slaves or vice
-    /// versa). Populated only by the GDAL S-57 path (`LNAM_REFS=ON`);
-    /// consumed by the `aid_group` derive pass.
+    /// versa). Populated only by the S-57 readers (`lnam_refs` option); used by
+    /// the `aid_group` derive pass.
     pub lnam_refs: Vec<String>,
     /// S-57 display group (GRUP): 1 = "skin of the earth", 2 = everything else.
     pub group: Option<u8>,

@@ -1,9 +1,9 @@
 /**
- * The local layer and the hide filter: a place changed on the boat is drawn
- * once, from the local GeoJSON layer, and the baked POI layers leave its ref
- * (and the OSM refs it now stands for) out — evaluated with MapLibre's own
- * filter engine. The mivport source exposes the bound editing state's
- * hidden refs and actions to the host, and nothing while unbound.
+ * The local layer and the hide filter: a locally changed place is drawn once,
+ * from the local GeoJSON layer, and the baked POI layers leave its ref (and
+ * the OSM refs it now stands for) out, evaluated with MapLibre's own filter
+ * engine. The mivport source exposes the bound editing state's hidden refs and
+ * actions to the host, and nothing while unbound.
  */
 
 import { describe, expect, test } from "bun:test";

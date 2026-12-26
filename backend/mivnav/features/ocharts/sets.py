@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """o-charts chart-set discovery and header scans.
 
-See docs/architecture/ocharts-set-scanning.md for layout, sequence
-semantics, and why failed header reads are never cached as facts.
+A set is one subdirectory with its cells and licence material. ``sequence`` is the
+newest mtime over the directory and its files; it moves on install and update and
+backs the tile ETags. Each cell's header is read once per sequence. A read that
+failed is retried instead, since it usually means oexserverd was not ready.
 """
 
 from __future__ import annotations
@@ -49,8 +51,7 @@ class CellInfo:
     extent: tuple[float, float, float, float]  # w, s, e, n degrees
     min_zoom: int
     max_zoom: int
-    # Coverage rings, or None if the cell declares none (see
-    # docs/architecture/ocharts-set-scanning.md, "CellInfo.coverage").
+    # Coverage rings, or None if the cell declares none (then the extent is used).
     coverage: object | None = None
 
 
@@ -122,9 +123,10 @@ def cell_files(directory: Path) -> list[Path]:
 
 
 class OchartsStore(RescanRegistry[OchartsSet]):
-    """Registry of installed o-charts sets — the o-charts adaptation of
-    :class:`mivnav.rescan.RescanRegistry`. See
-    docs/architecture/ocharts-set-scanning.md for the rate-limit rationale.
+    """Registry of installed o-charts sets: the o-charts adaptation of
+    :class:`mivnav.rescan.RescanRegistry`. The rate limit matters here: change
+    detection is a stat per file (~9 ms for a national set), under the scan lock, in
+    front of every tile. Install and delete invalidate at once.
     """
 
     def __init__(
@@ -167,11 +169,10 @@ class OchartsStore(RescanRegistry[OchartsSet]):
     def _retry_failed_cells(self, cs: OchartsSet) -> None:
         """Re-read the headers this set's last scan could not.
 
-        Failures are systemic (all encrypted cells go through oexserverd)
-        and were previously cached against a sequence the daemon's recovery
-        never moves — see docs/architecture/ocharts-set-scanning.md.
-        Whole-field replacement of ``cs.cells``, not in-place mutation:
-        lock-free readers see either the old list or the new one atomically.
+        Failures are usually systemic (all encrypted cells go through oexserverd),
+        and the daemon's recovery does not move the set's sequence. Replaces
+        ``cs.cells`` as a whole: lock-free readers see either the old list or the
+        new one.
         """
         cells = list(cs.cells)
         errors: dict[str, str] = {}

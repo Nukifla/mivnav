@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Render admission (#MEM-GATE): the weighted FIFO gate itself, and its
-wiring through ``chartcore.serve_tile[_union]``'s ``admit`` hook."""
+"""Render admission: the weighted FIFO gate itself, and its wiring through
+``chartcore.serve_tile[_union]``'s ``admit`` hook."""
 
 import threading
 import time
@@ -27,8 +27,7 @@ def test_weights_share_the_budget_and_release_frees_it() -> None:
 
 
 def test_an_oversized_render_is_clamped_and_runs_alone() -> None:
-    """A tile the budget can never fit must still render — just not beside
-    anything else."""
+    """A tile the budget can never fit must still render, but with nothing beside it."""
     gate = RenderGate(100, timeout=0.2)
     big = gate.acquire(10_000)
     assert big == 100
@@ -158,9 +157,9 @@ def test_a_failing_render_still_releases(tmp_path: Path) -> None:
 def test_refused_admission_is_a_retryable_timeout_not_a_memoized_failure(
     tmp_path: Path,
 ) -> None:
-    """A render that cannot get admitted in time surfaces as TimeoutError
-    (the route's 503) and is NOT remembered by the tile cache — the next
-    request, once the budget frees, renders normally."""
+    """A render that cannot get admitted in time surfaces as TimeoutError (the route's
+    503) and is not remembered by the tile cache: the next request renders normally once
+    the budget frees."""
     svc, _ = _service(tmp_path, admit_timeout=0.05)
     try:
         held = svc.render_gate.acquire(svc.render_gate.capacity)

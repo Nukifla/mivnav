@@ -1,27 +1,12 @@
 /**
- * ATON OBJNAM labels take a theme's ITALIC — the chart-location-name role.
- *
- * The user's ask (mnoomzyp) was to spend paper2/graphite2's `fonts.italic` on
- * "non-basemap location names — named waters, names of beacons etc". SEAARE's
- * water names already had it (seaare.ts, kysxzvxq); this is the beacon/buoy
- * half.
- *
- * These pin BOTH halves of the line, because a test that only checks the
- * layers that changed cannot fail when someone later italicises the rest:
- *
- *  (a) every ATON-family layer — the shared "ATON" MVT layer plus the four
- *      classes that keep their own acronym as source-layer (LITVES/LITFLT/
- *      MORFAC/M_NSYS, which have historically been the ones to silently not
- *      render, yxrmtltk) — takes the theme's italic where one exists (paper2)
- *      and stays upright TEXT_FONT where it does not (day);
- *  (b) the deliberate-upright decisions stay upright EVEN UNDER paper2:
- *      `litdsn` light characteristics (aidsHazards.ts's own comment) and
- *      RDOCAL's channel number — chart shorthand is not a name. (SBDARE was
- *      here too until ptryromp; see SHORTHAND_LAYERS' own note.)
- *  (c) LNDMRK's named-tower label stays on `upright`, not italic: a landmark
- *      is a LAND feature, and italic-for-water/upright-for-land is the whole
- *      point of having two roles. Pinned as `!== italic` AND `=== upright` so
- *      it can't drift into either the italic role or the plain sans.
+ * ATON OBJNAM labels take a theme's italic, like names of waters (seaare.ts).
+ * - Every ATON-family layer (the shared "ATON" MVT layer plus the four classes
+ *   that keep their own acronym as source-layer: LITVES/LITFLT/MORFAC/M_NSYS)
+ *   takes the theme's italic where one exists (paper2) and stays upright
+ *   TEXT_FONT where it does not (day).
+ * - Chart shorthand stays upright even under paper2: `litdsn` light
+ *   characteristics and RDOCAL's channel number are not names.
+ * - LNDMRK's label uses `upright`, not italic: a landmark is a land feature.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -63,13 +48,11 @@ const NAME_LAYERS = [
   "chart-dk-m_nsys",
 ];
 
-/** Deliberately upright: shorthand, not a name.
- *
- * SBDARE's NATSUR letters were on this list and are NOT any more — a later
- * user decision (ptryromp, 2026-07-29) puts seabed nature in the theme's
- * italic, paper-chart convention for what the bottom is made of. It keeps
- * the shorthand treatment in every other respect (no glow); `chartShorthand
- * .test.ts` pins both halves of that split. */
+/**
+ * Deliberately upright: shorthand, not a name. SBDARE's NATSUR letters are not
+ * on this list: paper charts set seabed nature in italic.
+ * `chartShorthand.test.ts` covers those.
+ */
 const SHORTHAND_LAYERS = [
   "chart-dk-lights-text", // litdsn, e.g. "Fl(2)G.6s"
   "chart-dk-rdocal-pt-channel", // COMCHA number

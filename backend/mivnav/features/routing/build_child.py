@@ -1,23 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The child process that decodes a chart set and builds its ``.mivnav``
-graph, or keeps its charts for the mesh router and builds the squares of the
-map they reach into (:mod:`.chart_map`).
+"""The child process that decodes a chart set and builds its ``.mivnav`` graph, or
+keeps its charts for the mesh router and builds the squares of the map they reach
+into (:mod:`.chart_map`).
 
-Run by :mod:`.artifact_build` as ``python -I <this file>``, never imported
-by the server: it imports only the standard library and ``chartcore``, so
-it starts without mivnav on ``sys.path``.
+Run by :mod:`.artifact_build` as ``python -I <this file>``, never imported by the
+server: it imports only the standard library and ``chartcore``. A child, so that the
+kernel (``oom_score_adj`` 1000), the parent's watchdog or a cancel can kill it
+without the server, and its heap goes back to the OS when it exits.
 
-Why a child at all: the old in-memory build peaked at ~9 B per grid cell
-(~10 GB for DK); in the server process that heap stayed behind after the
-build, and an OOM killed the server. The bounded build is far smaller,
-but the decoded cells and chartcore's heap still belong in a process
-that can be killed and whose heap goes away. Here the kernel (or the
-service's memory cgroup) kills this process instead (``oom_score_adj``
-1000), the parent's watchdog can kill it on memory pressure, a cancel
-really stops it, and all of its heap goes back to the OS when it exits.
-
-Protocol. The job arrives as ONE JSON line on stdin (cell keys and the
-artifact key are secrets, so never argv)::
+Protocol. The job arrives as one JSON line on stdin (it holds secret keys, so never
+argv)::
 
     {"set_id", "sequence", "mode", "out_path", "key_hex": str|null,
      "cells": [{"path", "key", "name", "kept_as"}], "daemon_exe": str|null,
@@ -28,20 +20,17 @@ artifact key are secrets, so never argv)::
 
 (``squares``: for the mesh only, those to build once the charts are kept.)
 
-Events go back as JSON lines on the original stdout (``ev`` names the
-kind): ``log``, ``progress``, ``decoded``, ``estimate``, ``report``,
-``error``. ``estimate`` carries ``decoded_bytes`` (what the decoded cells
-hold); after it the child waits for one line on stdin: ``go <budget>``
-builds with that ``memory_budget_bytes`` (``go`` alone: chartcore's
-default), anything else (or EOF) exits. Everything else the process
-prints, Rust included, goes to stderr.
+Events go back as JSON lines on the original stdout (``ev`` names the kind):
+``log``, ``progress``, ``decoded``, ``estimate``, ``report``, ``error``.
+``estimate`` carries ``decoded_bytes``; after it the child waits for one line on
+stdin: ``go <budget>`` builds with that ``memory_budget_bytes`` (``go`` alone:
+chartcore's default), anything else (or EOF) exits. Everything else the process
+prints goes to stderr.
 
-``daemon_exe`` is set only for a set with o-charts-encrypted cells. The
-child then runs its OWN ``oexserverd`` for the decode stage only. There is
-one system-wide request FIFO and starting a daemon reaps every other one,
-so the parent stops its daemon and holds it stopped until ``decoded``
-arrives (:class:`.artifact_build._DaemonLoan`). The child stops its daemon
-before it says ``decoded``.
+``daemon_exe`` is set only for a set with encrypted cells. The child then runs its
+own ``oexserverd`` for the decode stage and stops it before it says ``decoded``; the
+parent holds its own daemon stopped until then
+(:class:`.artifact_build._DaemonLoan`).
 """
 
 from __future__ import annotations

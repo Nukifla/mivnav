@@ -1,19 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Chart-set installer: shop download, plain zip URL, or uploaded zip →
-installed set. Port of ochartsng's ChartInstaller pipeline. See
-docs/architecture/ocharts-install-pipeline.md for the stage list and the
-FNC prepare/on_installed hooks.
+"""Chart-set installer: shop download, plain zip URL, or uploaded zip → installed
+set. Port of ochartsng's ChartInstaller pipeline: download, unpack, check,
+test-open, move into the sets directory, header scan.
 
-A set that ships a licence agreement (EULA) is not installed until someone
-has accepted that text: the job stops in ``awaiting_eula`` with the unpacked
-(still o-charts-encrypted) set kept in its staging dir, and :meth:`Installer.accept`
-resumes it, :meth:`Installer.decline` deletes it. A text accepted before
-(:mod:`.eulas`) does not stop it. Sets without one (freenauticalchart.net)
-never stop.
+A set that ships a licence agreement (EULA) is not installed until someone has
+accepted that text: the job stops in ``awaiting_eula`` with the unpacked set kept in
+its staging dir, and :meth:`Installer.accept` resumes it, :meth:`Installer.decline`
+deletes it. A text accepted before (:mod:`.eulas`) does not stop it.
 
-Nor is a set installed after its licence period (``valid_to``) has ended;
-see :mod:`.clock` for which date counts as today. Already installed sets
-that expire later keep working (see :mod:`.licence`).
+Nor is a set installed after its licence period (``valid_to``) has ended; see
+:mod:`.clock` for which date counts as today. Already installed sets that expire
+later keep working (see :mod:`.licence`).
 
 Staging dirs are named ``mivnav-ocharts-staging-<pid>-…`` in the temp dir;
 :func:`sweep_stale_staging` removes the ones a crashed server left behind.
@@ -247,11 +244,8 @@ class Installer:
         prepare: PrepareHook | None = None,
         on_installed: InstalledHook | None = None,
     ) -> None:
-        """Start a background install from one plain (keyless) zip URL.
-
-        The shop's two-URL, key-bearing flow is not the only way a set can
-        arrive: a freely published archive is just a zip, and carries its own
-        naming and provenance rules in the hooks. See
+        """Start a background install from one plain (keyless) zip URL. The hooks
+        carry the source's own naming and provenance rules, see
         :mod:`~mivnav.features.ocharts.fnc`.
         """
         self._begin(detail)
@@ -515,12 +509,10 @@ class Installer:
         if cs is None or not cs.cells:
             errors = "; ".join((cs.cell_errors if cs else {}).values()) or "no cells parsed"
             raise InstallError(f"installed set failed its header scan: {errors}")
-        # Either way a superseded set may be removed here, which the store has
-        # just scanned and cached — so re-invalidate rather than leave it
-        # serving a directory that no longer exists. A source with its own
-        # hook knows its own editions (see fnc.retire_previous); anything else
-        # is a shop set, whose older editions its directory name gives away
-        # however the zip arrived (see editions.retire_superseded).
+        # A superseded set may be removed here, which the store has just scanned and
+        # cached, so re-invalidate. A source with its own hook knows its own
+        # editions (see fnc.retire_previous); anything else is a shop set, whose
+        # directory name tells its edition (see editions.retire_superseded).
         if on_installed is not None:
             on_installed(target)
         else:

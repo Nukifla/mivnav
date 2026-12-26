@@ -67,8 +67,9 @@ def raise_mob(
     mob: MobRuntime = Depends(get_mob),
     signalk: SignalKService = Depends(get_signalk),
 ) -> dict[str, Any]:
-    """Drop the mark. Never refuses: with no fix anywhere the alarm still
-    goes up, without a position. A MOB already up is kept, not moved."""
+    """Drop the mark. Never refuses: with no fix the alarm still goes up, without a
+    position. A MOB already up is kept, not moved.
+    """
     lat = body.lat if body else None
     lng = body.lng if body else None
     if lat is None or lng is None:
@@ -84,8 +85,7 @@ def clear_mob(
     mob: MobRuntime = Depends(get_mob),
     signalk: SignalKService = Depends(get_signalk),
 ) -> dict[str, Any]:
-    """End the MOB. If SignalK is steering to the mark, that course ends too
-    — left up, the autopilot would keep circling an empty patch of sea."""
+    """End the MOB. If SignalK is steering to the mark, that course ends too."""
     cleared = mob.store.clear()
     course = "untouched"
     if cleared is not None and cleared.has_position and _steering_to(signalk, cleared.lat, cleared.lng):
@@ -104,9 +104,9 @@ def clear_mob(
 def navigate(
     runtime: Runtime = Depends(get_runtime), mob: MobRuntime = Depends(get_mob)
 ) -> dict[str, Any]:
-    """Steer to the mark: SignalK's course destination, which the autopilot
-    (nav mode), the MFD and mivnav's own steering cue follow. A followed
-    route stops first — it is not the boat's business any more."""
+    """Steer to the mark: sets SignalK's course destination, which the autopilot
+    (nav mode) and the MFD follow. A followed route stops first.
+    """
     active = mob.store.active()
     if active is None:
         raise HTTPException(status_code=409, detail="no man overboard is active")
@@ -135,8 +135,9 @@ def acknowledge_mob(
     runtime: Runtime = Depends(get_runtime),
     signalk: SignalKService = Depends(get_signalk),
 ) -> dict[str, Any]:
-    """Acknowledge ``notifications.mob`` on the SignalK server — quiet on
-    every display and the MFD. The MOB itself stays up until cleared."""
+    """Acknowledge ``notifications.mob`` on the SignalK server: quiet on every
+    display. The MOB itself stays up until cleared.
+    """
     config = runtime.config.get()
     if not config.signalk.enabled:
         raise HTTPException(status_code=503, detail="SignalK is disabled in this server's configuration")

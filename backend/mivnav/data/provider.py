@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``build_registry()`` — the ``/providers`` status surface, DERIVED from the
-static ``FEATURES`` list: a descriptor that DECLARES, not a generic
-fetch/cache runtime — the per-provider engines still IMPLEMENT. See
-docs/architecture/data-provider-registry.md.
+"""``build_registry()``: the ``/providers`` status surface, derived from the static
+``FEATURES`` list. A descriptor that declares; the per-provider engines implement.
 """
 
 from __future__ import annotations
@@ -31,9 +29,10 @@ if TYPE_CHECKING:  # engines are duck-typed at runtime; import only for hints
 
 
 def _chart_store_provider(config: Config, store: ChartStore) -> DataProvider:
-    """Pre-baked PMTiles archives (``data_root/charts`` — M-DATA-3). No
-    backend byte-cache: mmapped archives keyed by ``(mtime, size)``, dropped
-    on change — a rescan registry, not an LRU (the frontend owns tile bytes)."""
+    """Pre-baked PMTiles archives (``data_root/charts``). No backend byte cache:
+    mmapped archives keyed by ``(mtime, size)``, dropped on change (the frontend
+    owns tile bytes).
+    """
 
     def stats() -> dict:
         sets = store.sets()
@@ -49,17 +48,15 @@ def _chart_store_provider(config: Config, store: ChartStore) -> DataProvider:
         cache=None,
         refresh=Refresh("sequence-rescan", interval=store.rescan_interval),
         prefetch=None,
-        # M-DATA-3: keys on `data_root`, not a dedicated `charts` slice
-        # (there is no more `ChartsConfig`).
         config_slice="data_root",
         stats=stats,
     )
 
 
 def _signalk_provider(config: Config, signalk: SignalKService) -> DataProvider:
-    """The boat's live SignalK stream. ``cache=None`` is LOAD-BEARING: live
-    snapshots have no TTL/cache, and modelling that absence (rather than
-    inventing a cache) is the point. ``stats()`` is connection liveness."""
+    """The boat's live SignalK stream. ``cache=None``: live snapshots have no TTL or
+    cache. ``stats()`` is connection liveness.
+    """
 
     def stats() -> dict:
         snap = signalk.snapshot()
@@ -107,9 +104,9 @@ def build_registry(
     ]
 
 
-# Dataset resolution (M-DATA-3): given a live provider registry and a
-# declared DatasetConfig, resolves exactly where/how it bakes.
-# DatasetRunnerManager and DatasetScheduler are the two callers.
+# Dataset resolution: given a live provider registry and a declared DatasetConfig,
+# resolves where and how it bakes. DatasetRunnerManager and DatasetScheduler are the
+# two callers.
 
 
 class UnknownDatasetProvider(Exception):
@@ -117,9 +114,9 @@ class UnknownDatasetProvider(Exception):
 
 
 class DatasetProviderNotBakeable(Exception):
-    """The named provider exists but declares no declarative bake path
-    (no ``IngestSpec``, or one with no ``runner_factory`` — o-charts' own
-    ``Installer`` is the standing example, kept standalone on purpose)."""
+    """The named provider exists but declares no bake path (no ``IngestSpec``, or
+    one with no ``runner_factory``, like o-charts, which has its own ``Installer``).
+    """
 
 
 def resolve_dataset_provider(
@@ -135,8 +132,9 @@ def resolve_dataset_provider(
 
 
 def dataset_output_dir(data_root: Path, provider: DataProvider, dataset_id: str) -> Path:
-    """``data_root/<out_dir_slice>/<dataset_id>``, reading ``out_dir_slice``
-    off the LIVE provider rather than assuming it equals ``provider.id``."""
+    """``data_root/<out_dir_slice>/<dataset_id>``, reading ``out_dir_slice`` off the
+    live provider rather than assuming it equals ``provider.id``.
+    """
     if provider.ingest is None:
         raise DatasetProviderNotBakeable(f"provider {provider.id!r} declares no ingest path")
     return dataset_dir(data_root, provider.ingest.out_dir_slice, dataset_id)
@@ -194,8 +192,9 @@ def trigger_dataset_ingest(
     runner: IngestRunner,
 ) -> None:
     """Start ``runner`` baking ``dataset`` — the generic ``POST /datasets/
-    {id}/ingest`` trigger. ``runner`` is passed in (not re-resolved) because
-    the caller owns its IDENTITY across requests."""
+    {id}/ingest`` trigger. ``runner`` is passed in (not re-resolved) because the
+    caller keeps the same runner across requests.
+    """
     provider = resolve_dataset_provider(providers, dataset.provider)
     spec = provider.ingest
     if spec is None or spec.trigger is None:
@@ -214,9 +213,9 @@ def trigger_dataset_ingest(
 
 
 def dataset_due(dataset: DatasetConfig, last_bake_at: str | None, *, now: datetime) -> bool:
-    """Whether ``dataset`` is due for an automatic bake. ``enabled is False``
-    (jt lvpkxtsr) and ``mode != "bake"`` (jt rsmpwtmw) are checked HERE so
-    this stays the one place "should this auto-bake" is decided."""
+    """Whether ``dataset`` is due for an automatic bake. ``enabled is False`` and
+    ``mode != "bake"`` are checked here, so this is the one place that decides.
+    """
     if not dataset.enabled:
         return False
     if dataset.mode != "bake":

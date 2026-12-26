@@ -1,24 +1,12 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! A single, minimal disjoint-set (union-find) implementation, shared by
-//! every module in this crate that needs one — `derive::aid_group`
-//! (grouping multi-part aid-to-navigation features) and
-//! `mivnav::topology` (per-band navigable connected components) each
-//! used to carry an independent copy of the identical algorithm; a
-//! second, independently-tuned implementation is exactly the kind of
-//! quiet divergence this crate's own conventions warn against (see
-//! `routing::artifact::search`'s module docs on the shared `Supercover`
-//! walk for the same argument, applied there to a DDA rather than a
-//! disjoint set).
+//! A minimal disjoint-set (union-find), shared by `derive::aid_group` (grouping
+//! multi-part aids to navigation) and `mivnav::topology` (per-band navigable
+//! connected components).
 //!
-//! Path halving plus deterministic min-root union: the SMALLER index
-//! always becomes a group's root, so which root a group ends up under is
-//! reproducible from the union CALLS alone, not from a hash or an
-//! incidental `rank` counter's own history. Callers that already
-//! renumber canonically downstream (`mivnav::topology`) do not depend on
-//! this determinism, but it costs nothing to keep and removes one more
-//! thing a future caller has to think about.
+//! Path halving plus deterministic min-root union: the smaller index always
+//! becomes a group's root, so the result depends only on the union calls.
 
 /// `u32` parents: half the memory of `usize` on the national-scale
 /// `mivnav::topology` labelling (~10⁹ cells), the one caller where that
@@ -38,17 +26,14 @@ impl UnionFind {
         }
     }
 
-    /// The raw `parent` column, for a caller that unions a set of
-    /// DISJOINT index ranges in parallel and then hands the merged result
-    /// straight back to [`find`](Self::find) / [`union`](Self::union).
+    /// The raw `parent` column, for a caller that unions disjoint index ranges
+    /// in parallel and then hands the merged result back to
+    /// [`find`](Self::find) / [`union`](Self::union).
     ///
-    /// A fresh [`new`](Self::new) leaves every entry self-referential
-    /// (`parent[i] == i`); a worker that only ever links indices inside
-    /// its own range keeps the "a group's root is its smallest member"
-    /// invariant this type's `union` maintains, so the ranges recombine
-    /// with no fix-up. Linking across the `&mut [u32]` slices handed
-    /// out here would break that invariant — the caller is responsible
-    /// for the disjointness.
+    /// A fresh [`new`](Self::new) has `parent[i] == i`. A worker that only
+    /// links indices inside its own range keeps the "a group's root is its
+    /// smallest member" invariant, so the ranges recombine with no fix-up;
+    /// linking across ranges would break it.
     pub(crate) fn parent_mut(&mut self) -> &mut [u32] {
         &mut self.parent
     }
@@ -72,9 +57,8 @@ impl UnionFind {
     pub(crate) fn union(&mut self, a: usize, b: usize) {
         let (ra, rb) = (self.find(a), self.find(b));
         if ra != rb {
-            // Deterministic: the larger root always attaches under the
-            // smaller, so the final root of any group is its own
-            // smallest member, independent of union order.
+            // The larger root always attaches under the smaller, so a group's
+            // final root is its smallest member, independent of union order.
             self.parent[ra.max(rb)] = ra.min(rb) as u32;
         }
     }

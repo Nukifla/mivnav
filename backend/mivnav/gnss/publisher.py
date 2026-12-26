@@ -194,10 +194,9 @@ class GnssPublisher:
             value = value_for(None)
         if now < self._retry_at:
             return
-        # The clear we send to an unknown SignalK (after a restart or a
-        # reconnect) is a courtesy: a ghost may be there, most likely not.
-        # Its failure is not worth a retry loop and a warning on every boat
-        # without write access.
+        # Clearing on an unknown SignalK (after a restart or a reconnect) is a
+        # courtesy: a stale alarm may be there, most likely not. A failure is not
+        # worth a retry loop and a warning on boats without write access.
         courtesy = not wanted and last is None
         if self._write(config, value, now, quiet_failure=courtesy) or courtesy:
             self._published = state

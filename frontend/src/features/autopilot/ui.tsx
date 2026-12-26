@@ -1,6 +1,7 @@
 // Autopilot feature UI (widgets `ap.control`/`ap.rudder`, see ./index.ts).
-// SAFETY INVARIANTS — who can command, why a control goes inert, why stale
-// state must never read as engaged: see docs/architecture/autopilot-ui-safety.md.
+// SAFETY: only these widgets command the pilot, every control goes inert when
+// the link or the pilot's state is unknown, and stale state must never read as
+// engaged.
 
 import { For, Show, onCleanup, type Component } from "solid-js";
 import {
@@ -111,9 +112,9 @@ export const ApControl: Component<ApControlProps> = (props) => {
     const t = ap()?.targetDeg;
     return engaged() && t !== undefined && Number.isFinite(t) ? `${padDeg(t)}°` : "– – –";
   };
-  // Under a dropped link the whole surface is "cannot tell": the snapshot is
-  // frozen, so even the boat's heading and the pilot's mode are last-known, not
-  // live. Dash them rather than present a frozen number as current.
+  // Under a dropped link the snapshot is frozen, so even the heading and the
+  // pilot's mode are last-known. Dash them rather than present a frozen number
+  // as current.
   const actualHdg = () => {
     const h = props.signalk.self()?.headingDeg;
     return mode() !== "unknown" && h !== undefined ? `${padDeg(h)}°` : "– – –";

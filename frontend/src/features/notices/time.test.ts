@@ -1,5 +1,4 @@
-// Time state + visibility, derived on the device from `win` and the clock
-// (efs.md §2.2) — the edges matter because the boat is often offline: a
+// Time state and visibility, derived on the device from `win` and the clock: a
 // notice whose window opened an hour ago must read active without the server.
 //
 // NB: run with `--conditions=browser` (`bun run test`).
@@ -92,7 +91,7 @@ describe("firing today", () => {
   });
 });
 
-describe("colour per family (efs.md §2.1)", () => {
+describe("colour per family", () => {
   test("NW red-orange, T/P magenta, permanent violet", () => {
     expect(colourKey("nw", false)).toBe("warning");
     expect(colourKey("nm-t", false)).toBe("temporary");

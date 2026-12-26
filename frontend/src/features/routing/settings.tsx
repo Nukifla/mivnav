@@ -1,14 +1,13 @@
-// The auto-router's server settings — safety depth/margin, the soft
-// preferences and the router options for POST /routing/plan — stored in the
-// boat's config (`config.routing`, ./config.ts). Same generated-boat-setting shape as
+// The auto-router's server settings: safety depth/margin, the soft preferences
+// and the router options for POST /routing/plan, stored in the server's config
+// (`config.routing`, ./config.ts). Same generated-boat-setting shape as
 // `settings/boat.tsx` declarations, addressed under this section's own
 // scope/group so a refused write here never lights up another section's
 // feedback and vice versa.
 //
-// Shares the "Routes" settings pane with "Route following", but as
-// separate sections: route following ADVANCES an already-planned leg; this
-// COMPUTES the path in the first place. Split three ways (general / soft
-// preferences / router options). Registered through the feature's `settings`.
+// Shares the "Routes" settings pane with "Route following", as separate
+// sections (general / soft preferences / router options): route following
+// advances an already-planned leg; this computes the path in the first place.
 
 import Cpu from "lucide-solid/icons/cpu";
 import Route from "lucide-solid/icons/route";
@@ -112,16 +111,16 @@ const ARTIFACT_TONE = {
 } as const;
 
 /**
- * The `.mivnav` routing-graph build trigger. The router needs a built
- * graph for any route that has to detour around land, and reads it
- * instead of rebuilding the topology per request.
+ * The `.mivnav` routing-graph build trigger. The router needs a built graph
+ * for any route that has to detour around land, and reads it instead of
+ * rebuilding the topology per request.
  *
- * `GET /routing/mivnav/artifacts` is rendered first: it is what tells a
- * sailor their artifact went stale (charts changed under it, or an older
- * mivnav built it). "Build" is `POST /routing/mivnav/build` — a
- * minutes-of-Pi-CPU background job, polled here through
- * `createMivnavBuild`. The server also builds on its own after a chart
- * download or update (backend autobuild.py, `artifact_auto_build`).
+ * `GET /routing/mivnav/artifacts` is rendered first: it says whether an
+ * artifact went stale (charts changed under it, or an older mivnav built it).
+ * "Build" is `POST /routing/mivnav/build`, a background job that takes minutes
+ * of CPU, polled here through `createMivnavBuild`. The server also builds on
+ * its own after a chart download or update (backend autobuild.py,
+ * `artifact_auto_build`).
  */
 const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = (props) => {
   const ctl = createMivnavBuild();

@@ -1,12 +1,10 @@
-// POI map icons — one glyph per POI `kind` (plus any a plugin POI source adds),
+// POI map icons: one glyph per POI `kind` (plus any a plugin POI source adds),
 // and one per plugin source place type (`PoiSourcePlugin.types`, keyed by
-// `kind_detail`), drawn onto canvas and
-// registered as palette-named images (signalkShips.ts pattern); all
-// palettes registered UP FRONT so a palette switch is an expression swap.
+// `kind_detail`), drawn onto canvas and registered as palette-named images
+// (signalkShips.ts pattern), so a palette switch is an expression swap.
 //
 // GLYPH SOURCE: path data inlined from Lucide (`lucide-solid`, ISC,
-// https://lucide.dev) as 24x24 `iconNode`s rebuilt via `glyphPath` — ISC
-// inlining into this GPL-2.0-only repo is fine; provenance to diff against upstream.
+// https://lucide.dev) as 24x24 `iconNode`s rebuilt via `glyphPath`.
 
 import { lazyImage } from "../../core/map/lazyImages";
 import type { ExpressionSpecification, Map as MLMap } from "maplibre-gl";

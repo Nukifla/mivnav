@@ -1,9 +1,8 @@
-// The shallow-water alarm as the boat's server runs it (`mivnav.shallow`):
-// its boat-wide settings (`ShallowConfig`), the per-snapshot assessment
-// (`shallow`), and our own SignalK notification's echo (`shallowNotice`).
-// Same shape of thing as the collision alarm (`collisionSettings.ts`,
-// `signalk.ts`'s `Collision`) — server-side, so every screen, the MFD and
-// KIP agree, and it keeps watching with every screen closed.
+// The shallow-water alarm as the server runs it (`mivnav.shallow`): its
+// settings (`ShallowConfig`), the per-snapshot assessment (`shallow`), and our
+// own SignalK notification's echo (`shallowNotice`). Server-side like the
+// collision alarm (`collisionSettings.ts`), so every screen, the MFD and KIP
+// agree, and it keeps watching with every screen closed.
 
 /** off / show / tell, exactly as the collision alarm (`CpaMode`). */
 export type ShallowMode = "off" | "show" | "tell";
@@ -34,7 +33,7 @@ export type DepthSource = "surface" | "transducer" | "keel";
 
 /**
  * The server's shallow-water assessment. Absent (null) = no own ship or no
- * LIVE sounder reading — a stale depth is no depth, and never holds an alarm.
+ * live sounder reading — a stale depth is no depth, and never holds an alarm.
  * `depthM` is median-filtered over a few seconds, in surface terms.
  */
 export interface Shallow {
@@ -76,9 +75,9 @@ async function shallowAction(action: "ack" | "silence", ids: string[]): Promise<
   }
 }
 
-/** Acknowledge on the SignalK SERVER (`POST /signalk/shallow/ack`): every
+/** Acknowledge on the SignalK server (`POST /signalk/shallow/ack`): every
  * display goes quiet. Resolves `false` on failure, never rejects. */
 export const acknowledgeShallow = (ids: string[]): Promise<boolean> => shallowAction("ack", ids);
 
-/** Silence on the SignalK SERVER for `SHALLOW_MUTE_S`; the alarm stays up. */
+/** Silence on the SignalK server for `SHALLOW_MUTE_S`; the alarm stays up. */
 export const silenceShallow = (ids: string[]): Promise<boolean> => shallowAction("silence", ids);

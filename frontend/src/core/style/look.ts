@@ -1,6 +1,6 @@
 // The four themes of the menu, and the layers. Which layers the chart draws,
-// how strong and in what order is fixed here (user, 2026-12-24: "it should be
-// hard coded"); no switch, command, profile or stored setting changes it.
+// how strong and in what order is fixed here; no switch, command, profile or
+// stored setting changes it.
 
 import type { Palette } from "./colors";
 import { DEFAULT_ENC_GROUPS } from "./encGroups";

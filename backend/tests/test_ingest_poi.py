@@ -1,21 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """End-to-end POI ingest job, with the Overpass fetch stubbed.
 
-Drives ``PoiIngestRunner.ingest()`` directly (poll ``runner.status()``) with
-the network fetch monkeypatched to a canned Overpass ``elements`` blob, and
-asserts a real ``pois.pmtiles`` is baked into the POI dir, the job reaches
-``done``, and the new set becomes visible through the POI catalog (the store
-was invalidated, still exercised over HTTP via the surviving ``/poi/catalog``/
-``/poi/sets/{id}`` routes). Never hits the real Overpass API.
-
-Drove the now-retired ``POST|GET /ingest/poi`` HTTP routes until those were
-replaced by the generic ``PUT /datasets/{id}`` + ``POST
-/datasets/{id}/ingest`` (mivnav.api.datasets) — this file still needs to
-cover ``PoiIngestRunner``'s own behaviour (config-driven URL/zooms, search
-index feed, country/bbox naming+slugging, coastal filtering), which the
-generic route does not re-test in that depth, so the ad hoc HTTP layer was
-dropped from these tests and the runner is now driven directly instead.
-"""
+Drives ``PoiIngestRunner.ingest()`` directly (polling ``runner.status()``) with the
+network fetch replaced by a canned Overpass ``elements`` blob, and asserts that a real
+PMTiles archive is baked into the POI dir, the job reaches ``done``, and the new set is
+visible over HTTP (``/poi/catalog``, ``/poi/sets/{id}``). Also covers the config-driven
+URL and zooms, the search index feed, set naming, and coastal filtering. """
 
 import json
 import time
@@ -64,10 +54,8 @@ STUB_ELEMENTS = [
 
 @pytest.fixture
 def ingest_client(tmp_path: Path, monkeypatch, isolated_runtime):
-    """A TestClient wired to a real PoiStore (so the surviving ``/poi/catalog``
-    route can see what a directly-driven ``PoiIngestRunner`` bakes into it) —
-    ``get_poi_ingest_runner`` is gone along with the routes it fed, so the
-    runner itself is just a plain local object these tests call directly."""
+    """A TestClient wired to a real PoiStore, so ``/poi/catalog`` sees what the
+    ``PoiIngestRunner`` bakes into it."""
     from mivnav.api.app import app
     from mivnav.features.poi.routes import get_poi_store
     from mivnav.features.poi import overpass
@@ -114,13 +102,10 @@ def test_post_bakes_pmtiles_and_reaches_done(ingest_client):
     assert status["state"] == "done", status
     assert status["feature_count"] == 3
     assert status["tile_count"] > 0
-    # An explicit bbox with no named region bakes to the fallback "custom" set
-    # (per-region output), not the old anonymous pois.pmtiles.
+    # An explicit bbox with no named region bakes to the fallback "custom" set.
     assert (poi_dir / "custom.pmtiles").is_file()
     assert (poi_dir / "custom.json").is_file()
-    # Progress reporting (BaseJobStatus.task/current/total/log): the finished
-    # job's last stage reached 100% and the log recorded real activity, not
-    # just the coarse fetch/bake phase boundaries.
+    # The finished job's last stage reached 100% and the log recorded activity.
     assert status["current"] == status["total"] > 0
     assert len(status["log"]) > 0
     assert any("wrote" in line for line in status["log"])
@@ -129,11 +114,8 @@ def test_post_bakes_pmtiles_and_reaches_done(ingest_client):
 def test_fetch_stage_ticks_elapsed_time_while_the_overpass_call_blocks(
     tmp_path: Path, monkeypatch
 ):
-    """qtvoomtq: the fetch stage otherwise sits on a bare, unchanging
-    "fetching" label for the whole (possibly long) Overpass wait — no sign
-    of whether it's stuck or just slow. A heartbeat thread should tick
-    `task` with elapsed seconds while the blocking network call is in
-    flight, then get out of the way once the next stage starts."""
+    """An Overpass wait can be long. A heartbeat thread ticks `task` with the elapsed
+    seconds while the network call blocks, and stops once the next stage starts."""
     import re
 
     from mivnav.features.poi import ingest as ingest_mod
@@ -141,8 +123,7 @@ def test_fetch_stage_ticks_elapsed_time_while_the_overpass_call_blocks(
     from mivnav.features.poi.ingest import PoiIngestRunner
     from mivnav.features.poi.store import PoiStore
 
-    # Real seconds would make this test slow; shrink the tick interval so a
-    # handful land during a short, deliberately-blocking stub fetch.
+    # Shrink the tick interval so a handful land during a short, blocking stub fetch.
     monkeypatch.setattr(ingest_mod, "FETCH_HEARTBEAT_S", 0.01)
 
     poi_dir = tmp_path / "poi"
@@ -164,14 +145,12 @@ def test_fetch_stage_ticks_elapsed_time_while_the_overpass_call_blocks(
     status = _wait_done(runner)
     assert status["state"] == "done", status
 
-    # At least one tick during the fetch shows a distinct "fetching… Ns"
-    # label — not just the static initial "fetching".
+    # At least one tick during the fetch shows a "fetching… Ns" label.
     assert any(re.match(r"^fetching… \d+s$", t) for t in seen_tasks), seen_tasks
     # `current`/`total` stay indeterminate during the fetch — elapsed
     # seconds are not a stage size.
     assert status["current"] == status["total"] > 0  # true once the bake finishes
-    # The finished job's task moved past "fetching" — a late heartbeat tick
-    # landing after the fetch returns must not stomp the next stage's label.
+    # A late heartbeat tick must not overwrite the next stage's label.
     assert not status["task"].startswith("fetching")
 
 
@@ -184,7 +163,7 @@ def test_baked_set_is_served_through_the_catalog(ingest_client):
     ids = {s["id"] for s in sets}
     assert "custom" in ids
     baked = next(s for s in sets if s["id"] == "custom")
-    # The INTERNAL vector-layer id stays "pois" regardless of the set id.
+    # The internal vector-layer id stays "pois" regardless of the set id.
     layers = {v["id"] for v in baked["vector_layers"]}
     assert layers == {"pois"}
 
@@ -202,9 +181,8 @@ def test_default_bbox_when_body_omitted(ingest_client):
 
 
 def test_bake_uses_config_provided_url_and_zooms(tmp_path: Path, monkeypatch):
-    """The runner reads overpass_url / min_zoom / max_zoom from the PoiConfig
-    it is bound to, at bake start — the configured URL is what fetch_pois is
-    called with, and the configured zooms are what build_pmtiles receives."""
+    """The runner reads overpass_url / min_zoom / max_zoom from its PoiConfig at bake
+    start and passes them to fetch_pois and build_pmtiles."""
     import chartcore
 
     from mivnav.config.model import Region
@@ -256,13 +234,9 @@ def test_bake_uses_config_provided_url_and_zooms(tmp_path: Path, monkeypatch):
 def test_runtime_wires_the_real_search_index_into_the_poi_ingest_runner(
     tmp_path: Path, monkeypatch
 ):
-    """The production wiring (mivnav.api.deps.Runtime), not a hand-built
-    PoiIngestRunner: Runtime.ingest_runner("poi") must bind the SAME
-    SearchIndex instance Runtime.search_index() returns, so a bake through
-    the real composition root is actually searchable afterwards. Every other
-    test here either hand-builds the runner or overrides get_search_index —
-    none of them would catch `search_index` going missing from
-    PoiRuntime.ingest_runner (mivnav/features/poi/runtime.py)."""
+    """The production wiring (mivnav.api.deps.Runtime), not a hand-built runner:
+    Runtime.ingest_runner("poi") must bind the SearchIndex that Runtime.search_index()
+    returns, so that a bake is searchable."""
     from mivnav.api.deps import Runtime
     from mivnav.config import ConfigStore, LayoutStore, ProfileStore
     from mivnav.features.poi import overpass
@@ -271,8 +245,7 @@ def test_runtime_wires_the_real_search_index_into_the_poi_ingest_runner(
     config = ConfigStore(tmp_path / "config.json")
     config.patch(
         {
-            # M-DATA-3: no more `poi.dir` — the POI store's directory is
-            # `data_root/poi`.
+            # The POI store's directory is `data_root/poi`.
             "data_root": str(tmp_path / "data"),
             "search": {"db_path": str(tmp_path / "search" / "index.sqlite3")},
             "signalk": {"enabled": False},
@@ -299,8 +272,7 @@ def test_runtime_wires_the_real_search_index_into_the_poi_ingest_runner(
         time.sleep(0.01)
     assert runner.status()["state"] == "done", runner.status()
 
-    # The SAME Derived-built SearchIndex the runner just baked into is what
-    # the composition root hands out — a search through it sees the bake.
+    # The runner's SearchIndex is the one the composition root hands out.
     results = runtime.search_index().search(source="poi")
     titles = sorted(r["title"] for r in results if r["title"] is not None)
     assert titles == ["Stub Fuel", "Stub Marina"]
@@ -388,10 +360,8 @@ def _node(id_, lon, lat, tags):
 # a neighbour far outside the buffer (central Germany). Both are marinas so
 # map_elements keeps them; the clip must drop the German one.
 _DK_IN = _node(1, 10.20, 56.15, {"leisure": "marina", "name": "Aarhus Marina"})
-# Outside DK but still COASTAL (Gothenburg, SE): the country boundary clip drops
-# it (>15 km from DK), yet the coast filter would keep it — so it distinguishes
-# "area path skips the country clip" from "coast filter", now that marine POIs
-# are coast-filtered too.
+# Outside DK but still coastal (Gothenburg, SE): the country clip drops it (>15 km from
+# DK) while the coast filter keeps it, so it tells the two apart.
 _DE_OUT = _node(2, 11.97, 57.70, {"leisure": "marina", "name": "Swedish Marina"})
 
 
@@ -453,7 +423,7 @@ def test_country_bake_bbox_fallback_fetches_bbox_and_clips(tmp_path, monkeypatch
 
     seen, status = _run_country_bake(tmp_path, monkeypatch, use_area=False)
     assert status["state"] == "done", status
-    # Took the bbox path with the country's enclosing box, NOT the area path.
+    # Took the bbox path with the country's enclosing box, not the area path.
     assert seen.get("bbox_called") is True
     assert seen.get("area_called") is None
     # ... fetched as the tiles of that box (DK's is 7 x 3.1 deg: 2 x 2), each
@@ -468,40 +438,35 @@ def test_country_bake_bbox_fallback_fetches_bbox_and_clips(tmp_path, monkeypatch
 
 
 def test_country_bake_uses_area_path_by_default(tmp_path, monkeypatch):
-    """overpass_use_area=True (default): a country region still uses the
-    boundary-area fetch and does NOT clip — existing behaviour, no regression."""
+    """overpass_use_area=True (default): a country region uses the boundary-area fetch
+    and is not clipped."""
     seen, status = _run_country_bake(tmp_path, monkeypatch, use_area=True)
     assert status["state"] == "done", status
     assert seen.get("area_called") is True
     assert seen.get("bbox_called") is None
     assert seen["iso"] == "DK"
-    # No country clip on the area path: the Swedish marina (outside DK) survives,
-    # which it would NOT under the bbox-fallback's boundary clip. Both are coastal
-    # so the coast filter keeps them; this isolates "area path skips country clip".
+    # No country clip on the area path: the Swedish marina survives. Both are coastal,
+    # so the coast filter keeps them.
     baked_names = sorted(props.get("name") for _, _, props in seen["baked"])
     assert baked_names == ["Aarhus Marina", "Swedish Marina"]
     assert status["feature_count"] == 2
 
 
-# A coastal-filter bake. Rule: everything is kept only near the coast, with no
-# exception (task nvpxzxxq retired the settlement-name carve-out along with the
-# categories it applied to). Real coords against the bundled coastline: coastal
-# at Aarhus (10.20,56.15), inland in central Germany (9.0,50.0).
+# A coastal-filter bake: everything is kept only near the coast. Coordinates against the
+# bundled coastline: coastal at Aarhus (10.20,56.15), inland in central Germany
+# (9.0,50.0).
 _COASTAL_MARINA = _node(1, 10.20, 56.15, {"leisure": "marina", "name": "Harbour Marina"})
 _INLAND_MARINA = _node(2, 9.0, 50.0, {"leisure": "marina", "name": "Lake Marina"})
 _COASTAL_SHOP = _node(3, 10.20, 56.15, {"shop": "supermarket", "name": "Harbour Foods"})
 _INLAND_SHOP = _node(4, 9.0, 50.0, {"shop": "supermarket", "name": "Inland Foods"})
-# Settlement nodes: no longer a POI category at all, so neither survives the
-# mapping stage, let alone the coastal filter.
+# Settlement nodes are not a POI category, so the mapping stage drops them.
 _COASTAL_TOWN = _node(5, 10.20, 56.15, {"place": "town", "name": "Harbour Town"})
 _INLAND_CITY = _node(6, 9.0, 50.0, {"place": "city", "name": "Inland City"})
 
 
 def test_bake_coast_filters_every_kind_and_drops_settlements(tmp_path, monkeypatch):
-    """The coastal filter keeps a POI only when it is near the coast — a marina
-    or shop deep inland is dropped, their coastal counterparts survive — and it
-    applies to every kind alike. Settlement nodes never reach it: they are not a
-    POI category any more (their names come from the basemap now)."""
+    """The coastal filter keeps a POI of any kind only when it is near the coast.
+    Settlement nodes never reach it: their names come from the basemap."""
     import chartcore
 
     from mivnav.config.model import Region
@@ -543,8 +508,7 @@ def test_bake_coast_filters_every_kind_and_drops_settlements(tmp_path, monkeypat
     status = runner.status()
     assert status["state"] == "done", status
     baked_names = sorted(props.get("name") for _, _, props in seen["baked"])
-    # Coastal marina + coastal shop kept; inland marina + inland shop DROPPED;
-    # both settlement nodes gone regardless of where they sit.
+    # Coastal marina and shop kept; inland ones and both settlements dropped.
     assert baked_names == ["Harbour Foods", "Harbour Marina"]
     assert status["feature_count"] == 2
 
@@ -560,12 +524,10 @@ _GB_COASTAL = _node(11, -1.30, 50.75, {"leisure": "marina", "name": "Solent Mari
 
 @pytest.fixture
 def region_client(tmp_path: Path, monkeypatch, isolated_runtime):
-    """A TestClient wired to a real PoiStore, plus a plain ``PoiIngestRunner``
-    driven directly (no HTTP trigger route survives it). Both Overpass fetches
-    are stubbed to return a settable canned element list; the config slice the
-    runner reads is settable too. build_pmtiles runs for real, so a real
-    per-region archive lands on disk and flows through the surviving
-    catalog/delete HTTP routes."""
+    """A TestClient wired to a real PoiStore, plus a ``PoiIngestRunner`` driven
+    directly. Both Overpass fetches return a settable canned element list, and the
+    runner's config slice is settable too. build_pmtiles runs for real, so a per-region
+    archive lands on disk and flows through the catalog/delete routes."""
     from mivnav.api.app import app
     from mivnav.features.poi.routes import get_poi_store
     from mivnav.config.model import Region
@@ -708,11 +670,9 @@ def test_bbox_region_bakes_to_slug_set_with_region_name(region_client):
     assert s["region"] == {"bbox": [-1.65, 50.68, -1.05, 50.82]}
 
 
-# --- the "OSM poi bake is broken" regressions ----------------------------------
+# --- stacked nodes, search failures, large boxes -------------------------------
 
-# Two same-kind OSM nodes stacked on ONE coordinate — real data: the
-# "Denmark 2026" box has 7 such pairs (e.g. two "Flua Pizza" restaurant nodes,
-# 14031162201 and 14031166601, at 7.993790,58.147353).
+# Two same-kind OSM nodes stacked on one coordinate, as found in real data.
 _STACKED = [
     {"type": "node", "id": 14031162201, "lat": 58.147353, "lon": 7.99379,
      "tags": {"amenity": "restaurant", "name": "Flua Pizza"}},
@@ -728,11 +688,8 @@ def _bake_bbox(runner, bbox=(-1.65, 50.68, -1.05, 50.82)) -> dict:
 
 
 def test_stacked_duplicate_nodes_do_not_fail_the_search_rebake(tmp_path: Path, monkeypatch):
-    """Two features with the same kind + coordinate used to make the search
-    rebake die with "UNIQUE constraint failed: records.id" (its id was kind +
-    coordinate), failing the whole bake after the tiles were written. Every
-    big-enough OSM area has such pairs, so every real region bake failed once
-    the generic-dataset runner started feeding search."""
+    """Two features with the same kind and coordinate must get different search ids, or
+    the rebake dies on "UNIQUE constraint failed: records.id"."""
     import chartcore
 
     from mivnav.features.poi import overpass
@@ -760,9 +717,8 @@ def test_stacked_duplicate_nodes_do_not_fail_the_search_rebake(tmp_path: Path, m
 def test_a_search_index_failure_is_a_warning_and_the_set_is_still_published(
     tmp_path: Path, monkeypatch
 ):
-    """Search is a side index: by the time it runs the tiles and sidecar are
-    on disk. A failure there must not report the bake failed (and leave the
-    set unpublished until some later rescan) — it is a logged warning."""
+    """Search is a side index: by the time it runs, the tiles and sidecar are on disk. A
+    failure there is a logged warning, not a failed bake."""
     import chartcore
 
     from mivnav.features.poi import overpass
@@ -913,7 +869,7 @@ def test_a_failed_tile_keeps_the_rest_and_the_next_bake_fetches_only_the_missing
 
     runner, root, state, baked = resume_env
     tiles = overpass.split_bbox(DK_BOX)
-    state["fail_at"] = 7  # the boat's case: tiles 1-7 fetched, tile 8 504s
+    state["fail_at"] = 7  # tiles 1-7 fetched, tile 8 504s
     status = _bake_bbox(runner, DK_BOX)
     assert status["state"] == "error" and "504" in status["error"]
     resume = root / "poi-dk.overpass-resume.json"
@@ -960,8 +916,8 @@ def test_a_stale_or_foreign_resume_file_is_ignored(resume_env, monkeypatch):
 
 
 def test_deleting_the_set_deletes_its_resume_file(tmp_path: Path, monkeypatch):
-    """Else a nested dataset folder could never be removed (rmdir on a
-    non-empty dir) and ~MBs of stale Overpass JSON would stay behind."""
+    """Otherwise rmdir on a nested dataset folder would fail and megabytes of stale
+    Overpass JSON would stay behind."""
     from mivnav.features.poi import overpass
     from mivnav.features.poi.ingest import PoiIngestRunner
     from mivnav.features.poi.store import PoiStore
@@ -1052,10 +1008,9 @@ def test_the_next_tile_starts_on_the_server_that_answered(tmp_path: Path, monkey
 
 @pytest.mark.parametrize("implementation", [None, "overpass"])
 def test_generic_trigger_passes_the_bbox_regions_name(implementation):
-    """The generic ``/datasets/{id}/ingest`` trigger hands the runner an
-    explicit ``bbox`` — which alone carries no name, so the set used to bake
-    as "Custom". It must pass the region's own name, however the
-    implementation is spelled (every source shares ``ingest``)."""
+    """The generic ``/datasets/{id}/ingest`` trigger hands the runner an explicit
+    ``bbox``, which carries no name, so it must also pass the region's name, whatever
+    the implementation (every source shares ``ingest``)."""
     from mivnav.config.model import BBox as RegionBox, Region
     from mivnav.features.poi.provider import _poi_trigger
 

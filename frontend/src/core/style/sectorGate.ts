@@ -1,8 +1,8 @@
 // Contract between the generated style and the sector-arc custom layer
 // (../../features/sector-lights/overlay.ts): the marker layer carries the
-// SCAMIN filter; the overlay reads it back via querySourceFeatures so arcs
-// and symbols never disagree about which lights exist.
-// See docs/architecture/sector-lights-gate.md.
+// SCAMIN filter; the overlay reads it back via querySourceFeatures so arcs and
+// symbols never disagree about which lights exist. S52CondRules.cpp is an
+// ochartsng (GPLv2) file.
 
 import type { ExpressionSpecification, FilterSpecification } from "maplibre-gl";
 import type { LayerInfo } from "../map/styleRead";
@@ -12,30 +12,34 @@ import { effectiveScamin, RENDER_SCALE_DENOM_Z0, toScaminBias } from "./expr";
 /** Id suffix of a chart set's sector-arc marker layer (`chart-<set>` + this). */
 export const SECTOR_GATE_SUFFIX = "-lights-sector";
 
-/** MVT source-layer the marker layer — and so the arc query — binds to. */
+/** MVT source-layer the marker layer, and so the arc query, binds to. */
 export const SECTOR_GATE_SOURCE_LAYER = "LIGHTS";
 
-// S-52 draws sector arcs at a flat 75.59px; task tpkonpry instead derives a
-// constant-screen-size radius per light from VALNMR (log-scaled). See
-// docs/architecture/sector-lights-gate.md.
+// S-52 draws sector arcs at a flat 75.59px; here each light gets a constant
+// screen-size radius from its VALNMR, log-scaled, so a long-range light reads
+// as one.
 /** Domain clamp (nm), matching chartcore's own VALNMR clamp for the scamin
  * range gate (`derive/lights.rs::gate_by_range`). */
 export const RANGE_MIN_NM = 4;
 export const RANGE_MAX_NM = 30;
 const RANGE_LOG_SPAN = Math.log(RANGE_MAX_NM / RANGE_MIN_NM);
-/** Screen radius (px) at RANGE_MIN_NM / RANGE_MAX_NM, chosen so the old flat
- * `ARC_RADIUS_REF` falls near the middle of the span. */
+/**
+ * Screen radius (px) at RANGE_MIN_NM / RANGE_MAX_NM, chosen so `ARC_RADIUS_REF`
+ * falls near the middle of the span.
+ */
 export const RADIUS_MIN = 50;
 export const RADIUS_MAX = 115;
-/** The reference's flat arc radius (S52CondRules.cpp:1122) — fallback when a
- * feature carries no usable `lit_range`. */
+/**
+ * The reference's flat arc radius (S52CondRules.cpp:1122): the fallback when a
+ * feature carries no usable `lit_range`.
+ */
 export const ARC_RADIUS_REF = 75.59;
 
 /**
- * Screen-px arc radius for a light's nominal range (raw VALNMR, nm — off the
- * arc feature's `lit_range` tile attribute). Log-scaled and clamped to
- * `[RANGE_MIN_NM, RANGE_MAX_NM]`; falls back to `ARC_RADIUS_REF` when
- * `valnmr` is absent or not a finite number.
+ * Screen-px arc radius for a light's nominal range (raw VALNMR in nm, the arc
+ * feature's `lit_range` tile attribute). Log-scaled and clamped to
+ * `[RANGE_MIN_NM, RANGE_MAX_NM]`; falls back to `ARC_RADIUS_REF` when `valnmr`
+ * is absent or not a finite number.
  */
 export function radiusForRange(valnmr: unknown): number {
   if (typeof valnmr !== "number" || !Number.isFinite(valnmr)) return ARC_RADIUS_REF;
@@ -44,9 +48,8 @@ export function radiusForRange(valnmr: unknown): number {
   return RADIUS_MIN + (RADIUS_MAX - RADIUS_MIN) * t;
 }
 
-// The fade's zero must land on the INTEGER zoom where the tile/filter
-// actually drop the feature, or it pops mid-fade. See
-// docs/architecture/sector-lights-gate.md.
+// The fade's zero must land on the integer zoom where the tile/filter drop the
+// feature, or it pops mid-fade.
 const FADE_BAND_ZOOMS = 0.5;
 
 // Sample grid for the JSON fade; spacing must match FADE_BAND_ZOOMS so a stop
@@ -56,14 +59,12 @@ const FADE_Z_MAX = 19;
 const FADE_Z_STEP = FADE_BAND_ZOOMS;
 
 /**
- * Opacity of a constant-screen-size annotation at a *fractional* map zoom, for
- * a feature whose minimum-display scale is `scamin`, under chart-detail bias
+ * Opacity of a constant-screen-size annotation at a fractional map zoom, for a
+ * feature whose minimum-display scale is `scamin`, under chart-detail bias
  * `chartDetail`. Snapped to the integer zoom `Zc` where the tile/filter drop
  * the feature: 0 at/below `Zc`, 1 at/above `Zc + FADE_BAND_ZOOMS`, linear
  * between. No/invalid `scamin` never fades (opacity 1).
- *
- * Read every frame by the custom arc layer, including the non-sectored
- * VALNMR range ring, so the two annotations' fades can't drift apart.
+ * Read every frame by the custom arc layer, for arcs and range rings alike.
  * {@link fadeOpacityExpr} is the paint-expression form of the same curve.
  */
 export function fadeOpacity(
@@ -79,9 +80,9 @@ export function fadeOpacity(
 }
 
 /**
- * The uniform scamin fade as a MapLibre paint expression, for a JSON layer
- * that can't use the custom layer's per-frame callback ({@link fadeOpacity}).
- * No current caller; kept as `scaminFadeOpacity`'s no-base/no-exempt case.
+ * The uniform scamin fade as a MapLibre paint expression, for a JSON layer that
+ * can't use the custom layer's per-frame callback ({@link fadeOpacity}). No
+ * current caller: `scaminFadeOpacity` with neither base nor exemption.
  */
 export function fadeOpacityExpr(chartDetail: ScaminBias | number = 1): ExpressionSpecification {
   return scaminFadeOpacity(chartDetail);
@@ -89,8 +90,8 @@ export function fadeOpacityExpr(chartDetail: ScaminBias | number = 1): Expressio
 
 /**
  * The uniform scamin fade, with a per-feature `base` opacity folded in and an
- * optional SCAMIN `exempt` predicate. `base` must be folded INTO each zoom
- * stop's output rather than multiplied around the whole curve — MapLibre only
+ * optional SCAMIN `exempt` predicate. `base` must be folded into each zoom
+ * stop's output rather than multiplied around the whole curve: MapLibre only
  * allows `["zoom"]` as the direct input of a top-level interpolate/step.
  */
 export function scaminFadeOpacity(
@@ -118,9 +119,8 @@ export function scaminFadeOpacity(
   const bias = Math.log2(detail) - Math.log2(RENDER_SCALE_DENOM_Z0);
   // Zc, the integer zoom the tile/filter drop the feature at.
   const zc: ExpressionSpecification = ["-", 0, ["floor", ["+", bias, log2Scamin]]];
-  // Each part is bound once and named at every stop. Written out 31 times
-  // over ~120 layers they were most of the style's 1 MB, and maplibre's
-  // parsing of them most of the time it took to load.
+  // Each part is bound once and named at every stop. Written out at 31 stops
+  // over ~120 layers they would be most of the style's size and parse time.
   const vars: (string | ExpressionSpecification)[] = ["zc", zc];
   const named = (name: string, e: ExpressionSpecification): ExpressionSpecification => {
     vars.push(name, e);
@@ -128,7 +128,7 @@ export function scaminFadeOpacity(
   };
   const full = Array.isArray(base) ? named("base", base) : (base ?? 1);
   const exemptRef = exempt && named("exempt", exempt);
-  // The band is one stop wide and Zc falls on a stop, so AT a stop the fade is
+  // The band is one stop wide and Zc falls on a stop, so at a stop the fade is
   // all or nothing; the ramp is the interpolation between two of them.
   const stopOutput = (z: number): ExpressionSpecification => {
     const shown: ExpressionSpecification = ["<", ["var", "zc"], z];
@@ -147,10 +147,12 @@ export function scaminFadeOpacity(
 // sector, so each is flipped by 180 and swept clockwise from sectr1 to
 // sectr2. Shared with ../info/chartProvider.ts's `lightSegments`.
 
-/** One LIGHTS object's drawn sector, in compass degrees after the
+/**
+ * One LIGHTS object's drawn sector, in compass degrees after the
  * seaward-to-toward flip and 0/360 wrap: `a2 > a1` (possibly `a2 > 360` for a
- * sector that wraps through north). `hasSector` is `false` — `a1=0, a2=360`,
- * the degenerate full circle — for a light with no charted SECTR1/SECTR2. */
+ * sector that wraps through north). `hasSector` is `false` (`a1=0, a2=360`, the
+ * full circle) for a light with no charted SECTR1/SECTR2.
+ */
 export interface SectorAngles {
   a1: number;
   a2: number;
@@ -170,11 +172,8 @@ export function lightHasOwnSymbol(props: Record<string, unknown>): boolean {
 /**
  * Is the lights overlay (sector arcs + the non-sectored VALNMR range ring)
  * drawn at all, and how far dimmed?
- *
- * The overlay reads lights via querySourceFeatures and never looks at the
- * "Aids & lights" ENC group's own visibility/opacity, so those are checked
- * explicitly here (bug wxpkzqqq: an off group used to leave arcs drawing over
- * an otherwise-empty chart).
+ * The overlay reads lights via querySourceFeatures and never sees the "Aids &
+ * lights" ENC group's visibility/opacity, so those are checked explicitly here.
  */
 export function lightsOverlayVisible(settings: {
   showLights: boolean;
@@ -185,9 +184,11 @@ export function lightsOverlayVisible(settings: {
   );
 }
 
-/** The "Aids & lights" group's opacity, as a plain multiplier the overlay
- * applies to its own per-light scamin fade. 1 (or a group state that predates
- * the field) leaves the annotation exactly as it drew before. */
+/**
+ * The "Aids & lights" group's opacity, as a plain multiplier the overlay
+ * applies to its own per-light scamin fade. 1, or a group state without the
+ * field, changes nothing.
+ */
 export function lightsOverlayOpacity(settings: {
   encGroups: { aids: { opacity: number } };
 }): number {
@@ -197,13 +198,9 @@ export function lightsOverlayOpacity(settings: {
 
 /**
  * Where the lights overlay's custom layer belongs in the live stack: the
- * `beforeId` that seats it above the "Aids & lights" group's own layers, so
- * the arcs/rings move with the group wherever the fixed order puts it.
- *
- * USER DECISION 2026-07-29 (overriding bug wxpkzqqq): the overlay follows the
- * group's stack position rather than a fixed "always above weather" rule —
- * the wash already covers what the arcs annotate, and a fixed rule can't
- * survive a forecast-hour wash re-add (bypasses setStyle, no re-seat).
+ * `beforeId` that seats it above the "Aids & lights" group's own layers, so the
+ * arcs/rings move with the group. Other overlays may be the answer: one drawn
+ * over the group covers what the arcs annotate too.
  */
 export function sectorOverlayBeforeId(
   styleLayerIds: readonly string[],
@@ -246,9 +243,9 @@ export interface SectorQuery {
 }
 
 /**
- * The sector-arc queries a built style asks for — one per chart set whose
- * tiles carry lights (`add` drops the marker layer for a set without a
- * LIGHTS source-layer, so a set with no lights is never walked).
+ * The sector-arc queries a built style asks for, one per chart set whose tiles
+ * carry lights (`add` drops the marker layer for a set without a LIGHTS
+ * source-layer).
  */
 export function sectorQueries(layers: readonly LayerInfo[]): SectorQuery[] {
   const out: SectorQuery[] = [];
@@ -256,8 +253,8 @@ export function sectorQueries(layers: readonly LayerInfo[]): SectorQuery[] {
     if (!layer.id.endsWith(SECTOR_GATE_SUFFIX)) continue;
     if (!layer.source) continue;
     const filter = layer.filter;
-    // A marker layer without a filter is a generator bug; drawing every
-    // sectored light in the tiles is the failure this exists to prevent.
+    // A marker layer without a filter is a generator bug; don't draw every
+    // sectored light in the tiles.
     if (!filter) continue;
     out.push({
       source: layer.source,

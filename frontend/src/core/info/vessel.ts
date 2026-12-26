@@ -1,24 +1,30 @@
-// What we can know about one vessel — own ship included — and how to get it
-// out of the SignalK snapshot. Split from ./vesselProvider.ts: this file is
-// *the AIS vocabulary and the identity rule*, that one is *how a mariner
-// reads it*. See docs/architecture/ais-vessel-vocabulary.md. Field names map
-// to SignalK paths in each field's own comment.
+// What we can know about one vessel, own ship included, and how to get it out
+// of the SignalK snapshot: the AIS vocabulary and the identity rule. How it is
+// presented is ./vesselProvider.ts. Each field's comment names its SignalK
+// path.
 
 import { knotsFromMs, type CpaVessel } from "../cpa";
 import type { BuddyMark, Vessel, VesselOrigin } from "../signalk";
 
-/** One vessel's live record, in plotter units. Units ride in the names
- * (`sogMs`, `lengthM`, `rotDegPerMin`), following `signalk.ts`/`cpa.ts` — a
- * unit mismatch has to be visible at the call site. */
+/**
+ * One vessel's live record, in plotter units. Units are in the names (`sogMs`,
+ * `lengthM`, `rotDegPerMin`), as in `signalk.ts`/`cpa.ts`, so a mismatch is
+ * visible at the call site.
+ */
 export interface AisVessel {
-  /** Stable identity within the vessel provider (see `vesselId`) — the key
-   * `detail` resolves from, and the only thing a non-map caller needs to hold. */
+  /**
+   * Stable identity within the vessel provider (see `vesselId`): the key
+   * `detail` resolves from.
+   */
   id: string;
-  /** Own ship. Not "the vessel whose MMSI matches ours" — see `vesselId`. */
+  /** Own ship. Not "the vessel whose MMSI matches ours"; see `vesselId`. */
   self?: boolean;
 
-  /** When this target's data was last RECEIVED (browser clock ms). LOCAL time,
-   * not `positionAtIso` — compared only against the same clock (no NTP at sea). */
+  /**
+   * When this target's data was last received (browser clock ms). Local time,
+   * not `positionAtIso`: compared only against the same clock, since there may
+   * be no NTP at sea.
+   */
   receivedAtMs?: number;
   /** On the skipper's buddy list. Set by `createSignalK`, not the wire. */
   buddy?: boolean;
@@ -61,9 +67,11 @@ export interface AisVessel {
   flag?: string;
   /** Top-level `port`. */
   port?: string;
-  /** `sensors.ais.class` — `"A"`, `"B"`, `"ATON"`, `"BASE"` in practice. A
-   * string, not a union: the SignalK schema's enum constraint is inert
-   * (a misspelled `pattern_` key), so we must not drop an unexpected value. */
+  /**
+   * `sensors.ais.class`: `"A"`, `"B"`, `"ATON"`, `"BASE"` in practice. A
+   * string, not a union: the SignalK schema's enum constraint is inert (a
+   * misspelled `pattern_` key), so an unexpected value must not be dropped.
+   */
   aisClass?: string;
 
   // -- what kind of ship (SignalK `design.*`) -------------------------------
@@ -75,46 +83,55 @@ export interface AisVessel {
   lengthM?: number;
   /** `design.beam`, metres. */
   beamM?: number;
-  /** `design.airHeight`, metres. Air draft — what fits under the bridge. */
+  /** `design.airHeight`, metres. Air draft: what fits under a bridge. */
   airHeightM?: number;
-  /** `design.draft.current`, falling back to `design.draft.maximum`, metres.
-   * n2k-signalk writes to `maximum`, nmea0183-signalk to `current` — a
-   * normalizer must read both. */
+  /**
+   * `design.draft.current`, falling back to `design.draft.maximum`, metres.
+   * n2k-signalk writes to `maximum`, nmea0183-signalk to `current`.
+   */
   draftM?: number;
 
   // -- where it is going (SignalK `navigation.*`) ---------------------------
-  /** `navigation.state`, verbatim: `"motoring"`, `"anchored"`, … Class A only.
-   * Kept as SignalK's raw string: both parsers emit values outside the spec's
-   * enum, and unknown-but-shown beats dropped. */
+  /**
+   * `navigation.state` as sent: `"motoring"`, `"anchored"`, … Class A only.
+   * Kept as a raw string: both parsers emit values outside the spec's enum.
+   */
   navStatus?: string;
-  /** `navigation.destination.commonName` — as typed by the crew, so trust it lightly. */
+  /**
+   * `navigation.destination.commonName`, as typed by the crew, so not reliable.
+   */
   destination?: string;
   /** `navigation.destination.eta`, RFC 3339. */
   etaIso?: string;
-  /** `navigation.specialManeuver`. Off-spec (schema says `navigation.maneuver`)
-   * but it's what both parsers actually emit. */
+  /**
+   * `navigation.specialManeuver`. Off-spec (the schema says
+   * `navigation.maneuver`), but it is what both parsers emit.
+   */
   specialManeuver?: string;
 }
 
 /** Own ship's identity. See `vesselId` for why this is a constant. */
 export const OWN_SHIP_ID = "self";
 
-/** The wire shape, plus the AIS fields the backend does not send *yet*. Extra
- * keys are typed here so their arrival is a backend deploy, not a frontend
- * change (`Vessel` in ../signalk.ts declares only what's normalized today). */
+/**
+ * The wire shape, plus AIS fields the backend does not send yet. Extra keys are
+ * typed here so the frontend picks them up as they arrive (`Vessel` in
+ * ../signalk.ts declares only what's normalized).
+ */
 type WireVessel = Vessel &
   Partial<Omit<AisVessel, "id" | "self" | "lng" | "lat" | "name" | "headingDeg" | "cogDeg" | "sogMs">> & {
-    /** SignalK's own vessel key (`VesselTracker._vessels`), dropped building
-     * the snapshot — putting it back matters for `vesselId`. */
+    /**
+     * SignalK's own vessel key (`VesselTracker._vessels`), which the snapshot
+     * leaves out; `vesselId` prefers it when present.
+     */
     id?: string;
   };
 
 /**
- * A vessel's identity, best available first — what `detail` resolves from.
- * Ladder ordered by *uniqueness first, stability second*: `id`, `mmsi:<mmsi>`,
- * then `at:<lat>,<lng>` (unique but NOT stable — a held hit stops resolving
- * across a position update rather than resolving wrong). Name is deliberately
- * not used as a fallback. See docs/architecture/ais-vessel-vocabulary.md.
+ * A vessel's identity, best available first: `id`, `mmsi:<mmsi>`, then
+ * `at:<lat>,<lng>`. The last is unique but not stable: a held hit stops
+ * resolving across a position update rather than resolving to the wrong ship.
+ * Name is deliberately not a fallback, since names aren't unique.
  */
 function vesselId(v: WireVessel): string {
   if (v.id) return v.id;
@@ -122,18 +139,20 @@ function vesselId(v: WireVessel): string {
   return `at:${v.lat.toFixed(5)},${v.lng.toFixed(5)}`;
 }
 
-/** One wire vessel to one record. The cast is the single point where the
- * wire's forward-compatible fields are admitted: an omitted key reads as
- * `undefined`, exactly how the panel renders "the target did not tell us". */
+/**
+ * One wire vessel to one record. The cast is the single point where the wire's
+ * forward-compatible fields are admitted: an omitted key reads as `undefined`.
+ */
 function record(raw: Vessel, self: boolean): AisVessel {
   const v = raw as WireVessel;
   return { ...v, id: self ? OWN_SHIP_ID : vesselId(v), ...(self ? { self: true } : {}) };
 }
 
-/** A target with what the buddy list knows about it. A live target has no
- * name until its static data arrives, which aiscast repeats only every few
- * minutes, so the list's name stands in: without it the nickname would show
- * alone. The target's own name wins once it has one. */
+/**
+ * A target with what the buddy list knows about it. A live target has no name
+ * until its static data arrives, which can take minutes, so the list's name
+ * stands in. The target's own name wins once it has one.
+ */
 export function markBuddy(v: AisVessel, mark: BuddyMark): AisVessel {
   return {
     ...v,
@@ -144,9 +163,10 @@ export function markBuddy(v: AisVessel, mark: BuddyMark): AisVessel {
   };
 }
 
-/** The whole vessel picture as one list, own ship included. One list rather
- * than `(self, targets)` because every consumer treats them the same; the
- * two that do care ask `self` instead. */
+/**
+ * The whole vessel picture as one list, own ship included. Most consumers treat
+ * them the same; the ones that don't check `self`.
+ */
 export function vesselsFromSignalK(self: Vessel | null, targets: readonly Vessel[]): AisVessel[] {
   const out: AisVessel[] = [];
   if (self) out.push(record(self, true));
@@ -154,9 +174,10 @@ export function vesselsFromSignalK(self: Vessel | null, targets: readonly Vessel
   return out;
 }
 
-/** Split the one shared vessel list back into own ship and targets — the
- * inverse of `vesselsFromSignalK`, letting the chart overlay consume the SAME
- * `SignalKState.vessels` memo the info provider does. */
+/**
+ * Split the one shared vessel list back into own ship and targets, so the chart
+ * overlay consumes the same `SignalKState.vessels` memo the info provider does.
+ */
 export function ownAndTargets(vessels: readonly AisVessel[]): {
   self: AisVessel | null;
   targets: AisVessel[];
@@ -167,8 +188,10 @@ export function ownAndTargets(vessels: readonly AisVessel[]): {
   };
 }
 
-/** The view of a vessel that ../cpa.ts wants. The unit conversion lives here,
- * once, at the boundary — `cpa.ts` accepts only knots (`sogKn`). */
+/**
+ * The view of a vessel that ../cpa.ts wants, converting the speed to knots
+ * (`sogKn`).
+ */
 export function cpaVessel(v: AisVessel): CpaVessel {
   return {
     lat: v.lat,

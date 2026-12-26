@@ -62,8 +62,8 @@ describe("sector-arc source queries", () => {
   });
 
   test("a chart set without lights is not queried", () => {
-    // querySourceFeatures on an absent source-layer merely returns nothing,
-    // but asking walks every loaded tile of that set for no reason
+    // querySourceFeatures on an absent source-layer returns nothing, but asking
+    // walks every loaded tile of that set
     expect(queries([noLights])).toEqual([]);
   });
 
@@ -74,10 +74,12 @@ describe("sector-arc source queries", () => {
     ]);
   });
 
-  /** Invisible, but tappable: `visibility: "none"` would hide the marker layer
+  /**
+   * Invisible, but tappable: `visibility: "none"` would hide the marker layer
    * from queryRenderedFeatures too, and a sectored light with no adjunct symbol
-   * and descriptions off would then have no queryable layer anywhere — its arcs
-   * are a custom layer, which queries never see. */
+   * and descriptions off would then have no queryable layer: its arcs are a
+   * custom layer, which queries never see.
+   */
   test("the marker layer is invisible by opacity, not by visibility", () => {
     const marker = buildStyle([withLights], DEFAULT_SETTINGS).layers.find(
       (l) => l.id === "chart-dk-lights-sector",
@@ -96,24 +98,19 @@ describe("sector-arc source queries", () => {
 });
 
 /**
- * The uniform scamin fade — the ONE rule that used to be a bespoke VALNMR
- * table. A sector arc and the all-round major-light ring are drawn at a
- * constant 20 mm (75.59 px) whatever the scale, so they don't shrink at
- * overview and popping them at a tile boundary is jarring; they fade out over
- * the last band before SCAMIN drops them. The backend bakes the range into the
- * feature's own `scamin` (= SCAMIN_PER_NM · VALNMR), so the fade keys on that
- * one tag like every other gated feature — no VALNMR, no buckets.
- *
- * The fade is SNAPPED to the integer zoom `Zc = ⌈log2(RENDER_SCALE_DENOM_Z0/(scamin·B))⌉`
- * where the tile AND the `scaminVisible` filter drop the feature (both key off
- * the tile's integer zoom): 0 at/below `Zc`, 1 at/above `Zc + FADE_BAND_ZOOMS`,
- * linear between. Snapping the opacity-0 edge onto that integer is what lets the
- * fade FINISH before the feature leaves the data, instead of popping mid-fade
- * when `⌊mapZoom⌋` crosses the integer (the cut-short-fade bug). `FADE_BAND_ZOOMS`
- * is half a zoom (trimmed from the old full-zoom band).
+ * The uniform scamin fade. A sector arc and the all-round major-light ring are
+ * drawn at a constant screen size whatever the scale, so they fade out over the
+ * last band before SCAMIN drops them rather than popping. The backend bakes the
+ * range into the feature's own `scamin` (= SCAMIN_PER_NM · VALNMR), so the fade
+ * keys on that one tag.
+ * The fade is snapped to the integer zoom `Zc =
+ * ⌈log2(RENDER_SCALE_DENOM_Z0/(scamin·B))⌉` where the tile and the
+ * `scaminVisible` filter drop the feature: 0 at/below `Zc`, 1 at/above `Zc +
+ * FADE_BAND_ZOOMS`, linear between. That way the fade finishes before the
+ * feature leaves the data.
  */
 describe("fadeOpacity — the uniform scamin fade", () => {
-  // The integer zoom where the tile/filter drop the feature — the fade's 0 edge.
+  // The integer zoom where the tile/filter drop the feature: the fade's 0 edge.
   const zcOf = (scamin: number, B = 1) => Math.ceil(Math.log2(RENDER_SCALE_DENOM_Z0 / (scamin * B)));
 
   test("gone at/below Zc, full at/above Zc + FADE_BAND_ZOOMS (snapped)", () => {
@@ -128,9 +125,8 @@ describe("fadeOpacity — the uniform scamin fade", () => {
   });
 
   test("reaches 0 exactly at the integer zoom the tile drops it (pop-free)", () => {
-    // The bug: the fade's 0-edge sat at the fractional `scamin·B`, so at the
-    // integer `Zc` where `⌊mapZoom⌋` drops the feature the opacity was still
-    // nonzero and popped. Snapped, opacity is already 0 at (and below) `Zc`.
+    // At the integer `Zc` where `⌊mapZoom⌋` drops the feature the opacity must
+    // already be 0, or the feature pops.
     for (const scamin of [45_000, 120_000, 300_000, 900_000]) {
       for (const B of [1, 2, 0.5]) {
         const zc = zcOf(scamin, B);
@@ -186,8 +182,8 @@ describe("fadeOpacity — the uniform scamin fade", () => {
   test("chart_detail B shifts the band: B·scamin === fadeOpacity(·, scamin·B)", () => {
     const scamin = 300_000;
     for (let z = 8; z <= 14; z += 0.25) {
-      // B=2 keeps the arc a whole band longer — the same curve as a light with
-      // twice the scamin at B=1 (more detail: features linger to coarser zoom)
+      // B=2 keeps the arc a whole band longer, the same curve as a light with
+      // twice the scamin at B=1
       expect(fadeOpacity(z, scamin, 2)).toBeCloseTo(fadeOpacity(z, scamin * 2, 1), 10);
       // B=0.5 declutters a band sooner
       expect(fadeOpacity(z, scamin, 0.5)).toBeCloseTo(fadeOpacity(z, scamin / 2, 1), 10);
@@ -198,15 +194,11 @@ describe("fadeOpacity — the uniform scamin fade", () => {
 });
 
 /**
- * `fadeOpacityExpr` is the same fade curve as `fadeOpacity`, expressed as a
- * MapLibre paint expression for a JSON layer that cannot use the custom arc
- * layer's per-frame callback. (The all-round range ring used to be exactly
- * that JSON layer; it now draws through the custom layer's own `fadeOpacity`
- * instead, slsynkln — this stays as the general paint-expression form for
- * whichever JSON layer needs it next.) It is a zoom `interpolate` whose
- * per-stop OUTPUT is a per-feature `scamin` function — the only shape
- * MapLibre allows (zoom may only be a top-level interpolate input; the stop
- * inputs must be constant) — so it fades per-feature AND continuously.
+ * `fadeOpacityExpr` is the same fade curve as `fadeOpacity`, as a MapLibre
+ * paint expression for a JSON layer that cannot use the custom arc layer's
+ * per-frame callback. It is a zoom `interpolate` whose per-stop output is a
+ * per-feature `scamin` function, the only shape MapLibre allows (zoom may only
+ * be a top-level interpolate input, and the stop inputs must be constant).
  */
 describe("fadeOpacityExpr — the JSON ring/paint form", () => {
   const propSpec = {
@@ -255,9 +247,9 @@ describe("fadeOpacityExpr — the JSON ring/paint form", () => {
   });
 
   test("tracks fadeOpacity between integer zooms exactly", () => {
-    // The snapped fade is piecewise-linear with both corners (Zc and Zc+D) ON the
-    // half-zoom sample grid, so linear interpolation between samples reproduces it
-    // with no error at all — not just within a bucketing tolerance.
+    // The snapped fade is piecewise-linear with both corners (Zc and Zc+D) on
+    // the half-zoom sample grid, so linear interpolation between samples
+    // reproduces it exactly.
     const scamin = 300_000;
     for (let z = 8; z <= 14; z += 0.1) {
       expect(evalExpr(1, z, scamin)).toBeCloseTo(fadeOpacity(z, scamin, 1), 9);
@@ -272,12 +264,11 @@ describe("fadeOpacityExpr — the JSON ring/paint form", () => {
 });
 
 /**
- * `scaminFadeOpacity` is the general form every SCAMIN-gated chart layer uses so
- * a decluttered feature FADES instead of popping (chartStyle.ts). It folds the
- * layer's own per-feature opacity `base` into the fade and honours the layer's
- * SCAMIN exemption — `fadeOpacityExpr` is this with neither, byte-identical to
- * before. The composition has to keep the `["zoom"]` interpolate top-level
- * (MapLibre forbids it nested in a `*`), so `base` is multiplied INTO each stop.
+ * `scaminFadeOpacity` is the general form every SCAMIN-gated chart layer uses
+ * (chartStyle.ts). It folds the layer's own per-feature opacity `base` into the
+ * fade and honours the layer's SCAMIN exemption; `fadeOpacityExpr` is this with
+ * neither. The `["zoom"]` interpolate has to stay top-level (MapLibre forbids
+ * it nested in a `*`), so `base` is multiplied into each stop.
  */
 describe("scaminFadeOpacity — base + exemption folded into the fade", () => {
   const propSpec = {
@@ -330,13 +321,9 @@ describe("scaminFadeOpacity — base + exemption folded into the fade", () => {
 });
 
 /**
- * The snap — the cut-short-fade fix — pinned on the JSON paint expression the way
- * the map actually evaluates it. The tile AND the `scaminVisible` filter drop a
- * feature at the integer zoom `Zc = ⌈log2(RENDER_SCALE_DENOM_Z0/(scamin·B))⌉`; the fade's
- * opacity-0 edge is snapped ONTO that integer so it finishes before the feature
- * leaves the data. This pins that the expression is 0 at every integer zoom the
- * feature is absent (`z ≤ Zc`), i.e. cannot pop, and reaches full a fixed
- * `FADE_BAND_ZOOMS` later.
+ * The snap, pinned on the JSON paint expression the way the map evaluates it: 0
+ * at every integer zoom the feature is absent (`z ≤ Zc`), so it cannot pop, and
+ * full a fixed `FADE_BAND_ZOOMS` later.
  */
 describe("scaminFadeOpacity — snapped to the integer drop boundary (pop-free)", () => {
   const propSpec = {
@@ -352,9 +339,8 @@ describe("scaminFadeOpacity — snapped to the integer drop boundary (pop-free)"
   const zcOf = (scamin: number, B = 1) => Math.ceil(Math.log2(RENDER_SCALE_DENOM_Z0 / (scamin * B)));
 
   test("opacity is 0 at every integer zoom the feature is absent from tiles", () => {
-    // The tile/filter keep the feature only at integer z >= Zc; the snapped fade
-    // must be 0 at and below Zc so its disappearance below Zc is invisible (the
-    // pop the old fractional-edge band produced right here).
+    // The tile/filter keep the feature only at integer z >= Zc, so the fade
+    // must be 0 at and below Zc.
     for (const scamin of [45_000, 120_000, 300_000, 900_000]) {
       for (const B of [1, 2, 0.5]) {
         const expr = scaminFadeOpacity(B);
@@ -373,12 +359,10 @@ describe("scaminFadeOpacity — snapped to the integer drop boundary (pop-free)"
 });
 
 /**
- * #kmouwrko: DEPCNT's synthetic `native_scamin` — NOT a mirrored/opposite
- * curve (an earlier attempt built one and the user's review corrected it):
- * DEPCNT declutters "the same way as the others" by falling back to a
- * cell-derived scale-denominator value through the SAME `[Zc, Zc+D]` band as
- * a real `scamin` — fades away zooming OUT below the cell's own native
- * resolution, same as every other SCAMIN-gated feature, no separate mechanism.
+ * DEPCNT's synthetic `native_scamin`: contours without a charted `scamin`
+ * declutter like everything else, by falling back to a cell-derived scale
+ * denominator through the same `[Zc, Zc+D]` band, fading out below the cell's
+ * own native resolution.
  */
 describe("scaminFadeOpacity — DEPCNT's synthetic scamin (native_scamin)", () => {
   const propSpec = {
@@ -405,7 +389,7 @@ describe("scaminFadeOpacity — DEPCNT's synthetic scamin (native_scamin)", () =
   test("a charted scamin wins over native_scamin when both are present", () => {
     const expr = scaminFadeOpacity(1);
     // scamin (Zc=10) says "still gone" at z9.5; native_scamin alone (a much
-    // smaller value, Zc way below 4) would already read fully opaque there.
+    // smaller value, Zc way below 4) would read fully opaque there.
     const props = { scamin: 300_000, native_scamin: 1000 };
     expect(evalAt(expr, 9.5, props)).toBeCloseTo(0, 6);
   });
@@ -424,17 +408,14 @@ describe("scaminFadeOpacity — DEPCNT's synthetic scamin (native_scamin)", () =
 });
 
 describe("the gate the style hands the arcs", () => {
-  /** The bug this exists for: the custom layer renders outside the style, so
-   * it drew arcs for lights the style had already dropped. At overview scale
-   * the backend merges underscaled harbour cells into the tile, and arcs are
-   * constant screen size — dozens stacked into an unreadable rosette. The
-   * gate has to be the style's, not a zoom rule invented in the layer.
-   *
-   * rkmzlpxy widened this from sectored-only (`lit_arc`) to every light, so
-   * the marker layer (and so this query) must see every light — including
-   * ones the overlay itself now skips (`lightHasOwnSymbol`, slsynkln) —
-   * since it also serves as the info panel's tap target (aidsHazards.ts):
-   * only the SCAMIN gate and the point-geometry guard remain. */
+  /**
+   * The custom layer renders outside the style, so it must take the style's own
+   * gate or it draws arcs for lights the style has dropped: dozens of
+   * constant-size arcs stacked at overview scale.
+   * The marker layer must see every light, including ones the overlay itself
+   * skips (`lightHasOwnSymbol`), since it is also the info panel's tap target
+   * (aidsHazards.ts): only the SCAMIN gate and the point-geometry guard remain.
+   */
   test("every light, and only within SCAMIN", () => {
     expect(queries([withLights])[0].filter).toEqual([
       "all",
@@ -443,9 +424,11 @@ describe("the gate the style hands the arcs", () => {
     ]);
   });
 
-  /** Arcs/dots and their light's other symbols (description text, sym_extra
-   * adjunct) must never disagree about SCAMIN: one is an annotation of the
-   * other. Both gates come out of the same `add`. */
+  /**
+   * Arcs/dots and their light's other symbols (description text, sym_extra
+   * adjunct) must never disagree about SCAMIN: one annotates the other. Both
+   * gates come out of the same `add`.
+   */
   test("it is the same gate the light's other symbols get", () => {
     const style = buildStyle([withLights], DEFAULT_SETTINGS);
     const extra = style.layers.find((l) => l.id === "chart-dk-lights-extra")!;
@@ -457,8 +440,8 @@ describe("the gate the style hands the arcs", () => {
 
 /**
  * The chart-detail bias B multiplies scamin everywhere the client compares
- * scale to scamin — the overzoom gate included — so the render-time gate agrees
- * with the server's own `scale_denom(z) <= scamin·B` hard-drop boundary.
+ * scale to scamin, so the render-time gate agrees with the server's own
+ * `scale_denom(z) <= scamin·B` hard-drop boundary.
  */
 describe("scaminVisible — the B-biased overzoom gate", () => {
   test("B === 1 is the bare scamin comparison (style stays byte-identical)", () => {
@@ -486,13 +469,9 @@ describe("scaminVisible — the B-biased overzoom gate", () => {
 });
 
 /**
- * The SPREAD `k` must reach the FADE too, not just the filter (#qqlzrkkn).
- *
- * The fade's whole job is to finish exactly where the hard gate drops the
- * feature (the cut-short-fade fix above). Warping only the filter would move
- * that boundary and leave the fade completing at the un-warped zoom — i.e.
- * reintroduce the very pop the snap exists to remove — so this pins the two
- * together under a non-neutral `k` rather than pinning either alone.
+ * The spread `k` must reach the fade too, not just the filter: the fade has to
+ * finish exactly where the hard gate drops the feature. Pins the two together
+ * under a non-neutral `k`.
  */
 describe("the spread k reaches the fade as well as the filter", () => {
   const propSpec = {
@@ -541,12 +520,9 @@ describe("the spread k reaches the fade as well as the filter", () => {
 });
 
 /**
- * tpkonpry: the sector arc used to draw at a flat ARC_RADIUS (75.59 px,
- * 20 mm) regardless of the light's own range. `radiusForRange` replaces that
- * with a log-scaled mapping off VALNMR (chartcore's `lit_range` attribute on
- * the arc feature) — still a constant SCREEN size per light (no zoom-scaling,
- * per the module comment's DECIDED note), just no longer the SAME size for
- * every light.
+ * `radiusForRange` is a log-scaled mapping off VALNMR (chartcore's `lit_range`
+ * attribute on the arc feature): a constant screen size per light, not scaled
+ * with zoom.
  */
 describe("radiusForRange — VALNMR-scaled arc radius", () => {
   test("clamps to [RADIUS_MIN, RADIUS_MAX] at the domain edges", () => {
@@ -582,7 +558,7 @@ describe("radiusForRange — VALNMR-scaled arc radius", () => {
     }
   });
 
-  test("the reference's old flat radius falls within the new range (no jump for a typical light)", () => {
+  test("the reference's flat radius falls within the range", () => {
     expect(ARC_RADIUS_REF).toBeGreaterThan(RADIUS_MIN);
     expect(ARC_RADIUS_REF).toBeLessThan(RADIUS_MAX);
   });
@@ -603,12 +579,10 @@ describe("lightHasOwnSymbol — the split between the style's own icon and the o
 });
 
 describe("the lights overlay follows the 'Aids & lights' ENC group, not just showLights", () => {
-  // The group's own docs (./encGroups.ts) count "LIGHTS (incl. the sector-arc
-  // gate + all-round ring)" as aids, but `applyEncGroup`'s visibility/opacity
-  // only reach layers in the generated style — and the overlay is a custom
-  // WebGL layer reading `querySourceFeatures` off the SOURCE, so it never saw
-  // them. Turning the group off left sectors and range rings drawing over an
-  // otherwise-empty chart (wxpkzqqq).
+  // `applyEncGroup`'s visibility/opacity only reach layers in the generated
+  // style, while the overlay is a custom WebGL layer reading
+  // `querySourceFeatures` off the source, so it must check the "Aids & lights"
+  // group itself.
   const settings = (showLights: boolean, visible: boolean, opacity = 1) => ({
     ...DEFAULT_SETTINGS,
     showLights,
@@ -632,7 +606,7 @@ describe("the lights overlay follows the 'Aids & lights' ENC group, not just sho
     expect(lightsOverlayVisible(settings(true, true, 0.4))).toBe(true);
   });
 
-  test("opacity 0 counts as OFF, so the overlay stops re-querying rather than drawing at alpha 0", () => {
+  test("opacity 0 counts as off, so the overlay stops re-querying rather than drawing at alpha 0", () => {
     expect(lightsOverlayVisible(settings(true, true, 0))).toBe(false);
   });
 
@@ -644,12 +618,10 @@ describe("the lights overlay follows the 'Aids & lights' ENC group, not just sho
 });
 
 describe("sectorOverlayBeforeId — the overlay follows the group's STACK POSITION too", () => {
-  // wxpkzqqq wired visibility and opacity and left the arcs pinned on top,
-  // reasoning that following the order would let POI and satellite draw over a
-  // light sector. USER DECISION 2026-07-29 overrode that: the arcs follow the
-  // aids group's place in the stack, wherever the fixed order puts it.
+  // The arcs follow the aids group's place in the stack, wherever the fixed
+  // order puts it.
   const AIDS = ["chart-dk-aton", "chart-dk-lights", "chart-dk-lights-sym"];
-  // What MapView passes: the overlay's OWN layer ids, nothing else.
+  // What MapView passes: the overlay's own layer ids, nothing else.
   const SELF = ["sector-lights"];
 
   test("seats the overlay directly above the group's topmost layer", () => {
@@ -662,10 +634,10 @@ describe("sectorOverlayBeforeId — the overlay follows the group's STACK POSITI
     expect(sectorOverlayBeforeId(style, AIDS, SELF)).toBe("openseamap");
   });
 
-  // IDEMPOTENCE — the property the whole seating pass rests on, since it re-runs
-  // after every style application and every panel drag. Once seated, the layer
-  // directly above the aids block IS the overlay; without the self-skip the
-  // answer would be `moveLayer(x, x)`, which is not a position.
+  // Idempotence: the seating pass re-runs after every style application. Once
+  // seated, the layer directly above the aids block is the overlay itself;
+  // without the self-skip the answer would be `moveLayer(x, x)`, which is not a
+  // position.
   test("re-seating an already-seated layer gives the same answer, not itself", () => {
     const fresh = ["chart-dk-depare", ...AIDS, "openseamap"];
     const seated = ["chart-dk-depare", ...AIDS, "sector-lights", "openseamap"];
@@ -673,12 +645,10 @@ describe("sectorOverlayBeforeId — the overlay follows the group's STACK POSITI
     expect(sectorOverlayBeforeId(seated, AIDS, SELF)).toBe("openseamap");
   });
 
-  // The weather wash is NOT skipped, deliberately — see the function's own doc
-  // comment. It opts out of the safety hoist and inserts itself
-  // `beforeId:"openseamap"`, i.e. directly above the chart block, so it is a
-  // legitimate neighbour: a plugin's layer goes over "enc:aids", and
-  // the wash already covers every aid symbol the arcs annotate.
-  test("the weather wash is a legitimate neighbour: the arcs ride under it, stably", () => {
+  // A plugin's wash is not skipped: it inserts itself `beforeId:"openseamap"`,
+  // directly above the chart block, so it is a legitimate neighbour, and it
+  // covers every aid symbol the arcs annotate too.
+  test("a plugin's wash is a legitimate neighbour: the arcs ride under it, stably", () => {
     const style = ["chart-dk-depare", ...AIDS, "weather-wash", "wind-flow", "openseamap"];
     expect(sectorOverlayBeforeId(style, AIDS, SELF)).toBe("weather-wash");
     // ...and the answer does not change once the layer has been seated there.
@@ -698,8 +668,8 @@ describe("sectorOverlayBeforeId — the overlay follows the group's STACK POSITI
   });
 
   test("a panel drag that sinks the group sinks the arcs with it", () => {
-    // "Aids & lights" dragged below the soundings/depths blocks: the answer
-    // tracks the group's new neighbours rather than staying at the top.
+    // "Aids & lights" below the soundings/depths blocks: the answer tracks the
+    // group's neighbours rather than staying at the top.
     const style = [...AIDS, "chart-dk-soundg", "chart-dk-depcnt", "openseamap"];
     expect(sectorOverlayBeforeId(style, AIDS, SELF)).toBe("chart-dk-soundg");
   });

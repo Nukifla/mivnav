@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Thin wrapper around ``chartcore.build_raster_pmtiles``, kept only so
-``write_raster_pmtiles`` preserves its call signature for existing
-callers/tests. See docs/architecture/satellite-raster-pmtiles-writer.md."""
+"""Thin wrapper around ``chartcore.build_raster_pmtiles``."""
 
 from __future__ import annotations
 
@@ -23,8 +21,9 @@ def write_raster_pmtiles(
     tile_format: str,
 ) -> int:
     """Stream ``(z, x, y, tile_bytes)`` tuples into a raster PMTiles at ``out``,
-    written atomically. ``tiles`` is consumed lazily — a generator is fine,
-    the whole point for a multi-gigabyte bake."""
+    written atomically. ``tiles`` is consumed lazily, so a generator keeps a
+    multi-gigabyte bake out of memory.
+    """
     return chartcore.build_raster_pmtiles(
         Path(out),
         tiles,

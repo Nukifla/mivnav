@@ -8,10 +8,10 @@
     POST /signalk/collision/ack      acknowledge the collision alarm on SignalK
     POST /signalk/collision/silence  mute it on SignalK (re-armed after 2 min)
 
-One upstream SignalK connection, shared by every device, rather than each
-browser opening its own. See docs/architecture/signalk-stream-endpoint.md
-for why WebSocket (not SSE/polling), why read-only, and why full
-snapshots rather than proxied deltas.
+One upstream SignalK connection, shared by every device. A WebSocket, because an
+open EventSource would take one of the browser's six connections per origin from the
+chart tiles. Read-only: commands need a result each, so they go over HTTP. Full
+snapshots, so a late joiner needs no replay.
 """
 
 from __future__ import annotations
@@ -52,10 +52,10 @@ _PONG = object()
 
 
 class _Inbox:
-    """What is waiting to go to one client. Each snapshot is the whole
-    picture, so a newer one REPLACES one still waiting: a slow tablet skips
-    pictures instead of falling further and further behind the boat.
-    Everything here runs on the event loop."""
+    """What is waiting to go to one client. Each snapshot is the whole picture, so a
+    newer one replaces one still waiting, and a slow screen never falls behind.
+    Everything here runs on the event loop.
+    """
 
     def __init__(self) -> None:
         self._waiting: deque[Any] = deque()
@@ -83,17 +83,15 @@ class _Inbox:
 
 @router.get("/state")
 def get_state(signalk: SignalKService = Depends(get_signalk)) -> Snapshot:
-    """One-shot snapshot. Not what the app uses — it is what makes the
-    connection inspectable with curl from the boat's shell."""
+    """One-shot snapshot of the live data, for curl and debugging."""
     return signalk.snapshot()
 
 
 @router.get("/paths")
 def list_paths(runtime: Runtime = Depends(get_runtime)) -> dict[str, list[dict[str, Any]]]:
-    """Enumerate the boat's SignalK paths for the dashboard widget picker
-    (the live delta stream only carries already-subscribed paths, so it
-    can't supply this catalogue). SignalK disabled/unreachable is an
-    EMPTY list, not an error — the picker still accepts freeform paths."""
+    """The boat's SignalK paths, for the dashboard widget picker. An empty list, not
+    an error, when SignalK is disabled or unreachable.
+    """
     signalk = runtime.config.get().signalk
     if not signalk.enabled or not signalk.host:
         return {"paths": []}
@@ -109,9 +107,8 @@ def list_paths(runtime: Runtime = Depends(get_runtime)) -> dict[str, list[dict[s
 
 
 class CollisionAckBody(BaseModel):
-    #: The notification ids the user SAW (the snapshot's `collisionNotices`)
-    #: — not "whatever is up now", so a target that escalated underneath the
-    #: tap is not swallowed by it.
+    #: The notification ids the user saw (the snapshot's `collisionNotices`), so a
+    #: target that escalated in the meantime is not acknowledged unseen.
     ids: list[Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9-]+$")]] = Field(
         min_length=1, max_length=64
     )
@@ -123,12 +120,11 @@ def acknowledge_collision(
     runtime: Runtime = Depends(get_runtime),
     signalk: SignalKService = Depends(get_signalk),
 ) -> dict[str, Any]:
-    """Acknowledge our closestApproach notifications on the SignalK server,
-    so every display and the MFD go quiet (docs/architecture/cpa-backend.md).
-    Only ids that are OURS and still unacknowledged in the live snapshot are
-    sent: this is not a general "ack anything on the bus" door, and SignalK
-    answers a repeat ACK with an error. 503 = config (no SignalK / no write
-    access), 502 = the box did not answer, 409 = SignalK said no."""
+    """Acknowledge our closestApproach notifications on the SignalK server, so every
+    display goes quiet. Only ids that are ours and still unacknowledged are sent.
+    503 = no SignalK or no write access, 502 = SignalK did not answer, 409 = SignalK
+    refused.
+    """
     sent = _collision_action(
         body, runtime, signalk, acknowledge, lambda n: n.get("canAcknowledge", True)
     )
@@ -141,11 +137,10 @@ def silence_collision(
     runtime: Runtime = Depends(get_runtime),
     signalk: SignalKService = Depends(get_signalk),
 ) -> dict[str, Any]:
-    """Silence our closestApproach notifications on the SignalK server: the
-    sound stops on every display, the alarm stays up. SignalK's silence has
-    no timer; the collision publisher re-arms it after ``MUTE_S`` (2 min).
-    Same filtering and errors as the ACK — an already-silenced or ACKed id
-    is skipped, because SignalK refuses a repeat."""
+    """Silence our closestApproach notifications on the SignalK server: the sound
+    stops on every display, the alarm stays up. Re-armed after 2 minutes. Same
+    filtering and errors as the acknowledge route.
+    """
     sent = _collision_action(
         body,
         runtime,
@@ -201,8 +196,9 @@ def acknowledge_shallow(
     runtime: Runtime = Depends(get_runtime),
     signalk: SignalKService = Depends(get_signalk),
 ) -> dict[str, Any]:
-    """Acknowledge our shallow-water notification on the SignalK server
-    (:mod:`mivnav.shallow`) — same contract and errors as the collision ACK."""
+    """Acknowledge our shallow-water notification on the SignalK server. Same errors
+    as the collision one.
+    """
     sent = _collision_action(
         body,
         runtime,
@@ -220,8 +216,9 @@ def silence_shallow(
     runtime: Runtime = Depends(get_runtime),
     signalk: SignalKService = Depends(get_signalk),
 ) -> dict[str, Any]:
-    """Silence our shallow-water notification on the SignalK server; re-armed
-    by the publisher after ``MUTE_S``, like the collision alarm."""
+    """Silence our shallow-water notification on the SignalK server. Re-armed after
+    2 minutes.
+    """
     sent = _collision_action(
         body,
         runtime,
@@ -238,15 +235,14 @@ def _shallow_notices(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     return [notice] if isinstance(notice, dict) else []
 
 
-# -- obtaining the autopilot write token -----------------------------------
-# SignalK's device access-request handshake, driven here so a human never
-# hand-mints a token. See docs/architecture/signalk-stream-endpoint.md.
+# -- obtaining the write token --------------------------------------------
+# SignalK's device access-request handshake, so nobody has to mint a token by hand.
 
 
 def _access_client(runtime: Runtime) -> AccessRequestClient:
-    """Build the handshake client, or refuse with 409 (not 502) when
-    SignalK is disabled/unconfigured — a config fault, distinct from the
-    box being unreachable."""
+    """Build the handshake client, or refuse with 409 when SignalK is disabled or
+    unconfigured (a config fault, unlike an unreachable server's 502).
+    """
     signalk = runtime.config.get().signalk
     if not signalk.enabled or not signalk.host:
         raise HTTPException(
@@ -263,17 +259,14 @@ def _access_client(runtime: Runtime) -> AccessRequestClient:
 @router.post("/access-request")
 def start_access_request(runtime: Runtime = Depends(get_runtime)) -> dict[str, Any]:
     """Ask the SignalK server for admin access: ``{"state": "PENDING",
-    "requestId"}``. ``clientId`` is minted once and persisted so a
-    re-request references the same device and SignalK's re-approval
-    works."""
+    "requestId"}``. Approve it in SignalK's admin UI.
+    """
     client = _access_client(runtime)
     client_id = runtime.ensure_signalk_client_id()
     try:
-        # admin, not readwrite: the plain SignalK API (autopilot, course,
-        # resources, notifications, v1 PUTs, history) only needs write, but
-        # plugin config (e.g. the anchor alarm's delay / noPositionAlarmTime)
-        # and plugin routes are admin-gated in signalk-server. User decision
-        # 2026-11-06: one admin token rather than a second request later.
+        # admin, not readwrite: plugin config (e.g. the anchor alarm's delay /
+        # noPositionAlarmTime) and plugin routes are admin-gated in signalk-server,
+        # and one request is better than two.
         result = client.request_access(client_id, permissions=ADMIN)
     except SignalKUnavailable as e:  # pragma: no cover - _access_client vetoes first
         raise HTTPException(status_code=409, detail=str(e)) from e
@@ -286,10 +279,10 @@ def start_access_request(runtime: Runtime = Depends(get_runtime)) -> dict[str, A
 def poll_access_request(
     request_id: str, runtime: Runtime = Depends(get_runtime)
 ) -> dict[str, Any]:
-    """Poll a pending request; on approval, write the token to
-    credentials.json (0600) and return ``{"state": "COMPLETED", "approved"}``
-    — never the token itself. A 502 (box unreachable/expired) is never
-    softened into a 200."""
+    """Poll a pending request. On approval the token is stored on the server and the
+    answer is ``{"state": "COMPLETED", "approved"}``, never the token itself. 502 =
+    SignalK unreachable, or the request expired.
+    """
     client = _access_client(runtime)
     try:
         result = client.poll(request_id)
@@ -309,9 +302,9 @@ def poll_access_request(
 
 @router.websocket("/stream")
 async def stream(websocket: WebSocket, runtime: Runtime = Depends(get_runtime)) -> None:
-    """Subscribe this client to the boat's connection until it leaves. The
-    upstream connection outlives any one client — see
-    docs/architecture/signalk-stream-endpoint.md."""
+    """Subscribe this client to the live data until it leaves. The upstream
+    connection outlives any one client.
+    """
     await websocket.accept()
     loop = asyncio.get_running_loop()
     # Carries snapshots plus three sentinels: `None` (service superseded),
@@ -320,8 +313,9 @@ async def stream(websocket: WebSocket, runtime: Runtime = Depends(get_runtime)) 
     sent: str | None = None
 
     async def watch_client() -> None:
-        """Notice the browser leaving — an idle boat publishes nothing,
-        so a closed socket needs an active read to detect."""
+        """Notice the browser leaving: an idle boat publishes nothing, so a closed
+        socket needs an active read to detect.
+        """
         try:
             while True:
                 # A screen's liveness probe (`signalk.ts`): answered at once,

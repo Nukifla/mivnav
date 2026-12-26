@@ -1,6 +1,6 @@
-// Deliberately a THRESHOLD, not a 1:1 finger-track: the target sheet isn't
-// mounted while closed, so a true continuous pull would mean mounting it under
-// the finger and handing the touch across. Opens once the finger clears the threshold.
+// A threshold, not a 1:1 finger-track: the target sheet isn't mounted while
+// closed, so a continuous pull would mean mounting it under the finger and
+// handing the touch across.
 
 import { DRAG_SLOP_PX, lockAxis } from "../gesture";
 

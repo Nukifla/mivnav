@@ -1,14 +1,12 @@
-// AP(NODATA03) fill pattern, built at runtime instead of cropped from the old
-// sprite sheet, so the palette-neutral icon loader stays authoritative.
-// see docs/architecture/land-wash-and-nodata-pattern.md
+// AP(NODATA03) fill pattern, drawn at runtime. There is no sprite sheet: a
+// sheet would answer for icon names before the palette-aware loader does.
 
 import { s52ColourToHex } from "./colors";
 
-/** Also the name `chartStyle.ts` writes into `fill-pattern`; unchanged from
- * the old sheet's entry so the two stay diffable. */
+/** Also the name `chartStyle.ts` writes into `fill-pattern`. */
 export const NODATA_PATTERN_ID = "NODATA03";
 
-/** chartsymbols.xml units (0.01mm) -> pixels, ochartsng's own factor. */
+/** chartsymbols.xml units (0.01mm) -> pixels, the factor of ochartsng (GPLv2). */
 const PX_PER_UNIT = 32 / 810;
 const CELL_W = 602;
 const CELL_H = 396;
@@ -43,8 +41,8 @@ export function nodataPatternImage(colour: string): RgbaImage {
   const data = new Uint8Array(width * height * 4);
 
   const plot = (x: number, y: number) => {
-    // Modulo in both axes: this image IS the pattern's period, so ink that
-    // runs off an edge belongs on the opposite one.
+    // Modulo in both axes: this image is the pattern's period, so ink that runs
+    // off an edge belongs on the opposite one.
     const px = ((x % width) + width) % width;
     const py = ((y % height) + height) % height;
     const i = (py * width + px) * 4;
@@ -80,9 +78,11 @@ export interface PatternImageTarget {
   updateImage(id: string, image: unknown): void;
 }
 
-/** Called from `style.load` (not `styleimagemissing`) so the image exists
- * before the UNSARE fill needs it; `hasImage` split avoids `addImage`
- * throwing on a duplicate id after a diffing `setStyle`. */
+/**
+ * Called from `style.load` (not `styleimagemissing`) so the image exists before
+ * the UNSARE fill needs it. The `hasImage` split avoids `addImage` throwing on
+ * a duplicate id after a diffing `setStyle`.
+ */
 export function ensureNodataPattern(map: PatternImageTarget, colour: string): void {
   const image = nodataPatternImage(colour);
   if (map.hasImage(NODATA_PATTERN_ID)) map.updateImage(NODATA_PATTERN_ID, image);

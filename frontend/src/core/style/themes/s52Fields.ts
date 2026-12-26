@@ -1,6 +1,6 @@
 // S-52 tokens the theme editor offers. Plain data, not in
-// `ThemeEditorSection.tsx`, so the list stays testable without pulling in
-// solid-js/lucide. Order is mariner priority, not `S52Colors`' declaration order.
+// `ThemeEditorSection.tsx`, so the list is testable without solid-js/lucide.
+// Ordered by importance to the mariner, not `S52Colors`' declaration order.
 
 import type { S52Colors } from "../s52Tables.generated";
 

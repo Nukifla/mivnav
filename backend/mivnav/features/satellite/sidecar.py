@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Per-set sidecar metadata for baked satellite raster sets.
-
-See docs/architecture/satellite-sidecar.md for the on-disk JSON shape and
-why this wraps mivnav.sidecar's shared mechanics instead of importing POI's.
+"""Per-set sidecar metadata for baked satellite raster sets, on mivnav.sidecar's
+shared mechanics.
 """
 
 from __future__ import annotations

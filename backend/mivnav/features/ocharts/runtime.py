@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``ocharts`` feature's runtime: the service lifecycle, the installer
-(keyed on the service's identity), and the config-patch veto hook.
+"""The ``ocharts`` feature's runtime: the service lifecycle, the installer (keyed on
+the service's identity), and the config-patch veto hook.
 
-See docs/architecture/ocharts-runtime-lifecycle.md for the veto-hook design
-and the installer/config-store lock-ordering constraint.
+Lock order: a config patch runs the guard while holding the config store's lock, and
+the guard takes the installer lock. So the installer lock is a leaf: nothing may
+touch the config store while holding it.
 """
 
 from __future__ import annotations
@@ -102,9 +103,10 @@ class OchartsRuntime:
         return self.services.get(self._config.get())
 
     def installer(self) -> Installer:
-        """The installer for the *current* service, keyed on the service's
-        identity (not config) to avoid a lock-ordering deadlock with the
-        config store's guard — see docs/architecture/ocharts-runtime-lifecycle.md."""
+        """The installer for the current service, keyed on the service's identity:
+        it must never hold a service the config has moved on from. The service is
+        resolved before the installer lock is taken (see the module docstring).
+        """
         service = self.service()
         with self._installer_lock:
             if self._installer is None or self._installer.service is not service:
@@ -137,10 +139,10 @@ def build_ocharts_runtime(ctx: FeatureCtx) -> OchartsRuntime:
 
 
 def start_ocharts_at_boot(runtime) -> threading.Thread:
-    """Build the o-charts service now instead of on the first chart request,
-    so its licence check (see .licence) runs on every start of mivnav — the
-    user's rule (2026-11-05) — even if nobody opens a chart. In a thread:
-    the build loads the S-52 tables and must not hold up startup."""
+    """Build the o-charts service now instead of on the first chart request, so its
+    licence check (see .licence) runs on every start. In a thread: the build loads
+    the S-52 tables and must not hold up startup.
+    """
 
     def build() -> None:
         # A parked install's staging dir does not survive a crash cleanly.

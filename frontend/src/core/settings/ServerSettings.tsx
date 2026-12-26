@@ -50,10 +50,8 @@ import {
   type SettingsSection,
 } from "./registry";
 
-// The boat group's declaration: every section/category of "The boat" tab.
-// This file declares; the shell (`SettingsBrowser.tsx`) renders — task
-// woqknwzy merged four hardcoded `Sidebar.tsx` sections into one registry
-// (`./ctx.ts`).
+// The server group's declaration: every section and category of the "The boat"
+// tab. This file declares; the shell (`SettingsBrowser.tsx`) renders.
 
 /** Server unreachable: say so once and stop — chart display settings are
  * local, so a settings panel must not be able to make the plotter look broken. */
@@ -132,9 +130,11 @@ const STATUS_CLASS: Record<SignalKStatus, string> = {
   off: "text-fg-3",
 };
 
-/** The boat's SignalK connection. The status badge stays client-side and
- * answers "is the boat's server talking to the box" — the same answer on
- * every screen, not "did my browser reach SignalK". */
+/**
+ * The server's SignalK connection. The status badge answers "is the server
+ * talking to SignalK", the same on every screen, not "did my browser reach
+ * SignalK".
+ */
 const SignalKSection: Component<{ cfg: ServerConfigController; status: SignalKStatus }> = (
   props,
 ) => {
@@ -188,7 +188,7 @@ const SignalKSection: Component<{ cfg: ServerConfigController; status: SignalKSt
   );
 };
 
-// Route following (#yprzuqtt) is GENERATED, not hand-authored here — see
+// Route following is generated, not hand-authored here: see
 // `settings/boat.tsx`'s `NAV_SECTION`, routed via `scope: "server"`.
 
 const ACCESS_MESSAGE_CLASS = {
@@ -199,9 +199,11 @@ const ACCESS_MESSAGE_CLASS = {
   error: "text-alarm",
 } as const;
 
-/** mivnav's SignalK ADMIN token, via SignalK's device access-request flow
- * (signalkAccess.ts). The token never reaches this browser — the backend
- * stores it; this only learns if it was granted. */
+/**
+ * mivnav's SignalK admin token, via SignalK's device access-request flow
+ * (signalkAccess.ts). The token never reaches this browser — the backend stores
+ * it; this only learns if it was granted.
+ */
 const WriteAccess: Component<{ cfg: ServerConfigController }> = (props) => {
   const access = createSignalKAccess({ onGranted: () => void props.cfg.refresh() });
   const configured = () => props.cfg.meta()?.signalk_token_set ?? false;
@@ -240,10 +242,9 @@ const GB = 1024 * MB;
 const inGb = (bytes: number) => String(Math.round((bytes / GB) * 100) / 100);
 
 /**
- * Where things live and how much memory they may have. Set once and behind
- * an unlock switch (a mistyped data directory is a plotter with no charts,
- * one lurch away on a moving boat). See docs/architecture/server-settings-scopes.md
- * for why the two halves still write to separate feedback scopes.
+ * Where things live and how much memory they may have. Set once and behind an
+ * unlock switch (a mistyped data directory is a plotter with no charts, one
+ * lurch away on a moving boat).
  */
 const AdvancedSection: Component<{ cfg: ServerConfigController }> = (props) => {
   const [unlocked, setUnlocked] = createSignal(false);
@@ -355,8 +356,7 @@ const AdvancedSection: Component<{ cfg: ServerConfigController }> = (props) => {
         }}
       />
 
-      {/* Serving-detail knobs, moved here from Chart detail (task woqknwzy) —
-          see docs/architecture/server-settings-scopes.md for why the epoch bumps. */}
+      {/* Serving-detail settings. */}
       <div class="mt-1 flex items-center gap-2 border-t border-line-2 pt-2 text-fg-2">
         <FlaskConical size={14} aria-hidden="true" class="shrink-0" />
         <span class="text-xs font-medium">Chart serving detail</span>
@@ -471,17 +471,17 @@ const AdvancedSection: Component<{ cfg: ServerConfigController }> = (props) => {
   );
 };
 
-/** Its own feedback scope so a refused write doesn't land under the advanced
- * serving knobs. */
+/**
+ * Its own feedback scope so a refused write doesn't land under the advanced
+ * serving settings.
+ */
 const CHART_DETAIL_SCOPE = "chartdetail-bias";
 
 /**
  * The SCAMIN bias `B` (ocharts.chart_detail): a feature shows while
- * `display_scale_denom(z) <= scamin·B` — boat-wide by construction, not a
- * device preference (docs/architecture/server-settings-scopes.md). Two
- * sliders, deliberately: `B` shifts every object's turn-on zoom equally,
- * while spread `k` (chart_detail_spread, #qqlzrkkn) compresses the spacing
- * instead of shifting it.
+ * `display_scale_denom(z) <= scamin·B`, the same on every screen. `B` shifts
+ * every object's turn-on zoom equally, while the spread `k`
+ * (chart_detail_spread) compresses the spacing instead.
  */
 const ChartDetailSection: Component<{ cfg: ServerConfigController }> = (props) => {
   const stored = () => props.cfg.config()!.ocharts.chart_detail;
@@ -558,8 +558,8 @@ const ChartDetailSection: Component<{ cfg: ServerConfigController }> = (props) =
 
 /**
  * The "The boat" rail, in rail order: dock-time setup first, then live
- * connections, then set-once knobs. A future dataset provider joins
- * `Datasets` just by naming the category — no edit here or in the shell.
+ * connections, then set-once settings. A dataset provider joins `Datasets` just
+ * by naming the category — no edit here or in the shell.
  */
 export const BOAT_CATEGORIES: readonly SettingsCategory[] = [
   defineSettingsCategory({ id: "charts", title: "Charts", icon: Library, group: "server", order: 10,
@@ -578,7 +578,7 @@ export const BOAT_CATEGORIES: readonly SettingsCategory[] = [
   defineSettingsCategory({ id: "routes", title: "Routes", icon: Route, group: "server", order: 60,
     blurb: "Following a route, and how the auto-router plans one." }),
   // Chart detail rides here too, above the locked set-once fields: a rarely
-  // touched boat-wide tuning knob, not something for the main rail.
+  // touched setting, not something for the main rail.
   defineSettingsCategory({ id: "advanced", title: "Advanced", icon: SlidersHorizontal, group: "server", order: 80,
     blurb: "Chart detail, beta features, paths, caches and tuning — mostly set once when the boat's computer is set up. Clearing this screen's cache is here too." }),
   defineSettingsCategory({ id: "plugins", title: "Plugins", icon: Puzzle, group: "server", order: 85,
@@ -588,9 +588,9 @@ export const BOAT_CATEGORIES: readonly SettingsCategory[] = [
 ];
 
 /**
- * The boat group's sections, render-only, off shared ctx (`./ctx.ts`) —
- * except `NAV_SECTION` (settings/boat.tsx), the one GENERATED section. The
- * rest stay hand-authored because their writes are the risky ones.
+ * The boat group's sections, render-only, off shared ctx (`./ctx.ts`) — except
+ * `NAV_SECTION` (settings/boat.tsx), the one generated section. The rest stay
+ * hand-authored.
  */
 export const BOAT_SECTIONS: readonly SettingsSection<SettingsCtx>[] = [
   defineSettingsSection<SettingsCtx>({
@@ -689,7 +689,7 @@ export const BOAT_SECTIONS: readonly SettingsSection<SettingsCtx>[] = [
     order: 10,
     render: (p) => <AdvancedSection cfg={p.ctx.cfg} />,
   }),
-  // This screen's, not the boat's, but this is where people look for it.
+  // A setting of this screen, but this is where people look for it.
   defineSettingsSection<SettingsCtx>({
     id: "clear-cache",
     title: "Clear cache",

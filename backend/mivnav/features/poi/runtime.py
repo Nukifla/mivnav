@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``poi`` feature's runtime: its store lifecycle and ingest-runner
-accessor. See docs/architecture/poi-data-provider.md's ``PoiRuntime``
-section for the store-keying and deadlock-avoidance reasoning.
-"""
+"""The ``poi`` feature's runtime: its store lifecycle and ingest-runner accessor."""
 
 from __future__ import annotations
 
@@ -24,8 +21,10 @@ log = logging.getLogger(__name__)
 
 class PoiRuntime:
     """The POI feature's store + ingest-runner lifecycle, one per process
-    :class:`~mivnav.api.deps.Runtime`. ``stores`` is keyed on ``data_root``
-    ALONE, not the whole ``poi`` slice — see module docstring."""
+    :class:`~mivnav.api.deps.Runtime`. ``stores`` is keyed on ``data_root`` alone,
+    not the whole ``poi`` slice, so tuning a bake setting does not rebuild the
+    store.
+    """
 
     def __init__(self, ctx: FeatureCtx) -> None:
         self._config = ctx.config
@@ -50,9 +49,9 @@ class PoiRuntime:
         return self.stores.get(self._config.get())
 
     def poi_config(self) -> PoiConfig:
-        """The CURRENT ``poi`` slice, read live — handed to a runner as a
-        callable so each bake snapshots whatever config is current at its
-        start (a ``PATCH /config`` needs no restart)."""
+        """The current ``poi`` slice, handed to a runner as a callable so each bake
+        snapshots the config at its start.
+        """
         return self._config.get().poi
 
     def app_config(self):
@@ -73,16 +72,18 @@ class PoiRuntime:
             log.warning("POI search-index cleanup failed", exc_info=True)
 
     def start(self) -> None:
-        """Server start: clear leftovers in the background (thousands of rows
-        take a while on the Pi)."""
+        """Server start: clear leftovers in the background (thousands of rows take a
+        while on a Raspberry Pi).
+        """
         threading.Thread(
             target=self.prune_search_index, name="poi-search-prune", daemon=True
         ).start()
 
     def ingest_runner(self) -> PoiIngestRunner:
-        """The ingest-bake runner, keyed on the current store's identity —
-        see module docstring for the deadlock-avoidance ordering and the
-        live-config-read rationale."""
+        """The ingest-bake runner, keyed on the current store's identity. The store
+        is resolved before the runner's own lock is taken, so the two locks never
+        nest.
+        """
         store = self.store()
         with self._ingest_lock:
             if self._ingest is None or self._ingest.store is not store:
@@ -98,21 +99,17 @@ class PoiRuntime:
     def merge_table(
         self, store: PoiStore | None = None, *, wait: float | None = 0.0
     ) -> MergeTable | None:
-        """The plugin-source ↔ OSM merge over every enabled baked set
-        (docs/architecture/poi-merge.md), or ``None`` while it is being
-        built. Rebuilt only when ``store``'s ``(set id, sequence)`` list
-        changes — a bake, a delete, a dataset toggled.
+        """The plugin-source ↔ OSM merge over every enabled baked set, or ``None``
+        while it is being built. Rebuilt only when ``store``'s ``(set id,
+        sequence)`` list changes: a bake, a delete, a dataset toggled.
 
-        Read from the sets' OWN archives (:func:`archive_points`), not the
-        search index: a set whose search rows are missing (an old bake, a
-        failed search rebake) must still merge — measured on the boat, an
-        OSM set with zero search rows showed every marina twice. That read
-        is ~0.5 s on the dev box for the Danish sets and several times that
-        on the Pi, so it runs on a background thread and a tile request
-        never waits for it (``wait=0``, the default): the caller serves the
-        tile unmerged meanwhile. ``wait=None`` blocks until the build for the
-        current key is done (tests, tools); a positive ``wait`` blocks at
-        most that long."""
+        Read from the sets' own archives (:func:`archive_points`), not the search
+        index, whose rows may be missing. That takes seconds on a Raspberry Pi, so
+        it runs on a background thread and a tile request never waits for it
+        (``wait=0``, the default): the caller serves the tile unmerged meanwhile.
+        ``wait=None`` blocks until the build for the current key is done; a positive
+        ``wait`` blocks at most that long.
+        """
         store = store if store is not None else self.store()
         sets = store.sets()
         key = (id(store), tuple(sorted((ps.id, ps.sequence) for ps in sets.values())))

@@ -34,8 +34,10 @@ export interface PoiSourcePlugin {
   description?: string;
   /** Its own dataset params, below the picker while it is selected. */
   ParamsForm?: Component<DatasetParamsProps>;
-  /** Every params key this source owns (current AND retired): dropped from
-   * the draft when the dataset switches to another source. */
+  /**
+   * Every params key this source owns (current and retired): dropped from the
+   * draft when the dataset switches to another source.
+   */
   paramKeys?: readonly string[];
   /** Extra POI `kind`s this source produces that OpenStreetMap never does,
    * with their glyph — drawn and titled like the built-in kinds. */
@@ -43,8 +45,10 @@ export interface PoiSourcePlugin {
   /** Per `kind_detail` type: a point of this source with a known type draws
    * and titles as that type, else as its kind. */
   types?: Readonly<Record<string, PoiSourceType>>;
-  /** POI types that only matter once zoomed right in to the harbour, drawn
-   * from `POI_HARBOUR_ZOOM` only (see overlay.ts `HARBOUR_ONLY`). */
+  /**
+   * POI types that only matter once zoomed right in to the harbour, drawn from
+   * `POI_HARBOUR_ZOOM` only (see overlay.ts `harbourOnly`).
+   */
   harbourOnly?: readonly { prop: "kind" | "kind_detail"; values: readonly string[] }[];
   /** A stable per-place hit id (so the same place from two sets/layers is
    * one info hit), e.g. from the point's own `ref`. */
@@ -57,9 +61,11 @@ export interface PoiSourcePlugin {
    * depend on live state (a login, a loaded record) re-resolves the panel
    * when that state changes — read every such signal here. */
   actions?: (props: PoiFeatureProps) => { actions?: InfoAction[]; footerActions?: InfoAction[] };
-  /** Refs (the points' own `ref`) of this source's points the baked layers
-   * must not draw — places the source draws from a layer of its own now
-   * (changed on the boat). Reactive: read inside the overlay's update. */
+  /**
+   * Refs (the points' own `ref`) of this source's points the baked layers must
+   * not draw: places the source draws from a layer of its own (changed
+   * locally). Reactive: read inside the overlay's update.
+   */
   hiddenRefs?: () => readonly string[];
 }
 

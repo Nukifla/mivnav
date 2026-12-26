@@ -195,19 +195,17 @@ _MIVNAV_COARSE_WARNING = (
     "following"
 )
 
-#: Metres. The `.mivnav` band `_plan_via_mivnav_coarse` asks for a GUIDE
-#: route at when the graph has none at the real draft — the shallowest
-#: rung of `chartcore::mivnav::BAND_LADDER_M`. Guide only: the stitched
-#: legs are always fine-searched at the real required depth.
+#: Metres. The `.mivnav` band `_plan_via_mivnav_coarse` asks for a guide route at
+#: when the graph has none at the real draft — the shallowest rung of
+#: `chartcore::mivnav::BAND_LADDER_M`. Guide only: the stitched legs are always
+#: fine-searched at the real required depth.
 _MIVNAV_GUIDE_BAND_M = 1.0
 
-#: Metres. Endpoint grace for the COARSE portal-graph search only —
-#: larger than `RoutingConfig.artifact_endpoint_grace_radius_m` because
-#: the coarse guide's start/end only have to REACH the portal network; the
-#: per-leg fine search does the precise endpoint work from the real
-#: `a`/`b`. A few km, not tens: on the sparse national DK graph a bigger
-#: grace snaps an endpoint so far that the first/last stitched leg is too
-#: long for the fine search to follow.
+#: Metres. Endpoint grace for the coarse portal-graph search only, larger than
+#: `RoutingConfig.artifact_endpoint_grace_radius_m` because the guide's ends only
+#: have to reach the portal network; the per-leg fine search starts from the real
+#: `a`/`b`. A few km, not tens: a bigger grace snaps an endpoint so far that the
+#: first or last leg is too long for the fine search.
 _MIVNAV_COARSE_GRACE_M = 5_000.0
 
 #: Metres, the fixed hard buffer `/verify` grows the hazard union by — not
@@ -227,9 +225,8 @@ class PlanRequest(BaseModel):
     #: the natural ``{"from": ..., "to": ...}``.
     from_: LatLon = Field(alias="from")
     to: LatLon
-    #: Metres. Omit to fall back to SignalK's own reported draft, and
-    #: failing that, ``RoutingConfig.default_draft_m`` — see that field's
-    #: docstring for why the fallback is conservative, not accurate.
+    #: Metres. Omit to fall back to SignalK's own reported draft, and failing that,
+    #: ``RoutingConfig.default_draft_m``.
     draft_m: float | None = Field(default=None, gt=0)
     #: Metres the mast stands above the water, for this route; 0: do not look
     #: at bridges. Omit for ``RoutingConfig.air_draft_m``.
@@ -240,12 +237,8 @@ class PlanRequest(BaseModel):
     #: router. Ask for it as an event stream: only there is it noticed that
     #: the client hung up.
     live: bool = False
-    #: Include ``PlanResponse.timings`` on the wire. The breakdown is
-    #: BUILT and LOGGED either way (see ``hazards.Timings`` — the point is
-    #: to watch a request work in ``just dev``'s own console), so this
-    #: only controls whether it also comes back in the response; false by
-    #: default so a normal caller's payload stays exactly as small as it
-    #: was before this existed.
+    #: Include ``PlanResponse.timings`` on the wire. The breakdown is logged either
+    #: way (see ``hazards.Timings``).
     debug: bool = False
 
 
@@ -336,15 +329,15 @@ class PlanResponse(BaseModel):
     #: ``find_artifact_route_debug`` bundle per fine-search leg that
     #: failed (the route-test overlay draws these).
     debug_legs: list[dict] | None = None
-    #: Present only when ``PlanRequest.debug`` was set AND the route was
-    #: stitched along the coarse portal graph: that corridor, as
-    #: ``[lon, lat]`` pairs, before the fine search refined it — so an odd
-    #: bend can be told apart as the guide's or the fine search's.
+    #: Present only when ``PlanRequest.debug`` was set and the route was stitched
+    #: along the coarse portal graph: that corridor, as ``[lon, lat]`` pairs, before
+    #: the fine search refined it — so an odd bend can be told apart as the guide's
+    #: or the fine search's.
     debug_coarse_waypoints: list[list[float]] | None = None
-    #: The OLDER chart-set edition whose `.mivnav` served as the topology
-    #: guide, because the current edition has none yet (it is built in
-    #: the background); `None` otherwise. The route itself is searched
-    #: over the current charts either way; a warning says the same.
+    #: The older chart-set edition whose `.mivnav` served as the topology guide,
+    #: because the current edition has none yet (it is built in the background);
+    #: `None` otherwise. The route itself is searched over the current charts either
+    #: way; a warning says the same.
     previous_edition_topology: str | None = None
     #: The router that made this route: ``"mivnav"`` (standard) or
     #: ``"mesh"``. The standard one also answers what the mesh router cannot
@@ -399,47 +392,28 @@ class ProfileResponse(BaseModel):
 
 class VerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    #: At least 2 — one leg minimum. `LatLon` objects, same wire shape as
-    #: every other request on this router (chartcore's own `(lon, lat)`
-    #: tuple convention stays internal).
+    #: At least 2: one leg.
     waypoints: list[LatLon] = Field(min_length=2)
-    #: Same fallback chain as `PlanRequest.draft_m` — omit to use
-    #: SignalK's own reported draft, then `RoutingConfig.default_draft_m`.
+    #: Omit for SignalK's own reported draft, then `RoutingConfig.default_draft_m`.
     draft_m: float | None = Field(default=None, gt=0)
 
 
 class VerifyResponse(BaseModel):
-    #: One entry per leg (`len(waypoints) - 1`), in the SAME order as
-    #: `VerifyRequest.waypoints` — nothing here is ever dropped, added, or
-    #: reordered (contrast `PlanResponse.waypoints`, which can differ from
-    #: what was asked for). `True` where that EXACT leg crosses charted
-    #: danger at this draft/margin: an exact geometry check
-    #: (`chartcore.verify_route`), never a raster-resolution approximation
-    #: the way `PlanResponse.approximate_legs` sometimes is — nothing here
-    #: was ever searched or simplified, so `True` is a confirmed hazard
-    #: crossing, not a hedge. See `_verify_reason`'s own docs.
+    #: One entry per leg (`len(waypoints) - 1`), in the order of
+    #: `VerifyRequest.waypoints`. `True` where that exact leg crosses charted danger
+    #: at this draft/margin (`chartcore.verify_route`).
     flagged_legs: list[bool]
-    #: One entry per leg, same shape/order as `flagged_legs`: `True` where
-    #: that EXACT leg needs a human's own judgement — crosses charted
-    #: `UNSARE` (unsurveyed area) water, OR crosses a `BRIDGE` this boat
-    #: can't clear closed but that can mechanically open. Purely
-    #: informational — both are soft preferences now, not hard hazards
-    #: (see `chartcore::routing::hazards`' own module-doc notes), so this
-    #: never affects `safe` below. "Check this stretch manually", not a
-    #: failure.
+    #: One entry per leg, like `flagged_legs`: `True` where the leg crosses
+    #: unsurveyed water (`UNSARE`), or a `BRIDGE` this boat can't clear closed but
+    #: that can open. Informational: it never affects `safe`.
     check_manually_legs: list[bool]
     #: `True` iff no leg was flagged — the whole answer in one field for a
     #: caller that only wants a pass/fail.
     safe: bool
-    #: One human reason per contiguous RUN of `True` in `flagged_legs`
-    #: (`flagged_run_index_spans`) — see `_verify_reason`'s own docs for
-    #: why this wording is deliberately NOT `PlanResponse`'s own
-    #: `_unreachable_reason`/`_midroute_reason` text.
+    #: One human reason per contiguous run of `True` in `flagged_legs`.
     reasons: list[str]
-    #: Same standing caveat `/plan` always appends (`_NO_RULES_WARNING`)
-    #: — traffic-lane crossing angle and buoyage side are never checked
-    #: here either (this endpoint builds no TSS/fairway/buoyage index at
-    #: all, only the hard hazard union).
+    #: Standing caveat (`_NO_RULES_WARNING`): traffic lanes and buoyage side are not
+    #: checked.
     warnings: list[str]
 
 
@@ -452,25 +426,11 @@ def _verify_reason(
     cfg: RoutingConfig,
 ) -> str:
     """One human reason the run of user-drawn legs `[i, j)` is flagged for
-    `/verify` — deliberately NOT `_unreachable_reason`/`_midroute_reason`'s
-    own wording (`/plan`'s reasons). Both of those say things true only of
-    a SEARCHED route — "...routed as close as possible, then a straight
-    line for the rest", "...could not be exactly verified at this route's
-    grid resolution" — and both are actively FALSE for `/verify`: nothing
-    here was ever auto-routed, rasterized, or simplified, so a flagged run
-    is a confirmed exact-geometry hazard crossing, not a hedge about a
-    search's own limits. This is the resolution the design snag surfaced
-    live: `flagged_run_index_spans` is the one piece of logic actually
-    worth sharing with `_approximate_warnings` (both just walk runs of
-    `True`); the TEXT itself has to differ because what a flagged run
-    MEANS differs between the two endpoints.
-
-    Checks each of the run's own two boundary waypoints for sitting
-    INSIDE charted danger first (`point_in_any_hazard`, the same signal
-    `_unreachable_reason` uses) — worth calling out specifically since it
-    names exactly which waypoint to move, not just which stretch to
-    re-examine. Falls back to a plain "this leg/these legs cross charted
-    danger" otherwise."""
+    `/verify`. Its wording differs from `/plan`'s: nothing here was searched, so a
+    flagged run is a confirmed hazard crossing. Names a boundary waypoint that
+    itself sits in charted danger (`point_in_any_hazard`), as that is the one to
+    move.
+    """
     lon0, lat0 = waypoints[i]
     lon1, lat1 = waypoints[j]
     start_pt = Point(lat0, lon0)
@@ -501,10 +461,7 @@ def _verify_reasons(
     draft_m: float,
     cfg: RoutingConfig,
 ) -> list[str]:
-    """One `_verify_reason` per contiguous run of `True` in `flagged_legs`
-    — the SAME run-walk `_approximate_warnings` uses (`flagged_run_index_
-    spans`), paired with `/verify`'s own reason text instead of `/plan`'s.
-    """
+    """One `_verify_reason` per contiguous run of `True` in `flagged_legs`."""
     return [_verify_reason(i, j, waypoints, indexes, draft_m, cfg) for i, j in flagged_run_index_spans(flagged_legs)]
 
 
@@ -585,43 +542,23 @@ def _mivnav_artifact_for_request(
     cfg: RoutingConfig,
     timings: Timings | None = None,
 ) -> tuple[Path | None, str | None, int, str | None]:
-    """Which persisted `.mivnav` (if any) this request's topology layer
-    may read: `(path, chart_set_id, sequence, reason_not_to)`.
+    """Which persisted `.mivnav` (if any) this request's topology layer may read:
+    `(path, chart_set_id, sequence, reason_not_to)`.
 
-    A `.mivnav` is built PER CHART SET, and the topology layer reads ONE.
-    The artifact never decides the route, which is what makes it safe to
-    read one set's when the corridor has cells of others:
-    `chartcore.mivnav_route` runs the fine search over ALL of `cells`
-    (every set's) first and returns its waypoints; the artifact's
-    topology only feeds diagnostics and the beam refinement, and a refined
-    splice is re-verified against the draft-aware hard constraints of all
-    of `cells` (`refine_fine_route`'s `build_query_constraints(models,
-    ..)`). The coarse fallback uses its portal graph for guide points
-    only, and fine-searches every leg over the current cells.
+    A `.mivnav` is built per chart set and the topology layer reads one. It never
+    decides the route, so one set's is safe to read when the corridor has cells of
+    others: `chartcore.mivnav_route` runs the fine search over all of `cells`, and a
+    refined splice or guide point is checked against them too.
 
-    "Charts the corridor" means contributes a cell finer than overview
-    scale (`_OVERVIEW_SCALE_MIN`, the same line the land floor uses). A
-    set whose only candidate cells are overview cells is ignored (a
-    1:1,500,000 cell shared by both Norwegian sets touched every Danish
-    corridor). When SEVERAL sets chart it (Øresund->Skagen: DK 159 cells,
-    NOs 3, NOw 1), the dominant one's artifact is read — most fine cells
-    in the corridor, ties to the finest scale — or, without one built
-    (current or previous edition), the next set's that has. Rebuilding the
-    topology from the request's cells instead cost 237 s and the
-    service's whole memory headroom on the Pi, to improve diagnostics.
-    Only when no charting set has an artifact does it rebuild
-    (`(None, None, 0, reason)`). The sets the artifact lacks go on the
-    `_DOMINANT_SET_STEP` timing (debug).
+    Only sets contributing a cell finer than overview scale (`_OVERVIEW_SCALE_MIN`)
+    count. Of several, the one with the most fine cells is read (ties to the finest
+    scale), or, without an artifact built (current or previous edition), the next
+    that has one: rebuilding the topology from the request's cells can take minutes
+    and gigabytes. Only when none has does it rebuild (`(None, None, 0, reason)`).
+    The sets the artifact lacks go on the `_DOMINANT_SET_STEP` timing (debug).
 
-    Deliberately does NOT check the file's own staleness here — that is
-    `chartcore.mivnav_route`'s job (`ArtifactReader::staleness`, §19, one
-    open instead of two) and its answer is the one that reaches the wire.
-    This only answers the question chartcore cannot: which chart set is
-    this request even about.
-
-    When that set has no `.mivnav` yet but an older edition of it has,
-    the older one is returned with ITS identity
-    (`_previous_edition_instead`)."""
+    The file's own staleness is not checked here; `chartcore.mivnav_route` does.
+    """
     t0 = time.monotonic()
     sets = _corridor_chart_sets(ocharts, a, b)
     if not sets:
@@ -699,9 +636,8 @@ def _set_artifact(
     try:
         path = mivnav_artifact_path(data_root, set_id, cfg.artifact_catzoc_allowance_mode)
     except UnusableChartSetId as e:
-        # Cannot happen through the o-charts store (it skips such
-        # directories outright) — reported rather than raised because
-        # nothing about a route request should fail on it.
+        # Cannot happen through the o-charts store, which skips such directories.
+        # Reported, not raised: it should not fail a route request.
         return None, None, 0, str(e)
     # At rest the artifact is sealed with the machine key; an o-charts
     # set's is not used at all without it (see `artifact_seal`).
@@ -733,13 +669,12 @@ def _previous_edition_instead(
     key: bytes | None,
     timings: Timings | None,
 ) -> tuple[Path, str, int] | None:
-    """`(path, older set id, its built sequence)` when `set_id` has no
-    `.mivnav` at `path` but an older edition of the same family has one
-    (`artifact_editions.previous_edition_artifact`). Passing the OLD
-    identity is what lets chartcore's staleness check accept that file —
-    explicitly, here, and only here. Safe because the artifact guides,
-    never decides: the fine search runs over the current cells (see
-    `artifact_editions`). Recorded as a `_PREVIOUS_EDITION_STEP` step."""
+    """`(path, older set id, its built sequence)` when `set_id` has no `.mivnav` at
+    `path` but an older edition of the same family has one
+    (`artifact_editions.previous_edition_artifact`). Passing the old identity is
+    what lets chartcore's staleness check accept that file. Safe because the
+    artifact guides, never decides. Recorded as a `_PREVIOUS_EDITION_STEP` step.
+    """
     if not cfg.artifact_previous_edition_fallback:
         return None
     try:
@@ -762,19 +697,10 @@ def _previous_edition_instead(
 
 
 def _mivnav_stale_artifact_reason(path: Path, route) -> str | None:
-    """The warning text for the one genuinely dangerous fallback: an
-    artifact for this chart set EXISTS on disk and was not used.
-
-    A missing artifact needs no warning — it is the documented default
-    state of a boat that has never run a build. An artifact that is
-    THERE and silently ignored is the other thing entirely, and it is
-    exactly CLAUDE.md's `#TSSLPT-OVERSCALE` shape: someone ran a build,
-    the build reported success, and every subsequent route quietly
-    ignored its output because the charts moved underneath it. The only
-    way that becomes visible is if something says so, so this does — with
-    §19's own named component (schema/derivation/authority/band-ladder/
-    resolution-policy, or the sequence/chart-set mismatch), never a bare
-    "stale"."""
+    """The warning text when an artifact for this chart set exists on disk and was
+    not used, naming the stale component. A missing one needs no warning: it is the
+    default state until a build has run.
+    """
     if route.topology_source == TOPOLOGY_SOURCE_ARTIFACT:
         return None
     try:
@@ -823,10 +749,10 @@ def _mivnav_straight_line(
 def _densify_lonlat(
     pts: list[tuple[float, float]], max_step_m: float
 ) -> list[tuple[float, float]]:
-    """`pts` (`(lon, lat)`) with evenly spaced points inserted along every
-    segment longer than `max_step_m`. A straightened corridor segment is
-    clear on the baked grid end to end, so points on it do not bend the
-    route; they only keep each fine-search leg within its budget."""
+    """`pts` (`(lon, lat)`) with evenly spaced points inserted along every segment
+    longer than `max_step_m`. The segments are clear end to end, so the points do
+    not bend the route; they only keep each fine-search leg within its budget.
+    """
     out = pts[:1]
     for (lon0, lat0), (lon1, lat1) in zip(pts, pts[1:]):
         n = max(1, math.ceil(haversine_m(Point(lat0, lon0), Point(lat1, lon1)) / max_step_m))
@@ -845,13 +771,12 @@ def _stitch_mivnav_corridor(
     timings: Timings,
     collect_debug: bool,
 ) -> tuple[StitchedRoute | None, list[dict]]:
-    """Stitch the fine search along `coarse`'s STRAIGHTENED corridor
-    (`waypoints` — only the corners land or a hazard force; Livø
-    Bredning used to come out as an L along two tile edges), falling back
-    to the raw one (`raw_waypoints`, every portal crossing) when a
-    straightened leg cannot be followed. A straightened corridor of just
-    `[from, to]` is the straight line the caller's fine search already
-    tried, so that goes straight to the raw corridor."""
+    """Stitch the fine search along `coarse`'s straightened corridor (`waypoints`:
+    only the corners land or a hazard force), falling back to the raw one
+    (`raw_waypoints`, every portal crossing) when a straightened leg cannot be
+    followed. A straightened corridor of just `[from, to]` is the straight line the
+    caller already tried, so that goes straight to the raw corridor.
+    """
     raw = list(getattr(coarse, "raw_waypoints", coarse.waypoints))
     straight = list(coarse.waypoints)
     debug_legs: list[dict] = []
@@ -890,8 +815,8 @@ def _stitch_mivnav_corridor(
 #: A direct fine search coarser than this gets `_relax_joints`' windows.
 _DIRECT_FINE_CELL_M = 8.0
 
-#: Fine searches `_relax_joints` runs at once. Each also parallelises its
-#: own constraint build, so more than the Pi's four cores buys nothing.
+#: Fine searches `_relax_joints` runs at once. Each also parallelises its own
+#: constraint build, so more than four buys nothing.
 _RELAX_WORKERS = min(4, os.cpu_count() or 1)
 
 
@@ -935,30 +860,23 @@ def _relax_joints(
     window_m: float = 1_000.0,
     end_slack: float = 1.5,
 ) -> tuple[list[tuple[float, float]], list[bool], list[bool], float]:
-    """Smooth the kink at each joint between stitched legs: re-run the fine
-    search over a short window, `window_m` before to `window_m` after the
-    joint, and splice it in when it is no longer and adds no approximate
-    or check-manually segment the window did not already have.
+    """Smooth the kink at each joint between stitched legs: re-run the fine search
+    over a short window, `window_m` before to `window_m` after the joint, and splice
+    it in when it is no longer and adds no approximate or check-manually segment the
+    window did not already have.
 
-    The route's own start and end get the same window, one-sided: a long
-    leg into a harbour is searched at 32 m cells, where a 100 m gate is
-    three cells and the buoy sides cannot be honoured (Tunø: in past the
-    outside of the red mark). There the fine window may come out up to
-    `end_slack` times longer — it is the accurate one, not a shortcut.
+    The route's own start and end get the same window, one-sided: a long leg into a
+    harbour is searched at 32 m cells, where a 100 m gate is three cells and the
+    buoy sides cannot be honoured. There the fine window may come out up to
+    `end_slack` times longer, being the accurate one.
 
-    Every joint is a corridor point — a tile-seam crossing the route
-    otherwise has to touch (Oddesund: through the opening, then along the
-    bridge to a point at its east end; Venø Sund: out of the deep channel
-    to a point near the shore). A short window keeps each search at fine
-    cells (1 km either side: a ~2 km leg searches at 4 m in a harbour;
-    2 km either side came out at 8 m and put the Aarhus marina entrance
-    staircase back) and about a second; re-searching whole neighbouring legs
-    instead (15–30 km, coarse cells) doubled the route time and rarely
-    beat the original.
+    A joint is a tile-seam crossing the route otherwise has to touch. The window is
+    short to keep each search at fine cells (1 km either side gives 4 m in a
+    harbour, 2 km gives 8 m) and fast.
 
-    `waypoints` are `(lon, lat)`; the two flag lists are per segment;
-    `joints` index `waypoints`. Returns the new three lists and the change
-    in route length, metres."""
+    `waypoints` are `(lon, lat)`; the two flag lists are per segment; `joints` index
+    `waypoints`. Returns the new three lists and the change in route length, metres.
+    """
     pts = list(waypoints)
     approx = list(approximate_legs)
     check = list(check_manually_legs)
@@ -1075,36 +993,24 @@ def _stitch_mivnav_coarse_route(
     collect_debug: bool = False,
     max_leg_m: float | None = None,
 ) -> tuple[StitchedRoute | None, list[dict]]:
-    """Re-run `find_artifact_route` — the draft-aware fine search — along each consecutive pair of
-    `coarse_waypoints` (`(lon, lat)`, the portal-graph guide from
-    `find_mivnav_coarse_route`) and concatenate into one `StitchedRoute`.
-    Each leg gets its OWN small `cells_for_line` slice, so the
-    region-global-scalar problem that closed one-big-corridor scoping
-    (`chartcore::mivnav::query`'s docs) never bites — every leg genuinely
-    is a short local route.
+    """Run `find_artifact_route` along each consecutive pair of `coarse_waypoints`
+    (`(lon, lat)`, the guide from `find_mivnav_coarse_route`) and join the legs into
+    one `StitchedRoute`. Each leg gets its own small `cells_for_line` slice.
 
-    Returns `(route, debug_legs)`. `route` is `None` when it cannot be
-    assembled: the FIRST leg finds no water at all (a broken guide), or a
-    leg still fails after the single recovery below. `debug_legs` is empty
-    unless `collect_debug`; when set, each leg that FAILED the fine search
-    contributes one `find_artifact_route_debug` entry (which of the
-    search's failure points fired, the constraint rings, the search
-    grid) — that is the payload the route-test debug overlay draws.
+    Returns `(route, debug_legs)`. `route` is `None` when the first leg finds no
+    water at all, or a leg still fails after the single recovery below. With
+    `collect_debug`, each failed leg adds one `find_artifact_route_debug` entry.
 
-    Recovery: a portal crossing can land in water the fine search's
-    stricter hard-constraint class calls blocked. The FIRST time an
-    interior leg fails, that one coarse point is dropped and the leg
-    re-aimed at the next point. A SECOND failure fails the stitch — no
-    unbounded skipping, which would just collapse the detour back toward
-    a near-straight `first -> last` attempt the fine search already
-    rejected. The real destination is never skipped.
+    Recovery: a portal crossing can land in water the fine search calls blocked. The
+    first time an interior leg fails, that one coarse point is dropped and the leg
+    re-aimed at the next. A second failure fails the stitch: more skipping would
+    only lead back to the straight line that was already rejected. The real
+    destination is never skipped.
 
-    Joints between legs are smoothed by `_relax_joints`. The one seam it
-    does not verify is where
-    two consecutive legs' own endpoint snaps of the SAME coarse point
-    differ (both are navigable portal-crossing water, a cell or two
-    apart); the running polyline keeps the earlier leg's snapped point,
-    and `_MIVNAV_COARSE_WARNING`'s "verify manually" covers it."""
+    Joints between legs are smoothed by `_relax_joints`. Not verified is the seam
+    where two legs snapped the same coarse point a cell or two apart: the earlier
+    leg's point is kept, and `_MIVNAV_COARSE_WARNING` covers it.
+    """
     pts = [Point(lat, lon) for lon, lat in coarse_waypoints]
     debug_legs: list[dict] = []
     if len(pts) < 2:
@@ -1232,8 +1138,8 @@ def _stitch_mivnav_coarse_route(
             if waypoints:
                 joints.append(len(waypoints) - 1)
             if not waypoints:
-                # Seed from the SNAPPED start, not the raw requested point —
-                # the segment the fine search actually verified.
+                # Seed from the snapped start, not the raw requested point — the
+                # segment the fine search actually verified.
                 waypoints.extend(leg.waypoints)
                 first_leg = leg
             else:
@@ -1295,26 +1201,15 @@ def _dominant_built_mivnav_artifact(
     cfg: RoutingConfig,
     timings: Timings | None = None,
 ) -> tuple[Path, str, int] | None:
-    """`(path, set_id, sequence)` for the installed chart set that
-    contributes the MOST candidate cells to this corridor AND has a
-    `.mivnav` built on disk — or `None` if none does.
+    """`(path, set_id, sequence)` for the installed chart set that contributes the
+    most candidate cells to this corridor and has a `.mivnav` built on disk, or
+    `None`.
 
-    For the COARSE fallback only. `_mivnav_artifact_for_request` refuses
-    to pass an artifact whenever the corridor bbox touches more than one
-    installed set, which is right for the primary path (the topology
-    cross-check would be over a region missing charts the fine search
-    sees). But a fat straight-line bbox for a route between two points
-    ONE set fully covers routinely clips a neighbouring set's border
-    cells (measured live: Copenhagen→Esbjerg picks up 23 `fnc-de` cells
-    alongside 239 `oeuSENC-DK` ones). The coarse guide only needs the
-    topology of the set the route actually runs through; the per-leg
-    fine searches still see every set's cells via their own
-    `cells_for_line`. So here we take the dominant set that has an
-    artifact. A genuinely trans-boundary route — neither set covering
-    both endpoints — still degrades honestly: `mivnav_coarse_route` can
-    only snap an endpoint inside the artifact's own region, so an
-    endpoint in the other set yields `None` (disconnected) and a
-    straight line."""
+    For the coarse fallback only: the guide needs the topology of the set the route
+    runs through, while the per-leg fine searches see every set's cells. Where no
+    set covers both ends, `mivnav_coarse_route` cannot snap the one outside the
+    artifact's region and the caller draws a straight line.
+    """
     for set_id, sequence, _n in candidate_chart_sets_for_line(ocharts, a, b):
         try:
             path = mivnav_artifact_path(data_root, set_id, cfg.artifact_catzoc_allowance_mode)
@@ -1345,14 +1240,13 @@ def _plan_via_mivnav_coarse(
     collect_debug: bool,
     resolved: "tuple[Any, str, PlanResponse | None] | None" = None,
 ) -> "PlanResponse":
-    """`_plan_via_mivnav`'s fallback when the ordinary fine search
-    returned `None`: use the persisted portal graph to route AROUND
-    whatever blocks the straight corridor, then fine-search leg by leg
-    along it.
+    """`_plan_via_mivnav`'s fallback when the direct fine search returned `None`:
+    route around whatever blocks the straight corridor on the persisted portal
+    graph, then fine-search leg by leg along it.
 
-    `resolved` is `_resolve_mivnav_coarse`'s answer when the caller
-    already has it (it runs alongside the fine search); otherwise it is
-    worked out here."""
+    `resolved` is `_resolve_mivnav_coarse`'s answer when the caller already has it
+    (it runs alongside the fine search); otherwise it is worked out here.
+    """
     if resolved is None:
         resolved = _resolve_mivnav_coarse(
             ocharts, a, b, required_depth_m, cfg, data_root, request_artifact, timings
@@ -1414,9 +1308,8 @@ def _resolve_mivnav_coarse(
     artifact_path, chart_set_id, chart_set_sequence, artifact_note = request_artifact
 
     if artifact_path is None or chart_set_id is None:
-        # The primary path refused an artifact (usually: the corridor
-        # bbox clips a second installed set). The coarse guide only needs
-        # the dominant set's topology — try that one if it is built.
+        # No artifact on the primary path. The coarse guide only needs the dominant
+        # set's topology: try that one if it is built.
         dominant = _dominant_built_mivnav_artifact(ocharts, a, b, data_root, cfg, timings)
         if dominant is None:
             return None, "", _mivnav_straight_line(
@@ -1452,8 +1345,8 @@ def _resolve_mivnav_coarse(
             timings=timings,
         )
     except ValueError as exc:
-        # A precomputed .mivnav for this chart set exists but is missing /
-        # unreadable / §19-stale — distinct from "graph disconnected".
+        # The .mivnav for this chart set is missing, unreadable or stale, as opposed
+        # to "graph disconnected".
         return None, "", _mivnav_straight_line(
             a,
             b,
@@ -1466,13 +1359,11 @@ def _resolve_mivnav_coarse(
         )
     guide_note = ""
     if coarse is None and required_depth_m > _MIVNAV_GUIDE_BAND_M:
-        # The baked grid is coarser than a narrow dredged channel: a cell
-        # that is part bank reads as shallow, so a sund the fine search
-        # can follow at 8 m cells (measured: Svendborgsund, ≥3 m all the
-        # way) is severed at the real band. Ask the graph at its
-        # shallowest band for a GUIDE only — every stitched leg below is
-        # still the fine search at the real `required_depth_m`, so a too-
-        # permissive guide can only cost a refusal, never a shallower
+        # The baked grid is coarser than a narrow dredged channel: a cell that is
+        # part bank reads as shallow, so a sound the fine search can follow at 8 m
+        # cells is severed at the real band. Ask the graph at its shallowest band
+        # for a guide only. Every stitched leg below is still the fine search at the
+        # real `required_depth_m`, so a too permissive guide never gives a shallower
         # route.
         try:
             coarse = find_mivnav_coarse_route(
@@ -1527,19 +1418,14 @@ def _plan_via_mivnav(
     timings: Timings,
     collect_debug: bool = False,
 ) -> "PlanResponse":
-    """The whole `/plan` path — see the module docstring for the steps.
+    """The standard router's whole path; see the module docstring for the steps.
 
-    The direct search is `chartcore.mivnav_route`: the fine search over
-    this corridor's cells, with the chart set's `.mivnav` topology run
-    alongside it (read from disk when this corridor is one chart set's and
-    the file is current, rebuilt from the cells otherwise — the route is
-    the fine search's either way). `mivnav_beam_m > 0` lets it locally
-    re-route a marginal-width crossing; `mivnav_directional_rules` adds
-    TSS-direction / buoyage-side costs to the topology layer.
-
-    A `.mivnav` that exists but was skipped (stale) adds a warning naming
-    why (`_mivnav_stale_artifact_reason`), so a build that silently
-    stopped being used can't look like success."""
+    The direct search is `chartcore.mivnav_route`: the fine search over this
+    corridor's cells, with the chart set's `.mivnav` topology alongside it (read
+    from disk when current, else rebuilt from the cells; the route is the fine
+    search's either way). A `.mivnav` that exists but was skipped adds a warning
+    naming why (`_mivnav_stale_artifact_reason`).
+    """
     required_depth_m = draft_m + cfg.under_keel_margin_m
     cells = cells_for_line(ocharts, a, b, timings)
     t_artifact = time.monotonic()
@@ -1603,11 +1489,9 @@ def _plan_via_mivnav(
     check_manually_legs = list(route.check_manually_legs)
     distance_m = route.distance_m
     if route.cell_size_m > _DIRECT_FINE_CELL_M and len(route_pts) >= 2:
-        # A long direct search runs on a coarse grid (tens of metres per
-        # cell), where harbour gates and buoy fences are a cell or two:
-        # Hundested's entrance got a detour in and out. Give every turn and
-        # both ends the same short fine-search window a stitched route
-        # gets.
+        # A long direct search runs on a coarse grid (tens of metres per cell),
+        # where harbour gates and buoy fences are a cell or two. Give every turn and
+        # both ends the same short fine-search window a stitched route gets.
         route_pts, approximate_legs, check_manually_legs, delta = _relax_joints(
             ocharts,
             route_pts,
@@ -1705,9 +1589,8 @@ def _no_way_info(why: NoWay | None, draft_m: float, cfg: RoutingConfig) -> NoWay
     )
 
 
-#: Farther than this the standard router is not asked where the mesh router
-#: found no way: it has to read every chart along it, 6 GB of them and minutes
-#: from Aarhus to Bergen, which leaves the Pi no memory for anything else.
+#: Farther than this the standard router is not asked where the mesh router found no
+#: way: it has to read every chart along it, which can take minutes and gigabytes.
 _STANDARD_FAR_M = 60 * _METRES_PER_NM
 #: The same while the mesh router cannot be asked, its map being built, say.
 _STANDARD_FARTHEST_M = 150 * _METRES_PER_NM
@@ -1858,20 +1741,15 @@ class _Waiting:
 
 
 class _PlanGate:
-    """At most `slots` `/plan` computations at a time; later requests
-    queue (up to `max_waiting` of them, for up to `wait_s` each) and
-    otherwise get a 503.
+    """At most `slots` `/plan` computations at a time; later requests queue (up to
+    `max_waiting` of them, for up to `wait_s` each) and otherwise get a 503.
 
-    A route whose topology is rebuilt from cells costs ~1 GB RSS and ~3
-    cores for over a minute on the Pi; seven at once (measured) ran
-    387–799 s each and took MemAvailable past the watchdog line. Queuing
-    rather than refusing because the editor plans its legs one after
-    another and turns any error into an unchecked straight line, so a
-    short wait is the better answer. The cap on waiters keeps a burst
-    from also tying up the server's worker threads (each waiter holds
-    one). Work a request leaves running in the background after it
-    returns (a speculative stitch leg, the coarse lookup) is not
-    counted."""
+    A route whose topology is rebuilt from cells costs ~1 GB and several cores for
+    over a minute on a Raspberry Pi. Queuing rather than refusing because the editor
+    turns any error into an unchecked straight line. The cap on waiters keeps a
+    burst from tying up the server's worker threads (each waiter holds one). Work a
+    request leaves running in the background is not counted.
+    """
 
     def __init__(self, slots: int, max_waiting: int, wait_s: float) -> None:
         self._turn = threading.Condition()
@@ -1987,9 +1865,10 @@ def prepare(
     signalk: SignalKService = Depends(get_signalk),
     runtime: Runtime = Depends(get_runtime),
 ) -> PrepareResponse:
-    """The route editor opened. The first mesh route after a start, a change
-    of settings or a quiet spell waits for the mesh to be opened and the
-    boat's water to be worked out on it (seconds on a Pi); do that now."""
+    """Get ready for a route that is about to be asked for: opens the mesh and works
+    out where this boat can go on it, which the first route would otherwise wait for
+    (seconds).
+    """
     cfg = runtime.config.get().routing
     if cfg.engine != ENGINE_MESH or cfg.artifact_catzoc_allowance_mode != "off":
         return PrepareResponse(ready=False)
@@ -2087,14 +1966,15 @@ def plan_route(
     signalk: SignalKService = Depends(get_signalk),
     runtime: Runtime = Depends(get_runtime),
 ) -> PlanResponse | StreamingResponse:
-    """A hazard-avoiding route from ``body.from_`` to ``body.to`` — see the
-    module docstring. Always returns something to draw.
+    """A hazard-avoiding route from ``from`` to ``to``. Always returns something to
+    draw: ``approximate_legs`` and ``warnings`` say what was not checked.
 
-    Asked for as ``text/event-stream`` (``Accept``) it tells how it gets on,
-    one JSON object per event: ``{"kind": "ways", "ways": [{"waypoints",
-    "checked"}]}`` (the ways so far, the likely best first; one not checked
-    may cross anything; none: forget the last ones), and last ``{"kind":
-    "done", "plan"}`` or ``{"kind": "error", "status", "detail"}``."""
+    Asked for as ``text/event-stream`` (``Accept``) it tells how it gets on, one
+    JSON object per event: ``{"kind": "ways", "ways": [{"waypoints", "checked"}]}``
+    (the ways so far, the likely best first; one not checked may cross anything;
+    none: forget the last ones), and last ``{"kind": "done", "plan"}`` or ``{"kind":
+    "error", "status", "detail"}``.
+    """
     a = Point(body.from_.lat, body.from_.lon)
     b = Point(body.to.lat, body.to.lon)
     if _EVENT_STREAM in request.headers.get("accept", ""):
@@ -2120,7 +2000,7 @@ def _answer(
     draft_m = boat_draft(body.draft_m, signalk, cfg)
     cfg = for_draft(cfg, draft_m)
 
-    # Several live ones a second would drown the journal.
+    # Several live ones a second would flood the log.
     timings = Timings(logging.DEBUG if body.live else logging.INFO)
     t_total = time.monotonic()
     autobuild = cast(RoutingRuntime, runtime.feature("routing")).autobuild
@@ -2137,11 +2017,10 @@ def _answer(
             else:
                 response = _plan(*trip, body.debug, progress)
         finally:
-            # A plan's heap (decoded corridors, constraint unions, a
-            # rebuilt topology) stays with glibc until trimmed: ~2.3 GB
-            # on the Pi after one Øresund->Skagen route. The rise before
-            # the trim is the plan's high-water mark — what a .mivnav
-            # build must leave the server (`memguard.ServerReserve`).
+            # A plan's heap (decoded corridors, constraint unions, a rebuilt
+            # topology) stays with glibc until trimmed: up to a few GB. The rise
+            # before the trim is the plan's high-water mark, which a .mivnav build
+            # must leave the server (`memguard.ServerReserve`).
             if time.monotonic() - t_plan > _TRIM_AFTER_PLAN_S:
                 SERVER_RESERVE.note_route(rss_before, rss_bytes())
                 trim_heap("route plan")
@@ -2239,24 +2118,10 @@ def verify_route(
     signalk: SignalKService = Depends(get_signalk),
     runtime: Runtime = Depends(get_runtime),
 ) -> VerifyResponse:
-    """Exact per-leg hazard check for a route this app never searched —
-    a user-drawn or otherwise already-fixed waypoint chain.
-
-    Unlike `/plan`, nothing here is routed, simplified, or approximated:
-    every leg of `body.waypoints`, EXACTLY as given, is checked against
-    the same hard hazard union `/plan` itself builds (same depth/margin/
-    air-draft rules — `hazard_indexes_for_bbox`, `_HARD_LATERAL_FLOOR_M`,
-    `cfg.air_draft_m`), via chartcore's own exact `verify_route` (no
-    `simplify_path` shortcutting, unlike `chartcore.resimplify_route` —
-    see that function's own docs for why this endpoint needed its own
-    entry point rather than reusing it: renumbering the caller's own legs
-    would silently break `flagged_legs`' own "same order as the request"
-    contract).
-
-    Only the HARD hazard union is checked — no TSS/fairway/buoyage/
-    caution/survey preference layer (those are soft cost terms for a
-    SEARCH to weigh, meaningless for a plain "does this exact line cross
-    charted danger" check) — `VerifyResponse.warnings` says so.
+    """Check every leg of ``waypoints``, exactly as given, against charted danger at
+    this draft: land, too shallow water, obstructions, prohibited areas and, with an
+    air draft set, bridges. Nothing is routed or simplified. Traffic lanes, fairways
+    and buoyage are not checked; ``warnings`` says so.
     """
     cfg = runtime.config.get().routing
 
@@ -2273,10 +2138,9 @@ def verify_route(
     flagged_legs = chartcore.verify_route(waypoints, indexes)
     reasons = _verify_reasons(waypoints, flagged_legs, indexes, draft_m, cfg)
 
-    # UNSARE and an openable bridge are both soft preferences now, not
-    # hard hazards (see chartcore::routing::hazards' own module-doc
-    # notes) — checked separately from `indexes` above, purely to flag
-    # "check manually", never folded into `flagged_legs`/`safe`.
+    # UNSARE and an openable bridge are soft preferences, not hard hazards: checked
+    # separately, only to flag "check manually", never folded into
+    # `flagged_legs`/`safe`.
     check_manually_indexes = check_manually_indexes_for_bbox(ocharts, bbox, cfg.air_draft_m)
     check_manually_legs = chartcore.verify_route(waypoints, check_manually_indexes)
 
@@ -2291,26 +2155,18 @@ def verify_route(
 
 # -- the precomputed .mivnav artifact: build trigger and status ------------
 #
-# Never a side effect of chart-set install, update or delete: a build
-# starts from POST /mivnav/build, or from the idle-time auto-build
-# (`mivnav.features.routing.autobuild`, on by default since 2026-11-30)
-# once no route has been asked for in a while. It runs in a child process
-# under memory checks (`mivnav.features.routing.artifact_build`).
+# Started from POST /mivnav/build, or by the idle-time auto-build
+# (`mivnav.features.routing.autobuild`). It runs in a child process under memory
+# checks (`mivnav.features.routing.artifact_build`).
 #
-# One job at a time, no job ids, POST starts / GET polls / POST cancel —
-# the `IngestRunner` shape POI and satellite already ride
-# (`mivnav.api.datasets`' own `POST /{id}/ingest`, `POST /{id}/ingest/
-# cancel`, both returning `runner.status()`), reused rather than a second
-# background-job pattern invented alongside it. There are no job ids
-# because the runner is genuinely single-slot: a second build while one
-# runs is refused with 409, so "the job" is unambiguous.
+# One job at a time, no job ids: POST starts, GET polls, POST cancel. A second build
+# while one runs is refused with 409.
 
 
 def get_mivnav_build_runner(runtime: Runtime = Depends(get_runtime)) -> MivnavBuildRunner:
-    """The one background ``.mivnav`` build runner — cast to the concrete
-    runtime type this feature registered, exactly as
-    ``mivnav.features.poi.routes.get_poi_store`` does (``Runtime.feature``
-    is deliberately untyped; see its own docstring)."""
+    """The one background ``.mivnav`` build runner, cast to this feature's concrete
+    runtime type (``Runtime.feature`` is untyped).
+    """
     return cast(RoutingRuntime, runtime.feature("routing")).artifact_build_runner()
 
 
@@ -2334,29 +2190,16 @@ def build_mivnav_artifact(
     ocharts: OchartsService = Depends(get_ocharts),
     runner: MivnavBuildRunner = Depends(get_mivnav_build_runner),
 ) -> dict:
-    """Start a background build of one chart set's precomputed ``.mivnav``
-    routing artifact, and return the job status immediately. With the mesh
-    router chosen (``RoutingConfig.engine``) it builds the set's routing
-    mesh instead, about a minute of CPU; the rest is about the graph.
+    """Start a background build of one chart set's precomputed ``.mivnav`` routing
+    graph (with the mesh router chosen, its routing mesh) and return the job status
+    immediately. Takes minutes of CPU; poll ``GET /routing/mivnav/build``.
 
-    The build runs every rung of the band ladder over the WHOLE chart set
-    (§6 forbids it knowing any vessel's draft, so it precomputes all bands
-    or none) — minutes of CPU, which is exactly why it is a background job
-    and never part of a route request. Poll ``GET /routing/mivnav/build``;
-    the finished status carries §20's record per run (tile counts, tiles
-    per resolution rung, blocked/no-coverage/charted-depth cells), which
-    is the only evidence that the build saw the charts it should have.
+    The graph is built under ``artifact_catzoc_allowance_mode`` as it is now; a
+    route request under another mode will not use it.
 
-    The CATZOC allowance mode is taken from
-    ``RoutingConfig.artifact_catzoc_allowance_mode`` at the moment the job
-    starts and is part of the artifact's file name — a route request
-    running under a different mode will not find this artifact and will
-    say so rather than silently use one built under a laxer policy (see
-    :mod:`mivnav.features.routing.mivnav_artifact`).
-
-    409 for an unknown/ambiguous chart set, a set with no readable cells,
-    or a build already running; 422 for a chart-set id that cannot be
-    turned into a path at all."""
+    409 for an unknown or ambiguous chart set, a set with no readable cells, or a
+    build already running; 422 for an invalid chart-set id.
+    """
     try:
         runner.build(ocharts, (body.chart_set_id if body else None))
     except UnusableChartSetId as e:
@@ -2370,14 +2213,13 @@ def build_mivnav_artifact(
 def mivnav_build_status(
     runner: MivnavBuildRunner = Depends(get_mivnav_build_runner),
 ) -> dict:
-    """The current (or most recent) ``.mivnav`` build's status — the same
-    blob ``POST /routing/mivnav/build`` returns, polled.
+    """The current (or most recent) ``.mivnav`` build's status, as ``POST
+    /routing/mivnav/build`` returns it.
 
-    ``state`` is ``idle`` before the first build of this process,
-    ``fetch``/``bake`` while running, ``done``, or ``error`` (with
-    ``error`` text; ``"cancelled"`` for a cancelled one). Everything the
-    build measured rides on the same blob — see
-    :class:`mivnav.features.routing.artifact_build.JobStatus`."""
+    ``state`` is ``idle`` before the first build of this process, ``fetch``/``bake``
+    while running, ``done``, or ``error`` (with ``error`` text; ``"cancelled"`` for
+    a cancelled one).
+    """
     return runner.status()
 
 
@@ -2385,11 +2227,9 @@ def mivnav_build_status(
 def cancel_mivnav_build(
     runner: MivnavBuildRunner = Depends(get_mivnav_build_runner),
 ) -> dict:
-    """Ask a running build to stop. 409 when none is running.
-
-    The build runs in a child process, which a cancel kills: it stops
-    at once, at any stage, and nothing is published. The job settles
-    to ``state: "error"``/``error: "cancelled"``."""
+    """Stop a running build at once; nothing is published. 409 when none is running.
+    The job settles to ``state: "error"``, ``error: "cancelled"``.
+    """
     if not runner.cancel():
         raise HTTPException(status_code=409, detail="no mivnav artifact build is running")
     return runner.status()
@@ -2401,23 +2241,15 @@ def list_mivnav_artifacts(
     runtime: Runtime = Depends(get_runtime),
 ) -> dict:
     """One entry per installed chart set: whether the chosen router's file
-    (``engine``: the ``.mivnav`` artifact, or the routing mesh) exists, whether it may be USED right now, and if not, precisely why.
+    (``engine``: the ``.mivnav`` graph, or the routing mesh) exists, whether it may
+    be used right now, and if not, why. ``reason`` names the stale part; ``kind`` is
+    the same machine-readable
+    (``missing``/``unreadable``/``locked``/``chart_set``/``sequence``/``versions``,
+    or ``null`` when usable).
 
-    This is the surface that makes the route path's fallback checkable
-    rather than merely honest — `_plan_via_mivnav` names its reason on
-    every request it serves, but only here can you ask the question
-    without planning a route first. ``reason`` is
-    ``chartcore::mivnav::Staleness``' own text, which NAMES the stale
-    component (schema/derivation/authority/band-ladder/resolution-policy,
-    or the chart-set/sequence mismatch); ``kind`` is the same fact
-    machine-readable (``missing``/``unreadable``/``chart_set``/
-    ``sequence``/``versions``, or ``null`` when usable).
-
-    Reported against the CURRENT
-    ``RoutingConfig.artifact_catzoc_allowance_mode``, because that is what
-    a route request would look for — an artifact built under a different
-    mode reads as ``missing`` here, which is the honest answer to "is
-    there one this boat can use", not a claim that no file exists."""
+    Reported for the current ``artifact_catzoc_allowance_mode``: a graph built under
+    another mode reads as ``missing``.
+    """
     config = runtime.config.get()
     cfg = config.routing
     mode = cfg.artifact_catzoc_allowance_mode
@@ -2430,9 +2262,8 @@ def list_mivnav_artifacts(
                 config.data_root, set_id, cs.sequence, mode, ocharts=ocharts, engine=cfg.engine
             )
         except UnusableChartSetId as e:
-            # The o-charts store skips such directories outright, so this
-            # is unreachable through it — reported rather than raised so
-            # one odd set can never blank the whole listing.
+            # The o-charts store skips such directories. Reported, not raised, so
+            # one odd set cannot blank the whole listing.
             status = {
                 "chart_set_id": set_id,
                 "catzoc_allowance_mode": mode,
@@ -2477,11 +2308,9 @@ FEATURE: Feature[RoutingRuntime] = Feature(
     routers=(router,),
     build_runtime=build_routing_runtime,
     data_provider=routing_data_provider,
-    # Refuse a chart-config/`data_root` PATCH while a `.mivnav` build is
-    # running — that patch would close the `OchartsService` the build is
-    # still decoding through, and move where it is about to publish. Same
-    # hook and same shape as o-charts' own install guard; added after code
-    # review found the window.
+    # Refuse a chart-config/`data_root` PATCH while a `.mivnav` build is decoding:
+    # it would close the `OchartsService` the build decodes through, and move where
+    # it is about to publish.
     guard=routing_guard,
     cache_dirs=_cache_dirs,
     # The idle-time auto-build scheduler runs from server start.

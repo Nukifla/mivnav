@@ -31,8 +31,8 @@ import { registerMivport, unregisterMivport } from "./testing";
 beforeAll(registerMivport);
 afterAll(unregisterMivport);
 
-// `GET /v1/kinds` (mivport, 2026-11-17): name → label. Pinned so a kind
-// silently losing its type is a failing test.
+// mivport's `GET /v1/kinds`: name → label. Pinned so a kind silently losing
+// its type is a failing test.
 const V1_KINDS: Record<string, string> = {
   marina: "Marina", harbour: "Harbour", anchorage: "Anchorage", mooring: "Mooring",
   fuel: "Fuel", harbour_office: "Harbour office", customs: "Customs", pump_out: "Pump-out",

@@ -1,9 +1,10 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Settings-independent derived-fact pass: computes facts on the decoded
-//! cell before tiling, so comparisons against user settings live only in
-//! the client-side style. See docs/architecture/derive-facts.md.
+//! Settings-independent derived-fact pass: computes facts on the decoded cell
+//! before tiling, so comparisons against user settings live only in the
+//! client-side style. Derived attributes have lowercase keys to tell them from
+//! raw S-57 acronyms; raw attributes are never modified.
 
 pub mod aid_group;
 pub mod aton;
@@ -26,9 +27,9 @@ use crate::s52::{LupTable, S52Data};
 /// Object class acronyms getting `drval1`/`drval2`.
 const DEPTH_AREAS: [&str; 2] = ["DEPARE", "DRGARE"];
 
-/// Object class acronyms getting the `quapos` lift. The Phase 5 hazard
-/// classes are included: CSQUAPNT01 and the hazard boundary styles branch
-/// on the same lifted value.
+/// Object class acronyms getting the `quapos` lift. The hazard classes are
+/// included: CSQUAPNT01 and the hazard boundary styles branch on the same
+/// lifted value.
 const QUAPOS_CLASSES: [&str; 7] = [
     "COALNE", "SLCONS", "DEPCNT", "LNDARE", "WRECKS", "OBSTRN", "UWTROC",
 ];
@@ -61,15 +62,16 @@ pub fn apply_with(cell: &mut Cell, s52: Option<&S52Data>) {
     stations::apply(cell);
     objects::apply(cell);
     aton::apply(cell, s52);
-    // AFTER aton (mtxkkkom): a light's position star is withheld when a
-    // co-located feature already marks the point, via aton's `sym_s`.
+    // After aton: a light's position star is withheld when a co-located feature
+    // already marks the point, via aton's `sym_s`.
     lights::apply(cell);
     aid_group::apply(cell); // settings-independent LNAM_REFS/co-location join
     scamin(cell, s52); // last: reads the CS-derived `dispcat`
     objects::open_at_sheet_edges(cell); // last: copies the finished facts
 }
 
-/// `drval1`/`drval2` for depth and dredged areas (see module docs).
+/// `drval1`/`drval2` for depth and dredged areas, with DEPARE01's defaults for
+/// missing values.
 fn depth_area_range(cell: &mut Cell) {
     for f in &mut cell.features {
         if !DEPTH_AREAS.contains(&f.acronym.as_str()) {
@@ -91,8 +93,9 @@ fn depth_area_range(cell: &mut Cell) {
     }
 }
 
-/// `valdco_prev` for depth contours and line-primitive DEPARE (see module
-/// docs).
+/// `valdco_prev` for depth contours and line-primitive DEPARE: the next
+/// shallower contour value in the cell. The style then finds the safety contour
+/// per feature: `VALDCO >= safety` and `valdco_prev < safety` or absent.
 fn contour_prev(cell: &mut Cell) {
     let mut values: Vec<f64> = cell
         .features_of("DEPCNT")
@@ -124,16 +127,16 @@ fn contour_prev(cell: &mut Cell) {
     }
 }
 
-/// Is this feature the DEPCNT source-layer (see module docs and
-/// [`crate::mvt::layer_name`]'s routing of line-primitive DEPARE into it)?
+/// Is this feature in the DEPCNT source-layer? ([`crate::mvt`] routes
+/// line-primitive DEPARE into it.)
 fn is_contour_layer_feature(f: &Feature) -> bool {
     f.acronym == "DEPCNT"
         || (f.acronym == "DEPARE" && matches!(f.geometry, Some(Geometry::Lines(_))))
 }
 
-/// Synthetic SCAMIN-equivalent for DEPCNT / line-primitive DEPARE, since they
-/// rarely carry a real SCAMIN and would otherwise never declutter. See
-/// docs/architecture/derive-facts.md.
+/// Synthetic SCAMIN-equivalent for DEPCNT / line-primitive DEPARE, which rarely
+/// carry a real SCAMIN and would otherwise never declutter: the display scale
+/// at the coarsest zoom the cell's compilation scale is native at.
 fn contour_native_scamin(cell: &mut Cell) {
     let native_min_zoom = crate::mvt::zoom_range_for_scale(cell.meta.compilation_scale).0;
     let native_scamin = crate::mvt::display_scale_denom(native_min_zoom).ceil() as i64;
@@ -146,7 +149,8 @@ fn contour_native_scamin(cell: &mut Cell) {
     }
 }
 
-/// `quapos` positional-quality lift (see module docs).
+/// `quapos` positional-quality lift: the worst low-accuracy value (`2 <= QUAPOS
+/// < 10`) of the feature's spatial records.
 fn quapos(cell: &mut Cell) {
     fn worst(f: &Feature) -> Option<i64> {
         f.spatial_quapos
@@ -166,8 +170,8 @@ fn quapos(cell: &mut Cell) {
     }
 }
 
-/// `catlnd_marsh` for land regions (see module docs). Emitted only when
-/// true — absence is the false case, like every other derived flag.
+/// `catlnd_marsh` for land regions (CATLND 2 or 12). Emitted only when true:
+/// absence is the false case, like every other derived flag.
 fn catlnd_marsh(cell: &mut Cell) {
     for f in &mut cell.features {
         if f.acronym != "LNDRGN" {
@@ -184,14 +188,13 @@ fn catlnd_marsh(cell: &mut Cell) {
     }
 }
 
-/// Synthetic SCAMIN for a point symbol with no charted SCAMIN (the DAYMAR
-/// bug: without it, `None` read as "render at every scale"). See
-/// docs/architecture/derive-facts.md.
+/// Synthetic SCAMIN for a point symbol with no charted SCAMIN, which would
+/// otherwise render at every scale. 1:45000 is a harbour-scale gate.
 const DEFAULT_POINT_SCAMIN: i64 = 45_000;
 
-/// Synthetic SCAMIN for an **area** object with a CS-resolved fixed-pixel
-/// `sym` — coarser than [`DEFAULT_POINT_SCAMIN`], which made a real TSS lane
-/// invisible. See docs/architecture/derive-facts.md.
+/// Synthetic SCAMIN for an area object with a CS-resolved fixed-pixel `sym`.
+/// Coarser than [`DEFAULT_POINT_SCAMIN`]: a traffic separation lane belongs to
+/// the IHO "Coastal" band, whose coarse end is 1:350000.
 const DEFAULT_AREA_SYMBOL_SCAMIN: i64 = 350_000;
 
 /// How far past its cell's compilation scale an `LNDARE` point or an object of
@@ -199,10 +202,9 @@ const DEFAULT_AREA_SYMBOL_SCAMIN: i64 = 350_000;
 /// multiplier (`s52plib.cpp:10903`), also where its `s57chart::GetNormalScaleMax` ends a cell's normal range.
 const CELL_SCALE_SCAMIN_FACTOR: i64 = 4;
 
-/// SCAMIN as a *gate*, emitted only for features S-52 may hide; a charted
-/// SCAMIN wins, a non-exempt point symbol without one gets the synthetic
-/// default. Without S-52 lookup tables nothing is gated. See
-/// docs/architecture/derive-facts.md.
+/// SCAMIN as a gate, emitted only for features S-52 may hide; a charted SCAMIN
+/// wins, a non-exempt point symbol without one gets the synthetic default.
+/// Without S-52 lookup tables nothing is gated.
 fn scamin(cell: &mut Cell, s52: Option<&S52Data>) {
     let Some(s52) = s52 else { return };
     let cell_scale = cell.meta.compilation_scale;
@@ -237,10 +239,10 @@ fn scamin(cell: &mut Cell, s52: Option<&S52Data>) {
 }
 
 /// The gate for an `LNDARE` point: a deliberate exception to the DISPLAYBASE
-/// bypass, for land areas only make sense without one. A charted SCAMIN wins,
-/// otherwise 4× the cell's compilation scale. `None` for anything else, and
-/// for a point in a cell with no known scale, which stays ungated. See
-/// docs/architecture/derive-facts.md.
+/// bypass, without which a skerry coast's thousands of islets stay drawn on an
+/// overview. A charted SCAMIN wins, otherwise 4× the cell's compilation scale.
+/// `None` for anything else, and for a point in a cell with no known scale,
+/// which stays ungated.
 fn land_point_scamin(f: &Feature, cell_scale: u32) -> Option<i64> {
     if f.acronym != "LNDARE"
         || !matches!(
@@ -257,14 +259,15 @@ fn land_point_scamin(f: &Feature, cell_scale: u32) -> Option<i64> {
 
 /// A non-point feature a CS procedure resolved a `sym` onto (e.g. RESTRN01's
 /// TSSLPT arrow) draws as a fixed-pixel icon like a real point symbol, so it
-/// needs the same synthetic-SCAMIN treatment. See docs/architecture/derive-facts.md.
+/// needs a synthetic SCAMIN too.
 fn renders_as_symbol(f: &Feature) -> bool {
     f.attr("sym").is_some()
 }
 
 /// A CS-computed display category wins over the LUP's. Exemption over a
-/// Simplified/Paper or Plain/Symbolized pair is the **intersection**, not
-/// the union — the union wrongly exempted charted-SCAMIN rows (#mkvsousw).
+/// Simplified/Paper or Plain/Symbolized pair is the intersection, not the
+/// union: the union would discard charted SCAMIN values of features exempt in
+/// one table only.
 fn scamin_exempt(f: &Feature, s52: &S52Data) -> bool {
     if f.attr("dispcat").and_then(AttrValue::as_str) == Some("base") {
         return true;
@@ -408,12 +411,11 @@ mod tests {
         assert!(c.features[1].attr("native_scamin").is_none());
     }
 
-    /// The `ceil()` rounding (see [`contour_native_scamin`]) must not perturb
-    /// which INTEGER zoom the frontend's fade snaps to: `⌊log2(native_scamin)
-    /// − log2(RENDER_SCALE_DENOM_Z0)⌋` must equal `−native_min_zoom` exactly, for
+    /// The `ceil()` rounding (see [`contour_native_scamin`]) must not change
+    /// which integer zoom the frontend's fade snaps to: `⌊log2(native_scamin) −
+    /// log2(RENDER_SCALE_DENOM_Z0)⌋` must equal `−native_min_zoom` exactly, for
     /// every zoom the derive pass can produce (0..=16, `zoom_range_for_scale`'s
-    /// clamp range) — proves the ceil-vs-exact gap (< 1 part in the scale
-    /// denominator) never crosses the floor a zoom early or late.
+    /// clamp range).
     #[test]
     fn native_scamin_snaps_to_native_min_zoom_exactly() {
         for z in 0u8..=16 {
@@ -593,10 +595,9 @@ mod tests {
         assert_eq!(scamin_of(&c.features[5]), None);
     }
 
-    /// The DAYMAR bug: a non-exempt point symbol with NO charted SCAMIN used to
-    /// get no gate (`None`) and so drew at every zoom. It now gets the synthetic
-    /// [`DEFAULT_POINT_SCAMIN`] default; a charted SCAMIN still wins, and lines
-    /// and areas without one stay ungated ("absent = always show").
+    /// A non-exempt point symbol with no charted SCAMIN gets
+    /// [`DEFAULT_POINT_SCAMIN`]; a charted SCAMIN wins, and lines and areas
+    /// without one stay ungated ("absent = always show").
     #[test]
     fn pointsymbol_without_scamin_gets_the_synthetic_default() {
         let data = lups(&[
@@ -617,19 +618,11 @@ mod tests {
         assert_eq!(scamin_of(&c.features[3]), None);
     }
 
-    /// #TSSLPT-OVERSCALE: `CS(RESTRN01)` places a symbol (TSSLPT's
-    /// `ORIENT`-rotated arrow) at a point on an AREA object — on screen that
-    /// is a fixed-pixel icon exactly like a genuine point symbol's, so
-    /// without a charted SCAMIN of its own it must decongest too, or it
-    /// renders at a constant screen size, unbounded, at every zoom (the
-    /// reported bug: a TSS lane arrow spanning tens of kilometres once zoomed
-    /// out far enough). Runs the real `restricted::apply` first so this pins
-    /// the actual pipeline's `sym`, not a hand-inserted stand-in.
-    ///
-    /// #TSSLPT-OVERSCALE-2: gets [`DEFAULT_AREA_SYMBOL_SCAMIN`], NOT the
-    /// point default — reusing the point default made a real deployed TSS
-    /// lane disappear at every scale a mariner would actually view one at
-    /// (a "Coastal"-band object gated at a "Harbour"-band threshold).
+    /// `CS(RESTRN01)` places a symbol (TSSLPT's `ORIENT`-rotated arrow) at a
+    /// point on an area object. It is a fixed-pixel icon like a point symbol's,
+    /// so without a charted SCAMIN it must declutter too, with
+    /// [`DEFAULT_AREA_SYMBOL_SCAMIN`] and not the finer point default. Runs
+    /// `restricted::apply` first, so the `sym` is the pipeline's own.
     #[test]
     fn area_symbol_without_scamin_gets_the_coarser_area_default() {
         let data = lups(&[("TSSLPT", "Plain", "Area Symbol", "Other")]);
@@ -646,9 +639,9 @@ mod tests {
         assert_eq!(scamin_of(&c.features[0]), Some(DEFAULT_AREA_SYMBOL_SCAMIN));
     }
 
-    /// A CS-computed display category wins over the LUP's, like the
-    /// reference's getDisplayCat(): an OBSTRN the hazard pass moved to
-    /// DISPLAYBASE keeps rendering however far out we zoom.
+    /// A CS-computed display category wins over the LUP's, like the reference's
+    /// getDisplayCat(): an OBSTRN the hazard pass moved to DISPLAYBASE keeps
+    /// rendering however far out we zoom.
     #[test]
     fn scamin_honours_the_cs_display_category() {
         let data = lups(&[("OBSTRN", "Plain", "Hazards", "Standard")]);
@@ -665,10 +658,9 @@ mod tests {
     }
 
     /// Simplified/Paper and Plain/Symbolized are picked by a user setting, so
-    /// the exemption is the INTERSECTION over the pair (#mkvsousw): exempt only
-    /// where both tables exempt, so a row that bypasses SCAMIN under one
-    /// setting and not the other does not get to throw away a charted SCAMIN.
-    /// Still settings-independent, just resolved the other way.
+    /// the exemption is the intersection over the pair: exempt only where both
+    /// tables exempt, so a row that bypasses SCAMIN under one setting only does
+    /// not discard a charted SCAMIN.
     #[test]
     fn scamin_exemption_intersects_the_sibling_lup_tables() {
         let data = lups(&[
@@ -735,10 +727,9 @@ mod tests {
         assert_eq!(scamin_of(&c.features[0]), None);
     }
 
-    /// The intersection can only ever REMOVE an exemption, and a non-exempt
-    /// area with neither a charted SCAMIN nor a `sym` still falls through
-    /// `scamin`'s `None => continue`. So it cannot invent decluttering: the
-    /// 1397 uncharted DE SLCONS areas bake byte-identically (#mkvsousw).
+    /// The intersection can only remove an exemption, and a non-exempt area
+    /// with neither a charted SCAMIN nor a `sym` stays ungated (`scamin`'s
+    /// `None => continue`).
     #[test]
     fn losing_the_exemption_does_not_invent_a_gate() {
         let data = lups(&[

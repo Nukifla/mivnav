@@ -1,7 +1,7 @@
 // Region-draw overlay: existing boxes for context, boxes committed this
 // session, the live preview, and the first corner of an in-progress box.
-// See docs/architecture/region-draw.md for the overlay-layering rationale
-// and the `MapView.wireMap` re-hoist requirement on `REGION_DRAW_LAYER_IDS`.
+// `REGION_DRAW_LAYER_IDS` must be in `MapView.wireMap`'s re-hoist list, or a
+// restyle buries the overlay.
 
 import type { FeatureCollection } from "geojson";
 import type { ExpressionSpecification, GeoJSONSource, Map as MLMap } from "maplibre-gl";

@@ -1,9 +1,8 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Aids-to-navigation derived facts: the `floating` topmark join and
-//! attribute resolution of point symbols into `sym_s`/`sym_topmark`/`lbl_s`.
-//! See docs/architecture/aton-icon-port.md.
+//! Aids-to-navigation derived facts: the `floating` topmark join and attribute
+//! resolution of point symbols into `sym_s`/`sym_topmark`/`lbl_s`.
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
@@ -12,22 +11,21 @@ use crate::icons;
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 use crate::s52::{self, LupTable, S52Data};
 
-/// Classes whose exact point coordinate marks a *floating* platform for the
-/// TOPMAR01 join (`OESUChart.cpp:784-817`). Lowercase entries are the
-/// inland-ENC variants.
+/// Classes whose exact point coordinate marks a floating platform for the
+/// TOPMAR01 join (`OESUChart.cpp:784-817` in ochartsng, GPLv2). Lowercase
+/// entries are the inland-ENC variants.
 const FLOATING_CLASSES: [&str; 10] = [
     "BOYCAR", "BOYINB", "BOYISD", "BOYLAT", "BOYSAW", "BOYSPP", "boylat", "boywtw", "LITVES",
     "LITFLT",
 ];
 
-/// Classes marking a *rigid* platform — rigid wins ties.
+/// Classes marking a rigid platform; rigid wins ties.
 const RIGID_CLASSES: [&str; 7] = [
     "BCNCAR", "BCNISD", "BCNLAT", "BCNSAW", "BCNSPP", "bcnlat", "bcnwtw",
 ];
 
-/// Is this class resolved against the point-symbol scheme? Extended past the
-/// old LUP-driven set with `mooring`/`light-vessel`/`dir-buoyage`, which
-/// used to get no `sym_*` at all. See docs/architecture/aton-icon-port.md.
+/// Is this class resolved against the point-symbol scheme? Besides buoys,
+/// beacons and topmarks: mooring, light vessels and direction of buoyage.
 pub fn is_aton_class(acronym: &str) -> bool {
     let up = acronym.to_ascii_uppercase();
     up.starts_with("BOY")
@@ -63,8 +61,8 @@ pub fn apply(cell: &mut Cell, s52: Option<&S52Data>) {
             unreachable!()
         };
         let at = (p.x, p.y);
-        // `floating` no longer feeds symbol resolution (TOPSHP alone keys
-        // the icon now) but stays a real, previously-tested derived fact.
+        // `floating` does not feed symbol resolution (TOPSHP alone keys the
+        // icon); it is a derived fact of its own.
         if f.acronym == "TOPMAR" && floating.contains(&at) && !rigid.contains(&at) {
             f.attributes
                 .insert("floating".into(), AttrValue::Bool(true));
@@ -72,7 +70,7 @@ pub fn apply(cell: &mut Cell, s52: Option<&S52Data>) {
 
         if let Some(mut sym) = resolve_symbol(f) {
             // A topmark/daymark names the body it rides, when one is charted
-            // under it — see `body_keys`.
+            // under it, see `body_keys`.
             if is_overlay_class(&f.acronym) {
                 if let Some(base) = bodies.get(&at) {
                     sym.push(icons::OVERLAY_REF_SEP);
@@ -100,8 +98,8 @@ pub fn apply(cell: &mut Cell, s52: Option<&S52Data>) {
     }
 }
 
-/// Comma-joined raw string of a *non-empty* list attribute: charts do carry
-/// empty lists (an uncoloured `BCNSPP`), which say nothing.
+/// Comma-joined raw string of a non-empty list attribute: charts do carry empty
+/// lists (an uncoloured `BCNSPP`), which say nothing.
 fn raw_list(f: &Feature, key: &str) -> Option<String> {
     match f.attr(key)? {
         AttrValue::StrList(v) if !v.is_empty() => Some(v.join(",")),
@@ -126,9 +124,9 @@ fn is_overlay_class(acronym: &str) -> bool {
     up == "TOPMAR" || up == "DAYMAR"
 }
 
-/// Every ATON *body* point in the cell, keyed by coordinate, as
-/// `(is_rigid, its own resolved symbol key)` — the mount join so a stacked
-/// topmark sprite can pad against the real body's mast height/lean.
+/// Every ATON body point in the cell, keyed by coordinate, as `(is_rigid, its
+/// own resolved symbol key)`, so that a stacked topmark sprite can be padded
+/// for the real body's mast height and lean.
 fn body_keys(cell: &Cell) -> HashMap<(i32, i32), (bool, String)> {
     let mut out: HashMap<(i32, i32), (bool, String)> = HashMap::new();
     for f in &cell.features {
@@ -313,12 +311,10 @@ mod tests {
         assert!(!flt(5), "topmark on a beacon is rigid");
         assert!(!flt(6), "rigid wins the tie");
         assert!(!flt(7), "lone topmark defaults rigid");
-        // `floating` no longer feeds symbol choice: both the floating and
-        // the rigid TOPSHP=1 topmark resolve to the identical TOPSHP-keyed
-        // name (unlike the old TOPMAR02-vs-TOPMAR22 CS(TOPMAR01) split).
-        // …but each DOES name the body it caps, so `stack_overlay` can pad
-        // its sprite against that body's own mast height and lean
-        // (`body_keys`; rigid wins the shared coordinate at index 6).
+        // The floating and the rigid TOPSHP=1 topmark resolve to the same
+        // TOPSHP-keyed name, but each names the body it caps, so
+        // `stack_overlay` can pad its sprite for that body's mast height and
+        // lean (`body_keys`; rigid wins the shared coordinate at index 6).
         let sym = |i: usize| c.features[i].attr("sym_s").and_then(AttrValue::as_str);
         assert_eq!(sym(4), Some("TOPSHP/1/0/0@BOYSHP/5/0/2"));
         assert_eq!(sym(5), Some("TOPSHP/1/0/0@BCNSHP/5/0/2"));
@@ -344,9 +340,8 @@ mod tests {
             f.attr("sym_s"),
             Some(&AttrValue::Str("BOYSHP/5/0/4".into()))
         );
-        // label resolution is untouched, still LUP-driven — off the
-        // Simplified table only (the Paper LUP in this fixture has no TE at
-        // all, which is why `lbl_s` is the half that survived qpznkrtr)
+        // the label is LUP-driven, off the Simplified table (the Paper LUP in
+        // this fixture has no TE)
         assert_eq!(f.attr("lbl_s"), Some(&AttrValue::Str("by No 7".into())));
     }
 
@@ -362,8 +357,8 @@ mod tests {
             WorldXy::new(0, 0),
             &[("BCNSHP", AttrValue::Int(2)), ("CATLAM", AttrValue::Int(1))],
         );
-        // same shape/category but WITH a colour -> falls through to the
-        // general BCNSHP/COLPAT/COLOUR scheme instead
+        // same shape/category but with a colour -> falls through to the general
+        // BCNSHP/COLPAT/COLOUR scheme instead
         let coloured = point_feature(
             "BCNLAT",
             WorldXy::new(0, 0),
@@ -383,11 +378,10 @@ mod tests {
 
     #[test]
     fn beacon_real_fixture_shapes_spot_check() {
-        // BCNLAT/BCNSPP attribute shapes as decoded from US5OAKIQ.000
-        // (chartcore/examples/dump_aton.rs): BCNSHP/CATLAM are scalar Int,
-        // COLOUR/CATSPM are single-element StrList, and one BCNSPP record
-        // has a present-but-EMPTY COLOUR (StrList([])) — the case raw_list
-        // treats as absent.
+        // BCNLAT/BCNSPP attribute shapes as decoded from US5OAKIQ.000:
+        // BCNSHP/CATLAM are scalar Int, COLOUR/CATSPM are single-element
+        // StrList, and one BCNSPP record has a present-but-empty COLOUR
+        // (StrList([])), which raw_list treats as absent.
         let lat = point_feature(
             "BCNLAT",
             WorldXy::new(0, 0),
@@ -541,8 +535,8 @@ mod tests {
 
     #[test]
     fn no_lup_data_still_derives_floating_and_symbols_but_not_labels() {
-        // Symbol resolution is attribute-only now — it no longer needs
-        // `s52` data at all, unlike the labels (still LUP-driven).
+        // Symbol resolution is attribute-only and needs no `s52` data, unlike
+        // the labels.
         let at = WorldXy::new(9, 9);
         let mut c = cell(vec![
             point_feature(
@@ -568,8 +562,7 @@ mod tests {
 
     #[test]
     fn attribute_less_topmark_gets_the_topshp_default() {
-        // no TOPSHP/COLPAT/COLOUR -> the coalesce defaults 3/0/0, matching
-        // the default colour of a topmark.
+        // no TOPSHP/COLPAT/COLOUR -> the defaults 3/0/0
         let mut c = cell(vec![point_feature("TOPMAR", WorldXy::new(1, 1), &[])]);
         apply(&mut c, Some(&lup_fixture()));
         assert_eq!(

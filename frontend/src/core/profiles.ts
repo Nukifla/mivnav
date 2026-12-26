@@ -71,7 +71,7 @@ export async function listProfiles(): Promise<ProfileList> {
   return { profiles: body.profiles ?? [], default: body.default ?? null };
 }
 
-/** Anoint `name` as the boat-wide default (replacing any previous one). */
+/** Make `name` the boat-wide default (replacing any previous one). */
 export async function setDefaultProfile(name: string): Promise<void> {
   await request<{ default: string }>(`${BASE}/${encodeURIComponent(name.trim())}/default`, {
     method: "PUT",
@@ -83,7 +83,7 @@ export async function clearDefaultProfile(name: string): Promise<void> {
   await request<null>(`${BASE}/${encodeURIComponent(name.trim())}/default`, { method: "DELETE" });
 }
 
-/** Create or replace `name`. `layoutName` is stored as one extra FLAT key
+/** Create or replace `name`. `layoutName` is stored as one extra flat key
  * alongside the ChartSettings fields, not nested, so an older client's
  * profile (no `layoutName` at all) round-trips unchanged. */
 export async function saveProfile(
@@ -101,7 +101,7 @@ export async function saveProfile(
   });
 }
 
-/** The layout this profile references, or `null`. Does NOT check the name
+/** The layout this profile references, or `null`. Does not check the name
  * still names a real layout — the caller (`ProfilesSection.tsx`) resolves
  * that against `listLayouts` and treats an unmatched name as dangling. */
 export function layoutNameFromProfile(blob: unknown): string | null {
@@ -127,7 +127,7 @@ function pickBoolean(raw: Record<string, unknown>, key: keyof ChartSettings, fal
 }
 
 /** An opaque stored blob, coerced into usable settings. A missing/wrong-typed
- * field falls back to `DEFAULT_SETTINGS` — NOT live settings — and
+ * field falls back to `DEFAULT_SETTINGS` — not live settings — and
  * `normalizedContours` runs here so a bad contour order never reaches the renderer. */
 export function settingsFromProfile(blob: unknown): ChartSettings {
   const raw =
@@ -163,7 +163,7 @@ export function settingsFromProfile(blob: unknown): ChartSettings {
     pluginSettings: coercePluginSettings(raw),
     predictorMinutes: pickNumber(raw, "predictorMinutes", DEFAULT_SETTINGS.predictorMinutes),
     // An old profile's cpaMode/cpaDangerNm/…/alarmSound are ignored: the
-    // collision settings are the boat's now (core/collisionSettings.ts).
+    // collision settings live on the server (core/collisionSettings.ts).
     windUnit: raw.windUnit === "ms" || raw.windUnit === "kn" ? raw.windUnit : DEFAULT_SETTINGS.windUnit,
     keepScreenOn: pickBoolean(raw, "keepScreenOn", DEFAULT_SETTINGS.keepScreenOn),
   };
@@ -176,9 +176,11 @@ export function settingsFromProfile(blob: unknown): ChartSettings {
   };
 }
 
-/** First-boot adoption of the boat-wide default. Adopts **once**, only when
- * there's no local choice yet, so a *later* boat-default change never reaches
- * back and stomps a device that already sailed with its own settings. */
+/**
+ * First-boot adoption of the boat-wide default. Adopts once, only when there's
+ * no local choice yet, so a later change of the default never overwrites a
+ * device's own settings.
+ */
 export async function adoptDefaultProfile(opts: {
   hasLocalChoice: boolean;
   apply: (settings: ChartSettings) => void;
@@ -198,11 +200,12 @@ export async function adoptDefaultProfile(opts: {
 /** The boot prefetch's adopted default, until App takes it. */
 let bootDefault: ChartSettings | undefined;
 
-/** Boot: run the first-boot adoption BEFORE first render (index.tsx's gate),
- * so App applies the boat default before MapView builds the map. Adopting
- * after mount re-styled every layer (paint, filter, layout) through maplibre's
- * per-layer-validated diff — seconds of blocked main thread on a fresh
- * device. Same rule as `adoptDefaultProfile`: only with no local choice. */
+/**
+ * Boot: run the first-boot adoption before first render (index.tsx's gate), so
+ * App applies the default before MapView builds the map. Adopting after mount
+ * would restyle every layer through MapLibre's diff and block the main thread
+ * for seconds. Same rule as `adoptDefaultProfile`: only with no local choice.
+ */
 export async function prefetchDefaultProfile(hasLocalChoice: boolean): Promise<void> {
   await adoptDefaultProfile({
     hasLocalChoice,
@@ -348,7 +351,7 @@ export function createProfiles(onLoad: (settings: ChartSettings) => void): Profi
   };
 }
 
-// Named LAYOUTS — a profile's structural twin, same `NamedBlobStore` backend
+// Named layouts — a profile's structural twin, same `NamedBlobStore` backend
 // at the "layout" kind, but its blob is a `LayoutArrangement` (chrome/
 // config.ts). Kept in this file since a Profile can reference one by name.
 
@@ -398,7 +401,7 @@ export interface LayoutsController {
   duplicate: (layout: Layout, newName: string) => Promise<void>;
   /** Save under the new name then delete the old — the backend has no
    * rename verb (`NamedBlobStore` addresses by current name only). Not
-   * atomic: a crash mid-way leaves BOTH names present, the safer failure
+   * atomic: a crash mid-way leaves both names present, the safer failure
    * mode for user-named data with no undo. */
   rename: (layout: Layout, newName: string) => Promise<void>;
   remove: (layout: Layout) => Promise<void>;

@@ -1,7 +1,6 @@
-// chartEpoch/bumpChartEpoch/clearChartTileCache: the URL-busting signal and
-// the Service Worker cache-clear message. The actual tile fetch/cache logic
-// (formerly here, behind a custom MapLibre `chart://` protocol handler) moved
-// to tileCache.ts/sw.ts — see tileCache.test.ts for that coverage.
+// chartEpoch/bumpChartEpoch/clearChartTileCache: the URL-busting signal and the
+// Service Worker cache-clear message. The tile fetch/cache logic is covered in
+// tileCache.test.ts.
 
 import { describe, expect, mock, test } from "bun:test";
 import { bumpChartEpoch, chartEpoch, clearChartTileCache } from "./chartProtocol";

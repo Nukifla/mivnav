@@ -1,16 +1,14 @@
 // The anchor watch on the chart: the swing track, the watch circle, the rode
-// line and the anchor itself — one GeoJSON source, layers filtered by `kind`
-// (measure/overlay.ts's pattern). See anchor.md §3.3.
+// line and the anchor itself. One GeoJSON source, layers filtered by `kind`
+// (measure/overlay.ts's pattern).
 //
-// The circle is an OUTLINE plus an inner edge band, never a wash — an area
-// overlay must stay subordinate to the chart (the notices lesson: "it takes
-// over everything"). The one exception is the alarm: a dragging anchor is
-// small and urgent, so the circle fills faintly red while it alarms.
+// The circle is an outline plus an inner edge band, never a wash: an area
+// overlay must stay subordinate to the chart. The one exception is the alarm,
+// when the circle fills faintly red.
 //
-// Colour is the WATCH STATE, not decoration: accent while all is well,
-// orange on a plugin warning, alarm-red while it alarms. The reds are fixed
-// across palettes (same family as every alarm token — colors.ts' reasoning
-// for ROUTE_WARNING); the calm state follows the palette's overlay accent.
+// Colour is the watch state: accent while all is well, orange on a plugin
+// warning, alarm-red while it alarms. The reds are fixed across palettes, like
+// every alarm token; the calm state follows the palette's overlay accent.
 
 import type { Feature, FeatureCollection } from "geojson";
 import type { ExpressionSpecification, GeoJSONSource, Map as MLMap } from "maplibre-gl";
@@ -211,8 +209,8 @@ function ensureAnchorLayers(map: MLMap, palette: Palette): void {
     filter: isKind(KIND.circle),
     paint: { "line-color": c.accent, "line-width": 2 },
   });
-  // Dashed and thin: the rode is an estimate of where the chain lies, not
-  // a thing on the chart (measure's "a question, not a thing" dash).
+  // Dashed and thin: the rode is an estimate of where the chain lies, not a
+  // thing on the chart.
   layer({
     id: RODE_LAYER_ID,
     type: "line",
@@ -263,8 +261,8 @@ export function createAnchorOverlay(scene: Accessor<AnchorScene>): Overlay {
       applyAnchorPaint(map, palette, watchTone(scene().anchor));
     },
     update(map) {
-      // Read BEFORE the source guard (measure-overlay.md): a guard that
-      // short-circuits the read leaves this effect with no dependencies.
+      // Read before the source guard: a guard that short-circuits the read
+      // leaves this effect with no dependencies.
       const data = anchorFeatures(scene());
       const source = map.getSource(SOURCE) as GeoJSONSource | undefined;
       source?.setData(data);

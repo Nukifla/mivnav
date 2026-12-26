@@ -23,9 +23,8 @@ function formatDurationMin(minutes: number): string {
 
 const AisSection: Component<AisSectionProps> = (props) => (
   <AccordionSection value="ais" title="Vessels" icon={Ship}>
-    {/* The predictor is the request's "heading line … based on its SOG": its
-        length is a distance the boat will actually cover, so at the 1 h
-        default the vector's length against the scale bar *is* the speed. */}
+    {/* The predictor line's length is the distance the boat will cover, so at
+        the 1 h default its length against the scale bar is the speed. */}
     <Slider
       label="Predictor"
       value={props.settings.predictorMinutes}

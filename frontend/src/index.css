@@ -3,9 +3,9 @@
 @source "../../plugins";
 @import "maplibre-gl/dist/maplibre-gl.css";
 
-/* Chrome design tokens — see docs/architecture/chrome-tokens.md for the
-   palette-switching mechanism, the `static` requirement, why chart colours
-   live elsewhere, and the motion/type/radius/spacing scale rationale. */
+/* Chrome design tokens. `static` keeps every token in the output even when no
+   utility uses it, since the palette switch overrides them at runtime. Chart
+   colours live in core/style/colors.ts. */
 @theme static {
   /* Surfaces. `chrome` is the chrome's own ground; `chrome-2` is recessed. */
   --color-chrome: #ffffff;
@@ -35,9 +35,9 @@
   --color-alarm-fg: #ffffff;
   --color-on-scrim: #ffffff;
 
-  /* Per-feature identity colours — a feature's chart line and its rail
-     numbers share a colour. `route` sits near S-52 CHMGD magenta
-     (colors.ts); `ap` shares a green with safe-AIS targets (unverified glance-ability). */
+  /* Per-feature identity colours: a feature's chart line and its rail numbers
+     share a colour. `route` sits near S-52 CHMGD magenta (colors.ts); `ap`
+     shares a green with safe-AIS targets. */
   --color-route: #bf1e8f;
   --color-ap: #047857;
   --color-poi: #6d28d9;
@@ -133,8 +133,8 @@
 }
 
 /* Per-palette chrome (night etc.) is served at runtime from GET
-   /api/themes.css, not declared here — see docs/architecture/palette-runtime.md
-   for why day alone stays build-time and what that means for tuning it. */
+   /api/themes.css, not declared here. Day alone is build-time, as the fallback
+   before that arrives. */
 
 /* One focus ring everywhere. `data-[highlighted]`/`data-[selected]` alone
    only tracks arrow-key/hover position, not real Tab focus, so this adds
@@ -187,7 +187,7 @@ body {
 }
 
 /* Touch-sized hit targets are a function of the input device, not the
-   viewport: the boat's plotter is a big touchscreen. */
+   viewport: a chart plotter can be a big touchscreen. */
 @media (pointer: coarse) {
   /* Zoom/compass: icons live on inner spans, so the box just grows. */
   .maplibregl-ctrl-group button {
@@ -207,6 +207,12 @@ body {
     width: 44px;
     transform: translate(-50%, -50%);
   }
+}
+
+/* Map credits: beside the shell's MOB button, not under it. */
+.mivnav-own-buttons .maplibregl-ctrl-bottom-left > .maplibregl-ctrl-attrib {
+  margin-left: 72px;
+  max-width: calc(100vw - 180px);
 }
 
 /* Overscale / "Zoom in for detail" (core/map/scaleBadge.ts): plain text in

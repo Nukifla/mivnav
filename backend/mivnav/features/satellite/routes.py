@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """``/satellite/catalog``, ``/satellite/sources``, ``/satellite/tiles`` and
-``/ingest/satellite/sources`` — the satellite feature's whole HTTP surface,
-and its ``FEATURE`` registration. See docs/architecture/satellite-routes.md.
+``/ingest/satellite/sources`` — the satellite feature's whole HTTP surface, and its
+``FEATURE`` registration.
 """
 
 from __future__ import annotations
@@ -23,11 +23,10 @@ from mivnav.features.satellite.store import SatelliteSet, SatelliteStore
 
 log = logging.getLogger(__name__)
 
-# Down to one route (GET /sources); see docs/architecture/satellite-routes.md.
 ingest_router = APIRouter(prefix="/ingest")
 
-#: Bump on a serving-contract change that isn't caught by `sequence` (new
-#: raster format, re-tiling). See docs/architecture/satellite-routes.md.
+#: Bump on a serving change that isn't caught by `sequence` (new raster format,
+#: re-tiling).
 SATELLITE_TILE_SCHEMA_VERSION = 1
 
 # PMTiles raster tile-type id -> HTTP Content-Type (authoritative).
@@ -81,8 +80,7 @@ def _catalog_entry(ss: SatelliteSet) -> dict:
     }
 
 
-# Shared with POI's identical three routes via build_pmtiles_router; see
-# docs/architecture/satellite-routes.md for the two variance points.
+# The same three routes as POI's.
 router = build_pmtiles_router(
     prefix="/satellite",
     label="satellite",
@@ -124,9 +122,8 @@ def list_sources(
     runtime: Runtime = Depends(get_runtime),
     store: SatelliteStore = Depends(get_satellite_store),
 ) -> JSONResponse:
-    """``{"sources": [...]}`` — every imagery source this boat can draw,
-    baked or online, in ONE answer, replacing a client-side join of two
-    endpoints. Baked sets come first (offline-wins); see docs/architecture/satellite-routes.md.
+    """``{"sources": [...]}``: every imagery source that can be drawn, baked or
+    online. Baked sets come first.
     """
     online = {s.id: s for s in runtime.config.get().satellite.sources}
     entries = [
@@ -148,17 +145,16 @@ def list_sources(
         }
         for s in online.values()
     )
-    # no-store: a bake/delete changes this answer immediately; a stale
-    # "you have this offline" is the exact lie this list exists to prevent.
+    # no-store: a bake or delete changes this answer at once.
     return JSONResponse({"sources": entries}, headers={"Cache-Control": NO_STORE})
 
 
-# -- /ingest/satellite/sources — the one surviving route on ingest_router --
+# -- /ingest/satellite/sources --
 
 
 @ingest_router.get("/satellite/sources")
 def list_satellite_sources(runtime: Runtime = Depends(get_runtime)) -> dict:
-    """UI-picker source list, read live from config (keyless, safe to return)."""
+    """The configured imagery sources, for a picker."""
     sources = runtime.config.get().satellite.sources
     return {
         "sources": [

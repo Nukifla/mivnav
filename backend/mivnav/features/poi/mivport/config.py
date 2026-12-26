@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``mivport`` config slice (``Config.mivport``): where the mivport
-server is. A LEAF module — Config imports it, so it imports nothing else
-from its feature."""
+"""The ``mivport`` config slice (``Config.mivport``): where the mivport server is. A
+leaf module: Config imports it, so it imports nothing else from its feature.
+"""
 
 from __future__ import annotations
 

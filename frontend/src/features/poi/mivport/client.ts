@@ -1,8 +1,7 @@
-// The boat's mivport write side (docs/architecture/mivport-editing.md): the
-// account, the registry, the outbox and the local overlay, all under the
-// app's `/api`. Screens never talk to mivport itself — the boat server holds
-// the token and uploads the queued writes. Throws the backend's `detail`, so
-// a panel can show it.
+// The mivport write side: the account, the registry, the outbox and the local
+// overlay, all under the app's `/api`. Screens never talk to mivport itself:
+// the mivnav server holds the token and uploads the queued writes. Throws the
+// backend's `detail`, so a panel can show it.
 
 import { fetchJsonDefault, type FetchJson } from "../../../core/settings/apiFetch";
 import type {

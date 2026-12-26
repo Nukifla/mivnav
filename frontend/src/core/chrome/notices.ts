@@ -1,4 +1,4 @@
-// A notice is a momentary EVENT with no ongoing condition to poll (you
+// A notice is a momentary event with no ongoing condition to poll (you
 // reached a waypoint), so it can't ride the alarm band's alerts() machinery —
 // this is a self-clearing, dismissible list instead, keyed by id.
 
@@ -10,7 +10,7 @@ export interface Notice {
   title: string;
   detail?: string;
   /** An optional inline action — the "Undo" on a just-deleted waypoint, say.
-   * The strip renders it as a button; tapping runs it AND dismisses the card
+   * The strip renders it as a button; tapping runs it and dismisses the card
    * (the notice has done its job once acted on). */
   action?: { label: string; run: () => void };
   /** Stays until it is answered, instead of clearing itself. */

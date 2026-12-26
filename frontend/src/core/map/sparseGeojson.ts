@@ -1,11 +1,9 @@
 // A GeoJSON source only gets tiles where it has something to draw.
-//
 // MapLibre cuts every GeoJSON source into tiles for the whole view, empty or
 // not, on every pan and zoom step. We have ~20 (route, anchor, MOB, marks, …),
-// nearly all empty or a few points: a short drag needed 17 chart and basemap
-// tiles and started 183. Each costs a worker round trip in the same queues the
-// chart tiles wait in. `Source.hasTile` is MapLibre's own hook for "nothing
-// there"; vector sources use it for their bounds.
+// nearly all empty or a few points, and each tile costs a worker round trip in
+// the same queues the chart tiles wait in. `Source.hasTile` is MapLibre's own
+// hook for "nothing there"; vector sources use it for their bounds.
 
 import type { Map as MLMap } from "maplibre-gl";
 

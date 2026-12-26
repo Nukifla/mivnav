@@ -138,7 +138,7 @@ const AddSheet: Component<{ t: Touch; place: Sheet & { kind: "add" | "shelf" }; 
     const q = query().trim().toLowerCase();
     return q ? (paths() ?? []).filter((x) => findsAll(q, [x.path])).slice(0, PATHS_SHOWN) : [];
   });
-  /** A path the boat has not told us about can still be asked for. */
+  /** A path the server has not reported can still be asked for. */
   const typed = (): string | undefined => {
     const q = query().trim();
     return q.includes(".") && !/\s/.test(q) && !found().some((x) => x.path === q) ? q : undefined;

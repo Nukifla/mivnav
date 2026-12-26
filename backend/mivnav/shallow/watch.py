@@ -1,24 +1,18 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Is the boat in shallow water — once per snapshot, debounced.
+"""Is the boat in shallow water: once per snapshot, debounced.
 
-The ``shallow`` key every snapshot carries, read by the browser's depth tile
-and by :class:`.publisher.ShallowPublisher`. One assessment, so a screen and
-the MFD cannot disagree.
+The ``shallow`` key every snapshot carries, read by the browser's depth tile and by
+:class:`.publisher.ShallowPublisher`, so a screen and the MFD cannot disagree.
 
-WHICH DEPTH. The threshold is a depth below the surface, so the reading is
-too, best first: ``belowSurface`` (the sounder plus the boat's transducer
-offset, as SignalK has it); else ``belowTransducer`` — the raw echo, which
-UNDERSTATES the depth by the transducer's own depth, so it alarms early,
-never late; else ``belowKeel`` plus the draft. A stale reading (no update for
-:data:`~mivnav.signalk.model.STALE_AFTER`) is no reading: the assessment
-drops and the alarm clears, like the collision watch with a dead GPS — a
-stale number must never hold an alarm up, nor stand in for a live one.
+Which depth: the threshold is below the surface, so the reading is too, best first:
+``belowSurface``; else ``belowTransducer``, which understates the depth by the
+transducer's own depth, so it alarms early, never late; else ``belowKeel`` plus the
+draft. A stale reading (no update for :data:`~mivnav.signalk.model.STALE_AFTER`) is
+no reading: the alarm clears.
 
-WHY IT DOES NOT FLAP. A sounder in weed, wake or a steep bottom throws
-single wild readings and loses the bottom altogether. The raw depth goes
-through a time-weighted median over :data:`WINDOW_S` (one spike is never
-the median), the filtered depth must stay under the threshold for
-:data:`RAISE_S` to raise, and over threshold + ``hysteresis_m`` for
+Debounce: a sounder in weed, wake or a steep bottom throws single wild readings. The
+depth goes through a time-weighted median over :data:`WINDOW_S`, must stay under the
+threshold for :data:`RAISE_S` to raise, and over threshold + ``hysteresis_m`` for
 :data:`CLEAR_S` to clear.
 """
 
@@ -86,7 +80,7 @@ class _Edge:
 
 
 class ShallowWatch:
-    """Stateful (the filter and the dwell timers), so ONE instance per
+    """Stateful (the filter and the dwell timers), so one instance per
     SignalK service, called under its lock. ``now`` is a monotonic clock."""
 
     def __init__(self) -> None:

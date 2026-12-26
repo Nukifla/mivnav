@@ -29,9 +29,7 @@ from tests.conftest import REPO
 
 _FNC_FIXTURE = REPO / "backend" / "data" / "fnc" / "DE6OSTIM.S57"
 
-# Identical to `test_routing_artifact.py`'s own constants, deliberately
-# not re-derived — see that file's own comment for why each one is what
-# it is on this fixture.
+# The points of `test_routing_fine_search.py`; see there for why each was chosen.
 _CHANNEL_NORTH = {"lat": 53.9930, "lon": 11.3711}
 _CHANNEL_SOUTH = {"lat": 53.9896, "lon": 11.3711}
 _BASIN = {"lat": 53.992133, "lon": 11.37513}
@@ -45,8 +43,8 @@ def _straight_line_m(a: dict, b: dict) -> float:
 
 @pytest.fixture
 def ocharts_with_de6ostim(tmp_path: Path) -> OchartsService:
-    """See `test_routing_artifact.py`'s own fixture of the same name —
-    duplicated, not imported, for the same independence reason."""
+    """Same as in `test_routing_fine_search.py`, duplicated to keep the files
+    independent."""
     set_dir = tmp_path / "ocharts" / "oeuSENC-DE6OSTIM"
     set_dir.mkdir(parents=True)
     shutil.copy(_FNC_FIXTURE, set_dir / "DE6OSTIM.senc")
@@ -65,11 +63,9 @@ def ocharts_with_de6ostim(tmp_path: Path) -> OchartsService:
 
 @pytest.fixture
 def mivnav_client(ocharts_with_de6ostim: OchartsService, isolated_runtime):
-    """Same override/patch/restore shape as `test_routing_artifact.py`'s
-    own `artifact_client` — `lateral_margin_m: 0.0` is load-bearing there
-    for the identical reason (this algorithm treats it as a HARD wall,
-    and the shipped 30m default closes this real 400m harbour's own
-    basin entrance)."""
+    """Same shape as `test_routing_fine_search.py`'s client. `lateral_margin_m: 0.0` is
+    needed: this algorithm treats it as a hard wall, and the 30m default closes this
+    400m harbour's basin entrance."""
     signalk = SignalKService(None)
     app.dependency_overrides[get_ocharts] = lambda: ocharts_with_de6ostim
     app.dependency_overrides[get_signalk] = lambda: signalk
@@ -110,10 +106,8 @@ def _plan(client: TestClient, a: dict, b: dict, **body) -> dict:
 def test_plan_via_mivnav_bends_around_the_real_moles_into_the_basin(
     mivnav_client: TestClient,
 ) -> None:
-    """The wiring's own headline proof, mirroring `"artifact"`'s own
-    test of the same name: `algorithm: "mivnav"` reaches
-    `chartcore.mivnav_route` and comes back with a real, bent,
-    exactly-verified route into DE6OSTIM's own harbour basin."""
+    """`algorithm: "mivnav"` reaches `chartcore.mivnav_route` and comes back with a
+    bent, exactly-verified route into DE6OSTIM's harbour basin."""
     body = _plan(mivnav_client, _CHANNEL_NORTH, _BASIN, draft_m=0.5)
 
     assert len(body["waypoints"]) > 2, body
@@ -135,16 +129,12 @@ def test_plan_via_mivnav_is_deterministic_over_http(mivnav_client: TestClient) -
 
 
 def test_no_route_falls_back_to_the_honest_straight_line(mivnav_client: TestClient) -> None:
-    """A required depth no water on this fixture can satisfy (identical
-    reasoning/gate as `"artifact"`'s own default-CATZOC-closes-the-
-    harbour case) — must come back 200 with the straight-line fallback
-    and the mivnav-specific warning text, never a 500.
+    """A required depth no water on this fixture satisfies must come back 200 with the
+    straight-line fallback and the mivnav-specific warning, never a 500.
 
-    With no `.mivnav` built for this fixture, the fine search finding no
-    path now routes through the coarse portal-graph fallback
-    (`_plan_via_mivnav_coarse`), which — with no artifact to route around
-    the obstruction — returns the same honest straight line, naming that
-    a built artifact is what a long detour would need."""
+    With no `.mivnav` built, the coarse portal-graph fallback
+    (`_plan_via_mivnav_coarse`) has nothing to route around the obstruction with, so it
+    returns the straight line and says that a long detour needs a built artifact."""
     body = _plan(mivnav_client, _CHANNEL_NORTH, _BASIN, draft_m=50.0)
     assert len(body["waypoints"]) == 2, body
     assert body["approximate_legs"] == [True], body
@@ -155,10 +145,8 @@ def test_no_route_falls_back_to_the_honest_straight_line(mivnav_client: TestClie
 def test_debug_carries_both_the_artifact_and_topology_diagnostics(
     mivnav_client: TestClient,
 ) -> None:
-    """`debug_legs[...]["mivnav"]` must carry everything `"artifact"`'s
-    own key does (same fine search underneath) PLUS the
-    `chartcore::mivnav` topology layer's own independent read on the same
-    request — the actual point of this algorithm existing yet."""
+    """`debug_legs[...]["mivnav"]` must carry the fine search's diagnostics plus the
+    `chartcore::mivnav` topology layer's independent answer to the same request."""
     body = _plan(mivnav_client, _CHANNEL_NORTH, _BASIN, draft_m=0.5, debug=True)
 
     assert body["timings"], body
@@ -167,11 +155,7 @@ def test_debug_carries_both_the_artifact_and_topology_diagnostics(
     assert body["debug_legs"] and len(body["debug_legs"]) == 1, body
     d = body["debug_legs"][0]["mivnav"]
 
-    # The fine-search half — EVERY field `artifact_diagnostics` reports
-    # (this route IS an `artifact_route_lonlat` result). An earlier
-    # version of `mivnav_diagnostics` carried only 3 of these 14 despite
-    # its own docstring claiming full parity — found by code review; this
-    # checks the actual claim, not just one field of it.
+    # The fine-search half: every field `artifact_diagnostics` reports.
     assert d["grid_cols"] > 0 and d["grid_rows"] > 0
     assert d["cell_size_m"] > 0
     assert d["ladder_cell_m"] > 0
@@ -181,21 +165,10 @@ def test_debug_carries_both_the_artifact_and_topology_diagnostics(
     assert d["nodes_expanded"] > 0
     assert d["route_cost_mm"] > 0
 
-    # The topology-layer half — new to this algorithm. On this real,
-    # small, single-cell fixture the whole region is one band-navigable
-    # component at 0.5m required depth, with real portals into the
-    # basin, so the topology layer must independently confirm a path
-    # too — the same real cross-check
-    # `chartcore/tests/mivnav_query_de6ostim.rs` already proves at the
-    # Rust layer, now exercised through the actual HTTP wiring. `hops`
-    # came back `0` when this was first measured here — this fixture's
-    # small extent builds so FEW tiles that `channel_north` and `basin`
-    # snap to the very same tile at the topology layer's own coarse
-    # granularity, a genuine "already there" answer at that granularity,
-    # not a bug (`topology_route`'s own contract: same start/goal tile is
-    # a valid zero-hop route) — so `hops`/`cost_mm` are asserted `>= 0`
-    # here, not `> 0`; `topology_route_found` is the real, meaningful
-    # cross-check this test exists for.
+    # The topology half. At 0.5m required depth this fixture is one navigable component
+    # with portals into the basin, so the topology layer must find a path too. `hops`
+    # may be 0: at its coarse granularity `channel_north` and `basin` can snap to the
+    # same tile, which is a valid zero-hop route. Hence `>= 0` below.
     assert d["topology_band_m"] >= 0.5
     assert d["topology_components"] >= 1
     assert d["topology_portals"] > 0
@@ -207,19 +180,18 @@ def test_debug_carries_both_the_artifact_and_topology_diagnostics(
     assert west <= east
     assert south <= north
 
-    # §14: the optimality statement. `best_known_lower_bound_mm` is a
-    # straight-line lower bound on the FINE route cost, so it never
-    # exceeds `route_cost_mm`; `optimality_gap` is that ratio, an upper
-    # bound on the true gap, so it is never negative.
+    # `best_known_lower_bound_mm` is a straight-line lower bound on the fine route cost,
+    # so it never exceeds `route_cost_mm`. `optimality_gap` is an upper bound on the
+    # true gap, so it is never negative.
     assert 0 < d["best_known_lower_bound_mm"] <= d["route_cost_mm"]
     assert d["optimality_gap"] >= 0.0
     expected_gap = (d["route_cost_mm"] - d["best_known_lower_bound_mm"]) / d[
         "best_known_lower_bound_mm"
     ]
     assert abs(d["optimality_gap"] - expected_gap) < 1e-9
-    # `topology_lower_bound_mm` bounds the TOPOLOGY cost (ALT landmarks
-    # off the artifact) — a different quantity, only present when a built
-    # artifact was used, and not comparable to the fine route cost.
+    # `topology_lower_bound_mm` bounds the topology cost (ALT landmarks off the
+    # artifact), a different quantity that is only present when a built artifact was
+    # used.
     assert d["topology_lower_bound_mm"] >= 0
     if d["topology_source"] == "artifact" and d["topology_route_found"]:
         assert d["topology_lower_bound_mm"] <= d["topology_cost_mm"]
@@ -232,21 +204,17 @@ def test_no_debug_payload_without_the_debug_flag(mivnav_client: TestClient) -> N
     assert body["debug_legs"] is None
 
 
-# -- §8.3/§12.4: mivnav_beam_m demote-and-refine over real HTTP ------------
+# -- mivnav_beam_m: demote-and-refine over real HTTP ------------
 #
-# The CHANNEL_SOUTH -> BASIN passage crosses one real charted portal
-# (id 5 on this fixture) whose measured horizontal clearance is ~102 m.
-# CHANNEL_NORTH -> BASIN, by contrast, snaps start and goal into the same
-# topology tile (see `test_debug_...` above: `hops == 0`), so it has no
-# crossing to demote — CHANNEL_SOUTH is deliberate here.
+# The CHANNEL_SOUTH -> BASIN passage crosses one charted portal (id 5 on this fixture)
+# with a measured horizontal clearance of ~102 m. CHANNEL_NORTH -> BASIN has no crossing
+# to demote: both ends snap to the same topology tile.
 
 
 def test_beam_knob_off_by_default_keeps_the_route_identical_to_artifact(
     mivnav_client: TestClient,
 ) -> None:
-    """`mivnav_beam_m` defaults to `0` — the demote/refine path is
-    entirely inert and `"mivnav"` is still `"artifact"` plus
-    diagnostics."""
+    """`mivnav_beam_m` defaults to `0`, which disables the demote/refine path."""
     body = _plan(mivnav_client, _CHANNEL_SOUTH, _BASIN, draft_m=0.5, debug=True)
     d = body["debug_legs"][0]["mivnav"]
     assert d["topology_demoted_portals"] == []
@@ -256,9 +224,8 @@ def test_beam_knob_off_by_default_keeps_the_route_identical_to_artifact(
 def test_a_beam_below_the_crossing_width_demotes_nothing(
     mivnav_client: TestClient, isolated_runtime
 ) -> None:
-    """The width threshold is real: a 50 m beam is well under this
-    crossing's ~102 m, so nothing is demoted and the route is
-    untouched."""
+    """A 50 m beam is well under this crossing's ~102 m, so nothing is demoted and the
+    route is untouched."""
     isolated_runtime.config.patch({"routing": {"mivnav_beam_m": 50.0}})
     body = _plan(mivnav_client, _CHANNEL_SOUTH, _BASIN, draft_m=0.5, debug=True)
     d = body["debug_legs"][0]["mivnav"]
@@ -269,16 +236,13 @@ def test_a_beam_below_the_crossing_width_demotes_nothing(
 def test_a_beam_above_the_crossing_width_demotes_and_locally_refines_the_route(
     mivnav_client: TestClient, isolated_runtime
 ) -> None:
-    """The headline proof for this task: a beam above the crossing's
-    measured width demotes the portal, §12.4 local vector refinement
-    re-routes that stretch against the chart's own hazard geometry, the
-    splice re-verifies against the DRAFT-AWARE hard constraints, and the
-    route the caller gets is the refined one — no longer byte-identical
-    to `"artifact"`.
+    """A beam above the crossing's measured width demotes the portal, local vector
+    refinement re-routes that stretch against the chart's hazard geometry, the splice is
+    verified again against the draft-aware hard constraints, and the refined route is
+    returned.
 
-    (~102 m crossing on this fixture; a beam that large is not a real
-    hull, it is how a small fixture whose only charted crossings are wide
-    exercises the path — see `RoutingConfig.mivnav_beam_m`.)"""
+    (A beam over 102 m is not a real hull; this small fixture only charts wide
+    crossings, see `RoutingConfig.mivnav_beam_m`.)"""
     off = _plan(mivnav_client, _CHANNEL_SOUTH, _BASIN, draft_m=0.5)
 
     isolated_runtime.config.patch({"routing": {"mivnav_beam_m": 105.0}})
@@ -308,8 +272,7 @@ def test_a_beam_above_the_crossing_width_demotes_and_locally_refines_the_route(
 def test_refinement_shows_up_in_the_live_timing_line(
     mivnav_client: TestClient, isolated_runtime
 ) -> None:
-    """The kept splice moved the route, so it is loud in the per-request
-    INFO line the same way the artifact source/fallback reason is."""
+    """The kept splice moved the route, so the per-request INFO line says so."""
     isolated_runtime.config.patch({"routing": {"mivnav_beam_m": 105.0}})
     body = _plan(mivnav_client, _CHANNEL_SOUTH, _BASIN, draft_m=0.5, debug=True)
     line = next(t for t in body["timings"] if t["step"] == "mivnav_route")
@@ -319,8 +282,7 @@ def test_refinement_shows_up_in_the_live_timing_line(
 def test_the_optimality_gap_is_in_the_live_timing_line(
     mivnav_client: TestClient,
 ) -> None:
-    """§14's `gap N.NNN` is loud by default in the per-request INFO line,
-    the same way the artifact source and refinement notes are."""
+    """The per-request INFO line carries `gap N.NNN`."""
     body = _plan(mivnav_client, _CHANNEL_SOUTH, _BASIN, draft_m=0.5, debug=True)
     line = next(t for t in body["timings"] if t["step"] == "mivnav_route")
     assert "gap " in line["detail"], line
@@ -328,21 +290,14 @@ def test_the_optimality_gap_is_in_the_live_timing_line(
 
 # -- fairway_preference_weight reaching the topology diagnostics over HTTP -
 
-# A second real fixture, DE6OSBRH.S57 — chosen (see `backend/data/fnc/
-# SOURCE.txt`) specifically because it charts a real NAVLNE/RECTRC
-# fairway; DE6OSTIM above charts neither a FAIRWAY-family nor a
-# TSS-family feature at all. `chartcore/tests/mivnav_fairway_de6osbrh.rs`
-# already proves `fairway_preference_weight` discounts a real route's
-# `topology_cost_mm` at the Rust layer directly
-# (`topology_route_with`); this proves the SAME real effect survives the
-# whole HTTP/backend stack — config parsing, `_plan_via_mivnav`'s own
-# weight plumbing, `chartcore.mivnav_route`'s pyo3 boundary — not just
-# the Rust function called directly.
+# A second real fixture, DE6OSBRH.S57, which charts a NAVLNE/RECTRC fairway (see
+# `backend/data/fnc/SOURCE.txt`); DE6OSTIM charts no fairway or TSS feature.
+# `chartcore/tests/mivnav_fairway_de6osbrh.rs` checks that `fairway_preference_weight`
+# discounts `topology_cost_mm`; this checks the same effect through config parsing,
+# `_plan_via_mivnav` and the pyo3 boundary.
 _FNC_FAIRWAY_FIXTURE = REPO / "backend" / "data" / "fnc" / "DE6OSBRH.S57"
 
-# (lon, lat) — the fairway's own two charted endpoints, identical to
-# `mivnav_fairway_de6osbrh.rs`'s own `FAIRWAY_NORTH`/`FAIRWAY_SOUTH`,
-# deliberately not re-derived.
+# (lon, lat): the fairway's two charted endpoints, as in `mivnav_fairway_de6osbrh.rs`.
 _FAIRWAY_NORTH = {"lat": 54.43632, "lon": 13.03045}
 _FAIRWAY_SOUTH = {"lat": 54.43316, "lon": 13.03667}
 
@@ -368,29 +323,14 @@ def ocharts_with_de6osbrh(tmp_path: Path) -> OchartsService:
 
 @pytest.fixture
 def mivnav_fairway_client(ocharts_with_de6osbrh: OchartsService, isolated_runtime):
-    """Same override/patch/restore shape as `mivnav_client` above.
-    `under_keel_margin_m: 0.0` is load-bearing here (unlike `mivnav_
-    client`, which leaves it at the session default): the Rust-layer
-    proof this mirrors uses `required_depth_m = 1.0` exactly, so
-    `draft_m=1.0` in the request body needs a zero margin on top of it
-    to combine to the identical figure — not a magic number, the same
-    one `FAIRWAY_NORTH`/`FAIRWAY_SOUTH`'s own charted channel was
-    checked against directly in chartcore.
+    """Same shape as `mivnav_client` above, with two settings this fixture needs.
 
-    `artifact_endpoint_grace_radius_m: 500.0` (well above the 150m
-    default) is ALSO load-bearing, and specific to this fixture: a
-    `NAVLNE` marks a recommended TRACK line, not a promise that its own
-    exact endpoint coordinates sit over charted depth soundings — probed
-    directly (`find_artifact_route` called by hand at increasing grace
-    radii) and confirmed the FINE search genuinely needs this much grace
-    to reach real navigable water near these two real charted points; a
-    smaller radius (including the 150m default) returns no route at all
-    on this real fixture, unrelated to fairway preference. The TOPOLOGY
-    layer's own connectivity needs no such grace here — `mivnav_fairway_
-    de6osbrh.rs`'s own Rust-layer test connects these same two points at
-    grace `0.0` — so this is purely a fine-search-resolution fact about
-    this particular real cell, not something wrong with the topology
-    proof this test exists to make."""
+    `under_keel_margin_m: 0.0`: the chartcore test this mirrors uses `required_depth_m =
+    1.0`, so `draft_m=1.0` needs a zero margin on top.
+
+    `artifact_endpoint_grace_radius_m: 500.0`: a `NAVLNE` marks a track line, and its
+    endpoints need not lie over charted depths. The fine search finds no navigable water
+    near them within the 150m default. The topology layer needs no such grace."""
     signalk = SignalKService(None)
     app.dependency_overrides[get_ocharts] = lambda: ocharts_with_de6osbrh
     app.dependency_overrides[get_signalk] = lambda: signalk
@@ -428,14 +368,9 @@ def mivnav_fairway_client(ocharts_with_de6osbrh: OchartsService, isolated_runtim
 def test_fairway_preference_weight_reaches_the_topology_diagnostics_over_http(
     mivnav_fairway_client: TestClient, isolated_runtime
 ) -> None:
-    """The real, measurable proof, over the actual HTTP surface: raising
-    `fairway_preference_weight` must lower `debug_legs[...]["mivnav"]
-    ["topology_cost_mm"]` on a route that runs a real charted fairway's
-    own length — the identical effect (and, since nothing about the
-    corridor changes between the two requests, the identical ~5x ratio)
-    `mivnav_fairway_de6osbrh.rs`'s own
-    `fairway_preference_weight_discounts_a_real_route_along_the_charted_
-    fairway` already measures one layer down."""
+    """Raising `fairway_preference_weight` must lower
+    `debug_legs[...]["mivnav"]["topology_cost_mm"]` on a route along a charted fairway,
+    by about the ratio (~5x) that `mivnav_fairway_de6osbrh.rs` measures in chartcore."""
     baseline = _plan(
         mivnav_fairway_client, _FAIRWAY_NORTH, _FAIRWAY_SOUTH, draft_m=1.0, debug=True
     )
@@ -451,40 +386,18 @@ def test_fairway_preference_weight_reaches_the_topology_diagnostics_over_http(
     preferred_cost = preferred["debug_legs"][0]["mivnav"]["topology_cost_mm"]
 
     assert preferred_cost < baseline_cost, (baseline_cost, preferred_cost)
-    # The route ITSELF (the `"artifact"` fine search's own answer, not
-    # yet steered by this weight — see `_plan_via_mivnav`'s own
-    # docstring) must be unaffected: only the topology cross-check's own
-    # number should move.
+    # The route itself (the fine search's answer, not steered by this weight) must be
+    # unaffected; only the topology cross-check's cost changes.
     assert preferred["waypoints"] == baseline["waypoints"]
 
 
 # -- tss_avoidance_weight: wiring-only, not a real-TSS-data proof ----------
 #
-# Unlike `fairway_preference_weight` above, there is no `.senc`-format (OSENC)
-# committed fixture that charts a real TSS-family feature to pair with this
-# test the same way `DE6OSBRH.S57` pairs with the fairway test. The real TSS
-# data this session found (NOAA ENC `US5OAKEE.000` — see
-# `chartcore/tests/mivnav_tss_us5oakee.rs`'s own module doc for full
-# provenance and the two real, measured proofs at the chartcore layer:
-# `touches_tss` fires on real decoded data, and `tss_avoidance_weight`
-# measurably diverts a real route between two real charted buoys onto a
-# different real charted crossing) is genuine ISO 8211 S-57, not OSENC — it
-# needs the GDAL-backed reader (`chartcore::s57`, the `s57-ingest` cargo
-# feature) to decode at all. The backend's own chartcore Python wheel is
-# built with `features = ["pyo3"]` ONLY, no `s57-ingest`, even for local dev
-# builds (`chartcore/pyproject.toml`; CLAUDE.md's `#GD2` entry) — by design,
-# so this HTTP endpoint can never load a raw S-57 cell, real or otherwise.
-# A Netherlands FNC candidate (`fnc-nl.zip`, OSENC-format like the other FNC
-# fixtures, so it WOULD have worked here) was found and rejected instead:
-# see `MIVNAV_ARTIFACT_TODO.md` for why (the publisher's own site marks the
-# underlying data source's licence unconfirmed).
-#
-# `test_routing.py`'s `test_plan_survey_config_reaches_
-# chartcore` hit this identical shape already, for `low_confidence_survey_
-# avoidance_weight`/real `M_QUAL` zones — this test has the same scope:
-# prove `tss_avoidance_weight` reaches `chartcore.mivnav_route` and the
-# topology diagnostics over HTTP without erroring, on the existing
-# (TSS-free) `DE6OSTIM.S57` fixture, not a real-TSS-data claim.
+# Checks only that `tss_avoidance_weight` reaches `chartcore.mivnav_route` and the
+# topology diagnostics over HTTP, on a fixture without TSS features. The effect on real
+# TSS data is covered in `chartcore/tests/mivnav_tss_us5oakee.rs`: that NOAA cell is ISO
+# 8211 S-57, which needs the `s57-ingest` feature, and the backend's chartcore wheel is
+# built without it.
 def test_tss_avoidance_weight_reaches_the_topology_diagnostics_without_erroring(
     mivnav_client: TestClient, isolated_runtime
 ) -> None:
@@ -497,27 +410,20 @@ def test_tss_avoidance_weight_reaches_the_topology_diagnostics_without_erroring(
     assert weighted["debug_legs"], weighted
     weighted_cost = weighted["debug_legs"][0]["mivnav"]["topology_cost_mm"]
 
-    # This fixture charts no TSS-family feature at all (confirmed directly
-    # — see `MIVNAV_ARTIFACT_TODO.md`'s DE6OSTIM notes), so no portal on the
-    # winning route is ever TSS-flagged and the weight has nothing to act
-    # on: the cost is expected to be UNCHANGED, not lowered/raised. The
-    # real, meaningful assertion here is that the request still succeeds
-    # (200, not 500) with a real, nonzero weight plumbed all the way
-    # through config parsing -> `_plan_via_mivnav` -> `chartcore.mivnav_
-    # route`'s pyo3 boundary -> the topology diagnostics.
+    # This fixture charts no TSS feature, so the weight has nothing to act on and the
+    # cost must be unchanged.
     assert weighted_cost == baseline_cost, (baseline_cost, weighted_cost)
     assert weighted["waypoints"] == baseline["waypoints"]
 
 
-# -- §11: mivnav_directional_rules reaches the topology layer over HTTP ----
+# -- mivnav_directional_rules reaches the topology layer over HTTP ----
 
 
 def test_directional_rules_off_by_default_keep_the_route_identical_to_artifact(
     mivnav_client: TestClient,
 ) -> None:
-    """`mivnav_directional_rules` defaults to `False`: the §11 semantics
-    build is skipped entirely and the diagnostics field is an empty
-    list, exactly like `mivnav_beam_m`'s own off-by-default posture."""
+    """`mivnav_directional_rules` defaults to `False`: the directional semantics build
+    is skipped and the diagnostics field is an empty list."""
     body = _plan(mivnav_client, _CHANNEL_NORTH, _BASIN, draft_m=0.5, debug=True)
     d = body["debug_legs"][0]["mivnav"]
     assert d["topology_directional_penalized_portals"] == []
@@ -526,18 +432,10 @@ def test_directional_rules_off_by_default_keep_the_route_identical_to_artifact(
 def test_directional_rules_reach_the_topology_diagnostics_without_erroring(
     mivnav_client: TestClient, isolated_runtime
 ) -> None:
-    """Same wiring-scope proof as
-    `test_tss_avoidance_weight_reaches_the_topology_diagnostics_without_
-    erroring`: DE6OSTIM charts no TSSLPT/DWRTPT and its two lateral
-    beacons are not near a topology crossing, so turning the rule on has
-    nothing to act on here — the meaningful assertion is that the request
-    still succeeds (200, not 500) with the flag plumbed all the way
-    through config parsing -> `_plan_via_mivnav` -> `chartcore.
-    mivnav_route`'s pyo3 boundary -> `build_directional_semantics` -> the
-    topology diagnostics, and that (per `_plan_via_mivnav`'s docstring)
-    the fine-search route is untouched. A real-TSS proof at this layer is
-    not reachable over HTTP — see `chartcore/tests/mivnav_directional_
-    us5oakee.rs` and the note in `mivnav_tss_us5oakee.rs`."""
+    """Wiring only: DE6OSTIM charts no TSSLPT/DWRTPT and its two lateral beacons are not
+    near a topology crossing, so the rule has nothing to act on. The request must
+    succeed with the flag set, and the fine-search route must be untouched. The effect
+    on real data is covered in `chartcore/tests/mivnav_directional_us5oakee.rs`."""
     baseline = _plan(mivnav_client, _CHANNEL_NORTH, _BASIN, draft_m=0.5, debug=True)
 
     isolated_runtime.config.patch({"routing": {"mivnav_directional_rules": True}})
@@ -552,18 +450,11 @@ def test_directional_rules_reach_the_topology_diagnostics_without_erroring(
 
 # -- the persisted `.mivnav` artifact: build it, then actually read it -----
 #
-# Everything below exercises the OTHER half of this algorithm, the one that
-# makes it the v3 architecture rather than a diagnostics cross-check:
-# `POST /routing/mivnav/build` publishes a real `.mivnav` for the real
-# DE6OSTIM chart set, and the next `/routing/plan` LOADS it instead of
-# rebuilding the region from the request's own cells.
-#
-# `chartcore/tests/mivnav_persist_de6ostim.rs` already proves the load
-# equals the fresh build at the Rust layer, on this same real cell. These
-# prove the same fact survives the whole backend stack — the path
-# convention, the job runner, the pyo3 seam, and `_plan_via_mivnav`'s own
-# chart-set resolution — AND that every way it can fail says so on the
-# wire rather than quietly rebuilding.
+# `POST /routing/mivnav/build` publishes a `.mivnav` for the DE6OSTIM chart set, and the
+# next `/routing/plan` loads it instead of rebuilding the region from the request's
+# cells. `chartcore/tests/mivnav_persist_de6ostim.rs` checks that the load equals the
+# fresh build; these tests check the path convention, the job runner, the pyo3 seam and
+# the chart-set resolution, and that every failure is reported in the response.
 
 _SET_ID = "oeuSENC-DE6OSTIM"
 
@@ -572,12 +463,10 @@ _SET_ID = "oeuSENC-DE6OSTIM"
 def mivnav_artifact_client(ocharts_with_de6ostim: OchartsService, isolated_runtime, tmp_path):
     """`mivnav_client` plus an isolated `data_root`.
 
-    The extra `data_root` patch is load-bearing, not tidiness: the
-    artifact's path is derived from `data_root` alone
-    (`mivnav.features.routing.mivnav_artifact.artifact_path`), and
-    `isolated_runtime` is SESSION-scoped — without this every test in
-    this file would share one artifact directory, so a build in one test
-    would change what a later test's route request reads."""
+    The artifact's path is derived from `data_root` alone
+    (`mivnav.features.routing.mivnav_artifact.artifact_path`), and `isolated_runtime` is
+    session-scoped, so without this a build in one test would change what a later test's
+    route request reads."""
     signalk = SignalKService(None)
     app.dependency_overrides[get_ocharts] = lambda: ocharts_with_de6ostim
     app.dependency_overrides[get_signalk] = lambda: signalk
@@ -613,11 +502,8 @@ def mivnav_artifact_client(ocharts_with_de6ostim: OchartsService, isolated_runti
 
 
 def _build_artifact(client: TestClient, **body) -> dict:
-    """Trigger a build and poll to completion — the real endpoint pair, not
-    the runner called directly, so the HTTP contract is what is under
-    test. Measured on this fixture: the whole ten-band build of the real
-    cell takes ~0.4s, so a 60s ceiling is a hang detector, not a timeout
-    anyone should normally approach."""
+    """Trigger a build and poll to completion, through the real endpoint pair. The build
+    takes ~0.4s on this fixture, so the 60s ceiling only detects a hang."""
     resp = client.post("/routing/mivnav/build", json=body)
     assert resp.status_code == 200, resp.text
     deadline = time.monotonic() + 60.0
@@ -640,18 +526,13 @@ def _mivnav_debug(client: TestClient, **kw) -> dict:
 def test_build_publishes_a_real_artifact_and_reports_the_whole_run(
     mivnav_artifact_client: TestClient, tmp_path: Path
 ) -> None:
-    """The build trigger's headline proof: a real `.mivnav` appears on
-    disk for the real chart set, and the job status carries §20's record
-    per run.
+    """A `.mivnav` appears on disk for the chart set, and the job status reports what
+    the build saw.
 
-    Every number is asserted, not just "state == done" — the report IS
-    the point of the endpoint (CLAUDE.md's `#TSSLPT-OVERSCALE` entry: a
-    build that silently saw nothing looks exactly like one that worked,
-    unless something reports what it saw). The specific figures are the
-    same ones `chartcore/tests/mivnav_persist_de6ostim.rs` and
-    `cargo run --example mivnav_route` independently print for this cell,
-    so a change in any of them is a real change in the build, not a
-    change in this test's expectations."""
+    The numbers are asserted, not just "state == done": a build that silently saw
+    nothing would otherwise look like one that worked. They match
+    `chartcore/tests/mivnav_persist_de6ostim.rs` and `cargo run --example mivnav_route`
+    for this cell."""
     status = _build_artifact(mivnav_artifact_client)
 
     assert status["state"] == "done", status
@@ -666,7 +547,7 @@ def test_build_publishes_a_real_artifact_and_reports_the_whole_run(
     assert published.name == f"{_SET_ID}.catzoc-off.mivnav"
     assert status["bytes"] == published.stat().st_size > 0
 
-    # The real, measured figures for this real cell.
+    # The measured figures for this cell.
     assert status["cell_count"] == 1
     assert status["tile_count"] == 52
     assert status["total_cells"] == 3_407_872
@@ -685,15 +566,13 @@ def test_build_publishes_a_real_artifact_and_reports_the_whole_run(
 def test_the_bake_reports_per_phase_progress_not_one_opaque_stage(
     mivnav_artifact_client: TestClient,
 ) -> None:
-    """A national bake is minutes; it must not show one opaque "building"
-    the whole time. ``chartcore.mivnav_build_artifact``'s ``progress``
-    callback drives ``task``/``current``/``total`` and appends a log line
-    per quadtree refine pass, per depth band, and around the file write —
-    all through the same polled status blob the UI already renders.
+    """Building a national chart set takes minutes, so
+    ``chartcore.mivnav_build_artifact``'s ``progress`` callback drives
+    ``task``/``current``/``total`` and appends a log line per quadtree refine pass, per
+    depth band, and around the file write.
 
-    Asserted on the FINAL status because the fixture build is sub-second:
-    the capped log (200 lines) still holds every line a build this small
-    emits, so "did the phases report" is checkable after the fact."""
+    Asserted on the final status, because the fixture build is sub-second and its log is
+    well under the 200-line cap."""
     status = _build_artifact(mivnav_artifact_client)
     assert status["state"] == "done", status
     log = status["log"]
@@ -714,29 +593,14 @@ def test_the_bake_reports_per_phase_progress_not_one_opaque_stage(
 def test_a_built_artifact_is_actually_read_and_agrees_with_the_rebuild(
     mivnav_artifact_client: TestClient,
 ) -> None:
-    """The load-bearing proof of this whole wiring step, and the HTTP-level
-    mirror of `mivnav_persist_de6ostim.rs`'s own claim: the topology
-    answer read off the PUBLISHED artifact is identical to the one the
-    same request computed by rebuilding the region from its own cells.
+    """The topology answer read off the published artifact must be identical to the one
+    computed by rebuilding the region from the request's cells. `topology_source`
+    changing from `rebuilt` to `artifact` shows that the file is read; the matching
+    numbers show that it is read correctly.
 
-    Both halves matter. `topology_source` flipping `rebuilt` -> `artifact`
-    proves the file is genuinely being read (without it, "the numbers
-    match" would be satisfied by never opening it at all). The numbers
-    matching proves it is being read CORRECTLY — a persisted region that
-    disagreed with a fresh build would be exactly the silent-wrong-answer
-    failure an acceleration structure must never have.
-
-    **Why exact equality is the right assertion HERE and would not be in
-    general.** The rebuild's region is the union of this REQUEST's
-    candidate cells; the artifact's region is the whole CHART SET. On
-    this fixture those are the same one cell, so every count must match
-    exactly. On a real multi-cell set the artifact's region is strictly
-    larger and its component/portal counts legitimately differ (it is
-    more complete, not wrong) — so a future test on a bigger set must
-    compare the ROUTE-relevant answer (`topology_route_found`, and the
-    corridor containing the fine search's waypoints, as
-    `chartcore/tests/mivnav_query_de6ostim.rs` does), not these
-    region-wide totals."""
+    Exact equality only holds because the chart set here is one cell. On a multi-cell
+    set the artifact's region is larger than the request's, so its component and portal
+    counts legitimately differ."""
     before = _mivnav_debug(mivnav_artifact_client)["debug_legs"][0]["mivnav"]
     assert before["topology_source"] == "rebuilt", before
     assert "no .mivnav has been built" in (before["topology_fallback_reason"] or ""), before
@@ -763,16 +627,12 @@ def test_a_built_artifact_is_actually_read_and_agrees_with_the_rebuild(
 def test_a_second_request_reads_the_artifact_from_cache_not_from_disk(
     mivnav_artifact_client: TestClient,
 ) -> None:
-    """`chartcore.mivnav_route` opens the `.mivnav` through a process-global
-    cache keyed on `(path, sequence)` (`chartcore::mivnav::artifact_cache`),
-    so a national artifact is `std::fs::read` + `load_region` + `load_band`
-    once per build, not once per `/routing/plan` — the measured ~2 s /
-    ~6 GB-per-request cost the go/no-go flipped on
-    (`MIVNAV_ARTIFACT_TODO.md`).
+    """`chartcore.mivnav_route` opens the `.mivnav` through a process-global cache keyed
+    on `(path, sequence)` (`chartcore::mivnav::artifact_cache`), because loading a
+    national artifact takes seconds and gigabytes.
 
-    Two requests against the same built artifact: both answered off the
-    artifact, byte-identical topology, and the SECOND added a cache hit
-    with no new miss (no file read, no region decode)."""
+    Two requests against the same artifact must give the same topology, and the second
+    must add a cache hit and no miss."""
     _build_artifact(mivnav_artifact_client)
 
     hits0, misses0 = chartcore.mivnav_artifact_cache_stats()
@@ -793,24 +653,18 @@ def test_a_second_request_reads_the_artifact_from_cache_not_from_disk(
     ):
         assert first[field] == second[field], (field, first[field], second[field])
 
-    # The second request against an unchanged artifact does NO disk read
-    # and IS served from the cache.
+    # The second request against an unchanged artifact is served from the cache.
     assert misses2 == misses1, ("second request re-read the file", misses1, misses2)
     assert hits2 > hits1, ("second request was not a cache hit", hits1, hits2)
-    # The first request after a build reads the new file at most once
-    # (its key was evicted/absent), never repeatedly.
+    # The first request after a build reads the new file at most once.
     assert misses1 - misses0 <= 1, ("first request read more than once", misses0, misses1)
 
 
 def test_reading_the_artifact_does_not_change_the_route_itself(
     mivnav_artifact_client: TestClient,
 ) -> None:
-    """`test_plan_via_mivnav_matches_plan_via_artifact_byte_for_byte` pins
-    "mivnav == artifact" for the same request; this pins the other half of
-    that claim now that a second data source exists — the topology layer
-    still only cross-checks, so where its numbers came FROM cannot move
-    the waypoints. If this ever fails, that is the finding, not something
-    to weaken."""
+    """The topology layer only cross-checks the route, so whether its numbers come from
+    the artifact or a rebuild must not move the waypoints."""
     before = _plan(mivnav_artifact_client, _CHANNEL_NORTH, _BASIN, draft_m=0.5)
     _build_artifact(mivnav_artifact_client)
     after = _plan(mivnav_artifact_client, _CHANNEL_NORTH, _BASIN, draft_m=0.5)
@@ -824,25 +678,17 @@ def test_reading_the_artifact_does_not_change_the_route_itself(
 def test_a_stale_artifact_is_refused_by_name_and_warned_about(
     mivnav_artifact_client: TestClient, ocharts_with_de6ostim: OchartsService, tmp_path: Path
 ) -> None:
-    """The failure mode this whole design exists to make impossible to
-    miss: an artifact that IS on disk, is out of date, and is therefore
-    not used.
+    """An artifact that is on disk but out of date must not be used.
 
-    Moving the chart set's own `sequence` (the max mtime over its
-    directory — the same number that already invalidates the tile cache)
-    is exactly what a chart update does. The request must then (a) NOT use
-    the stale file, (b) name WHICH component is stale rather than a bare
-    boolean, and (c) say so in a user-facing warning — CLAUDE.md's
-    `#TSSLPT-OVERSCALE` entry is the same shape one layer up, where the
-    only symptom of a silently-stale cache was that a real fix appeared to
-    do nothing."""
+    Moving the chart set's `sequence` (the max mtime over its directory) is what a chart
+    update does. The request must then not use the file, name which component is stale,
+    and say so in a user-facing warning."""
     _build_artifact(mivnav_artifact_client)
     fresh = _mivnav_debug(mivnav_artifact_client)["debug_legs"][0]["mivnav"]
     assert fresh["topology_source"] == "artifact", fresh
 
-    # A chart update, mechanically: bump the set directory's own max
-    # mtime, then force the store to rescan (its rate limit would
-    # otherwise keep serving the cached sequence).
+    # A chart update: bump the set directory's max mtime, then force a rescan (its rate
+    # limit would keep serving the cached sequence).
     set_dir = tmp_path / "ocharts" / _SET_ID
     bumped = max(p.stat().st_mtime_ns for p in [set_dir, *set_dir.iterdir()]) + 5_000_000_000
     os.utime(set_dir / "keys.xml", ns=(bumped, bumped))
@@ -856,8 +702,8 @@ def test_a_stale_artifact_is_refused_by_name_and_warned_about(
     assert any("was not used" in w for w in body["warnings"]), body["warnings"]
     assert any(reason in w for w in body["warnings"]), body["warnings"]
 
-    # And the rebuild still answers — a stale artifact costs the
-    # precomputation, never the route.
+    # The rebuild still answers: a stale artifact costs the precomputation, never the
+    # route.
     assert stale["topology_route_found"] is True, stale
     assert body["waypoints"] == _plan(
         mivnav_artifact_client, _CHANNEL_NORTH, _BASIN, draft_m=0.5
@@ -867,12 +713,9 @@ def test_a_stale_artifact_is_refused_by_name_and_warned_about(
 def test_no_artifact_falls_back_quietly_but_says_so_in_the_diagnostics(
     mivnav_artifact_client: TestClient,
 ) -> None:
-    """The DEFAULT state of a boat that has never run a build: rebuild,
-    name the reason in the diagnostics, and do NOT add a user-facing
-    warning. Deliberately different from the stale case above — "you have
-    not built one" is not a safety signal, and warning about it on every
-    route would be noise a helmsman learns to ignore, which is how a real
-    warning gets missed."""
+    """With no artifact ever built: rebuild, name the reason in the diagnostics, and add
+    no user-facing warning. Unlike a stale artifact this is not a safety signal, and
+    warning on every route would teach users to ignore warnings."""
     body = _mivnav_debug(mivnav_artifact_client)
     d = body["debug_legs"][0]["mivnav"]
     assert d["topology_source"] == "rebuilt"
@@ -883,9 +726,8 @@ def test_no_artifact_falls_back_quietly_but_says_so_in_the_diagnostics(
 def test_artifacts_listing_reports_missing_then_usable(
     mivnav_artifact_client: TestClient,
 ) -> None:
-    """`GET /routing/mivnav/artifacts` is how you ask "is there a usable
-    artifact" WITHOUT planning a route first — the surface that makes the
-    route path's fallback checkable rather than merely honest."""
+    """`GET /routing/mivnav/artifacts` tells whether there is a usable artifact without
+    planning a route."""
     before = mivnav_artifact_client.get("/routing/mivnav/artifacts")
     assert before.status_code == 200, before.text
     listing = before.json()
@@ -911,17 +753,11 @@ def test_artifacts_listing_reports_missing_then_usable(
 def test_an_artifact_built_under_another_catzoc_mode_is_not_used(
     mivnav_artifact_client: TestClient, isolated_runtime
 ) -> None:
-    """The one build-time policy the `.mivnav` header does NOT record.
-
-    `catzoc_allowance_mode` is a survey-confidence policy baked into every
-    cell of the artifact, and `staleness()` cannot see it — so the mode is
-    part of the file NAME instead (see `mivnav.features.routing.
-    mivnav_artifact`). Switching modes must therefore read as "no artifact
-    for this mode", never as "here is one, close enough": serving an
-    artifact built under `off` to a request running `full` is precisely
-    the bug code review already found once inside chartcore's own
-    `topology_diagnostics` — the cross-check silently answering under a
-    laxer hazard policy than the search it is checking."""
+    """`catzoc_allowance_mode` is baked into every cell of the artifact, but the
+    `.mivnav` header does not record it and `staleness()` cannot see it. So the mode is
+    part of the file name, and switching modes must read as "no artifact for this mode":
+    an artifact built under `off` would answer a `full` request with a laxer hazard
+    policy."""
     _build_artifact(mivnav_artifact_client)
     assert (
         _mivnav_debug(mivnav_artifact_client)["debug_legs"][0]["mivnav"]["topology_source"]
@@ -945,16 +781,14 @@ def test_build_refuses_an_unknown_chart_set(mivnav_artifact_client: TestClient) 
 def test_build_refuses_a_chart_set_id_that_is_not_a_path_token(
     mivnav_artifact_client: TestClient,
 ) -> None:
-    """A traversal guard, not a formality: the id reaches
-    `artifact_path` straight off this request body. Refused BEFORE the
-    job starts, so it is a 4xx to the caller rather than a background
-    failure they have to poll for."""
+    """A traversal guard: the id reaches `artifact_path` straight from the request body.
+    Refused before the job starts, so the caller gets a 4xx rather than a background
+    failure."""
     resp = mivnav_artifact_client.post(
         "/routing/mivnav/build", json={"chart_set_id": "../../etc/passwd"}
     )
-    # 409 (no such installed set) is reached first — which is the real
-    # guard: only an INSTALLED set can be built, and the store's own id
-    # rule already excludes anything that is not a plain token.
+    # 409 (no such installed set) is reached first: only an installed set can be built,
+    # and the store's id rule excludes anything that is not a plain token.
     assert resp.status_code in (409, 422), resp.text
 
 
@@ -966,15 +800,12 @@ def test_cancelling_when_nothing_runs_is_a_409(mivnav_artifact_client: TestClien
 def test_build_status_is_always_pollable_and_well_formed(
     mivnav_artifact_client: TestClient,
 ) -> None:
-    """The status endpoint must always answer with the full typed blob,
-    never a 404 — a UI polls it before it has ever triggered anything.
+    """The status endpoint must always answer with the full typed blob, never a 404,
+    because a UI polls it before triggering anything.
 
-    Deliberately does NOT assert `state == "idle"`: the build runner is a
-    per-PROCESS singleton (see `mivnav.features.routing.runtime`), so in a
-    test session where an earlier test already built something this
-    reports that build's own finished status, which is correct behaviour
-    and not something to isolate away — it is exactly what a second HTTP
-    client would see on the real boat."""
+    `state == "idle"` is not asserted: the build runner is a per-process singleton (see
+    `mivnav.features.routing.runtime`), so it may report an earlier test's finished
+    build."""
     body = mivnav_artifact_client.get("/routing/mivnav/build").json()
     assert body["state"] in ("idle", "fetch", "bake", "done", "error")
     for key in ("chart_set_id", "catzoc_allowance_mode", "path", "error", "detail"):
@@ -987,20 +818,12 @@ def test_build_status_is_always_pollable_and_well_formed(
 
 @pytest.fixture
 def ocharts_with_two_overlapping_sets(tmp_path: Path) -> OchartsService:
-    """The SAME real cell installed as two separate chart sets, so one
-    corridor genuinely has two sets covering it.
+    """The same real cell installed as two chart sets, so one corridor has two sets
+    covering it (no two of the committed fixtures overlap). The selection rule is under
+    test, not the geometry.
 
-    Contrived on purpose — DE6OSTIM and DE6OSBRH are 100 km apart, so no
-    pair of the committed real fixtures overlaps — but every other part
-    of the path is real: two real set directories, two real header
-    scans, one real corridor selection. What is under test is the
-    SELECTION rule, not the geometry.
-
-    Its own sets directory (`two-sets/`, not the `ocharts/` the other
-    fixtures use): both live under the same `tmp_path`, and a store
-    scanning a shared directory would also pick up
-    `ocharts_with_de6ostim`'s set — which `mivnav_artifact_client`
-    creates — making this a THREE-set case by accident."""
+    It has its own sets directory (`two-sets/`): both fixtures share one `tmp_path`, and
+    scanning `ocharts/` would also pick up `ocharts_with_de6ostim`'s set."""
     for set_id in ("oeuSENC-DE6OSTIM-a", "oeuSENC-DE6OSTIM-b"):
         set_dir = tmp_path / "two-sets" / set_id
         set_dir.mkdir(parents=True)
@@ -1023,16 +846,13 @@ def test_a_corridor_spanning_two_chart_sets_reads_the_dominant_sets_artifact(
     mivnav_artifact_client: TestClient,
     isolated_runtime,
 ) -> None:
-    """A `.mivnav` covers ONE chart set. A request whose corridor two sets
-    chart reads the dominant one's (most fine cells, then finest scale,
-    then id) instead of rebuilding the region — safe because the fine
-    search over every set's cells decides the route — and names the set
-    it lacks in the timings.
+    """A `.mivnav` covers one chart set. When two sets chart a corridor, the request
+    reads the dominant one's (most fine cells, then finest scale, then id) and names the
+    set it lacks in the timings. That is safe because the fine search over every set's
+    cells decides the route.
 
-    Also proves the build endpoint refuses to guess in the same
-    situation: with two sets installed, omitting `chart_set_id` is a 409,
-    not "pick the first one" (building the wrong one costs minutes of Pi
-    CPU and leaves the one you wanted still unbuilt)."""
+    With two sets installed, a build without `chart_set_id` is a 409: building the wrong
+    one would cost minutes of CPU."""
     app.dependency_overrides[get_ocharts] = lambda: ocharts_with_two_overlapping_sets
 
     assert mivnav_artifact_client.post("/routing/mivnav/build", json={}).status_code == 409
@@ -1063,11 +883,9 @@ def test_a_corridor_spanning_two_chart_sets_reads_the_dominant_sets_artifact(
 
 
 class _OchartsWithOverviewSet:
-    """The real service, with every cell of one set re-labelled as a
-    1:1,500,000 overview cell in its header data only — the Pi's
-    `OC-47-0003A1`, a Norwegian overview cell touching every Danish
-    corridor. The decoded cell (what the fine search reads) is the real
-    one, so the fine search still sees both sets' cells."""
+    """The real service, with every cell of one set labelled as a 1:1,500,000 overview
+    cell in its header data only. The fine search still reads the real decoded cells of
+    both sets."""
 
     def __init__(self, inner: OchartsService, overview_set: str) -> None:
         self._inner = inner
@@ -1092,10 +910,9 @@ def test_an_overview_only_second_set_does_not_disqualify_the_artifact(
     mivnav_artifact_client: TestClient,
     isolated_runtime,
 ) -> None:
-    """The Pi regression: one overview cell from another set in the
-    corridor made every route skip the built artifact and rebuild the
-    topology (~80 s, ~1 GB). The set that charts the corridor at a finer
-    scale is the one the request is about; its artifact is read."""
+    """One overview cell from another set in the corridor must not make the route skip
+    the built artifact and rebuild the topology. The set that charts the corridor at a
+    finer scale is the one the request is about."""
     wrapped = _OchartsWithOverviewSet(ocharts_with_two_overlapping_sets, "oeuSENC-DE6OSTIM-b")
     app.dependency_overrides[get_ocharts] = lambda: wrapped
     status = _build_artifact(mivnav_artifact_client, chart_set_id="oeuSENC-DE6OSTIM-a")
@@ -1110,11 +927,10 @@ def test_an_overview_only_second_set_does_not_disqualify_the_artifact(
 def test_coarse_fallback_reports_a_disconnected_portal_graph_at_this_draft(
     mivnav_artifact_client: TestClient,
 ) -> None:
-    """Fine search finds no path AND the built `.mivnav`'s portal graph
-    has no connection at the requested draft (this harbour's portals cap
-    at ~2 m) — the coarse fallback must say exactly that, as a straight
-    line, not a generic "no path" or a 500. The `mivnav_coarse` timing
-    line records the disconnection too."""
+    """The fine search finds no path and the built `.mivnav`'s portal graph has no
+    connection at the requested draft (this harbour's portals cap at ~2 m). The coarse
+    fallback must say exactly that, with a straight line, and the `mivnav_coarse` timing
+    line records it too."""
     _build_artifact(mivnav_artifact_client)
     body = _plan(
         mivnav_artifact_client, _CHANNEL_SOUTH, _BASIN, draft_m=8.0, debug=True
@@ -1134,17 +950,11 @@ def test_coarse_fallback_reports_a_disconnected_portal_graph_at_this_draft(
 def test_stitch_mivnav_coarse_route_concatenates_real_per_leg_fine_searches(
     ocharts_with_de6ostim: OchartsService,
 ) -> None:
-    """`_stitch_mivnav_coarse_route`'s own contract, isolated from the
-    artifact machinery: given a coarse `(lon, lat)` guide whose every
-    consecutive pair IS routable by the fine search, it returns one
-    `StitchedRoute` from `from` to `to` with the per-leg searches
-    concatenated (no duplicated shared point) and a real summed distance.
-    CHANNEL_SOUTH -> CHANNEL_NORTH -> BASIN are three known-navigable
-    points on this cell; each leg routes on its own. This is the
-    multi-leg path DE6OSTIM is too small to trigger through the full
-    HTTP route (one harbour, no landmass to detour) — exercised directly
-    here, end-to-end against the real DK artifact left as the manual
-    check."""
+    """Given a coarse `(lon, lat)` guide whose consecutive pairs are all routable by the
+    fine search, `_stitch_mivnav_coarse_route` returns one `StitchedRoute` with the
+    per-leg searches concatenated (no duplicated shared point) and a summed distance.
+    Called directly, because DE6OSTIM is too small to trigger the multi-leg path over
+    HTTP."""
     from mivnav.features.routing.config import RoutingConfig
     from mivnav.features.routing.hazards import Timings
     from mivnav.features.routing.routes import _stitch_mivnav_coarse_route
@@ -1169,15 +979,13 @@ def test_stitch_mivnav_coarse_route_concatenates_real_per_leg_fine_searches(
     # One flag per leg, both arrays, matching the concatenated leg count.
     assert len(stitched.approximate_legs) == len(stitched.waypoints) - 1
     assert len(stitched.check_manually_legs) == len(stitched.waypoints) - 1
-    # Endpoints are the SNAPPED start/destination (not the raw guide
-    # points) — the segments the fine search actually verified — and land
-    # within a cell or so of what was asked for.
+    # Endpoints are the snapped start/destination, which land within a cell or so of
+    # what was asked for.
     first_lon, first_lat = stitched.waypoints[0]
     last_lon, last_lat = stitched.waypoints[-1]
     assert haversine_m(Point(first_lat, first_lon), Point(*reversed(guide[0]))) < 500
     assert haversine_m(Point(last_lat, last_lon), Point(*reversed(guide[-1]))) < 500
-    # The shared coarse point (CHANNEL_NORTH) is not duplicated at the
-    # leg seam — consecutive waypoints are never equal.
+    # The shared coarse point (CHANNEL_NORTH) is not duplicated at the leg seam.
     assert all(
         stitched.waypoints[k] != stitched.waypoints[k + 1]
         for k in range(len(stitched.waypoints) - 1)
@@ -1187,13 +995,10 @@ def test_stitch_mivnav_coarse_route_concatenates_real_per_leg_fine_searches(
 def test_stitch_collects_a_debug_bundle_for_a_leg_the_fine_search_rejects(
     ocharts_with_de6ostim: OchartsService,
 ) -> None:
-    """With `collect_debug`, a stitch leg that the fine search cannot
-    follow contributes one `find_artifact_route_debug` payload — WHICH
-    failure point fired, the constraint rings, the search grid — for the
-    route-test overlay. Forced deterministically with an absurd
-    `required_depth_m`: no cell of this 4 m harbour clears a 50 m draft,
-    so the single CHANNEL_SOUTH -> BASIN leg (the destination, so no
-    recovery skip) fails and the stitch returns `None`."""
+    """With `collect_debug`, a leg the fine search cannot follow contributes one
+    `find_artifact_route_debug` payload: which failure point fired, the constraint rings
+    and the search grid. Forced here with a 50 m `required_depth_m`, which no water in
+    this 4 m harbour clears, so the single leg fails and the stitch returns `None`."""
     from mivnav.features.routing.config import RoutingConfig
     from mivnav.features.routing.hazards import Timings
     from mivnav.features.routing.routes import _stitch_mivnav_coarse_route
@@ -1223,7 +1028,7 @@ def test_stitch_collects_a_debug_bundle_for_a_leg_the_fine_search_rejects(
         assert leg["field"]["cols"] > 0 and leg["field"]["rows"] > 0
         assert len(leg["field"]["corners"]) == 4
 
-    # And with debug OFF the failure path allocates nothing.
+    # With debug off the failure path collects nothing.
     _, no_debug = _stitch_mivnav_coarse_route(
         ocharts_with_de6ostim, guide, required_depth_m=50.0, cfg=cfg, timings=Timings()
     )
@@ -1235,10 +1040,9 @@ def test_coarse_fallback_without_a_single_set_artifact_names_the_build_endpoint(
     mivnav_artifact_client: TestClient,
     isolated_runtime,
 ) -> None:
-    """Fine search finds no path, the corridor spans two chart sets, and
-    NEITHER has a `.mivnav` built — so the coarse fallback has no
-    dominant built artifact to route around with either. Honest straight
-    line, points at the build endpoint, never a 500."""
+    """The fine search finds no path, the corridor spans two chart sets, and neither has
+    a `.mivnav` built. The response is a straight line that points at the build
+    endpoint, never a 500."""
     app.dependency_overrides[get_ocharts] = lambda: ocharts_with_two_overlapping_sets
     body = _plan(
         mivnav_artifact_client, _CHANNEL_SOUTH, _BASIN, draft_m=8.0
@@ -1256,15 +1060,11 @@ def test_coarse_fallback_uses_the_dominant_built_set_when_the_bbox_clips_another
     mivnav_artifact_client: TestClient,
     isolated_runtime,
 ) -> None:
-    """A fat corridor bbox clipping a second installed set's border cells
-    must NOT disqualify the coarse fallback: with one of the two sets'
-    `.mivnav` built, a fine-search miss routes the coarse guide against
-    THAT set (picked by `_mivnav_artifact_for_request` already), not
-    straight to a line.
-    The draft here still leaves this harbour's ~2 m portal graph
-    disconnected, so the end result is a straight line — but the timing
-    trail proves the dominant built set was resolved and queried, which
-    is the wiring under test."""
+    """A corridor bbox that clips a second installed set's border cells must not
+    disqualify the coarse fallback: it uses the built set that
+    `_mivnav_artifact_for_request` picked. The draft here leaves this harbour's portal
+    graph disconnected, so the result is still a straight line, but the timings show
+    that the built set was queried."""
     app.dependency_overrides[get_ocharts] = lambda: ocharts_with_two_overlapping_sets
     status = _build_artifact(mivnav_artifact_client, chart_set_id="oeuSENC-DE6OSTIM-a")
     assert status["state"] == "done", status
@@ -1281,15 +1081,11 @@ def test_coarse_fallback_uses_the_dominant_built_set_when_the_bbox_clips_another
 
 
 class _OchartsWithOneUndecodableCell:
-    """The real service, with one named cell's file gone after the
-    header scan.
+    """The real service, with one named cell's file gone after the header scan.
 
-    The build decodes in a child process, so the failure has to be in the
-    file the child opens. A file that will not read is dropped at the
-    header scan and never reaches `cs.cells`, so the case this guards —
-    header fine, full decode fails (e.g. a transient oexserverd fault
-    mid-build, a set removed under the build) — is injected by pointing
-    the scanned cell at a missing file."""
+    A file that will not read is dropped at the header scan, so the case "header fine,
+    full decode fails" is injected by pointing the scanned cell at a missing file. The
+    build decodes in a child process, so the failure has to be in the file it opens."""
 
     def __init__(self, inner: OchartsService, fail_cell: str, broken_dir: Path) -> None:
         self._inner = inner
@@ -1317,17 +1113,10 @@ class _OchartsWithOneUndecodableCell:
 def test_a_cell_that_will_not_decode_fails_the_build_instead_of_publishing_half(
     ocharts_with_de6ostim: OchartsService, mivnav_artifact_client: TestClient, tmp_path: Path
 ) -> None:
-    """The most dangerous thing this endpoint could do, and does not.
-
-    A route request drops an undecodable cell and carries on — correct
-    there, since the selection is per-request and nothing persists it.
-    An ARTIFACT is a durable region-wide claim, and the file records only
-    `(chart_set_id, sequence)`, so `staleness()` can never notice it
-    covers fewer cells than the set does. Publishing a partial region
-    would therefore be permanently invisible: `GET /routing/mivnav/
-    artifacts` would report `usable: true` and every route would trust
-    it. That is exactly CLAUDE.md's `#TSSLPT-OVERSCALE` shape, so the
-    build must FAIL, name the cells, and leave nothing behind."""
+    """A route request drops an undecodable cell and carries on. A build must not: the
+    artifact records only `(chart_set_id, sequence)`, so `staleness()` could never
+    notice that it covers fewer cells than the set, and every route would trust it. The
+    build must fail, name the cells, and leave nothing behind."""
     broken = _OchartsWithOneUndecodableCell(
         ocharts_with_de6ostim, "DE6OSTIM.senc", tmp_path / "broken"
     )
@@ -1347,17 +1136,12 @@ def test_a_cell_that_will_not_decode_fails_the_build_instead_of_publishing_half(
 
 
 def test_the_config_guard_refuses_a_chart_config_patch_while_a_build_runs() -> None:
-    """A build holds the `OchartsService` it was handed and decodes
-    through it for minutes; a `PATCH /config` touching the ocharts slice
-    or `data_root` rebuilds that service and CLOSES the one still in use
-    (and moves where the build is about to publish). Same veto hook, and
-    the same "only patches that would actually rebuild it" narrowness, as
+    """A build decodes through the `OchartsService` it was handed; a `PATCH /config`
+    touching the ocharts slice or `data_root` would rebuild that service, close the one
+    in use and move the output. The same hook as
     `mivnav.features.ocharts.runtime.ocharts_guard`.
 
-    A unit test of the predicate rather than a race against a real 0.4s
-    build — the thing worth pinning is WHICH patches it vetoes, and a
-    timing-dependent version of this would be flaky without testing
-    anything more."""
+    Tests the predicate, because a race against a real 0.4s build would be flaky."""
     from mivnav.features.routing.runtime import routing_guard
 
     from mivnav.config.model import Config

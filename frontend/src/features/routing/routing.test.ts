@@ -130,11 +130,7 @@ describe("planRoute — debug_legs parsing", () => {
     const leg = r.debugLegs![0]!;
     expect(leg.reason).toBe("severed");
     expect(leg.from).toEqual({ lng: 10.5, lat: 55.9 });
-    // A real regression: these two were in the wire payload
-    // (`find_artifact_route_debug`, backend) from the start but never
-    // reached `DebugLeg` at all — `start_snap_m`/`goal_snap_m` were absent
-    // from `planRoute`'s response body type, so they were silently
-    // dropped rather than parsed.
+    // `start_snap_m`/`goal_snap_m` must be parsed through to `DebugLeg`.
     expect(leg.startSnapM).toBe(0);
     expect(leg.goalSnapM).toBeNull();
     expect(leg.constraintRings!.hard![0]![1]).toEqual({ lng: 10.6, lat: 55.9 });

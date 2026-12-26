@@ -1,15 +1,16 @@
-// Anchor watch, the pure half: what the plugin's state MEANS for the chrome
+// Anchor watch, the pure half: what the plugin's state means for the chrome
 // (phase, urgency, the alarm band's words) and the watch circle's geometry.
-// DOM-free so `bun test` covers it. The plugin is the watcher (anchor.md);
-// nothing here decides whether the boat is dragging — SignalK's notification
+// Nothing here decides whether the boat is dragging: SignalK's notification
 // does, so mivnav and the MFD can never disagree.
 
 import type { Anchor, SignalKStatus } from "../../core/signalk";
 import type { Urgency } from "../../core/chrome/registry";
 import type { GeoPoint } from "../../core/chrome/geo";
 
-/** anchor.md Q6 — the alarm radius offered when there is no fix to measure
- * "from here" against. */
+/**
+ * The alarm radius offered when there is no fix to measure "from here"
+ * against.
+ */
 export const DEFAULT_RADIUS_M = 40;
 /** The radius steppers' increment. */
 export const RADIUS_STEP_M = 5;
@@ -75,9 +76,9 @@ export const isAlarming = (a: Anchor | null): boolean => !!a?.alarm && ALARMING.
 
 /**
  * The urgency the plugin's notification asks for. An ACKed alarm drops to
- * `notice`: SignalK keeps it visible but quiet everywhere (Q5), so every
- * device's alarm band clears together instead of each wanting its own ACK.
- * A state change re-arms it server-side and it comes back as `alarm`.
+ * `notice`: SignalK keeps it visible but quiet everywhere, so every device's
+ * alarm band clears together. A state change re-arms it server-side and it
+ * comes back as `alarm`.
  */
 export function anchorUrgency(a: Anchor | null): Urgency {
   const alarm = a?.alarm;

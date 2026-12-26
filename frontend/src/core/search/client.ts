@@ -1,5 +1,5 @@
 // GET /api/search — one query surface across baked ingest sources (POI,
-// osm_world place names, ...) PLUS live AIS targets merged in from SignalK.
+// osm_world place names, ...) plus live AIS targets merged in from SignalK.
 // Rows are distinguished by source/category; see backend/mivnav/api/search.py.
 
 /** One row from the shared index. `category`/`title`/`text`/`lat`/`lon` are
@@ -65,14 +65,11 @@ function approxDistanceM(a: { lng: number; lat: number }, b: { lng: number; lat:
 }
 
 /**
- * "What's charted here?" for a bare map tap — a real reverse-geocode built
- * from the SAME shared index `search()` queries, not a separate lookup: an
- * empty query (`SearchIndex.search`'s own doc — a falsy `query` skips the
- * FTS filter entirely) inside a small bbox around the point, sorted
- * nearest-first, returns whatever POI is actually charted near where a
- * mariner tapped. `null` when nothing is close enough to honestly name, or
- * the request fails — the caller's own coordinate-label fallback covers
- * both, so this never blocks or throws into map-tap latency.
+ * "What's charted here?" for a bare map tap, from the same index `search()`
+ * queries: an empty query (which skips the text filter) inside a small bbox
+ * around the point, sorted nearest-first. `null` when nothing is close enough
+ * to name, or the request fails; the caller then falls back to a coordinate
+ * label, so this never throws into map-tap latency.
  */
 export async function nearestPlace(
   point: { lng: number; lat: number },

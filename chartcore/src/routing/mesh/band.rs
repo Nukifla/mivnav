@@ -98,7 +98,7 @@ pub(super) fn cost(search: &Search, line: &[Bend]) -> f64 {
     line[..line.len() - 1].iter().map(|b| b.leg + turn).sum()
 }
 
-/// `rough`: points, each with the triangle the leg LEAVING it starts in.
+/// `rough`: points, each with the triangle the leg leaving it starts in.
 pub(super) fn pull_tight(search: &Search, rough: Vec<(P, u32)>) -> Vec<Bend> {
     let mut w: Vec<Bend> = rough.into_iter().map(Bend::new).collect();
     for _ in 0..THINNINGS {

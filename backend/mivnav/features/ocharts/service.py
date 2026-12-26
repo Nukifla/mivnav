@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """o-charts serving facade: daemon lifecycle, cell decode, tile cuts.
 
-Selection/cut/coverage-mask/merge live in Rust (chartcore); this module
-keeps daemon lifecycle, RAM caches, and cell enumeration. No filesystem
-writes — decoded cells/tiles live only in process RAM. See
-docs/architecture/ocharts-serving-knobs.md.
+Selection/cut/coverage-mask/merge live in Rust (chartcore); this module keeps daemon
+lifecycle, caches, and cell enumeration. Decoded cells live only in process RAM;
+rendered ``/tiles/all`` tiles are also kept in the encrypted disk cache
+(:mod:`.disk_tiles`).
 """
 
 from __future__ import annotations
@@ -49,34 +49,32 @@ from .warm import PRETILE_PARALLEL_FROM_ZOOM, CellWarmer
 
 log = logging.getLogger(__name__)
 
-# Last-resort bound on cold decodes per tile; see
-# docs/architecture/ocharts-serving-knobs.md for the tuning history (why 48,
-# not 8 or 16). 128 is what the boat runs.
+# Last-resort bound on cold decodes per tile, for cells the zoom gate admitted. Too
+# low loses real chart (a z7 overview can need 36 cells of one national set alone);
+# lower it to cut CPU load.
 DEFAULT_MAX_CELLS_PER_TILE = 128
 MAX_CELLS_PER_TILE = DEFAULT_MAX_CELLS_PER_TILE
 
-# `ocharts.*` config defaults (over_zoom/under_zoom/detail_gap); tuned live,
-# no restart. Selection is anchored to the tile's zoom vs each cell's
-# max_zoom. See docs/architecture/ocharts-serving-knobs.md.
+# `ocharts.*` config defaults (over_zoom/under_zoom/detail_gap), in zooms. Selection
+# is anchored to the tile's zoom vs each cell's max_zoom.
 DEFAULT_OVER_ZOOM = 8
 DEFAULT_UNDER_ZOOM = 2
 DEFAULT_DETAIL_GAP = 1
 
-# Upper bound on zooms finer than the reference the detail fill may reach;
-# must be > over_zoom (#Z5-FRAG, else overview tiles decode far more than
-# SCAMIN shows). See docs/architecture/ocharts-serving-knobs.md.
+# Upper bound on zooms finer than the reference the detail fill may reach. Must be >
+# over_zoom. Unbounded, overview tiles would decode over a hundred harbour cells
+# whose content SCAMIN hides anyway.
 DEFAULT_OVERVIEW_DETAIL_CUTOFF = 10
 
-# Global chart-detail bias `B`: shows iff display_scale_denom(z) <= scamin*B.
-# BOAT-WIDE not per-device — server hard-drops SCAMIN-hidden features off
-# the shared tile. See docs/architecture/ocharts-serving-knobs.md.
+# Global chart-detail bias `B`: a feature shows iff display_scale_denom(z) <=
+# scamin*B. Boat-wide, not per device: the server drops SCAMIN-hidden features off
+# the shared tile.
 DEFAULT_CHART_DETAIL = 1.25
 CHART_DETAIL_MIN = 0.1
 CHART_DETAIL_MAX = 10.0
 
-# SCAMIN turn-on spread `k` about anchor `A` (#qqlzrkkn): `B` shifts every
-# feature's turn-on zoom uniformly, `k` reshapes spacing around `A` instead.
-# See docs/architecture/ocharts-serving-knobs.md.
+# SCAMIN turn-on spread `k` about anchor `A`: `B` shifts every feature's turn-on
+# zoom uniformly, `k` reshapes the spacing around `A` instead.
 DEFAULT_CHART_DETAIL_SPREAD = 0.9
 CHART_DETAIL_SPREAD_MIN = 0.1
 CHART_DETAIL_SPREAD_MAX = 2.0
@@ -84,50 +82,39 @@ DEFAULT_CHART_DETAIL_ANCHOR = 350_000.0
 CHART_DETAIL_ANCHOR_MIN = 1_000.0
 CHART_DETAIL_ANCHOR_MAX = 10_000_000.0
 
-# Bump when chartcore's tile bytes change for the same SENC input; folds
-# into BOTH the RAM cache key and the HTTP ETag (`_ocharts_tile`) — they
-# must move together, and only ever upward. See docs/architecture/tile-schema-version.md.
+# Bump when chartcore's tile bytes change for the same SENC input; folds into both
+# the RAM cache key and the HTTP ETag (`_ocharts_tile`), which must move together,
+# and only ever upward.
 TILE_SCHEMA_VERSION = 44
 
-# Per-tile cut parallelism (#PERF-CHARTCORE): `1` is the exact serial path;
-# `>1` reassembles in the same cell order, so output is byte-identical
-# regardless. See docs/architecture/ocharts-serving-knobs.md.
+# Per-tile cut parallelism: `1` is the serial path; `>1` reassembles in the same
+# cell order, so output is byte-identical. 3 leaves one core of a 4-core Raspberry
+# Pi for oexserverd and the event loop.
 DEFAULT_PARALLELISM = 3
 PARALLELISM_MAX = 16
 
 DEFAULT_CELL_BUDGET = 1024 * 1024 * 1024
 DEFAULT_TILE_BUDGET = 2048 * 1024 * 1024
 # A HazardIndex is just the buffered unsafe-water rings for one cell at one
-# (safety_depth_m, margin_m, air_draft_m) — far lighter than a decoded cell's full
-# feature/attribute model (`chartcore::python::hazard_bytes` vs. `cell_bytes`),
-# so this budget is a fraction of `DEFAULT_CELL_BUDGET`. See `OchartsService.
-# hazards`/`hazard_index` below, and the routing feature's notes
-# ("HazardIndex cache"): `/routing/plan` rebuilt every candidate cell's
-# hazard union on every request, measured as the largest remaining
-# per-request cost (~0.44s/request even with the cell itself warm).
+# (safety_depth_m, margin_m, air_draft_m), far lighter than a decoded cell, so this
+# budget is a fraction of `DEFAULT_CELL_BUDGET`. Without the cache every
+# `/routing/plan` rebuilds each candidate cell's hazard union (~0.4 s per request
+# even with the cells warm).
 DEFAULT_HAZARD_BUDGET = 32 * 1024 * 1024
 
-# What one RAM cache entry costs beyond its value's own size: the key tuple
-# (its version parts shared, see `_shared`), the OrderedDict slot and the
-# `_Entry`. Measured with a synthetic fill of 300k real-shaped `/tiles/all`
-# entries (CPython 3.13, x86-64, ~1 KB tiles): ~0.48 KB of RSS per entry
-# beyond the payload, against ~2.0 KB before the per-entry Event went and
-# the key parts were shared. Charged to every cache's budget so a cache of
-# ~1 KB tiles cannot overshoot it ~2x.
+# What one RAM cache entry costs beyond its value's own size: the key tuple (its
+# version parts shared, see `_shared`), the OrderedDict slot and the `_Entry`. ~0.48
+# KB measured on CPython 3.13, x86-64. Charged to every cache's budget, or a cache
+# of ~1 KB tiles would overshoot it.
 ENTRY_OVERHEAD = 512
 
-# Warm overview cells in background (see .warm); on by default since the
-# boat's server is always-on, mostly idle, and charts are local — only
-# costs idle CPU.
+# Warm overview cells in the background (see .warm): costs only idle CPU.
 DEFAULT_WARM_OVERVIEW = True
 
-# The finest zoom the warmer pre-renders `/tiles/all` for, into the disk
-# tile cache (see .disk_tiles and .warm's pre-render phase). Zoomed-out
-# union tiles are the slow ones cold (z7 4.2 s, z5-6 ~9 s measured on the
-# Pi) while z12+ are ~0.1 s; pre-rendering goes down to z12 too (as the
-# boat ran it) so the first zoom-in to harbour scale is also instant. Done
-# once in idle time and kept across restarts; z12 is ~4x the tiles of z11.
-# None disables pre-rendering (the disk cache still fills from real requests).
+# The finest zoom the warmer pre-renders `/tiles/all` for, into the disk tile cache
+# (see .disk_tiles and .warm). z12 so the first zoom-in to harbour scale is instant
+# too; each further zoom is ~4x the tiles. None disables pre-rendering (the disk
+# cache still fills from real requests).
 DEFAULT_PRETILE_MAX_ZOOM: int | None = 12
 
 
@@ -170,9 +157,10 @@ def _charting_cells(
 
 
 class _SetFacts:
-    """What every tile asks of a set's cells, worked out once per cell list:
-    walking 1,289 cells in Python per tile was most of a cheap tile's cost on
-    the boat. ``cells`` is kept to tell when the set got a new list."""
+    """What every tile asks of a set's cells, worked out once per cell list, since
+    walking a thousand cells in Python per tile is most of a cheap tile's cost.
+    ``cells`` is kept to tell when the set got a new list.
+    """
 
     def __init__(self, cs: OchartsSet) -> None:
         self.cells = cs.cells
@@ -286,8 +274,7 @@ class OchartsService:
         self.chart_detail_spread = chart_detail_spread
         self.chart_detail_anchor = chart_detail_anchor
         self.parallelism = parallelism
-        # Memory admission for cold renders — see .admission for the
-        # incident and the measurements behind it.
+        # Memory admission for cold renders, see .admission.
         self.render_gate = RenderGate(render_budget, admit_timeout)
         # On-disk size per cell path: the render weight's input, stat'ed once.
         self._cell_file_bytes: dict[Path, int] = {}
@@ -300,19 +287,17 @@ class OchartsService:
         self._set_facts: dict[str, _SetFacts] = {}
         # Canonical copies of the version parts every tile key repeats.
         self._key_parts: dict[object, object] = {}
-        # Rendered /tiles/all tiles, persisted across restarts (see
-        # .disk_tiles — including the user's licensing decision). None dir
-        # or a 0 budget disables it; RAM caching is unaffected either way.
-        # It starts locked: the licence check below supplies the
-        # machine-bound key and opens it (see .licence).
+        # Rendered /tiles/all tiles, persisted across restarts (see .disk_tiles).
+        # None dir or a 0 budget disables it; RAM caching is unaffected. It starts
+        # locked: the licence check below opens it (see .licence).
         self.disk_tiles = DiskTileStore(tile_disk_dir, tile_disk_budget if tile_disk_dir else 0)
         self._digests = CellDigests(
             self.disk_tiles,
             self._decode_for_digest,
             repr((TILE_SCHEMA_VERSION, self._s52_source, self._s52.lookup_count if self._s52 else None)),
         )
-        # (set id, sequence) of sets this machine cannot decrypt — kept out
-        # of the union tiles, see .licence.
+        # (set id, sequence) of sets the licence check refused: kept out of the
+        # union tiles, see .licence.
         self._refused: frozenset[tuple[str, int]] = frozenset()
         # set id -> (sequence, has encrypted cells) — see `licensed`.
         self._licensed: dict[str, tuple[int, bool]] = {}
@@ -333,9 +318,9 @@ class OchartsService:
         self._identity: str | None = None
         self._identity_lock = threading.Lock()
         self._daemon_error: str | None = None
-        # Composited tiles' cell-coverage seams can disagree in
-        # generalization; tracked (not fixed) since the real fix costs
-        # per-tile boolean ops on a Pi. See status()["seam_tiles"].
+        # Composited tiles whose cell-coverage seams can disagree in generalization:
+        # counted, not fixed, since the fix would cost boolean ops per tile. See
+        # status()["seam_tiles"].
         self._seam_tiles: set[tuple[str, int, int, int]] = set()
         # Tied to this object's lifetime, not the process's: the service
         # itself is built lazily on first chart request, so warming inherits
@@ -343,19 +328,16 @@ class OchartsService:
         self._warmer = CellWarmer(self) if warm_overview else None
         if self._warmer is not None:
             self._warmer.start()
-        # Only with a disk store: RAM needs no licence check (user,
-        # 2026-11-05). `disk_key_source` is for tests; the real key comes
-        # from the o-charts fingerprint.
+        # Only with a disk store. `disk_key_source` is for tests.
         self._licence: LicenceCheck | None = None
         if self.disk_tiles.configured:
             self._licence = LicenceCheck(self, disk_key_source or self._fingerprint_key)
             self._licence.start()
 
     def close(self) -> None:
-        """Stop the warmer and daemon, and drop the caches.
-
-        Mandatory on supersession/shutdown — an unstopped `oexserverd`
-        subprocess gets orphaned. Idempotent.
+        """Stop the warmer and daemon, and drop the caches. Must be called on
+        supersession/shutdown, or the `oexserverd` subprocess is orphaned.
+        Idempotent.
         """
         if self._licence is not None:
             self._licence.stop()
@@ -396,10 +378,9 @@ class OchartsService:
                         f"oexserverd did not reach running: {self._daemon.last_error()}"
                     )
                 self._daemon_error = None
-                # A restarted daemon may now succeed where a dead one failed;
-                # clear all three caches (cells, tiles, hazards) so
-                # a memoized decode failure doesn't stay a permanent hole even
-                # after recovery.
+                # A restarted daemon may succeed where a dead one failed; clear all
+                # three caches (cells, tiles, hazards) so a memoized decode failure
+                # doesn't outlive the recovery.
                 self.cells.clear_errors()
                 self.tiles.clear_errors()
                 self.hazards.clear_errors()
@@ -410,16 +391,16 @@ class OchartsService:
 
     @contextmanager
     def lend_daemon(self, timeout: float = 60.0) -> Iterator[LentDaemon]:
-        """Stop this service's oexserverd and keep it stopped while the
-        block runs, so another process can run its own.
+        """Stop this service's oexserverd and keep it stopped while the block runs,
+        so another process can run its own.
 
-        oexserverd reads ONE system-wide request FIFO and starting one
-        reaps every other, so a second daemon (a child process decoding
-        cells, say) cannot run beside this one. The lend holds the daemon
-        lock: a decode here that needs the daemon waits until the block
+        oexserverd reads one system-wide request FIFO and starting one reaps every
+        other, so a second daemon cannot run beside this one. The lend holds the
+        daemon lock: a decode here that needs the daemon waits until the block
         exits, and the next one restarts the daemon. Raises
-        :class:`DaemonUnavailable` when the lock is not free within
-        ``timeout`` or the daemon does not stop."""
+        :class:`DaemonUnavailable` when the lock is not free within ``timeout`` or
+        the daemon does not stop.
+        """
         exe = self.daemon_exe()
         if not self._daemon_lock.acquire(timeout=timeout):
             raise DaemonUnavailable(f"the o-charts daemon stayed busy for {timeout:.0f} s")
@@ -462,19 +443,16 @@ class OchartsService:
         return chartcore.get_fingerprint(self.daemon_exe(), str(self.work_dir / "fpr"))
 
     def _fingerprint_key(self) -> bytes:
-        """The disk tile cache key: this machine's o-charts fingerprint."""
+        """The disk tile cache key, bound to this machine."""
         return self.machine_key()
 
     def machine_key(self, purpose: str = TILE_CACHE_PURPOSE) -> bytes:
         """This machine's 32-byte key for ``purpose`` (see
-        :func:`.licence.key_for_identity`) — what plugins seal their own
-        derived chart data with (the routing feature's ``.mivnav``
-        artifacts). Raises when the fingerprint cannot be had (no
-        ``oexserverd``, or it fails).
-
-        The stable identity is remembered once known: it does not change
-        while the process runs (that is what makes it usable as a key),
-        and ``oexserverd -g`` costs a subprocess."""
+        :func:`.licence.key_for_identity`), for sealing derived chart data such as
+        the routing feature's ``.mivnav`` artifacts. Raises when the fingerprint
+        cannot be had (no ``oexserverd``, or it fails). The identity is remembered
+        once known: asking costs a subprocess.
+        """
         with self._identity_lock:
             if self._identity is None:
                 self._identity = machine_identity(*self.fingerprint())
@@ -484,9 +462,10 @@ class OchartsService:
     # -- licence -----------------------------------------------------------
 
     def set_refused(self, refused: frozenset[tuple[str, int]]) -> None:
-        """Leave these (set id, sequence) out of the union tiles — the
-        licence check found this machine cannot decrypt them. Keyed on the
-        sequence: a reinstalled set is back in until the next check."""
+        """Leave these (set id, sequence) out of the union tiles — the licence check
+        refused them. Keyed on the sequence: a reinstalled set is back in until the
+        next check.
+        """
         self._refused = refused
 
     def wait_licence(self, timeout: float | None = None) -> bool:
@@ -565,12 +544,9 @@ class OchartsService:
         margin_m: float,
         air_draft_m: float = 0.0,
     ) -> tuple:
-        """Hazard-cache key: `cell_key` plus the three floats a
-        `HazardIndex` is actually built for — a different draft, margin, or
-        air draft is a genuinely different unsafe-water polygon, not a
-        cache hit on the wrong one. `air_draft_m` defaults to `0.0` (off)
-        so every pre-existing caller that never mentions it keeps hitting
-        the exact same cache entries it always did."""
+        """Hazard-cache key: `cell_key` plus the three floats a `HazardIndex` is
+        built for. `air_draft_m` defaults to `0.0` (off).
+        """
         return (*self.cell_key(cs, cell), safety_depth_m, margin_m, air_draft_m)
 
     def hazard_index(
@@ -582,21 +558,10 @@ class OchartsService:
         air_draft_m: float = 0.0,
     ):
         """The cell's `chartcore.HazardIndex` at `safety_depth_m`/`margin_m`/
-        `air_draft_m` — cached, or built now via `load_cell` (itself cached).
-
-        `mivnav.features.routing.hazards.hazard_indexes_for_line` calls this
-        once per candidate cell per request; before this cache existed that
-        rebuilt the same union from the same decoded cell on EVERY request,
-        measured as the largest remaining per-request cost even with the
-        cell itself warm (~0.44s/request — see `ROUTING_TODO.md`'s
-        "HazardIndex cache" item at the repo root). `None` is a legitimate
-        cached value (a cell with nothing unsafe at this depth/margin/air
-        draft), same "`event.is_set()` marks loaded, not `value is not
-        None`" contract `cache.SingleFlightLRU` already relies on for an
-        empty tile. `air_draft_m=0.0` (the default) means no
-        `BRIDGE`/`CBLOHD` vertical-clearance checking at all — see
-        `chartcore::routing::hazards::build_hazard_index`'s own "Air draft"
-        docs.
+        `air_draft_m`: cached, or built now via `load_cell` (itself cached). `None`
+        is a legitimate cached value: a cell with nothing unsafe. `air_draft_m=0.0`
+        means no `BRIDGE`/`CBLOHD` vertical-clearance checking, see
+        `chartcore::routing::hazards::build_hazard_index`.
         """
 
         def load():
@@ -607,28 +572,20 @@ class OchartsService:
         return self.hazards.get(self.hazard_key(cs, cell, safety_depth_m, margin_m, air_draft_m), load)
 
     def land_hazard_key(self, cs: OchartsSet, cell: CellInfo, margin_m: float) -> tuple:
-        """Land-only-hazard cache key: a `"land_hazard"` tag plus `cell_key`
-        plus `margin_m` — no `safety_depth_m`/`air_draft_m`, unlike
-        `hazard_key`: `chartcore.Cell.land_hazard_index` takes neither (see
-        that method's own docs — `LNDARE`/`UNSARE`/`SLCONS` are gated by
-        neither). Shares the SAME `self.hazards` pool `hazard_index` uses
-        (same value type, same budget, no reason for a separate one) —
-        the `"land_hazard"` tag keeps this from ever colliding with a real
-        `hazard_key` tuple, which always starts with `cell_key`'s own
-        `"cell"` tag instead."""
+        """Land-only-hazard cache key: a `"land_hazard"` tag plus `cell_key` plus
+        `margin_m`. No depth or air draft: `LNDARE`/`SLCONS` depend on
+        neither. The tag keeps it apart from `hazard_key`'s tuples in the shared
+        `self.hazards` pool.
+        """
         return ("land_hazard", *self.cell_key(cs, cell), margin_m)
 
     def land_hazard_index(self, cs: OchartsSet, cell: CellInfo, margin_m: float):
-        """The cell's `chartcore.HazardIndex` from `LNDARE`/`UNSARE`/
-        `SLCONS` ALONE — cached, or built now via `load_cell` (itself
-        cached). For `mivnav.features.routing.hazards.hazard_indexes_for_bbox`
-        to union in WITHOUT ever authority-clipping it — see
-        `chartcore::routing::hazards`' own "Authority-clipping exemption
-        for land" docs for the real bug this exists to close: a coarser
-        chart's correct coastline silently erased along a thin strip
-        wherever a finer chart's coverage overlapped ground that finer
-        chart never itself re-digitized as land. Same "`None` is a
-        legitimate cached value" contract `hazard_index` already has.
+        """The cell's `chartcore.HazardIndex` from `LNDARE`/`SLCONS` alone:
+        cached, or built now via `load_cell`. `hazard_indexes_for_bbox` unions it in
+        without authority-clipping, so a coarser chart's coastline is not erased
+        where a finer chart's coverage overlaps land it did not digitize itself (see
+        `chartcore::routing::hazards`, "Authority-clipping exemption for land").
+        `None` is a legitimate cached value.
         """
 
         def load():
@@ -705,9 +662,9 @@ class OchartsService:
         """Gzipped MVT tile, or None where the set has nothing."""
         if self._warmer is None:
             return self._tile(cs, z, x, y)
-        # Bracket the whole request: the warmer must sit out while one is
-        # *running*, not just after it lands (see CellWarmer._idle_for —
-        # both calls update a counter under a lock the warmer never holds).
+        # Bracket the whole request: the warmer must sit out while one is running,
+        # not just after it lands (see CellWarmer._idle_for — both calls update a
+        # counter under a lock the warmer never holds).
         self._warmer.note_request()
         try:
             return self._tile(cs, z, x, y)
@@ -754,8 +711,8 @@ class OchartsService:
         def load():
             timing.note("render")
             data = self._cut_tile(cs, z, x, y)
-            # Level 1, not 6: the Pi's CPU is the scarce resource here, not
-            # LAN bandwidth (see CLAUDE.md's deployment invariant).
+            # Level 1, not 6: CPU is the scarce resource on a Raspberry Pi, not LAN
+            # bandwidth.
             packed = gzip.compress(data, 1) if data is not None else None
             return packed, len(packed) if packed else 1
 
@@ -772,11 +729,9 @@ class OchartsService:
     def _drop_broken_cells(
         self, items: list[tuple[OchartsSet, CellInfo]]
     ) -> list[tuple[OchartsSet, CellInfo]]:
-        """Exclude cells whose decode is already memoized as failed (#lsyvyxww).
-
-        Without this, PyO3's `?` means one broken cell aborts the whole tile,
-        including unrelated healthy sets. See
-        docs/architecture/ocharts-broken-cell-handling.md.
+        """Exclude cells whose decode is already memoized as failed. An exception
+        from the load callback aborts the whole tile in chartcore, so one broken
+        cell would blank unrelated healthy sets too.
         """
         kept = []
         for cs, c in items:
@@ -797,9 +752,8 @@ class OchartsService:
         default_cs: OchartsSet | None,
         items: list[CellInfo] | list[tuple[OchartsSet, CellInfo]],
     ) -> BaseException:
-        """The memoized error of whichever candidate cell has one (the
-        "every cell is broken" branch). See
-        docs/architecture/ocharts-broken-cell-handling.md.
+        """The memoized error of whichever candidate cell has one, for when every
+        cell is broken.
         """
         for item in items:
             cs, c = item if isinstance(item, tuple) else (default_cs, item)
@@ -832,12 +786,12 @@ class OchartsService:
     def _load_ahead(
         self, pool: list[tuple[OchartsSet, CellInfo]], indices: list[int], held: dict[int, object]
     ) -> None:
-        """Decode the cells a tile is about to load, several at once, into
-        ``held``. chartcore asks for them one by one, and a zoomed-out tile
-        wants hundreds: minutes on the boat with one core busy. Holding them
-        here (the render does anyway) also saves decoding a cell twice when
-        the tile's own cells overflow the cell cache. One that fails is left
-        out: chartcore's own request for it raises the error."""
+        """Decode the cells a tile is about to load, several at once, into ``held``.
+        chartcore asks for them one by one, and a zoomed-out tile wants hundreds.
+        Holding them here (the render does anyway) also saves decoding a cell twice
+        when the tile's own cells overflow the cell cache. One that fails is left
+        out: chartcore's own request for it raises the error.
+        """
 
         def load(i: int) -> None:
             try:
@@ -868,9 +822,8 @@ class OchartsService:
         )
         while True:
             if raw_charting and not charting:
-                # Every cell that would chart this tile is broken; don't let
-                # an empty spec list + claim_allowed=True lie "nothing here".
-                # See docs/architecture/ocharts-broken-cell-handling.md.
+                # Every cell that would chart this tile is broken. An empty spec
+                # list with claim_allowed=True would wrongly say "nothing here".
                 raise self._broken_cell_error(cs, raw_charting)
             specs = [(i, c.scale, c.max_zoom, c.name, c.coverage) for i, c in enumerate(charting)]
             admission = self._admission(charting)
@@ -898,17 +851,16 @@ class OchartsService:
                     admission,
                 )
             except Exception:
-                # Retry once excluding newly-broken cells rather than memoize
-                # this attempt's transient failure as a permanently dead tile.
-                # See docs/architecture/ocharts-broken-cell-handling.md.
+                # Retry once excluding newly-broken cells rather than memoize this
+                # attempt's failure as a permanently dead tile.
                 retried = [c for _, c in self._drop_broken_cells([(cs, c) for c in charting])]
                 if len(retried) == len(charting):
                     raise
                 charting = retried
                 continue
             finally:
-                # Release this attempt's admission (and trim the heap after a
-                # heavy one) on EVERY exit — success, retry, or raise.
+                # Release this attempt's admission (and trim the heap after a heavy
+                # one) on every exit — success, retry, or raise.
                 self._finish_render(admission)
             if overflow is not None:
                 self._log_cap_overflow(z, x, y, *overflow)
@@ -947,10 +899,9 @@ class OchartsService:
                 z, tile_bounds_deg(z, x, y), kept, cap, len(dropped), names,
             )
 
-    # -- union serving (/tiles/all, #qwxtvtwo) ------------------------------
-    # Composites every subscribed set into ONE tile (one source/~64 layers,
-    # not N sets x ~64). On-demand sets only. See
-    # docs/architecture/ocharts-union-tile.md.
+    # -- union serving (/tiles/all) ------------------------------ Composites every
+    # subscribed set into one tile, so the client needs one source and ~64 layers
+    # whatever the number of sets. On-demand sets only.
 
     def union_version(self, free_only: bool = False) -> tuple[tuple[str, int], ...]:
         """(set id, sequence) per o-charts set with cells, in the order the
@@ -973,14 +924,14 @@ class OchartsService:
         return got
 
     def pretile(self, z: int, x: int, y: int) -> None:
-        """Render one `/tiles/all` tile into the disk tile store for the
-        warmer (.warm), without keeping it in the RAM tile cache: a sweep is
-        ~1M tiles that nobody asked for yet (0.4 % were ever hit on the
-        boat), and holding them cost GBs of heap that glibc then could not
-        return. Still single-flight with a user request for the same tile.
+        """Render one `/tiles/all` tile into the disk tile store for the warmer
+        (.warm), without keeping it in the RAM tile cache: a sweep can be a million
+        tiles that nobody asked for yet. Still single-flight with a user request for
+        the same tile.
 
-        Where the warmer renders several tiles at once, each stays on its own
-        thread (same bytes for any ``parallelism``)."""
+        Where the warmer renders several tiles at once, each stays on its own thread
+        (same bytes for any ``parallelism``).
+        """
         self._tile_all(
             z, x, y, retain=False, parallelism=1 if z >= PRETILE_PARALLEL_FROM_ZOOM else None
         )
@@ -1071,10 +1022,11 @@ class OchartsService:
         return self.tiles.get(cache_key, load)
 
     def disk_version(self) -> str:
-        """Directory name in the disk tile cache for the current union
-        tile bytes — see .disk_tiles's "Invalidation". The RAM key's inputs
-        plus what a rebuilt service would change (the selection knobs, the
-        S-52 library), because the disk outlives the service."""
+        """Directory name in the disk tile cache for the current union tile bytes,
+        see .disk_tiles. The RAM key's inputs plus what a rebuilt service would
+        change (the selection knobs, the S-52 library), because the disk outlives
+        the service.
+        """
         return self._disk_digest(self.union_version())
 
     @staticmethod
@@ -1082,8 +1034,8 @@ class OchartsService:
         return tuple((cs.id, cs.sequence) for cs in sets)
 
     def _disk_digest(self, sets_part: object) -> str:
-        # The tuple's shape is the on-disk directory name: changing it
-        # orphans every tile on every boat, so leave it alone.
+        # The tuple's shape is the on-disk directory name: changing it orphans every
+        # stored tile.
         inputs = (
             TILE_SCHEMA_VERSION,
             sets_part,
@@ -1114,15 +1066,16 @@ class OchartsService:
         workers: int = DIGEST_WORKERS,
         digests: bool = True,
     ) -> tuple[str, dict]:
-        """The disk version and its manifest, from one snapshot of the sets
-        — see .disk_tiles's "Carry-over". ``base`` is the version with the
-        sets taken out, plus the one thing every union tile reads from all
-        of them (``set_max_zoom`` in ``_cut_tile_all``).
+        """The disk version and its manifest, from one snapshot of the sets — see
+        .disk_tiles. ``base`` is the version with the sets taken out, plus the one
+        thing every union tile reads from all of them (``set_max_zoom`` in
+        ``_cut_tile_all``).
 
         Decodes the cells whose content digest is not known yet, so background
         threads only. ``complete`` is False when it has no digests, because
         ``stop`` ended it or ``digests`` is off: every cell without one counts
-        as changed."""
+        as changed.
+        """
         tagged = self._tagged_sets()
         version = self._disk_digest(self._version_of([cs for _, cs in tagged]))
         set_max_zoom = max((cs.max_zoom for _, cs in tagged), default=None)
@@ -1202,7 +1155,7 @@ class OchartsService:
             (cs, c) for cs in sets for c in self._facts(cs).charting(z, x, y)
         ]
         pool = self._drop_broken_cells(raw_pool)
-        # No-data only where NO subscribed set's bounds reach the tile.
+        # No-data only where no subscribed set's bounds reach the tile.
         claim_allowed = any(_intersects(self._facts(cs).bounds, bounds) for cs in sets)
         # The real max_zoom over every set reaching this tile, not
         # serve_tile_union's fallback (max native zoom of charting cells).
@@ -1216,7 +1169,7 @@ class OchartsService:
                     if id(c) not in kept
                 )
             if raw_pool and not pool:
-                # See docs/architecture/ocharts-broken-cell-handling.md.
+                # Every candidate cell is broken; see _cut_tile.
                 raise self._broken_cell_error(None, raw_pool)
             specs = [
                 (i, c.scale, c.max_zoom, c.name, c.coverage, tags[cs.id])
@@ -1256,10 +1209,8 @@ class OchartsService:
                     reuse,
                 )
             except Exception:
-                # Like `_cut_tile`: retry once excluding newly-broken cells
-                # rather than mark the whole union permanently dead over one
-                # set's transient failure. See
-                # docs/architecture/ocharts-broken-cell-handling.md.
+                # Like `_cut_tile`: retry once excluding newly-broken cells rather
+                # than mark the whole union dead over one set's transient failure.
                 retried = self._drop_broken_cells(pool)
                 if len(retried) == len(pool):
                     raise
@@ -1267,8 +1218,8 @@ class OchartsService:
                 continue
             finally:
                 held.clear()
-                # Release this attempt's admission (and trim the heap after a
-                # heavy one) on EVERY exit — success, retry, or raise.
+                # Release this attempt's admission (and trim the heap after a heavy
+                # one) on every exit — success, retry, or raise.
                 self._finish_render(admission)
             if overflow is not None:
                 self._log_cap_overflow_union(z, x, y, *overflow)

@@ -1,7 +1,10 @@
 //! Reference-scale cell selection — which cells of a set serve a tile.
 //!
-//! See docs/architecture/cell-selection.md for the two-phase algorithm, the
-//! #vzvprkqo/#ymwnqnmr masking invariants, and the measured bugs they fix.
+//!
+//! Phase 1 takes the cells near the tile's own scale and completes their
+//! coverage from the other scales; phase 2 pulls in finer cells so that detail
+//! does not step at tile edges. [`authority`] then decides which cell charts
+//! each region.
 //!
 //! Generic over [`CoverageLike`] so unit tests drive it with a token fake while
 //! the serve path passes the real [`crate::coverage::Coverage`].
@@ -18,9 +21,9 @@ pub trait CoverageLike {
     fn residual(&self, finer: &[&Self], z: u8, x: u32, y: u32) -> bool
     where
         Self: Sized;
-    /// Is the declaration nothing but the cell's extent rectangle? See
-    /// docs/architecture/cell-selection.md, "a bare extent box is not
-    /// evidence".
+    /// Is the declaration nothing but the cell's extent rectangle? Such a box
+    /// often covers ground the cell does not chart, so it is no evidence
+    /// against a cell that declares real coverage rings.
     fn is_extent_box(&self) -> bool;
 }
 
@@ -36,7 +39,8 @@ impl CoverageLike for Coverage {
     }
 }
 
-/// See docs/architecture/cell-selection.md, "a bare extent box is not evidence".
+/// Did the cell declare only its extent box? See
+/// [`CoverageLike::is_extent_box`].
 fn only_a_box<C: CoverageLike>(cell: &CellDesc<'_, C>) -> bool {
     cell.coverage.is_none_or(|cov| cov.is_extent_box())
 }
@@ -57,7 +61,7 @@ fn evidence_against<'c, C: CoverageLike>(
 
 /// Phase-1 coverage completion: appends `candidates` still charting ground no
 /// kept cell does (rescued if beyond the band). Same evidence rule as
-/// [`authority`]; shared by both Phase-1 branches (#qvpunzlw).
+/// [`authority`]; shared by both phase-1 branches.
 fn complete_coverage<C: CoverageLike>(
     cells: &[CellDesc<'_, C>],
     kept: &mut Vec<usize>,
@@ -107,14 +111,16 @@ pub struct Knobs {
     pub over_zoom: u8,
     pub under_zoom: u8,
     pub detail_gap: u8,
-    /// How many zoom-levels finer than the tile zoom Phase 2 may reach.
-    /// Requires `overview_detail_cutoff > over_zoom`; see
-    /// docs/architecture/cell-selection.md for the z5-explosion rationale.
+    /// How many zoom levels finer than the tile zoom phase 2 may reach.
+    /// Requires `overview_detail_cutoff > over_zoom`. Without this bound an
+    /// overview tile would pull in every harbour cell, whose content SCAMIN
+    /// hides there anyway.
     pub overview_detail_cutoff: u8,
     pub max_cells: usize,
 }
 
-/// The cap bit — for the caller to log. `(name, scale)` of each dropped cell.
+/// Set when the cap trimmed cells, for the caller to log. `(name, scale)` of
+/// each dropped cell.
 pub struct CapOverflow {
     pub rescued: bool,
     pub kept_before_trim: usize,
@@ -128,8 +134,8 @@ pub struct Selection {
     pub kept: Vec<usize>,
     /// Parallel to [`kept`](Self::kept): the cells whose coverage masks
     /// `kept[i]` ([`mask`](super::mask)), as indices into `cells`. Only a
-    /// **strictly finer** kept cell may mask — see
-    /// docs/architecture/cell-selection.md, "`Selection::masks`".
+    /// strictly finer kept cell may mask: peers of equal detail that both
+    /// over-claim would erase each other.
     pub masks: Vec<Vec<usize>>,
     /// SCAMIN reconciliation donor pool, coarse-first; always ⊇ `kept`.
     pub donors: Vec<usize>,
@@ -147,9 +153,9 @@ pub struct Selection {
 /// The tighter cap for rescued (overzoomed-speck) cells.
 pub const MAX_RESCUED_CELLS_PER_TILE: usize = 8;
 
-/// Region authority: finest→coarsest, keep a cell iff no strictly finer kept
-/// cell already charts its ground; coverage-None is kept unconditionally.
-/// Invariants #vzvprkqo and #ymwnqnmr — see docs/architecture/cell-selection.md.
+/// Region authority: finest to coarsest, keep a cell unless strictly finer kept
+/// cells already chart all its ground. A cell without coverage is kept
+/// unconditionally.
 fn authority<'a, C: CoverageLike>(
     cells: &[CellDesc<'a, C>],
     idx: &[usize],
@@ -160,33 +166,26 @@ fn authority<'a, C: CoverageLike>(
     authority_with(cells, idx, |cov, finer| cov.residual(finer, z, x, y))
 }
 
-/// [`authority`]'s tier-ordering / bare-extent-box core, with the residual
-/// test left to the caller — the same rules, decoupled from `(z, x, y)` and
-/// from any particular geometry backend.
+/// [`authority`]'s rules with the residual test left to the caller, so they are
+/// independent of `(z, x, y)` and of the geometry backend.
 ///
-/// `residual(cand, finer)` answers exactly what [`CoverageLike::residual`]
-/// answers, over whatever region the caller is resolving: "does `cand` chart
-/// ground here that none of `finer` charts?". [`authority`] passes the
-/// MVT-tile-quantized test (`coverage_has_residual_in_tile`); the routing
-/// artifact's region-wide pass ([`crate::mivnav::authority::region_authority`],
-/// v3 §3.2) passes a world-space ring-differencing one over its own grid,
-/// which is neither a tile nor pixel-quantized.
+/// `residual(cand, finer)` answers what [`CoverageLike::residual`] answers,
+/// over whatever region the caller is resolving. [`authority`] passes the
+/// tile-quantized test (`coverage_has_residual_in_tile`); the routing
+/// artifact's region-wide pass ([`crate::mivnav::authority::region_authority`])
+/// passes a world-space ring-differencing one over its own grid.
 ///
-/// It exists so those two are the *same* authority rule and not two
-/// implementations that agree by convention: everything this file documents
-/// above — only a strictly finer tier may silence (#vzvprkqo), a bare extent
-/// box is not evidence (#ymwnqnmr), a `coverage is None` cell is kept
-/// unconditionally, and the deterministic finest-first ordering — lives here,
-/// once. The artifact build asserts equality against the tiler by calling
-/// this, not by reimplementing it.
+/// The rules: only a strictly finer tier may silence a cell, a bare extent box
+/// is not evidence, a cell without coverage is always kept, and the order is
+/// finest first and deterministic.
 pub(crate) fn authority_with<'a, C: CoverageLike>(
     cells: &[CellDesc<'a, C>],
     idx: &[usize],
     mut residual: impl FnMut(&C, &[&C]) -> bool,
 ) -> (Vec<usize>, Vec<usize>) {
     let mut ordered = idx.to_vec();
-    // finest first; scale/name only make output order deterministic — within
-    // one max_zoom they no longer decide who masks whom (see tier loop below).
+    // finest first; scale/name only make output order deterministic: within one
+    // max_zoom they do not decide who masks whom (see tier loop below).
     ordered.sort_by(|&a, &b| {
         let (ca, cb) = (&cells[a], &cells[b]);
         cb.max_zoom
@@ -253,8 +252,8 @@ pub fn select<'a, C: CoverageLike>(
     let band_bottom = z as i32 - k.under_zoom as i32;
 
     // Phase 1: primary band, then complete coverage from out-of-band. The
-    // coarse (under_zoom) edge binds only cells WITH coverage — a coverage-None
-    // cell can't be re-added by residual, so it must never fall out for being
+    // coarse (under_zoom) edge binds only cells with coverage: a coverage-None
+    // cell can't be re-added by residual, so it must not fall out for being
     // coarse.
     let in_band: Vec<usize> = (0..n)
         .filter(|&i| {
@@ -263,9 +262,9 @@ pub fn select<'a, C: CoverageLike>(
         })
         .collect();
 
-    // NOTHING in-band (distinct from `rescued`, which also fires when a coarser
-    // cell is pulled to complete an otherwise-populated band). Phase 2 and the
-    // tighter cap key on THIS — see docs/architecture/cell-selection.md.
+    // Nothing in band (distinct from `rescued`, which also fires when a coarser
+    // cell is pulled to complete an otherwise populated band). Phase 2 and the
+    // tighter cap key on this.
     let whole_tile_rescue = in_band.is_empty();
 
     let mut rescued;
@@ -292,9 +291,9 @@ pub fn select<'a, C: CoverageLike>(
         });
         rescued |= complete_coverage(cells, &mut kept, out, z, x, y);
     } else {
-        // Nothing in band: serve ONE tier, overzoomed — nearest the reference
-        // zoom (#qvpunzlw), not coarsest-present (that throws away the finest
-        // chart when zooming IN empties the band). See docs/architecture/cell-selection.md.
+        // Nothing in band: serve one tier, overzoomed. Take the one nearest the
+        // reference zoom, not the coarsest present, which would throw away the
+        // finest chart when zooming in empties the band.
         let key = |i: usize| {
             (
                 (i32::from(cells[i].max_zoom) - i32::from(z)).abs(),
@@ -307,9 +306,8 @@ pub fn select<'a, C: CoverageLike>(
         kept = k1;
         redundant = r1;
         rescued = true;
-        // Complete coverage from strictly COARSER tiers: needed now that this
-        // branch may pick the finest tier present, not always the coarsest —
-        // see docs/architecture/cell-selection.md ("whole_tile_rescue and #qvpunzlw").
+        // Complete coverage from strictly coarser tiers: the chosen tier may be
+        // the finest present, which can stop at a cell boundary.
         let chosen = cells[band[0]].max_zoom;
         let mut coarser: Vec<usize> = (0..n)
             .filter(|&i| cells[i].max_zoom < chosen && cells[i].coverage.is_some())
@@ -325,17 +323,18 @@ pub fn select<'a, C: CoverageLike>(
     }
     // Coverage is now complete: union(kept) == union(charting).
 
-    // Phase 2: equalize detail (the staircase killer). Runs whenever the band
-    // has a reference (`!whole_tile_rescue`) — NOT gated on `rescued`, see
-    // docs/architecture/cell-selection.md.
+    // Phase 2: equalize detail, so that neighbouring tiles do not step between
+    // scales. Runs whenever the band has a reference (`!whole_tile_rescue`),
+    // also when `rescued`: gating on that would make tiles disagree at a shared
+    // edge.
     if !whole_tile_rescue {
         let kept_set: std::collections::HashSet<usize> = kept.iter().copied().collect();
         let mut finer: Vec<usize> = (0..n)
             .filter(|&i| {
                 let mz = cells[i].max_zoom as i32;
                 mz > band_top
-                    // pull a detail cell only within its own serving band —
-                    // beyond it content is SCAMIN-hidden (the z5 explosion)
+                    // pull a detail cell only within its own serving band;
+                    // beyond it its content is SCAMIN-hidden
                     && mz <= z as i32 + k.overview_detail_cutoff as i32
                     && !kept_set.contains(&i)
                     && cells[i].coverage.is_some()
@@ -350,14 +349,14 @@ pub fn select<'a, C: CoverageLike>(
                 .then(ca.scale.cmp(&cb.scale))
                 .then(ca.name.cmp(cb.name))
         });
-        // NO per-tile count cap here — capping by count would drop different
-        // cells on adjacent tiles and reopen the seam; `max_cells` below is the
-        // real cap. See docs/architecture/cell-selection.md ("Phase 2's anchor").
+        // No per-tile count cap here: capping by count would drop different
+        // cells on adjacent tiles and open a seam. `max_cells` below is the
+        // real cap.
         for i in finer {
             let fmz = cells[i].max_zoom as i32;
-            // Anchor = kept cells within detail_gap of THIS candidate's zoom,
-            // not a per-tile reference — see docs/architecture/cell-selection.md.
-            // Empty anchor means "charts anything" (true), admitting the coarsest tier first.
+            // Anchor = kept cells within detail_gap of this candidate's zoom,
+            // not a per-tile reference. An empty anchor means "charts
+            // anything", which admits the coarsest tier first.
             let anchor: Vec<(&C, bool)> = kept
                 .iter()
                 .filter_map(|&j| {
@@ -382,9 +381,9 @@ pub fn select<'a, C: CoverageLike>(
     let (mut kept, red2) = authority(cells, &kept, z, x, y);
     redundant.extend(red2);
 
-    // Tighter cap only for the genuine speck case (no band reference): a tile
-    // with an in-band reference keeps the full `max_cells` so Phase 2's
-    // legitimately-pulled detail is not trimmed back into a seam.
+    // Tighter cap only when the band had no reference: a tile with an in-band
+    // reference keeps the full `max_cells` so phase 2's detail is not trimmed
+    // back into a seam.
     let cap = if whole_tile_rescue {
         MAX_RESCUED_CELLS_PER_TILE
     } else {
@@ -405,8 +404,8 @@ pub fn select<'a, C: CoverageLike>(
         let kept_before_trim = kept.len();
         let dropped_by_cap = kept.split_off(cap);
         overflow = Some(CapOverflow {
-            // benign (debug log) only for the speck case; overflowing WITH a
-            // band reference drops authoritative chart and must log loud
+            // expected without a band reference (debug log); overflowing with
+            // one drops authoritative chart and must be logged as a warning
             rescued: whole_tile_rescue,
             kept_before_trim,
             cap,
@@ -476,15 +475,13 @@ mod tests {
     use super::*;
     use std::collections::{HashMap, HashSet};
 
-    /// A token coverage: each tile maps to a set of opaque region tokens. `full`
-    /// tiles cover the sentinel `*` (masks anything under them). Mirrors the old
-    /// Python `_FakeCoverage`.
+    /// A token coverage: each tile maps to a set of opaque region tokens.
+    /// `full` tiles cover the sentinel `*` (masks anything under them).
     struct Fake {
         full: HashSet<(u8, u32, u32)>,
         regions: HashMap<(u8, u32, u32), HashSet<&'static str>>,
-        /// The cell declared nothing but its extent rectangle — see
-        /// [`CoverageLike::is_extent_box`]. Off unless a test says otherwise,
-        /// so every pre-existing case still reads as a real ring declaration.
+        /// The cell declared nothing but its extent rectangle, see
+        /// [`CoverageLike::is_extent_box`].
         boxed: bool,
     }
     impl Fake {
@@ -576,8 +573,8 @@ mod tests {
     fn reference_scale_removes_the_detail_staircase() {
         // ES (native 15) and SRJE (native 16) chart disjoint adjacent ground;
         // OSRON (native 9) blankets both. At z11 over_zoom=4 the finer SRJE is
-        // just out of band — the old gate stranded it and its region fell to
-        // OSRON's overview. Phase 2 must pull it.
+        // just out of band, so without phase 2 its region would fall to OSRON's
+        // overview.
         let es_c = Fake::regions(TILE, &["es"]);
         let srje_c = Fake::regions(TILE, &["srje"]);
         let osron_c = Fake::regions(TILE, &["es", "srje", "rest"]);
@@ -594,7 +591,7 @@ mod tests {
             "SRJE must be pulled so its region shows 1:14k, not OSRON's overview"
         );
 
-        // detail_gap huge → OSRON counts as adequate → staircase returns.
+        // detail_gap huge → OSRON counts as adequate → SRJE is not pulled.
         let flat = select(
             &cells,
             Z,
@@ -610,13 +607,12 @@ mod tests {
 
     #[test]
     fn detail_fill_is_not_count_capped_so_neighbours_agree() {
-        // The tile-edge seam: a tile with MANY finer cells, each charting distinct
-        // ground, must keep ALL of them — not a fixed subset. A per-tile count cap
-        // drops authoritative detail by sort order, and an adjacent tile with a
-        // different count drops DIFFERENT cells, so the same water is fine on one
-        // side of the edge and coarse on the other. z10 → band_top 14; the harbour
-        // cells (native 15) are out of band, pulled by Phase 2. A FULL coarse cell
-        // (native 12) blankets the tile so none are added in Phase 1 completion.
+        // A tile with many finer cells, each charting distinct ground, must
+        // keep all of them. A per-tile count cap would drop detail by sort
+        // order, and an adjacent tile with a different count would drop
+        // different cells. z10 → band_top 14; the harbour cells (native 15) are
+        // out of band, pulled by phase 2. A full coarse cell (native 12)
+        // blankets the tile so none are added in phase 1 completion.
         let full_c = Fake::full((10, 100, 100));
         let hs: Vec<Fake> = (0..6)
             .map(|i| {
@@ -645,16 +641,10 @@ mod tests {
         }
     }
 
-    /// Zooming IN must never hand back a COARSER chart (#qvpunzlw). Past the
-    /// `under_zoom` edge of the finest cell that exists here, the primary band
-    /// empties and one tier is served overzoomed; that tier has to be the one
-    /// NEAREST the zoom, not the coarsest present, or the step from "in band"
-    /// to "out of band" swaps the 1:180k cell for the 1:1.5M general chart.
-    ///
-    /// Measured on the real DE/NL/DK union at 4.5E 53.5N with the boat's own
-    /// knobs (`under_zoom = 2`): z14 served DE2NO000 (max_zoom 12) and z15 —
-    /// one zoom further in — served DE1NO000 (max_zoom 9). Across a 50-point
-    /// grid over the same union, 11 points had such a step; after the fix, none.
+    /// Zooming in must never hand back a coarser chart. Past the `under_zoom`
+    /// edge of the finest cell that exists here, the primary band empties and
+    /// one tier is served overzoomed; it has to be the one nearest the zoom,
+    /// not the coarsest present.
     #[test]
     fn zooming_in_past_the_band_keeps_the_finest_chart_not_the_coarsest() {
         // full at both zooms under test, so only the band rule differs
@@ -688,14 +678,10 @@ mod tests {
         assert!(out.rescued, "it is overzoomed beyond the band");
     }
 
-    /// …and it must not open a hole doing it. The tier nearest `z` past the
-    /// band's coarse edge is the FINEST present — the one most likely to stop at
-    /// a cell boundary — so the whole-tile-rescue branch now completes coverage
-    /// from strictly coarser tiers, which it never had to when it always chose
-    /// the blanket overview. Without it this tile keeps FINE alone, paints
-    /// nothing east of it, and (being `rescued`, so not claiming no-data) serves
-    /// that half as unpainted basemap — ymwnqnmr's failure class by another
-    /// route.
+    /// ...and it must not open a hole doing it. The tier nearest `z` past the
+    /// band's coarse edge is the finest present, the one most likely to stop at
+    /// a cell boundary, so the rescue completes coverage from strictly coarser
+    /// tiers. Otherwise nothing would be painted east of FINE.
     #[test]
     fn zooming_in_past_the_band_still_completes_coverage() {
         let tile = (15, X, Y);
@@ -716,12 +702,9 @@ mod tests {
         );
     }
 
-    /// The other reason the band empties — every cell too FINE — still wants the
-    /// COARSEST tier, and nearest-to-`z` gives it unchanged: at a true overview
-    /// zoom every candidate sits above `z`, so the smallest `|max_zoom − z|` is
-    /// the coarsest one. This is the low-zoom rescue / coarsest-cell exemption
-    /// the branch has always implemented, pinned so the #qvpunzlw fix cannot
-    /// quietly invert it.
+    /// When the band empties because every cell is too fine, the tier nearest
+    /// `z` is the coarsest one: at an overview zoom every candidate sits above
+    /// `z`.
     #[test]
     fn a_true_overview_zoom_still_serves_the_coarsest_tier() {
         let overview_c = Fake::full((2, 1, 1));
@@ -735,25 +718,19 @@ mod tests {
         let sel = select(&cells, 2, 1, 1, &knobs());
         assert_eq!(names(&sel, &cells), HashSet::from(["OVERVIEW"]));
         assert!(sel.rescued);
-        // and the new completion pass is a no-op here: the chosen tier IS the
-        // coarsest, so it has no strictly-coarser candidate to pull, which is
-        // what keeps this branch clear of the z5 cell explosion.
+        // the completion pass is a no-op here: the chosen tier is the coarsest,
+        // so there is no strictly coarser candidate to pull
         assert_eq!(sel.kept.len(), 1);
     }
 
     #[test]
     fn detail_fill_survives_a_coverage_completion_rescue() {
-        // The per-tile seam bug: with a narrow under_zoom the coarse overview
-        // (OSRON) is out of band, so a tile that needs it to complete coverage
-        // (a "corner" only OSRON charts) marks `rescued` — and the old code gated
-        // Phase 2 on `!rescued`, so the detail pass was skipped and FINE's ground
-        // ("a", in-band covered only by OSRON's overview) collapsed to 1:1.5M. A
-        // neighbouring tile WITHOUT that corner kept `rescued=false`, ran Phase 2
-        // and showed FINE — the two tiles disagreeing at their shared edge.
-        //
-        // Phase 2 now runs whenever the band has a reference, so FINE is pulled
-        // here too: the tile is `rescued` (OSRON overzoomed for the corner) AND
-        // fully detailed. z11, under_zoom 1 → OSRON (native 9) is out of band.
+        // With a narrow under_zoom the coarse overview (OSRON) is out of band,
+        // so a tile that needs it to complete coverage (a "corner" only OSRON
+        // charts) is `rescued`. Phase 2 must still run and pull FINE; otherwise
+        // a neighbouring tile without that corner would show FINE and this one
+        // 1:1.5M at their shared edge. z11, under_zoom 1 → OSRON (native 9) is
+        // out of band.
         let mid_c = Fake::regions(TILE, &["b"]);
         let fine_c = Fake::regions(TILE, &["a"]);
         let osron_c = Fake::regions(TILE, &["a", "b", "corner"]);
@@ -809,9 +786,8 @@ mod tests {
     #[test]
     fn rescue_takes_only_the_nearest_tier_capped() {
         // z8: a 1:90k coastal (native 13) and 20 harbour plans (native 16), all
-        // out of band, all too FINE — so the tier nearest z IS the coarsest one
-        // and the rescue takes the coastal only (#qvpunzlw kept this arm as it
-        // was; the arm it changed is the one where every cell is too COARSE).
+        // out of band, all too fine, so the tier nearest z is the coarsest one
+        // and the rescue takes the coastal only.
         let coastal_c = Fake::regions((8, 137, 80), &["c"]);
         // each plan charts its own ground (distinct token) → all authoritative,
         // so the rescue cap — not mutual masking — is what bounds them
@@ -900,7 +876,7 @@ mod tests {
             names(&select(&cells, 16, 1, 1, &knobs()), &cells),
             HashSet::from(["GEN", "HARB"])
         );
-        // and a coverage-None cell finer than the reach is not served (old gate).
+        // and a coverage-None cell finer than the reach is not served.
         let cells2: [CellDesc<Fake>; 1] = [CellDesc {
             scale: 4_000,
             max_zoom: 16,
@@ -913,14 +889,11 @@ mod tests {
 
     #[test]
     fn overview_detail_cutoff_bounds_the_z5_explosion() {
-        // #Z5-FRAG: at overview zoom a single coarse cell blankets the tile, but
-        // ~120 fine harbour plans (max_zoom 16, ~11 levels above z5's band_top)
-        // each chart distinct ground. Phase 2's detail-equalization pulled EVERY
-        // one — their content is SCAMIN-hidden at z5, so decoding them is wasted
-        // Pi CPU and it blows past max_cells, reopening holes. The upper bound
-        // (`overview_detail_cutoff`) must exclude them: with the default the
-        // tile keeps only the coarse overview; with the cutoff disabled it
-        // reproduces the ~121-cell blow-up.
+        // At overview zoom a single coarse cell blankets the tile, but N
+        // harbour plans (max_zoom 16) each chart distinct ground. Their content
+        // is SCAMIN-hidden at z5, so pulling them would waste decoding and blow
+        // past max_cells. `overview_detail_cutoff` must exclude them; with the
+        // cutoff disabled all are pulled.
         const N: usize = 120;
         let z: u8 = 5;
         let (tx, ty) = (16u32, 10u32);
@@ -943,10 +916,8 @@ mod tests {
             });
         }
 
-        // Default cutoff (6): band_top = z+over_zoom = 9; harbours (max_zoom 16)
-        // exceed z+cutoff = 11, so Phase 2 excludes them. Only the coarse
-        // overview survives — no hole, its full coverage already blankets the
-        // tile and the harbour content is SCAMIN-hidden at z5 anyway.
+        // Default cutoff (6): harbours (max_zoom 16) exceed z+cutoff = 11, so
+        // phase 2 excludes them. The coarse overview already blankets the tile.
         let sel = select(&cells, z, tx, ty, &knobs());
         assert_eq!(
             names(&sel, &cells),
@@ -975,16 +946,14 @@ mod tests {
         );
     }
 
-    /// #ymwnqnmr, union tile 8/137/81 (Baltic): a freenauticalchart German
-    /// 1:90k cell declares one extent RECTANGLE and charts only the German
-    /// side of the DE/DK boundary; the o-charts Danish 1:180k cell beside it
-    /// declares an 802-point ring and charts the Danish side. Strictly finer,
-    /// the box both silenced and masked the ring cell, and the water it charts
-    /// went unpainted.
+    /// A strictly finer cell declares only its extent rectangle and charts just
+    /// its own side of a border; the coarser cell beside it declares a real
+    /// ring and charts the other side. The box must neither silence nor mask
+    /// the ring cell, or the water it charts goes unpainted.
     ///
-    /// `Fake::full(..).as_box()` is that claim in its strongest form: it
-    /// blankets the tile (so `residual` short-circuits) *and* declares nothing
-    /// but a box. The ring cell must survive it, kept AND unmasked.
+    /// `Fake::full(..).as_box()` is the strongest form of that claim: it
+    /// blankets the tile (so `residual` short-circuits) and declares nothing
+    /// but a box.
     #[test]
     fn a_bare_extent_box_neither_silences_nor_masks_a_ring_cell() {
         let boxy = Fake::full(TILE).as_box();
@@ -1015,12 +984,10 @@ mod tests {
         );
     }
 
-    /// The other half of the rule, and the one that keeps [`super::mask`]'s
-    /// reason for existing: a producer that declares only rectangles (all 314
-    /// freenauticalchart German cells do) still has a scale ladder, and its
-    /// finer cell still supersedes its coarser one over the same box. Without
-    /// this, one 1:180k overview would draw its contours under four 1:90k
-    /// cells — the doubling the mask module exists to remove.
+    /// The other half of the rule: among cells that declare only rectangles (as
+    /// all freenauticalchart German cells do) a finer cell still supersedes a
+    /// coarser one over the same box. Otherwise a 1:180k overview would draw
+    /// its contours under the 1:90k cells.
     #[test]
     fn a_bare_extent_box_still_masks_another_bare_extent_box() {
         let fine = Fake::full(TILE).as_box();
@@ -1030,7 +997,7 @@ mod tests {
             desc("BOX_FINE", 13, 90_000, &fine),
         ];
         let sel = select(&cells, Z, X, Y, &knobs());
-        // silenced outright by the blanketing finer box — unchanged behaviour
+        // silenced outright by the blanketing finer box
         assert_eq!(names(&sel, &cells), HashSet::from(["BOX_FINE"]));
 
         // and where it does survive, it is still masked
@@ -1052,12 +1019,12 @@ mod tests {
                 .map(|&j| cells[j].name)
                 .collect::<Vec<_>>(),
             vec!["BOX_FINE"],
-            "box-against-box masking is load-bearing and must not change"
+            "a finer box still masks a coarser box"
         );
     }
 
-    /// A ring cell masking a box cell is untouched: the informative claim is
-    /// the one that gets to delete chart, in whichever direction it points.
+    /// A ring cell masks a box cell: the more informative claim decides, in
+    /// whichever direction it points.
     #[test]
     fn a_ring_cell_still_masks_a_bare_extent_box() {
         let coarse = Fake::regions(TILE, &["a", "elsewhere"]).as_box();
@@ -1083,19 +1050,14 @@ mod tests {
 
     #[test]
     fn an_equally_detailed_cell_never_silences_its_peers() {
-        // #vzvprkqo, union tile 7/66/40 (German Bight): the freenautical German
-        // 1:180k overview declares its coverage as one extent rectangle over the
-        // whole tile while its geometry stops at the DE/DK boundary. It shares
-        // `max_zoom` with the three o-charts 1:180k cells that DO chart the
-        // Danish half, and — sorting first on the old `name asc` tiebreak — it
-        // swallowed all three, leaving an unpainted diagonal slice.
+        // A 1:180k overview declares its extent rectangle over the whole tile
+        // while its geometry stops at a border. It shares `max_zoom` with other
+        // cells that do chart the far side, and must not silence them.
         //
         // `Fake::full` is that over-claim in its strongest form (it covers the
-        // sentinel `*`, so `residual` short-circuits to false for anything under
-        // it). The peers must survive it, and — the point of the second run —
-        // the answer must not depend on which name sorts first. A fix that
-        // merely flipped the tiebreak would pass the first assertion and fail
-        // the second.
+        // sentinel `*`, so `residual` is false for anything under it). The
+        // second run swaps the names: the answer must not depend on which sorts
+        // first.
         let over_claim = Fake::full(TILE);
         let dk: Vec<Fake> = (0..3)
             .map(|i| {
@@ -1125,9 +1087,9 @@ mod tests {
             );
         }
 
-        // The rule is about EQUAL detail only: a strictly finer full cell still
-        // silences a coarser one (`a_finer_full_cell_silences_all_coarser`), and
-        // so does a finer one inside the same tier's scale band.
+        // The rule is about equal detail only: a strictly finer full cell still
+        // silences a coarser one (`a_finer_full_cell_silences_all_coarser`),
+        // and so does a finer one inside the same tier's scale band.
         let coarse = Fake::regions(TILE, &["c"]);
         let cells = [
             desc("FINE_FULL", 15, 22_000, &over_claim),
@@ -1141,12 +1103,10 @@ mod tests {
 
     #[test]
     fn masks_carry_only_strictly_finer_cells() {
-        // The second half of the equal-detail rule (#vzvprkqo): keeping the
-        // peers is not enough if they may still MASK each other, because both
-        // sides of the 7/66/40 seam over-claim coverage — restoring the o-charts
-        // cells while letting them mask simply moved the hole onto the German
-        // cell's geometry instead. `masks[i]` must therefore exclude every
-        // same-`max_zoom` peer and keep every strictly finer kept cell.
+        // Keeping equal-detail peers is not enough if they may still mask each
+        // other, because both sides of a border can over-claim coverage.
+        // `masks[i]` must exclude every same-`max_zoom` peer and keep every
+        // strictly finer kept cell.
         let a_c = Fake::regions(TILE, &["a"]);
         let b_c = Fake::regions(TILE, &["b"]);
         let fine_c = Fake::regions(TILE, &["f"]);

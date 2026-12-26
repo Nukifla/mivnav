@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""mivport LIVE: every mivport place in the world while the boat is online,
-the way the mivport web client sees it — cut per viewport tile from
-mivport's own ``GET /v1/places?bbox=`` and held only in RAM, never on disk.
+"""mivport live: every mivport place in the world while the boat is online, the way the
+mivport web client sees it — cut per viewport tile from mivport's own ``GET
+/v1/places?bbox=`` and held only in RAM, never on disk.
 
 Switched on boat-wide by ``Config.mivport.live``. Each tile the map asks for
 is one bbox query (mivport orders it by kind, so a capped answer keeps the

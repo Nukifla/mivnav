@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """A SignalK v1 delta stream, faked, on its own thread.
 
-Real sockets on a real loopback port, because the whole point of moving
-the connection server-side is the connection: a test double injected at
-`SignalKService(connect=…)` would prove the bookkeeping and skip the part
-that can actually be wrong. It counts sessions, which is how "one upstream
-connection serves N clients" is stated as an assertion.
-"""
+Real sockets on a real loopback port, because a double injected at
+`SignalKService(connect=…)` would skip the connection itself, the part that can be
+wrong. It counts sessions, so a test can assert that one upstream connection serves N
+clients. """
 
 from __future__ import annotations
 

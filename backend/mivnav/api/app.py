@@ -40,18 +40,13 @@ from mivnav.system import current_version
 
 log = logging.getLogger(__name__)
 
-# Our own INFO lines (pre-render progress, disk cache wipes, the licence
-# check, heap trims) to stderr, i.e. the journal on the Pi. Nothing else
-# configures logging (uvicorn's config names only its own loggers, which do
-# not propagate), and without a handler Python drops everything below
-# WARNING (logging.lastResort) — the disk cache was wiped on every restart
-# for days, logging why each time, and none of it was ever visible.
+# Our own INFO lines to stderr, i.e. the journal. Nothing else configures logging
+# (uvicorn names only its own loggers), and without a handler Python drops
+# everything below WARNING.
 #
-# On the root logger, not on `mivnav`: plugins load as `mivnav_plugin_<name>`
-# (see mivnav.plugins), outside the `mivnav` tree, so a handler there left
-# every plugin's INFO line silent on the Pi. Root goes to INFO so those
-# loggers' records exist at all; the filter keeps other libraries (httpx
-# logs every request at INFO) at WARNING.
+# On the root logger, because plugins load as `mivnav_plugin_<name>`, outside the
+# `mivnav` tree. The filter keeps other libraries (httpx logs every request at INFO)
+# at WARNING.
 
 
 def _ours_or_warning(record: logging.LogRecord) -> bool:
@@ -68,18 +63,19 @@ if not any(getattr(h, "_mivnav", False) for h in _root_log.handlers):
     if _root_log.level > logging.INFO:
         _root_log.setLevel(logging.INFO)
 
-# Routes GDAL's error output through our own logging (see
-# docs/architecture/api-app-composition.md) — mostly GEOS topology noise
-# from the tile mask's rect clipping, which is repaired and retried.
+# Routes GDAL's error output through our own logging. The handler is process-global,
+# so the app installs it, not the library.
 chartcore.install_gdal_log()
 
 
 @asynccontextmanager
 async def _lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
-    """Start the nav watcher, collision publisher, dataset scheduler and o-charts update loop, stop
-    them on exit. See
-    docs/architecture/api-app-composition.md for Runtime-ownership and
-    mounted-lifespan rules."""
+    """Start the nav watcher, collision publisher, dataset scheduler and o-charts
+    update loop; stop them on exit.
+
+    Starlette does not run a mounted sub-app's lifespan, so only one of `app` and
+    `served_app` runs this. A test's overridden Runtime is used but not closed.
+    """
     override = fastapi_app.dependency_overrides.get(get_runtime)
     runtime = override() if override is not None else get_runtime()
     owns_runtime = override is None
@@ -133,26 +129,25 @@ async def _lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="mivnav", lifespan=_lifespan)
 app.include_router(charts_router)
 app.include_router(config_router)
-# Every registered feature mounts all of its routers via one loop over
-# FEATURES; see docs/architecture/api-app-composition.md.
+# Every registered feature mounts all of its routers here.
 for _feature in FEATURES:
     # A plugin's routes answer 404 while it is switched off (mivnav.plugins).
     _gate = plugin_gate(_feature.id)
     for _router in _feature.routers:
         app.include_router(_router, dependencies=[_gate] if _gate is not None else None)
-# Unified data-layer status surface (M-DATA-1); see mivnav.api.providers.
+# Status of every data source; see mivnav.api.providers.
 app.include_router(providers_router)
 # Installed plugins and their on/off switch (Settings → Plugins).
 app.include_router(plugins_router)
-# Generic declared-dataset API (M-DATA-3's follow-on) — the only way to
-# declare/trigger a POI or satellite bake; see mivnav.api.datasets.
+# Declared datasets: the only way to declare or trigger a bake; see
+# mivnav.api.datasets.
 app.include_router(datasets_router)
 app.include_router(regions_router)
 # Whole-disk storage breakdown (datasets + everything else); see mivnav.api.storage.
 app.include_router(storage_router)
 # Remaining shared, non-feature ingest helper: GET /ingest/countries.
 app.include_router(ingest_router)
-# Shared search index (M-DATA-4 groundwork); see mivnav.search.index.
+# Shared search index; see mivnav.search.index.
 app.include_router(search_router)
 # The server's own version and release updates; see mivnav.api.system.
 app.include_router(system_router)
@@ -160,13 +155,12 @@ app.include_router(system_router)
 app.include_router(signalk_router)
 # The last hour of the dashboard's values; see mivnav.api.values.
 app.include_router(values_router)
-# Autopilot and sailing routes (route.routes) mount via the FEATURES loop
-# above like every other feature — not listed separately here.
 
 class _GZipMiddleware(GZipMiddleware):
-    """gzip, honouring ``Accept-Encoding`` q-values — the stdlib middleware
-    misreads ``gzip;q=0`` as acceptance, which would double-encode an
-    already-gzip chart tile. See docs/architecture/api-app-composition.md."""
+    """gzip, honouring ``Accept-Encoding`` q-values: the stock middleware reads
+    ``gzip;q=0`` as acceptance, which would double-encode an already-gzip chart
+    tile.
+    """
 
     def __init__(self, app: ASGIApp, minimum_size: int = 500) -> None:
         super().__init__(app, minimum_size=minimum_size)
@@ -180,9 +174,8 @@ class _GZipMiddleware(GZipMiddleware):
         await super().__call__(scope, receive, send)
 
 
-# Compresses text/JSON responses over the Pi->client network; the already-
-# compressed .om range bodies opt out via Content-Encoding: identity (see
-# docs/architecture/api-app-composition.md).
+# Compresses text/JSON responses. Responses that set Content-Encoding themselves
+# (chart tiles) pass through.
 app.add_middleware(_GZipMiddleware, minimum_size=500)
 
 # Frontend dev server (vite) origin. The vite proxy makes this mostly
@@ -203,10 +196,8 @@ def healthz() -> dict[str, str]:
     return {"status": "ok", "version": current_version()}
 
 
-# --- The served app: the API under /api + the built SPA at / --------------
-# One process serves both: the API mounted at /api, the built frontend at
-# /. See docs/architecture/api-app-composition.md for the mounted-lifespan
-# and dev/prod prefix-parity rationale.
+# --- The served app: the API under /api + the built SPA at / -------------- One
+# process serves both. The vite dev proxy uses the same /api prefix.
 _DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 
 

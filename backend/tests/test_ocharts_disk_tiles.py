@@ -19,7 +19,7 @@ from mivnav.features.ocharts.service import OchartsService
 from mivnav.features.ocharts.sets import CellInfo, OchartsSet
 from mivnav.features.ocharts.warm import PRETILE_MIN_ZOOM, CellWarmer
 
-#: Stands in for the machine-bound key (see test_ocharts_licence.py).
+#: Stands in for the system-bound key (see test_ocharts_licence.py).
 KEY = bytes(range(32))
 #: Every sealed file: 4-byte magic + 12-byte nonce + 16-byte tag.
 SEAL_OVERHEAD = 32
@@ -117,8 +117,8 @@ def test_a_restarted_service_serves_from_disk_without_rendering(tmp_path: Path) 
 
 
 def test_pre_rendering_fills_the_disk_but_not_the_ram_cache(tmp_path: Path) -> None:
-    """The warmer's sweep is ~1M tiles nobody has asked for yet; on the boat
-    keeping them in RAM held 956k entries (0.4 % hit) and GBs of heap."""
+    """The warmer's sweep can be ~1M tiles nobody has asked for yet; keeping them in RAM
+    would cost gigabytes for almost no hits."""
     svc = _service(tmp_path)
     svc._cut_tile_all = lambda *a: b"mvt-bytes"
     svc.pretile(7, 68, 40)
@@ -278,8 +278,8 @@ def test_pretile_workers_render_every_tile_once(tmp_path: Path, monkeypatch) -> 
 
 
 def test_pretile_retries_a_render_that_timed_out(tmp_path: Path, monkeypatch) -> None:
-    """Waiting too long for memory says nothing about the tile: it is
-    rendered at the end, not left a hole until the next chart update."""
+    """Waiting too long for memory says nothing about the tile: it is rendered at the
+    end of the sweep."""
     monkeypatch.setattr(warm, "pretile_workers", lambda: 3)
     svc = PretileService(tmp_path, [_cell("A", (10.0, 55.8, 10.6, 56.3))], pretile_max_zoom=10)
     render, refused = svc.pretile, set()
@@ -514,9 +514,8 @@ def test_tiles_rendered_without_a_broken_cell_are_not_carried(tmp_path: Path) ->
 
 
 def test_both_editions_installed_for_a_moment_loses_nothing(tmp_path: Path) -> None:
-    """An update installs the new edition, then retires the old one. The
-    version in between can use hardly any tile, and must not be the end of
-    them."""
+    """An update installs the new edition, then retires the old one. The version in
+    between can use hardly any tile, but must not discard them."""
     uk = _entry("a", UK_CELL)
     store = _stocked(tmp_path, {"UK": uk})
     both = {"base": "b", "sets": {"UK": uk, "UK-old": uk}}
@@ -594,8 +593,8 @@ def test_the_manifest_matches_the_disk_version_and_its_base_ignores_sets(tmp_pat
 
 
 def test_the_disk_version_formula_is_unchanged(tmp_path: Path) -> None:
-    """The version is a directory name on every deployed boat; changing how
-    it is computed throws away all of their tiles."""
+    """The version is a directory name on every install; changing how it is computed
+    throws away all of their tiles."""
     import hashlib
 
     from mivnav.features.ocharts.service import TILE_SCHEMA_VERSION
@@ -662,8 +661,8 @@ def test_a_complete_version_is_not_walked_again(tmp_path: Path, monkeypatch) -> 
 
 
 def test_pre_render_checks_tiles_without_reading_them(tmp_path: Path, monkeypatch) -> None:
-    """A tile read bumps its mtime (LRU recency), and walking 238k tiles
-    every sweep made every tile look just used."""
+    """A tile read bumps its mtime (LRU recency), so a sweep that read every tile would
+    make every tile look just used."""
     svc = PretileService(tmp_path, [_cell("A", (10.2, 56.0, 10.4, 56.2))])
     w = _run_sweep(svc, monkeypatch)
     w._pretile_plan = None  # force a fresh walk of the same version

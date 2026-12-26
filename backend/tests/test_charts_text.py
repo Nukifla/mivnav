@@ -3,12 +3,9 @@
 path-safety contract that keeps a hostile filename from chart data inside the
 chart set's own directory.
 
-The filename in these tests is `TXTDSC` data: the decoder hands it straight
-through from the cell, so a malicious set could name a traversal or an absolute
-path. `_resolve_text_file` is the guard, and the guard — not a green request —
-is what proves the traversal is refused, so it is unit-tested directly against
-the inputs a naive `directory / name` would happily escape with.
-"""
+The filename is `TXTDSC` data that comes straight from the cell, so a malicious set
+could name a traversal or an absolute path. `_resolve_text_file` is the guard,
+unit-tested here against the inputs a plain `directory / name` would escape with. """
 
 from pathlib import Path
 
@@ -26,11 +23,10 @@ DK_NOTE = "ROUTE T and THE SOUND\nSee the publication on www.dma.dk\n"
 def text_client(charts_dir: Path, tmp_path_factory: pytest.TempPathFactory, isolated_runtime):
     """A function-scoped client serving the US5OAKIQ PMTiles set.
 
-    Deliberately *not* the shared `client` fixture: that one is session-scoped
-    and leaves its `get_store`/`get_service` overrides in place for the rest of
-    the run, which would clobber the config-driven singletons `test_config_api`
-    asserts on. This one saves and restores the override map, so it leaks
-    nothing regardless of collection order."""
+    Not the shared `client` fixture: that one is session-scoped and leaves its
+    `get_store`/`get_service` overrides in place, which would replace the config-driven
+    singletons `test_config_api` asserts on. This one saves and restores the override
+    map."""
     from mivnav.api.app import app
     from mivnav.api.charts import get_store
     from mivnav.features.ocharts.routes import get_service
@@ -109,9 +105,8 @@ def test_resolve_refuses_a_symlink_escaping_the_set(tmp_path: Path):
 
 
 def test_resolve_finds_a_note_in_a_per_cell_subdirectory(tmp_path: Path):
-    """An installed o-charts set files each cell's notes under a directory
-    named after the cell, not beside it — the DK layout this endpoint used to
-    404 on."""
+    """An installed o-charts set files each cell's notes under a directory named after
+    the cell, not beside it."""
     cell_dir = tmp_path / "OC-45-AAVIN5"
     cell_dir.mkdir()
     (tmp_path / "OC-45-AAVIN5.oesu").write_bytes(b"encrypted")
@@ -140,8 +135,7 @@ def test_resolve_does_not_descend_two_levels(tmp_path: Path):
 
 
 def test_resolve_refuses_a_note_under_a_symlinked_subdirectory(tmp_path: Path):
-    """The new hole the subdirectory search could open: a set whose cell
-    directory is a symlink out of the set."""
+    """A set whose cell directory is a symlink out of the set."""
     outside = tmp_path.parent / "elsewhere"
     outside.mkdir(exist_ok=True)
     (outside / "SECRET.TXT").write_text("KEY MATERIAL")
@@ -152,7 +146,7 @@ def test_resolve_refuses_a_note_under_a_symlinked_subdirectory(tmp_path: Path):
     assert resolved == directory / "SECRET.TXT"
     assert not resolved.exists()
     # scandir already refuses to enumerate the symlinked directory, so pin the
-    # containment arithmetic itself rather than only its belt-and-braces
+    # containment arithmetic itself
     assert not _contained(directory.resolve(), outside / "SECRET.TXT", 2)
 
 
@@ -220,14 +214,11 @@ def test_etag_revalidates_to_304(text_client, text_set):
 
 
 def test_ocharts_set_serves_a_note_from_its_cell_subdirectory(tmp_path: Path, isolated_runtime):
-    """The reported bug's whole chain, over `_set_directory`'s *o-charts*
-    branch — the one the DK report exercises and every test above misses.
+    """`_set_directory`'s o-charts branch, end to end.
 
-    The set id the frontend puts in the URL is the `set` tag chartcore stamps
-    on each served feature, which is `OchartsSet.id`, which is the set
-    directory's own name (`sets.py`'s `_list`). So a set directory named like
-    the real Danish one, holding its notes one level down exactly as an
-    installed o-charts set does, must answer that id with that text."""
+    The set id in the URL is the `set` tag chartcore stamps on each served
+    feature: `OchartsSet.id`, the set directory's own name (`sets.py`'s
+    `_list`). The notes are one level down, as in an installed set."""
     from mivnav.api.app import app
     from mivnav.api.charts import get_store
     from mivnav.features.ocharts.routes import get_service
@@ -258,7 +249,7 @@ def test_ocharts_set_serves_a_note_from_its_cell_subdirectory(tmp_path: Path, is
             res = client.get("/text/oeuSENC-DK-2026-1-27-base/DKNO7001.TXT")
             assert res.status_code == 200
             assert res.text == DK_NOTE
-            # a note the set genuinely does not ship still reads as absent
+            # a note the set does not ship still reads as absent
             assert client.get("/text/oeuSENC-DK-2026-1-27-base/DKNOPE99.TXT").status_code == 404
     finally:
         app.dependency_overrides.clear()

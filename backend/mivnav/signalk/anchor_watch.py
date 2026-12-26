@@ -2,14 +2,14 @@
 """What has happened since the anchor went down: furthest out, most wind,
 least depth, where the wind was. The snapshot's ``anchorWatch``.
 
-OBSERVES ONLY. The anchor alarm belongs to SignalK's anchoralarm plugin;
-nothing here is read by it, or by any alarm of ours.
+Observes only. The anchor alarm belongs to SignalK's anchoralarm plugin; nothing
+here is read by it, or by any alarm of ours.
 
-One record belongs to one anchor POSITION. A new position (a new drop, or
-the anchor moved on the chart) starts a new record; a raise ends it. The
-record is kept in ``$XDG_STATE_HOME/mivnav/anchor-watch.json`` so a restart
-at anchor does not lose the night, and is only picked up again if SignalK
-reports the anchor in the same place.
+One record belongs to one anchor position. A new position (a new drop, or the anchor
+moved on the chart) starts a new record; a raise ends it. The record is kept in
+``$XDG_STATE_HOME/mivnav/anchor-watch.json`` so a restart at anchor does not lose
+the night, and is only picked up again if SignalK reports the anchor in the same
+place.
 """
 
 from __future__ import annotations
@@ -113,8 +113,8 @@ class AnchorWatch:
 
     def __init__(self) -> None:
         self._record: Record | None = None
-        #: Was the anchor's state known a moment ago? Only then is a new
-        #: position a drop we SAW, with a time to it.
+        #: Was the anchor's state known a moment ago? Only then is a new position a
+        #: drop we saw, with a time to it.
         self._known = False
         self._dropped_mono: float | None = None
         self._distance = _Steady(3.0)
@@ -170,7 +170,7 @@ class AnchorWatch:
         self._depth.clear()
         self._unsaved = self._urgent = True
 
-    # -- readings, each called once per NEW report ---------------------------
+    # -- readings, each called once per new report ---------------------------
 
     def distance(self, value: float, mono: float) -> None:
         steady = self._distance.add(value, mono)

@@ -1,6 +1,6 @@
-// SignalK-path widgets: pure, DOM-free helpers plus the generic instrument for a
-// user's per-device spec. SAFETY INVARIANT #1: maxUrgency is always "none" here,
-// by construction — never add a spec field that can raise it.
+// SignalK-path widgets: pure, DOM-free helpers plus the generic instrument for
+// a user's per-device spec. Safety rule: maxUrgency is always "none" here;
+// never add a spec field that can raise it.
 
 import type { Accessor } from "solid-js";
 import type { PathValue } from "../signalk";
@@ -66,16 +66,15 @@ export function skInstrument(
     label,
     // Board tab only, never a band — so never dropped by `fitsRoom` on the board.
     band: "rail",
-    // INVARIANT #1 (see header): never a spec field, always hard-coded "none".
+    // Safety rule (see header): never a spec field, always hard-coded "none".
     maxUrgency: "none",
     staleAge: () => paths()[spec.path]?.age ?? null,
     read: () => {
       const p = paths()[spec.path];
       if (!p || p.value === null || p.value === undefined) return NO_DATA;
-      // Convert SI → the chosen display unit when the path's quantity is
-      // known and `spec.unit` names one of its units (or is blank → the
-      // quantity's default). Otherwise `spec.unit` is just a label on the raw
-      // value — what every spec meant before units existed.
+      // Convert SI → the chosen display unit when the path's quantity is known
+      // and `spec.unit` names one of its units (or is blank → the quantity's
+      // default). Otherwise `spec.unit` is just a label on the raw value.
       const n =
         typeof p.value === "number"
           ? p.value

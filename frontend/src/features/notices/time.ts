@@ -1,8 +1,8 @@
-// Time state and visibility for notices — derived CLIENT-side from each
-// feature's `win` and the device clock (efs.md §2.2), so a boat that has been
-// offline for a day still shows yesterday's "upcoming" as active and an
-// expired one as ended, without the server's help. Pure functions: the
-// overlay re-runs `prepareNotices` once a minute and on every toggle change.
+// Time state and visibility for notices, derived client-side from each
+// feature's `win` and the device clock, so a boat that has been offline for a
+// day still shows yesterday's "upcoming" as active and an expired one as
+// ended. Pure functions: the overlay re-runs `prepareNotices` once a minute
+// and on every toggle change.
 
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon, Position } from "geojson";
 import type { ChartSettings } from "../../core/style/settings";
@@ -183,15 +183,14 @@ const segKey = (a: Position, b: Position) => {
 };
 
 /**
- * The areas' boundaries as `edge` features, every polygon edge drawn ONCE.
- * Why: the chart's boundary is a DASH, and adjacent areas (the Danish firing
- * ranges are sectors of one range; an exercise repeats its firing area) share
- * edges — two dashes on one edge, phases offset, read as a solid line, which
- * the chart's own MIPARE never does. An edge goes to the most current of
- * the areas that have it (active over upcoming over ended, then snapshot
- * order), so the drawn line carries that area's time state. Runs on the
- * PREPARED (visible) areas, so a filtered-out area never takes an edge away
- * from one that is shown.
+ * The areas' boundaries as `edge` features, every polygon edge drawn once. The
+ * chart's boundary is a dash, and adjacent areas (sectors of one firing range;
+ * an exercise and its firing area) share edges: two dashes on one edge with
+ * offset phases read as a solid line. An edge goes to the most current of the
+ * areas that have it (active over upcoming over ended, then snapshot order),
+ * so the line carries that area's time state. Runs on the prepared (visible)
+ * areas, so a filtered-out area never takes an edge away from one that is
+ * shown.
  */
 export function boundaryEdges(features: readonly PreparedFeature[]): PreparedFeature[] {
   const areas = features
@@ -243,8 +242,10 @@ export function fromLabel(ms: number): string {
   return `from ${d.getDate()}/${d.getMonth() + 1}`;
 }
 
-/** `NOTICE_LANG` first (./lang.ts — English), the other language where a
- * feature has none. The info panel offers the other language. */
+/**
+ * `NOTICE_LANG` first (./lang.ts), the other language where a feature has
+ * none.
+ */
 const pickBy = (vals: Record<NoticeLang, string | undefined>): string | undefined => {
   const first = vals[NOTICE_LANG];
   const other = vals[otherLang(NOTICE_LANG)];
@@ -252,15 +253,13 @@ const pickBy = (vals: Record<NoticeLang, string | undefined>): string | undefine
 };
 
 /**
- * What the source is fed: every feature the toggles let through, each
- * stamped with its time state as of `now`. Rebuilt whole each minute — about
- * 600 features, so a map over them is nothing next to the tessellation that
- * follows, and it keeps the layers' filters static.
+ * What the source is fed: every feature the toggles let through, each stamped
+ * with its time state as of `now`. Rebuilt whole each minute (a few hundred
+ * features), which keeps the layers' filters static.
  *
- * Permanent firing AREAS (`fa`) are exempt from the ended rule: their `win`
- * is only today's firing periods, so a quiet day reads "ended" — but the
- * area itself is always drawn (user, Q4), grey when quiet, red hatched when
- * firing today.
+ * Permanent firing areas (`fa`) are exempt from the ended rule: their `win` is
+ * only today's firing periods, so a quiet day reads "ended", but the area
+ * itself is always drawn, grey when quiet, red hatched when firing today.
  */
 export function prepareNotices(
   data: NoticesMap | FeatureCollection<Geometry, NoticeFeatureProps & { ar?: number }> | null | undefined,

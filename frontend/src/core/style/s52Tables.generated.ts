@@ -38,7 +38,7 @@ export interface S52Colors {
   CHMGF: string;
   /** Chart brown (shoreline-construction area tint). */
   CHBRN: string;
-  /** Land-structure boundary brown (SILTNK/PRDARE's non-conspicuous LS boundary — a genuinely distinct token from CHBRN, not an alias: checked directly against all 5 upstream <color-table>s before assuming otherwise, unlike TRFCF==CHMGF). */
+  /** Land-structure boundary brown (SILTNK/PRDARE's non-conspicuous LS boundary — a distinct token from CHBRN, not an alias). */
   LANDF: string;
   /** Coastline / shoreline constructions. */
   CSTLN: string;

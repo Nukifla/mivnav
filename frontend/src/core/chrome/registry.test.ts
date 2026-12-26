@@ -1,12 +1,11 @@
 /**
- * The kernel's rules. Every invariant that `defineFeature` and `urgencyOf`
- * enforce is asserted here, with no DOM and no map — which is the point of
- * keeping chrome/ pure (IMPLEMENTATION §6).
+ * Every rule that `defineFeature` and `urgencyOf` enforce, with no DOM and no
+ * map.
  *
  * NB: needs `--conditions=browser` (the `test` script). Bare `bun test`
  * resolves solid-js's `node` export, whose createEffect never runs.
  *
- * NB: chrome/ must never import maplibre-gl for a value — MapView.test.ts mocks
+ * NB: chrome/ must never import maplibre-gl for a value: MapView.test.ts mocks
  * it for the whole run, and mock.module leaks across files.
  */
 
@@ -45,14 +44,14 @@ function inst(over: Partial<Instrument> & { id: string }): Instrument {
 
 describe("RESERVED", () => {
   test("is the alarm band alone, and is frozen", () => {
-    // The autopilot USED to be reserved and is not any more — it is a normal
-    // feature now (features/autopilot). The alarm band is the one thing left.
+    // Only the alarm band is reserved; the autopilot is a normal feature
+    // (features/autopilot).
     expect([...RESERVED]).toEqual(["alarm-band"]);
     expect(Object.isFrozen(RESERVED)).toBe(true);
   });
 });
 
-describe("defineFeature — invariant #1: reserved chrome is not registrable", () => {
+describe("defineFeature — reserved chrome is not registrable", () => {
   for (const id of ["alarm-band"]) {
     test(`an instrument may not be "${id}"`, () => {
       expect(() => defineFeature({ id: "f", instruments: [inst({ id })] })).toThrow(
@@ -79,7 +78,7 @@ describe("defineFeature — invariant #1: reserved chrome is not registrable", (
   });
 
   test("the autopilot is registrable now — a feature, an instrument, and a page", () => {
-    // It used to be reserved; unreserving it means all three of these are legal.
+    // The autopilot isn't reserved, so all three of these are legal.
     expect(() =>
       defineFeature({
         id: "autopilot",
@@ -105,14 +104,14 @@ describe("defineFeature — bands must exist", () => {
   });
 });
 
-describe("defineFeature — invariant #3: nothing alarm-grade in a conditional band", () => {
+describe("defineFeature — nothing alarm-grade in a conditional band", () => {
   test("alarm-grade in band.top throws — band.top can go dark", () => {
     expect(() =>
       defineFeature({ id: "f", instruments: [inst({ id: "w", band: "top", maxUrgency: "alarm" })] }),
     ).toThrow(/may not live in a conditional band/);
   });
 
-  test("alarm-grade merely ALLOWED in band.top throws too — a home is a home", () => {
+  test("alarm-grade merely allowed in band.top throws too — a home is a home", () => {
     expect(() =>
       defineFeature({
         id: "f",
@@ -178,7 +177,7 @@ describe("createRegistry", () => {
     modes: [{ id: "route.edit", label: "Route editor" }],
   });
 
-  test("flattens instruments in feature order — that order IS the default rail order", () => {
+  test("flattens instruments in feature order — that order is the default rail order", () => {
     const reg = createRegistry([core, routes]);
     expect(reg.instruments.map((i) => i.id)).toEqual(["nav.sog", "depth.belowKeel", "route.xte"]);
   });
@@ -216,7 +215,7 @@ describe("createRegistry", () => {
   });
 });
 
-describe("urgencyOf — invariant #2: maxUrgency is GRANTED, not claimed", () => {
+describe("urgencyOf — maxUrgency is granted, not claimed", () => {
   test("route.xte asks for alarm every tick and is granted notice, forever", () => {
     const xte = inst({ id: "route.xte", band: "top", maxUrgency: "notice", urgency: () => "alarm" });
     // not once, not on a good tick — every time.
@@ -256,7 +255,7 @@ describe("urgencyOf — invariant #2: maxUrgency is GRANTED, not claimed", () =>
   });
 });
 
-describe("urgencyOf — invariant #6: stale data cannot alarm", () => {
+describe("urgencyOf — stale data cannot alarm", () => {
   test("a dead sensor is silent, not screaming — even granted alarm, even asking for it", () => {
     const depth = inst({
       id: "depth.belowKeel",
@@ -287,7 +286,7 @@ describe("urgencyOf — invariant #6: stale data cannot alarm", () => {
   });
 });
 
-describe("readInstrument — invariant #7: the kernel says how tight it is", () => {
+describe("readInstrument — the kernel says how tight it is", () => {
   test("hands the widget the space, and returns what it decided to show", () => {
     const i = inst({
       id: "route.dtw",
@@ -308,7 +307,7 @@ describe("readInstrument — invariant #7: the kernel says how tight it is", () 
     expect(readInstrument(xte, { density: DESK, band: "top" }).urgency).toBe("notice");
   });
 
-  test("reports staleness and its age, so the shell can make it LOOK stale", () => {
+  test("reports staleness and its age, so the shell can make it look stale", () => {
     const view = readInstrument(inst({ id: "nav.sog", staleAge: () => 18 }), ctx);
     expect(view.stale).toBe(true);
     expect(view.staleSeconds).toBe(18);
@@ -322,7 +321,7 @@ describe("readInstrument — invariant #7: the kernel says how tight it is", () 
   });
 });
 
-describe("alerts — the reserved alarm band is driven BY the registry, not IN it", () => {
+describe("alerts — the reserved alarm band is driven by the registry, not in it", () => {
   const alerting = (id: string, over: Partial<Instrument> = {}) =>
     inst({
       id,
@@ -370,7 +369,7 @@ describe("alerts — the reserved alarm band is driven BY the registry, not IN i
   });
 
   test("scans the whole registry: an alarm fires whether or not you kept the tile", () => {
-    // No config is consulted at all. Turning off a tile turns off a READOUT,
+    // No config is consulted at all. Turning off a tile turns off a readout,
     // never a guard — the alarm band is reserved chrome.
     const reg = createRegistry([
       defineFeature({ id: "core", instruments: [alerting("depth.belowKeel"), alerting("ais.cpa")] }),

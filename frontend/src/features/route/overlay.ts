@@ -29,14 +29,10 @@ import { addLayer } from "../../core/layers/addLayer";
 
 const SOURCE = "route";
 const ACTIVE_LEG_LAYER = "route-active-leg";
-// The APPROXIMATE run(s) of a "Go here" plan — one or more straight-line
-// stretches the router couldn't actually verify (`RouteOverlay.
-// approximateLegs`, the routing feature's `PlanResult`), not only at the
-// two ends: a run can land anywhere along the route. Dashed and
-// warning-coloured, its own layer so it never inherits `ROUTE_LINE_
-// LAYER`'s solid route-pink paint. Not hit-tested — it draws exactly
-// where `ROUTE_LINE_LAYER` would have, so the mode's own line-layer hit
-// test already covers it.
+// The approximate run(s) of a route: straight-line stretches the router
+// couldn't verify, anywhere along it. Dashed and warning-coloured, its own
+// layer so it never inherits `ROUTE_LINE_LAYER`'s solid paint. Not hit-tested:
+// the line-layer hit test covers it.
 const ROUTE_WARN_LAYER = "route-warn-line";
 // The route being followed while a planner changes a copy of it
 // (`RouteOverlay.faded`): dots in a quiet grey, all that is drawn of it, so
@@ -46,20 +42,17 @@ const ROUTE_FADED_LAYER = "route-faded";
 // Boat → active waypoint, dashed/accent-coloured so it reads as steering
 // intent, not part of the route. Not hit-tested, so the mode never names it.
 const ROUTE_STEER_LAYER = "route-steer-line";
-// #RF-NAVMODE: SOLID yellow boat → target, drawn whenever SignalK reports an
-// active course (model.targetLine, backed by signalk.course / backend's
-// Course), independent of mivnav's own local route state — reflects the
-// boat's ACTUAL course no matter which client set it.
+// Solid yellow boat → target, drawn whenever SignalK reports an active course
+// (model.targetLine, backed by signalk.course), independent of mivnav's own
+// local route state: it shows the actual course no matter which client set it.
 const ROUTE_TARGET_LAYER = "route-target-line";
 const ROUTE_TARGET_WP_LAYER = "route-waypoint-target";
 const DIRECTION_LAYER = "route-direction";
 const ACTIVE_WP_LAYER = "route-waypoint-active";
-// A router-inserted BEND: a small unlabeled dot, no handle — it is the
+// A router-inserted bend: a small unlabeled dot, no handle; it is the
 // planner's own choice, not a point a person set and can grab. Below
-// `ROUTE_WAYPOINTS_LAYER` (the STOPS, `ROUTE_WAYPOINTS_LAYER`'s own name
-// predates the redesign but stays: it is still "the layer the mode hit-tests",
-// which is exactly the stops), so a bend never visually competes with a stop
-// sitting near it.
+// `ROUTE_WAYPOINTS_LAYER` (the stops, which the mode hit-tests), so a bend
+// never visually competes with a stop sitting near it.
 const ROUTE_BENDS_LAYER = "route-bends";
 
 /**
@@ -89,10 +82,10 @@ export const ROUTE_LAYER_IDS = [
 // tracks the chrome GROUND so day white doesn't glare on a night chart.
 
 /**
- * Handle/line sizes by density (a SETTING, not a breakpoint — #DENS-SLIDER's
- * `lerpDensity`). Keyed on `density`, not `pointerCoarse`: `tapRadius` already
- * grows the PICK tolerance, but the drawn handle needs a bigger VISUAL target
- * regardless of mouse-vs-glove.
+ * Handle/line sizes by density (a setting, not a breakpoint; `lerpDensity`).
+ * Keyed on `density`, not `pointerCoarse`: `tapRadius` already grows the pick
+ * tolerance, but the drawn handle needs a bigger visual target regardless of
+ * mouse or glove.
  */
 interface RouteSizes {
   line: number;
@@ -100,11 +93,15 @@ interface RouteSizes {
   /** The steer-to line — a touch thinner than the route line, so it reads as a
    * cue laid over the plan, not another route to sail. */
   steer: number;
-  /** The target-mode line (#RF-NAVMODE) — the same weight as the steer line;
-   * SOLID (not dashed), colour tells it apart. */
+  /**
+   * The target-mode line: the same weight as the steer line, solid (not
+   * dashed); colour tells it apart.
+   */
   target: number;
-  /** The yellow target dot (#RF-NAVMODE) — filled, sized like the active dot so
-   * "the target" reads at the same glance the line-mode active dot does. */
+  /**
+   * The yellow target dot: filled, sized like the active dot so "the target"
+   * reads at the same glance.
+   */
   targetWp: number;
   /** A STOP's handle — a bigger, grabbable ring (a person chose this point and
    * can drag it). */
@@ -171,9 +168,8 @@ export interface RoutePaint {
   density: Density;
 }
 
-// The direction arrow: see docs/architecture/route-direction-arrow.md for why
-// it's a baked `addImage` icon (not text-field) and why it's a solid,
-// unhaloed triangle (a deliberate override of the old haloed-chevron design).
+// The direction arrow: a baked `addImage` icon, not a text-field: the
+// chart font may lack the glyph. A solid, unhaloed triangle.
 
 /** Canvas supersampling; MapLibre is told via `{ pixelRatio: RATIO }`. Mirrors
  * `signalkShips.ts` — the same idiom for the same reason (crisp on retina). */
@@ -191,9 +187,8 @@ const arrowCtx = (w: number, h: number): CanvasRenderingContext2D => {
 const arrowIcon = (palette: Palette): string => `route-arrow-${palette}`;
 
 /**
- * One direction arrow pointing +x (east); `symbol-placement:"line"` rotates
- * it to each leg's tangent. Proportions and fill-not-stroke choice: see
- * docs/architecture/route-direction-arrow.md.
+ * One direction arrow pointing +x (east); `symbol-placement:"line"` rotates it
+ * to each leg's tangent.
  */
 function directionImage(c: RouteOverlayColors): ImageData {
   const w = 16;
@@ -229,12 +224,10 @@ const isKind = (k: string) => ["==", ["get", "kind"], k] as ["==", ["get", "kind
  * Idempotent: (re-)create the source and layers after any style application,
  * then paint them for the given palette/density.
  *
- * Colours and sizes come from `applyRoutePaint` rather than being baked into the
- * `addLayer` specs, so there is ONE place that knows the palette table and the
- * density sizes — and a palette or density change updates the existing layers
- * through the same function (a palette switch re-runs this via `style.load`; a
- * density switch, which triggers no style reload, reaches `applyRoutePaint`
- * directly from MapView).
+ * Colours and sizes come from `applyRoutePaint` rather than the `addLayer`
+ * specs, so one place knows the palette table and the density sizes, and a
+ * palette or density change updates the existing layers through the same
+ * function.
  */
 export function ensureRouteLayers(map: MLMap, paint: RoutePaint): void {
   if (!map.getSource(SOURCE)) map.addSource(SOURCE, { type: "geojson", data: EMPTY });
@@ -268,10 +261,9 @@ export function ensureRouteLayers(map: MLMap, paint: RoutePaint): void {
     layout: { "line-cap": "round", "line-join": "round" },
   });
 
-  // The approximate stub(s) at either end of a "Go here" plan: dashed,
-  // warning-coloured, same width as the real line so it still reads as
-  // "this route", not a different feature — only the dash + colour say
-  // "this part is a guess". Colour/width from `applyRoutePaint`.
+  // The approximate run(s): dashed, warning-coloured, same width as the real
+  // line so it still reads as "this route"; only the dash and colour say "this
+  // part is a guess". Colour/width from `applyRoutePaint`.
   layer({
     id: ROUTE_WARN_LAYER,
     type: "line",
@@ -301,8 +293,8 @@ export function ensureRouteLayers(map: MLMap, paint: RoutePaint): void {
     paint: { "line-opacity": 0.85 },
   });
 
-  // #RF-NAVMODE: solid (unlike the dashed steer line) because this IS the
-  // course being steered; yellow so "SignalK's real course" reads distinctly.
+  // Solid (unlike the dashed steer line) because this is the course being
+  // steered; yellow so SignalK's real course reads distinctly.
   layer({
     id: ROUTE_TARGET_LAYER,
     type: "line",
@@ -311,8 +303,8 @@ export function ensureRouteLayers(map: MLMap, paint: RoutePaint): void {
     layout: { "line-cap": "round", "line-join": "round" },
   });
 
-  // #RF-NAVMODE: replaces the route-coloured local active dot while a real
-  // course is reported (both suppressed there, see updateRouteData).
+  // Replaces the route-coloured local active dot while a real course is
+  // reported (both suppressed there, see updateRouteData).
   layer({ id: ROUTE_TARGET_WP_LAYER, type: "circle", source: SOURCE, filter: isKind(KIND.targetWp) });
 
   // Above the line/active-leg, under the handles, so a grab target is never
@@ -347,17 +339,16 @@ export function ensureRouteLayers(map: MLMap, paint: RoutePaint): void {
 }
 
 /**
- * Recolour and resize the overlay for the current palette/density. Separate from
- * `ensureRouteLayers` because a DENSITY change triggers no style reload (it is a
- * chrome setting, not a chart one), so the paint has to be updatable without
- * re-adding the layers — MapView calls this from an effect on both axes. Guarded
- * per layer so it is a no-op on a style-reload beat where a layer is momentarily
- * absent, the same tolerance the rest of this file shows.
+ * Recolour and resize the overlay for the current palette/density. Separate
+ * from `ensureRouteLayers` because a density change triggers no style reload,
+ * so the paint has to be updatable without re-adding the layers. Guarded per
+ * layer so it is a no-op on a style-reload beat where a layer is momentarily
+ * absent.
  */
 export function applyRoutePaint(map: MLMap, { palette, density }: RoutePaint): void {
   // routeOverlayColors, not the raw table, so the theme editor's session
-  // override (themes/override.ts) reaches the line live. The arrow ICON is a
-  // cached raster and does NOT repaint from this — known v1 gap.
+  // override (themes/override.ts) reaches the line live. The arrow icon is a
+  // cached raster and does not repaint from this (known gap).
   const c = routeOverlayColors(palette);
   const s = routeSizes(density);
   const set = (id: string, prop: string, value: unknown) => {
@@ -371,9 +362,9 @@ export function applyRoutePaint(map: MLMap, { palette, density }: RoutePaint): v
   set(ROUTE_FADED_LAYER, "line-dasharray", [0.6, 3]);
   set(ROUTE_LINE_LAYER, "line-color", c.route);
   set(ROUTE_LINE_LAYER, "line-width", s.line);
-  // The approximate stub(s): bare, not per-palette (see `ROUTE_WARNING`'s
-  // own docs) — a warning must read the same regardless of theme. Same
-  // dash shape as the steer-to line below, at the route's own width.
+  // The approximate run(s): not per-palette (see `ROUTE_WARNING`), since a
+  // warning must read the same regardless of theme. Same dash shape as the
+  // steer-to line below, at the route's own width.
   set(ROUTE_WARN_LAYER, "line-color", ROUTE_WARNING);
   set(ROUTE_WARN_LAYER, "line-width", s.line);
   set(ROUTE_WARN_LAYER, "line-dasharray", [3, 2.5]);
@@ -410,31 +401,21 @@ export function applyRoutePaint(map: MLMap, { palette, density }: RoutePaint): v
 export function updateRouteData(map: MLMap, model: RouteOverlay | undefined): void {
   if (!model) return;
 
-  // Look up the source but do NOT bail on it being absent yet — see the
-  // guard at the bottom. `model` is a closed-over reference (never itself a
-  // signal), so returning on it here reads nothing reactive and is safe;
-  // `source` is a LIVE map query that can genuinely be momentarily undefined
-  // (a style reload removes it before `ensure()` re-adds it) — an early
-  // return keyed on THAT, before the reads below, would starve this effect
-  // of its subscription to `route()`/`activeWaypoint()`/etc. on exactly the
-  // run where the source wasn't ready, and since nothing else here changes
-  // `loaded()` (`wireOverlays`'s own only remaining tracked read at that
-  // point), the effect would never fire again — frozen on whatever the map
-  // last showed, with every LOCAL signal (the plan sheet included) still
-  // updating normally. Real, live-caught bug, not hypothetical: confirmed a
-  // route editor whose side panel updated instantly while its own map never
-  // moved again until a full reload.
+  // Don't return on a missing source here; see the guard at the bottom. A
+  // style reload removes the source before `ensure()` re-adds it, and
+  // returning before the reads below would leave this effect subscribed to
+  // nothing: the map would stay frozen until a full reload.
   const source = map.getSource(SOURCE) as GeoJSONSource | undefined;
 
   const features: FeatureCollection["features"] = [];
   const route = model.route();
 
-  // #RF-NAVMODE: computed OUTSIDE `if (route)` — must draw even with no local
-  // route, since SignalK's active course may come from another client. Dot
-  // goes on `target.to` directly, not a local waypoint lookup by id — SignalK's
-  // target may not correspond to any waypoint mivnav knows about.
+  // Computed outside `if (route)`: it must draw even with no local route,
+  // since SignalK's active course may come from another client. The dot goes
+  // on `target.to` directly, because SignalK's target may not correspond to
+  // any waypoint mivnav knows about.
   const target = model.targetLine?.();
-  // Suppresses the LOCAL steering cues below: showing "you're steering this
+  // Suppresses the local steering cues below: showing "you're steering this
   // leg" next to a yellow line pointing elsewhere would contradict it.
   const targetMode = !!target;
   if (target) {
@@ -470,15 +451,10 @@ export function updateRouteData(map: MLMap, model: RouteOverlay | undefined): vo
       return;
     }
 
-    // Read straight off each WAYPOINT's own persisted `approximate` flag
-    // (#owqqcdqe, 2026-08-10 — `routeFromPlan`, `core/routes.ts`), not
-    // the old ephemeral `model.approximateLegs` signal: that one only
-    // ever held the truth for the single session that planned the route
-    // — reload the page, reopen a saved route, or just come back later,
-    // and a genuinely-flagged "couldn't verify, straight-line guess"
-    // stretch rendered as an ordinary, fully-trusted leg with nothing
-    // left to say it was ever a guess. Waypoint `i`'s own flag is leg
-    // `i - 1`'s (the leg ARRIVING at it); waypoint 0 has no incoming leg.
+    // Each waypoint's own persisted `approximate` flag (`routeFromPlan`,
+    // `core/routes.ts`), so the warning survives a reload. Waypoint `i`'s flag
+    // is leg `i - 1`'s (the leg arriving at it); waypoint 0 has no incoming
+    // leg.
     const approxLegs = pts.slice(1).map((w) => w.approximate ?? false);
     if (pts.length >= 2) {
       for (const run of groupApproximateRuns(coords, approxLegs)) {
@@ -491,18 +467,10 @@ export function updateRouteData(map: MLMap, model: RouteOverlay | undefined): vo
       }
     }
 
-    // Is leg `i` (`coords[i]` -> `coords[i+1]`) one of the approximate
-    // runs above? `ACTIVE_LEG_LAYER` renders ABOVE `ROUTE_WARN_LAYER`
-    // (it needs to, to highlight a REAL followed leg over the plain
-    // route line under normal circumstances) — for a "Go here" route
-    // the destination IS always the active waypoint, so without this
-    // check the bright, opaque "this is what you're steering" highlight
-    // painted exactly over a straight-line GUESS, hiding the dashed
-    // warning underneath completely. A real bug, caught live: the start
-    // stub showed (nothing else ever covers leg 0), the end stub never
-    // did (the active-leg highlight always covers the last leg here).
-    // Generalized the same way `approximateLegs` itself was: a flagged
-    // leg is not only leg 0 or the last leg any more.
+    // Is leg `i` (`coords[i]` -> `coords[i+1]`) one of the approximate runs
+    // above? `ACTIVE_LEG_LAYER` renders above `ROUTE_WARN_LAYER`, so without
+    // this check the bright "this is what you're steering" highlight would
+    // cover the dashed warning on the last leg of a "Go here" route.
     const legIsApproximate = (i: number): boolean => approxLegs[i] ?? false;
 
     // Suppressed under targetMode — this is planning display, not the live
@@ -555,25 +523,22 @@ export function updateRouteData(map: MLMap, model: RouteOverlay | undefined): vo
     }
   }
 
-  // NOW it's safe to skip: every accessor above has already been read (and
-  // so tracked), regardless of whether the source existed this run — the
-  // next run, whenever ANY of them changes, will find it and catch up.
+  // Safe to skip only now: every accessor above has been read (and so
+  // tracked), so the next change will find the source and catch up.
   if (!source) return;
   source.setData({ type: "FeatureCollection", features });
 }
 
 /**
- * The route overlay — the line, legs, stop/bend handles, and the active/steer/
- * flash highlights. A factory closing over the feature's `model` (the
- * POI/weather pattern), so the kernel `OverlayCtx` no longer carries a `route`
- * field and `layers/overlay.ts` no longer imports this feature.
+ * The route overlay: the line, legs, stop/bend handles, and the
+ * active/steer/flash highlights. A factory closing over the feature's `model`,
+ * so `layers/overlay.ts` imports no feature.
  *
- * `paint` recolours (palette) and resizes (density) — a second effect because a
- * density switch triggers no style reload — and still reads those from the ctx.
+ * `paint` recolours (palette) and resizes (density) in a second effect,
+ * because a density switch triggers no style reload.
  *
- * `onMap` captures the live map for the sibling info provider (the POI pattern):
- * the overlay is the one surface handed the map (`ensure`), so it forwards it to
- * the `map` signal the route provider hit-tests `ROUTE_LINE_LAYER` through.
+ * `onMap` forwards the live map for the sibling info provider, which hit-tests
+ * `ROUTE_LINE_LAYER` through it.
  */
 export function createRouteOverlay(
   model: RouteOverlay | undefined,

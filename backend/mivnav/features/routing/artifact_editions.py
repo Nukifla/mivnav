@@ -1,50 +1,27 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Chart-set editions and the ``.mivnav`` files they leave behind: using
-the previous edition's artifact until the current one is built, and
-deleting artifacts nothing can use any more.
+"""Chart-set editions and the ``.mivnav`` files they leave behind: using the
+previous edition's artifact until the current one is built, and deleting artifacts
+nothing can use any more.
 
-An artifact is named after the set id it was built from
-(``<set_id>.catzoc-<mode>.mivnav``). Chart updates arrive under a NEW set
-id (``oeuSENC-DK-2026-1-46-base`` becomes ``...-1-47-base``;
-freenauticalchart.net sets carry their date), so after an update the
-current set has no artifact and the old one matches no installed set.
+An artifact is named after the set id it was built from, and chart updates arrive
+under a new set id, so after an update the current set has no artifact.
 
-**Previous-edition fallback.** Until the current edition's artifact is
-built, the newest OLDER edition's artifact of the same family serves as
-the topology guide. That is safe because the artifact never decides a
-route: ``chartcore.mivnav_route`` runs the draft-aware fine search over
-the request's CURRENT cells first and returns its waypoints; the
-artifact's topology only feeds diagnostics and the beam refinement,
-whose splices are re-verified against the current cells' hard
-constraints. On the coarse fallback the portal graph supplies guide
-points only, and every leg between them is again the fine search over
-current cells. The artifact's own staleness check (chart-set id and
-sequence, ``ArtifactReader::staleness``) is satisfied explicitly by
-passing the OLD identity — the id from the file name and the sequence
-recorded in its header — so this is an opt-in by the caller, never a
-silent acceptance of a mismatch. Format/derivation version mismatches
-still refuse.
+Until it has, the newest older edition's artifact of the same family serves as the
+topology guide. That is safe because the artifact never decides a route: the fine
+search runs over the current cells, and the topology only feeds diagnostics, the
+beam refinement (re-verified against the current cells) and guide points. The caller
+passes the old identity explicitly to satisfy the staleness check; format or
+derivation version mismatches still refuse.
 
-**Clean-up** (:func:`collect_stale`): an artifact whose set is not
-installed is deleted when the installed successor (same family, newer
-edition) has a usable artifact of its own for that CATZOC mode, when a
-newer predecessor already serves as the fallback, or when no newer
-edition of its family is installed at all. Given the configured CATZOC
-mode, an artifact of a superseded edition (a newer one installed) built
-under ANOTHER mode is deleted too: routes read only the configured
-mode's files, so nothing can use it — the newest previous edition in the
-configured mode stays, as the fallback, until the current edition has
-its own.
+:func:`collect_stale` deletes an artifact whose set is not installed when a
+successor has its own, when a newer predecessor already serves as the fallback, or
+when no newer edition is installed at all; and one of a superseded edition built
+under another CATZOC mode than the configured one. A routing mesh has no such
+fallback: it goes as soon as its set is not installed.
 
-A routing mesh (``<set_id>.mesh.mivnav``) has no such fallback — it IS
-what the mesh router reads, and it takes about a minute to rebuild —
-so it goes as soon as its set is not installed.
-
-Families and editions are read from the set id alone: the run of
-numeric tokens starting with a four-digit year is the edition, the rest
-is the family (``oeuSENC-DK-#-base``, ``fnc-de-#``). The host's
-``ocharts.editions`` reads them from the set's own files, which this
-module cannot use once a set is gone.
+Families and editions are read from the set id alone: the run of numeric tokens
+starting with a four-digit year is the edition, the rest is the family
+(``oeuSENC-DK-#-base``, ``fnc-de-#``).
 """
 
 from __future__ import annotations
@@ -136,8 +113,9 @@ def _usable_identity(path: Path, set_id: str, key: bytes | None) -> int | None:
 def previous_edition_artifact(
     directory: Path, set_id: str, mode: str, key: bytes | None
 ) -> PreviousArtifact | None:
-    """The newest usable artifact of an OLDER edition of ``set_id``'s
-    family, for the same CATZOC mode — or ``None``."""
+    """The newest usable artifact of an older edition of ``set_id``'s family, for the
+    same CATZOC mode — or ``None``.
+    """
     parsed = parse_set_id(set_id)
     if parsed is None:
         return None

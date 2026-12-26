@@ -53,10 +53,10 @@ export function createMarksOverlay(
       const palette = ctx.settings().palette;
       // Before the data that names them, and again on a palette switch.
       ensureMarkIcons(map, palette);
-      // Build the scene BEFORE the `?.`: as the argument of an optional call
+      // Build the scene before the `?.`: as the argument of an optional call
       // it is skipped while the source is missing (this effect's first run
-      // beats `ensure`), the marks signal is never read, and the effect never
-      // re-runs on a new/deleted mark — they only showed after a reload.
+      // beats `ensure`), so the marks signal is never read and the effect
+      // never re-runs on a new or deleted mark.
       const data = scene(palette);
       (map.getSource(SOURCE) as GeoJSONSource | undefined)?.setData(data);
     },

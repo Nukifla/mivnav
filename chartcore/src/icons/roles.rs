@@ -1,11 +1,13 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! The icon ROLE VOCABULARY and the sentinel hexes that carry it.
+//! The icon role vocabulary and the sentinel hexes that carry it.
 //!
-//! See docs/architecture/icon-role-sentinels.md for the contract with
-//! `assets/s52-icons/icon-roles.json` and the backend theme JSON, and for
-//! why sentinels exist at all instead of CSS classes.
+//! `assets/s52-icons/icon-roles.json` is the contract with the theme JSON,
+//! which gives each role a hex per palette. A role is a reserved hex because
+//! `usvg` bakes CSS classes down to `fill`/`stroke` attributes and drops the
+//! stylesheet. [`ROLES`] is written by hand and a test checks it against the
+//! JSON.
 
 /// One entry of the vocabulary. `day` is what a round-trip substitution
 /// must restore.
@@ -15,8 +17,8 @@ pub struct Role {
     pub day: &'static str,
 }
 
-/// `icon-roles.json`'s `sentinel_prefix`. No real artwork hex collides with
-/// the `#fe00XX` block.
+/// `icon-roles.json`'s `sentinel_prefix`. No drawing uses a hex of the
+/// `#fe00XX` block.
 pub const SENTINEL_PREFIX: &str = "#fe00";
 
 /// The vocabulary, in `icon-roles.json` order. Kept as an aligned table
@@ -78,9 +80,10 @@ pub const DAY_PAPER: &str = "#ffffff";
 pub const INK: &str = "#fe0015";
 /// The inside of the ring marking a buoy's position.
 pub const PAPER: &str = "#fe0016";
-/// `palette::WARNING_MAGENTA`'s role. `resolve_literal`'s per-feature
-/// `,RRGGBB` override also lands on this sentinel, not the day hex, so a
-/// caller-supplied colour (e.g. `#808080`, `obj-grey`'s day value) is never mistaken for a role.
+/// `palette::WARNING_MAGENTA`'s role. `resolve_literal`'s per-feature `,RRGGBB`
+/// override replaces this sentinel, not the day hex, so a caller-supplied
+/// colour (e.g. `#808080`, `obj-grey`'s day value) is never mistaken for a
+/// role.
 pub const WARN_MAGENTA: &str = "#fe001d";
 
 /// The sentinel for an S-57 `COLOUR` word (`palette::OBJECT_COLOURS`).
@@ -88,9 +91,8 @@ pub fn object_colour(word: &str) -> Option<&'static str> {
     role_for_prefixed("obj-", word)
 }
 
-/// Only `"generic"` reaches this in practice — every other word also exists
-/// in `OBJECT_COLOURS`, which `recolor_variant` consults first. See
-/// docs/architecture/icon-role-sentinels.md.
+/// Only `"generic"` reaches this in practice: every other word also exists in
+/// `OBJECT_COLOURS`, which `recolor_variant` consults first.
 pub fn light_colour(word: &str) -> Option<&'static str> {
     role_for_prefixed("lit-", word)
 }
@@ -106,9 +108,11 @@ fn role_for_prefixed(prefix: &str, word: &str) -> Option<&'static str> {
         .map(|r| r.sentinel)
 }
 
-/// Rendered hex -> role, for colour baked into the drawings (not
-/// `recolor.rs`'s generated stylesheet); applied after `usvg` normalisation.
-/// Ambiguity resolution and editor-metadata greys: docs/architecture/icon-role-sentinels.md.
+/// Rendered hex -> role, for colour baked into the drawings (not `recolor.rs`'s
+/// generated stylesheet); applied after `usvg` normalisation. Where roles share
+/// a day hex: the S-57 object colour wins over the light colour, `#ec008c` is
+/// `warn-magenta` (chart furniture, not a buoy's colour), and black and white
+/// are `ink` and `paper`.
 pub const ASSET_HEXES: &[(&str, &str)] = &[
     ("#000000", "ink"),
     ("#ffffff", "paper"),
@@ -123,10 +127,10 @@ pub const ASSET_HEXES: &[(&str, &str)] = &[
     ("#2e8e20", "art-green-deep"),
     ("#afcce3", "art-blue-pale"),
     ("#de44e8", "art-violet"),
-    // FAIRWY51/52 only: CHGRD has no role, so mapped to the nearest one
-    // that does (obj-grey), measured better than ink — see the doc above.
+    // also the traced FAIRWY51/52: S-52's CHGRD has no role, and this grey is
+    // nearest
     ("#808080", "obj-grey"),
-    // Editor metadata only — see the doc above.
+    // no drawing uses these
     ("#505050", "art-grey-dark"),
     ("#666666", "art-grey-mid"),
     ("#d1d1d1", "art-grey-light"),
@@ -134,8 +138,8 @@ pub const ASSET_HEXES: &[(&str, &str)] = &[
 ];
 
 /// Every painted hex in `svg` with an [`ASSET_HEXES`] role, replaced by its
-/// sentinel — a plain string substitution; rendered output is verified to
-/// use only `#rrggbb` notation, so this reaches every painted value.
+/// sentinel. A plain string substitution is enough: rendered output only uses
+/// `#rrggbb` notation.
 pub fn substitute_asset_hexes(svg: &str) -> String {
     let mut out = svg.to_string();
     for (hex, role) in ASSET_HEXES {
@@ -148,9 +152,9 @@ pub fn substitute_asset_hexes(svg: &str) -> String {
     out
 }
 
-/// Every sentinel in `svg` replaced by its `day` hex — inverse of what this
-/// module emits. Exposed (not test-only): also the reference implementation
-/// of a client's palette substitution.
+/// Every sentinel in `svg` replaced by its `day` hex, the inverse of what this
+/// module emits. Also the reference implementation of a client's palette
+/// substitution.
 pub fn substitute_to_day(svg: &str) -> String {
     let mut out = svg.to_string();
     for r in ROLES {

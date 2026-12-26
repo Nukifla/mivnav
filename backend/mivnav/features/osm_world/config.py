@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``osm_world`` feature's config slice — ingest-bake tunables for a
-pre-baked PMTiles directory, ``data_root/osm_world``. See
-docs/architecture/osm-world-config-tuning.md for the measured size numbers
-behind every default here.
+"""The ``osm_world`` feature's config slice: ingest-bake tunables for the pre-baked
+basemap, ``data_root/osm_world``, and the live tile fallback.
 """
 
 from __future__ import annotations
@@ -14,55 +12,53 @@ from pydantic import Field, model_validator
 
 from mivnav.config.base import Frozen
 
-# Public, unauthenticated — copy-safe (CLAUDE.md ## Config). Builds publish
-# as <host>/<YYYYMMDD>.pmtiles; osm_world.ingest.resolve_build_url resolves
-# TODAY's build at run time rather than hardcoding a date that would 404.
+# Public, unauthenticated. Builds publish as <host>/<YYYYMMDD>.pmtiles;
+# osm_world.ingest.resolve_build_url finds the newest one at run time.
 DEFAULT_BUILD_HOST = "https://build.protomaps.com"
 
-# Resolved via $PATH. Ingest-time only — the Pi never runs this itself.
+# Resolved via $PATH. Only used by a bake, not for serving.
 DEFAULT_PMTILES_BINARY = "pmtiles"
 
 # Matches Protomaps' documented retention (past week of daily builds).
 DEFAULT_BUILD_LOOKBACK_DAYS = 7
 
-# See docs/architecture/osm-world-config-tuning.md for the measured
-# maxzoom -> disk size table this default is chosen from.
+# Size of a whole-planet extract by max zoom: z6 45 MB, z8 550 MB, z10 3.7 GB, z12
+# 17 GB. z8 already has the main roads and every town.
 DEFAULT_OSM_WORLD_MIN_ZOOM = 0
 DEFAULT_OSM_WORLD_MAX_ZOOM = 8
 
-# Deliberately separate from DEFAULT_OSM_WORLD_MAX_ZOOM — a region-scoped
-# bake can afford a deeper cap than the whole planet can. See
-# docs/architecture/osm-world-config-tuning.md.
+# Separate from DEFAULT_OSM_WORLD_MAX_ZOOM: a region-scoped bake can afford more
+# zoom than the whole planet (a Denmark-sized box at z12 is ~92 MB).
 DEFAULT_OSM_WORLD_REGION_MAX_ZOOM = 12
 
 
 def default_osm_world_live_cache_dir() -> Path:
-    """XDG cache dir for the live tile fallback — deliberately OUTSIDE
-    ``data_root`` (a fetch-through cache, not a dataset a bake writes into).
-    See docs/architecture/osm-world-config-tuning.md."""
+    """XDG cache dir for the live tile fallback. Outside ``data_root``: a
+    fetch-through cache, not a dataset a bake writes into.
+    """
     cache_home = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     return cache_home / "mivnav" / "osm_world-live"
 
 
-# Vector tiles are small (KB, not weather's ~100 MB .om runs) — a tuning
-# knob (CLAUDE.md), much smaller than DEFAULT_WEATHER_CACHE_BUDGET.
+# Vector tiles are only KB each, so this holds many viewed areas.
 DEFAULT_OSM_WORLD_LIVE_CACHE_BUDGET = 512 * 1024 * 1024
 
-# Ceiling: the daily Protomaps build itself tops out at z15. A per-dataset
-# override may only LOWER this, never exceed the source archive's pyramid.
+# The daily Protomaps build itself tops out at z15. A per-dataset override may only
+# lower this.
 DEFAULT_OSM_WORLD_LIVE_MAX_ZOOM = 15
 
-# See docs/architecture/osm-world-config-tuning.md for the measured
-# tiles/time/places table this default (z7 scan depth) is chosen from.
+# How many tiles of a set may be scanned for place names; the scan zoom is the
+# deepest that fits. 16384 is a whole world at z7: ~80 s on a PC and ~35 000 places.
+# Each zoom deeper takes ~4x as long; 0 turns place indexing off.
 DEFAULT_OSM_WORLD_PLACE_INDEX_TILE_BUDGET = 16384
 
 # Daily build rotates once a day, so anything shorter buys nothing. A failed
 # re-check still serves stale cached bytes rather than a hole (OsmWorldLiveCache.tile).
 DEFAULT_OSM_WORLD_LIVE_REFRESH_S = 24 * 60 * 60
 
-#: The basemap a brand-new boat starts with (``first_start_datasets``): the
-#: live whole-world cache, so the map works online from the first start, and
-#: an unbaked "All charts" bake, so going offline-ready is one press of Bake.
+#: The basemap a brand-new install starts with (``first_start_datasets``): the live
+#: whole-world cache, so the map works online at once, and an unbaked "All charts"
+#: bake, so going offline is one press of Bake.
 DEFAULT_LIVE_DATASET_ID = "osm-world-live"
 DEFAULT_BAKE_DATASET_ID = "osm-world-all-charts"
 
@@ -80,11 +76,10 @@ def default_osm_world_datasets() -> tuple[dict, ...]:
 
 
 class OsmWorldConfig(Frozen):
-    """The ``osm_world`` feature module's config slice: boat-wide zoom
-    defaults for the ingest bake, PLUS the live-cache tile-fetch fallback.
-    Per-dataset ``OsmWorldDatasetParams`` overrides these without touching
-    this slice. See docs/architecture/osm-world-config-tuning.md — in
-    particular for why there is deliberately NO ``region_min_zoom``."""
+    """The ``osm_world`` feature module's config slice: boat-wide zoom defaults for
+    the ingest bake, plus the live-cache tile fallback. Per-dataset
+    ``OsmWorldDatasetParams`` override these.
+    """
 
     build_host: str = Field(default=DEFAULT_BUILD_HOST, min_length=1)
     build_lookback_days: int = Field(default=DEFAULT_BUILD_LOOKBACK_DAYS, ge=1, le=31)

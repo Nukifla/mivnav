@@ -82,12 +82,10 @@ describe("the readout", () => {
 });
 
 /**
- * The load-bearing property, and the whole argument for Measure: `desktopOnly`
- * is filtered by POINTER (`ChromeConfig.pointerCoarse`, #DENS-SLIDER — a
- * device fact separate from the size slider), so a coarse-pointer tablet —
- * wide, coarse, gloved — drops the readout for exactly the reason a phone
- * does. The kernel already does this (`bands.configurable`); this asserts the
- * widget declares itself correctly and that the two halves meet.
+ * `desktopOnly` is filtered by pointer (`ChromeConfig.pointerCoarse`), so a
+ * wide coarse-pointer tablet drops the readout just as a phone does. The kernel
+ * does this (`bands.configurable`); this asserts the widget declares itself
+ * correctly and that the two halves meet.
  */
 describe("desktopOnly", () => {
   const seatedAt = (pointerCoarse: boolean) =>

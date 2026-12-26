@@ -6,13 +6,10 @@ import {
   type SirenTimers,
 } from "./alarmSound";
 
-// ── the decision: when is the siren allowed to sound ──────────────────────
-//
-// The rule the whole opt-in cue turns on: only while the per-device setting is
-// on AND the reserved alarm strip is showing at least one unacked alarm. Notices
-// never reach here — the caller drives `unackedAlarms` off the alarm strip's own
-// list, not the notice strip's — so a quiet arrival notice can never make a
-// sound, which is the deliberate silence NoticeStrip exists to keep.
+// When the siren may sound: only while the per-device setting is on and the
+// alarm strip shows at least one unacked alarm. Notices never reach here (the
+// caller passes the alarm strip's own list), so an arrival notice can never
+// make a sound.
 
 describe("shouldSound", () => {
   test("silent unless the setting is on", () => {
@@ -23,7 +20,7 @@ describe("shouldSound", () => {
     expect(shouldSound({ enabled: true, unackedAlarms: 0 })).toBe(false);
   });
 
-  test("sounds only when both hold: setting on AND an unacked alarm is up", () => {
+  test("sounds only when both hold: setting on and an unacked alarm is up", () => {
     expect(shouldSound({ enabled: true, unackedAlarms: 1 })).toBe(true);
     expect(shouldSound({ enabled: true, unackedAlarms: 5 })).toBe(true);
   });
@@ -38,7 +35,7 @@ describe("shouldSound", () => {
 //
 // A fake sink counts pulses and a hand-driven timer stands in for setInterval,
 // so the tone/vibrate mechanics and the browser's gesture-gated AudioContext
-// never enter into it — exactly the isolation the util exists to give.
+// never enter into it.
 
 function fakeSink() {
   let pulses = 0;
@@ -141,12 +138,10 @@ describe("createSiren", () => {
     expect(stops()).toBe(1);
   });
 
-  // Regression (#RT-HAPTIC): the AlarmStrip siren effect re-runs many times as
-  // signals settle on LOAD, each computing `shouldSound(...) === false` and calling
-  // `set(false)`. `set(false)` must be idempotent from cold — a never-active siren
-  // must NOT touch the sink, or every recompute fires `sink.stop()` → a phantom
-  // `navigator.vibrate(0)` (a burst of ~20 buzzes on every page load, no user
-  // gesture). Only a real active→inactive transition may stop the sink.
+  // `set(false)` must be idempotent from cold: the AlarmStrip effect re-runs
+  // many times while signals settle on load, and each `sink.stop()` would fire
+  // a phantom `navigator.vibrate(0)`. Only a real active→inactive transition
+  // may stop the sink.
   test("set(false) from cold never touches the sink — no phantom vibrate burst on load", () => {
     const { sink, stops } = fakeSink();
     const { timers } = fakeTimers();
@@ -155,7 +150,7 @@ describe("createSiren", () => {
     expect(stops()).toBe(0); // never sounded → never stopped → no vibrate(0) burst
   });
 
-  test("set(false) is idempotent AFTER a stop too — one stop per active spell", () => {
+  test("set(false) is idempotent after a stop too — one stop per active spell", () => {
     const { sink, stops } = fakeSink();
     const { timers } = fakeTimers();
     const siren = createSiren(sink, { timers });

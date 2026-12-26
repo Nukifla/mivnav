@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Out-of-tree plugins: optional add-ons kept under ``<repo>/plugins/<name>/``.
 
-The plugins directory is NOT part of this repository (it is gitignored), so
-every plugin is its own project. A plugin's backend half is the package
-``plugins/<name>/backend/`` (an ``__init__.py`` defining ``PLUGIN``), loaded
-under the module name ``mivnav_plugin_<name>`` so its own modules and tests
-can import each other by that name. Its frontend half is picked up
+The plugins directory is gitignored: every plugin is its own project. A plugin's
+backend half is the package ``plugins/<name>/backend/`` (an ``__init__.py`` defining
+``PLUGIN``), loaded under the module name ``mivnav_plugin_<name>`` so its own
+modules and tests can import each other by that name. Its frontend half is picked up
 separately by the frontend build (``frontend/src/plugins.ts``).
 
 What a plugin can contribute (all optional, all resolved LAZILY so a

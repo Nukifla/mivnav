@@ -1,12 +1,10 @@
 /**
- * Escape closes the info-at-point ("poi") popup — through the wiring
- * ./attach.tsx uses (`useBackDismiss(state.open, () => state.close())`), so
- * what Escape runs is `InfoState.close()`, the very call the panel's X makes.
- * That is what clears the selection: the marker and the chart highlight both
- * follow `state.current()`.
- *
+ * Escape closes the info-at-point popup through the wiring ./attach.tsx uses
+ * (`useBackDismiss(state.open, () => state.close())`), the same call the
+ * panel's X makes. That clears the selection too: the marker and the chart
+ * highlight follow `state.current()`.
  * Driven against a fake-history stack (the app singleton is an inert stub with
- * no DOM); no mock.module.
+ * no DOM).
  */
 
 import { describe, expect, test } from "bun:test";

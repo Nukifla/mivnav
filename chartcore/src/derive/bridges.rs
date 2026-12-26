@@ -1,32 +1,21 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! `BRIDGE` — decoded and consulted by the routing hazard engine
-//! (`chartcore/src/routing/hazards.rs`, air-draft blocking) since that
-//! feature shipped, but never RENDERED: no derive module computed its paint
-//! facts and no frontend style layer ever referenced the `BRIDGE`
-//! source-layer, so a charted bridge reached the tile (nothing in the tiler
-//! filters by class — see `chartcore/src/mvt/mod.rs::build_tileset`) and
-//! then drew nothing at all. Reported: a real bridge at 57°00.0'N
-//! 009°17.6'E, present in the chart data and already known to routing,
-//! invisible on the map.
+//! `BRIDGE` paint facts. The routing hazard engine reads the raw feature for
+//! its air-draught limits (`chartcore/src/routing/hazards.rs`).
 //!
 //! `chartsymbols.xml` (the pinned ochartsng commit, `s52::UPSTREAM_COMMIT`)
 //! LUPs BRIDGE as an Area/Line `SY(BRIDGE01);TE(...);LS(SOLD,w,CHGRD)` at
-//! `Displaybase` (always shown, like `CBLOHD` — see `cables.rs`). There is
-//! no `BRIDGE01` drawing: the outline and the clearance limits say more. The
-//! name (OBJNAM/NOBJNM) already rides the tile, so the frontend reads it
-//! straight off the feature.
+//! `Displaybase` (always shown). There is no `BRIDGE01` drawing: the outline
+//! and the clearance limits say more. The name rides the tile as OBJNAM/NOBJNM.
 //!
-//! * `bcol`/`bwid`/`lsty` — the outline chart fact, Line/Area geometry only
-//!   (S-52's own Point-type BRIDGE lookup is blank — nothing to outline for
-//!   a bare point). Width differs by geometry per the LUP: 4 for Area
-//!   (`LS(SOLD,4,CHGRD)`), 5 for Line (`LS(SOLD,5,CHGRD)`).
-//! * `sym`/`txt` — the clearance marker, ANY geometry: for a bridge charted
-//!   as a bare point it is the only thing that draws. INT 1 D 20 is the plain
+//! * `bcol`/`bwid`/`lsty`: the outline, Line/Area geometry only. Width per
+//!   the LUP: 4 for Area (`LS(SOLD,4,CHGRD)`), 5 for Line.
+//! * `sym`/`txt`: the clearance marker, any geometry; for a bridge charted as
+//!   a bare point it is the only thing that draws. INT 1 D 20 is the plain
 //!   vertical clearance (VERCLR), D 26 the safe one (VERCSA, normally a
 //!   cable's), which wins as the more cautious figure. `txt` is the value to
-//!   one decimal, like `cables.rs`'s own `clearance_text`.
+//!   one decimal.
 
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 
@@ -50,9 +39,8 @@ pub fn apply(cell: &mut Cell) {
     }
 }
 
-/// `LS(SOLD,w,CHGRD)`'s width — 4 for the Area LUP rows, 5 for the Line
-/// rows, `None` for Point (and no-geometry) features, which have nothing to
-/// outline.
+/// `LS(SOLD,w,CHGRD)`'s width: 4 for the Area LUP rows, 5 for the Line rows,
+/// `None` for Point (and no-geometry) features, which have nothing to outline.
 fn outline_width(f: &Feature) -> Option<i64> {
     match f.geometry {
         Some(Geometry::Areas(_)) => Some(4),
@@ -190,10 +178,8 @@ mod tests {
 
     #[test]
     fn a_point_bridge_still_gets_its_clearance_marker() {
-        // The one thing this module draws for a bare point: nothing to
-        // outline, but the clearance marker has no geometry restriction,
-        // matching the reference's own `clearance-bridge` layer — and it's
-        // exactly what makes a point-charted bridge visible at all.
+        // A bare point has nothing to outline, but the clearance marker has no
+        // geometry restriction and makes it visible.
         let f = derive(feature(
             "BRIDGE",
             point(),

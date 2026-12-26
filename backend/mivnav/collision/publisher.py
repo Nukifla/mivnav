@@ -1,14 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Raise and clear the collision alarm on SignalK, from the server.
 
-Reads the ``collision`` key every snapshot already carries
-(:mod:`.assess`) and writes ``notifications.navigation.closestApproach.<urn>``
-over an authenticated stream socket (:class:`~mivnav.signalk.writer.DeltaWriter`).
-Same shape as :class:`~mivnav.features.route.watcher.NavWatcher`: the
-listener only stores the latest snapshot and wakes a worker; every decision
-and every blocking write happens on the worker, at most once per
-:data:`TICK_S`, however fast AIS traffic makes the snapshot change.
-See docs/architecture/cpa-backend.md.
+Reads the ``collision`` key every snapshot carries (:mod:`.assess`) and writes
+``notifications.navigation.closestApproach.<urn>`` over an authenticated stream
+socket (:class:`~mivnav.signalk.writer.DeltaWriter`). The listener only stores the
+latest snapshot and wakes a worker; every decision and blocking write happens on the
+worker, at most once per :data:`TICK_S`.
 """
 
 from __future__ import annotations
@@ -30,10 +27,9 @@ log = logging.getLogger(__name__)
 
 #: How often the worker looks at the latest snapshot.
 TICK_S = 1.0
-#: A target that drops out of a tier is held in it this long before the
-#: notification steps down. Without it a target hovering on the 0.3 nm line
-#: re-raises every few seconds — and SignalK re-arms the SOUND on every
-#: re-raise (an escalation clears ``acknowledged``), on every display.
+#: A target that drops out of a tier is held in it this long before the notification
+#: steps down. A target hovering on the line would otherwise re-raise every few
+#: seconds, and each re-raise is an escalation that sounds again on every display.
 HOLD_S = 20.0
 #: An active notification is re-sent this often: its message carries the
 #: live CPA/TCPA, and a SignalK restart forgets every notification.
@@ -207,7 +203,7 @@ class CollisionPublisher:
         for target in self._muted.keys() - wanted.keys():
             del self._muted[target]
         for target, alarm in wanted.items():
-            # What we compare against what we last sent: the state AND whether
+            # What we compare against what we last sent: the state and whether
             # it sounds, so flipping show ↔ tell re-sends a standing alarm.
             state = STATES[alarm["risk"]][0] + ("/quiet" if quiet else "")
             last = self._published.get(target)

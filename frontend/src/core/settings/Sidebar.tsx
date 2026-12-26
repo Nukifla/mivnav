@@ -36,7 +36,7 @@ interface SidebarProps {
   catalogError: string;
   onRetryCatalog: () => void;
   onCatalogChanged: () => void;
-  /** THE assembled settings registry (App.tsx: base + every feature's
+  /** The assembled settings registry (App.tsx: base + every feature's
    * `settings` contributions, one ordering, one context — `./ctx.ts`).
    * Nothing in this file reads a single section id out of it. */
   settingsReg: SettingsRegistry<SettingsCtx>;
@@ -59,9 +59,10 @@ interface SidebarProps {
   onTakeDrawnRegion?: BoatCtx["takeDrawnRegion"];
 }
 
-/** Settings shell — a true modal, deliberately. Owns the surface (modal
- * desktop / fullscreen sheet phone) and the one live context every setting
- * reads/writes through. See docs/architecture/settings-modal.md. */
+/**
+ * Settings shell — a true modal. Owns the surface (modal desktop / fullscreen
+ * sheet phone) and the one live context every setting reads/writes through.
+ */
 const Sidebar: Component<SidebarProps> = (props) => {
   // The Android/gesture Back button dismisses the settings surface rather than
   // leaving the app. See ../chrome/backStack.ts. (`Modal` registers its own for
@@ -71,9 +72,11 @@ const Sidebar: Component<SidebarProps> = (props) => {
     () => props.onOpenChange(false),
   );
 
-  /** Built over GETTERS on `props`, deliberately: each field re-reads its
-   * reactive source at access time, so a control's `read(ctx)` tracks the
-   * backing signal and only that one control repaints. */
+  /**
+   * Built over GETTERS on `props`: each field re-reads its reactive source at
+   * access time, so a control's `read(ctx)` tracks the backing signal and only
+   * that one control repaints.
+   */
   const Body: Component = () => {
     const cfg = createServerConfig();
     const ctx: SettingsCtx = {
@@ -136,9 +139,8 @@ const Sidebar: Component<SidebarProps> = (props) => {
       <SettingsBrowser
         reg={props.settingsReg}
         ctx={ctx}
-        // The boat tab's reachability gate — the whole tab says the outage
-        // once, instead of every section re-explaining it. Chart/device
-        // settings are local and unaffected.
+        // The boat tab's reachability gate — the tab reports an outage once,
+        // not per section. Chart/device settings are local and unaffected.
         boatBlocked={() => Boolean(cfg.offline()) || !cfg.config()}
         boatNotice={() => (
           <Show when={cfg.offline()} fallback={<p class="text-xs text-fg-3">Loading…</p>}>

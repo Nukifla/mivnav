@@ -58,24 +58,17 @@ describe("groupApproximateRuns", () => {
     expect(groupApproximateRuns([], [])).toEqual([]);
   });
 
-  // A real regression, caught live: `route/overlay.ts` gates `approximateLegs`
-  // to `[]` for every route except the ephemeral "Go here" one (see
-  // `RouteOverlay.approximateLegs`'s own docs) — so an ORDINARY multi-waypoint
-  // saved route reaches this function with `waypoints.length >= 2` but an
-  // EMPTY `approximateLegs`. The old implementation walked
-  // `while (i < approximateLegs.length)`, which never ran at all for an empty
-  // array — zero runs, so the caller drew no line feature whatsoever (only the
-  // waypoint handles, with nothing joining them). Must still produce one
-  // whole, non-approximate run spanning every waypoint.
+  // An ordinary saved route can reach this function with an empty
+  // `approximateLegs`. It must still produce one whole, non-approximate run
+  // spanning every waypoint, or the caller draws no line at all.
   test("empty approximateLegs on a multi-waypoint route: one whole real run, not zero", () => {
     const runs = groupApproximateRuns(pts, []);
     expect(runs).toEqual([{ points: [0, 1, 2, 3], approximate: false }]);
   });
 
-  // Same shape, short by one entry rather than fully empty — defensive: a
-  // mismatched-length input should still cover every leg, defaulting any
-  // missing entry to "not approximate" rather than silently truncating the
-  // route.
+  // Short by one entry rather than empty: a mismatched-length input should
+  // still cover every leg, defaulting any missing entry to "not approximate"
+  // rather than silently truncating the route.
   test("approximateLegs shorter than legCount: the missing tail defaults to not-approximate", () => {
     const runs = groupApproximateRuns(pts, [true]);
     expect(runs).toEqual([

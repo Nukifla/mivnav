@@ -1,8 +1,8 @@
-// The GNSS-lost and connection alarms' settings, as the boat's server runs
-// them (`mivnav.gnss.config.GnssConfig`). Boat-wide like the collision
-// alarm's: every snapshot carries them (`gnssSettings`), so every screen
-// raises the same alarms after the same delay. Edited under Server settings
-// → GNSS & connection alarm (`settings/gnss.tsx`).
+// The GNSS-lost and connection alarms' settings, as the server runs them
+// (`mivnav.gnss.config.GnssConfig`). Every snapshot carries them
+// (`gnssSettings`), so every screen raises the same alarms after the same
+// delay. Edited under Server settings → GNSS & connection alarm
+// (`settings/gnss.tsx`).
 
 import type { CpaMode } from "./collisionSettings";
 

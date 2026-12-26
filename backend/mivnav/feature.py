@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``Feature`` abstraction — one registration point per data-provider.
+"""The ``Feature`` abstraction: one registration point per data provider.
 
-KERNEL, not composition-root: a feature's own ``provider.py`` needs these
-TYPES without importing ``mivnav.data``. See
-docs/architecture/feature-abstraction-backend.md.
+Kernel, not composition root: a feature's own ``provider.py`` needs these types
+without importing ``mivnav.data``.
 """
 
 from __future__ import annotations
@@ -24,8 +23,8 @@ if TYPE_CHECKING:
     from mivnav.search import SearchIndex
     from mivnav.signalk import SignalKService
 
-# area-query/static-asset/history-query are documentary extension points
-# nothing currently switches on. See docs/architecture/feature-abstraction-backend.md
+# "area-query", "static-asset" and "history-query" are descriptive only; nothing
+# switches on them.
 Kind = Literal[
     "tiled", "range-mirror", "live-stream", "area-query", "static-asset", "history-query"
 ]
@@ -57,26 +56,23 @@ class Refresh:
     interval: float | None = None
 
 
-# Optional IngestSpec DECLARES a source is also bakeable and how; the runner
-# lives in the feature's own ingest.py. See
-# docs/architecture/feature-abstraction-backend.md for IngestArtifact/IngestSchedule rationale.
+# An optional IngestSpec declares that a source is also bakeable, and how; the
+# runner lives in the feature's own ingest.py.
 IngestSource = Literal["overpass", "ocharts-shop", "upload", "http", "pmtiles-extract"]
 IngestRegion = Literal["bbox", "country", "chart-set", "none"]
 IngestArtifact = Literal["pmtiles", "ocharts-set", "file-mirror"]
 IngestSchedule = Literal["manual", "ttl"]
-#: "bake" writes into `data_root/<out_dir_slice>/<id>` on a schedule;
-#: "live-cache" is a provider's ONE fetch-through cache, outside `data_root`,
-#: never bake-triggerable (`ingest_dataset` 409s it).
+#: "bake" writes into `data_root/<out_dir_slice>/<id>` on a schedule; "live-cache"
+#: is a provider's one fetch-through cache, outside `data_root`, never
+#: bake-triggerable (`ingest_dataset` answers 409).
 DatasetMode = Literal["bake", "live-cache"]
 
 
 @dataclass(frozen=True)
 class IngestSpec:
-    """Declarative "how to bake this source" — additive to :class:`DataProvider`.
+    """Declarative "how to bake this source", additive to :class:`DataProvider`.
 
-    ``out_dir_slice`` (M-DATA-3) is LOAD-BEARING: ``mivnav.data.provider``
-    reads it to build the real bake directory. See
-    docs/architecture/feature-abstraction-backend.md for full field rationale.
+    ``mivnav.data.provider`` reads ``out_dir_slice`` to build the bake directory.
     """
 
     id: str
@@ -118,9 +114,9 @@ PARAMS_CONTEXT_IMPLEMENTATION = "implementation"
 
 
 def params_context(implementation: str | None) -> dict[str, object]:
-    """Passed as validation context (not folded into ``params``) because WHICH
-    backing is declared changes what a params value legally MEANS (weather's
-    ``domains`` validates against a different catalog per implementation)."""
+    """Passed as validation context, not folded into ``params``: which backing is
+    declared changes what a params value means.
+    """
     return {PARAMS_CONTEXT_IMPLEMENTATION: implementation}
 
 
@@ -136,11 +132,9 @@ def implementation_from_context(context: object) -> str | None:
 
 @dataclass
 class DataProvider:
-    """One data source, described — the ``/providers`` descriptor.
+    """One data source, described: the ``/providers`` descriptor.
 
-    Everything but :attr:`stats` is static policy, serialisable via
-    :meth:`summary`. ``label`` is required (no default): see
-    docs/architecture/feature-abstraction-backend.md for why.
+    Everything but :attr:`stats` is static policy, serialisable via :meth:`summary`.
     """
 
     id: str
@@ -151,7 +145,7 @@ class DataProvider:
     config_slice: str | None
     label: str
     stats: Callable[[], dict] = field(repr=False)
-    ingest: IngestSpec | None = None  # None = serve-time-only (weather, signalk)
+    ingest: IngestSpec | None = None  # None = serve-time only (signalk)
     #: Per-IMPLEMENTATION display labels, for a provider whose datasets can be
     #: backed by different sources a sailor tells apart in the dataset list
     #: (poi: "POI (OSM)" vs a plugin source's own label). Keyed by implementation id; a
@@ -187,9 +181,9 @@ class DataProvider:
 
 @dataclass(frozen=True)
 class FeatureCtx:
-    """Shared, cross-feature dependencies a feature's ``build_runtime`` may
-    read — deliberately small, never another feature's private state (see
-    docs/architecture/feature-abstraction-backend.md)."""
+    """Shared, cross-feature dependencies a feature's ``build_runtime`` may read.
+    Kept small, and never another feature's private state.
+    """
 
     config: "ConfigStore"
     search_index: Callable[[], "SearchIndex"]
@@ -209,9 +203,9 @@ class FeatureCtx:
 
 
 class FeatureRuntime(Protocol):
-    """Process-lifecycle contract only (cleanup at shutdown/config-reload).
-    Everything else lives on the feature's OWN typed runtime class, not here —
-    no shared god-interface."""
+    """Process-lifecycle contract only (cleanup at shutdown/config reload).
+    Everything else lives on the feature's own typed runtime class.
+    """
 
     def close(self) -> None: ...
 
@@ -221,9 +215,8 @@ R = TypeVar("R", bound=FeatureRuntime)
 
 @dataclass(frozen=True)
 class Feature(Generic[R]):
-    """Everything one provider registers, in ONE call — built in that
-    provider's own ``routes.py`` and listed once in ``FEATURES``. See
-    docs/architecture/feature-abstraction-backend.md for field-by-field rationale.
+    """Everything one provider registers, in one call: built in that provider's own
+    ``routes.py`` and listed once in ``FEATURES``.
     """
 
     id: str
@@ -242,7 +235,7 @@ class Feature(Generic[R]):
     #: The feature's own on-disk caches outside ``data_root`` — Settings →
     #: Storage lists them under "Caches & logs".
     cache_dirs: "Callable[[Config], Sequence[CacheDir]] | None" = None
-    #: Bytes held by the feature's ONE live fetch-through cache — the size a
+    #: Bytes held by the feature's one live fetch-through cache — the size a
     #: ``"live-cache"`` dataset of this provider reports. ``None``: the
     #: provider has no live cache (and so no live-cache datasets).
     live_cache_bytes: Callable[[R], int] | None = None

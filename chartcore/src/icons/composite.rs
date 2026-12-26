@@ -3,17 +3,23 @@
 
 //! Composites several already-[`super::resolve`]d point-symbol SVGs (base
 //! buoy/beacon body, topmark/daymark overlay, light-colour glyph) into one
-//! merged SVG per feature/attribute-combo (jt task ktqovmxp), following the
-//! pivot convention documented in full at
-//! docs/architecture/icon-pivot-convention.md.
+//! merged SVG per feature/attribute-combo.
+//!
+//! Every layer has a self-anchor, the point of its drawing that is placed. A
+//! base's is its waterline ring or stem foot; its charted position. Drawings
+//! with neither anchor at bottom-centre if they stand on their position and at
+//! the canvas centre otherwise ([`fallback_self_anchor`]). An overlay's is the
+//! loose end of its staff and lands on the base's mast tip, rotated by the
+//! base's lean. A light's lands on the base's own anchor. The canvas is padded
+//! so that the base's anchor is its centre, which MapLibre puts on the feature.
 
 use std::collections::HashMap;
 
 use super::recolor::{self, RecolorError};
 use super::{catalog, numeric_icon_name, resolve_with, ColourMode, IconError};
 
-/// A layer's role in the stack — see the module doc for the placement rule
-/// each implies.
+/// A layer's role in the stack; see the module doc for the placement each
+/// implies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     /// The primary structure (buoy/beacon/mooring/light-vessel body).
@@ -49,11 +55,10 @@ struct Geometry {
     width: f64,
     height: f64,
     self_anchor: Point,
-    /// Where an overlay's self-anchor attaches — the tip of the mast, in
-    /// this icon's own canvas space. Only meaningful for a [`Role::Base`]
-    /// layer but cheap enough to compute for every role from the one tree
-    /// walk. See the module doc: this is NOT `(self_anchor.x, ink_top)`,
-    /// because a leaning body's mast tip is not above its waterline.
+    /// Where an overlay's self-anchor attaches: the tip of the mast, in this
+    /// icon's own canvas space. Only meaningful for a [`Role::Base`] layer. Not
+    /// `(self_anchor.x, ink_top)`: a leaning body's mast tip is not above its
+    /// waterline.
     mast_top: Point,
     /// The body's lean, in degrees clockwise — the rotation component of
     /// the transform its topmost ink carries (15° for the leaning buoy
@@ -62,9 +67,8 @@ struct Geometry {
     lean: f64,
 }
 
-/// `id -> class` for every element in `svg` that has both — read from the
-/// RAW asset text via `roxmltree`, not `usvg` (which strips `class`
-/// entirely; see the module doc).
+/// `id -> class` for every element in `svg` that has both, read from the raw
+/// asset text via `roxmltree` because `usvg` strips `class`.
 fn class_map(svg: &str) -> Result<HashMap<String, String>, IconError> {
     let doc = roxmltree::Document::parse(svg)
         .map_err(|e| IconError::Recolor(RecolorError::Xml(e.to_string())))?;
@@ -84,12 +88,10 @@ fn has_class(classes: &HashMap<String, String>, id: &str, class: &str) -> bool {
         .is_some_and(|c| c.split_whitespace().any(|t| t == class))
 }
 
-/// Geometry for one RAW (pre-recolor) icon asset — self-anchor per the
-/// module doc's rule (role-dependent only for [`Role::Light`]), plus
-/// ink-top. `key` (the full `sym`/`sym_extra` address, e.g. `light/red`) is
-/// consulted only by the [`Role::Light`] branch, to tell the flare
-/// (`light/*`) from the floodlight adjunct (`floodlight/*`) — see that
-/// branch's own comment for why the two need different anchors.
+/// Geometry for one raw (pre-recolor) icon asset: self-anchor per the module
+/// doc's rule, plus mast tip and lean. `key` (the full address, e.g.
+/// `light/red`) is consulted only for [`Role::Light`], to tell the flare
+/// (`light/*`) from the floodlight adjunct (`floodlight/*`).
 fn geometry(raw_svg: &str, role: Role, key: &str) -> Result<Geometry, IconError> {
     let tree = recolor::parse(raw_svg)?;
     let size = tree.size();
@@ -149,9 +151,7 @@ fn geometry(raw_svg: &str, role: Role, key: &str) -> Result<Geometry, IconError>
     );
 
     let self_anchor = match role {
-        // Flare anchor is the tip, not the glow blob — confirmed by direct
-        // visual check of the real chart; see
-        // docs/architecture/icon-pivot-convention.md ("tip, not blob").
+        // The flare hangs from its tip, not from the glow end.
         Role::Light if key.starts_with("light/") => Point {
             x: width / 2.0,
             y: 0.0,
@@ -160,8 +160,8 @@ fn geometry(raw_svg: &str, role: Role, key: &str) -> Result<Geometry, IconError>
             x: width / 2.0,
             y: 0.0,
         },
-        // A topmark's own anchor is the loose end of its mast stub — the
-        // bottom of its canvas — whatever the artwork's S-57 class says.
+        // A topmark's own anchor is the loose end of its mast stub, the bottom
+        // of its canvas, whatever the artwork's S-57 class says.
         Role::Overlay => position.or(stem_bottom).unwrap_or(Point {
             x: width / 2.0,
             y: height,
@@ -181,8 +181,8 @@ fn geometry(raw_svg: &str, role: Role, key: &str) -> Result<Geometry, IconError>
     })
 }
 
-/// S-57 shape enumerations drawn standing ON their position: INT 1 puts the
-/// position of a mark or landmark at the foot of its symbol. See the pivot doc.
+/// S-57 shape enumerations drawn standing on their position: INT 1 puts the
+/// position of a mark or landmark at the foot of its symbol.
 const BOTTOM_ANCHORED_SHAPE_CLASSES: &[&str] = &["BOYSHP", "BCNSHP", "CATLMK", "TOPSHP"];
 
 /// Literal names that also stand on their position but carry no shape id and
@@ -190,8 +190,8 @@ const BOTTOM_ANCHORED_SHAPE_CLASSES: &[&str] = &["BOYSHP", "BCNSHP", "CATLMK", "
 const BOTTOM_ANCHORED_LITERALS: &[&str] = &["radar-reflector"];
 
 /// Where a [`Role::Base`] icon with no `.waterline`/`.stem` of its own is
-/// anchored — bottom-centre for shape-enumeration artwork, canvas centre for
-/// a free-standing symbol; see docs/architecture/icon-pivot-convention.md.
+/// anchored: bottom-centre for shape-enumeration artwork, canvas centre for a
+/// free-standing symbol.
 fn fallback_self_anchor(raw_svg: &str, key: &str, width: f64, height: f64) -> Point {
     let by_class = catalog::embedded_shape_class(raw_svg)
         .is_some_and(|c| BOTTOM_ANCHORED_SHAPE_CLASSES.contains(&c.as_str()));
@@ -205,9 +205,9 @@ fn fallback_self_anchor(raw_svg: &str, key: &str, width: f64, height: f64) -> Po
 }
 
 /// The mast tip and the body's lean, from the ink collected by [`geometry`].
-/// Works in the frame of the TOPMOST ink's own transform (the leaning body's
-/// `rotate(15,…)` group, or identity for upright artwork), where the mast
-/// runs straight up from the waterline; the tip is mapped back to canvas space.
+/// Works in the frame of the topmost ink's own transform (the leaning body's
+/// `rotate(15,…)` group, or identity for upright artwork), where the mast runs
+/// straight up from the waterline; the tip is mapped back to canvas space.
 fn mast(ink: &[(usvg::Transform, f64, f64)], self_anchor: Point, height: f64) -> (Point, f64) {
     let Some((body, _, _)) = ink
         .iter()
@@ -256,10 +256,10 @@ fn mast(ink: &[(usvg::Transform, f64, f64)], self_anchor: Point, height: f64) ->
     )
 }
 
-/// The base icon's RAW (pre-recolor) asset text for `key` — mirrors
-/// [`super::resolve`]'s key parsing (sharing [`numeric_icon_name`] so the two
-/// never disagree on which asset a key names) but returns the file UNMODIFIED
-/// since [`geometry`] needs the `.waterline`/`.stem` classes recolor strips.
+/// The base icon's raw (pre-recolor) asset text for `key`. Mirrors
+/// [`super::resolve`]'s key parsing (sharing [`numeric_icon_name`]) but returns
+/// the file unmodified, since [`geometry`] needs the `.waterline`/`.stem`
+/// classes recolor strips.
 fn raw_asset_for_key(key: &str) -> Result<String, IconError> {
     let (key, _mount) = super::split_overlay_ref(key);
     let parts: Vec<&str> = key.split('/').collect();
@@ -273,8 +273,8 @@ fn raw_asset_for_key(key: &str) -> Result<String, IconError> {
         ),
         [name] => {
             // A literal name may carry `resolve_literal`'s `,RRGGBB` colour
-            // override — irrelevant to geometry (a recolour never changes the
-            // silhouette), so strip it before the file lookup.
+            // override, which does not affect geometry: strip it before the
+            // file lookup.
             let base = super::literal_base_name(name);
             Ok(catalog::load_icon(base).map_err(|_| IconError::UnknownIcon(base.to_string()))?)
         }
@@ -283,8 +283,7 @@ fn raw_asset_for_key(key: &str) -> Result<String, IconError> {
 }
 
 /// The child element nodes of `svg`'s root `<svg>`, as verbatim source text
-/// (`roxmltree`'s byte ranges into `svg` itself — exact, no
-/// re-serialization drift).
+/// (`roxmltree`'s byte ranges into `svg` itself).
 fn root_children_xml(svg: &str) -> Result<Vec<String>, IconError> {
     let doc = roxmltree::Document::parse(svg)
         .map_err(|e| IconError::Recolor(RecolorError::Xml(e.to_string())))?;
@@ -333,12 +332,10 @@ impl Placed {
     }
 }
 
-/// Pad symmetrically so the shared origin lands at the canvas centre —
-/// specs-12.md's padding rule, reproduced — sized to the union bbox of
-/// `placed`, then serialize every layer into one self-contained SVG.
-/// Shared tail of [`stack`] and [`stack_overlay`]: both place their layers
-/// differently, but "how a placed-layer set becomes a padded SVG" is the
-/// same either way.
+/// Pad symmetrically so the shared origin lands at the canvas centre, sized to
+/// the union bbox of `placed`, then serialize every layer into one
+/// self-contained SVG. Shared tail of [`stack`] and [`stack_overlay`], which
+/// place their layers differently.
 fn compose(placed: &[Placed]) -> Result<String, IconError> {
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
@@ -364,8 +361,7 @@ fn compose(placed: &[Placed]) -> Result<String, IconError> {
     for p in placed {
         let tx = cx + p.target.x;
         let ty = cy + p.target.y;
-        // An unrotated layer keeps the plain single translate the old
-        // pivot convention emitted, byte for byte.
+        // An unrotated layer keeps a plain single translate.
         if p.rotate == 0.0 {
             let (tx, ty) = (tx - p.anchor.x, ty - p.anchor.y);
             out.push_str(&format!(r#"<g transform="translate({tx} {ty})">"#));
@@ -383,27 +379,23 @@ fn compose(placed: &[Placed]) -> Result<String, IconError> {
     }
     out.push_str("</svg>");
 
-    // Round-trip through usvg once more so the output is guaranteed
-    // well-formed, self-contained SVG — the same contract `resolve()`
-    // makes — not just "text we happened to concatenate correctly".
+    // Round-trip through usvg once more so the output is well-formed,
+    // self-contained SVG, as `resolve()` promises.
     Ok(recolor::normalize(&out)?)
 }
 
-/// Merge `layers` into one self-contained SVG, following the pivot
-/// convention in the module doc. Z-order is array order (first = bottom, so
-/// a [`Role::Base`] layer is conventionally first, matching
-/// `ChartSpriteIcon.tsx`'s `compositeLayers` — but placement only depends on
-/// `role`, not position). Exactly one [`Role::Base`] layer is required; see
+/// Merge `layers` into one self-contained SVG, following the pivot convention
+/// in the module doc. Z-order is array order (first = bottom, so a
+/// [`Role::Base`] layer is conventionally first), but placement only depends on
+/// `role`. Exactly one [`Role::Base`] layer is required; see
 /// [`IconError::NoBaseLayer`].
 pub fn stack(layers: &[Layer]) -> Result<String, IconError> {
     stack_with(layers, ColourMode::Day)
 }
 
-/// [`stack`], on a chosen colour surface — see [`ColourMode`]. Only the
-/// per-layer `resolve` call cares: geometry ([`geometry`],
-/// [`raw_asset_for_key`]) is read off the RAW pre-recolor asset and is
-/// palette-independent by construction, so the two modes produce the same
-/// canvas, the same pivot and the same transforms.
+/// [`stack`], on a chosen colour surface, see [`ColourMode`]. Geometry
+/// ([`geometry`], [`raw_asset_for_key`]) is read off the raw pre-recolor asset,
+/// so both modes give the same canvas, pivot and transforms.
 pub fn stack_with(layers: &[Layer], mode: ColourMode) -> Result<String, IconError> {
     let base_idx = layers
         .iter()
@@ -440,10 +432,9 @@ pub fn stack_with(layers: &[Layer], mode: ColourMode) -> Result<String, IconErro
     compose(&placed)
 }
 
-/// A base's mast tip in the shared frame — i.e. relative to its own
-/// self-anchor, which [`stack`] pins at world `(0, 0)`. Unlike the old
-/// `(0, ink_top - self_anchor.y)`, x is NOT forced to zero: a leaning
-/// body's mast tip genuinely sits to one side of its waterline.
+/// A base's mast tip in the shared frame, i.e. relative to its own self-anchor,
+/// which [`stack`] puts at world `(0, 0)`. x is not zero for a leaning body:
+/// its mast tip sits to one side of its waterline.
 fn mast_top_of(base: &Geometry) -> Point {
     Point {
         x: base.mast_top.x - base.self_anchor.x,
@@ -451,14 +442,12 @@ fn mast_top_of(base: &Geometry) -> Point {
     }
 }
 
-/// Pack `overlay_key` (a topmark/daymark — [`Role::Overlay`]) the way
-/// [`stack`] would place it against a real base, but with no real base to
-/// pair it with (`pack::pack`, jt task yxrmtltk, packing a stand-alone
-/// TOPMAR/DAYMAR feature). `reference_base_key` supplies only the reference
-/// geometry (never resolved to actual ink) so the topmark's canvas centres on
-/// the same shared point a real base/overlay merge would use. Full rationale,
-/// including why the reference must be the aid's real body and not a fixed
-/// stand-in, at docs/architecture/icon-pivot-convention.md.
+/// Pack `overlay_key` (a topmark/daymark, [`Role::Overlay`]) the way [`stack`]
+/// would place it against a real base, for a topmark drawn on its own map
+/// layer. `reference_base_key` supplies only the geometry (its ink is not
+/// drawn), so the topmark's canvas centres on the point a real merge would use.
+/// The reference must be the aid's real body: mast height and lean differ per
+/// shape.
 pub fn stack_overlay(reference_base_key: &str, overlay_key: &str) -> Result<String, IconError> {
     stack_overlay_with(reference_base_key, overlay_key, ColourMode::Day)
 }
@@ -488,11 +477,9 @@ pub fn stack_overlay_with(
     }])
 }
 
-/// Pack a standalone `light`/`floodlight` glyph ([`Role::Light`]) with no
-/// base body to ride (`pack::render("light/red")`, jt task prlrlyuy). `stack`
-/// requires a [`Role::Base`] layer to establish the shared origin and a solo
-/// light has none — but the flare's own self-anchor `(w/2, 0)` already IS
-/// that origin, so recentring on it directly reproduces a real stack's result.
+/// Pack a standalone `light`/`floodlight` glyph ([`Role::Light`]) with no base
+/// body. `stack` requires a [`Role::Base`] layer to establish the shared
+/// origin; here the flare's own self-anchor `(w/2, 0)` is that origin.
 pub fn light_stack(key: &str) -> Result<String, IconError> {
     light_stack_with(key, ColourMode::Day)
 }
@@ -525,9 +512,8 @@ mod tests {
 
     #[test]
     fn every_parametric_topmark_shapes_staff_ends_at_bottom_centre() {
-        // The fallback self-anchor rule, `(w/2, h)`, is provably what the
-        // `.stem`-based rule already computes for every topmark shape —
-        // not a separate special case.
+        // The fallback self-anchor rule, `(w/2, h)`, equals what the
+        // `.stem`-based rule computes for every topmark shape.
         for icon in [
             "sphere",
             "2_spheres",
@@ -576,15 +562,13 @@ mod tests {
         })
     }
 
-    /// Every asset that carries NO `.waterline`/`.stem` and is
-    /// nonetheless BOTTOM-anchored — the complete output of the module doc's
-    /// rule, spelled out so the split is greppable and a artwork
-    /// update that changes it fails loudly instead of silently moving symbols
-    /// on the chart.
+    /// Every asset that carries no `.waterline`/`.stem` and is bottom-anchored,
+    /// spelled out so that a drawing which changes it fails here instead of
+    /// moving symbols on the chart.
     ///
     /// Every `CATLMK_n` landmark, the besom topmarks (`TOPSHP_15`/`_16`) and
     /// `radar-reflector`. Buoy and beacon bodies carry a `.waterline`, so they
-    /// are absent here by construction.
+    /// are absent.
     const BOTTOM_ANCHORED_WITHOUT_ANCHOR_DATA: &[&str] = &[
         "besom_point_down",
         "besom_point_up",
@@ -607,16 +591,11 @@ mod tests {
         "windsock",
     ];
 
-    /// The whole fallback rule, over the whole set at once: an asset
-    /// with no anchor data of its own anchors at bottom-centre if it is in
-    /// [`BOTTOM_ANCHORED_WITHOUT_ANCHOR_DATA`] and at the canvas CENTRE
-    /// otherwise — never anywhere else, and never at the bottom by accident.
-    ///
-    /// This is the regression jt task ompyzypv fixes: before it, EVERY icon
-    /// in this loop anchored at the bottom, so MapLibre drew ~110 distinct
-    /// symbols (wrecks, rocks, `caution`, `anchor`, `VHF`, the restriction
-    /// and hazard families, the light-sector arcs) a half-canvas above the
-    /// feature they mark.
+    /// The whole fallback rule over the whole set: an asset with no anchor data
+    /// of its own anchors at bottom-centre if it is in
+    /// [`BOTTOM_ANCHORED_WITHOUT_ANCHOR_DATA`] and at the canvas centre
+    /// otherwise. A free-standing symbol anchored at the bottom would be drawn
+    /// half a canvas above the feature it marks.
     #[test]
     fn anchorless_artwork_falls_back_to_bottom_only_for_the_shape_enumerations() {
         let mut seen_bottom = Vec::new();
@@ -650,9 +629,8 @@ mod tests {
                 g.width / 2.0
             );
         }
-        // …and the expected list names nothing that isn't actually
-        // and anchor-data-free, so it can't rot into a list of typos that
-        // vacuously passes.
+        // …and the expected list names nothing that isn't in the set and
+        // anchor-data-free, so a typo in it can't pass.
         assert_eq!(
             seen_bottom.len(),
             BOTTOM_ANCHORED_WITHOUT_ANCHOR_DATA.len(),
@@ -660,12 +638,10 @@ mod tests {
         );
     }
 
-    /// The user-visible half of the same rule: a centre-anchored symbol needs
-    /// NO padding at all, so it comes out of `stack` at exactly its native
-    /// canvas size, while a bottom-anchored one is padded to twice its height
-    /// (the pivot is its bottom edge, and `compose` pads symmetrically about
-    /// the pivot). Sizes are the ones jt task ompyzypv measured through
-    /// `chartcore.render_aton_icon`, halved back to native units.
+    /// A centre-anchored symbol needs no padding, so it comes out of `stack` at
+    /// exactly its native canvas size, while a bottom-anchored one is padded to
+    /// twice its height (the pivot is its bottom edge, and `compose` pads
+    /// symmetrically about the pivot).
     #[test]
     fn free_standing_symbols_pack_at_native_size_and_landmarks_at_double_height() {
         let size_of = |key: &str| {
@@ -690,8 +666,7 @@ mod tests {
         ] {
             assert_eq!(size_of(key), (w, h), "{key} should pack at native size");
         }
-        // Bottom-anchored: padded to twice its height, artwork in the top
-        // half, exactly as before this rule existed.
+        // Bottom-anchored: padded to twice its height, artwork in the top half.
         for key in ["church", "tower-lmk", "chimney", "radar-reflector"] {
             let raw = catalog::load_icon(key).unwrap();
             let native = usvg::Tree::from_str(&raw, &usvg::Options::default()).unwrap();
@@ -704,18 +679,15 @@ mod tests {
         }
     }
 
-    /// `stack` sizes each layer by its DECLARED canvas, not a measured ink box,
+    /// `stack` sizes each layer by its declared canvas, not a measured ink box,
     /// so no drawing may spill past its own canvas by more than a stroke.
     #[test]
     fn declared_canvas_bounds_every_icons_ink_to_stroke_width_tolerance() {
         let tolerance = 0.5; // units
         for name in catalog::icon_names() {
-            // Placeholders are exempt: a raster placeholder is a PNG crop
-            // padded so its atlas pivot is the canvas centre, which puts the
-            // ink wherever the old sprite happened to have it rather than
-            // inside a hand-tuned canvas. INERT since xytoltso — the
-            // set is empty — and kept only alongside `render_with`'s own
-            // guard. See `catalog::is_placeholder`.
+            // Placeholders may be raster crops whose ink is not placed on a
+            // tuned canvas (there are none today). See
+            // `catalog::is_placeholder`.
             if catalog::is_placeholder(name) || matches!(name, "cable" | "pipeline") {
                 continue; // line patterns run past both ends so that they tile
             }
@@ -741,16 +713,12 @@ mod tests {
         }
     }
 
-    /// The mast tip must sit straight up the mast FROM THE WATERLINE — i.e.
-    /// the direction from `self_anchor` to `mast_top` must be exactly the
-    /// body's declared `lean`. That is the definition of "the top of the
-    /// mast", and it is precisely what the pre-vplwqzmr
-    /// `(self_anchor.x, ink_top)` violated: it reported the waterline's x
-    /// with the leaning tip's y, a point on no mast at all, and the topmark
-    /// placed there floated beside the pole rather than on it.
+    /// The mast tip must sit straight up the mast from the waterline: the
+    /// direction from `self_anchor` to `mast_top` must be exactly the body's
+    /// `lean`. Taking the waterline's x with the leaning tip's y would put the
+    /// topmark beside the pole.
     ///
-    /// Checked against every body icon `catalog::shape_icon` can return,
-    /// not just the ones the fixture happens to use.
+    /// Checked against every body icon `catalog::shape_icon` can return.
     #[test]
     fn every_bodys_mast_tip_lies_along_its_own_declared_lean() {
         let mut leaning = 0;
@@ -787,10 +755,9 @@ mod tests {
         );
     }
 
-    /// The two leaning bodies whose tips were re-derived BY HAND from the
-    /// raw `<g transform="rotate(15,cx,cy)">` in the asset (apply
-    /// the rotation to the body centreline's top endpoint), so this pins the
-    /// answer against the artwork rather than against the code that reads it.
+    /// The two leaning bodies whose tips were derived by hand from the raw `<g
+    /// transform="rotate(15,cx,cy)">` in the asset, so this checks the answer
+    /// against the artwork and not against the code that reads it.
     #[test]
     fn hand_derived_mast_tips_for_the_leaning_artwork() {
         // tip = waterline ring + mast length along a 15 degree lean
@@ -855,10 +822,7 @@ mod tests {
 
     #[test]
     fn three_way_stack_base_topmark_light_is_well_formed() {
-        // No real feature emits a `light/<colour>` key yet (out of scope for
-        // this task — see the module doc), but the compositor itself must
-        // handle a 3-layer stack generically; light/red exercises Role::Light
-        // with a real key `icons::resolve` already understands.
+        // A 3-layer stack; light/red exercises Role::Light.
         let svg = stack(&[
             Layer {
                 key: "BOYSHP/4/1/3,1",
@@ -877,10 +841,9 @@ mod tests {
         well_formed(&svg);
     }
 
-    /// The actual `uzosnxzs` contract: run `derive::aton::apply` over
-    /// synthetic features shaped like the real US5OAKIQ fixture (attribute
-    /// shapes documented in `derive/aton.rs`'s own tests) and stack whatever
-    /// `sym_s`/`sym_topmark` it emits.
+    /// Run `derive::aton::apply` over synthetic features shaped like the real
+    /// US5OAKIQ fixture (attribute shapes documented in `derive/aton.rs`'s own
+    /// tests) and stack whatever `sym_s`/`sym_topmark` it emits.
     #[test]
     fn every_base_plus_topmark_pair_derive_aton_can_emit_for_these_features_stacks() {
         use crate::coords::{Extent, WorldXy};

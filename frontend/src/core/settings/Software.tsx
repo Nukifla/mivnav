@@ -177,9 +177,9 @@ const Progress: Component<{ ctl: SoftwareUpdateController }> = (props) => {
 };
 
 /**
- * Settings → Software: what the boat's server runs, whether a newer release
- * exists, and — on a release install — the one-button update and rollback.
- * A source checkout gets the facts and how to update it by hand instead.
+ * Settings → Software: what the server runs, whether a newer release exists,
+ * and — on a release install — the one-button update and rollback. A source
+ * checkout gets the facts and how to update it by hand instead.
  */
 const SoftwareSection: Component<{ cfg: ServerConfigController }> = (props) => {
   const ctl = createSoftwareUpdate();

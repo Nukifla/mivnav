@@ -1,8 +1,7 @@
 /**
- * The sheet-drag DECISIONS — the pure physics behind the bottom drawer. The
- * wiring (createSheetDrag) needs touch events and a DOM, so it is driven in a
- * real browser (experiments), not here; these lock the maths it defers to:
- * velocity → dismiss, snap resolution, and the rubber-band clamp.
+ * The sheet-drag decisions: the pure physics behind the bottom drawer (velocity
+ * → dismiss, snap resolution, the rubber-band clamp). The wiring
+ * (createSheetDrag) needs touch events and a DOM, so it is not covered here.
  */
 import { describe, expect, test } from "bun:test";
 import { createRoot, createSignal, type Accessor } from "solid-js";
@@ -109,7 +108,7 @@ describe("resolveSnap — single snap (dismiss or spring back)", () => {
     expect(resolveSnap(20, velocity, snaps).dismiss).toBe(true);
   });
 
-  test("a fast flick UPWARD never dismisses, however far down it started", () => {
+  test("a fast flick upward never dismisses, however far down it started", () => {
     expect(resolveSnap(DISMISS_DISTANCE_PX + 5, -2, snaps).dismiss).toBe(false);
   });
 });
@@ -175,11 +174,10 @@ describe("nearestIndex — which item a scrub x lands on", () => {
   });
 });
 
-// The scrub CONTROLLER, driven DOM-light with no browser: a fake row captures
-// the pointer listeners and hands back item rects, so the real
-// pointer-down/move/up path runs with no browser. It exercises the two things
-// the wiring owns — that a press selects the pressed item (a tap) and that a
-// slide re-selects live as the finger crosses item centres (the scrub).
+// The scrub controller with no browser: a fake row captures the pointer
+// listeners and hands back item rects, so the real pointer-down/move/up path
+// runs. A press selects the pressed item (a tap), and a slide re-selects live
+// as the finger crosses item centres (the scrub).
 function scrub(centers: number[], count = centers.length) {
   return createRoot((dispose) => {
     const selected: number[] = [];
@@ -334,7 +332,7 @@ describe("lockAxis — the pager's axis arbitration", () => {
   });
 });
 
-describe("pagerLandingIndex — a swipe lands on an INTEGER slide, never between", () => {
+describe("pagerLandingIndex — a swipe lands on an integer slide, never between", () => {
   const PITCH = 300;
   const N = 5;
 
@@ -350,7 +348,7 @@ describe("pagerLandingIndex — a swipe lands on an INTEGER slide, never between
     expect(pagerLandingIndex(1, 30, 2, PITCH, N)).toBe(0);
   });
 
-  test("a full-width pager advances AT MOST one per swipe — a wild flick never skips", () => {
+  test("a full-width pager advances at most one per swipe — a wild flick never skips", () => {
     // Huge drag + huge velocity is still bounded to startIndex ± 1.
     expect(pagerLandingIndex(2, -2000, -9, PITCH, N)).toBe(3);
     expect(pagerLandingIndex(2, 2000, 9, PITCH, N)).toBe(1);
@@ -379,19 +377,15 @@ describe("pagerLandingIndex — a swipe lands on an INTEGER slide, never between
   });
 });
 
-// The pager WIRING driven DOM-light, no browser: a fake viewport captures the
-// touch listeners, and a fake SheetDrag records what the pager forwards to it
-// and whether it declared the vertical drag its own. This exercises the
-// arbitration the recogniser owns — that a horizontal-with-drift swipe pages the
-// track (and never touches the sheet), and that a vertical drag is forwarded to
-// the sheet and, when the sheet declines it, scrolls the body by hand.
+// The pager wiring with no browser: a fake viewport captures the touch
+// listeners, and a fake SheetDrag records what the pager forwards to it. A
+// horizontal swipe with some drift pages the track and never touches the sheet;
+// a vertical drag is forwarded to the sheet and, when the sheet declines it,
+// scrolls the body by hand.
 //
-// CAVEAT: this cannot reproduce the actual iOS failure. The bug is that iOS's
-// compositor makes the touchmoves non-cancelable once it preemptively scrolls;
-// a synthetic touch (here, or in headless Chromium) is ALWAYS cancelable, so no
-// harness can. What `touch-action: none` fixes is arbitration, not
-// cancelability — and arbitration is exactly what this asserts. On-device
-// confirmation is the user's to make on the tablet.
+// This cannot cover iOS making touchmoves non-cancelable once its compositor
+// scrolls: a synthetic touch is always cancelable. `touch-action: none` is what
+// prevents that on a device.
 interface FakeSheet {
   sheet: SheetDrag;
   forwarded: string[];
@@ -461,7 +455,7 @@ function pagerHarness(opts: { index?: number; count?: number; pitch?: number } =
 }
 
 describe("createPagerDrag — axis arbitration wiring", () => {
-  test("a horizontal swipe WITH vertical drift pages the track by exactly one", () => {
+  test("a horizontal swipe with vertical drift pages the track by exactly one", () => {
     const c = pagerHarness({ index: 0, count: 3, pitch: 300 });
     // Start, then a drifting leftward swipe (mostly across, a little down).
     c.h.touchstart!(tev([{ x: 200, y: 200 }]));
@@ -496,14 +490,14 @@ describe("createPagerDrag — axis arbitration wiring", () => {
     c.dispose();
   });
 
-  test("a vertical drag the sheet CLAIMS (a boundary drag) is left to the sheet", () => {
+  test("a vertical drag the sheet claims (a boundary drag) is left to the sheet", () => {
     const c = pagerHarness();
     c.fs.setDragging(true); // sheet armed: it owns this drag (dismiss/detent)
     c.h.touchstart!(tev([{ x: 200, y: 200 }]));
     c.h.touchmove!(tev([{ x: 198, y: 230 }])); // locks y, forwarded — sheet dragging
     c.h.touchend!(tev([{ x: 198, y: 232 }]));
 
-    // The sheet drives; the pager must NOT also scroll the body.
+    // The sheet drives; the pager must not also scroll the body.
     expect(c.fs.scrollEl.scrollTop).toBe(100); // untouched
     expect(c.fs.forwarded).toEqual(["start", "move", "end"]);
     c.dispose();
@@ -571,7 +565,7 @@ describe("createPagerDrag — a scroll-x region owns the horizontal drags that s
       scrollWidth,
       clientWidth,
     };
-    // A touch lands on a thumbnail INSIDE the strip: closest() finds the strip.
+    // A touch lands on a thumbnail inside the strip: closest() finds the strip.
     const thumb = { closest: (sel: string) => (sel === `[${PAGER_SCROLL_X_ATTR}]` ? el : null) };
     return { el, thumb };
   }

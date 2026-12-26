@@ -23,10 +23,9 @@ export const CPA_MODES: readonly { id: CpaMode; label: string; title: string }[]
   { id: "tell", label: "Tell", title: "Draw CPA lines and alarm — for the whole boat" },
 ];
 
-// Chart MODES no longer live here — each is a dedicated rail button now
-// (Rail.tsx `RailToolButton`). The launcher keeps what has no better home:
-// command palette, the CPA/theme "reach in the dark" toggles, routes, the
-// notices list, settings.
+// Command palette, the CPA/theme toggles, routes, the notices list and
+// settings. Chart modes are not here: each has its own rail button (Rail.tsx
+// `RailToolButton`).
 export const Launcher: Component<{
   density: Density;
   onSettings: () => void;
@@ -40,9 +39,11 @@ export const Launcher: Component<{
   theme?: Accessor<ThemeId | "">;
   onTheme?: (theme: ThemeId) => void;
   class: string;
-  /** The trigger's height, at the rail's foot — a `rail-density.ts` scaled px
-   * value the Tailwind scanner cannot see written down, so it rides `style`
-   * rather than `class` (#DENS-SLIDER; see `rail-density.ts`'s header). */
+  /**
+   * The trigger's height, at the rail's foot: a scaled px value
+   * (`rail-density.ts`), so it rides `style`; Tailwind's scanner can't see a
+   * runtime number.
+   */
   style?: JSX.CSSProperties;
 }> = (props) => {
   const [open, setOpen] = createSignal(false);
@@ -67,7 +68,7 @@ export const Launcher: Component<{
       <Popover.Portal>
         <Popover.Content
           class="z-50 min-w-[190px] rounded-[7px] border border-line bg-chrome p-1"
-          // --color-shadow is a shadow COLOUR, not a shadow: the chrome casts
+          // --color-shadow is a shadow colour, not a shadow: the chrome casts
           // several geometries and they share one colour.
           style={{ "box-shadow": "0 8px 26px var(--color-shadow)" }}
         >
@@ -84,7 +85,7 @@ export const Launcher: Component<{
             )}
           </Show>
           <Show when={props.onCpaMode}>
-            {/* A live toggle, not a launcher: selecting does NOT close the
+            {/* A live toggle, not a launcher: selecting does not close the
                 menu, so the mariner sees the choice take before leaving. */}
             <div
               class="px-2.5 pb-[5px] pt-1 font-mono text-[8px] font-bold tracking-[0.08em] text-fg-3"

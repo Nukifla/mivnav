@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Pure-Python point-in-country geometry — the clip half of the bbox-fallback
-POI fetch.
-
-See docs/architecture/poi-country-clip.md for why this is network/dep-free
-(no shapely/geos) and why distances are deliberately approximate.
+"""Point-in-country geometry: the clip half of the bbox-fallback POI fetch. Pure
+Python, no geometry library; distances are approximate, which is enough for a loose
+clip.
 """
 
 from __future__ import annotations
@@ -12,9 +10,8 @@ import math
 
 from mivnav.geo.countries import CountryGeometry, Ring
 
-# Keep a POI within this many km outside the polygon too (offshore harbours,
-# border towns). Not config — user asked for one sensible loose value, not a
-# per-deploy knob.
+# Keep a POI within this many km outside the polygon too: offshore harbours, border
+# towns.
 COUNTRY_CLIP_BUFFER_KM = 15.0
 
 # Equirectangular scale factors (km/degree, mean-Earth); longitude is scaled
@@ -24,11 +21,8 @@ _KM_PER_DEG_LON = 111.32
 
 
 def _point_in_ring(lon: float, lat: float, ring: Ring) -> bool:
-    """Even-odd ray-cast: is ``(lon, lat)`` inside this single ring?
-
-    Casts a ray in +lon and counts edge crossings. A point exactly on an edge
-    is not specially handled — for a loose clip the near-boundary buffer covers
-    the boundary itself, so edge ties do not matter.
+    """Even-odd ray-cast: is ``(lon, lat)`` inside this single ring? A point exactly
+    on an edge is not handled specially; the near-boundary buffer covers it.
     """
     inside = False
     n = len(ring)
@@ -45,12 +39,8 @@ def _point_in_ring(lon: float, lat: float, ring: Ring) -> bool:
 
 
 def point_in_country(lon: float, lat: float, geom: CountryGeometry) -> bool:
-    """Is ``(lon, lat)`` inside the country?
-
-    Inside iff it falls inside *some* polygon's exterior ring (ring 0) and not
-    inside any of that same polygon's holes (rings 1+). Handles both a Polygon
-    country (one polygon) and a MultiPolygon (several — e.g. an island group):
-    each polygon is tested independently, so a point on any island counts.
+    """Is ``(lon, lat)`` inside *some* polygon's exterior ring (ring 0) and in none
+    of that polygon's holes (rings 1+)?
     """
     for polygon in geom:
         if not polygon:
@@ -90,12 +80,10 @@ def _dist_point_to_segment_km(
 
 
 def near_country(lon: float, lat: float, geom: CountryGeometry, km: float) -> bool:
-    """Is ``(lon, lat)`` within ``km`` of the country boundary?
-
-    "Boundary" is every ring of every polygon — exteriors *and* holes — so a
-    point just off the coast, just outside a land border, or just inside the rim
-    of an enclosed lake all count. Distance is the minimum point-to-segment
-    distance over all ring edges (approximate; see the module docstring)."""
+    """Is ``(lon, lat)`` within ``km`` of the country boundary? "Boundary" is every
+    ring of every polygon, exteriors and holes. Approximate, see the module
+    docstring.
+    """
     for polygon in geom:
         for ring in polygon:
             n = len(ring)
@@ -112,12 +100,9 @@ def clip_features(
     geom: CountryGeometry,
     buffer_km: float = COUNTRY_CLIP_BUFFER_KM,
 ) -> list[tuple[float, float, dict]]:
-    """Keep the ``(lon, lat, props)`` features that belong to the country.
-
-    A feature is kept iff it is inside the country polygon **or** within
-    ``buffer_km`` of its boundary — the loose clip that turns a fetched bounding
-    rectangle (full of neighbours and open water) back into the country, plus a
-    coastal fringe so offshore/harbour POIs are not dropped. Order is preserved.
+    """Keep the ``(lon, lat, props)`` features inside the country polygon or within
+    ``buffer_km`` of its boundary, so offshore and harbour POIs are not dropped.
+    Order is preserved.
     """
     return [
         (lon, lat, props)

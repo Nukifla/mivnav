@@ -1,14 +1,11 @@
 // `map.addLayer` for our overlay layers, minus maplibre's per-layer validation
 // in production builds.
-//
-// Why: `Map.addLayer` validates every layer, and `Style._validate` builds its
-// context with `this.serialize()` — a deep clone of the WHOLE style, ~145
-// chart layers — per call. N overlay layers therefore cost O(N × style); at
-// boot that measured ~1.2 s of blocked main thread (`ensureOverlays`), and the
-// same bill is paid again on every style re-apply (palette switch, settings).
-// `Style.addLayer` takes `{ validate: false }`; `Map.addLayer` just never
-// passes it. Our specs are static code, so dev builds keep the validation and
-// a bad spec still fails loudly there.
+// `Map.addLayer` validates every layer, and `Style._validate` builds its
+// context with `this.serialize()`, a deep clone of the whole style (~145 chart
+// layers), per call: about 1.2 s of blocked main thread at boot, and again on
+// every style re-apply. `Style.addLayer` takes `{ validate: false }`;
+// `Map.addLayer` never passes it. Dev builds keep the validation, so a bad spec
+// still fails there.
 
 import type maplibregl from "maplibre-gl";
 
@@ -26,11 +23,10 @@ export function addLayer(map: maplibregl.Map, layer: maplibregl.AddLayerObject, 
 
 /**
  * The same for everything else that validates against a clone of the whole
- * style — sources, filters, and each layer a `setStyle` diff re-adds (~150 of
- * them when a chart source changes) — by switching off the live style's one
- * validation hook. `_validate` is private: if a maplibre upgrade renames it
- * this does nothing and boot gets slow again (experiments/boottime.ts).
- * Production only; dev keeps maplibre's validation.
+ * style (sources, filters, and each layer a `setStyle` diff re-adds) by
+ * switching off the live style's one validation hook. `_validate` is private:
+ * if a maplibre upgrade renames it this does nothing and boot gets slow.
+ * Production only.
  */
 export function skipStyleValidation(map: maplibregl.Map): void {
   if (!import.meta.env?.PROD) return;

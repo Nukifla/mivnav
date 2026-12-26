@@ -1,15 +1,8 @@
 /**
- * The on-demand symbol loader (jt task qkmvmwps) — the piece that replaced a
- * pre-baked ~2.5 MiB sprite atlas, and now also the piece that APPLIES THE
- * PALETTE.
- *
- * What is worth pinning here is the arithmetic, the bookkeeping and the
- * recolouring, not the pixels: the SCALE factor (getting it wrong halves every
- * buoy on the chart — exactly the regression yxrmtltk had just fixed), the
- * request discipline (one fetch per id, ever, however many tiles mention it —
- * this runs on a Pi over a boat LAN), and the palette-change path, which must
- * re-decode from the CACHED document rather than refetching. The decode step
- * is injected, so none of this needs a DOM.
+ * The on-demand symbol loader: the scale factor, the request discipline (one
+ * fetch per id, however many tiles mention it), and the recolouring, including
+ * a palette change that re-decodes from the cached document rather than
+ * refetching. The decode step is injected, so none of this needs a DOM.
  */
 
 import { describe, expect, mock, test } from "bun:test";
@@ -29,10 +22,12 @@ import {
 } from "./atonIcons";
 import { iconRoleSentinel } from "./themes/iconRoles";
 
-/** Shaped like a real roles-mode `icons::pack::render` result: explicit
- * viewBox, the width/height usvg's writer emits in the SVG's own native units,
- * and painted colours that are ROLE SENTINELS rather than hexes — `ink` (15)
- * and `obj-red` (02), the pair every parametric red buoy carries. */
+/**
+ * Shaped like a roles-mode `icons::pack::render` result: explicit viewBox, the
+ * width/height usvg's writer emits in the SVG's own native units, and painted
+ * colours that are role sentinels: `ink` (15) and `obj-red` (02), the pair
+ * every parametric red buoy carries.
+ */
 const INK = iconRoleSentinel("15");
 const OBJ_RED = iconRoleSentinel("02");
 const SVG =
@@ -47,9 +42,8 @@ describe("atonIconUrl", () => {
 
   test("always asks for ROLES mode — the palette is applied here, not on the server", () => {
     // Without `?roles=1` the backend serves the day-baked render and every
-    // substitution below is a silent no-op: the icons would be right on day
-    // and wrong on every other palette, which is the failure mode this whole
-    // migration exists to end.
+    // substitution below is a silent no-op: right on day and wrong on every
+    // other palette.
     expect(atonIconUrl("light/red")).toContain("?roles=1");
   });
 });
@@ -63,11 +57,9 @@ describe("isAtonIconCandidate", () => {
     }
   });
 
-  test("THE FIXED REGRESSION: nothing is rejected for looking palette-prefixed", () => {
-    // These ids are not produced any more — that is the point — but the
-    // rejection that used to sit here is what made dusk/night draw NOTHING for
-    // a renamed symbol, so the predicate is pinned as permissive rather than
-    // left to drift back.
+  test("nothing is rejected for looking palette-prefixed", () => {
+    // These ids are not produced, but the predicate stays permissive: the
+    // server's 404 decides.
     expect(isAtonIconCandidate("dusk_BOYSHP/4/1/3,1")).toBe(true);
     expect(isAtonIconCandidate("dark_BOYSHP/4/1/3,1")).toBe(true);
     expect(isAtonIconCandidate("s52svg_QUESMRK1")).toBe(true);
@@ -95,8 +87,7 @@ describe("svgViewBoxSize / sizeSvg", () => {
 
 describe("atonIconRaster", () => {
   test("on-screen size is SCALE x the SVG's native units at every device ratio", () => {
-    // MapLibre's on-screen size is `pixels / pixelRatio`. The deleted packer
-    // achieved the same 2x via spreet --ratio 2 with pixelRatio 1.
+    // MapLibre's on-screen size is `pixels / pixelRatio`.
     for (const dpr of [1, 2, 3]) {
       const plan = atonIconRaster(SVG, dpr)!;
       expect(plan.width / plan.pixelRatio).toBe(11 * ATON_ICON_SCALE);
@@ -120,9 +111,11 @@ describe("atonIconRaster", () => {
   });
 });
 
-/** A map double with the sliver the loader touches, recording registrations
- * AND the SVG each one was painted from (the decode double passes it through),
- * so the palette tests can assert on colour rather than on call counts alone. */
+/**
+ * A map double with the sliver the loader touches, recording registrations and
+ * the SVG each one was painted from (the decode double passes it through), so
+ * the palette tests can assert on colour.
+ */
 function fakeMap() {
   let listener: ((e: { id: string }) => void) | undefined;
   const images = new Map<string, { pixelRatio?: number }>();
@@ -239,23 +232,15 @@ describe("installAtonIconLoader", () => {
   });
 
   test("a name with no artwork anywhere draws a question mark, not nothing", async () => {
-    // WHY THIS IS NOT "just let it 404": these used to be answered — badly
-    // — by the sprite sheet, which MapLibre consulted before firing
-    // `styleimagemissing` at all. Dropping `sprite:` (jt task sustkllt) turns
-    // "wrong crop" into "no image", and a charted feature that stops marking
-    // its position is the worse of the two. The alias reproduces what the old
-    // raster atlas did with these names anyway (placeholders.json: "the raster
-    // atlas aliases this to 'QUESMRK1'").
+    // A charted feature with no artwork must still mark its position, so it
+    // draws the placeholder alias.
     const map = fakeMap();
     const fetchImpl = mock(async (url: string) =>
       url === atonIconUrl(PLACEHOLDER_ALIAS) ? new Response(SVG, { status: 200 }) : new Response(null, { status: 404 }),
     );
     installAtonIconLoader(map, { fetchImpl: fetchImpl as unknown as typeof fetch, decode });
 
-    // LNDARE01 is the whole of NO_ARTWORK_SYMBOLS now. FOULGND1 used to stand
-    // here, and its removal is the case this test exists to catch: it was
-    // never missing artwork, it was chartcore emitting an area-PATTERN token
-    // as a point symbol, so it got renamed onto the `foul` instead.
+    // LNDARE01 is the whole of NO_ARTWORK_SYMBOLS.
     map.missing("LNDARE01");
     await settle();
 
@@ -263,8 +248,8 @@ describe("installAtonIconLoader", () => {
       atonIconUrl("LNDARE01"),
       atonIconUrl(PLACEHOLDER_ALIAS),
     ]);
-    // Registered under ITS OWN id — the alias is what it is PAINTED from, not
-    // what it is called, so real artwork landing later needs no rename here.
+    // Registered under its own id: the alias is what it is painted from, not
+    // what it is called, so later artwork needs no rename here.
     expect(map.images.has("LNDARE01")).toBe(true);
   });
 
@@ -286,9 +271,8 @@ describe("installAtonIconLoader", () => {
     installAtonIconLoader(map, { fetchImpl: fetchImpl as unknown as typeof fetch, decode });
 
     // A transient miss for another subsystem's image (POI/AIS/route all
-    // `addImage` eagerly, and a style reload can race that) must NOT leave a
-    // question mark registered under their id, shadowing the real icon when
-    // it arrives.
+    // `addImage` eagerly, and a style reload can race that) must not leave a
+    // question mark registered under their id.
     map.missing("poi-marina-day");
     await settle();
 
@@ -298,9 +282,8 @@ describe("installAtonIconLoader", () => {
 
   test("the six are exactly chartcore's NO_ARTWORK list", () => {
     // The authority is `chartcore/tests/derive_symbol_coverage.rs`, which
-    // proves every symbol `derive/` can emit resolves EXCEPT these — so this
-    // copy is read back off it rather than trusted. Artwork landing in
-    // chartcore shortens that list; this fails until the alias set follows.
+    // proves every symbol `derive/` can emit resolves except these, so this
+    // copy is checked against it.
     const rust = readFileSync(
       join(import.meta.dir, "..", "..", "..", "..", "chartcore", "tests", "derive_symbol_coverage.rs"),
       "utf8",
@@ -326,17 +309,16 @@ describe("installAtonIconLoader", () => {
     const svg = map.painted.get("BOYSHP/4/1/3,1")!;
     expect(svg).toContain(NIGHT["obj-red"]);
     expect(svg).toContain(NIGHT.ink);
-    // No sentinel survives into the raster: one left behind is a magenta-ish
-    // #fe00XX blob on the chart, which is how a missing role would show up.
+    // No sentinel survives into the raster: one left behind is a #fe00XX blob
+    // on the chart.
     expect(svg).not.toContain("#fe00");
   });
 });
 
 // MapLibre re-reads the image the instant the `styleimagemissing` handler
 // returns and logs one `Image "…" could not be loaded…` per id when it is still
-// absent. This loader is async by construction, so without a synchronous
-// registration EVERY symbol warns once per session — benign lines that bury the
-// ones that mean something. (jt task tooqktxt)
+// absent. This loader is async, so without a synchronous registration every
+// symbol would warn once per session.
 describe("the transparent placeholder that silences styleimagemissing", () => {
   const isPlaceholder = (v: unknown) =>
     !!v && (v as { width?: number }).width === 1 && (v as { height?: number }).height === 1;
@@ -345,7 +327,7 @@ describe("the transparent placeholder that silences styleimagemissing", () => {
     const map = fakeMap();
     installAtonIconLoader(map, { fetchImpl: okFetch() as unknown as typeof fetch, decode });
 
-    map.missing("BOYSHP/4/1/3,1"); // no await: this is the whole point
+    map.missing("BOYSHP/4/1/3,1"); // no await, on purpose
 
     expect(map.hasImage("BOYSHP/4/1/3,1")).toBe(true);
     expect(isPlaceholder(map.raw.get("BOYSHP/4/1/3,1"))).toBe(true);
@@ -368,10 +350,9 @@ describe("the transparent placeholder that silences styleimagemissing", () => {
     expect(map.updates).toEqual([]); // never updateImage across a size change
   });
 
-  test("a symbol that cannot load ends with NO image, so MapLibre still warns once", async () => {
-    // The point of silencing the benign lines is that a real failure becomes
-    // visible. Leaving the 1x1 behind would silence that too, and would leave
-    // an invisible quad standing in for artwork that is never coming.
+  test("a symbol that cannot load ends with no image, so MapLibre still warns once", async () => {
+    // A failed load must drop the 1x1 placeholder again, or a real failure
+    // would be silent too.
     const map = fakeMap();
     installAtonIconLoader(map, {
       fetchImpl: mock(async () => new Response(null, { status: 404 })) as unknown as typeof fetch,
@@ -401,8 +382,8 @@ describe("the transparent placeholder that silences styleimagemissing", () => {
   });
 
   test("a name MapLibre asks for that is not ours gets no placeholder at all", () => {
-    // isAtonIconCandidate rejects it, so nothing is registered and the warning
-    // still fires — which is right: that id is somebody else's bug.
+    // isAtonIconCandidate rejects it, so nothing is registered and MapLibre's
+    // warning still fires.
     const map = fakeMap();
     installAtonIconLoader(map, { fetchImpl: okFetch() as unknown as typeof fetch, decode });
 
@@ -413,10 +394,9 @@ describe("the transparent placeholder that silences styleimagemissing", () => {
 });
 
 describe("a palette change re-colours what is already on the map", () => {
-  // THE REASON THIS EXISTS: with ids palette-neutral, a theme switch changes
-  // no `icon-image`, so MapView's `setStyle(style, {diff: true})` deliberately
-  // keeps every registered image. Without `refresh` the buoys would simply
-  // stay in the previous theme's colours forever.
+  // Ids are palette-neutral, so a theme switch changes no `icon-image`, and
+  // MapView's `setStyle(style, {diff: true})` keeps every registered image.
+  // Without `refresh` the buoys would stay in the previous theme's colours.
   async function loaded() {
     const map = fakeMap();
     const fetchImpl = okFetch();

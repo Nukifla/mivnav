@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 //! Line-geometry facts for MARCUL and FERYRT (their Area/Point rows live in
-//! [`crate::derive::restricted`]). Full RCID/attribute reasoning:
-//! docs/architecture/derive-facts.md
+//! [`crate::derive::restricted`]), after chartsymbols.xml: MARCUL is RCID
+//! 31842, FERYRT RCID 31821-31823. FERYRT's colours come from its line styles'
+//! own `<color-ref>`.
 
 use crate::model::{AttrValue, Cell, Geometry};
 

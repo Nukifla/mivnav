@@ -3,17 +3,20 @@
 
 //! Chart data coverage from M_COVR meta objects. CATCOV=1 marks "coverage
 //! available", CATCOV=2 "no coverage"; coverage is `union(1) − union(2)`.
-//! See docs/architecture/coverage-semantics.md for the rest.
+//!
+//! S-57 M_COVR features do not overlap, so coverage is one flat ring set under
+//! the nonzero winding rule. A negative ring is an area the producer declared
+//! uncovered. Outside all rings the cell says nothing, which is not a no-data
+//! declaration.
 
 use crate::coords::{unwrap_anchor, unwrap_seam_x, Extent, WorldXy};
 use crate::model::{AttrValue, Cell, Geometry};
 
-/// A cell's true data coverage as a normalized ring set (see module docs).
+/// A cell's data coverage as a normalized ring set (see module docs).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Coverage {
-    /// Closed rings in world coordinates. Positive signed area (y-down)
-    /// adds coverage, negative subtracts (and declares no-data, per the
-    /// module docs).
+    /// Closed rings in world coordinates. Positive signed area (y-down) adds
+    /// coverage, negative subtracts and declares no-data.
     pub rings: Vec<Vec<WorldXy>>,
     /// Bounding extent of every ring, coverage-adding and no-data alike — the
     /// region the cell has anything to say about. A superset of the rings;
@@ -130,9 +133,10 @@ impl Coverage {
         })
     }
 
-    /// Is this coverage nothing but the extent rectangle — one positive ring
-    /// on [`extent`](Self::extent)'s corners, no no-data ring? See
-    /// docs/architecture/coverage-semantics.md ([`crate::mvt::select`] uses this).
+    /// Is this coverage nothing but the extent rectangle: one positive ring on
+    /// [`extent`](Self::extent)'s corners, no no-data ring? Converters without
+    /// an M_COVR write the cell limits this way, so it is no evidence of where
+    /// the cell charts ([`crate::mvt::select`]).
     pub fn is_extent_box(&self) -> bool {
         if self.rings.len() != 1 || !self.extent.valid {
             return false;
@@ -307,10 +311,10 @@ mod tests {
         assert_eq!(cell_coverage(&cell_of(vec![deg])), None);
     }
 
-    /// The predicate that tells "I declared where I chart" from "I only
-    /// declared my bounding box" (#ymwnqnmr). It must be true for exactly the
-    /// shape freenauticalchart's `.senc` writes — one rectangle on the extent
-    /// corners, closed or not — and false for anything carrying more.
+    /// Tells "I declared where I chart" from "I only declared my bounding box".
+    /// It must be true for exactly the shape freenauticalchart's `.senc`
+    /// writes, one rectangle on the extent corners, closed or not, and false
+    /// for anything carrying more.
     #[test]
     fn is_extent_box_matches_a_bare_rectangle_and_nothing_else() {
         let box_cov = Coverage::from_rings(vec![square(0, 0, 100)], vec![]).unwrap();
@@ -321,7 +325,7 @@ mod tests {
             .unwrap()
             .is_extent_box());
 
-        // one corner cut off: a real declaration, however slight
+        // one corner cut off: a real declaration
         let mut chamfered = square(0, 0, 100);
         chamfered.insert(2, WorldXy::new(100, 20));
         chamfered[1] = WorldXy::new(80, 0);

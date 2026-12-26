@@ -1,11 +1,7 @@
 /**
- * The chart-mode seam (invariant #9): a click means "what is here?" until a mode
- * says otherwise.
- *
- * Every assertion here runs with no DOM and no map, which is the point: there is
- * no DOM under `bun test`, so behaviour that lives in a component is behaviour
- * that is not tested. The seam is therefore a pure state machine handed plain
- * numbers, and `ModePill.tsx` is a rendering of it and nothing else.
+ * The chart-mode seam: a click means "what is here?" until a mode says
+ * otherwise. A pure state machine handed plain numbers, so it is tested with no
+ * DOM and no map; `ModePill.tsx` only renders it.
  *
  * NB: needs `--conditions=browser` (`bun run test`). Bare `bun test` resolves
  * solid-js's SSR build, where createEffect never runs.
@@ -70,9 +66,8 @@ describe("the seam", () => {
   });
 
   /**
-   * The half that is easy to get wrong: consuming is a CHOICE, not a
-   * consequence of being in a mode. Being in a mode must not have to mean the
-   * chart stops answering questions.
+   * Consuming is a choice, not a consequence of being in a mode: the chart can
+   * keep answering questions.
    */
   test("a mode that declines lets the click through to the probe", () => {
     run(() => {
@@ -192,10 +187,8 @@ describe("the lifecycle", () => {
   });
 
   /**
-   * A stale localStorage or a build without the feature. `bands.configurable`
-   * already skips an unknown instrument id harmlessly; an unknown mode id gets
-   * the same treatment, and for the same reason — a config outliving a feature
-   * is normal, not an error.
+   * A stale localStorage or a build without the feature. As with an unknown
+   * instrument id, a config outliving a feature is normal, not an error.
    */
   test("an unknown mode id is a no-op, not a throw", () => {
     run(() => {
@@ -227,11 +220,8 @@ describe("the lifecycle", () => {
 });
 
 /**
- * The surviving *intent* of the mockup's dead `getScreenCTM()` hit-testing: the
- * tap target is sized in screen pixels and grows for a gloved hand. POINTER,
- * not a media query and — since #DENS-SLIDER — not the size slider either: a
- * helm tablet is wide and coarse (invariant #10), and `tapRadius` now takes
- * `pointerCoarse` directly rather than `density`.
+ * The tap target is sized in screen pixels and grows for a gloved hand: by
+ * pointer, not by a media query or the size slider.
  */
 describe("tapRadius", () => {
   test("a fine pointer keeps info/attach.tsx's long-standing 8px", () => {

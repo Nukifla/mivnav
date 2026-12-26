@@ -83,8 +83,8 @@ describe("buildList", () => {
 });
 
 describe("row text", () => {
-  // User: "chose english as language" — rows read English, Danish per field
-  // only where English is missing (the text filter still searches both).
+  // Rows read English, Danish per field only where English is missing (the
+  // text filter still searches both).
   const femern = ITEMS.find((i) => i.sid === "NM-053-26")!;
   test("English vicinity headline, English title under it", () => {
     expect(rowText(femern)).toEqual({ headline: femern.vicinity.en!, title: femern.title.en });

@@ -1,10 +1,10 @@
-// The anchor mode's control card (shown in ./sheet.tsx, see ./index.ts).
-// One card per phase — up: drop (or place on chart); dropping: the alarm is
-// off while the rode goes out, then armed at a radius (Freeboard's flow);
-// down: watch, refine the radius, move, raise. Raising switches the guard off, so it is the one
-// hold-to-confirm here (autopilot-ui-safety's posture for "takes the guard
-// away"); everything else is a tap. Every control is inert behind a dead
-// link: the numbers are last-known, and the plugin still watches anyway.
+// The anchor mode's control card (shown in ./sheet.tsx, see ./index.ts). One
+// card per phase. Up: drop (or place on chart). Dropping: the alarm is off
+// while the rode goes out, then armed at a radius (Freeboard's flow). Down:
+// watch, refine the radius, move, raise. Raising switches the guard off, so it
+// is the one hold-to-confirm here; everything else is a tap. Every control is
+// inert behind a dead link: the numbers are last-known, and the plugin still
+// watches anyway.
 
 import { createEffect, createSignal, on, Show, onCleanup, type Component } from "solid-js";
 import { createHoldToFire } from "../../core/autopilot";

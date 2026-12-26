@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Autorouting (beta): a hazard-avoiding passage between two points, on the
-boat's own installed charts.
+"""Autorouting (beta): a hazard-avoiding passage between two points, on the installed
+charts.
 
 - :mod:`.routes`: ``POST /routing/plan``, route verification, and the
   feature's registration;

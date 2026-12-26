@@ -1,18 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Allow-list sanitising of Niord's HTML (part details, ``publication``).
 
-Niord's text is authored in a WYSIWYG editor and often pasted from Word:
-``<o:p>``, ``style=``, ``class="MsoNormal"``, ``<span>`` wrappers. The
-frontend renders it as HTML, so it is cleaned here once, at normalisation,
-with an ALLOW-list (nh3 — the ammonia sanitiser): anything not listed is
-dropped (its text kept), ``script``/``style`` contents dropped entirely.
+Niord's text is written in a WYSIWYG editor and often pasted from Word. The frontend
+renders it as HTML, so it is cleaned here once, at normalisation (nh3, the ammonia
+sanitiser): anything not listed is dropped (its text kept), ``script``/``style``
+contents dropped entirely.
 
-Kept: ``p br ul ol li table thead tbody tr td th strong b em i a``;
-``a[href]`` only for http/https/mailto (relative links are made absolute
-against the Niord host first — a relative link would otherwise resolve
-against OUR origin); ``td/th[colspan,rowspan]``; and on ``table`` only the
-class ``position-table`` (Niord's numbered-positions table, which the
-detail panel styles).
+Kept: ``p br ul ol li table thead tbody tr td th strong b em i a``; ``a[href]`` only
+for http/https/mailto (relative links are made absolute against the Niord host
+first, or they would resolve against our origin); ``td/th[colspan,rowspan]``; and on
+``table`` only the class ``position-table`` (Niord's numbered-positions table, which
+the detail panel styles).
 """
 
 from __future__ import annotations

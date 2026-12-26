@@ -1,6 +1,6 @@
 // The follow-boat crew-move gate: which camera moves hold the recentre off
 // and re-anchor it at their end — every one that is not our own. Event shapes
-// are MapLibre's: our own moves carry `mivnavAuto`; gestures USUALLY carry
+// are MapLibre's: our own moves carry `mivnavAuto`; gestures usually carry
 // `originalEvent` (a wheel zoom's movestart does not), a programmatic go-to
 // neither. The gate must not care which.
 
@@ -33,13 +33,9 @@ describe("createFollowMoveGate", () => {
     expect(ends()).toBe(1);
   });
 
-  // "if i am a bit off boat center and zoom or move it sometimes moves the map
-  // back to boat center ... it only happens on pc". A zoom stamped
-  // `originalEvent` with no drag used to be exempt ("gesture zoom"): the old
-  // offset was kept and the next fix glided the chart back to it. On desktop
-  // that is every zoom; a phone pinch nearly always pans too, so it re-anchored.
-  // The event shapes below are the ones measured in the browser
-  // (experiments/followHoldOffset.ts).
+  // A zoom stamped `originalEvent` with no drag is a crew move too: on desktop
+  // that is every zoom, and keeping the old offset would let the next fix glide
+  // the chart back. The event shapes below are the ones a browser sends.
   const wheel = { originalEvent: { type: "wheel" } };
   const zooms: Array<[string, Parameters<ReturnType<typeof gate>["g"]["movestart"]>[0], typeof wheel | undefined]> = [
     ["mouse wheel whose movestart came from a render frame", undefined, wheel],
@@ -72,7 +68,7 @@ describe("createFollowMoveGate", () => {
     g.moveend({ mivnavAuto: true });
     expect(ends()).toBe(0);
     g.movestart(undefined);
-    g.moveend({ mivnavAuto: true }); // an AUTO end can't close the crew move
+    g.moveend({ mivnavAuto: true }); // an auto end can't close the crew move
     expect(g.moving()).toBe(true);
     g.moveend(undefined);
     expect(ends()).toBe(1);

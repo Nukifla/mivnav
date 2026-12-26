@@ -5,7 +5,7 @@ of it. Same conventions as :mod:`mivnav.collision.notices` (ours are told
 apart by ``data.publisher``; the echo is reduced by the same function).
 
 Path is ``notifications.environment.depth.shallowWater``: under the depth
-branch every notification consumer files depth alarms under, but NOT on
+branch every notification consumer files depth alarms under, but not on
 ``…depth.belowKeel``/``belowTransducer``/``belowSurface``, which
 signalk-server's own zones write — two publishers on one path would
 overwrite each other's state.

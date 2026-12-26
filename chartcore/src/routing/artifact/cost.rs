@@ -1,51 +1,31 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §10.1 cost UNITS and §13.1 DETERMINISM: fixed-point integer
-//! millimetre-equivalents, and a total order on the open set.
+//! Cost units and determinism: fixed-point integer millimetre-equivalents, and
+//! a total order on the open set.
 //!
-//! # Why integers
+//! Costs add up as `i64`, because floating-point addition is not associative
+//! and expansion orders that should tie would not. Geometry and multipliers
+//! stay `f64`; each step is rounded once.
 //!
-//! §13.1: "Floating-point addition is not associative, so two expansion
-//! orders that should tie will not." The existing `routing::raster`
-//! search already costs its *unweighted* grid in integers
-//! (`ORTHO_COST`/`DIAG_COST`, millimetre-scale) but switches to `f64`
-//! the moment any soft preference is on (`CostModel`/
-//! `combined_multiplier`). This module keeps the accumulation integral
-//! all the way: geometry and the per-cell multiplier stay `f64` (there is
-//! no benefit to a fixed-point secant-of-latitude), but the value that
-//! actually enters the priority queue and the `g` array is an `i64` of
-//! millimetre-equivalents, rounded once per STEP.
-//!
-//! # Why `(f, line_dev, h, cell_id)`
-//!
-//! §13.1: "Order by `(f, h, cell_id)` lexicographically. Never by
-//! insertion order, pointer, or hash iteration order." `f` alone leaves
-//! ties to whatever the heap's internal sift happens to do with equal
-//! keys, which is stable for a given binary but not a property anything
-//! guarantees; `h` breaks ties toward the goal (the standard, and it
-//! genuinely reduces expansions), and `cell_id` — a plain
-//! `row * cols + col` — makes the remaining ties total. `line_dev` (see
-//! [`OpenNode`]) sits between `f` and `h`: still a pure function of the
-//! cell, so the order stays total and reproducible. [`OpenNode`]'s
-//! `Ord` IS that tuple, so a `BinaryHeap` cannot express any other order
-//! even by accident.
+//! The open set is ordered by `(f, line_dev, h, cell_id)`. `f` alone would
+//! leave ties to the heap; `h` breaks them toward the goal and `cell_id` (`row
+//! * cols + col`) makes the order total. For `line_dev` see [`OpenNode`].
 
 use std::cmp::Ordering;
 
 /// Fixed-point scale: one cost unit is one millimetre-equivalent.
 pub const MM_PER_M: f64 = 1000.0;
 
-/// §10.1's floor on `1 + Σ penalty`: "a bonus must never make a leg free,
-/// or the router will chase fairway loops."
+/// Floor on `1 + Σ penalty`: a bonus must never make a leg free, or the router
+/// would chase fairway loops.
 pub const MIN_MULTIPLIER: f64 = 0.2;
 
 /// `length_m × multiplier`, in millimetre-equivalents, rounded once.
 ///
-/// `multiplier` is clamped to [`MIN_MULTIPLIER`] here rather than at
-/// every call site, so the §10.1 floor cannot be forgotten by one caller
-/// and applied by another — which would break the A* heuristic's own
-/// admissibility argument (see [`heuristic_mm`]).
+/// `multiplier` is clamped to [`MIN_MULTIPLIER`] here rather than at every
+/// call site, because the A* heuristic is only admissible if every caller does
+/// it (see [`heuristic_mm`]).
 pub fn step_cost_mm(length_m: f64, multiplier: f64) -> i64 {
     let m = if multiplier.is_finite() {
         multiplier.max(MIN_MULTIPLIER)
@@ -55,17 +35,11 @@ pub fn step_cost_mm(length_m: f64, multiplier: f64) -> i64 {
     (length_m * MM_PER_M * m).round() as i64
 }
 
-/// An ADMISSIBLE heuristic in the same units: the straight-line distance
-/// scaled by the SMALLEST multiplier any cell of this search could
-/// possibly carry, rounded DOWN.
-///
-/// Rounded down, not to nearest: A* admissibility needs `h ≤` the true
-/// remaining cost, and a half-millimetre of rounding the wrong way is
-/// still the wrong way. `lowest_multiplier` is the caller's own
-/// `1 - (every negative penalty)`, floored at [`MIN_MULTIPLIER`] — the
-/// same argument `routing::raster::octile_heuristic`'s own docs make for
-/// its fairway discount, restated here because this module's penalty set
-/// is different.
+/// An admissible heuristic in the same units: the straight-line distance
+/// scaled by the smallest multiplier any cell of this search could carry.
+/// Rounded down, because A* needs `h ≤` the true remaining cost.
+/// `lowest_multiplier` is the caller's `1 - (every bonus)`, floored at
+/// [`MIN_MULTIPLIER`].
 pub fn heuristic_mm(distance_m: f64, lowest_multiplier: f64) -> i64 {
     let m = if lowest_multiplier.is_finite() {
         lowest_multiplier.max(MIN_MULTIPLIER)
@@ -75,25 +49,20 @@ pub fn heuristic_mm(distance_m: f64, lowest_multiplier: f64) -> i64 {
     (distance_m * MM_PER_M * m).floor() as i64
 }
 
-/// One entry of the open set, ordered EXACTLY by `(f, line_dev, h, cell_id)`
-/// lexicographically — §13.1.
+/// One entry of the open set, ordered by `(f, line_dev, h, cell_id)`.
 ///
 /// `Ord` is ascending (smallest `f` is "least"), so the search pushes
-/// `Reverse(OpenNode)` into a max-heap `BinaryHeap` to pop the smallest.
-/// Deriving `Ord` on the struct in field order would give the same
-/// result; it is written out to make the ordering contract impossible to
-/// break by reordering fields.
+/// `Reverse(OpenNode)` into the max-heap `BinaryHeap`. It is written out, not
+/// derived, so reordering the fields cannot change it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenNode {
     pub f: i64,
-    /// How far the cell lies off the straight start→goal line (any
-    /// monotone measure; `0` when the caller has no line). Among equal-`f`
-    /// cells the search expands the ones nearest the line first, so of the
-    /// many equal-cost octile paths it settles on the one interleaving
-    /// straight and diagonal steps along the line, not "all straight, then
-    /// all diagonal" — which the string-pull, joining only path cells,
-    /// cannot always straighten (Hjelm: a 3.4 km due-west leg at 128 m
-    /// cells, 0.4 nm longer than the line).
+    /// How far the cell lies off the straight start→goal line (any monotone
+    /// measure; `0` when the caller has no line). Among equal-`f` cells the
+    /// search expands the ones nearest the line first, so of the many
+    /// equal-cost octile paths it settles on one that interleaves straight and
+    /// diagonal steps. "All straight, then all diagonal" is one the
+    /// string-pull cannot always straighten.
     pub line_dev: i64,
     pub h: i64,
     pub cell_id: u32,
@@ -115,20 +84,9 @@ impl PartialOrd for OpenNode {
     }
 }
 
-/// §10.3's turn cost, "30 m per 30°", in millimetre-equivalents, scaled
-/// by the caller's `turn_cost_weight` (`0.0` = off, matching every other
-/// preference dial in this crate).
-///
-/// Applied POST-HOC during simplification, never as search state — §12.5
-/// offers exactly that choice ("Either accept the multiplier over a
-/// quantised heading set, or apply turn cost only during simplification
-/// (§17) where the polyline already exists. Decide in Phase 0; the second
-/// option is cheaper and probably sufficient"), and this MVP takes the
-/// cheap option. The existing `routing::raster` algorithm took the other
-/// one (`search_grid_with_turn_cost`, a state-expanded search), so
-/// between the two algorithms both branches of §12.5 are now actually
-/// implemented and comparable — which is the point of shipping a fourth
-/// algorithm rather than patching the third.
+/// Turn cost, 30 m per 30°, in millimetre-equivalents, scaled by the caller's
+/// `turn_cost_weight` (`0.0` = off). Applied during simplification only, not
+/// as search state, which would multiply the states searched.
 pub const TURN_COST_M_PER_30_DEG: f64 = 30.0;
 
 /// The turn penalty for a heading change of `degrees`, in
@@ -170,10 +128,8 @@ mod tests {
 
     #[test]
     fn the_heuristic_rounds_down_so_it_stays_admissible() {
-        // 1.0004 m at multiplier 1.0 = 1000.4 mm: the true cost rounds to
-        // 1000, so a heuristic that rounded to nearest would also be 1000
-        // — fine — but 1.0006 m rounds the true cost to 1001 while the
-        // heuristic must never EXCEED it for a same-length step.
+        // The heuristic must never exceed the true cost of a same-length step,
+        // also when that cost rounds down (1.0004 m) or up (1.0006 m).
         for len in [0.0009_f64, 1.0004, 1.0006, 37.4999] {
             assert!(
                 heuristic_mm(len, 1.0) <= step_cost_mm(len, 1.0),

@@ -1,22 +1,15 @@
 // Dragging and flicking slide a picture of the chart instead of drawing the
 // chart again in every frame.
-//
 // While a finger (or mouse) moves the chart, it is drawn into a picture larger
 // than the screen, a few layers per frame, and each frame only shows the latest
 // finished picture at the right offset: one draw call, however full the chart.
-// Before the chart runs off it, or a few times a second, the next one is started,
-// centred where the chart will be.
-//
-//   frame:    [slide A][slide A][slide A][slide B][slide B] ...
-//   meanwhile [sources, labels, layers 1-9, 10-20, ... of B][... of C]
-//
+// Before the chart runs off it, or a few times a second, the next one is
+// started, centred where the chart will be.
 // All of a picture is drawn with one frozen camera, tile set and label
 // placement, so MapLibre's own per-frame updates are held off meanwhile. Not
 // for zooming or rotating, nor for a chart that moves by itself. The chart at
 // rest is always drawn the normal way.
-//
-// Not public API; if anything is missing the chart is drawn normally. See
-// docs/architecture/smooth-map.md.
+// Uses MapLibre internals; if anything is missing the chart is drawn normally.
 
 import type { Map as MLMap } from "maplibre-gl";
 import { layersWithContent } from "./skipEmptyLayers";

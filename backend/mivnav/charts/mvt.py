@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Minimal MVT (Mapbox Vector Tile) reader: ONE named layer's point features.
+"""Minimal MVT (Mapbox Vector Tile) reader: one named layer's point features.
 
-Duplicates chartcore's decoder deliberately: chartcore decodes every layer's
-tags with no geometry, while this skips non-matching layers unread to make
-whole-planet scans affordable. See docs/architecture/mvt-point-reader.md for
-the wire-format details and why.
+Separate from chartcore's decoder, which decodes every layer's tags with no
+geometry. This one skips non-matching layers unread, which makes whole-planet scans
+affordable.
 """
 
 from __future__ import annotations

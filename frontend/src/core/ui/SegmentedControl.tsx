@@ -1,8 +1,8 @@
 import { SegmentedControl as KSegmentedControl } from "@kobalte/core/segmented-control";
 import { For, type Component } from "solid-js";
 
-// Kobalte's SegmentedControl, dressed once, shared by the density switch,
-// weather field picker, and palette/enum settings.
+// Kobalte's SegmentedControl, dressed once, shared by the density switch and
+// the palette/enum settings.
 
 /** Exported so a call site with an extra need (`capitalize`) can compose it. */
 export const segmentedItemLabelClass =
@@ -18,14 +18,13 @@ export interface SegmentedProps<T extends string> {
   onChange: (value: T) => void;
   label: string;
   options: readonly SegmentedOption<T>[];
-  /** The outer wrapper (default `flex flex-col gap-2`) — WeatherSheet uses a
-   * tighter `gap-1.5`. */
+  /** The outer wrapper (default `flex flex-col gap-2`). */
   class?: string;
-  /** The label's typography (default `font-medium`) — WeatherSheet adds `text-sm`. */
+  /** The label's typography (default `font-medium`). */
   labelClass?: string;
-  /** Extra classes on the pill track — WeatherSheet's picker wraps (`flex-wrap`). */
+  /** Extra classes on the pill track (e.g. `flex-wrap`). */
   trackClass?: string;
-  /** Extra classes on each `<Item>` — WeatherSheet reserves a min width. */
+  /** Extra classes on each `<Item>` (e.g. a min width). */
   itemClass?: string;
   /** Extra classes on each item label — SettingsView's enum values are `capitalize`. */
   itemLabelClass?: string;
@@ -33,7 +32,7 @@ export interface SegmentedProps<T extends string> {
 
 /**
  * A labelled segmented control. Generic over the option value so `onChange`
- * hands back the exact union, not a bare `string` (the old copies each cast).
+ * hands back the exact union, not a bare `string`.
  */
 export function Segmented<T extends string>(props: SegmentedProps<T>): ReturnType<Component> {
   return (

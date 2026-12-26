@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``osm_world`` feature's runtime: its store lifecycle, ingest-runner
-accessor, and the on-demand live-cache fallback's lifecycle and gate. See
-docs/architecture/osm-world-runtime.md for why the store and the live cache
-are keyed on different scopes.
+"""The ``osm_world`` feature's runtime: its store lifecycle, ingest-runner accessor,
+and the live-cache fallback's lifecycle and gate.
 """
 
 from __future__ import annotations
@@ -35,10 +33,10 @@ def build_osm_world_live_cache(cfg: OsmWorldConfig) -> OsmWorldLiveCache:
 
 
 class OsmWorldRuntime:
-    """The osm_world feature's store + ingest-runner lifecycle, plus the
-    live-cache fallback and place-index sync. See
-    docs/architecture/osm-world-runtime.md for why ``stores`` and
-    ``live_caches`` are keyed on different config scopes."""
+    """The osm_world feature's store + ingest-runner lifecycle, plus the live-cache
+    fallback and place-index sync. ``stores`` is keyed on ``data_root`` and
+    ``live_caches`` on its own settings, so tuning one does not rebuild the other.
+    """
 
     def __init__(self, ctx: FeatureCtx) -> None:
         self._config = ctx.config
@@ -77,21 +75,19 @@ class OsmWorldRuntime:
         return self.live_caches.get(self._config.get())
 
     def live_dataset(self) -> DatasetConfig | None:
-        """The enabled ``mode="live-cache"`` ``osm_world`` dataset, if a
-        sailor has declared one — the gate ``routes.py`` consults before
-        ever falling through to the live cache. ``None`` when no such
-        dataset exists or is disabled; see docs/architecture/osm-world-runtime.md."""
+        """The enabled ``mode="live-cache"`` ``osm_world`` dataset, if one is
+        declared: the gate ``routes.py`` consults before using the live cache.
+        """
         for ds in self._config.get().datasets:
             if ds.provider == "osm_world" and ds.mode == "live-cache" and ds.enabled:
                 return ds
         return None
 
     def live_max_zoom(self) -> int:
-        """How far the live fallback may serve, right now — boat-wide
-        default LOWERED by the dataset's own ``max_zoom`` override, never
-        raised past it (``min()``, not a straight override — see
-        docs/architecture/osm-world-runtime.md). Meaningful only when
-        :meth:`live_dataset` is not ``None``."""
+        """How far the live fallback may serve: the boat-wide default, lowered but
+        never raised by the dataset's own ``max_zoom``. Only meaningful when
+        :meth:`live_dataset` is not ``None``.
+        """
         boat_wide = self._config.get().osm_world.live_max_zoom
         ds = self.live_dataset()
         if ds is not None:
@@ -102,9 +98,10 @@ class OsmWorldRuntime:
         return boat_wide
 
     def ingest_runner(self) -> OsmWorldIngestRunner:
-        """Keyed on the CURRENT store's identity: a config edit that moves
-        ``data_root`` rebuilds the store, and a runner still holding the old
-        one would keep baking into a directory nothing serves from."""
+        """Keyed on the current store's identity: a config edit that moves
+        ``data_root`` rebuilds the store, and a runner still holding the old one
+        would keep baking into a directory nothing serves from.
+        """
         store = self.store()
         with self._ingest_lock:
             if self._ingest is None or self._ingest.store is not store:
@@ -114,11 +111,11 @@ class OsmWorldRuntime:
             return self._ingest
 
     def sync_place_index(self) -> bool:
-        """Kick off a background pass of :func:`~mivnav.features.osm_world.
-        places.sync_places`. Returns whether a pass was STARTED — at most
-        one runs at a time. Never raises (logged and swallowed): a failure
-        here costs place names, not the request that triggered it. See
-        docs/architecture/osm-world-runtime.md."""
+        """Start a background pass of
+        :func:`~mivnav.features.osm_world.places.sync_places`. Returns whether a
+        pass was started; at most one runs at a time. Never raises (logged and
+        swallowed): a failure here costs place names, not the request.
+        """
         with self._place_sync_lock:
             if self._place_sync is not None and self._place_sync.is_alive():
                 return False

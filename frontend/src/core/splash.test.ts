@@ -1,7 +1,6 @@
 /**
- * The boot splash's words. A splash that only ever said "Starting…" gave the
- * crew no way to tell a slow Pi from a dead one; these pin that each failure
- * reads as what it is.
+ * The boot splash's words: each failure must read as what it is, so the crew
+ * can tell a slow server from a dead one.
  */
 
 import { describe, expect, test } from "bun:test";

@@ -1,13 +1,7 @@
 /**
- * The info-panel vessel icon draws the SAME picture the chart draws.
- *
- * `vesselIconModel` is the panel's half of the map's `targetFeatures`: it picks
- * the body, the colour and the day-shape overlay by the identical rules. Pinned
- * here so the two can never drift — a target that is a red leaf-with-anchor on
- * the chart is a red leaf-with-anchor in the panel.
- *
- * Pure and DOM-free: the model is a plain object, so no rendering, no
- * `mock.module` (which bun leaks across the run).
+ * The info-panel vessel icon draws the same picture the chart draws:
+ * `vesselIconModel` picks the body, the colour and the day-shape overlay by the
+ * same rules as the map's `targetFeatures`.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -35,7 +29,7 @@ describe("vesselIconModel — the panel icon matches the chart symbol", () => {
     expect(vesselIconModel(target(), settings(), "unknown").hull?.fill).not.toBe(RISK_COLORS.green);
   });
 
-  test("risk OFF collapses every target to the one neutral colour", () => {
+  test("risk off collapses every target to the one neutral colour", () => {
     const off = settings({ showAisRisk: false });
     for (const risk of ["red", "yellow", "green", "unknown"] as const) {
       expect(vesselIconModel(target(), off, risk).hull?.fill).toBe(RISK_OFF_COLOR);
@@ -51,7 +45,7 @@ describe("vesselIconModel — the panel icon matches the chart symbol", () => {
   test("the day-shape overlay follows overlayShape — leaf drops its sail, keeps its anchor", () => {
     // A sailing leaf under way: the redundant mainsail overlay is suppressed.
     expect(vesselIconModel(target({ shipTypeId: 36 }), settings(), "green").hull?.shape).toBeNull();
-    // ...but an anchored one keeps the safety shape on the leaf.
+    // An anchored one keeps the safety shape on the leaf.
     expect(vesselIconModel(target({ shipTypeId: 36, navStatus: "anchored" }), settings(), "green").hull?.shape).toBe(
       "anchor",
     );

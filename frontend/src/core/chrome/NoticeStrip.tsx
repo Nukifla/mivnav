@@ -4,14 +4,14 @@ import { prefersReducedMotion } from "../media";
 import { createEnterExit } from "./useEnterExit";
 import type { NoticesModel } from "./notices";
 
-// Rendered BEFORE AlarmStrip at a lower z-index, so a live alarm paints over
-// this strip on overlap (invariant #1: the reserved band wins). No ACK/rearm
-// like the alarm strip — a notice has no ongoing condition, so dismiss just removes it.
+// Rendered before AlarmStrip at a lower z-index, so a live alarm paints over
+// this strip on overlap. No ACK/rearm like the alarm strip — a notice has no
+// ongoing condition, so dismiss just removes it.
 
 const NoticeStrip: Component<{ notices: NoticesModel }> = (props) => {
   const reduce = prefersReducedMotion;
   const list = () => props.notices.list();
-  // `held` is LATCHED so the leaving frame still shows the card through the fade-out.
+  // `held` is latched so the leaving frame still shows the card through the fade-out.
   const ee = createEnterExit({ open: () => list().length > 0, closeProperty: "opacity" });
   const [held, setHeld] = createSignal(list());
   createEffect(() => {

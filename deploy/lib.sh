@@ -21,10 +21,9 @@
 #   MIVNAV_HEALTH_TIMEOUT  seconds to wait for it         (90)
 #   MIVNAV_SKIP_ASSETS=1 skip the S-52 / oexserverd fetch (tests only)
 
-# S-52 presentation-library commit fetched below (buoys/lights symbology).
-# Single source of truth: the justfile reads it from here, and
-# `just check-s52-sync` fails if it drifts from chartcore's UPSTREAM_COMMIT
-# (chartcore compiled its symbol NAMES against that commit).
+# S-52 presentation-library commit fetched below (buoys/lights symbology). The justfile
+# reads it from here, and `just check-s52-sync` fails if it differs from chartcore's
+# UPSTREAM_COMMIT, whose symbol names chartcore uses.
 S52_COMMIT=ed3972268a728d2b1a1d3eccd7861ce38efbee02
 
 MIVNAV_ROOT="${MIVNAV_ROOT:-/opt/mivnav}"
@@ -263,11 +262,9 @@ mivnav_fetch_assets() {
         curl --proto '=https' --tlsv1.2 -sSfL \
             "https://raw.githubusercontent.com/wellenvogel/ochartsng/${S52_COMMIT}/s57data/$f" -o "$dest"
     done
-    # The o-charts DRM daemon. Fetched here rather than left to the first
-    # encrypted-cell access, so a Pi that has been installed can decode
-    # offline. A no-op (no network) when the files are present; fails the
-    # install if they are missing and can't be fetched, rather than reporting
-    # success on a boat whose charts won't open. Path matches config's
+    # The o-charts decoder. Fetched now so charts can be opened offline later; no
+    # network when it is already there. If it is missing and can't be fetched the
+    # install fails, because encrypted charts would not open. The path matches config's
     # ocharts.daemon_dir.
     ( cd "$backend" && mivnav_uv run --no-sync python -c \
         "import chartcore; print('==> oexserverd ready:', chartcore.ensure_daemon('/var/cache/mivnav/oexserverd'))" )

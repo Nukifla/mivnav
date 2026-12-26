@@ -1,24 +1,11 @@
 /**
- * SIX ICON ROLES ARE THE THEME'S OWN S-52 TOKEN — the invariant, pinned.
- *
- * This is the whole point of task otwvprzk. Eleven of the twelve themes
- * already collapsed these two answers into one value; `day` did not, and its
- * icon red/green/yellow/magenta sat a visible deltaE 13–18 away from the
- * LITRD/LITGN/LITYW/CHMGD the chart around them was drawn in. The user's call:
- * merge, S-52 side wins. So the six stopped being authored at all.
- *
- * Three checks, because "the values happen to agree today" is what was true
- * before and it drifted anyway:
- *
- *   1. Every RESOLVED theme's six roles equal its own S-52 token. Resolved,
- *      not `BUNDLED_THEMES` — the bundle is the JSON, which no longer carries
- *      these keys, so a test over it would pass vacuously.
- *   2. No theme JSON on disk authors one. The authoring side is where the
- *      drift would come back (a hand-retuned palette on the boat, a pasted
- *      theme-editor export).
- *   3. Every resolved theme still answers all 35 roles. A role a substitution
- *      cannot answer keeps its raw `#fe00XX` sentinel — a broken icon, not a
- *      graceful fallback.
+ * Six icon roles are the theme's own S-52 token.
+ * - Every resolved theme's six roles equal its own S-52 token. Resolved, not
+ *   `BUNDLED_THEMES`: the bundle is the JSON, which doesn't carry these keys,
+ *   so a test over it would pass vacuously.
+ * - No theme JSON on disk authors one, so the two can't drift apart.
+ * - Every resolved theme still answers all 35 roles. A role without a value
+ *   keeps its raw `#fe00XX` sentinel, which is a broken icon.
  */
 import { describe, expect, test } from "bun:test";
 import { readThemeJson } from "../../../../tools/themes/build-theme-bundle";
@@ -32,7 +19,7 @@ import {
 } from "./derivedIcons";
 import { themeList } from "./source";
 
-describe("every theme's derived icon roles ARE its S-52 tokens", () => {
+describe("every theme's derived icon roles are its S-52 tokens", () => {
   for (const theme of themeList()) {
     for (const role of DERIVED_ICON_ROLE_NAMES) {
       const token = DERIVED_ICON_ROLES[role];
@@ -42,10 +29,9 @@ describe("every theme's derived icon roles ARE its S-52 tokens", () => {
     }
   }
 
-  test("day is no longer the holdout it was", () => {
-    // The measurement that opened the task, inverted into a guard: these are
-    // the presentation-library hexes day used to carry, and they are NOT
-    // day's tuned display palette.
+  test("day's icons use its own tokens, not the artwork colours", () => {
+    // These are the presentation library's artwork colours, not day's display
+    // palette.
     const day = themeList().find((t) => t.id === "day")!;
     expect(day.icons["lit-red"]).not.toBe("#ed1c24");
     expect(day.icons["lit-green"]).not.toBe("#00a650");
@@ -54,9 +40,8 @@ describe("every theme's derived icon roles ARE its S-52 tokens", () => {
   });
 
   test("the two role pairs that share a token resolve to one value", () => {
-    // `lit-white`/`lit-yellow` both LITYW, `obj-magenta`/`warn-magenta` both
-    // CHMGD — one value until a theme splits them, which needs a second token
-    // to split on, not a second hand-authored hex.
+    // `lit-white`/`lit-yellow` are both LITYW, `obj-magenta`/`warn-magenta`
+    // both CHMGD; splitting them would need a second token.
     for (const t of themeList()) {
       expect(t.icons["lit-white"], t.id).toBe(t.icons["lit-yellow"]);
       expect(t.icons["obj-magenta"], t.id).toBe(t.icons["warn-magenta"]);
@@ -94,13 +79,13 @@ describe("a resolved theme answers every role", () => {
 });
 
 describe("a theme whose S-52 table cannot answer still resolves", () => {
-  // The one way a derived role can go missing now that no file authors it: a
-  // hand-edited ~/.config/mivnav/themes/*.json with a mistyped token. That
-  // passes `source.ts`'s `isUsable` (which checks `s52` is there, not that it
-  // is complete), so the floor has to be in `resolveTheme`.
+  // The one way a derived role can go missing: a hand-edited
+  // ~/.config/mivnav/themes/*.json with a mistyped token. That passes
+  // `source.ts`'s `isUsable` (which checks `s52` is there, not that it is
+  // complete), so the floor has to be in `resolveTheme`.
   test("a mistyped token falls back to the artwork hex, never to a raw sentinel", () => {
     const day = themeList().find((t) => t.id === "day")!;
-    // As AUTHORED — the six absent, which is what a theme file carries.
+    // As authored: without the six, as in a theme file.
     const icons = Object.fromEntries(
       Object.entries(day.icons).filter(([role]) => !(DERIVED_ICON_ROLE_NAMES as readonly string[]).includes(role)),
     );
@@ -109,7 +94,7 @@ describe("a theme whose S-52 table cannot answer still resolves", () => {
     for (const [role, hex] of Object.entries(broken.icons)) expect(hex, role).not.toContain("#fe00");
     expect(broken.icons["lit-red"]).toBe(ICON_ROLES.find((r) => r.role === "lit-red")!.day);
     expect(broken.icons["obj-magenta"]).toBe(ICON_ROLES.find((r) => r.role === "obj-magenta")!.day);
-    // The tokens that DID parse still win over the floor.
+    // The tokens that did parse still win over the floor.
     expect(broken.icons["lit-green"]).toBe(day.icons["lit-green"]);
   });
 });
@@ -125,9 +110,9 @@ describe("s52TokenToIconHex", () => {
     expect(s52TokenToIconHex("#abc")).toBe("#aabbcc");
   });
 
-  test("an unparseable value yields NO entry rather than a broken paint value", () => {
+  test("an unparseable value yields no entry rather than a broken paint value", () => {
     // Mid-keystroke in the theme editor. The role then keeps the value it had,
-    // which is the same one `paletteColors` is giving the chart.
+    // the same one `paletteColors` is giving the chart.
     expect(s52TokenToIconHex("#c5")).toBeUndefined();
     expect(s52TokenToIconHex(undefined)).toBeUndefined();
     expect(Object.keys(derivedIconRoles({ LITRD: "#c5" } as never))).toEqual([]);

@@ -1,8 +1,8 @@
 // The APP-LAYER feature: one declaration folding everything a feature can
-// contribute (kernel instruments/modes/dashboard PLUS app-layer overlay,
-// info provider, commands, widgets, settings) into a single `AppFeature`.
-// See docs/architecture/app-feature-registry.md for why this sits above the
-// pure, DOM-free ./registry.ts, and how the six feature*() projections work.
+// contribute (kernel instruments/modes/dashboard plus app-layer overlay, info
+// provider, commands, widgets, settings) into a single `AppFeature`. The kernel
+// ./registry.ts stays pure and DOM-free; the feature*() projections below
+// collect one field across features.
 
 import type { Accessor } from "solid-js";
 import { defineFeature as defineKernelFeature, type Feature as KernelFeature } from "./registry";
@@ -45,8 +45,8 @@ export interface OverlayControlDeps {
 
 /**
  * A feature's settings contribution: controls, whole sections, whole nav
- * categories. A section may JOIN an existing category by naming it rather
- * than declaring one. See docs/architecture/app-feature-registry.md.
+ * categories. A section may join an existing category by naming it rather than
+ * declaring one.
  */
 export interface FeatureSettings {
   settings: readonly Setting<SettingsCtx>[];
@@ -55,7 +55,7 @@ export interface FeatureSettings {
   datasetParams?: DatasetParamsRegistry;
 }
 
-/** Everything a feature can declare in ONE call. `id`/`instruments`/`modes`/
+/** Everything a feature can declare in one call. `id`/`instruments`/`modes`/
  * `dashboard` are validated by the kernel `defineFeature`; the rest are the
  * app-layer surfaces this feature also feeds. */
 export interface AppFeatureSpec {
@@ -70,7 +70,7 @@ export interface AppFeatureSpec {
   /** The commands this feature contributes — a builder over the shared
    * `CommandDeps`, so a mode's launcher closes over `toggleMode`/`activeMode`. */
   commands?: (deps: CommandDeps) => Command[];
-  /** Dashboard widget KINDS this feature adds (beyond the built-in `WIDGETS`). */
+  /** Dashboard widget kinds this feature adds (beyond the built-in `WIDGETS`). */
   widgets?: readonly Widget[];
   settings?: FeatureSettings;
   /** The layers this feature adds to the fixed order. For plugins: the app's
@@ -92,7 +92,7 @@ export interface AppFeature {
 
 /** Declare a feature: kernel invariants run on the `core` sub-object via the
  * kernel `defineFeature`; app-layer surfaces ride alongside. Feature authors
- * import THIS `defineFeature`, not `registry.ts`'s. */
+ * import this `defineFeature`, not `registry.ts`'s. */
 export function defineFeature(spec: AppFeatureSpec): AppFeature {
   return {
     core: defineKernelFeature({
@@ -111,7 +111,7 @@ export function defineFeature(spec: AppFeatureSpec): AppFeature {
 }
 
 // The projections: one list in, six registries out. Each collector is
-// `features.flatMap(...)` over one field; App.tsx concatenates with its BASE
+// `features.flatMap(...)` over one field; App.tsx concatenates with its base
 // list and hands the result to the matching `create*` fan-out.
 
 /** The pure kernel features — what `createRegistry` assembles. */
@@ -133,7 +133,7 @@ export const featureCommands = (
   deps: CommandDeps,
 ): Command[] => features.flatMap((f) => f.commands?.(deps) ?? []);
 
-/** The dashboard widget KINDS features add — merged after the built-in `WIDGETS`. */
+/** The dashboard widget kinds features add — merged after the built-in `WIDGETS`. */
 export const featureWidgets = (features: readonly AppFeature[]): Widget[] =>
   features.flatMap((f) => [...(f.widgets ?? [])]);
 
@@ -141,21 +141,23 @@ export const featureWidgets = (features: readonly AppFeature[]): Widget[] =>
 export const featureSettings = (features: readonly AppFeature[]): Setting<SettingsCtx>[] =>
   features.flatMap((f) => [...(f.settings?.settings ?? [])]);
 
-/** The settings SECTIONS features introduce — merged after the base sections. */
+/** The settings sections features introduce — merged after the base sections. */
 export const featureSettingsSections = (
   features: readonly AppFeature[],
 ): SettingsSection<SettingsCtx>[] =>
   features.flatMap((f) => [...(f.settings?.sections ?? [])]);
 
-/** The settings CATEGORIES features introduce — merged after the base rails. A
+/** The settings categories features introduce — merged after the base rails. A
  * feature only needs one when it wants its own pane; joining an existing pane is
  * a `category` on its section. */
 export const featureSettingsCategories = (features: readonly AppFeature[]): SettingsCategory[] =>
   features.flatMap((f) => [...(f.settings?.categories ?? [])]);
 
-/** The per-provider dataset-params form components features register, merged
- * into ONE map `DatasetEditForm` picks from by `DatasetConfig.provider`. Last
- * write wins on a collision — see docs/architecture/app-feature-registry.md. */
+/**
+ * The per-provider dataset-params form components features register, merged
+ * into one map `DatasetEditForm` picks from by `DatasetConfig.provider`. Last
+ * write wins on a collision.
+ */
 export const featureDatasetParams = (features: readonly AppFeature[]): DatasetParamsRegistry =>
   features.reduce<DatasetParamsRegistry>(
     (acc, f) => ({ ...acc, ...(f.settings?.datasetParams ?? {}) }),

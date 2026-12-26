@@ -3,35 +3,24 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeAttr } from "./s57";
 
-// Cross-language drift guard for the SEABED-NATURE WORDING.
-//
-// The same fact is written twice, in two languages, for two consumers:
-//   * the chart label — chartcore/src/derive/sbdare.rs bakes SBDARE's `txt`
-//     from `NATQUA_WORDS`/`NATSUR_WORDS` at ingest time;
-//   * the info panel — ./s57.ts decodes the raw NATSUR/NATQUA codes the tile
-//     also carries.
-// They used to be worded independently and diverged in three codes (the chart
-// said "rocky", "stones", "boulders"; the panel said "rock", "stone",
-// "boulder"), which is the bug this guard exists to make impossible to
-// reintroduce.
-//
-// The panel does NOT simply render chartcore's baked `txt` instead, for two
-// independent reasons. NATSUR/NATQUA are legal on OBSTRN, UWTROC, LNDRGN,
-// SLOGRD, SLOTOP and the two bank classes (chartcore/src/osenc/
-// s57objectclasses.csv), none of which derive::sbdare labels and none of which
-// are stripped by `render_only_keep` — so their raw codes reach the tile and
-// this table is their ONLY decoder. And even on SBDARE, `txt` is deliberately
-// absent wherever chartsymbols.xml draws no text (an area with no WATLEV, or a
-// WATLEV=4 rock/lava/coral area, which takes the AP(RCKLDG01) pattern instead).
-//
+// Cross-language drift guard for the seabed-nature wording. The same words are
+// written twice: chartcore/src/derive/sbdare.rs bakes SBDARE's `txt` chart
+// label from `NATQUA_WORDS`/`NATSUR_WORDS`, and ./s57.ts decodes the raw
+// NATSUR/NATQUA codes for the info panel.
+// The panel can't just show `txt`: NATSUR/NATQUA also occur on classes sbdare
+// doesn't label (OBSTRN, UWTROC, LNDRGN, …), and `txt` is absent wherever
+// chartsymbols.xml draws no text (an area with no WATLEV, or a WATLEV=4
+// rock/lava/coral area, which takes the AP(RCKLDG01) pattern).
 // Both tables are IHO S-57 Appendix A, attributes 113 and 114, verbatim and
 // lowercase. This test asserts they agree code for code, both ways.
 
 const SBDARE_RS = join(import.meta.dir, "../../../../chartcore/src/derive/sbdare.rs");
 
-/** The `(code, "word")` pairs of one `pub const …_WORDS` table in the Rust
- * source. Throws on a failed parse or an empty table — a regex that quietly
- * stops matching would otherwise leave this whole file green forever. */
+/**
+ * The `(code, "word")` pairs of one `pub const …_WORDS` table in the Rust
+ * source. Throws on a failed parse or an empty table, so a regex that stops
+ * matching can't leave this file green.
+ */
 function rustWords(src: string, name: string): [number, string][] {
   const table = src.match(new RegExp(`pub const ${name}: &\\[\\(i64, &str\\)\\] = &\\[([^\\]]*)\\]`));
   if (!table) throw new Error(`${name} not found in ${SBDARE_RS}`);
@@ -81,7 +70,7 @@ describe("seabed wording is one table in two languages", () => {
     }
   });
 
-  test("the user's 2026-07-29 wording call is the one in force", () => {
+  test("the chosen wording is the one in force", () => {
     // The standard's own singulars.
     expect(decodeAttr("NATSUR", "9")).toBe("rock");
     expect(decodeAttr("NATSUR", "5")).toBe("stone");

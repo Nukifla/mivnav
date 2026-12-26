@@ -1,13 +1,9 @@
 /**
- * C4 acceptance — the convergence, proved.
- *
- * A feature is now ONE declaration (`defineFeature` from chrome/feature.ts) that
- * folds the kernel part (instruments / modes / dashboard) AND the app-layer
- * surfaces (overlay / provider / commands / widgets / settings). This test builds
- * a SYNTHETIC feature that contributes to every one of those, adds it to a
- * features list, and asserts it shows up in ALL five derived registries — plus
- * the info-provider projection — with ZERO edits anywhere else: the same
- * `feature*` collectors + `create*` fan-outs App.tsx uses.
+ * One `defineFeature` declaration (chrome/feature.ts) folds the kernel part
+ * (instruments / modes / dashboard) and the app-layer surfaces (overlay /
+ * provider / commands / widgets / settings). This builds a synthetic feature
+ * that contributes to every one and asserts it shows up in all the derived
+ * registries, through the same collectors App.tsx uses.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -121,8 +117,8 @@ const synthetic = defineFeature({
   ],
 });
 
-// A pre-existing feature, so the assertions also prove the synthetic one is ADDED
-// alongside rather than replacing — "zero other edits" means the rest survive.
+// An existing feature, to prove the synthetic one is added alongside rather
+// than replacing.
 const baseline = defineFeature({
   id: "baseline",
   instruments: [
@@ -165,12 +161,12 @@ describe("C4 convergence — one feature declaration, every registry", () => {
     expect(cmds.byId("syn-command")).toBeDefined();
   });
 
-  test("the widget registry gets the feature's widget KIND", () => {
+  test("the widget registry gets the feature's widget kind", () => {
     const reg = createWidgetRegistry(featureWidgets(features));
     expect(reg.byKind("synthetic-widget")).toBeDefined();
   });
 
-  test("the settings registry gets the feature's setting AND its section", () => {
+  test("the settings registry gets the feature's setting and its section", () => {
     const reg = createSettingsRegistry(featureSettings(features), featureSettingsSections(features));
     expect(reg.byId("synthetic-setting")).toBeDefined();
     expect(reg.sectionById("synthetic-section")).toBeDefined();

@@ -5,31 +5,20 @@ import { Button } from "../ui/Button";
 import { fetchJsonDefault, type FetchJson } from "./apiFetch";
 import { dedupeId, slugify } from "./slug";
 
-// The boat-wide named regions (backend `mivnav.config.model.Region`,
-// `Config.regions`) — a sailor's areas of interest belong to the boat, not
-// one dataset, so every region-shaped dataset (POI, satellite) picks from
-// this ONE list. `RegionListSection` is its home (Sidebar.tsx, after
-// Datasets); `DatasetEditForm`'s Region field is a plain <select> over it.
+// The named regions (backend `mivnav.config.model.Region`, `Config.regions`).
+// Every region-shaped dataset (POI, satellite) picks from this one list.
+// `RegionListSection` is its home; `DatasetEditForm`'s Region field is a plain
+// <select> over it.
 //
-// `id` is the stable reference; `name` is just a label. A region used to be
-// referenced SOLELY by `name` (`DatasetConfig.region_id -> Region.name`),
-// fine while region UI was add-only. An edit form changes that: renaming
-// would silently orphan every dataset pointed at the old name. So `Region`
-// gained a separate immutable `id` (backend/mivnav/config/model.py); an old
-// config.json is migrated on load (`migrate_region_ids`, derives an id from
-// the current name once). A UI-added region mints its id the same way a
-// fresh dataset does (`DatasetList.tsx`'s slug helpers), sent explicitly so
-// a read-modify-write PATCH of untouched entries never drifts their ids.
+// `id` is the stable reference; `name` is just a label, so renaming never
+// orphans a dataset. A region added here mints its id with `DatasetList.tsx`'s
+// slug helpers and sends it explicitly, so a read-modify-write PATCH never
+// changes the ids of untouched entries.
 //
-// `Region.bboxes` is a LIST of boxes, not exactly one — see `regionSummary`
-// and docs/architecture/region-draw.md for the draw-to-create/draw-to-edit
-// flows this enables. A country-boundary-to-boxes helper is intentionally
-// not built here (out of scope, POI's `country` variant already covers
-// "the region IS a country").
+// `Region.bboxes` is a list of boxes, not exactly one: see `regionSummary`.
 //
-// DOM-free controller (`createRegionForm`) + thin renderer (`RegionForm`),
-// same split as `createPoiIngest`/`createSatelliteIngest`: the PATCH shape,
-// wire format and id minting are asserted without a DOM.
+// DOM-free controller (`createRegionForm`) + thin renderer (`RegionForm`), so
+// the PATCH shape, wire format and id minting are tested without a DOM.
 
 /** One rectangular bounding box — the unit `Region.bboxes` is built from
  * (backend `mivnav.config.model.BBox`). */
@@ -40,11 +29,13 @@ export interface BBox {
   max_lat: number;
 }
 
-/** One boat-wide named area of interest. EITHER a whole country (`country`
- * set — the bake fetches its real boundary) OR one or more explicit boxes
- * (`bboxes`, `country` unset); both fields are always present on the wire,
- * empty on the unused side. `id` is the stable, immutable reference (see the
- * module docstring); `name` is an editable label only. */
+/**
+ * One named area of interest. Either a whole country (`country` set — the bake
+ * fetches its real boundary) or one or more explicit boxes (`bboxes`, `country`
+ * unset); both fields are always present on the wire, empty on the unused side.
+ * `id` is the stable, immutable reference (see the file header); `name` is an
+ * editable label only.
+ */
 export interface Region {
   id: string;
   name: string;
@@ -62,12 +53,10 @@ export interface RegionsResponse {
 }
 
 /**
- * The wire shape for ONE region in a `PATCH /api/config` body: `id` always
- * included (the backend validates it, never re-derives it), plus country XOR
- * `bboxes`, narrowed back down to the one variant in force — a `GET` returns
- * every field, so a country region comes back with an empty `bboxes` too.
- * Not dodging a backend rejection (`Region._country_xor_bbox` resolves both
- * present by value precedence, country first) — just not sending noise back.
+ * The wire shape for one region in a `PATCH /api/config` body: `id` always
+ * included (the backend validates it, never re-derives it), plus country or
+ * `bboxes`, whichever is in force. A `GET` returns every field, so the unused
+ * one is dropped here.
  */
 export function regionPatch(r: Region): object {
   if (r.country) return { id: r.id, name: r.name, country: r.country };
@@ -130,7 +119,7 @@ export interface ConfigRegionsResponse {
   config: { regions: Region[] };
 }
 
-/** One box's DRAFT — string fields so a partial/invalid number doesn't fight
+/** One box's draft — string fields so a partial/invalid number doesn't fight
  * back while typing; parsed and validated only at `save()`. */
 export interface DraftBox {
   minLon: string;
@@ -196,21 +185,21 @@ export interface RegionFormController {
   isCountryEdit: boolean;
   name: Accessor<string>;
   setName: (v: string) => void;
-  /** The draft's boxes — a region is a LIST now, not exactly one. */
+  /** The draft's boxes — a region is a list now, not exactly one. */
   boxes: Accessor<DraftBox[]>;
   /** A blank box, appended to the end — the sailor fills it in by hand. */
   addBlankBox: () => void;
   removeBox: (index: number) => void;
   setBoxField: (index: number, field: keyof DraftBox, value: string) => void;
   /** Append a box from real bounds (installed set or a map-drawn rectangle).
-   * Sets the Name too, but ONLY while it's still empty. Fills the draft only. */
+   * Sets the Name too, but only while it's still empty. Fills the draft only. */
   appendBox: (bounds: readonly [number, number, number, number], nameHint?: string) => void;
   /** Copy an installed option's bounds into a new box row (`appendBox`). */
   prefillFrom: (key: string) => void;
   /** Re-read the installed-chart bounds list. */
   refresh: () => Promise<void>;
   /** Validate the draft, read-modify-write it onto `Config.regions` (adding,
-   * or replacing IN PLACE for an edit), and clear the draft on success (add
+   * or replacing in place for an edit), and clear the draft on success (add
    * only — an edit's fields stay as last saved). */
   save: () => Promise<void>;
   busy: Accessor<boolean>;
@@ -437,13 +426,12 @@ const BoxRow: Component<{
 );
 
 /**
- * The "add" / "edit" region form mounted for both "+ Add region" and each
- * row's Edit. Self-contained (builds its own `createRegionForm`).
+ * The region form, for both "+ Add region" and each row's Edit.
  *
- * Drawing on the map closes Settings (a true modal), which unmounts this
- * form. So `onDraw` hands over the whole unsaved draft; `RegionListSection`
- * stages it above Settings and mounts a fresh form from it afterwards, with
- * the drawn boxes added. Nothing is stored until Save.
+ * Drawing on the map closes Settings (a true modal), which unmounts this form.
+ * So `onDraw` hands over the whole unsaved draft; `RegionListSection` stages it
+ * above Settings and mounts a fresh form from it afterwards, with the drawn
+ * boxes added. Nothing is stored until Save.
  */
 export const RegionForm: Component<{
   region?: Region;
@@ -567,12 +555,10 @@ interface DatasetsResponse {
 }
 
 /**
- * Every boat-wide region, with add/edit/delete. Fetches its own
- * `Config.regions` and `/api/datasets` independently of
- * `DatasetListSection`'s fetch of the same resources — a known rough edge:
- * adding/renaming a region here does not live-refresh `DatasetEditForm`'s
- * Region `<select>` elsewhere; a re-open picks up the change. Not wired
- * together on purpose — a re-open is an acceptable cost for a rare action.
+ * Every region, with add/edit/delete. Fetches its own `Config.regions` and
+ * `/api/datasets` independently of `DatasetListSection`, so adding or renaming
+ * a region here does not live-refresh `DatasetEditForm`'s Region `<select>`;
+ * re-opening it picks up the change.
  */
 const RegionListSection: Component<{
   /** Draw one or more bounding boxes on the map, `existing` shown for
@@ -593,7 +579,7 @@ const RegionListSection: Component<{
   // The region id being edited, `""` for a fresh draft, or `null` for none.
   const [editing, setEditing] = createSignal<string | null>(null);
   const [actionError, setActionError] = createSignal("");
-  // The unsaved form a draw session left behind, taken ONCE per mount: when
+  // The unsaved form a draw session left behind, taken once per mount: when
   // Settings reopens after drawing, land back in that same form.
   const [draft, setDraft] = createSignal(props.takeDrawnRegion?.() ?? undefined);
   const resumed = draft();

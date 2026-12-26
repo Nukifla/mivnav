@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from mivnav.api.deps import build_signalk_service
-# Via the model: a config slice imported before `mivnav.config` is a cycle.
+# Via the model: importing a config slice before `mivnav.config` is an import cycle.
 from mivnav.config.model import Config, ShallowConfig, SignalKConfig
 from mivnav.collision.notices import reduce_echo
 from mivnav.collision.publisher import MUTE_S, REFRESH_S

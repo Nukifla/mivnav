@@ -1,15 +1,14 @@
 /**
- * The bottom sheet's drag physics — adapted from the author's own
- * `steinerpublish` (`packages/ui/src/{sheet,gesture}.ts`), extended with
- * velocity projection, snap resolution and rubber-band overdrag.
+ * The bottom sheet's drag physics: velocity projection, snap resolution and
+ * rubber-band overdrag.
  *
- * DECISIONS are pure functions ({@link resolveSnap}, {@link snapOffsets},
- * etc.) with no DOM, so the unit tests exercise them directly (this harness
- * has no browser); {@link createSheetDrag} is the thin Solid/touch WIRING.
+ * The decisions are pure functions ({@link resolveSnap}, {@link snapOffsets},
+ * etc.) with no DOM, so the unit tests exercise them directly; {@link
+ * createSheetDrag} is the thin Solid/touch wiring.
  *
- * Drag-vs-scroll handoff: the sheet only takes a body drag when the content
- * has nowhere left to scroll that direction; everything else is left to
- * native scroll, never `preventDefault`'d.
+ * Drag-vs-scroll handoff: the sheet only takes a body drag when the content has
+ * nowhere left to scroll in that direction; everything else is left to native
+ * scroll, never `preventDefault`'d.
  */
 import {
   createContext,
@@ -25,12 +24,14 @@ import {
  * touch stays a tap / is left to native scroll. The handle arms on touch. */
 export const DRAG_SLOP_PX = 8;
 
-/** How far past the lowest snap a release must PROJECT to dismiss instead of
+/** How far past the lowest snap a release must project to dismiss instead of
  * springing back. `projected = offset + velocity·horizon`. */
 export const DISMISS_DISTANCE_PX = 56;
 
-/** Horizon (ms) release velocity is projected over to decide where the sheet
- * is heading — the single knob unifying flick- and drag-to-dismiss. */
+/**
+ * Horizon (ms) release velocity is projected over to decide where the sheet is
+ * heading — the one setting behind flick- and drag-to-dismiss.
+ */
 export const SNAP_MOMENTUM_MS = 120;
 
 /** Only the tail of a drag decides velocity — a slow pull ending in a flick
@@ -58,7 +59,7 @@ export function overdragOffset(raw: number, overdragAbove = true): number {
   return overdragAbove ? -rubberBand(-raw) : 0;
 }
 
-/** Snap FRACTIONS (1 = fully open, 0.5 = half showing) → translate OFFSETS in
+/** Snap fractions (1 = fully open, 0.5 = half showing) → translate offsets in
  * px for a sheet of `height`, sorted ascending (first = fully-open, 0). */
 export function snapOffsets(snapPoints: number[], height: number): number[] {
   return snapPoints.map((f) => height * (1 - f)).sort((a, b) => a - b);
@@ -222,7 +223,7 @@ export interface SheetDrag {
   /** Wire onto the grab-handle strip (give it `touch-action: none`). */
   handle: TouchHandlers;
   /** The body's deferred-arm + scroll-handoff handlers — exposed so a nested
-   *  recogniser owning the touches itself (the pager) can FORWARD the vertical
+   *  recogniser owning the touches itself (the pager) can forward the vertical
    *  axis here, reusing the drag-vs-scroll/dismiss/detent machine. */
   body: TouchHandlers;
   /** Ref callback for the scroll body; attaches the handoff listeners
@@ -233,7 +234,7 @@ export interface SheetDrag {
   /** The live absolute offset (px) while dragging; meaningless when idle. */
   offset: Accessor<number>;
   /** The scroll body this drag hands off to — exposed so a nested pager
-   *  scrolls the SAME element the sheet reads for its boundary. */
+   *  scrolls the same element the sheet reads for its boundary. */
   scrollEl: Accessor<HTMLElement | undefined>;
 }
 
@@ -398,7 +399,7 @@ export interface ScrubSelect {
 }
 
 /**
- * A scrubber over a row of items: the item under the finger is selected LIVE
+ * A scrubber over a row of items: the item under the finger is selected live
  * as you slide, so you can rake through hits without lifting. No tap-vs-scrub
  * disambiguation needed: pointer-down already selects, so a tap is just a
  * scrub with no travel. Pointer capture on the row keeps every move routed
@@ -467,17 +468,18 @@ export interface PagerDragConfig {
   index: Accessor<number>;
   /** How many slides the pager holds. */
   count: Accessor<number>;
-  /** Slide PITCH in px (one full-width slide plus the inter-slide gutter),
+  /** Slide pitch in px (one full-width slide plus the inter-slide gutter),
    *  re-measured on resize. A swipe snaps to a multiple of it. */
   pitch: Accessor<number>;
   /** Adopt a settled swipe's landed slide. Idempotent selects expected. */
   onSelect: (index: number) => void;
-  /** The enclosing sheet's drag — vertical drags are FORWARDED to its `body`
-   *  handlers, reusing its drag-vs-scroll/dismiss/detent machine. When the
-   *  sheet declines a move as content scroll (`dragging()` false) the pager
-   *  must drive the scroll by hand, since its own `touch-action: none` (needed
-   *  to keep iOS from stealing the horizontal swipe) leaves the browser
-   *  nothing native to scroll there. */
+  /**
+   * The enclosing sheet's drag. Vertical drags are forwarded to its `body`
+   * handlers, reusing its drag-vs-scroll/dismiss/detent machine. When the sheet
+   * declines a move as content scroll (`dragging()` false) the pager drives the
+   * scroll by hand, since its own `touch-action: none` (needed to keep iOS from
+   * stealing the horizontal swipe) leaves nothing native to scroll there.
+   */
   sheet: SheetDrag;
   /** Where the track is right now, when a finger may catch it under way.
    *  Default: at rest on the current slide. */
@@ -487,7 +489,7 @@ export interface PagerDragConfig {
 }
 
 export interface PagerDrag {
-  /** Ref/bind for the pager VIEWPORT — the `touch-action: none` region. */
+  /** Ref/bind for the pager viewport — the `touch-action: none` region. */
   bindViewport: (el: HTMLElement) => void;
   /** The live track translate (px; 0 = slide 0, negative = later slides). */
   offset: Accessor<number>;
@@ -502,11 +504,11 @@ export interface PagerDrag {
 }
 
 /**
- * Opt-out marker for a horizontally scrollable region inside a pager slide
- * (a place's photo strip): a horizontal drag that STARTS on an element carrying
+ * Opt-out marker for a horizontally scrollable region inside a pager slide (a
+ * place's photo strip): a horizontal drag that starts on an element carrying
  * this attribute scrolls that element instead of paging — while it can still
- * scroll in the drag's direction, decided once when the axis locks (see
- * {@link canScrollX}). docs/architecture/pager-drag.md.
+ * scroll in the drag's direction, decided once when the axis locks (see {@link
+ * canScrollX}).
  */
 export const PAGER_SCROLL_X_ATTR = "data-pager-scroll-x";
 
@@ -527,11 +529,10 @@ export function canScrollX(
 }
 
 /**
- * A horizontal slide pager that owns BOTH touch axes (nested in a dragging
- * bottom sheet); vertical is forwarded to the sheet's {@link SheetDrag}. See
- * docs/architecture/pager-drag.md for why, and the stopPropagation history.
- * A horizontal drag that starts on a {@link PAGER_SCROLL_X_ATTR} region that
- * can scroll that way scrolls it by hand instead of paging.
+ * A horizontal slide pager that owns both touch axes (nested in a dragging
+ * bottom sheet); vertical is forwarded to the sheet's {@link SheetDrag}. A
+ * horizontal drag that starts on a {@link PAGER_SCROLL_X_ATTR} region that can
+ * scroll that way scrolls it by hand instead of paging.
  */
 export function createPagerDrag(cfg: PagerDragConfig): PagerDrag {
   const now = cfg.now ?? (() => performance.now());
@@ -584,7 +585,7 @@ export function createPagerDrag(cfg: PagerDragConfig): PagerDrag {
   };
 
   const cancel = (e?: TouchEvent): void => {
-    // See docs/architecture/pager-drag.md (#5th-attempt-carousel-stuck).
+    // Keep the touch from the sheet's own handlers; what it needs is forwarded.
     e?.stopPropagation();
     if (e) cfg.sheet.body.onTouchCancel(e);
     if (axis === "x") {
@@ -614,7 +615,7 @@ export function createPagerDrag(cfg: PagerDragConfig): PagerDrag {
   };
 
   const move = (e: TouchEvent): void => {
-    // See docs/architecture/pager-drag.md (#5th-attempt-carousel-stuck).
+    // Before the `!start` guard: the sheet's own handlers must never see it.
     e.stopPropagation();
     if (!start) return;
     if (e.touches.length !== 1) {
@@ -629,7 +630,7 @@ export function createPagerDrag(cfg: PagerDragConfig): PagerDrag {
       const locked = lockAxis(dx, dy);
       if (!locked) return; // still a tap
       axis = locked;
-      // Decided ONCE, here: a region that can still scroll this way owns the
+      // Decided once, here: a region that can still scroll this way owns the
       // whole drag; one at its edge (or not overflowing) leaves it to paging.
       if (axis === "x" && scroller && canScrollX(scroller, dx)) axis = "scroll-x";
       if (axis === "x") {

@@ -1,9 +1,9 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Submarine cables and pipelines — the four *line* classes of the IHO
-//! "Cables and Pipelines" group (area classes CBLARE/PIPARE live in
-//! [`crate::derive::restricted`]); see docs/architecture/cables-pipelines.md
+//! Submarine cables and pipelines: the four line classes of the IHO "Cables and
+//! Pipelines" group (area classes CBLARE/PIPARE live in
+//! [`crate::derive::restricted`]).
 
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 
@@ -37,7 +37,7 @@ pub fn apply(cell: &mut Cell) {
         let fact = match f.acronym.as_str() {
             "CBLSUB" => {
                 // CATCBL=6 ("power line", RCID 31785): a plain LS(DASH,1,CHMGD)
-                // row — no LC. Everything else (incl. no CATCBL) falls to the
+                // row, no LC. Everything else (incl. no CATCBL) falls to the
                 // attribute-less default row, LC(CBLSUB06), same colour.
                 let power = int_list("CATCBL").contains(&6);
                 LineFact {

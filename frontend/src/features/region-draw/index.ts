@@ -1,6 +1,6 @@
 // Region-draw mode: two-tap bounding boxes for the Regions settings section.
-// Second chart-mode seam after Measure (`core/chrome/modes.ts`); see
-// docs/architecture/region-draw.md for the two-taps-not-drag rationale.
+// Two taps rather than a drag, so the chart can still be panned between
+// corners.
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import type { GeoPoint } from "../../core/chrome/geo";

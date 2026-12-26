@@ -51,7 +51,7 @@ import { ScaleBadgeControl } from "./core/map/scaleBadge";
 import { scaleOf } from "./core/map/scaleLine";
 import { fitBoth } from "./core/map/fitBoth";
 import type { ChartControls } from "./core/shell/corner/controls";
-import { FpsCounter } from "./core/map/FpsCounter"; // TEMPORARY dev perf tool — remove me
+import { FpsCounter } from "./core/map/FpsCounter";
 import { HELM, isModeHidden, type Density, type Registry } from "./core/chrome/registry";
 import {
   SectorLightLayer,
@@ -118,6 +118,13 @@ import { trackUserGestures, userGestureActive } from "./core/map/userGesture";
 import type { ChartKeyNav } from "./core/map/keyNav";
 import { pluginBandOverlayIds, type PluginMapAttachment } from "./plugins";
 
+// OpenStreetMap's own credit comes with the basemap source.
+const MAP_CREDIT =
+  '© <a href="https://www.openseamap.org/" target="_blank" rel="noopener">OpenSeaMap</a> contributors';
+
+/** How long the map credits stay open after start. */
+const CREDIT_OPEN_MS = 5000;
+
 const SCALE_MAX_WIDTH = 100; // px, matching MapLibre's ScaleControl default
 
 /**
@@ -169,16 +176,19 @@ class NauticalScaleControl implements maplibregl.IControl {
 }
 
 interface MapViewProps {
-  /** Every chart set the catalog knows about — no longer pre-filtered to
-   * enabled-only (#snyzntrn); see `disabledSets`. */
+  /**
+   * Every chart set the catalog knows about, disabled ones included; see
+   * `disabledSets`.
+   */
   sets: Accessor<ChartSet[]>;
   /** Set ids the mariner turned off. An "ocharts" set has no source of its
    * own (server composites all subscriptions into one `chart-all` tile), so
    * it stays IN `sets` and is excluded via a client-side layer filter instead. */
   disabledSets: Accessor<string[]>;
-  /** Live zoom range for the OSM basemap (`/api/osm_world/catalog`), fed to
-   * `buildStyle` so minzoom/maxzoom track what was actually baked (jt
-   * xqoyqxou) instead of a static guess. */
+  /**
+   * Live zoom range for the OSM basemap (`/api/osm_world/catalog`), fed to
+   * `buildStyle` so minzoom/maxzoom track what was actually baked.
+   */
   osmWorldMinZoom: Accessor<number>;
   osmWorldMaxZoom: Accessor<number>;
   /** `free` while this screen may not show licensed o-charts sets — see
@@ -194,15 +204,18 @@ interface MapViewProps {
   debugCells: Accessor<boolean>;
   /** "FPS counter" device toggle. See FpsCounter.tsx. */
   fpsDebug: Accessor<boolean>;
-  /** Chart modes (`chrome/modes.ts`). With one set, a click hits the active
-   * mode before the info probe — invariant #9. Omitted, every click probes. */
+  /**
+   * Chart modes (`chrome/modes.ts`). With one set, a click asks the active
+   * mode before the info probe. Omitted, every click probes.
+   */
   modes?: ModeState;
   /** Measure overlay's data. Layers install regardless — an empty source is
    * free, and a conditional layer would go missing on the load that needs it. */
   measure?: MeasureModel;
-  /** Region-draw overlay's data (kolmnrsk) — the "Draw on map" box preview.
-   * Same posture as `measure`: layers install regardless, hover feeds only
-   * while its mode is active. */
+  /**
+   * Region-draw overlay's data: the "Draw on map" box preview. Like `measure`,
+   * layers install regardless; hover feeds only while its mode is active.
+   */
   regionDraw?: RegionDrawModel;
   /** Where the pointer is. This file is the only thing that knows. */
   cursor?: CursorModel;
@@ -257,16 +270,20 @@ interface MapViewProps {
   /** Map wiring of the route planner and of plugins
    * (`PluginInstance.attachMap`, src/plugins.ts), run once the map exists. */
   attachMaps?: readonly ((map: maplibregl.Map) => PluginMapAttachment | void)[];
-  /** FEATURE overlays (C4, `chrome/feature.ts`). Merged after `baseOverlays`;
+  /**
+   * Feature overlays (`chrome/feature.ts`). Merged after `baseOverlays`;
    * z-order comes from each overlay's own `z` (layers/overlay.ts), not array
-   * position. */
+   * position.
+   */
   overlays?: readonly Overlay[];
   /** The fixed layer order, bottom→top (`layerOrder`, core/style/look.ts).
    * Applied below the safety z-hoist, so AIS/route/measure/own-ship stay on top. */
   bandOrder?: readonly string[];
-  /** FEATURE info-at-point providers (C4, `chrome/feature.ts`). Passed to
+  /**
+   * Feature info-at-point providers (`chrome/feature.ts`). Passed to
    * `attachInfoPanel` as `opts.providers`, slotting between the built-in
-   * chart/point sources (which stay inside `info/attach.tsx`). */
+   * chart/point sources (which stay inside `info/attach.tsx`).
+   */
   providers?: readonly InfoProvider[];
   /** Extra buttons on a vessel's info panel. */
   vesselActions?: (v: AisVessel) => readonly InfoAction[];
@@ -367,8 +384,8 @@ function mapStyle(props: MapViewProps): maplibregl.StyleSpecification {
     // regenerates the style against the server's effective-scamin boundary.
     chartDetail: scaminBias(),
     saveData: saveData(),
-    // #snyzntrn: a disabled o-charts set stays IN `props.sets()` (needed for
-    // the union) and is excluded here instead — see `disabledSets`'s prop doc.
+    // A disabled o-charts set stays in `props.sets()` (needed for the union)
+    // and is excluded here instead; see `disabledSets`'s prop doc.
     disabledSets: props.disabledSets(),
     osmWorldMinZoom: props.osmWorldMinZoom(),
     osmWorldMaxZoom: props.osmWorldMaxZoom(),
@@ -402,10 +419,10 @@ export function wireMap(
   // disabled everywhere. Pinch-zoom survives — only its rotation half drops.
   map.dragRotate.disable();
   map.touchZoomRotate.disableRotation();
-  // MapLibre's keyboard handler is OFF altogether, which takes its
-  // Shift-arrow rotate/pitch with it. Arrow-key pan and +/- zoom are ours
+  // MapLibre's keyboard handler is off altogether, which takes its Shift-arrow
+  // rotate/pitch with it. Arrow-key pan and +/- zoom are ours
   // (core/map/keyNav.ts): MapLibre's only hears a focused canvas, and
-  // follow-boat undid its pans.
+  // follow-boat undoes its pans.
   map.keyboard.disable();
 
   // Point symbols are fetched/registered on demand; the style declares no
@@ -414,7 +431,8 @@ export function wireMap(
   installLazyImages(map); // before the ATON loader, which claims every id
   const atonIcons = installAtonIconLoader(map, {
         // As sharp as the map is drawn, not sharper: each tile carries its own
-        // copy of its symbols, and at a phone\'s 3 they were over twice the size.
+        // copy of its symbols, and at a phone's ratio of 3 they are over twice
+        // the size.
         devicePixelRatio: cappedPixelRatio(),
     iconColors: iconRoleColors(props.settings().palette),
     remembered: remembered<Record<string, string>>("icons"),
@@ -428,9 +446,10 @@ export function wireMap(
     void atonIcons.refresh(iconRoleColors(props.settings().palette));
   });
 
-  // The style's one fill pattern (AP(NODATA03) over UNSARE) — the other half of
-  // dropping `sprite:`. Registered on `style.load` (not `styleimagemissing`) so
-  // it's always there before the UNSARE fill asks for it.
+  // The style's one fill pattern (AP(NODATA03) over UNSARE), needed because
+  // there is no `sprite:`. Registered on `style.load` (not
+  // `styleimagemissing`) so it's always there before the UNSARE fill asks for
+  // it.
   const nodataInk = () => paletteColors(props.settings().palette).CHGRD;
   map.on("style.load", () => ensureNodataPattern(map, nodataInk()));
   createEffect(() => {
@@ -450,9 +469,9 @@ export function wireMap(
   // model) but stay as props for the map-coupled hooks below (hover, stop-pin
   // drag).
 
-  // FEATURE overlays (route, measure, `props.overlays`, C4) merge after BASE
+  // Feature overlays (route, measure, `props.overlays`) merge after the base
   // overlays here, but final stacking is each overlay's own `z`
-  // (layers/overlay.ts) — SAFETY-CRITICAL z invariants live there, untouched.
+  // (layers/overlay.ts), where the safety-critical z invariants live.
   const baseOverlays: readonly Overlay[] = [
     createSectorLightsOverlay(sectorLayer),
     aisOverlay,
@@ -460,9 +479,9 @@ export function wireMap(
   ];
   const overlays: readonly Overlay[] = [...baseOverlays, ...(props.overlays ?? [])];
 
-  // untrack is load-bearing (boat/AIS flash bug) and "sector-lights"/"track"
-  // band membership is deliberate (#sonqwmry) — see
-  // docs/architecture/mapview-layer-reorder.md.
+  // Overlays that move with the band instead of anchoring it. "track" must be
+  // in here: as the lowest fixed overlay it would become the anchor, and the
+  // band pass would seat the track against itself.
   const BAND_OVERLAY_IDS = new Set([
     "satellite",
     "poi",
@@ -558,9 +577,9 @@ export function wireMap(
   );
   createInitialView(map, { loaded, sets: visibleSets, self: props.signalk.self, atLastBoat });
 
-  // Imperative overlays (a plugin's wash) are NOT part of this style. Skip
-  // when content-equal to the last-applied style: a byte-identical re-emit
-  // used to remove+re-add the imperative sources, aborting fetches.
+  // Skip when content-equal to the last-applied style: re-applying an
+  // identical style removes and re-adds the imperative sources (a plugin's
+  // wash), aborting their fetches.
   let lastStyleJson: string | undefined = constructedStyle;
   createEffect(() => {
     const style = mapStyle(props);
@@ -580,12 +599,12 @@ export function wireMap(
 
   // Outlines every o-charts cell's coverage (GET /api/debug/cells) so a detail
   // seam reads as a cell boundary rather than a tile edge. Added imperatively
-  // and re-added on `style.load` so a settings-driven setStyle doesn't drop it.
-  // The licensed sets' outlines are o-charts data too (plan W12): the server
-  // only sends them to a screen that may see them, and the overlay follows the
-  // o-charts union — dropped and re-fetched when it changes, `?free=true` on
-  // the free union — so a lost device slot or a lost server
-  // (core/ochartsDevice.ts) clears them along with the licensed tiles.
+  // and re-added on `style.load` so a settings-driven setStyle doesn't drop
+  // it. The licensed sets' outlines are o-charts data too: the server only
+  // sends them to a screen that may see them, and the overlay is dropped and
+  // re-fetched when the o-charts union changes (`?free=true` on the free
+  // union), so a lost device slot or server clears them along with the
+  // licensed tiles.
   const CELL_SRC = "debug-cells";
   const CELL_LINE = `${CELL_SRC}-line`;
   const CELL_LABEL = `${CELL_SRC}-label`;
@@ -644,7 +663,8 @@ export function wireMap(
 
   // Every overlay's live upkeep: one `update` effect per overlay, scoped to
   // its own tracked reads (layers/overlay.ts). Always data through setData,
-  // never a style rebuild — the rule the flash bug this file exists for depends on.
+  // never a style rebuild: a rebuild re-adds the sources and makes the symbols
+  // flash.
   wireOverlays(map, overlays, overlayCtx, loaded, seatBand);
 
   // Hover: unconditional, not gated on the readout being configured on — a
@@ -751,12 +771,10 @@ const MapView: Component<MapViewProps> = (props) => {
   // drive the SAME `InfoState.show()` a map tap does rather than re-querying
   // the map for a feature that may not even be rendered yet.
   const [infoState, setInfoState] = createSignal<InfoState | undefined>();
-  // Dev build, or the "FPS counter" device setting. Remove alongside FpsCounter.tsx.
-  const fpsDebugEnabled = () => import.meta.env.DEV || props.fpsDebug();
-  // Chart-mode tools for the PHONE stack, enumerated from the registry (never
-  // hardcoded) so a feature's mode gets a button for free. `hidden` modes
-  // (region-draw, reachable only from Settings, kolmnrsk) are excluded here
-  // but still enter/leave/pill through `modes` normally.
+  // Chart-mode tools for the phone stack, enumerated from the registry so a
+  // feature's mode gets a button for free. `hidden` modes (region-draw,
+  // reachable only from Settings) are excluded here but still enter/leave/pill
+  // through `modes`.
   const modeList = () => (props.reg ? [...props.reg.modes.values()].filter((m) => !isModeHidden(m)) : []);
   const overlay = () => overlayColors(props.settings().palette);
   // Follow/centre controls stay mounted-but-disabled without a fix (mirroring
@@ -767,10 +785,9 @@ const MapView: Component<MapViewProps> = (props) => {
   // also drives the camera and self-remove timer).
   const [gotoShown, setGotoShown] = createSignal<{ lng: number; lat: number } | null>(null);
 
-  // Follow-boat: PERSISTENT active state; off-screen it PAUSES and
-  // AUTO-RESUMES on re-entry, a pan never disengages it. Default ON (user
-  // request): the boat is what you want on screen at open. A fresh open with
-  // the boat off-screen just starts paused, so it still can't yank the view.
+  // Follow-boat is a persistent state: off-screen it pauses and resumes on
+  // re-entry; a pan never disengages it. On by default; an opening with the
+  // boat off-screen just starts paused, so it can't yank the view.
   const [followActive, setFollowActive] = createSignal(true);
   // `buttonVisible()` hides it on iOS (no Fullscreen API) and an installed
   // Android PWA (manifest already forces fullscreen).
@@ -842,9 +859,9 @@ const MapView: Component<MapViewProps> = (props) => {
     holdFollowFor(FOLLOW_EASE_MS);
   };
 
-  // Follow button gesture split (phone AND desktop): TAP activates+centres, HOLD past the threshold
-  // DEACTIVATES — friction so a thumb-brush can't drop the lock. Reused from
-  // the autopilot's hold-to-engage, same abort/fire shape.
+  // Follow button gesture split (phone and desktop): tap activates and
+  // centres, hold past the threshold deactivates, so a thumb-brush can't drop
+  // the lock. Same abort/fire shape as the autopilot's hold-to-engage.
   const releaseHold = createHoldToFire({
     durationMs: 500,
     onFire: () => setFollowActive(false),
@@ -863,17 +880,16 @@ const MapView: Component<MapViewProps> = (props) => {
     const start = lastBoatView();
     const map = new maplibregl.Map({
       container,
-      // The FULL style, charts included (the catalog is prefetched before
-      // first render — core/catalog.ts `prefetchCatalog`). Constructing bare
-      // and letting `wireMap` diff the charts in after `load` froze the main
-      // thread ~3 s: maplibre's diff adds each layer via `addLayer`, which
-      // re-serialises the whole style per layer to validate it (O(n²)).
-      // Loaded here it's one pass, and that first diff finds nothing to add.
+      // The full style, charts included (core/catalog.ts `prefetchCatalog`).
+      // Diffing the charts in after `load` freezes the main thread for
+      // seconds: maplibre's diff adds each layer via `addLayer`, which
+      // re-serialises the whole style per layer to validate it (O(n²)). Loaded
+      // here it's one pass.
       style: initialStyle,
-      // Where the boat last was, so the first tiles loaded are the ones wanted.
-      // Øresund is only ever seen on a new screen with no fix AND no charts:
-      // the boat or the catalog takes the camera as soon as either can
-      // (createInitialView).
+      // Where the boat last was, so the first tiles loaded are the ones
+      // wanted. The fixed fallback only shows on a new screen with no fix and
+      // no charts: the boat or the catalog takes the camera as soon as either
+      // can (createInitialView).
       center: start?.center ?? [12.6, 55.9],
       zoom: start?.zoom ?? DEFAULT_ZOOM,
       // North-up, always (`wireMap` disables every rotation gesture). Pitch
@@ -882,32 +898,24 @@ const MapView: Component<MapViewProps> = (props) => {
       attributionControl: false,
       touchPitch: false,
       pitchWithRotate: false,
-      // 0 (#ZOOMFPS): a real-device trace showed each tile load restarts a
-      // 300ms symbol crossfade, keeping overdrawn parent tiles alive through
-      // a continuous zoom.
+      // 0: each tile load restarts a 300 ms symbol crossfade, keeping
+      // overdrawn parent tiles alive through a continuous zoom.
       fadeDuration: 0,
       // Keep far more decoded tiles around per source. MapLibre sizes its
       // out-of-view tile cache as (tiles across + 1) × (tiles down + 1) ×
-      // maxTileCacheZoomLevels (default 5), and with 512px vector tiles a
-      // phone screen is only ~2×3 of them — a ~30-tile cache, so a single
-      // zoom out-and-back evicts what you just looked at and it is fetched
-      // and re-parsed all over again (and the zoomed-out union tiles are
-      // the expensive ones: ~400 KB gzipped each at z7). There is no option
-      // to raise the count directly — maxTileCacheSize only ever *lowers*
-      // the view-derived size (min of the two) — so the multiplier is what
-      // grows it, and maxTileCacheSize is the ceiling that keeps a large
-      // helm/desktop viewport from holding thousands. 180, not more: loading
-      // ahead (core/map/tileAhead.ts) fills it within minutes, and a tablet
-      // has to hold it.
+      // maxTileCacheZoomLevels (default 5): only ~30 tiles on a phone, so one
+      // zoom out-and-back re-fetches and re-parses what was just on screen.
+      // maxTileCacheSize only ever lowers that size, so the multiplier grows
+      // it and maxTileCacheSize caps it on a large viewport. 180, not more:
+      // loading ahead (core/map/tileAhead.ts) fills it within minutes, and a
+      // tablet has to hold it.
       maxTileCacheZoomLevels: 30,
       maxTileCacheSize: 180,
-      // Phones report a device pixel ratio of ~3, so MapLibre drew 9 device
-      // pixels per CSS pixel through every chart layer on every frame, on a
-      // much weaker GPU than a laptop's — the likely reason panning was
-      // slower on a phone. 2 looks the same on a phone screen at under half
-      // the fill.
+      // Phones report a device pixel ratio of ~3, which means 9 device pixels
+      // per CSS pixel through every chart layer on every frame. 2 looks the
+      // same on a phone screen at under half the fill.
       pixelRatio: cappedPixelRatio(),
-      // Our own generated style: checked in dev, not re-checked on the boat
+      // Our own generated style: checked in dev, not re-checked in production
       // (it costs as much as building it).
       validateStyle: !import.meta.env.PROD,
     });
@@ -970,11 +978,23 @@ const MapView: Component<MapViewProps> = (props) => {
     };
     window.addEventListener("resize", syncPixelRatio);
     onCleanup(() => window.removeEventListener("resize", syncPixelRatio));
-    // No compass control: the chart is permanently north-up. OSM/OpenSeaMap
-    // attribution deliberately NOT shown on-map (private on-board deployment;
-    // credit lives in Settings > Overlays instead).
-    // Overscale — a line of text stacked above the
-    // scale bar (core/map/scaleBadge.ts); nothing drawn over the chart.
+    // Map credits (ODbL), open for a few seconds and then folded into an "i"
+    // button. Settings > Display carries the full text.
+    map.addControl(
+      new maplibregl.AttributionControl({ compact: true, customAttribution: MAP_CREDIT }),
+      "bottom-left",
+    );
+    // The shell's MOB button sits in the same corner (index.css).
+    createEffect(() => container.classList.toggle("mivnav-own-buttons", !!ownButtons()));
+    const foldCredit = setTimeout(() => {
+      container
+        .querySelector<HTMLElement>(".maplibregl-compact-show .maplibregl-ctrl-attrib-button")
+        ?.click();
+    }, CREDIT_OPEN_MS);
+    onCleanup(() => clearTimeout(foldCredit));
+    // No compass control: the chart is permanently north-up.
+    // Overscale: a line of text stacked above the scale bar
+    // (core/map/scaleBadge.ts); nothing drawn over the chart.
     const scaleBadge = new ScaleBadgeControl({
       disabledSets: () => props.disabledSets(),
       union: () => props.ochartsUnion?.() ?? "all",
@@ -1020,20 +1040,18 @@ const MapView: Component<MapViewProps> = (props) => {
       else if (!want && map.hasControl(zoom)) map.removeControl(zoom);
     });
 
-    // Follow-boat mode: here (not `wireMap`) because it drives the REAL
-    // camera. See docs/architecture/mapview-follow-boat.md for the pause/
-    // resume semantics below.
+    // Follow-boat mode: here (not `wireMap`) because it drives the real
+    // camera.
     mapRef = map;
     setReadyMap(map);
     // Who owns the chart while a person touches it (follow recentre and the
     // reveal-warp stand down) — core/map/userGesture.ts.
     onCleanup(trackUserGestures(map));
-    // The crew's camera moves — EVERY move that is not our own recentre:
-    // pan, any zoom by any input, key, deliberate go-to — from start to end.
-    // Each one re-bases the held offset on where it left the boat, so the
-    // chart is never glided back to an older spot; only the follow button
-    // (`centreBoat`) centres. ("it should not move the map to center the
-    // boat if i did not press the button".)
+    // The crew's camera moves: every move that is not our own recentre (pan,
+    // any zoom by any input, key, deliberate go-to), from start to end. Each
+    // one re-bases the held offset on where it left the boat, so the chart is
+    // never glided back to an older spot; only the follow button
+    // (`centreBoat`) centres.
     let crewMovedSinceCover = false;
     const crewMove = createFollowMoveGate(() => {
       crewMovedSinceCover = true;
@@ -1138,7 +1156,6 @@ const MapView: Component<MapViewProps> = (props) => {
 
     // The shell's cover becomes the map's own padding, so everything that says
     // "centre" (go-to, fits, the zoom buttons, keys) means the visible part.
-    // See docs/architecture/chart-cover.md.
     const setPadding = (centre?: maplibregl.LngLat) => {
       const padding = untrack(chartCover);
       const mid = visibleMiddle(
@@ -1227,14 +1244,12 @@ const MapView: Component<MapViewProps> = (props) => {
     map.on("dragstart", onDragStart);
     map.on("movestart", onMoveStart);
     map.on("moveend", onMoveEnd);
-    // Arrow keys pan, +/- zoom (core/map/keyNav.ts). Both are the crew
-    // moving the chart, exactly like a drag or a wheel zoom: untagged camera
-    // moves, which the follow gate above reads as crew moves — the boat
-    // keeps the screen spot the move left it at, or follow pauses if it
-    // leaves the frame. The pan yields to a hand already on the chart (a
-    // jump would cancel that drag/pinch). The zoom carries `originalEvent`
-    // like the zoom buttons, so the gesture tracker holds background moves
-    // off for the length of its ease.
+    // Arrow keys pan, +/- zoom (core/map/keyNav.ts). Both are untagged camera
+    // moves, so the follow gate above treats them like a drag or a wheel zoom.
+    // The pan yields to a hand already on the chart (a jump would cancel that
+    // drag/pinch). The zoom carries `originalEvent` like the zoom buttons, so
+    // the gesture tracker holds background moves off for the length of its
+    // ease.
     if (props.keyNav)
       onCleanup(
         props.keyNav.bind({
@@ -1251,7 +1266,7 @@ const MapView: Component<MapViewProps> = (props) => {
       );
     // Search overlay's proximity sort (App.tsx): view centre reported during a
     // move, not just at its end, so a search fired mid-pan gets a fresh point.
-    // A few times a second is fresh enough; every frame re-ran its readers.
+    // Throttled: every report re-runs its readers.
     let centreAt = -Infinity;
     const reportCentre = () => {
       centreAt = performance.now();
@@ -1371,13 +1386,12 @@ const MapView: Component<MapViewProps> = (props) => {
       }
       if (!(props.chartsSettled?.() ?? true)) return;
       readyArmed = true;
-      // NOT maplibre's `idle`: on a live boat it never fires — SignalK
+      // Not maplibre's `idle`: with live data it never fires, because SignalK
       // re-sets the own-ship/AIS/track GeoJSON several times a second and
-      // follow-boat keeps the camera easing (measured: 0 idles in 12 s).
-      // Ready = every TILED source (the charts, OSM, any raster) has its
-      // visible tiles in; live GeoJSON and camera motion don't count.
-      // Checked per render, after a frame's grace so a just-applied
-      // setStyle(sets) has queued its tiles.
+      // follow-boat keeps the camera easing. Ready = every tiled source (the
+      // charts, OSM, any raster) has its visible tiles in; live GeoJSON and
+      // camera motion don't count. Checked per render, after a frame's grace
+      // so a just-applied setStyle(sets) has queued its tiles.
       requestAnimationFrame(() => {
         readSources();
         map.on("render", check);
@@ -1392,12 +1406,12 @@ const MapView: Component<MapViewProps> = (props) => {
       sets: () => props.sets(),
       signalk: props.signalk,
       tapRadius: props.tapRadius,
-      // FEATURE providers (C4), projected from App's `features` list; slot
+      // Feature providers, projected from App's `features` list; they slot
       // between the built-in chart/point sources (info/attach.tsx).
       providers: props.providers ?? [],
-      // Invariant #9: the mode is asked first, the probe runs only if
-      // declined. `pick` hit-tests the mode's OWN overlay layers so a mode
-      // never imports maplibre; absent layers are skipped, not thrown.
+      // The mode is asked first; the probe runs only if it declines. `pick`
+      // hit-tests the mode's own overlay layers so a mode never imports
+      // maplibre; absent layers are skipped, not thrown.
       onClick: (query) => {
         const pick = (layers: readonly string[]): readonly string[] => {
           const r = query.radius;
@@ -1473,8 +1487,8 @@ const MapView: Component<MapViewProps> = (props) => {
   });
 
   // Height for a button stack standing `foot` px off the visible bottom: with
-  // chart covered it wraps into a second column rather than run out of the top.
-  // Changes only at rest; nothing covered leaves it as it always was.
+  // chart covered it wraps into a second column rather than run out of the
+  // top. Changes only at rest; `undefined` when nothing is covered.
   const stackRoom = (foot: number): string | undefined => {
     const c = chartCover();
     const top = Math.max(c.top, props.topUsed?.() ?? 0);
@@ -1535,8 +1549,8 @@ const MapView: Component<MapViewProps> = (props) => {
       style={{ filter: MAP_CTRL_HALO }}
     >
       {/* Hold-to-stop: a ring fills clockwise over the hold duration
-          (createHoldToFire's `progress`) so the exit — which otherwise
-          only lived in an unreachable-on-touch `title` — is visible. */}
+          (createHoldToFire's `progress`), so the exit is visible on touch,
+          where a `title` is not. */}
       <Show when={releaseHold.holding()}>
         <span
           aria-hidden="true"
@@ -1568,12 +1582,13 @@ const MapView: Component<MapViewProps> = (props) => {
       <div ref={container} class="h-full w-full" />
       {/* Plugins' own map chrome (markers, badges) — `attachMap`'s views. */}
       <For each={pluginViews()}>{(view) => view()}</For>
-      {/* TEMPORARY: FPS/frame-time readout, dev/flag-gated. Remove with FpsCounter.tsx. */}
-      <Show when={fpsDebugEnabled() && readyMap()}>
+      {/* FPS/frame-time readout, switched on in Settings → Diagnostics. */}
+      <Show when={props.fpsDebug() && readyMap()}>
         {(map) => <FpsCounter map={map()} />}
       </Show>
-      {/* Transient go-to pin: the magenta "this one, here" ring S-52 reserves
-          (ported from info/InfoMarker.tsx). Clears after a few seconds. */}
+      {/* Transient go-to pin: the magenta "this one, here" ring S-52
+          reserves (same as info/InfoMarker.tsx). Clears after a few
+          seconds. */}
       <Show when={readyMap()}>
         {(map) => (
           <MapMarker
@@ -1602,8 +1617,8 @@ const MapView: Component<MapViewProps> = (props) => {
               style={{ "max-height": stackRoom(16) }}
             >
             {followButton()}
-            {/* Chart-mode tools, registry-driven so a feature's mode
-                gets a button for free — same wiring the rail used. */}
+            {/* Chart-mode tools, registry-driven so a feature's mode gets a
+                button for free. */}
             <For each={modeList()}>
               {(mode) => (
                 <MapToolButton

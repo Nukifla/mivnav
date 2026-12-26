@@ -1,59 +1,30 @@
 #!/usr/bin/env bash
 #
-# install-deps.sh — one-time host setup for the NATIVE mivnav deploy.
+# install-deps.sh — one-time host setup, on the Pi.
 #
-# TARGET: OpenPlotter, i.e. Raspberry Pi OS / Debian *Bookworm*, 64-bit
-# (aarch64), apt-based. OpenPlotter already ships SignalK, node and a system
-# Python — mivnav no longer touches any of that.
+# Target: OpenPlotter, i.e. Raspberry Pi OS / Debian Bookworm, 64-bit (aarch64).
+# OpenPlotter's SignalK, node and system Python are left alone.
 #
-# NATIVE, not containerized (#GD3): mivnav now builds and runs directly on the
-# Pi. GDAL is gone from the build (serve-time geometry is pure Rust — `geo` +
-# `i_overlay`; the S-57 ingest path is feature-gated out of the wheel), so there
-# is no GDAL version floor to satisfy and no osgeo/gdal container. chartcore fetches/runs
-# the native arm64 `oexserverd` (o-charts_pi libs/oeserverd/linuxarm64), so
-# there is no qemu/amd64 emulation either. Running natively keeps the Pi's real
-# o-charts fingerprint (no Docker seat burn).
+#     install-deps.sh             the build toolchain for a source install
+#                                 (`just setup-pi-deps`, install-from-source.sh)
+#     install-deps.sh --runtime   only what a release install needs
+#                                 (deploy/install.sh; its bundle is prebuilt)
 #
-# `just deploy` runs `uv sync` ON THE PI, which builds the chartcore pyo3 wheel
-# from source. So the host needs a BUILD toolchain, not a container runtime:
+# Source installs build the chartcore wheel on the Pi with `uv sync`. Installed:
+#   - Rust (rustup, stable; Bookworm's apt Rust is too old)        build only
+#   - build-essential + pkg-config, the linker the wheel needs      build only
+#   - polkitd, for the updater's rule (deploy/50-mivnav.rules)      runtime only
+#   - uv, in /usr/local/bin so the systemd unit finds it            both
+#   - libusb-0.1-4, for the o-charts decoder                        both
+#   - pmtiles (go-pmtiles)                                          both
 #
-#   1. Rust (rustup, stable) — builds the chartcore wheel. rustup, not apt's
-#      Rust: Bookworm's is too old, and rustup matches the dev box exactly.
-#   2. uv (astral) — resolves the backend venv and builds/links the wheel.
-#      Installed to /usr/local/bin so the systemd unit can call it by path.
-#   3. build-essential + pkg-config — the C linker/toolchain the pyo3 wheel
-#      needs. Serve-time geometry is now PURE RUST (`geo` + `i_overlay`), so
-#      there is NO geometry C library to build: no libgeos, and — the point —
-#      NO cmake. Bookworm's apt can install neither `libgeos-dev` nor (on the
-#      target Pi) cmake, and now it needs neither. Only a C compiler for pyo3.
+# pmtiles cuts the OSM basemap out of the ~137 GB Protomaps daily build over HTTP
+# range requests (`pmtiles extract`, see mivnav/features/osm_world/ingest.py). It
+# has to be the Go CLI: PyPI's `pmtiles` has no extract, and Debian doesn't
+# package it.
 #
-# And one RUNTIME dependency, not a build one:
-#
-#   4. pmtiles (go-pmtiles) — the OSM-world-basemap ingest shells out to
-#      `pmtiles extract` to pull a zoom-capped sub-pyramid out of the ~137 GB
-#      Protomaps daily build over HTTP range requests (see
-#      mivnav/features/osm_world/ingest.py for why an extract and not a bake).
-#      It has to be the Go CLI: PyPI's `pmtiles` package (3.7.0) ships only
-#      convert/serve/show — it has no extract at all, and the clustered
-#      range-request fetch that makes this cost megabytes instead of gigabytes
-#      is exactly what would have to be reimplemented. Not in Debian either, so
-#      it comes from the upstream GitHub release tarball, into /usr/local/bin
-#      (on systemd's default PATH, which is how the service resolves the bare
-#      `pmtiles` name in osm_world's config).
-#
-# RUN IT ON THE PI. Normally via `just setup-pi-deps` (which ssh's it over);
-# it can also be copied to the Pi and run directly as the `pi` user. It uses
-# sudo for apt and the /usr/local/bin uv install, so `pi` needs passwordless or
-# interactive sudo.
-#
-# Idempotent: every step checks before acting, so a second run is a clean no-op.
-#
-# `--runtime`: what a RELEASE install (deploy/install.sh) needs — the bundle
-# ships a prebuilt chartcore wheel and web UI, so no Rust, no C compiler and
-# no bun: only uv, pmtiles, polkitd (the updater's permission rule, see
-# deploy/50-mivnav.rules) and libusb-0.1-4 (the o-charts decoder). Without
-# the flag: the full build toolchain for a source install (`just
-# setup-pi-deps`, install-from-source.sh).
+# Runs as the `pi` user and needs sudo for apt and /usr/local/bin. Every step
+# checks before acting, so a second run is a no-op.
 
 set -euo pipefail
 
@@ -76,12 +47,11 @@ if [ "$ARCH" != "aarch64" ] && [ "$ARCH" != "arm64" ]; then
     warn "arch chartcore supports (x86_64 or aarch64), so continuing."
 fi
 
-# ── apt build deps (C/C++ toolchain for the pyo3 wheel — no cmake, no libgeos) ─
-# A release install needs none of that, only polkitd for the updater's rule
-# (present on OpenPlotter's desktop image, not necessarily on a Lite one).
-# Both modes need libusb-0.1-4: the o-charts dongle lib oexserverd loads
-# (libsglarm64-*.so) links libusb-0.1.so.4, and upstream ships it only for
-# x86_64. OpenPlotter happens to have it; a Lite / Trixie image may not.
+# ── apt packages ──────────────────────────────────────────────────────────
+#
+# polkitd is on OpenPlotter's desktop image, not necessarily on a Lite one.
+# libusb-0.1-4: the library oexserverd loads (libsglarm64-*.so) links libusb-0.1.so.4,
+# which upstream ships only for x86_64; a Lite / Trixie image may lack it.
 if [ "$MODE" = runtime ]; then
     APT_PKGS=(polkitd libusb-0.1-4)
 else
@@ -100,9 +70,8 @@ else
 fi
 
 # ── Rust (rustup, stable) ─────────────────────────────────────────────────────
-# Installed for the invoking user; cargo lands in ~/.cargo/bin. `uv sync` (run by
-# `just deploy` as this user) picks it up. The systemd unit does NOT need Rust —
-# it only runs the already-built venv.
+# Installed for the invoking user, in ~/.cargo/bin, where `uv sync` finds it. The
+# systemd unit does not need Rust.
 if [ "$MODE" = runtime ]; then
     :  # prebuilt wheel — no Rust needed
 elif command -v cargo >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ]; then
@@ -125,11 +94,9 @@ else
 fi
 
 # ── pmtiles (go-pmtiles), into /usr/local/bin ─────────────────────────────────
-# Pinned, because the release asset filename embeds the version — there is no
-# /releases/latest/download/ path that resolves without knowing it, and asking
-# the GitHub API for it would add a rate-limited call on the Pi. To bump: set
-# PMTILES_VERSION and check the asset still exists at the URL built below (note
-# the tag carries a leading `v`, the filename does not).
+# Pinned, because the asset's filename contains the version. To bump: set
+# PMTILES_VERSION and check the asset exists at the URL built below (the tag has a
+# leading `v`, the filename does not).
 PMTILES_VERSION=1.31.2
 if [ -x /usr/local/bin/pmtiles ]; then
     log "pmtiles: already present ($(/usr/local/bin/pmtiles version 2>/dev/null || echo 'unknown version'))"

@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The POI feature module's HTTP surface: catalog, tiles, ETag/304, 404-empty.
 
-The committed fixture (``backend/data/poi/pois.pmtiles``, a 4-feature OSM POI
-extract whose vector layer is ``pois``) is served through a `PoiStore` pointed
-at that directory, exercising the SAME serving pattern the chart tiles use.
-"""
+The committed fixture (``backend/data/poi/pois.pmtiles``, a 4-feature OSM POI extract
+whose vector layer is ``pois``) is served through a `PoiStore`, the same serving pattern
+the chart tiles use. """
 
 import math
 import os
@@ -18,12 +17,9 @@ from fastapi.testclient import TestClient
 import chartcore
 
 POI_DIR = Path(__file__).resolve().parents[1] / "data" / "poi"
-# The ONE committed fixture file. `backend/data/poi/` doubles as the live POI
-# ingest output dir (a user's `just ingest` bakes e.g. `dk.pmtiles`+`dk.json`
-# there), so tests MUST NOT read that dir directly — they'd discover the real
-# sets too. Every test runs against an isolated tmp dir holding only this
-# fixture (the `poi_dir` fixture below), and `backend/data/poi/*` except this
-# file is git-ignored so runtime bakes never pollute the tree.
+# `backend/data/poi/` is also where a dev server's bakes land, so tests must not read
+# that dir directly. They run against an isolated tmp dir holding only this fixture
+# (`poi_dir` below).
 FIXTURE = POI_DIR / "pois.pmtiles"
 
 
@@ -79,7 +75,7 @@ def test_store_discovers_the_fixture_set(poi_dir):
 
 
 def test_sidecarless_fixture_falls_back_to_id_and_mtime(poi_dir):
-    """A bare ``<id>.pmtiles`` with no sidecar (the committed legacy fixture)
+    """A bare ``<id>.pmtiles`` with no sidecar (the committed fixture)
     still lists: name from the id (title-cased, since "pois" is not an ISO),
     region null, updated_at from the file mtime."""
     from datetime import datetime
@@ -178,8 +174,8 @@ def test_unknown_set_404(poi_client):
 
 @pytest.fixture
 def writable_poi_client(isolated_runtime, tmp_path):
-    """A POI store pointed at a WRITABLE copy of the fixture dir, so a delete
-    test frees a real file without touching the committed fixture."""
+    """A POI store pointed at a writable copy of the fixture dir, so a delete test
+    doesn't touch the committed fixture."""
     from mivnav.api.app import app
     from mivnav.features.poi.routes import get_poi_store
     from mivnav.features.poi.store import PoiStore
@@ -229,9 +225,8 @@ def test_delete_traversal_id_escapes_nothing(writable_poi_client, tmp_path):
 
 
 def test_delete_at_the_store_guards_traversal(poi_dir):
-    """The store itself refuses a synthetic set id whose resolved path would
-    sit outside `root` — the belt-and-braces guard, independent of the fact
-    that such an id is never a known set in the first place."""
+    """The store itself refuses a set id whose resolved path would sit outside `root`,
+    even though such an id is never a known set."""
     from mivnav.features.poi.store import PoiStore
 
     store = PoiStore(poi_dir)
@@ -252,21 +247,14 @@ def test_providers_reports_the_poi_source(poi_client):
     assert isinstance(poi["stats"]["sets"], int)
 
 
-# ---- /tiles/all: union serving across POI sets (#wuvqsnxy) -----------------
+# ---- /tiles/all: union serving across POI sets ------------------------------
 #
-# Unlike the o-charts union (#qwxtvtwo), a POI set has no internal cells to
-# run cross-set AUTHORITY over -- every set is already a complete, independent
-# pre-baked archive, so the union is a plain tagged merge of whichever sets
-# have a tile at this address. These tests exercise that merge plus the two
-# things #qwxtvtwo's tests proved matter for any /tiles/all-shaped route:
-# provenance tagging and registration order (a set literally named "all"
-# would otherwise shadow the union route or vice versa).
+# A POI set is a complete pre-baked archive, so unlike the o-charts union there is no
+# authority between sets: the union is a plain tagged merge of whichever sets have the
+# tile. These tests cover the merge, the provenance tag, and the route order (a set
+# named "all" must not shadow the union route).
 #
-# Both "sets" below are copies of the SAME committed fixture under different
-# ids -- there is only one committed POI fixture, but two ids pointing at
-# identical content is enough to prove the union carries BOTH sets' features,
-# each correctly tagged, which is exactly what the merge logic needs to get
-# right (mislabelling is silent: wrong provenance, not a crash).
+# Both sets are copies of the committed fixture under different ids.
 
 
 @pytest.fixture
@@ -279,10 +267,9 @@ def two_poi_client(isolated_runtime, tmp_path):
     root.mkdir()
     shutil.copy(FIXTURE, root / "seta.pmtiles")
     shutil.copy(FIXTURE, root / "setb.pmtiles")
-    # rescan_interval=0: the ETag-bump test below mutates setb's mtime
-    # out-of-band (no store.invalidate() call available for that, unlike
-    # delete()) and must see it on the very next request, not after the
-    # default 5s rescan throttle (mivnav.rescan.DEFAULT_RESCAN_INTERVAL).
+    # rescan_interval=0: the ETag-bump test below changes setb's mtime directly and must
+    # see it on the next request, not after the default rescan interval
+    # (mivnav.rescan.DEFAULT_RESCAN_INTERVAL).
     store = PoiStore(root, rescan_interval=0)
     app.dependency_overrides[get_poi_store] = lambda: store
     with TestClient(app) as c:
@@ -307,8 +294,7 @@ def test_tiles_all_composites_both_sets_and_tags_provenance(two_poi_client) -> N
     solo_tags = chartcore.tile_feature_tags(solo.content, "pois")
     assert solo_tags, "fixture must have features at this tile"
     assert all("set" not in t for t in solo_tags), (
-        "additive, not a replacement: /tiles/{set_id}/... must carry no "
-        "'set' tag -- that machinery only ever engages on the union path"
+            "/tiles/{set_id}/... must carry no 'set' tag -- only the union does"
     )
 
     r = client.get(f"/poi/tiles/all/{z}/{x}/{y}")
@@ -326,9 +312,8 @@ def test_tiles_all_composites_both_sets_and_tags_provenance(two_poi_client) -> N
 def test_tiles_all_route_not_shadowed_by_a_set_literally_named_all(
     isolated_runtime, tmp_path
 ) -> None:
-    """A set id of literally 'all' is not forbidden (a bbox region named
-    "All", or a hand-placed all.pmtiles) -- the union route must still win,
-    same guard as charts.py's /tiles/all registration-order test."""
+    """A set may be named "all" (a bbox region, or a hand-placed all.pmtiles); the union
+    route must still win, as in charts.py."""
     from mivnav.api.app import app
     from mivnav.features.poi.routes import get_poi_store
     from mivnav.features.poi.store import PoiStore
@@ -348,7 +333,7 @@ def test_tiles_all_route_not_shadowed_by_a_set_literally_named_all(
             assert r.status_code == 200
             tags = chartcore.tile_feature_tags(r.content, "pois")
             assert {t.get("set") for t in tags} == {"all", "b"}, (
-                "the /tiles/all UNION route must win over a literal set id "
+                "the /tiles/all union route must win over a literal set id "
                 f"'all' -- a shadowed request would 404 as an unknown set or "
                 f"serve only the 'all' set untagged, got {tags}"
             )
@@ -360,8 +345,8 @@ def test_tiles_all_etag_304_and_bump_on_either_set(two_poi_client) -> None:
     client, store = two_poi_client
     z, x, y = _seta_tile_coords(client)
     url = f"/poi/tiles/all/{z}/{x}/{y}"
-    # The first request only starts the (background) merge-table build and is
-    # served unmerged, uncached, under a "-pending" ETag (poi-merge.md).
+    # The first request only starts the (background) merge-table build and is served
+    # unmerged, uncached, under a "-pending" ETag.
     deadline = time.time() + 10
     while True:
         r = client.get(url)

@@ -58,7 +58,7 @@ describe("POI_KINDS", () => {
   });
 });
 
-describe("tide stations (no longer baked)", () => {
+describe("tide stations (not baked)", () => {
   test("have no kind or glyph: an older archive's are filtered off the map (overlay.ts)", () => {
     expect(POI_KINDS).not.toContain("tide_station" as (typeof POI_KINDS)[number]);
     expect(Object.hasOwn(POI_GLYPHS, "tide_station")).toBe(false);
@@ -66,9 +66,8 @@ describe("tide stations (no longer baked)", () => {
 });
 
 describe("settlement kinds", () => {
-  // Task nvpxzxxq: POI ingest no longer bakes city/town/village features, and
-  // this module no longer carries a place-kind list. The basemap's own
-  // `world-places` layer draws those names (core/style/chartStyle.ts).
+  // POIs carry no city/town/village kinds: the basemap's own `world-places`
+  // layer draws those names (core/style/chartStyle.ts).
   const SETTLEMENTS = ["city", "town", "village"] as const;
 
   test("are not POI kinds", () => {

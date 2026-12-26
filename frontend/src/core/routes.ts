@@ -1,6 +1,5 @@
-// Client for the boat's sailing routes and the leg it is following — GET/PUT
-// /api/routes. Routes are BOAT data, stored server-side (not localStorage).
-// See docs/architecture/routes-api-design.md for the API contract mirrored here.
+// Client for the server's stored routes and the leg being followed: GET/PUT
+// /api/routes.
 
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { components } from "../api.generated";
@@ -13,24 +12,23 @@ export interface Waypoint {
   name: string;
   lat: number;
   lon: number;
-  /** Was the LEG ARRIVING at this waypoint a straight-line stand-in
-   * `POST /routing/plan` could not actually verify (`PlanResult.
-   * approximateLegs`, the routing feature's `routeFromPlan`)?
-   * Optional — absent (treated as `false`) for a route saved before this
-   * field existed, or any waypoint a person placed by hand. #owqqcdqe,
-   * 2026-08-10: this used to live ONLY in an ephemeral signal, gone the
-   * moment the page reloaded — a genuinely-flagged "verify manually"
-   * stretch then silently rendered as an ordinary, fully-trusted leg.
-   * Persisted here so the warning survives for the life of the route. */
+  /**
+   * Was the leg arriving at this waypoint a straight-line stand-in that `POST
+   * /routing/plan` could not verify (`PlanResult.approximateLegs`, the routing
+   * feature's `routeFromPlan`)? Optional: absent (treated as `false`) for older
+   * routes and for waypoints placed by hand. Persisted so the "verify manually"
+   * warning survives a reload.
+   */
   approximate?: boolean;
-  /** Was this point a stop the mariner actually chose — From/a stop/To, set
-   * via search, "use boat position", or "choose on map" — as opposed to a
-   * bend the router inserted while routing between two stops? Optional —
-   * absent (treated as `false`) for a route saved before this field
-   * existed. `features/route/index.ts`'s `draftStops` derives the
-   * From/Stop/To list a reopened route shows entirely from this flag, so a
-   * route with none set reads as having no stops (its waypoints render as
-   * plain route-line bends). */
+  /**
+   * Was this point a stop the mariner chose — From/a stop/To, set via search,
+   * "use boat position", or "choose on map" — as opposed to a bend the router
+   * inserted while routing between two stops? Optional — absent (treated as
+   * `false`) for a route saved before this field existed.
+   * `features/route/index.ts`'s `draftStops` derives the From/Stop/To list a
+   * reopened route shows entirely from this flag, so a route with none set
+   * reads as having no stops (its waypoints render as plain route-line bends).
+   */
   stop?: boolean;
   /** Minutes the boat stays at this stop. */
   stay_min?: number | null;
@@ -70,13 +68,12 @@ const withPlanSpeed = (r: Route): Route =>
 const sameRoute = (a: Route, b: Route): boolean =>
   a.id === b.id && a.rev === b.rev && a.updated === b.updated && JSON.stringify(a) === JSON.stringify(b);
 
-/** The polled list, but with the PREVIOUS object kept for every route whose
- * content is unchanged — and the previous array itself when nothing changed.
- * Without this every 5 s poll handed `<For>` lists (RouteList) fresh objects,
- * so they rebuilt every row's DOM under the user's finger and taps landing
- * mid-poll were lost. A route that
- * really changed (new rev, new content) still gets a new object, so memos and
- * effects keyed on it re-run exactly when they should. */
+/**
+ * The polled list, but with the previous object kept for every route whose
+ * content is unchanged, and the previous array itself when nothing changed.
+ * Fresh objects on every 5 s poll would make `<For>` lists (RouteList) rebuild
+ * every row's DOM and lose taps landing mid-poll.
+ */
 export function reuseUnchanged(prev: readonly Route[], next: Route[]): Route[] {
   const byId = new Map(prev.map((r) => [r.id, r]));
   const merged = next.map((r) => {
@@ -87,35 +84,38 @@ export function reuseUnchanged(prev: readonly Route[], next: Route[]): Route[] {
   return same ? (prev as Route[]) : merged;
 }
 
-/** How the active leg is steered (#RF-NAVMODE, backend contract): `"line"`
- * follows the planned leg with cross-track, `"target"` steers straight to the
- * waypoint. Backend-owned — the frontend reads it, never sets it on GO. */
+/**
+ * How the active leg is steered (backend contract): `"line"` follows the
+ * planned leg with cross-track, `"target"` steers straight to the waypoint.
+ * Backend-owned — the frontend reads it, never sets it on go.
+ */
 export type SteerMode = "target" | "line";
 
-/** What the boat is following: a route and the waypoint GO selected. Never
- * inferred, never advanced (invariant #8). `null` = following nothing. */
+/**
+ * What the boat is following: a route and the waypoint go selected. Never
+ * inferred, never advanced. `null` = following nothing.
+ */
 export interface ActiveLeg {
   route_id: string;
   waypoint_id: string;
-  /** Steering mode (#RF-NAVMODE). Optional on the wire (older server); backend
-   * owns it, so `setActive` never sets it — `withSteerMode` fills the read-side
-   * default. */
+  /**
+   * Steering mode. Optional on the wire (older server); backend owns it, so
+   * `setActive` never sets it — `withSteerMode` fills the read-side default.
+   */
   mode?: SteerMode;
 }
 
-/** Defaults `mode` to `"line"` when absent (pre-mode behaviour, so a no-op
- * visual change) — same insurance as `withPlanSpeed`, for an older server or
- * a leg persisted before the mode existed. */
+/**
+ * Defaults `mode` to `"line"` when absent, like `withPlanSpeed`, for an older
+ * server or a leg persisted before the mode existed.
+ */
 const withSteerMode = (a: ActiveLeg | null): ActiveLeg | null =>
   a ? { ...a, mode: a.mode ?? "line" } : null;
 
-/** `PUT /routes/active`'s body — off the OpenAPI schema. No `mode`: the
- * backend's own `ActiveLeg` model dropped it (#yprzuqtt, see that class's
- * docstring) — the frontend's `mode?` above only still exists to hold what
- * `withSteerMode` defaults on READ, and every real `setActive` call site
- * already sends just `{route_id, waypoint_id}`, so narrowing the WRITE type
- * to the real request schema costs nothing and catches this if it ever
- * changes back. */
+/**
+ * `PUT /routes/active`'s body, off the OpenAPI schema. It has no `mode`: the
+ * `mode?` above only holds what `withSteerMode` defaults on read.
+ */
 type ActiveLegRequest = components["schemas"]["ActiveLeg"];
 
 /** The previous active-leg object when the polled one is the same leg, so
@@ -136,7 +136,7 @@ export interface RoutesClient {
   save(route: Route): Promise<Route>;
   /** Delete a route, guarded by its `rev`. */
   remove(id: string, rev: number): Promise<void>;
-  /** Press GO on a waypoint, or clear it with `null`. */
+  /** Press go on a waypoint, or clear it with `null`. */
   setActive(leg: ActiveLegRequest | null): Promise<void>;
 }
 
@@ -173,17 +173,14 @@ interface Options {
 
 /**
  * A live view of the server's route store, plus the writers the editor needs.
- *
- * Constructed once in App.tsx and prop-drilled, like every other client here.
- * The editor (`chrome/route.ts`) takes this as an injected dependency — a
- * `RoutesClient` — so its tap/insert/GO logic is testable against a fake with no
- * network, exactly as the measure feature is testable against a fake SignalK.
+ * Constructed once in App.tsx and passed down, so consumers can be tested
+ * against a fake `RoutesClient` with no network.
  */
 export function createRoutesClient(opts: Options = {}): RoutesClient {
   const [routes, setRoutes] = createSignal<Route[]>([]);
   const [active, setActiveState] = createSignal<ActiveLeg | null>(null);
 
-  // A poll answered from BEFORE a write must not land after it: it would put
+  // A poll answered from before a write must not land after it: it would put
   // the old route/leg back (a just-followed "Go here" vanishing until the
   // next poll). `writes` counts every write started or finished; a refresh
   // that saw it move, or ends with one still in flight, is dropped.

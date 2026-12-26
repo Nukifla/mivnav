@@ -1,22 +1,17 @@
 /**
- * Regression: the boat/AIS symbols flashed on every SignalK delta.
+ * The boat/AIS symbols must not flash on a SignalK delta.
  *
- * The defect was never in signalk.ts or signalkShips.ts — both are correct
- * in isolation. It lived entirely in MapView's reactive wiring: MapLibre
- * fires 'style.load' *synchronously* from inside setStyle(diff), so the
- * overlay-installer ran inside the style effect's tracking scope and its
- * reads of signalk.self()/targets() subscribed that effect to the SignalK
- * tick. Every delta then re-ran setStyle with a byte-identical style, whose
- * diff removed and re-added the signalk sources — and a re-added GeoJSON
- * source fades its symbols in from zero opacity.
- *
- * So this drives wireMap() against a Map double whose setStyle reproduces
- * the synchronous 'style.load', and asserts the style effect does not
- * subscribe to the tick. A test in signalk.ts would be tautological.
+ * MapLibre fires 'style.load' synchronously from inside setStyle(diff), so an
+ * overlay-installer that reads signalk.self()/targets() without untrack would
+ * subscribe the style effect to the SignalK tick: every delta would re-run
+ * setStyle, whose diff re-adds the signalk sources, and a re-added GeoJSON
+ * source fades its symbols in from zero opacity. So this drives wireMap()
+ * against a Map double whose setStyle reproduces the synchronous 'style.load',
+ * and asserts the style effect does not subscribe to the tick.
  *
  * NB: needs `--conditions=browser` (see the `test` script). Bare `bun test`
- * resolves solid-js's `node` export — the SSR build, whose createEffect
- * never runs, so every reactive assertion here would pass vacuously.
+ * resolves solid-js's SSR build, whose createEffect never runs, so every
+ * reactive assertion here would pass vacuously.
  */
 
 import { describe, expect, mock, test } from "bun:test";
@@ -78,8 +73,7 @@ mock.module("./core/layers/signalkShips", () => ({
 }));
 
 const { wireMap, followFrame } = await import("./MapView");
-// After the mocks, like wireMap: these reach ./signalk and ./cpa only, but
-// import order is the whole reason this file is arranged the way it is.
+// After the mocks, like wireMap: import order matters in this file.
 const { createCursor } = await import("./core/chrome/cursor");
 const { createMeasure } = await import("./features/measure");
 const { createModeState } = await import("./core/chrome/modes");
@@ -96,9 +90,8 @@ const { NOTICES_LAYER_IDS, createNoticesOverlay } = await import("./features/not
 type Handler = (arg?: never) => void;
 
 /**
- * The load-bearing half of the double: `setStyle` fires 'style.load'
- * synchronously, exactly as MapLibre's Style.setState does. Take that away
- * and the bug cannot reproduce.
+ * `setStyle` fires 'style.load' synchronously, as MapLibre's Style.setState
+ * does. The regression under test cannot reproduce without it.
  */
 class FakeMap {
   setStyleCalls: unknown[] = [];
@@ -181,18 +174,15 @@ class FakeMap {
     this.movedBefore.push([id, before]);
     return this;
   }
-  // layers/route.ts's applyRoutePaint sets paint on the (present) overlay
-  // layers; getLayer above reports them present, so this must exist. A no-op —
-  // the palette/density paint values are exercised in the browser, not here.
+  // layers/route.ts's applyRoutePaint sets paint on the overlay layers, which
+  // getLayer above reports present. A no-op: paint values are not under test.
   setPaintProperty() {
     return this;
   }
-  // layers/route.ts also sets LAYOUT properties (the direction chevron's
-  // `icon-image`/`icon-size`, which are layout, not paint) and registers the
-  // per-palette chevron images. No-ops here for the same reason as the paint
-  // stub — the icon bakes and their placement are a browser concern, exercised
-  // there, not in this re-hoist test. `hasImage` returns true so the guarded
-  // `addImage` is skipped.
+  // layers/route.ts also sets layout properties (the direction chevron's
+  // `icon-image`/`icon-size`) and registers the per-palette chevron images.
+  // No-ops for the same reason as the paint stub. `hasImage` returns true so
+  // the guarded `addImage` is skipped.
   setLayoutProperty() {
     return this;
   }
@@ -202,23 +192,16 @@ class FakeMap {
   addImage() {
     return this;
   }
-  // …and `hasImage` returning true is also what sends the NODATA03 pattern's
-  // palette effect (core/style/nodataPattern.ts) down its re-ink path on every
-  // theme change, so the double needs this too. Same reasoning: the tile's
-  // pixels are pinned in nodataPattern.test.ts, not here.
+  // `hasImage` returning true also sends the NODATA03 pattern's palette effect
+  // (core/style/nodataPattern.ts) down its re-ink path on every theme change.
+  // The tile's pixels are pinned in nodataPattern.test.ts.
   updateImage() {
     return this;
   }
-  // Source surface for layers/measure.ts, which is deliberately NOT mocked: it
-  // is real code with a real claim to test here — that its layers join
-  // `ensureOverlays`'s re-hoist list, without which they vanish under the chart
-  // on the next palette or settings change.
-  //
-  // A REAL REGISTRY, keyed by id, not a single always-truthy stub. It used to be
-  // the stub, and that silently disarmed every `if (map.getSource(X)) return;`
-  // add-once guard in `wireMap`.
-  // With the registry an id is absent until added and gone again once removed,
-  // which is what makes an add/remove effect testable at all.
+  // Source surface for layers/measure.ts, which is deliberately not mocked:
+  // its layers must join `ensureOverlays`'s re-hoist list. A real registry
+  // keyed by id, not an always-truthy stub, which would disarm every `if
+  // (map.getSource(X)) return;` add-once guard in `wireMap`.
   private sources = new Map<string, { setData: (data: unknown) => void }>();
   /** Every `setData` payload pushed into a source, by source id. */
   sourceData = new Map<string, unknown[]>();
@@ -306,10 +289,8 @@ function fakeSignalK(): { state: SignalKState; delta: () => void } {
       status: () => "connected",
       autopilot: () => null,
       collisionSettings: () => DEFAULT_COLLISION_SETTINGS,
-      // The single derived vessel list (C2). Reads `tick` like the other
-      // accessors, so the AIS overlay's `update` effect — which now reads
-      // `vessels()` instead of raw `self()`/`targets()` — still subscribes to
-      // every delta.
+      // The single derived vessel list. Reads `tick` like the other accessors,
+      // so the AIS overlay's `update` effect subscribes to every delta.
       vessels: () => {
         tick();
         return vesselsFromSignalK(VESSEL, []);
@@ -329,9 +310,11 @@ function harness(
     bandOrder?: readonly string[];
     debugCells?: Accessor<boolean>;
     ochartsUnion?: Accessor<"all" | "free">;
-    /** The FEATURE overlays App drills in (C4). Defaults to route + measure,
-     * the pre-C4 internal array the ensure/re-hoist assertions below assume; a
-     * test that cares about another feature's overlay passes its own list. */
+    /**
+     * The feature overlays App drills in. Defaults to route + measure, which
+     * the ensure/re-hoist assertions below assume; a test that cares about
+     * another feature's overlay passes its own list.
+     */
     overlays?: import("./core/layers/overlay").Overlay[];
   } = {},
 ) {
@@ -359,10 +342,9 @@ function harness(
       modes,
       measure: measure.model,
       cursor: cursor.model,
-      // The feature overlays (C4) are now drilled in as a prop, the way App
-      // projects them from its one `features` list; base overlays
-      // (sector-lights, AIS) live inside wireMap. This reproduces the pre-C4
-      // internal array so the ensure/re-hoist assertions below still hold.
+      // The feature overlays are drilled in as a prop, the way App projects
+      // them from its `features` list; base overlays (sector-lights, AIS) live
+      // inside wireMap.
       overlays: opts.overlays ?? [createRouteOverlay(undefined), createMeasureOverlay(measure.model)],
       bandOrder: opts.bandOrder,
     });
@@ -378,9 +360,9 @@ function harness(
  * There is no toggle and no compass button — the chart cannot be turned.
  */
 /**
- * The "Cell coverage" debug overlay follows the o-charts union (plan W12): the
- * licensed sets' outlines are o-charts data, so a lost device slot or a lost
- * server — both flip the union to "free" — must take them off the map.
+ * The "Cell coverage" debug overlay follows the o-charts union: the licensed
+ * sets' outlines are o-charts data, so a lost device slot or a lost server
+ * (both flip the union to "free") must take them off the map.
  */
 describe("the cell-coverage overlay follows the o-charts union", () => {
   async function withFetch(run: (calls: { url: string; resolve: (body: unknown) => void }[]) => Promise<void>) {
@@ -490,12 +472,11 @@ describe("style effect dependencies", () => {
   });
 
   test("a content-equal catalog re-emit does NOT call setStyle (no source churn)", () => {
-    // The upstream catalog signal re-emits a NEW ARRAY IDENTITY on a rescan or a
-    // /config round-trip even when nothing changed. Each such tick used to re-run
-    // setStyle(diff) on a byte-identical style, whose diff removed and re-added
-    // the imperatively-added weather sources — aborting an in-flight `.om` fetch
-    // (the "weather loads only after a long time" + deployed 502s). A re-emit of
-    // equal content must be a no-op; a real change must still repaint.
+    // The upstream catalog signal re-emits a new array identity on a rescan or
+    // a /config round-trip even when nothing changed. Re-applying a
+    // byte-identical style would remove and re-add the imperatively-added
+    // sources and abort their fetches, so a re-emit of equal content must be a
+    // no-op; a real change must still repaint.
     const [sets, setSets] = createSignal<ChartSet[]>([]);
     const { map, setSettings, dispose } = harness({ sets });
     const before = map.setStyleCalls.length;
@@ -511,13 +492,10 @@ describe("style effect dependencies", () => {
 });
 
 /**
- * The measure overlay is a GeoJSON source + layers OUTSIDE the generated style,
- * exactly like the SignalK ones — so `setStyle(diff)` removes what it does not
- * know about and re-adds the chart layers above whatever survived. If these ids
- * ever fall out of `ensureOverlays`'s re-hoist list, the line does not merely
- * sit at the wrong height: it disappears under the chart, and it does so only
- * after a palette or settings change, which is the least likely moment for
- * anyone to be measuring.
+ * The measure overlay is a GeoJSON source + layers outside the generated
+ * style, so `setStyle(diff)` re-adds the chart layers above it. If these ids
+ * fall out of `ensureOverlays`'s re-hoist list, the line disappears under the
+ * chart after the next palette or settings change.
  */
 describe("the measure overlay joins ensureOverlays", () => {
   test("its layers are re-hoisted on every style application", () => {
@@ -531,8 +509,8 @@ describe("the measure overlay joins ensureOverlays", () => {
   });
 
   test("and it stays under own-ship: you never lose your own boat", () => {
-    // Measure now sits ABOVE the AIS targets (its handles must stay grabbable)
-    // but still below own-ship, which outranks everything.
+    // Measure sits above the AIS targets (its handles must stay grabbable) but
+    // still below own-ship, which outranks everything.
     const { map, dispose } = harness();
     const order = map.moved.filter((id) => id !== "sector-lights");
     expect(order.indexOf("measure-line")).toBeLessThan(order.indexOf("signalk-own-ship"));
@@ -541,36 +519,21 @@ describe("the measure overlay joins ensureOverlays", () => {
 });
 
 /**
- * The overlay registry's z-order IS the safety-critical map stack. `hoistOrder`
- * is the pure function `wireMap` re-hoists by after every style application, so
- * pinning it here pins the stack: own-ship must be topmost; AIS TARGETS (traffic,
- * safety-critical) must sit above the ROUTE overlay so planning UI never hides
- * them; MEASURE stays above the AIS targets (an actively-held interactive tool
- * needs a grabbable handle) yet below own-ship; and a raster wash must sit
- * below every overlay (it is excluded from the hoist and inserted below the
- * seamarks). A drift in any `z` shows up as a failure here rather than as a boat
- * — or traffic — lost behind planning UI on the water.
+ * The overlay registry's z-order is the safety-critical map stack.
+ * `hoistOrder` is the pure function `wireMap` re-hoists by after every style
+ * application, so pinning it here pins the stack: own-ship topmost; measure
+ * (its handles must stay grabbable) below it; then AIS targets, above the
+ * route so planning UI never hides traffic; a raster wash below every overlay.
  *
- * `aisOverlay`/`ownShipOverlay` come from `core/layers/overlay.ts`, whose
- * `AIS_TARGET_LAYER_IDS` is a MODULE-LEVEL constant computed once, at that
- * module's first evaluation, from `signalkShips`'s `SIGNALK_LAYER_IDS`. Bun
- * shares one module registry across the whole `bun test` run, so whichever
- * test file imports `core/layers/overlay.ts` FIRST decides what that constant
- * is for every other file for the rest of the run — this file's `mock.module`
- * of `signalkShips` (top of file) only shapes it if this file wins that race.
- * A prior version of this test re-derived its own expected id list from a
- * second, independent `signalkShips` import — which followed the same rule,
- * so it could (and, cross-file, did) disagree with what `aisOverlay.layerIds`
- * actually holds: an order-dependent failure, not a real z-order bug. Reading
- * `AIS_TARGET_IDS` straight off `aisOverlay.layerIds` sidesteps the race —
- * whatever `overlay.ts` baked in is what this asserts against — and matches
- * the original intent: RELATIVE order and the own-ship split are what's
- * pinned here, not the exact id list (that's pinned in `signalkShips`'s own
- * tests).
+ * `AIS_TARGET_LAYER_IDS` in `core/layers/overlay.ts` is computed once, at that
+ * module's first evaluation. Bun shares one module registry across the run, so
+ * whether this file's `signalkShips` mock shapes it depends on which test file
+ * imports it first. Read the ids off `aisOverlay.layerIds`, never from a
+ * second `signalkShips` import.
  */
 describe("overlay z-order (the safety-critical stack)", () => {
-  // A raster wash at `Z.wash` (the weather plugin's slot): below the
-  // seamarks, never hoisted.
+  // A raster wash at `Z.wash` (a plugin's slot): below the seamarks, never
+  // hoisted.
   const WASH_LAYER_IDS = ["test-wash"];
   const washOverlay = () => ({
     id: "test-wash",
@@ -599,9 +562,9 @@ describe("overlay z-order (the safety-critical stack)", () => {
   ];
 
   test("hoist order is route → AIS targets → measure → own-ship", () => {
-    // sector-lights is NOT here any more: it follows the "Aids & lights" ENC
-    // group's stack position (USER DECISION 2026-07-29), so its `z` went
-    // negative and it opts out of the hoist exactly as a wash does.
+    // sector-lights is not here: it follows the "Aids & lights" ENC group's
+    // stack position, so its `z` is negative and it opts out of the hoist
+    // exactly as a wash does.
     expect(hoistOrder(overlays)).toEqual([
       ...ROUTE_LAYER_IDS,
       ...AIS_TARGET_IDS,
@@ -669,10 +632,9 @@ describe("overlay z-order (the safety-critical stack)", () => {
 });
 
 /**
- * The generic REORDER (C). `bandOrder` moves the reorderable band (ENC groups +
- * washes) into the fixed order, but only ever BELOW the fixed safety
- * overlays — so own-ship stays topmost and the order can never bury the boat.
- * Skipped entirely without one.
+ * The generic reorder. `bandOrder` moves the reorderable band (ENC groups +
+ * washes) into the fixed order, but only ever below the fixed safety overlays,
+ * so own-ship stays topmost. Skipped entirely without one.
  */
 describe("the generic reorder pass", () => {
   test("no order moves no chart-group layers", () => {
@@ -694,11 +656,10 @@ describe("the generic reorder pass", () => {
     dispose();
   });
 
-  // The sector arcs follow the "Aids & lights" group's stack POSITION as well as
-  // its visibility and opacity (USER DECISION 2026-07-29, overriding wxpkzqqq).
-  // They are a custom WebGL layer, so nothing about the group reaches them
-  // implicitly: `seatSectorLights` moves them onto the group explicitly, and it
-  // must do so without an order too, where `applyBandOrder` returns early.
+  // The sector arcs follow the "Aids & lights" group's stack position as well
+  // as its visibility and opacity. They are a custom WebGL layer, so
+  // `seatSectorLights` moves them onto the group explicitly, and it must do so
+  // without an order too, where `applyBandOrder` returns early.
   test("the sector arcs are seated on the aids group even without an order", () => {
     const { map, dispose } = harness({});
     // The double's stack is [fills, soundings, aids, openseamap] — the arcs go
@@ -715,21 +676,17 @@ describe("the generic reorder pass", () => {
 });
 
 /**
- * sonqwmry — the past track is a BAND layer, not the band's anchor.
+ * The past track is a band layer, not the band's anchor.
  *
- * The fixed order names the track, so it is in `bandOrder`. Its overlay
- * was once nevertheless absent from `BAND_OVERLAY_IDS`, which made it the lowest
- * FIXED overlay once sector-lights went negative — i.e. the anchor the whole
- * band is seated beneath. The band pass then found its own anchor in the order
- * and moved the track against itself: `moveLayer("track-casing","track-casing")`
- * is a MapLibre no-op, but `moveLayer("track-line","track-casing")` is not — it
- * buries the line under its own 5px casing, and every band layer moved after it
- * lands BETWEEN the two, drawing over the track instead of under it.
- *
- * The fix is band membership, so the anchor is route again (`Z.route`, the
- * lowest fixed overlay) and the two track layers move together, below it.
+ * The fixed order names the track, so it is in `bandOrder`. If it were missing
+ * from `BAND_OVERLAY_IDS` it would be the lowest fixed overlay, i.e. the
+ * anchor the band is seated beneath, and the band pass would move the track
+ * against itself: `moveLayer("track-line","track-casing")` buries the line
+ * under its own casing, and every band layer moved after it lands between the
+ * two. The anchor must be route (`Z.route`), with both track layers moving
+ * together below it.
  */
-describe("the past track rides the band, not the anchor (sonqwmry)", () => {
+describe("the past track rides the band, not the anchor", () => {
   const isTrack = (id: string | undefined) =>
     id != null && (TRACK_LAYER_IDS as readonly string[]).includes(id);
   // Route + track: the track overlay must be present for MapView to resolve
@@ -771,13 +728,11 @@ describe("the past track rides the band, not the anchor (sonqwmry)", () => {
     dispose();
   });
 
-  // The GENERAL invariant, so this cannot recur one overlay at a time: whatever
-  // the order names is a band member, and a band member is never the anchor.
-  // Deriving the anchor from the live `bandOrder` — not only from the hardcoded
-  // BAND_OVERLAY_IDS — is what makes that true by construction, so this uses an
-  // overlay that is deliberately NOT in that set. Route is the case that proves
-  // it: it is the lowest FIXED overlay and thus today's anchor, so naming it
-  // in the order would be the next #sonqwmry.
+  // The general invariant: whatever the order names is a band member, and a
+  // band member is never the anchor. The anchor is derived from the live
+  // `bandOrder`, not only from the hardcoded BAND_OVERLAY_IDS, so this uses
+  // route: the lowest fixed overlay, today's anchor, and deliberately not in
+  // that set.
   test("an overlay in the order is never the anchor, listed in the set or not", () => {
     const { map, dispose } = withTrack(["enc:fills", "route", "track"]);
     expect(map.movedBefore.some(([, before]) => ROUTE_LAYER_IDS.includes(before!))).toBe(false);
@@ -787,11 +742,7 @@ describe("the past track rides the band, not the anchor (sonqwmry)", () => {
   });
 });
 
-/**
- * §3.4: `wireMap` registered NO pointer handlers before this — the only one in
- * the whole tree was the `map.on("click")` in info/attach.tsx. So hover is
- * net-new, and these are the assertions that it is wired at all.
- */
+/** Hover wiring: `wireMap` registers the pointer handlers the readout needs. */
 describe("the cursor readout's hover wiring", () => {
   const move = (map: FakeMap, lng: number, lat: number) =>
     map.fire("mousemove", { lngLat: { lng, lat } });
@@ -819,9 +770,10 @@ describe("the cursor readout's hover wiring", () => {
   });
 });
 
-/** A measurement is data through setData, never a style rebuild — same rule the
- * vessels follow, and the reason the flash bug this file exists for cannot
- * recur through a new overlay. */
+/**
+ * A measurement is data through setData, never a style rebuild, for the same
+ * reason as the vessels.
+ */
 describe("measure data", () => {
   test("a tap pushes GeoJSON and does not touch the style", () => {
     const { map, measure, modes, dispose } = harness();
@@ -851,13 +803,10 @@ test("a mousemove leaves the measuring line alone, in the mode and out of it", (
 });
 
 /**
- * Relative follow's one piece of testable geometry: given the boat's projected
- * screen point and the container size, is the boat still in the frame and — if
- * so — what pixel offset from centre does it now sit at? The live wiring (the
- * drag-pause, the mivnavAuto distinction, the easeTo offset) drives the real
- * camera in the component and needs an in-app eyeball; this is the pure kernel
- * the pan-end handler decides on, pinned here so the in-frame / off-frame call
- * and the offset sign convention can't drift.
+ * Relative follow's testable geometry: given the boat's projected screen point
+ * and the container size, is the boat still in the frame and, if so, at what
+ * pixel offset from centre? The live wiring drives the real camera in the
+ * component; this pins the in-frame call and the offset sign convention.
  */
 describe("followFrame", () => {
   const size = { width: 800, height: 600 };
@@ -890,17 +839,14 @@ describe("followFrame", () => {
 });
 
 /**
- * The follow-boat RULE, end to end on a model camera: the chart moves WITH
- * the boat, a crew zoom or pan by any input leaves the boat where that move
- * put it, and only the follow button centres. ("it should not move the map to
- * center the boat if i did not press the button ... it only happens on pc".)
+ * The follow-boat rule, end to end on a model camera: the chart moves with the
+ * boat, a crew zoom or pan by any input leaves the boat where that move put
+ * it, and only the follow button centres.
  *
- * The live wiring is in the component and drives the real camera (measured in
- * a browser: experiments/followHoldOffset.ts). This composes the same three
- * pure pieces the component does — `createFollowMoveGate`,
- * `followMayRecentre`, `followFrame` — in the same way, so the rule they add
- * up to is pinned: a gate that exempts some input from re-anchoring (as it
- * did for `originalEvent`-stamped zooms) fails here.
+ * The live wiring is in the component and drives the real camera. This
+ * composes the same three pure pieces the same way (`createFollowMoveGate`,
+ * `followMayRecentre`, `followFrame`), so a gate that exempts some input from
+ * re-anchoring fails here.
  */
 describe("follow-boat holds the boat where the crew's own move left it", () => {
   const size = { width: 800, height: 600 };

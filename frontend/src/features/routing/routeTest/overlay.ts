@@ -1,8 +1,7 @@
-// The route-test overlay: the candidate line, its two ends, and the
-// distance — same GeoJSON-source-plus-layers shape as measure/overlay.ts
-// (see that file's header for why this is not SVG and not a MapView base
-// overlay). Solid, not dashed, unlike Measure's ruler: this line stands in
-// for an actual candidate route, not a question about distance.
+// The route-test overlay: the candidate line, its two ends, and the distance;
+// the same GeoJSON-source-plus-layers shape as measure/overlay.ts. Solid, not
+// dashed, unlike Measure's ruler: this line stands for an actual candidate
+// route.
 
 import type { FeatureCollection } from "geojson";
 import type {
@@ -49,28 +48,18 @@ const LINE_LAYER_ID = "route-test-line";
 const WARN_LAYER_ID = "route-test-warn-line";
 const POINTS_LAYER_ID = "route-test-points";
 const LABEL_LAYER_ID = "route-test-label";
-// One small badge per contiguous run of `PlanResult.checkManuallyLegs` —
-// "needs a human's own judgement: crosses charted UNSARE (unsurveyed)
-// water, or a BRIDGE this boat can't clear closed but that can
-// mechanically open" (see `chartcore::routing::hazards`' own module-doc
-// notes: both are soft preferences now, never a hard hazard, so this is
-// purely informational — never dashed/warning-line-styled the way an
-// APPROXIMATE run is). A filled circle plus a plain text glyph, not an
-// image sprite: a real icon belongs to the eventual route-editor UI this
-// probe stands in for (see this file's own header), not this throwaway
-// debug layer — but a bare text-only glyph read as a flat black blob with
-// no theme-aware fill under it (measured live), so a coloured circle
-// backing it is the minimum needed to actually stand out against the
-// chart, not a cosmetic upgrade.
+// One small badge per contiguous run of `PlanResult.checkManuallyLegs`: legs
+// that cross charted UNSARE (unsurveyed) water, or a BRIDGE this boat can't
+// clear closed but that can open. Purely informational, never dashed like an
+// approximate run. A filled circle plus a text glyph: bare text does not stand
+// out against the chart.
 const CHECK_MANUALLY_CIRCLE_LAYER_ID = "route-test-check-manually-circle";
 const CHECK_MANUALLY_LAYER_ID = "route-test-check-manually";
 
-// The DEBUG layer (#owqqcdqe, 2026-08-10, `PlanResult.debugLegs`/
-// `debugCoarseWaypoints`) — a SEPARATE source from the route line's own
-// (below LINE_LAYER_ID/WARN_LAYER_ID in the z-order list, so the real
-// route always reads on top of the geometry that produced it): the exact
-// hazard rings each search avoided, the exact box each search looked in,
-// and — when the route was stitched along the routing graph — its coarse corridor.
+// The debug layer (`PlanResult.debugLegs`/`debugCoarseWaypoints`): a separate
+// source, below the route line so the route reads on top. The exact hazard
+// rings each search avoided, the exact box each search looked in, and, when
+// the route was stitched along the routing graph, its coarse corridor.
 const DEBUG_SOURCE = "route-test-debug";
 const DEBUG_HAZARD_FILL_ID = "route-test-debug-hazard-fill";
 const DEBUG_HAZARD_LINE_ID = "route-test-debug-hazard-line";
@@ -83,32 +72,24 @@ const DEBUG_COARSE_LAYER_ID = "route-test-debug-coarse";
 // `DEBUG_SOURCE`; the grid is its own `image` source (a per-plan canvas).
 const DEBUG_CONSTRAINT_FILL_ID = "route-test-debug-constraint-fill";
 const DEBUG_CONSTRAINT_LINE_ID = "route-test-debug-constraint-line";
-// The RAW `from`/`to` of every rejected leg (`find_artifact_route_debug`'s
-// own `from`/`to`) — plotted regardless of whether that end actually
-// snapped, unlike the field raster's `startCell`/`goalCell` markers, which
-// are absent exactly on a `start_blocked`/`goal_blocked` leg (`nearest_
-// walkable` found nothing to mark). For a coarse-stitch recovery leg this
-// is also the only way to tell which corridor is whose: `start`/`to` here
-// can be an interior PORTAL point, not either of the two points the user
-// actually tapped.
+// The raw `from`/`to` of every rejected leg, plotted whether or not that end
+// snapped, unlike the field raster's `startCell`/`goalCell` markers, which are
+// absent on a `start_blocked`/`goal_blocked` leg. For a coarse-stitch recovery
+// leg this is also the only way to tell which corridor is whose: `from`/`to`
+// can be an interior portal point rather than a tapped point.
 const DEBUG_LEG_ENDPOINT_LAYER_ID = "route-test-debug-leg-endpoint";
 // `_stitch_mivnav_coarse_route` (backend/mivnav/features/routing/routes.py)
-// allows AT MOST one recovery skip per stitch — its own docstring: "One
-// recovery only... A SECOND failure fails the stitch" — so `debug_legs` can
-// never carry more than 2 entries (the leg that first failed, and the one
-// recovery attempt). A field-per-leg POOL of exactly that size, not one
-// shared source: two failing legs are two DIFFERENT corridors (different
-// goals, different extents), and picking only "the first with a grid" — the
-// original single-source design — silently hid whichever leg's goal sits
-// under the point the user is actually looking at. See jt for the report
-// that caught this: a leg's field showed open water under the rejected
-// endpoint because it was a DIFFERENT leg's field on screen.
+// allows at most one recovery skip per stitch, so `debug_legs` never carries
+// more than 2 entries. One field source per leg, not a shared one: two failing
+// legs are two different corridors with different extents.
 const DEBUG_FIELD_POOL_SIZE = 2;
 const DEBUG_FIELD_SOURCE = (i: number) => `route-test-debug-field-${i}`;
 const DEBUG_FIELD_LAYER_ID = (i: number) => `route-test-debug-field-${i}`;
 
-/** Bottom to top — MapView re-hoists in this order. See measure/overlay.ts's
- * header for why this list must stay in `MapView.wireMap`'s re-hoist set. */
+/**
+ * Bottom to top; MapView re-hoists in this order. This list must stay in
+ * `MapView.wireMap`'s re-hoist set (see measure/overlay.ts).
+ */
 export const ROUTE_TEST_LAYER_IDS = [
   ...Array.from({ length: DEBUG_FIELD_POOL_SIZE }, (_, i) => DEBUG_FIELD_LAYER_ID(i)),
   DEBUG_CONSTRAINT_FILL_ID,
@@ -209,11 +190,8 @@ export function ensureRouteTestLayers(map: MLMap, palette: Palette): void {
     });
   }
 
-  // The constraint set that leg was built against, one translucent fill +
-  // outline per class, colour-coded (`CONSTRAINT_COLORS`). This is the
-  // "what constraints are used" half of the ask — you can see whether
-  // `charted_depth` actually covers the gap, where `coverage` ends, and
-  // so on.
+  // The constraint set that leg was built against, one translucent fill and
+  // outline per class, colour-coded (`CONSTRAINT_COLORS`).
   layer({
     id: DEBUG_CONSTRAINT_FILL_ID,
     type: "fill",
@@ -229,10 +207,9 @@ export function ensureRouteTestLayers(map: MLMap, palette: Palette): void {
     paint: { "line-color": constraintColorExpr(), "line-width": 1.2, "line-opacity": 0.9 },
   });
 
-  // Translucent fill + a crisp outline for the real hazard geometry the
-  // search avoided — the fill alone reads as a vague blob at a chart's
-  // usual zoom, the outline is what lets a coastline-hugging edge be
-  // judged precisely against the route line drawn over it.
+  // Translucent fill plus a crisp outline for the hazard geometry the search
+  // avoided: the outline lets a coastline-hugging edge be judged precisely
+  // against the route line drawn over it.
   layer({
     id: DEBUG_HAZARD_FILL_ID,
     type: "fill",
@@ -259,12 +236,9 @@ export function ensureRouteTestLayers(map: MLMap, palette: Palette): void {
     paint: { "line-color": DEBUG_BBOX_LINE, "line-width": 1, "line-dasharray": [3, 2], "line-opacity": 0.9 },
   });
 
-  // A rejected leg's raw `from`/`to`, coloured to match the field raster's
-  // own start/goal markers (`FIELD_START_HEX`/`FIELD_GOAL_HEX`) — a thin
-  // white ring so a `role: "to"` marker sitting exactly on a `goal_blocked`
-  // leg's own snapped-elsewhere point (or on nothing, when the whole grid
-  // was too large to serialise) is still visible against the raster under
-  // it.
+  // A rejected leg's raw `from`/`to`, coloured to match the field raster's own
+  // start/goal markers (`FIELD_START_HEX`/`FIELD_GOAL_HEX`), with a thin white
+  // ring so it stays visible against the raster under it.
   layer({
     id: DEBUG_LEG_ENDPOINT_LAYER_ID,
     type: "circle",
@@ -303,12 +277,10 @@ export function ensureRouteTestLayers(map: MLMap, palette: Palette): void {
     },
   });
 
-  // A coarse-corridor waypoint (only present when the route was stitched
-  // along the routing graph): a distinct violet ring, deliberately NOT
-  // `c.accent` (the route's own colour) — this is the coarse guide the
-  // fine search was stitched along, not a waypoint of the
-  // final route itself, and conflating the two is exactly the confusion
-  // this layer exists to resolve.
+  // A coarse-corridor waypoint (only present when the route was stitched along
+  // the routing graph): a distinct violet ring, deliberately not `c.accent`:
+  // this is the guide the fine search was stitched along, not a waypoint of
+  // the final route.
   layer({
     id: DEBUG_COARSE_LAYER_ID,
     type: "circle",
@@ -354,13 +326,10 @@ export function ensureRouteTestLayers(map: MLMap, palette: Palette): void {
     },
   });
 
-  // One badge per contiguous "check manually" run — see
-  // `CHECK_MANUALLY_LAYER_ID`'s own docs. A solid `ROUTE_WARNING` circle
-  // (not `c.accent`: this is a caution about the CHART, not the route
-  // line's own colour, same fixed-amber convention `WARN_LAYER_ID`
-  // already uses for an approximate run) with a fixed white stroke/glyph
-  // — bare text alone read as a flat black blob with no colour under it,
-  // so the filled circle IS the "pop", not a decoration on top of one.
+  // One badge per contiguous "check manually" run (see
+  // `CHECK_MANUALLY_LAYER_ID`). A solid `ROUTE_WARNING` circle, not
+  // `c.accent`: this is a caution about the chart, the same fixed amber as an
+  // approximate run.
   layer({
     id: CHECK_MANUALLY_CIRCLE_LAYER_ID,
     type: "circle",
@@ -379,11 +348,8 @@ export function ensureRouteTestLayers(map: MLMap, palette: Palette): void {
     source: SOURCE,
     filter: isKind(KIND.checkManually),
     layout: {
-      // A single "?" glyph, not an emoji: this renders through the SAME
-      // SDF text pipeline `text-color` below actually controls — an
-      // emoji glyph rendered flat black regardless of `text-color`
-      // (measured live), which is the bug this whole badge redesign
-      // exists to fix.
+      // A single "?" glyph, not an emoji: an emoji renders flat black
+      // regardless of `text-color`.
       "text-field": "?",
       "text-font": TEXT_FONT,
       "text-size": 13,
@@ -411,9 +377,11 @@ export function applyRouteTestPaint(map: MLMap, palette: Palette): void {
   set(LABEL_LAYER_ID, "text-halo-blur", glow["text-halo-blur"] ?? 0);
 }
 
-/** Push the current probe into the (ensured) source. Reads the model
- * BEFORE the `getSource` guard — see measure/overlay.ts's
- * `updateMeasureData` for why that order, not this one, is load-bearing. */
+/**
+ * Push the current probe into the (ensured) source. Reads the model before the
+ * `getSource` guard, so the effect stays subscribed; see measure/overlay.ts's
+ * `updateMeasureData`.
+ */
 export function updateRouteTestData(map: MLMap, model: RouteTestModel | undefined): void {
   const from = model?.from();
   const to = model?.to();
@@ -434,15 +402,11 @@ export function updateRouteTestData(map: MLMap, model: RouteTestModel | undefine
   }
 
   if (from && to) {
-    // The real returned path once one exists — which bends around charted
-    // danger, not just the two tapped points — falling back to the plain
-    // two-point line while still waiting on it. See mivnav/features/
-    // routing/routes.py: `result.waypoints` is a real hazard-avoiding
-    // route now, not a placeholder straight line. Any run flagged
-    // APPROXIMATE (the router couldn't actually verify that stretch —
-    // `result.approximateLegs`, which can land anywhere along the route,
-    // not only at an end) draws on its own dashed, warning-coloured
-    // layer instead of the ordinary line.
+    // The returned path once one exists, falling back to the plain two-point
+    // line while waiting. Any run flagged approximate
+    // (`result.approximateLegs`, which can land anywhere along the route)
+    // draws on its own dashed, warning-coloured layer instead of the ordinary
+    // line.
     const toLine = (pts: readonly GeoPoint[]): [number, number][] => pts.map((w) => [w.lng, w.lat]);
     if (result) {
       for (const run of groupApproximateRuns(result.waypoints, result.approximateLegs)) {
@@ -476,9 +440,8 @@ export function updateRouteTestData(map: MLMap, model: RouteTestModel | undefine
         },
       });
       // One badge per contiguous "check manually" run, at that run's own
-      // midpoint — `groupApproximateRuns` is a generic "group by a
-      // per-leg boolean" helper despite its name (see its own docs), so
-      // it's reused as-is for `checkManuallyLegs` rather than duplicated.
+      // midpoint. `groupApproximateRuns` is a generic "group by a per-leg
+      // boolean" helper despite its name, so it is reused here.
       for (const run of groupApproximateRuns(result.waypoints, result.checkManuallyLegs)) {
         if (!run.approximate) continue;
         // The run's own first/last point averaged, not a middle VERTEX —
@@ -504,13 +467,13 @@ export function updateRouteTestData(map: MLMap, model: RouteTestModel | undefine
   updateRouteTestDebugData(map, result);
 }
 
-/** Push `result`'s own debug geometry (`PlanResult.debugLegs`/
- * `debugCoarseWaypoints` — present only when `planRoute` was called with
- * `debug: true`, which `features/routeTest`'s own `runPlan` always does)
- * into the debug source, separate from the route line's own — see
- * `DEBUG_SOURCE`'s own docs for why. A `result` with no debug fields at
- * all (the fetch hasn't landed yet, or failed) clears the source rather
- * than leaving a stale overlay from a PREVIOUS probe on screen. */
+/**
+ * Push `result`'s debug geometry
+ * (`PlanResult.debugLegs`/`debugCoarseWaypoints`, present only when
+ * `planRoute` was called with `debug: true`) into the debug source. A `result`
+ * with no debug fields clears the source rather than leaving a previous
+ * probe's overlay on screen.
+ */
 function updateRouteTestDebugData(map: MLMap, result: PlanResult | null | undefined): void {
   const source = map.getSource(DEBUG_SOURCE) as GeoJSONSource | undefined;
   if (!source) return;
@@ -590,12 +553,12 @@ function updateRouteTestDebugData(map: MLMap, result: PlanResult | null | undefi
   updateRouteTestFieldImage(map, result);
 }
 
-/** Paint every debug leg that carries a search grid onto its own pool slot
- * (`DEBUG_FIELD_POOL_SIZE` sources — see that constant's docs for why more
- * than one leg can be live at once and why each needs its own image rather
- * than sharing one). An unfilled slot — no corresponding leg, or that leg's
- * grid was empty/too large — swaps the blank image back in rather than
- * leaving a previous probe's raster on screen. */
+/**
+ * Paint every debug leg that carries a search grid onto its own pool slot
+ * (`DEBUG_FIELD_POOL_SIZE` sources). An unfilled slot (no leg, or its grid was
+ * empty/too large) swaps the blank image back in rather than leaving a
+ * previous probe's raster on screen.
+ */
 function updateRouteTestFieldImage(map: MLMap, result: PlanResult | null | undefined): void {
   const fields: DebugField[] = (result?.debugLegs ?? [])
     .map((leg) => leg.field)

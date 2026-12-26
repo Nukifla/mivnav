@@ -1,14 +1,12 @@
 /**
- * The extracted enter/exit stage machine (D5). The double-rAF and the real
- * `transitionend` are DOM behaviour driven in a browser, but the state
- * transitions and the fallback timer are reachable here by injecting `raf` and
- * `reduced`: a manual rAF queue lets a test step the enter frame-by-frame, and a
- * small `fallbackMs` with a real `await` proves the safety-net unmount fires when
+ * The enter/exit stage machine. The double-rAF and the real `transitionend` are
+ * DOM behaviour, but the state transitions and the fallback timer are reachable
+ * by injecting `raf` and `reduced`: a manual rAF queue steps the enter frame by
+ * frame, and a small `fallbackMs` proves the safety-net unmount fires when
  * `transitionend` never arrives.
  *
- * `open` is a signal read inside `createEnterExit`'s `createEffect`, and Solid
- * runs user effects DEFERRED (not synchronously on the setter), so `setOpen`
- * here awaits a tick to let the bridge effect run before we assert.
+ * Solid runs user effects deferred, so `setOpen` here awaits a tick to let the
+ * bridge effect run before we assert.
  */
 
 import { describe, expect, test } from "bun:test";

@@ -1,20 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``OsmWorldIngestRunner``/``resolve_build_url`` — the osm_world extract job,
-with both the network HEAD checks and the ``pmtiles`` CLI subprocess
-stubbed. Never touches the real Protomaps build or shells out to a real
-``pmtiles`` binary — see mivnav.features.osm_world.ingest's module docstring
-for what this is standing in for.
+"""``OsmWorldIngestRunner``/``resolve_build_url`` — the osm_world extract job, with both
+the network HEAD checks and the ``pmtiles`` CLI subprocess stubbed.
 
-Drives the runner directly, asserting
-a real ``<id>.pmtiles`` lands in the dir, the job reaches "done", and the
-new set is visible through ``/osm_world/catalog``/``/osm_world/tiles``.
-Every ``mivnav`` import is deferred into a fixture/test body rather than
-this module's top level
-(``mivnav.config.model`` importing every feature's ``config.py`` means a
-bare, this-module-is-first ``import mivnav.features.osm_world.<anything>``
-can race that cycle before ``mivnav.api.app`` has had a chance to load it
-front-to-back once).
-"""
+Drives the runner directly and asserts that a real ``<id>.pmtiles`` lands in the dir,
+the job reaches "done", and the new set is visible through
+``/osm_world/catalog``/``/osm_world/tiles``. ``mivnav`` imports are deferred into
+fixtures and test bodies, because importing ``mivnav.features.osm_world`` before
+``mivnav.api.app`` can hit an import cycle through ``mivnav.config.model``. """
 
 from __future__ import annotations
 
@@ -75,11 +67,9 @@ def test_resolve_build_url_gives_up_after_lookback_window():
 def _fake_extract_writing_real_pmtiles(
     binary, source_url, out: Path, *, min_zoom, max_zoom, boxes=(), on_start=None
 ):
-    """Stands in for a real ``pmtiles extract`` invocation: writes an
-    actually-valid (tiny) PMTiles archive to ``out`` — via the SAME Rust
-    writer the osm feature's own bake uses — so the store's rescan can open
-    it for real, and returns a ``CompletedProcess`` shaped like go-pmtiles'
-    own (a multi-line stderr progress/summary log, exit 0)."""
+    """Stands in for a real ``pmtiles extract``: writes a valid (tiny) PMTiles archive
+    to ``out``, so the store's rescan can open it, and returns a ``CompletedProcess``
+    shaped like go-pmtiles' own (multi-line stderr log, exit 0)."""
     import chartcore
 
     chartcore.build_vector_pmtiles(
@@ -223,17 +213,12 @@ def test_extract_failure_reports_error_state(tmp_path: Path, monkeypatch):
     assert "boom" in status["error"]
 
 
-# -- cancellation (jt lvpkxtsr): the real incident this fixes ----------------
+# -- cancellation -----------------------------------------------------------
 #
-# osm_world is the one ingest runner that shells out to a subprocess
-# (`pmtiles extract`) — the module docstring's cited incident (a held-open
-# subprocess blocking graceful shutdown for 10+ minutes) needs an actual
-# `Popen.terminate()`, not just a cooperative flag a blocked process would
-# never get to check. This fakes `run_pmtiles_extract`'s own `Popen`
-# interface (`.terminate()`/`.poll()`) rather than spawning a real OS
-# process, so the test stays fast and has no real binary dependency, while
-# still exercising the SAME `on_start`/`_interrupt`/`_proc` wiring the real
-# implementation uses.
+# osm_world shells out to a subprocess (`pmtiles extract`), which never checks a flag,
+# so cancelling needs `Popen.terminate()`. This fakes `Popen`'s `.terminate()`/`.poll()`
+# and goes through the same `on_start`/`_interrupt`/`_proc` wiring as the real
+# implementation.
 
 
 class _FakeProc:
@@ -262,9 +247,8 @@ def test_cancel_terminates_the_live_pmtiles_extract_subprocess(tmp_path: Path, m
         if on_start is not None:
             on_start(proc)
         extract_started.set()
-        # Blocks until `_interrupt()` (cancel()'s forceful hook) terminates
-        # it — a real `pmtiles extract` blocked in its own network I/O would
-        # never notice a plain flag either; only the killed process wakes it.
+        # Blocks until `_interrupt()` terminates it, like a real `pmtiles extract` in
+        # its network I/O.
         if not proc._terminated.wait(5.0):
             raise AssertionError("cancel() never terminated the fake subprocess")
         return subprocess.CompletedProcess(args=[], returncode=-15, stdout="", stderr="terminated")
@@ -284,21 +268,18 @@ def test_cancel_terminates_the_live_pmtiles_extract_subprocess(tmp_path: Path, m
     assert status["error"] == "cancelled"
 
 
-# -- per-dataset zoom override (jt xqoyqxou) ---------------------------------
+# -- per-dataset zoom override ----------------------------------------------
 #
-# `OsmWorldDatasetParams.min_zoom`/`max_zoom` — the new lever `_osm_world_
-# trigger` forwards into `OsmWorldIngestRunner.ingest`, which merges it onto
-# the LIVE `OsmWorldConfig` at bake time (never touching the config itself).
+# `_osm_world_trigger` passes `OsmWorldDatasetParams.min_zoom`/`max_zoom` to
+# `OsmWorldIngestRunner.ingest`, which merges them onto the live `OsmWorldConfig` at
+# bake time without changing the config.
 
 
 def test_run_pmtiles_extract_passes_minzoom_maxzoom_as_cli_flags(monkeypatch, tmp_path: Path):
-    """`run_pmtiles_extract` itself (not the `run_extract` seam other tests
-    stub) — proves the actual `pmtiles extract` argv carries whatever
-    min_zoom/max_zoom it was called with. Fakes `subprocess.Popen` (a live
-    attribute lookup inside `run_pmtiles_extract`'s body, unlike the
-    `run_extract` default-argument seam `OsmWorldIngestRunner.__init__`
-    binds once at import time — monkeypatching THAT module attribute would
-    not reach an already-constructed runner's default)."""
+    """The real `pmtiles extract` argv carries the min_zoom/max_zoom it was called with.
+    Fakes `subprocess.Popen`, which `run_pmtiles_extract` looks up when it runs;
+    `OsmWorldIngestRunner.__init__` binds its `run_extract` default at import time, so
+    patching that would not reach an existing runner."""
     from mivnav.features.osm_world import ingest as osm_world_ingest
 
     captured: dict = {}
@@ -348,8 +329,7 @@ def test_ingest_dataset_zoom_override_reaches_run_extract(tmp_path: Path, monkey
 def test_ingest_partial_zoom_override_keeps_the_unoverridden_side_from_config(
     tmp_path: Path, monkeypatch
 ):
-    """Only `max_zoom` given — `min_zoom` must still come from the live
-    `OsmWorldConfig` default (0), not from some 0-filled gap."""
+    """Only `max_zoom` given: `min_zoom` still comes from the live `OsmWorldConfig`."""
     from mivnav.features.osm_world import ingest as osm_world_ingest
     from mivnav.features.osm_world.ingest import OsmWorldIngestRunner
     from mivnav.features.osm_world.store import OsmWorldStore
@@ -373,9 +353,9 @@ def test_ingest_partial_zoom_override_keeps_the_unoverridden_side_from_config(
 
 
 def test_ingest_rejects_an_override_that_inverts_the_combined_zoom_range(tmp_path: Path):
-    """The config's own default max_zoom is 8; overriding min_zoom to 10
-    alone inverts the combined range — only catchable here (`ingest`), since
-    `OsmWorldDatasetParams`'s own validator never sees the sibling config."""
+    """The config's default max_zoom is 8, so overriding min_zoom to 10 alone inverts
+    the combined range. Only `ingest` can catch this: `OsmWorldDatasetParams`'s
+    validator never sees the config."""
     from mivnav.features.osm_world.ingest import OsmWorldIngestRunner
     from mivnav.features.osm_world.store import OsmWorldStore
 
@@ -387,11 +367,8 @@ def test_ingest_rejects_an_override_that_inverts_the_combined_zoom_range(tmp_pat
 
 
 def test_catalog_reports_the_datasets_overridden_zoom_range(ingest_client):
-    """End to end through `/osm_world/catalog`: an override changes what the
-    ARCHIVE itself is capped to, and the catalog entry reads that straight
-    off the archive header (`_catalog_entry`), not off config — so this also
-    proves the override actually reached the extract, not just the runner's
-    own bookkeeping."""
+    """End to end through `/osm_world/catalog`, which reads the zoom range off the
+    archive header, so this shows that the override reached the extract."""
     client, _, runner = ingest_client
     runner.ingest(name="World", min_zoom=2, max_zoom=5)
     _wait_done(runner)
@@ -500,7 +477,7 @@ def test_missing_binary_reports_a_clear_error(tmp_path: Path, monkeypatch):
     assert "not found" in status["error"]
 
 
-# ── Region-scoped extracts (task unqqplrl) ──────────────────────────────────
+# ── Region-scoped extracts ───────────────────────────────────────────────────
 
 
 def _region(**kw):
@@ -522,9 +499,8 @@ def test_region_boxes_is_empty_for_no_region():
 
 
 def test_region_boxes_reads_every_box_of_a_multi_box_region():
-    """A multi-box region is the archipelago case — extracting the ENCLOSING
-    box would bake the water between the boxes at full detail, which is the
-    whole cost this scoping exists to avoid."""
+    """Extracting the enclosing box of an archipelago would bake the water between the
+    boxes at full detail."""
     from mivnav.features.osm_world.ingest import region_boxes
 
     boxes = region_boxes(_region(boxes=[(-2.0, 50.0, -1.0, 51.0), (10.0, 54.0, 11.0, 55.0)]))
@@ -532,9 +508,8 @@ def test_region_boxes_reads_every_box_of_a_multi_box_region():
 
 
 def test_region_boxes_collapses_a_country_region_to_its_enclosing_box():
-    """A country region's `bboxes` is a meaningless Solent-default leftover
-    (mivnav.config.model.Region's value-based precedence) — reading it here
-    would silently bake the wrong place."""
+    """A country region's `bboxes` is a leftover default (see
+    mivnav.config.model.Region); reading it would bake the wrong place."""
     from mivnav.features.osm_world.ingest import region_boxes
 
     region = _region(country="DK")
@@ -573,10 +548,8 @@ def test_one_box_passes_pmtiles_bbox_and_no_temp_file(monkeypatch, tmp_path: Pat
 def test_several_boxes_pass_a_geojson_multipolygon_alive_for_the_process(
     monkeypatch, tmp_path: Path
 ):
-    """`--bbox` cannot express two boxes; `--region` can. The temp file must
-    still EXIST while the process is reading it — a NamedTemporaryFile closed
-    before `communicate()` would hand go-pmtiles a path that is already
-    gone."""
+    """`--bbox` cannot express two boxes; `--region` can. The temp file must still exist
+    while the process is reading it."""
     from mivnav.features.osm_world import ingest as osm_world_ingest
 
     captured: dict = {}
@@ -637,9 +610,8 @@ def _recording_runner(tmp_path: Path, monkeypatch, calls: list):
 def test_a_region_bake_uses_the_region_max_zoom_default_not_the_world_one(
     tmp_path: Path, monkeypatch
 ):
-    """A region dataset that inherited the WORLD default (z8) would bake a
-    strict duplicate of the global set and nothing else — see
-    OsmWorldConfig.region_max_zoom."""
+    """With the world default (z8) a region dataset would only duplicate the global set
+    — see OsmWorldConfig.region_max_zoom."""
     from mivnav.features.osm_world.config import (
         DEFAULT_OSM_WORLD_MAX_ZOOM,
         DEFAULT_OSM_WORLD_REGION_MAX_ZOOM,
@@ -681,8 +653,8 @@ def test_a_region_bakes_sidecar_bbox_and_the_catalog_reports_it(tmp_path: Path, 
     )
     _wait_done(runner)
     sidecar = json.loads((world_dir / "solent.json").read_text())
-    # the ENCLOSING box of both — a single rectangle is all the catalog's
-    # `region`/`bounds` hint can express
+    # the enclosing box of both: the catalog's `region`/`bounds` hint is a single
+    # rectangle
     assert sidecar["bbox"] == [-2.0, 50.0, 11.0, 55.0]
 
     from mivnav.features.osm_world.sidecar import resolve_metadata

@@ -3,11 +3,8 @@
 
 //! What the fine search (`routing::artifact`), the `.mivnav` query and the
 //! backend share about a search corridor: how far it is padded around
-//! `from`/`to`, the grid-dimension cap, the soft-cost helpers, and the
-//! exact per-leg verifier every finished route goes through.
-//!
-//! These used to live in the retired raster search (`routing::raster`)
-//! and were reused from there; the values are unchanged.
+//! `from`/`to`, the grid-dimension cap, the soft-cost helpers, and the exact
+//! per-leg verifier every finished route goes through.
 
 use crate::coords::{lat_lon_to_world, sm_from_world, worldx_to_lon, worldy_to_lat, WorldXy};
 use crate::routing::hazards::radius_world_units;
@@ -24,15 +21,13 @@ pub(crate) const CORRIDOR_PAD_FACTORS: [f64; 3] = [0.3, 1.0, 3.0];
 /// Floor under the pad, so a very short hop still gets a real corridor.
 pub(crate) const CORRIDOR_PAD_FLOOR_M: f64 = 2000.0;
 
-/// Cap on the pad: it scales with the direct distance, and uncapped a
-/// long route's widest attempt would span half the planet. No coastal
-/// detour needs more lateral room than this; a longer one is the `.mivnav`
-/// coarse graph's job.
+/// Cap on the pad: it scales with the direct distance, and uncapped a long
+/// route's widest attempt would span half the planet. A longer detour is the
+/// `.mivnav` coarse graph's job.
 pub(crate) const CORRIDOR_PAD_CAP_M: f64 = 50_000.0;
 
-/// Fractional slop allowed between a shortcut's integrated penalty cost
-/// and the raw sub-path's — sampling noise, not a real erosion of any
-/// preference.
+/// Fractional slop allowed between a shortcut's integrated penalty cost and
+/// the raw sub-path's: sampling noise.
 pub(crate) const SHORTCUT_COST_TOLERANCE: f64 = 0.02;
 
 /// The lon/lat box a candidate-cell selection should cover for
@@ -53,7 +48,7 @@ pub fn corridor_bbox_lonlat(from: WorldXy, to: WorldXy) -> (f64, f64, f64, f64) 
     let xmax = from.x.max(to.x).saturating_add(pad);
     let ymin = from.y.min(to.y).saturating_sub(pad);
     let ymax = from.y.max(to.y).saturating_add(pad);
-    // World y grows southward: ymin is the NORTH edge, ymax the SOUTH.
+    // World y grows southward: ymin is the north edge, ymax the south.
     (
         worldx_to_lon(xmin),
         worldy_to_lat(ymax),

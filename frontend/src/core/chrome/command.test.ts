@@ -77,7 +77,7 @@ describe("matchesKeybinding", () => {
     expect(matchesKeybinding({ key: "m" }, key("M", { shift: true }).e)).toBe(true);
   });
 
-  test("mod matches Cmd OR Ctrl; bare requires neither", () => {
+  test("mod matches Cmd or Ctrl; bare requires neither", () => {
     expect(matchesKeybinding({ key: "k", mod: true }, key("k", { meta: true }).e)).toBe(true);
     expect(matchesKeybinding({ key: "k", mod: true }, key("k", { ctrl: true }).e)).toBe(true);
     expect(matchesKeybinding({ key: "k", mod: true }, key("k").e)).toBe(false);
@@ -99,9 +99,9 @@ describe("formatKeybinding", () => {
   });
 });
 
-describe("dispatchKey — the ONE key→action site", () => {
+describe("dispatchKey — the one key→action site", () => {
   // (a) a declared command with a keybinding fires its run when that key is
-  //     pressed, and NOT when a text field is focused.
+  //     pressed, and not when a text field is focused.
   test("a keybinding fires its run; a bare key is suppressed while typing", () => {
     let ran = 0;
     const cmds = [
@@ -132,7 +132,7 @@ describe("dispatchKey — the ONE key→action site", () => {
     expect(ran).toBe(1);
   });
 
-  test("a modifier CHORD fires even while typing / with the palette open", () => {
+  test("a modifier chord fires even while typing / with the palette open", () => {
     let ran = 0;
     const cmds = [
       defineCommand({ id: "palette", label: "Palette", group: "g", keybinding: { key: "k", mod: true }, run: () => ran++ }),
@@ -158,13 +158,12 @@ describe("dispatchKey — the ONE key→action site", () => {
     expect(ran).toBe(0);
   });
 
-  // (c) a REBOUND keybinding (a different key in the declaration) dispatches
-  //     correctly — this is exactly the future shortcuts-editor path: change the
-  //     declaration's keybinding, nothing else, and the accelerator follows.
+  // (c) a rebound keybinding (a different key in the declaration) dispatches
+  // correctly: change the declaration and the accelerator follows.
   test("rebinding a command to a different key routes the new key to its run", () => {
     let ran = 0;
     const run = () => ran++;
-    // The editor would produce this: same id/label/group, a NEW keybinding.
+    // The editor would produce this: same id/label/group, a new keybinding.
     const rebound = [defineCommand({ id: "measure", label: "Measure", group: "g", keybinding: { key: "d" }, run })];
     // The old key no longer fires it…
     expect(dispatchKey(rebound, key("m").e, GUARD, NOOP_CTX)).toBeNull();

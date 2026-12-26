@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { providerOptions } from "./historyProvider";
 
-// The boat, 2026-10-28: KIP registered itself as the default history provider.
+// A server where KIP registered itself as the default history provider.
 const BOAT = [
   { id: "kip", default: true },
   { id: "signalk-to-influxdb2", default: false },

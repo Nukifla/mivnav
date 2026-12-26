@@ -1,6 +1,6 @@
-// The chart "wreck showing masts" symbol — unfilled masts on a waterline, so it
-// can't be mistaken for BoatGlyph's filled hull dart (AIS vessels) or other
-// info-panel class icons (DEPARE waves, LNDARE mountain, POI glyphs).
+// The chart "wreck showing masts" symbol: unfilled masts on a waterline, so it
+// can't be mistaken for BoatGlyph's filled hull dart or the other info-panel
+// class icons.
 
 import type { Component } from "solid-js";
 import type { InfoIconProps } from "./types";

@@ -28,7 +28,7 @@ export interface MenuItem {
 }
 
 export interface ShellCtx {
-  /** Resolves instruments AND the user's own widgets (`withWidgets`). */
+  /** Resolves instruments and the user's own widgets (`withWidgets`). */
   reg: Registry;
   widgetReg: WidgetRegistry;
   chrome: Accessor<ChromeConfig>;
@@ -36,8 +36,10 @@ export interface ShellCtx {
   menu: Accessor<readonly MenuItem[]>;
   gps: Accessor<GpsFix>;
   link: Accessor<"off" | "connecting" | "connected">;
-  /** The dashboard, 0 closed .. 1 open, on a phone a little under 0 while the
-   * shelf is tucked away. The chart's buttons ride on it too. */
+  /**
+   * The dashboard, 0 closed .. 1 open, on a phone a little under 0 while the
+   * shelf is tucked away. The chart's buttons ride on it too.
+   */
   open: Motion;
   /** Where the dashboard is or is going; changes only when a movement ends or
    * is decided, never per frame. */

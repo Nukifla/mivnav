@@ -1,5 +1,5 @@
 /**
- * The board drag's PURE decisions — the reorder maths and the drop-plan
+ * The board drag's pure decisions — the reorder maths and the drop-plan
  * resolver. The Pointer-Events wiring (`createDashboardDrag`) needs a DOM and is
  * driven in a real browser, not here (see gesture.test.ts's note); this locks
  * what that wiring defers to: turning a from-index + a drop gap into the right
@@ -60,7 +60,7 @@ describe("reorderSwaps — adjacent swaps that carry an item across the list", (
     expect(applySwaps(ids, reorderSwaps(ids, 4, 1))).toEqual(["a", "e", "b", "c", "d"]);
   });
 
-  test("every swap is of two ADJACENT ids — an honest moveWidgetInTab call", () => {
+  test("every swap is of two adjacent ids — a valid moveWidgetInTab call", () => {
     const swaps = reorderSwaps(ids, 0, 4);
     // Each pair is neighbours in the running order, so the caller can pass them
     // straight to moveWidgetInTab (which swaps by id).
@@ -106,7 +106,7 @@ describe("planDrop — a released drag becomes a writer call", () => {
     });
   });
 
-  test("remove zone: a deletable widget ARMS the two-step confirm, never deletes", () => {
+  test("remove zone: a deletable widget arms the two-step confirm, never deletes", () => {
     expect(planDrop({ ...base, overRemove: true, deletable: true })).toEqual({
       kind: "confirmDelete",
       id: "x",
@@ -121,7 +121,7 @@ describe("planDrop — a released drag becomes a writer call", () => {
     });
   });
 
-  test("over its OWN tab's header is not a move", () => {
+  test("over its own tab's header is not a move", () => {
     // overTab === originTab falls through to the grid decision (gap null → none).
     expect(planDrop({ ...base, overTab: "nav" })).toEqual({ kind: "none" });
   });
@@ -139,12 +139,12 @@ describe("planDrop — a released drag becomes a writer call", () => {
     }
   });
 
-  test("dropped on the SAME slot it came from → none", () => {
+  test("dropped on the same slot it came from → none", () => {
     expect(planDrop({ ...base, gap: 1 })).toEqual({ kind: "none" });
     expect(planDrop({ ...base, gap: 2 })).toEqual({ kind: "none" });
   });
 
-  test("dropped in ANOTHER zone's grid (a tab reached by hover-switch) → move-and-position", () => {
+  test("dropped in another zone's grid (a tab reached by hover-switch) → move-and-position", () => {
     expect(planDrop({ ...base, overGrid: "wind", gap: 2 })).toEqual({
       kind: "toTabAt",
       id: "x",
@@ -166,7 +166,7 @@ describe("planDrop — a released drag becomes a writer call", () => {
   // the slot's own target rather than a single active grid — so every board
   // behaviour holds within it and across it.
 
-  test("reorder WITHIN the rail (a non-board zone: overGrid === originTab === rail)", () => {
+  test("reorder within the rail (a non-board zone: overGrid === originTab === rail)", () => {
     const plan = planDrop({
       ...base,
       originTab: "rail",
@@ -181,7 +181,7 @@ describe("planDrop — a released drag becomes a writer call", () => {
     }
   });
 
-  test("move a card from a board tab ONTO the rail → move-and-position", () => {
+  test("move a card from a board tab onto the rail → move-and-position", () => {
     expect(planDrop({ ...base, originTab: "nav", overGrid: "rail", gap: 1 })).toEqual({
       kind: "toTabAt",
       id: "x",
@@ -198,7 +198,7 @@ describe("planDrop — a released drag becomes a writer call", () => {
     });
   });
 
-  test("move a card FROM the rail onto a board tab", () => {
+  test("move a card from the rail onto a board tab", () => {
     expect(planDrop({ ...base, originTab: "rail", overGrid: "wind", gap: null })).toEqual({
       kind: "toTab",
       id: "x",
@@ -233,7 +233,7 @@ describe("autoScrollStep — edge auto-scroll while a card is lifted", () => {
     expect(autoScrollStep(100 + AUTOSCROLL_EDGE_PX - 1, 100, 700)).toBeLessThan(0);
     expect(autoScrollStep(100 + AUTOSCROLL_EDGE_PX + 1, 100, 700)).toBe(0);
   });
-  // The phone's remove pill sits over the chart ABOVE the sheet: a finger
+  // The phone's remove pill sits over the chart above the sheet: a finger
   // there must not scroll the board.
   test("outside the container is 0", () => {
     expect(autoScrollStep(40, 100, 700)).toBe(0);

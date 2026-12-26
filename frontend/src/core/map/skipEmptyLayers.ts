@@ -1,11 +1,8 @@
-// Draw only the layers that have something in the tiles on screen.
-//
-// The style has ~260 layers and most hold nothing in any one place, yet
-// MapLibre sets up GPU state for each of them, twice per frame. The painter is
-// given a shorter list; order, and so depth, stays the same.
-//
-// Not public API; if it moves, nothing is changed. See
-// docs/architecture/smooth-map.md.
+// Draw only the layers that have something in the tiles on screen. The style
+// has ~260 layers and most hold nothing in any one place, yet MapLibre sets up
+// GPU state for each of them, twice per frame. The painter is given a shorter
+// list; order, and so depth, stays the same.
+// Uses MapLibre internals; without them nothing is changed.
 
 import type { Map as MLMap } from "maplibre-gl";
 

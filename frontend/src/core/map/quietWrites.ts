@@ -1,8 +1,7 @@
-// Writes that change nothing must cost nothing. Overlays re-run on every
-// position the boat reports, and several then write what is already there: an
-// empty collection into an empty source, a colour a layer already has.
-// MapLibre answers each with a worker round trip or a redrawn map. Here they
-// stop at the door, for every overlay at once.
+// Skips writes that change nothing. Overlays re-run on every position, and
+// several then write what is already there: an empty collection into an empty
+// source, a colour a layer already has. MapLibre answers each with a worker
+// round trip or a redrawn map.
 
 import type { GeoJSONSource, Map as MLMap } from "maplibre-gl";
 

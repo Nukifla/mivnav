@@ -1,19 +1,18 @@
-// The autopilot COMMAND client — the write half of the pilot surface.
-// signalk.ts is the READ half; kept separate so nothing on the display side
-// can accidentally issue a command. The HTTP response code is the safety
-// contract (200 ok vs 502 unreachable vs 503 unavailable vs 400/404
-// refused) — see docs/architecture/autopilot-command-client.md.
+// The autopilot command client — the write half of the pilot surface.
+// signalk.ts is the read half; kept separate so nothing on the display side can
+// accidentally issue a command. The HTTP response code is the safety contract
+// (200 ok vs 502 unreachable vs 503 unavailable vs 400/404 refused).
 
 import { createEffect, createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
 import type { components } from "../api.generated";
 import type { SignalKStatus } from "./signalk";
 
-/** The five command bodies this client PUTs, straight off the OpenAPI schema
- * (`mivnav.api.autopilot`) rather than the previous untyped `Record<string,
- * unknown>` — `StateBody`/`ModeBody` are both `{value: string}` and
- * `TargetBody`/`AdjustBody`/`DodgeBody` are all `{degrees: number}`, so the
- * union collapses to those two shapes, but naming the real schemas keeps
- * this typed against the backend contract rather than a hand-guessed one. */
+/**
+ * The command bodies this client PUTs, from the OpenAPI schema
+ * (`mivnav.api.autopilot`). They collapse to two shapes, `{value}` and
+ * `{degrees}`, but naming the real schemas keeps this typed against the
+ * backend.
+ */
 type AutopilotBody =
   | components["schemas"]["StateBody"]
   | components["schemas"]["ModeBody"]
@@ -43,8 +42,10 @@ export interface ApInfo {
   options?: ApOptions;
 }
 
-/** The four honest ends of a command, kept DISTINCT on purpose — see the file
- * header. `message` on the failures is shown to the helmsman verbatim. */
+/**
+ * The four outcomes of a command, kept distinct: see the file header. `message`
+ * on the failures is shown to the helmsman verbatim.
+ */
 export type ApOutcome =
   | { status: "ok" }
   | { status: "unreachable"; message: string } // 502 — did not happen
@@ -56,8 +57,10 @@ export type ApInfoResult =
   | { status: "ok"; info: ApInfo }
   | Exclude<ApOutcome, { status: "ok" }>;
 
-/** Honest defaults, used only when the backend sent no `detail`. Each one is
- * still true about *whose* problem it is; none pretends success. */
+/**
+ * Used only when the backend sent no `detail`. Each says whose problem it is;
+ * none pretends success.
+ */
 const DEFAULTS: Record<Exclude<ApOutcome["status"], "ok">, string> = {
   unreachable: "The pilot did not answer — the command DID NOT happen.",
   unavailable: "This server cannot command the pilot (SignalK off, or no token).",
@@ -177,9 +180,8 @@ export function createAutopilotClient(
   };
 }
 
-// Hold-to-engage: deliberate friction on the ONE path that takes the boat
-// away from you (600ms hold, release-before-fire sends nothing). See
-// docs/architecture/autopilot-command-client.md.
+// Hold-to-engage: extra friction on the one path that takes the boat away from
+// you (600ms hold, release-before-fire sends nothing).
 
 export interface HoldToFire {
   /** 0…1, drives the fill. */
@@ -261,8 +263,7 @@ export function createHoldToFire(opts: {
 }
 
 // The controller: one object the rail tile's disengage and the board card's
-// full control set share, owning device `options` and last-command
-// `feedback`. See docs/architecture/autopilot-command-client.md.
+// full control set share, owning device `options` and last-command `feedback`.
 
 /** Feedback kinds mirror the outcome, plus "pending" for a command in flight. */
 export type ApFeedbackKind = "pending" | ApOutcome["status"];
@@ -292,7 +293,7 @@ export function createAutopilotController(
     client?: AutopilotClient;
     status?: Accessor<SignalKStatus>;
     /**
-     * The current CONFIRMED target from the SignalK autopilot snapshot
+     * The current confirmed target from the SignalK autopilot snapshot
      * (`autopilot().targetDeg`). It is the base a first press accumulates
      * from, and the value the local `intended` target reconciles against once
      * the device echoes back. Absent → the adjust path has nothing to base an
@@ -301,16 +302,15 @@ export function createAutopilotController(
      */
     target?: Accessor<number | undefined>;
     /**
-     * Whether the pilot is in a WIND mode. Then `targetDeg` and the ±° adjust
-     * mean a signed WIND ANGLE, not a compass bearing, so it wraps in a
+     * Whether the pilot is in a wind mode. Then `targetDeg` and the ±° adjust
+     * mean a signed wind angle, not a compass bearing, so it wraps in a
      * different domain — see `wrap` below.
      */
     wind?: Accessor<boolean>;
     /**
      * Debounce for the absolute-target send: coalesces a burst of presses into
-     * one PUT. Correctness does NOT depend on it — every send carries the full
-     * accumulated absolute target, so last-write-wins converges no matter how
-     * the sends are spaced or how they race server-side.
+     * one PUT. Correctness does not depend on it, since every send carries the
+     * full target.
      */
     sendDebounceMs?: number;
     setTimer?: (cb: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -338,10 +338,10 @@ export function createAutopilotController(
       // Fetch the capability once the link is up, and again if it drops and
       // returns before we ever got options. Cheap and idempotent.
       if (connected && !options()) void refreshInfo();
-      // A dropped link makes the last command's result stale — the surface
-      // goes UNKNOWN and its controls inert, so a lingering "Pilot refused"
-      // under a NO LINK card would be a lie about a command that can no longer
-      // be retried. Clear it.
+      // A dropped link makes the last command's result stale — the surface goes
+      // unknown and its controls inert, so a lingering "Pilot refused" under a
+      // NO LINK card would be wrong: that command can no longer be retried.
+      // Clear it.
       if (!connected) setFeedback(null);
     });
   } else {
@@ -365,8 +365,8 @@ export function createAutopilotController(
   };
 
   // Absolute-target adjust, not relative: `/target/adjust` PUTs race on the
-  // pilot side, so consecutive taps can be LOST. We accumulate an ABSOLUTE
-  // `intended` target locally instead. See docs/architecture/autopilot-command-client.md.
+  // pilot side, so consecutive taps can be lost. We accumulate an absolute
+  // `intended` target locally instead.
 
   const isWindNow = () => !!opts.wind?.();
   // Compass wraps in [0,360); wind is signed, [-180,180) — pypilot's own
@@ -388,9 +388,9 @@ export function createAutopilotController(
   // and the confirmed target is the truth.
   let intended: number | null = null;
 
-  // RECONCILE: once the confirmed target catches up to `intended`, drop the
-  // local override so the NEXT press re-bases on the real current target (and
-  // an externally-changed target is picked up). Also drop a STALE override if
+  // Reconcile: once the confirmed target catches up to `intended`, drop the
+  // local override so the next press re-bases on the real current target (and
+  // an externally-changed target is picked up). Also drop a stale override if
   // the target vanishes — the AP disengaged, or targetDeg went null.
   if (opts.target) {
     createEffect(() => {
@@ -426,13 +426,13 @@ export function createAutopilotController(
     if (base === undefined || !Number.isFinite(base)) {
       // No known target to accumulate from — an absolute PUT is impossible.
       // (The UI enables adjust only while engaged, where a target exists; this
-      // is the honest fallback if it is somehow pressed without one.)
+      // is the fallback if it is somehow pressed without one.)
       const out: ApOutcome = { status: "error", message: "No target to adjust." };
       setFeedback({ label: "Adjust", kind: out.status, message: out.message });
       return Promise.resolve(out);
     }
     intended = wrap(base + degrees);
-    // Immediate optimistic feedback on where the target is HEADING (the fully
+    // Immediate optimistic feedback on where the target is heading (the fully
     // accumulated intended), never the single press.
     setFeedback({ label: targetLabel(intended), kind: "pending" });
     if (sendTimer !== null) clearTimer(sendTimer);

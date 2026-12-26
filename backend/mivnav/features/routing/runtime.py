@@ -1,27 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``routing`` feature's runtime — the ``.mivnav`` artifact build
-runner and its idle-time scheduler (:mod:`mivnav.features.routing.autobuild`),
-started with the server (:func:`start_routing`).
+"""The ``routing`` feature's runtime: the ``.mivnav`` build runner
+(:mod:`mivnav.features.routing.artifact_build`) and its idle-time scheduler
+(:mod:`mivnav.features.routing.autobuild`), started with the server
+(:func:`start_routing`). Routes themselves are computed statelessly from the request
+body (``routes.py``).
 
-Every route this feature SERVES is still computed statelessly from its
-request body (see ``routes.py``): no store, no service, no config slice
-to key a :class:`~mivnav.config.derived.Derived` on. What this runtime
-now owns is the one long-lived thing the feature has: the background
-build runner for the precomputed ``.mivnav`` artifact
-(:mod:`mivnav.features.routing.artifact_build`).
-
-**Why the runner is NOT a ``Derived``**, unlike POI's store: a
-:class:`~mivnav.config.derived.Derived` is rebuilt whenever the config
-slice it was keyed on changes, and this object owns a running background
-thread — dropping it mid-build would orphan a job whose status nobody
-could poll any more. It is a plain per-process singleton instead, and it
-reads ``data_root``/``routing`` LIVE at the start of each build (the two
-callables passed to its constructor), which is what makes a ``PATCH
-/config`` take effect on the next build with no restart and no
-re-minting. That is deliberately the opposite trade from
-:class:`mivnav.features.poi.runtime.PoiRuntime`'s ingest runner, which
-must be re-minted when its store identity moves; this runner holds no
-store to go stale.
+The runner is a plain per-process singleton, not a
+:class:`~mivnav.config.derived.Derived`: rebuilding it on a config change would
+orphan a running build. It reads ``data_root``/``routing`` live at the start of each
+build instead.
 """
 
 from __future__ import annotations
@@ -59,9 +46,7 @@ class RoutingRuntime:
         )
 
     def artifact_build_runner(self) -> MivnavBuildRunner:
-        """The ``.mivnav`` build runner — one per process, created on
-        first use. See the module docstring for why this is not keyed on
-        a config slice."""
+        """The ``.mivnav`` build runner: one per process, created on first use."""
         with self._build_lock:
             if self._build is None:
                 self._build = MivnavBuildRunner(
@@ -74,10 +59,9 @@ class RoutingRuntime:
             return self._build
 
     def build_busy(self) -> bool:
-        """Is a ``.mivnav`` build running right now? Read by
-        :func:`routing_guard` — deliberately does NOT create a runner
-        that does not exist yet (a boat that has never built anything is
-        not busy, and a config guard must not have side effects)."""
+        """Is a ``.mivnav`` build running right now? Read by :func:`routing_guard`,
+        so it must not create a runner as a side effect.
+        """
         with self._build_lock:
             return self._build is not None and self._build.busy()
 
@@ -103,18 +87,14 @@ class RoutingRuntime:
 
 
 def routing_guard(runtime: RoutingRuntime, current: Config, candidate: Config) -> str | None:
-    """Veto a config PATCH that would disrupt a running ``.mivnav``
-    build — the same hook, and the same shape, as
+    """Veto a config PATCH that would disrupt a running ``.mivnav`` build, like
     :func:`mivnav.features.ocharts.runtime.ocharts_guard`.
 
-    A build decodes its chart set through the ``OchartsService`` it was
-    handed (and, for an o-charts set, holds that service's oexserverd
-    stopped while its child decodes). That service is a ``Derived`` keyed
-    on the ocharts config slice and ``data_root``, so a patch touching
-    either builds a replacement and CLOSES the one in use. After the
-    decode the child process needs nothing from the server, so only the
-    decode stage vetoes — an hour-long auto-build must not lock the chart
-    settings. Only patches that would rebuild the service are vetoed."""
+    A build decodes its chart set through the ``OchartsService`` it was handed; a
+    patch touching the ocharts config slice or ``data_root`` closes that one. After
+    the decode the child needs nothing from the server, so only the decode stage
+    vetoes.
+    """
     if candidate.ocharts == current.ocharts and candidate.data_root == current.data_root:
         return None
     if runtime.build_decoding():

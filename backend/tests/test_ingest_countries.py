@@ -91,10 +91,8 @@ def test_region_bbox_variant_unchanged() -> None:
 
 
 def test_region_country_plus_explicit_bbox_takes_country() -> None:
-    """Was a rejected XOR; now a value-based precedence (kolmnrsk) — see
-    `Region._country_xor_bbox`'s docstring for why the reject wasn't
-    round-trip safe. `country` wins; the bbox fields are ignored, not an
-    error, same as any other leftover-on-the-wire field for this variant."""
+    """`country` wins and the bbox fields are ignored, not an error: a dumped region
+    carries both (see `Region._country_xor_bbox`)."""
     from mivnav.config.model import Region
 
     region = Region(id="dk", country="DK", min_lon=1.0, min_lat=2.0, max_lon=3.0, max_lat=4.0)
@@ -144,17 +142,6 @@ def test_bbox_query_still_has_no_area_filter() -> None:
 
 
 # -- the endpoint ------------------------------------------------------------
-#
-# The ad hoc `/ingest/poi` bake-trigger tests that used to live here (country
-# bakes via the area fetch, unknown-country/country+bbox rejection) are gone
-# along with that route (mivnav.features.poi.routes, retired in favour of the
-# generic `PUT /datasets/{id}` + `POST /datasets/{id}/ingest`) — the same
-# area-fetch/per-region-naming behaviour they exercised is still covered,
-# directly against PoiIngestRunner, by test_ingest_poi.py's
-# `test_country_bake_uses_area_path_by_default` and
-# `test_country_bake_writes_named_per_region_set`; the request-time
-# validation they checked (unknown country, country+bbox both set) had no
-# life beyond that route and is not re-created elsewhere.
 
 
 def test_get_countries_endpoint_lists_them(client: TestClient) -> None:

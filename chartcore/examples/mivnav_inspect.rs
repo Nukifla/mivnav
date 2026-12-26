@@ -1,15 +1,10 @@
-// Inspect a built `.mivnav` — tile/rung histogram, per-band component &
-// portal density, a blocked-cell breakdown (land / hazard / outside
-// M_COVR / UNSARE-or-no-depth), component-size distribution,
-// portals-per-tile, and a snap report for query points. The measurement
-// behind the "UNSARE areas hard-block the mivnav band topology, so most
-// of Danish inner waters is unroutable even though the fine search would
-// grace through them" finding (`MIVNAV_ARTIFACT_TODO.md`).
+// Inspect a built `.mivnav`: tile/rung histogram, component and portal density per band,
+// why cells are blocked, component sizes, portals per tile, and how query points snap.
 //
 //   cargo run --release --example mivnav_inspect -- <path.mivnav> [required_depth_m]
 //
-// Extra args after the depth are "lat,lon lat,lon" query points to snap
-// and report (default: a Samso crossing).
+// Extra args after the depth are "lat,lon lat,lon" query points (default: a Samsø
+// crossing).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -62,7 +57,7 @@ fn main() {
             .get(*rung as usize)
             .copied()
             .unwrap_or(f64::NAN);
-        let _ = m; // rung is the RESOLUTION ladder, not BAND_LADDER — just print the index
+        let _ = m; // an index into the resolution ladder, not BAND_LADDER_M
         println!("  rung {rung:2}: {tiles:6} tiles  {cells:>12} cells");
     }
     println!("stitch runs: {}", built.stitch.len());
@@ -89,8 +84,7 @@ fn main() {
         }
     }
 
-    // WHY are the blocked cells blocked? land / hazard / outside-M_COVR /
-    // inside-coverage-but-no-charted-depth (the sentinel with no flag).
+    // Why cells are blocked: land, hazard, outside M_COVR, or no charted depth.
     let (mut b_land, mut b_haz, mut b_nocov, mut b_nodepth, mut b_shallow) =
         (0u64, 0u64, 0u64, 0u64, 0u64);
     for i in 0..cell_total {

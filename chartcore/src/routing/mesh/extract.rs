@@ -5,17 +5,17 @@
 //! with no boat in it.
 //!
 //! The rules follow `routing::artifact::constraints::build_one_cell`, which
-//! answers "is this blocked" for one draft; here every feature instead
-//! keeps the depth or clearance at which it would block. The final check
+//! answers "is this blocked" for one draft; here every feature instead keeps
+//! the depth or clearance at which it would block. The final check
 //! ([`super::check`]) uses that module itself, so a rule the two disagree on
-//! costs a repair, not a wrong route. **Change one, look at the other, and
-//! bump `store::MESH_VERSIONS`.** Not carried: the `CATZOC` allowance and the
-//! lateral margin (both grow outlines per request).
+//! costs a repair, not a wrong route. After changing one, look at the other,
+//! and bump `store::MESH_VERSIONS`. Not carried: the `CATZOC` allowance and
+//! the lateral margin (both grow outlines per request).
 //!
 //! "Charted" ([`FLAG_CHARTED`]) means the chart says what is there: a depth,
 //! land, a structure, or "unsurveyed". Lying inside a chart's coverage is not
-//! enough — inland, charts cover ground they say nothing about, and a mesh
-//! that took it for water once sailed across Jutland.
+//! enough: inland, charts cover ground they say nothing about, and the mesh
+//! would take it for water.
 //!
 //! Overlapping cells resolve as there: the finest chart wins, coarser ones
 //! are clipped to what it does not cover.

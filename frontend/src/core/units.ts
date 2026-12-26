@@ -1,12 +1,12 @@
 // Display-unit conversion for raw SignalK values. SignalK always reports SI
-// (`meta.units`: "m/s", "rad", "K", "Pa", "ratio", ...); this maps that SI
-// unit to a QUANTITY and the display units a sailor actually wants (kn, °,
-// °C, hPa, %), each with a converter and a decimals hint. Pure and DOM-free.
+// (`meta.units`: "m/s", "rad", "K", "Pa", "ratio", ...); this maps that SI unit
+// to a quantity and the display units a sailor actually wants (kn, °, °C, hPa,
+// %), each with a converter and a decimals hint. Pure and DOM-free.
 //
 // A display unit is identified by its `id` (what a widget spec stores). Free
-// text typed before this existed (`"knots"`, `"kts"`, `"%"`) resolves through
-// `aliases`, matched case-insensitively and ONLY within the path's quantity —
-// so "C" on a K path is °C and on a C (coulomb) path is coulombs.
+// text (`"knots"`, `"kts"`, `"%"`) resolves through `aliases`, matched
+// case-insensitively and only within the path's quantity — so "C" on a K path
+// is °C and on a C (coulomb) path is coulombs.
 
 export interface DisplayUnit {
   /** Stable id, stored in the widget spec. */
@@ -297,10 +297,10 @@ export function findUnit(q: Quantity, text: string): DisplayUnit | undefined {
 }
 
 /**
- * The display unit a spec's `unit` text selects for a path reporting
- * `siUnits`. Blank → the quantity's default. Text that names no unit of the
- * quantity → `undefined` (the caller shows the raw value with that text as a
- * plain label, as before units existed). Unknown quantity → `undefined`.
+ * The display unit a spec's `unit` text selects for a path reporting `siUnits`.
+ * Blank → the quantity's default. Text that names no unit of the quantity →
+ * `undefined` (the caller shows the raw value with that text as a plain label).
+ * Unknown quantity → `undefined`.
  */
 export function resolveUnit(
   siUnits: string | undefined,

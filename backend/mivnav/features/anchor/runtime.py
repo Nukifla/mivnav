@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``anchor`` feature's runtime: a fresh :class:`AnchorClient` per call,
-for the same reason as the autopilot's (docs/architecture/
-autopilot-client-lifecycle.md) — a config edit or a newly granted token
-takes effect on the next button press, with nothing cached to rebuild."""
+"""The ``anchor`` feature's runtime: a fresh :class:`AnchorClient` per call, so a
+config edit or a newly granted token takes effect on the next button press.
+"""
 
 from __future__ import annotations
 

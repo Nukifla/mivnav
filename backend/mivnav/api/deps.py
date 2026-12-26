@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The composition root: config in, live objects out. Everything expensive
-that is NOT one feature's own lifecycle is built here from the config.
-See docs/architecture/backend-composition-root.md for the full rationale."""
+"""The composition root: config in, live objects out. Everything expensive that is
+not one feature's own lifecycle is built here from the config.
+"""
 
 from __future__ import annotations
 
@@ -65,21 +65,16 @@ def build_signalk_service(
     mob: Callable[[], dict | None] | None = None,
     recorder: Recorder | None = None,
 ) -> SignalKService:
-    """The boat's SignalK connection, or none. ``enabled: false`` becomes a
-    live service with no socket, not an absent one, so every caller has an
-    object to ask and "off" is an answer rather than a special case.
+    """The boat's SignalK connection, or none. ``enabled: false`` becomes a live
+    service with no socket, not an absent one, so every caller has an object to ask.
 
-    ``collision`` reads the alarm thresholds LIVE on every snapshot rather
-    than joining the slice this service is keyed on: a threshold edit must
-    not re-dial the boat (and drop the anchor swing track with the tracker).
-    ``shallow`` likewise, for the shallow-water watch (:mod:`mivnav.shallow`),
-    whose debounce state lives with this service.
-
-    ``mob`` reads the active man-overboard mark (``mivnav.features.mob``)
-    the same way, so every screen sees a MOB raised on any other.
+    ``collision`` reads the alarm thresholds live on every snapshot rather than
+    joining the slice this service is keyed on: a threshold edit must not re-dial
+    SignalK and drop the tracker. ``shallow`` and ``mob`` are read the same way.
 
     ``recorder`` holds the last hour; it is the caller's, so it survives this
-    service being rebuilt."""
+    service being rebuilt.
+    """
     if recorder is not None:
         recorder.bind(cfg.ws_url if cfg.enabled else None)
     extend = None
@@ -141,9 +136,9 @@ class _DatasetRunner:
 
 
 class DatasetRunnerManager:
-    """A per-dataset :class:`~mivnav.ingest.runner.IngestRunner` cache,
-    diffing entry-by-entry so an edit to one dataset doesn't drop every
-    OTHER dataset's live runner. See docs/architecture/backend-composition-root.md."""
+    """A per-dataset :class:`~mivnav.ingest.runner.IngestRunner` cache. Diffs entry
+    by entry, so an edit to one dataset doesn't drop the live runner of another.
+    """
 
     def __init__(self, providers: Callable[[], "Sequence[DataProvider]"]) -> None:
         self._providers = providers
@@ -204,18 +199,16 @@ class Runtime:
         features: Sequence[Feature] | None = None,
     ) -> None:
         self.config = config
-        # Minted fresh every process start, never persisted — exposed in
-        # /api/config's meta block so a client can tell "restarted" apart
-        # from "config changed" purely by this value differing.
+        # Fresh on every process start, never persisted: lets a client tell
+        # "restarted" from "config changed".
         self.boot_id = str(uuid.uuid4())
         self.profiles = profiles
         # Held directly, not as a `Derived`: `routes` holds the in-memory
         # route mirror and active leg, which a Derived would throw away
         # mid-passage on every config edit.
         self.routes = routes
-        # `layouts` is REQUIRED (no default) so a test that forgets an
-        # isolated store fails loudly rather than touching the real
-        # `~/.config/mivnav/layouts.json`.
+        # No default, so a test that forgets an isolated store fails instead of
+        # touching the real `~/.config/mivnav/layouts.json`.
         self.layouts = layouts
         self.stores: Derived[Path, ChartStore] = Derived(
             "PMTiles store",
@@ -225,9 +218,8 @@ class Runtime:
                 excluded=lambda: disabled_dataset_ids(self.config.get().datasets, "charts"),
             ),
         )
-        # Keyed on `search.db_path` alone, independent of any one feature's
-        # own slice: the index is shared across ingest sources, so it stays
-        # HERE rather than moving into any one feature's own runtime.
+        # Keyed on `search.db_path` alone: the index is shared across ingest
+        # sources, so no feature owns it.
         self.search_indexes: Derived[Path, SearchIndex] = Derived(
             "search index",
             select=lambda c: c.search.db_path,
@@ -260,7 +252,7 @@ class Runtime:
         )
         if features is None:
             # Deferred: mivnav.api.features imports every feature's routes.py,
-            # which imports Runtime from THIS module — circular at module level.
+            # which imports Runtime from this module — circular at module level.
             from mivnav.api.features import FEATURES as features  # noqa: PLC0415
         self._feature_specs: tuple[Feature, ...] = tuple(features)
         ctx = FeatureCtx(
@@ -416,9 +408,10 @@ class Runtime:
         return config
 
     def _resettle(self) -> None:
-        """Re-resolve the derived objects a config change would strand.
-        SignalK is the one exception to lazy invalidation: see
-        docs/architecture/backend-composition-root.md for why."""
+        """Re-resolve the derived objects a config change would strand. SignalK is
+        rebuilt at once: its subscribers never come back to ask for a new
+        connection, so a lazy rebuild would never happen.
+        """
         self.signalk()
 
     def close(self) -> None:
@@ -444,9 +437,8 @@ def get_runtime() -> Runtime:
             _runtime = Runtime(
                 config,
                 ProfileStore(),
-                # Routes live on SignalK and nowhere else (#vozswkrl); a
-                # callable resolved live so the host/token can change
-                # without a restart.
+                # Routes live on SignalK and nowhere else; resolved per call so the
+                # host/token can change without a restart.
                 RouteStore(lambda: build_route_resources(config.get())),
                 LayoutStore(),
             )
@@ -468,7 +460,8 @@ def get_search_index(runtime: Runtime = Depends(get_runtime)) -> SearchIndex:
 
 
 def get_signalk(runtime: Runtime = Depends(get_runtime)) -> SignalKService:
-    """Deliberately a *sync* dependency (even on a WebSocket route): FastAPI
-    resolves sync dependencies in a threadpool, so resolving this cannot run
-    `Derived`'s rebuild on the event loop that is serving tiles."""
+    """A sync dependency on purpose, even on a WebSocket route: FastAPI resolves
+    those in a threadpool, so `Derived`'s rebuild cannot run on the event loop that
+    is serving tiles.
+    """
     return runtime.signalk()

@@ -1,33 +1,22 @@
-// InfoProvider for Notices to Mariners (efs.md §2.5 "Tap → info panel").
-// Answers taps on the notices overlay's own layers only (scopedQuery over
-// NOTICES_QUERY_LAYER_IDS — never a chart hit), ONE hit per message however
-// many of its features the tap radius caught (boundary + anchor icon +
-// vertex labels + interior). A tap ON an icon/line/boundary ranks with the
-// notice's own priority (hazard/regulated); a tap merely INSIDE an area ranks
-// in the chart's background-area tier, like a DEPARE (`INTERIOR_PRIORITY`),
-// so it JOINS the tap's other hits (depth, weather, POI …) instead of
-// heading every tap within a huge area. The record comes from `GET /notices/{id}` — read in
-// `NOTICE_LANG` (./lang.ts: English, user "chose english as language"),
-// the other language as the `InfoNote.alt` toggle, same mechanism as
-// S-57's TXTDSC/NTXTDS pair.
+// InfoProvider for Notices to Mariners. Answers taps on the notices overlay's
+// own layers only (scopedQuery over NOTICES_QUERY_LAYER_IDS), one hit per
+// message however many of its features the tap radius caught. The record comes
+// from `GET /notices/{id}`, read in `NOTICE_LANG` (./lang.ts) with the other
+// language as the `InfoNote.alt` toggle.
 //
-// The hit carries only what the map feature knows (family, class, sid); the
-// id is the message uuid — or a shortId, for a hit built from a reference —
-// so list rows, search rows and references resolve the same `detail`.
+// The hit carries only what the map feature knows (family, class, sid); the id
+// is the message uuid, or a shortId for a hit built from a reference, so list
+// rows, search rows and references resolve the same `detail`.
 //
-// FIRING AREAS are the one place a hit is not a message (user: "the firing
-// areas all have two "tabs" in the poi list, like there are two areas", then
-// "do A and B plus the name title"):
-//  A. Niord describes a range twice while exercises are announced — the
-//     permanent area (`fa`) and a firing-exercise warning (`fe`), different
-//     uuids, same polygon, same area MRN. The two tap hits are folded into
-//     ONE on that MRN (`foldFiringHits`), and `detail` folds the records
-//     (./detailModel.ts `foldFiringExercises`).
-//  B. The chart draws the same range as an S-57 MIPARE that answers a tap
-//     anywhere inside it. With a firing notice under the same tap that entry
-//     is redundant, and is dropped (`supersedes`).
-//  C. A firing hit is titled by the AREA's name ("EK R 45 Hevring"), not the
-//     FA number — which stays in the record.
+// Firing areas are the one place a hit is not a message:
+// - Niord describes a range twice while exercises are announced: the permanent
+//   area (`fa`) and a warning (`fe`) with the same area MRN. The two hits are
+//   folded into one (`foldFiringHits`), and `detail` folds the records
+//   (./detailModel.ts `foldFiringExercises`).
+// - The chart's own S-57 MIPARE for the range is redundant beside a firing
+//   notice under the same tap, and is dropped (`supersedes`).
+// - The hit is titled by the area's name ("EK R 45 Hevring"), not the FA
+//   number.
 
 import { createComponent, type Accessor } from "solid-js";
 import TriangleAlert from "lucide-solid/icons/triangle-alert";
@@ -133,18 +122,16 @@ const PRECISION: Record<string, InfoPrecision> = {
  * (`role: "area"`, the invisible hit fill). */
 const ROLE_RANK: Record<string, number> = { point: 0, anchor: 0, vertex: 0, line: 1, edge: 2, area: 3 };
 
-/** A tap that only falls INSIDE a notice area (no icon, line or boundary
- * under it) ranks where the chart ranks a tap inside its own background
- * area — DEPARE/DRGARE's `area` tier (core/info/chartProvider.ts
- * CLASS_PRIORITY): below soundings, aids and charted hazards, above weather
- * (`context`), tied with the depth area (chart provider first, so depth
- * leads). The notice's own hazard/regulated priority would put a survey area
- * spanning half the Kattegat FIRST on every tap in it — the hijack the user
- * reported ("i should still have the ability to switch to other poi near it
- * like i normally can eg weather or depth"). The chart's own RESARE/MIPARE
- * make the same split: `regulated` on their boundary or symbol, this tier
- * for a tap that only falls inside (core/info/chartProvider.ts
- * `AREA_INTERIOR_PRIORITY`, through core/style/areaHit.ts's invisible fill). */
+/**
+ * A tap that only falls inside a notice area (no icon, line or boundary under
+ * it) ranks where the chart ranks a tap inside its own background area,
+ * DEPARE/DRGARE's `area` tier (core/info/chartProvider.ts CLASS_PRIORITY):
+ * below soundings, aids and charted hazards, above weather (`context`), tied
+ * with the depth area (chart provider first, so depth leads). The notice's own
+ * priority would put a huge survey area first on every tap in it. The chart's
+ * own RESARE/MIPARE make the same split (`AREA_INTERIOR_PRIORITY`, through
+ * core/style/areaHit.ts's invisible fill).
+ */
 export const INTERIOR_PRIORITY: InfoPriority = "area";
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
@@ -254,22 +241,21 @@ export function unavailableDetail(hit: InfoHit): InfoDetail {
 }
 
 /**
- * A: one hit per firing AREA. Hits are grouped on the area MRN their features
+ * One hit per firing area. Hits are grouped on the area MRN their features
  * carry; a group holding exactly one firing area (`fa`) and at least one
- * firing-exercise warning (`fe`) becomes ONE hit, in the place of the first
- * of them:
- *  - the AREA's id — it is the permanent one, so the entry (and the panel's
- *    selection, and the highlight) is the same before, during and after the
- *    weeks a warning is published;
- *  - the higher priority and the more specific precision of the lot (an `fe`
- *    is a hazard where an idle `fa` is only regulated; on a boundary tap only
- *    one of the two owns the shared edge, the other is an interior hit);
- *  - firing today if EITHER says so (the area's schedule, the warning's
- *    firing days) — which also re-derives the area's own hazard promotion;
- *  - the folded warnings' ids in the payload, for `detail`.
- * Anything else is left exactly as it was: an area with no warning, a
- * warning with no area, a message naming no single area (no MRN), and a
- * group with two areas (nothing says which one a warning belongs to).
+ * firing-exercise warning (`fe`) becomes one hit, in the place of the first of
+ * them:
+ * - the area's id: the permanent one, so the entry, the panel's selection and
+ *   the highlight are the same before, during and after a warning;
+ * - the higher priority and the more specific precision of the lot (on a
+ *   boundary tap only one of the two owns the shared edge, the other is an
+ *   interior hit);
+ * - firing today if either says so, which also re-derives the area's own
+ *   hazard promotion;
+ * - the folded warnings' ids in the payload, for `detail`.
+ *
+ * Anything else is left as it was, including a group with two areas (nothing
+ * says which one a warning belongs to).
  */
 export function foldFiringHits(
   hits: readonly InfoHit[],
@@ -425,16 +411,14 @@ export function createNoticesProvider(deps: NoticesProviderDeps): NoticesProvide
       );
     },
 
-    /** B: a firing notice under the tap supersedes the chart's own entry for
-     * a firing practice area the tap merely fell inside. No key joins the
-     * two (OBJNAM "EK R 45" vs "EK R 45 Hevring", "No.14" vs "14 Hyby
-     * Faelled"; one charted area spans three notice areas), so this is by
-     * co-occurrence under one tap and deliberately NOT name-matched. Known
-     * imprecision: where ranges overlap, a charted area whose own range has
-     * no notice under the tap is hidden by a neighbour's notice. With no
-     * firing notice in the answer — overlay off, firing family off, snapshot
-     * not loaded, a stretch of a charted area no notice covers — the
-     * registry never calls this, and the chart entry stays. */
+    /**
+     * A firing notice under the tap supersedes the chart's own entry for a
+     * firing practice area the tap merely fell inside. No key joins the two
+     * (OBJNAM "EK R 45" vs "EK R 45 Hevring"; one charted area can span
+     * several notice areas), so this is by co-occurrence under one tap, not by
+     * name. Known imprecision: where ranges overlap, a charted area whose own
+     * range has no notice under the tap is hidden by a neighbour's notice.
+     */
     supersedes(own: readonly InfoHit[], others: readonly InfoHit[]): readonly InfoHit[] {
       return own.some(isFiringHit) ? others.filter(isChartedFiringInterior) : [];
     },

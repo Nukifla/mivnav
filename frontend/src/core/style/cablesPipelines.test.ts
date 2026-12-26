@@ -5,10 +5,9 @@ import { paletteColors, s52ColourToHex } from "./colors";
 import type { AddLayer, ChartLayer } from "./expr";
 import { DEFAULT_SETTINGS } from "./settings";
 
-// nsplrzus: CBLSUB/PIPSOL's `LC(...)` rows now draw the vendored
-// cable.svg/pipeline.svg line-pattern tiles instead of a plain dash —
-// CBLOHD/PIPOHD (never an LC row) and CBLSUB's own CATCBL=6 power-line row
-// (also never an LC row, despite the class) are unaffected.
+// CBLSUB/PIPSOL's `LC(...)` rows draw the cable.svg/pipeline.svg line-pattern
+// tiles; CBLOHD/PIPOHD and CBLSUB's own CATCBL=6 power-line row have no LC and
+// stay dashed or solid lines.
 
 function layersFor(sourceLayer: string): ChartLayer[] {
   const layers: ChartLayer[] = [];
@@ -47,7 +46,7 @@ describe("CBLSUB: pattern where lc is baked, plain dash where it isn't", () => {
     expect(evalPattern(pattern.paint!["line-pattern"], { bcol: "CHMGD" })).toBe(`cable,${chmgdHex}`);
   });
 
-  test("the dash layer filters on !has(lc) (the CATCBL=6 power-line row) and keeps the old dasharray", () => {
+  test("the dash layer filters on !has(lc) (the CATCBL=6 power-line row) and draws a dasharray", () => {
     const [, dash] = layersFor("CBLSUB");
     expect(dash.filter).toEqual([
       "all",
@@ -72,11 +71,10 @@ describe("PIPSOL: pattern colour follows bcol exactly like line-color already do
   });
 });
 
-// qsmmskwp: `line-width` on a line-pattern layer is the pattern's band HEIGHT
-// (MapLibre scales the image so its height matches the line width), not a pen
-// width. It used to be `bwid` — S-52's `SW1`, i.e. 1 — which squeezed the
-// whole 14.645x4 strip into a 3.7px repeat. Both pattern classes are pinned
-// together here so a future edit can't fix one and orphan the other.
+// `line-width` on a line-pattern layer is the pattern's band height (MapLibre
+// scales the image so its height matches the line width), not a pen width, so
+// it must not be `bwid` (S-52's `SW1`, i.e. 1), which would squeeze the pattern
+// to nothing. Both pattern classes are pinned together.
 describe("pattern band height is the pattern's own scale knob, never bwid", () => {
   test.each(["CBLSUB", "PIPSOL"] as const)("%s's pattern layer sizes the band, not the pen", (cls) => {
     const [pattern] = layersFor(cls);

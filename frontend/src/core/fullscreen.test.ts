@@ -1,16 +1,15 @@
 /**
- * The on-map fullscreen button's show/hide policy across launch contexts. Run
- * with `bun run test` — nothing here is reactive, but the rule is the rule.
+ * The on-map fullscreen button's show/hide policy across launch contexts.
  *
- * The button is a manual toggle, so it only earns its place where a manual
- * toggle both works and is wanted:
- *  - iOS Safari/PWA: no Fullscreen API → hidden (it draws edge-to-edge anyway).
- *  - Android installed PWA (manifest `display: fullscreen`, never entered via
- *    our own `requestFullscreen()`) → hidden, the toggle would be redundant.
- *  - Android browser tab / desktop, windowed → shown.
- *  - Entered fullscreen via this very button (Chrome also flips `display-mode:
- *    fullscreen` while `requestFullscreen()` is active) → still shown, so
- *    there's a way to exit.
+ * The button is a manual toggle, so it shows only where a manual toggle both
+ * works and is wanted:
+ * - iOS Safari/PWA: no Fullscreen API → hidden (it draws edge-to-edge anyway).
+ * - Android installed PWA (manifest `display: fullscreen`, never entered via
+ *   our own `requestFullscreen()`) → hidden, the toggle would be redundant.
+ * - Android browser tab / desktop, windowed → shown.
+ * - Entered fullscreen via this very button (Chrome also flips `display-mode:
+ *   fullscreen` while `requestFullscreen()` is active) → still shown, so
+ *   there's a way to exit.
  */
 
 import { describe, expect, test } from "bun:test";

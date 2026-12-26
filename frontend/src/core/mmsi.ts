@@ -1,6 +1,6 @@
-// What an MMSI says about who a station is and where it is from — the
-// country (MID) sits at a different offset per production, NOT always "the
-// first three digits". See docs/architecture/mmsi-grammar.md.
+// What an MMSI says about who a station is and where it is from — the country
+// (MID) sits at a different offset per production, not always "the first three
+// digits".
 
 import { MID_TO_COUNTRY } from "./midTable.generated";
 
@@ -33,9 +33,10 @@ export interface MmsiIdentity {
   country?: string;
 }
 
-/** The non-ship productions. Order is load-bearing at one place — `00`
- * (coast) must be tried before `0` (group of ships) — so sorted longest-
- * prefix-first below to enforce it rather than rely on it. */
+/**
+ * The non-ship productions. `00` (coast) must be tried before `0` (group of
+ * ships), so they are sorted longest-prefix-first below.
+ */
 const PREFIXES: readonly { prefix: string; kind: MmsiKind; midAt?: number }[] = [
   { prefix: "970", kind: "sart" },
   { prefix: "972", kind: "mob" },
@@ -54,9 +55,11 @@ const ORDERED = [...PREFIXES].sort((a, b) => b.prefix.length - a.prefix.length);
 /** Exactly nine digits. See `parseMmsi`. */
 const MMSI_RE = /^\d{9}$/;
 
-/** An MMSI, parsed — or `undefined` if it is not one. Strictly nine digits;
- * a shorter string is a number something has already damaged (e.g. a coast
- * station's leading zeroes stripped). See docs/architecture/mmsi-grammar.md. */
+/**
+ * An MMSI, parsed — or `undefined` if it is not one. Strictly nine digits; a
+ * shorter string is a number something has already damaged (e.g. a coast
+ * station's leading zeroes stripped).
+ */
 export function parseMmsi(mmsi: string): MmsiIdentity | undefined {
   if (!MMSI_RE.test(mmsi)) return undefined;
 
@@ -80,10 +83,11 @@ function identity(kind: MmsiKind, mid: string): MmsiIdentity {
   return country === undefined ? { kind, mid } : { kind, mid, country };
 }
 
-/** NOT collision targets: a fixed/charted object, so a CPA against it is
- * meaningless (an AtoN painted risk-red would be a lie). `sar-aircraft` is
- * deliberately absent — it moves, so it draws as a moving hull — but it is no
- * collision target either: see `isSarAircraft`. */
+/**
+ * Not collision targets: a fixed/charted object, so a CPA against it is
+ * meaningless. `sar-aircraft` is absent — it moves, so it draws as a moving
+ * hull — but it is no collision target either: see `isSarAircraft`.
+ */
 const NON_VESSEL_KINDS: ReadonlySet<MmsiKind> = new Set([
   "aton",
   "coast",
@@ -107,9 +111,11 @@ export function isSarAircraft(mmsi: string | undefined): boolean {
   return mmsi !== undefined && parseMmsi(mmsi)?.kind === "sar-aircraft";
 }
 
-/** The ITU's name, verbatim and deliberately UNPRETTIFIED — DO NOT trim the
- * parentheticals: `440 Korea (Republic of)` vs `445 Democratic People's
- * Republic of Korea` would collapse to the same name if stripped. */
+/**
+ * The ITU's name, verbatim: do not trim the parentheticals: `440 Korea
+ * (Republic of)` vs `445 Democratic People's Republic of Korea` would collapse
+ * to the same name if stripped.
+ */
 export function mmsiCountry(mmsi: string | undefined): string | undefined {
   return mmsi === undefined ? undefined : parseMmsi(mmsi)?.country;
 }

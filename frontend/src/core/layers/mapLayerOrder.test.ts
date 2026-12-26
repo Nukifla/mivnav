@@ -1,9 +1,8 @@
 /**
  * Putting the live map's layers in the fixed order.
- *
- *  (a) encGroupLayerIds: the metadata bucket, in stack order.
- *  (b) applyMapLayerOrder: the band is moved BELOW the anchor and own-ship is
- *      never touched — you never lose your own boat.
+ * - encGroupLayerIds: the metadata bucket, in stack order.
+ * - applyMapLayerOrder: the band is moved below the anchor and own-ship is
+ *   never touched, so it is never hidden.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -85,8 +84,8 @@ describe("(b) applyMapLayerOrder — the band goes below the anchor, own-ship st
     const order = ["enc:fills", "enc:aids", "satellite", "enc:soundings"];
     applyMapLayerOrder(map as unknown as MLMap, order, resolve(map), "ais-target");
     const ids = map.ids();
-    // Every band layer sits below the anchor; ais + own-ship stay on top, own-ship
-    // topmost — you never lose your own boat.
+    // Every band layer sits below the anchor; ais + own-ship stay on top,
+    // own-ship topmost.
     expect(ids[ids.length - 1]).toBe("own-ship");
     expect(ids[ids.length - 2]).toBe("ais-target");
     // Band order preserved beneath the anchor, in the requested sequence.

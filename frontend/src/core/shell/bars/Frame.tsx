@@ -2,9 +2,9 @@
 // part that slides out under the tabs beside it. Built once at full size; every
 // edge is a box that cuts, moved by transforms only.
 //
-//   strip   two nested boxes cut left and right, their lower end is the edge
-//   wide    always the full width, comes down out of a cut below the tabs
-//   content cut the same way, but as wide as the whole bar
+// strip two nested boxes cut left and right, their lower end is the edge
+// wide always the full width, comes down out of a cut below the tabs
+// content cut the same way, but as wide as the whole bar
 
 import { onMount, Show, type JSX, type ParentComponent } from "solid-js";
 import type { TrackStyle } from "../motion";

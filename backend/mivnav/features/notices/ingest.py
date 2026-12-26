@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""One notices dataset's update job — the generic :class:`IngestRunner`
-spine (one run at a time, poll-able status/progress/log, cooperative
-cancel) around :meth:`NoticesRuntime.pull`, so a notices dataset updates
-exactly like a POI or satellite dataset: from the dataset scheduler, the
-Datasets tab's Bake button, or ``POST /notices/refresh``.
+"""One notices dataset's update job — the generic :class:`IngestRunner` spine around
+:meth:`NoticesRuntime.pull`, started by the dataset scheduler, the Bake button or
+``POST /notices/refresh``.
 
 A failed or cancelled run leaves the dataset's previous snapshot exactly
 as it was (``pull`` writes it last, atomically) — the runner only reports

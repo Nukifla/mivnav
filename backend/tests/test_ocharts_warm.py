@@ -1,17 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Background overview-cell warming (mivnav.features.ocharts.warm).
 
-The one thing warming must never do is take the daemon's single FIFO away
-from a user who is looking at the chart: a background decode that lands
-mid-pan is worse than no prefetch at all. So most of what is pinned here is
-about *not* warming.
+Warming must never take the daemon's single FIFO away from a user who is looking at the
+chart, so most tests here are about not warming.
 
-A fake service stands in for the real one: the decode is the thing under
-test's only side effect, so making it a countable, blockable function is
-what turns "does it starve a request" into an assertion instead of a
-stopwatch. The real service's own end is one method (`load_cell`) and one
-call site (`tile` -> `note_request`), tested in test_ocharts_serving.py.
-"""
+A fake service stands in for the real one, with a decode that can be counted and
+blocked. The real service's end is tested in test_ocharts_serving.py. """
 
 from __future__ import annotations
 
@@ -113,13 +107,10 @@ def warmer(svc):
 
 
 def test_warms_only_the_overview_cells_coarsest_first(svc, warmer) -> None:
-    """The plan is the cells that serve an overview tile after
-    WARM_DETAIL_HEADROOM — few, big and shared by every overview viewport.
-    The 355 harbour plans of a national set are none of those things: they
-    are asked for one at a time, and warming them would evict what everything
-    needs. The warm criterion is deliberately tighter than serving's (which
-    is now 6): a native-16 harbour plan may legally draw a z10 tile
-    overzoomed-out, but 16-4=12 > OVERVIEW_ZOOM=10, so it is not warmed."""
+    """The plan is the cells that serve an overview tile after WARM_DETAIL_HEADROOM:
+    few, big and shared by every overview viewport. The headroom is tighter than
+    serving's: a native-16 harbour plan is not warmed (16-4=12 > OVERVIEW_ZOOM=10),
+    though it may draw a z10 tile when asked."""
     warmer.start()
     assert _until(lambda: warmer.state == "warm"), warmer.state
     # coarsest first: an interrupted sweep has still bought the widest reach
@@ -127,17 +118,15 @@ def test_warms_only_the_overview_cells_coarsest_first(svc, warmer) -> None:
 
 
 def test_warmed_cells_are_not_re_decoded(svc, warmer) -> None:
-    """Sweeps are cheap: a cell the cache already holds costs a dict lookup,
-    not a decode. Without this the sweep is a treadmill."""
+    """A cell the cache already holds costs a dict lookup, not a decode."""
     warmer.start()
     assert _until(lambda: warmer.sweeps >= 4)
     assert svc.loaded == ["GEN", "COAST", "APPR"]  # once each, over 4+ sweeps
 
 
 def test_sweep_keeps_overview_cells_at_the_mru_end(svc, warmer) -> None:
-    """Recency in the cell LRU is otherwise driven entirely by what the user
-    last looked at, so an afternoon of harbour panning would evict exactly
-    the cells that took longest to build. Re-touching them is free."""
+    """The cell LRU follows what the user last looked at, so a long session at harbour
+    zoom would evict the cells that took longest to build. Sweeps re-touch them."""
     warmer.start()
     assert _until(lambda: warmer.state == "warm")
     svc.cells.get(("other",), lambda: ("x", 10))  # a user request, now MRU
@@ -147,9 +136,8 @@ def test_sweep_keeps_overview_cells_at_the_mru_end(svc, warmer) -> None:
 
 
 def test_a_failing_cell_is_counted_and_not_retried(svc, warmer) -> None:
-    """Per-cell isolation, like the header scan: one broken cell must not
-    stop the sweep, and the LRU's error memoization must not be defeated by
-    a warmer that retries it every 60 s."""
+    """One broken cell must not stop the sweep, and the warmer must not retry it every
+    60 s."""
     svc.fail = {"COAST"}
     warmer.start()
     assert _until(lambda: warmer.sweeps >= 4)
@@ -168,8 +156,8 @@ def test_nothing_to_warm_is_a_state_not_a_crash(warmer) -> None:
 
 
 def test_a_stream_of_requests_stops_the_warmer_dead(svc) -> None:
-    """The central guarantee. While the user is panning, MapLibre fires
-    tiles continuously; no warm decode may start in that window."""
+    """While the user is panning, MapLibre asks for tiles continuously; no warm decode
+    may start in that window."""
     w = CellWarmer(svc, idle_grace=0.2, sweep_interval=0.01, startup_grace=0.0)
     try:
         w.start()
@@ -188,9 +176,8 @@ def test_a_stream_of_requests_stops_the_warmer_dead(svc) -> None:
 
 
 def test_one_request_stops_the_rest_of_the_sweep(svc) -> None:
-    """The idle check is re-made before *each* decode, not once per sweep.
-    Otherwise a request arriving during a 36-cell warm would queue behind
-    all 36 — ~15 s on a Pi — instead of behind the one already running."""
+    """The idle check is repeated before each decode, not once per sweep. Otherwise a
+    request arriving mid-sweep would queue behind every cell still to be warmed."""
     svc.gate = threading.Event()
     w = CellWarmer(svc, idle_grace=0.05, sweep_interval=0.01, startup_grace=0.0)
     try:
@@ -209,9 +196,8 @@ def test_one_request_stops_the_rest_of_the_sweep(svc) -> None:
 
 
 def test_note_request_takes_no_lock_the_warmer_holds(svc) -> None:
-    """`note_request` is on the tile path of every request, hit or miss. It
-    must be incapable of blocking one — including behind a decode this
-    warmer is in the middle of."""
+    """`note_request` is on the path of every tile request, so it must never block, not
+    even behind a decode the warmer is running."""
     svc.gate = threading.Event()
     w = CellWarmer(svc, **FAST)
     try:
@@ -228,10 +214,8 @@ def test_note_request_takes_no_lock_the_warmer_holds(svc) -> None:
 
 
 def test_a_request_for_a_warming_cell_joins_it(svc) -> None:
-    """The warmer is not privileged and takes no separate path: it goes
-    through the same SingleFlightLRU as a request. So a request that wants
-    the cell being warmed waits on that decode rather than queueing a second
-    one behind it — the collision case is a win, not a cost."""
+    """The warmer goes through the same SingleFlightLRU as a request, so a request for
+    the cell being warmed waits on that decode rather than queueing a second one."""
     svc.gate = threading.Event()
     w = CellWarmer(svc, **FAST)
     try:
@@ -255,10 +239,9 @@ def test_a_request_for_a_warming_cell_joins_it(svc) -> None:
 
 
 def test_a_plan_that_does_not_fit_stops_rather_than_churns(svc) -> None:
-    """If the overview cells cannot be resident at once, warming them is a
-    decode treadmill: warm A, warm B evicting A, find A cold, forever. On a
-    Pi that is pure CPU burn, and the thrashing hurts real requests too. The
-    warmer notices that it evicted itself and stops."""
+    """If the overview cells don't all fit in the cache, warming them would never end:
+    warm A, warm B evicting A, find A cold. The warmer notices that it evicted itself
+    and stops."""
     svc.cells = SingleFlightLRU(100)
     svc.sizes = {"GEN": 80, "COAST": 80, "APPR": 80}
     w = CellWarmer(svc, **FAST)
@@ -273,9 +256,8 @@ def test_a_plan_that_does_not_fit_stops_rather_than_churns(svc) -> None:
 
 
 def test_a_full_cache_from_real_use_is_not_mistaken_for_oversized(svc) -> None:
-    """The verdict is only for a plan that evicts *itself* during one sweep.
-    A user session big enough to push an overview cell out is the LRU doing
-    its job, and the next sweep simply warms it back."""
+    """That verdict is only for a plan that evicts itself during one sweep. When a user
+    session pushes an overview cell out, the next sweep warms it back."""
     w = CellWarmer(svc, **FAST)
     try:
         w.start()
@@ -318,14 +300,9 @@ def test_disabled_service_has_no_warmer(tmp_path: Path) -> None:
 
 
 def test_a_single_slow_request_is_not_overtaken_mid_flight(svc) -> None:
-    """The hole a bare timestamp leaves, and the reason for the in-flight
-    counter. The first cold tile takes ~1.6 s — it starts oexserverd — which
-    is longer than the idle grace, so a grace measured from its *arrival*
-    expires while the request is still running and the warmer takes the
-    daemon out from under the one request that most needs it. Measured live
-    against a real backend before the counter existed: exactly one cell was
-    warmed during a 5.6 s cold pan; zero after.
-    """
+    """The first cold tile can take longer than the idle grace, because it starts
+    oexserverd. A grace measured from its arrival would expire while it is still
+    running, so the warmer also counts requests in flight. """
     w = CellWarmer(svc, idle_grace=0.05, sweep_interval=0.01, startup_grace=0.0)
     try:
         w.start()
@@ -340,11 +317,9 @@ def test_a_single_slow_request_is_not_overtaken_mid_flight(svc) -> None:
 
 
 def test_the_startup_grace_covers_the_first_requests_head_start(svc) -> None:
-    """A cold start does ~1.3 s of daemon work (the 391-cell header scan)
-    before the first request reaches `tile()` and starts marking itself in
-    flight, so the in-flight counter cannot see it. The startup grace is
-    what stops the warmer stepping into that hole — measured live: exactly
-    one cell warmed during a cold pan without it, zero with it."""
+    """A cold start does over a second of daemon work (the header scan) before the first
+    request reaches `tile()`, which the in-flight counter cannot see. The startup grace
+    covers that gap."""
     w = CellWarmer(svc, idle_grace=0.01, sweep_interval=0.01, startup_grace=0.4)
     try:
         w.start()
@@ -410,8 +385,7 @@ def test_planning_stops_at_shutdown(monkeypatch) -> None:
 
 
 def test_an_oversized_plan_still_reaches_the_pre_render(svc) -> None:
-    """Oversized ends the overview warming, not the disk pre-render: with a
-    large chart library the pre-render is what makes zooming out fast."""
+    """An oversized plan ends the overview warming, not the disk pre-render."""
     svc.cells = SingleFlightLRU(100)
     svc.sizes = {"GEN": 80, "COAST": 80, "APPR": 80}
     w = CellWarmer(svc, **FAST)

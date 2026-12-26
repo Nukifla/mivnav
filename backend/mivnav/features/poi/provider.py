@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``poi`` feature's ``/providers`` descriptor.
-
-See docs/architecture/poi-data-provider.md for the Feature-inversion
-history and the dataset-id/filename invariant ``_poi_runner_factory`` keeps.
-"""
+"""The ``poi`` feature's ``/providers`` descriptor."""
 
 from __future__ import annotations
 
@@ -27,16 +23,14 @@ from mivnav.features.poi.sources import (
 from mivnav.features.poi.store import PoiStore
 
 class PoiDatasetParams(BaseModel):
-    """A POI dataset's ``params``: whatever its implementation's plugin
-    source declares (:attr:`PoiSource.params_model`). An OpenStreetMap
-    (overpass) dataset takes none — region comes from ``region_id`` and the
-    Overpass knobs are provider-level config — so it must carry none; a
-    stray/typo'd key errors instead of being silently ignored.
+    """A POI dataset's ``params``: whatever its implementation declares
+    (:attr:`PoiSource.params_model`). An OpenStreetMap (overpass) dataset takes
+    none, so a stray key errors instead of being silently ignored.
 
-    The implementation lives on the owning ``DatasetConfig``, not in params,
-    so it arrives as validation CONTEXT (:func:`~mivnav.feature.params_context`),
-    as for weather's ``domains``. The validated source model is kept on
-    :attr:`source_params`."""
+    The implementation lives on the owning ``DatasetConfig``, so it arrives as
+    validation context (:func:`~mivnav.feature.params_context`). The validated
+    source model is kept on :attr:`source_params`.
+    """
 
     model_config = ConfigDict(extra="allow")
 
@@ -68,19 +62,15 @@ class PoiDatasetParams(BaseModel):
 
 def _make_runner_factory(runtime: PoiRuntime) -> Callable[[Path], PoiIngestRunner]:
     def _poi_runner_factory(dataset_dir: Path) -> PoiIngestRunner:
-        """Bakes directly into ``dataset_dir`` (``data_root/poi/<dataset
-        id>``), passing ``dataset_dir.name`` through as ``dataset_id`` so the
-        runner writes ``<dataset_id>.pmtiles`` — without this the id and
-        filename could drift and the dataset would bake but never appear in
-        ``GET /poi/catalog`` (bug wptyyquu). See
-        docs/architecture/poi-data-provider.md.
+        """Bakes directly into ``dataset_dir`` (``data_root/poi/<dataset id>``),
+        passing its name as ``dataset_id`` so the runner writes
+        ``<dataset_id>.pmtiles``, the name ``GET /poi/catalog`` looks for.
 
-        The live ``poi`` config slice (Overpass URL, zooms)
-        and the shared search index come from ``runtime`` — without them a
-        generic-path bake would silently use ``PoiConfig()`` defaults and
-        never feed place-name search. ``on_published`` invalidates the store
-        ``/poi/catalog`` serves from (the provider root, not this dataset's
-        own directory), so a finished bake is visible at once."""
+        The live ``poi`` config slice and the shared search index come from
+        ``runtime``. ``on_published`` invalidates the store ``/poi/catalog`` serves
+        from (the provider root, not this dataset's own directory), so a finished
+        bake is visible at once.
+        """
         return PoiIngestRunner(
             PoiStore(dataset_dir),
             poi_config=runtime.poi_config,
@@ -99,16 +89,12 @@ def _poi_trigger(
     params: BaseModel | None,
     implementation: str | None = None,
 ) -> None:
-    """Generic ``POST /datasets/{id}/ingest`` trigger: translates the
-    dataset's resolved :class:`Region` into ``ingest``'s ``bbox`` XOR
-    ``country`` call, plus which implementation bakes it. A bbox region also
-    passes its individual ``bboxes`` — a source that culls a bigger download
-    can test each box and drop the gaps between them, where Overpass fetches
-    (and keeps) the one enclosing box.
-
-    The region's display name goes along too (``name``): the explicit
-    ``bbox`` alone carries none, so without it a bbox region baked from the
-    Datasets tab showed up as "Custom" in the catalog and progress."""
+    """Generic ``POST /datasets/{id}/ingest`` trigger: translates the dataset's
+    resolved :class:`Region` into ``ingest``'s ``bbox`` XOR ``country`` call, plus
+    which implementation bakes it. A bbox region also passes its individual
+    ``bboxes``, so a source that culls a bigger download can drop the gaps between
+    them, and its display name, since a ``bbox`` alone carries none.
+    """
     if region is None:
         raise ValueError("a POI dataset needs a region_id naming a Config.regions entry")
     impl = resolve_implementation(implementation)
@@ -128,10 +114,10 @@ def _poi_trigger(
 
 
 def poi_data_provider(config: Config, runtime: PoiRuntime) -> DataProvider:
-    """The OSM-POI overlay module (``data_root/poi``): a pre-baked PMTiles
-    source using the chart store's policy — no backend byte-cache,
-    ``cache=None``, a rate-limited ``sequence-rescan``. See
-    docs/architecture/poi-data-provider.md."""
+    """The OSM-POI overlay module (``data_root/poi``): a pre-baked PMTiles source
+    with the chart store's policy, no backend byte cache and a rate-limited
+    ``sequence-rescan``.
+    """
     store = runtime.store()
 
     def stats() -> dict:
@@ -144,8 +130,8 @@ def poi_data_provider(config: Config, runtime: PoiRuntime) -> DataProvider:
     return DataProvider(
         id="poi",
         label="POI (points of interest)",
-        # What the dataset list shows per backing source, so a plugin's set
-        # and an OpenStreetMap set of the same region are told apart at a glance.
+        # So two sets of the same region from different sources can be told apart in
+        # the dataset list.
         implementation_labels=implementation_labels(),
         default_implementation=DEFAULT_IMPLEMENTATION,
         kind="tiled",

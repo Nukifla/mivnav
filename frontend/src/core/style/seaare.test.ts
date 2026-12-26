@@ -1,21 +1,15 @@
 /**
- * SEAARE — the chart's named bay/sound/channel/river labels.
- *
- * Nothing drew this class at all before jt kysxzvxq, on the stated grounds
- * that the names never reached the tiles. They do: `mvt_golden.rs`'s
- * `golden_seaare_keeps_its_name_and_gets_one_label_point` pins OBJNAM
- * surviving the tiler, so this is purely a style layer.
- *
- * What these pin:
- *  (a) the layer exists in the generated style for EVERY theme, and reads
- *      `coalesce(NOBJNM, OBJNAM)` like the reference's `label-sea`;
- *  (b) it takes the theme's italic role where the theme has one (paper2) and
- *      falls back to upright TEXT_FONT where it does not (day) — the label is
- *      the chart feature, the italic is only its styling;
- *  (c) it draws on Point geometry only — the genuine Point primitive and
- *      chartcore's synthetic label point — never the polygon, which MapLibre
- *      would label once per clipped tile;
- *  (d) the colour is the S-52 CHBLK token, not the reference's frozen `#333`.
+ * SEAARE: the chart's named bay/sound/channel/river labels. `mvt_golden.rs`'s
+ * `golden_seaare_keeps_its_name_and_gets_one_label_point` pins the name
+ * reaching the tiles; this pins the style layer:
+ * - it exists for every theme and reads `coalesce(NOBJNM, OBJNAM)` like the
+ *   reference's `label-sea`;
+ * - it takes the theme's italic where there is one (paper2) and upright
+ *   TEXT_FONT where not (day);
+ * - it draws on Point geometry only (the genuine Point primitive and
+ *   chartcore's synthetic label point), never the polygon, which MapLibre would
+ *   label once per clipped tile;
+ * - the colour is the S-52 CHBLK token, not the reference's fixed `#333`.
  */
 
 import { describe, expect, test } from "bun:test";

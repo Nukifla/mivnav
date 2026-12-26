@@ -1,6 +1,6 @@
-// Two-slice port of `CS(LNDMRK01)` (see derive/lndmrk.rs's module doc for the
-// RCID reasoning). Area/Line share one boundary colour pick, unlike
-// aidsHazards.ts's MARCUL/FERYRT split; OBJNAM label only on Point/Area, never Line.
+// Port of `CS(LNDMRK01)` (see derive/lndmrk.rs's module doc). Area and Line
+// share one boundary colour pick, unlike aidsHazards.ts's MARCUL/FERYRT split;
+// the OBJNAM label is on Point/Area only, never Line.
 
 import type { ExpressionSpecification } from "maplibre-gl";
 import { LAND_FEATURE_WASH_OPACITY, point, poly, PRIO, TEXT_FONT, type AddLayer } from "./expr";
@@ -17,8 +17,8 @@ export function lndmrkAreaLayers(add: AddLayer, source: string, settings: ChartS
     type: "fill",
     filter: poly,
     // A wash under `showOsmOnLand` (expr.ts's LAND_FEATURE_WASH_OPACITY,
-    // lighter than LNDARE's): opaque, a cemetery or park-sized landmark
-    // buries the basemap the setting exists to reveal.
+    // lighter than LNDARE's): opaque, a cemetery or park-sized landmark hides
+    // the basemap.
     paint: { "fill-color": C.CHBRN, "fill-opacity": settings.showOsmOnLand ? LAND_FEATURE_WASH_OPACITY : 1 },
   });
   add(PRIO.LNDMRK_BOUNDARY, "LNDMRK", {
@@ -49,8 +49,8 @@ export function lndmrkSymbolLayers(add: AddLayer, source: string, settings: Char
     layout: {
       "text-field": ["get", "txt"],
       "text-size": 11,
-      // Upright, deliberately, unlike SEAARE/ATON's italic: land features read
-      // upright, water/hydrographic names italic, as on paper charts.
+      // Upright, unlike SEAARE/ATON's italic: land features read upright, water
+      // names italic, as on paper charts.
       "text-font": themeFonts(settings.palette).upright ?? TEXT_FONT,
       "text-offset": [1, 0.6],
       "text-optional": true,

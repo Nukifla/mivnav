@@ -1,8 +1,8 @@
 // The MOB button, on screen in every mode, never suppressed by a solo mode.
-// Only a phone's open dashboard, which hides the chart, puts it away (user,
-// 2026-12-24). A tap arms, a second one within `ARM_MS` raises. While a
-// MOB is up the button stays and shows how long ago; a tap brings boat and
-// mark into view, it never clears.
+// Only a phone's open dashboard, which hides the chart, puts it away. A tap
+// arms, a second one within `ARM_MS` raises. While a MOB is up the button
+// stays and shows how long ago; a tap brings boat and mark into view, it never
+// clears.
 //
 // Range, Steer and Clear are the alarm bar's in the new dashboard. The old one
 // has no bars, so there they stand on a card over the button.

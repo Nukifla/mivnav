@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The boat's one SignalK connection: exactly one upstream socket per boat,
-independent of clients coming and going, and independent of the chart
-service's own event loop (a hung SignalK box is a thread parked in a retry
-sleep, nothing else). Absence (`url=None`) and unreachability are both live
-states, not errors. See docs/architecture/signalk-service-backend.md.
+"""The boat's one SignalK connection: one upstream socket, independent of clients
+coming and going and of the event loop that serves charts.
+
+No SignalK (`url=None`) and an unreachable one are both live states, not errors.
 """
 
 from __future__ import annotations
@@ -56,9 +55,9 @@ class WireSnapshot(dict[str, Any]):
         return self._text
 
 
-#: Extra snapshot keys computed FROM the snapshot — the collision assessment
-#: (:func:`mivnav.collision.assess.assess`). Runs under the service lock on
-#: every snapshot, so it must be pure and cheap.
+#: Extra snapshot keys computed from the snapshot, such as the collision assessment
+#: (:func:`mivnav.collision.assess.assess`). Runs under the service lock on every
+#: snapshot, so it must be pure and cheap.
 Extend = Callable[[Snapshot], dict[str, Any]]
 #: Called with a snapshot, or with ``None`` when the service closes. Runs
 #: on the service thread and must not block — see the router, which only
@@ -83,9 +82,8 @@ ANCHORED_FIRST_FIX_S = 60.0
 #: How often to ask again whether the anchoralarm plugin is on, until it is.
 PLUGIN_RETRY_S = 30.0
 
-#: Curated, not `{"path": "*"}` (costs Pi CPU parsing/discarding unused
-#: paths) — see docs/architecture/signalk-service-backend.md for the
-#: wildcarding and dialect-disagreement rationale.
+#: Curated, not `{"path": "*"}`, which would cost CPU parsing unused paths. Where
+#: two dialects exist for one value, both are asked for.
 SUBSCRIPTION = {
     "context": "vessels.*",
     "subscribe": [
@@ -112,8 +110,8 @@ SUBSCRIPTION = {
         # `navigation.maneuver` is taken too in case a transport is right.
         {"path": "navigation.specialManeuver"},
         {"path": "navigation.maneuver"},
-        # Read side of route.client's v2 Course API writes; both v2 and
-        # legacy `courseGreatCircle.*` paths (see signalk-service-backend.md).
+        # Read side of route.client's v2 Course API writes; both v2 and legacy
+        # `courseGreatCircle.*` paths.
         {"path": "navigation.course.nextPoint.position"},
         {"path": "navigation.course.previousPoint.position"},
         # A cleared course is `nextPoint: null` on the point itself (v2).
@@ -121,14 +119,14 @@ SUBSCRIPTION = {
         {"path": "navigation.course.previousPoint"},
         {"path": "navigation.courseGreatCircle.nextPoint.position"},
         {"path": "navigation.courseGreatCircle.previousPoint.position"},
-        # The course-provider plugin's own arrival notifications
-        # (#yprzuqtt); route.watcher reacts to either becoming active.
+        # The course-provider plugin's own arrival notifications; route.watcher
+        # reacts to either becoming active.
         {"path": "notifications.navigation.course.arrivalCircleEntered"},
         {"path": "notifications.navigation.course.perpendicularPassed"},
-        # The anchoralarm plugin is the anchor watcher (anchor.md); we
-        # show its state and alarm. Source-filtered in `signalk.anchor`.
-        # Named leaves, not `navigation.anchor.*`: while watching the plugin
-        # also streams apparentBearing/distanceFromBow/meta at 1 Hz, unread.
+        # The anchoralarm plugin is the anchor watcher; we show its state and alarm.
+        # Source-filtered in `signalk.anchor`. Named leaves, not
+        # `navigation.anchor.*`: while watching, the plugin also streams values we
+        # do not read at 1 Hz.
         {"path": "navigation.anchor.position"},
         {"path": "navigation.anchor.maxRadius"},
         {"path": "navigation.anchor.currentRadius"},
@@ -147,8 +145,8 @@ SUBSCRIPTION = {
         # Man overboard — ours (re-raised/cleared by mivnav.features.mob)
         # and anyone else's (an MFD's MOB key), shown on every screen.
         {"path": "notifications.mob"},
-        # Verified against signalk-server 2.30.0 + pypilot-sk; named exactly
-        # since the Autopilot API specifies these leaves.
+        # Named exactly, since the Autopilot API specifies these leaves (checked
+        # with signalk-server 2.30.0 and pypilot-sk).
         {"path": "steering.autopilot.state"},
         {"path": "steering.autopilot.mode"},
         {"path": "steering.autopilot.engaged"},
@@ -255,10 +253,11 @@ class SignalKService:
             return self._snapshot_locked()
 
     def search_targets(self, query: str = "") -> list[dict[str, Any]]:
-        """AIS targets matching ``query`` (name/MMSI substring), or all when
-        empty. Deliberately NOT baked into the shared search index: a
-        target's position changes every publish interval, so indexing it
-        would mean rewriting SQLite rows at AIS traffic rate."""
+        """AIS targets matching ``query`` (name/MMSI substring), or all when empty. Not
+        baked into the shared search index: a target's position changes every
+        publish interval, so indexing it would mean rewriting SQLite rows at AIS
+        traffic rate.
+        """
         q = query.strip().lower()
         with self._lock:
             targets = self._tracker.snapshot(time.time(), self._stale_ttl)["targets"]

@@ -1,12 +1,8 @@
 /**
- * Area interiors are tap targets (user: "if a area is drawn then clicking
- * anywhere in that area should show it in the list, maybe not first but it
- * should be there").
- *
- * The invariant is pinned over the WHOLE generated style, by evaluating the
- * style's real filters with MapLibre's own filter compiler — not by naming
- * the classes that were broken (RESARE & co.), because the failure to guard
- * against is the NEXT outline-only class someone adds.
+ * Area interiors are tap targets: a tap anywhere inside a drawn area lists it.
+ * Checked over the whole generated style, by evaluating its filters with
+ * MapLibre's own filter compiler, rather than for a list of classes, so a new
+ * outline-only class is covered too.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -32,8 +28,10 @@ import { DEFAULT_SETTINGS, type ChartSettings } from "./settings";
 (globalThis as { location?: unknown }).location = { origin: "http://localhost" };
 const { chartSetLayers, styledSourceLayers } = await import("./chartStyle");
 
-/** A set advertising every class the generator styles — so every layer the
- * generator can emit, it does. */
+/**
+ * A set advertising every class the generator styles, so it emits every layer
+ * it can.
+ */
 const everything: ChartSet = {
   id: "all",
   name: "everything",
@@ -62,8 +60,10 @@ function passes(l: LayerSpecification, type: number, props: Record<string, unkno
   return featureFilter(filter as never).filter({ zoom } as never, { type, properties: props } as never);
 }
 
-/** Attributes any chart layer's filter keys "is this drawn" on. Each is tried
- * alone, plus none and all — enough to flip every `has`/`==` gate both ways. */
+/**
+ * Attributes any chart layer's filter keys "is this drawn" on. Each is tried
+ * alone, plus none and all: enough to flip every `has`/`==` gate both ways.
+ */
 const GATE_PROPS: Record<string, unknown> = {
   sym: "x", sym_cs: "x", sym_s: "x", sym_pos: "x", sym_star: "x", sym_extra: "x",
   txt: "x", lc: "x", litdsn: "x", OBJNAM: "x", NOBJNM: "x", snd: true, fill: "chbrn",
@@ -75,8 +75,10 @@ const PROP_CASES: Record<string, unknown>[] = [
   ...Object.entries(GATE_PROPS).map(([k, v]) => ({ [k]: v })),
 ];
 
-/** Is a polygon of `cls` DRAWN by this style — filled, stroked, a symbol
- * placed on it, or (label-point classes) a symbol on its derived Point? */
+/**
+ * Is a polygon of `cls` drawn by this style: filled, stroked, a symbol placed
+ * on it, or (label-point classes) a symbol on its derived Point?
+ */
 function drawn(layers: LayerSpecification[], cls: string, props: Record<string, unknown>, zoom = 16) {
   return layers.some((l) => {
     if (sourceLayerOf(l) !== cls || !visible(l) || isAreaHitLayerId(l.id)) return false;
@@ -89,8 +91,10 @@ function drawn(layers: LayerSpecification[], cls: string, props: Record<string, 
   });
 }
 
-/** Does a tap INSIDE a polygon of `cls` hit something — any visible fill
- * (real paint or the invisible tap target) that admits the polygon? */
+/**
+ * Does a tap inside a polygon of `cls` hit something: any visible fill (real
+ * paint or the invisible tap target) that admits the polygon?
+ */
 function interiorHittable(
   layers: LayerSpecification[],
   cls: string,
@@ -122,7 +126,7 @@ const SETTINGS_CASES: [string, ChartSettings][] = [
   ["lights + text off", { ...DEFAULT_SETTINGS, showLights: false, showText: false }],
 ];
 
-describe("THE invariant: a drawn chart area answers a tap anywhere inside it", () => {
+describe("a drawn chart area answers a tap anywhere inside it", () => {
   for (const [name, settings] of SETTINGS_CASES) {
     test(`drawn ⇔ interior-hittable, every styled class (${name})`, () => {
       const layers = layersFor(settings);
@@ -135,8 +139,8 @@ describe("THE invariant: a drawn chart area answers a tap anywhere inside it", (
         for (const props of PROP_CASES) {
           const d = drawn(layers, cls, props);
           const h = interiorHittable(layers, cls, props);
-          // d && !h: the reported bug (drawn, interior dead).
-          // !d && h: a phantom — an area nothing draws would answer a tap.
+          // d && !h: drawn, but its interior doesn't answer. !d && h: an area
+          // nothing draws would answer a tap.
           if (d !== h) broken.push(`${cls} ${JSON.stringify(props)}: drawn=${d} hittable=${h}`);
         }
       }
@@ -154,14 +158,14 @@ describe("THE invariant: a drawn chart area answers a tap anywhere inside it", (
       const h = interiorHittable(layers, cls, props, 8);
       expect(`${cls} z8 drawn=${d} hittable=${h}`).toBe(`${cls} z8 drawn=${d} hittable=${d}`);
     }
-    // and the reported class really does gate, rather than vacuously agreeing
+    // and RESARE really does gate, rather than vacuously agreeing
     expect(interiorHittable(layers, "RESARE", props, 16)).toBe(true);
     expect(interiorHittable(layers, "RESARE", props, 8)).toBe(false);
   });
 
   test("no chart layer uses geometry-type in a way the derivation cannot resolve", () => {
-    // foldGeometryType treats such a layer as drawing nothing; this is the
-    // gate that makes adding one a red test instead of a dead interior.
+    // foldGeometryType treats such a layer as drawing nothing, so adding one
+    // must fail here.
     const offenders = layersFor()
       .filter((l) => hasUnfoldableGeometryType((l as { filter?: Expr }).filter))
       .map((l) => l.id);
@@ -169,7 +173,7 @@ describe("THE invariant: a drawn chart area answers a tap anywhere inside it", (
   });
 });
 
-describe("the reported case and its neighbours", () => {
+describe("boundary-only and symbol-only classes", () => {
   const layers = layersFor();
   const hitFor = (cls: string) =>
     layers.find((l) => l.id === `chart-all-${cls.toLowerCase()}${AREA_HIT_SUFFIX}`);
@@ -178,7 +182,7 @@ describe("the reported case and its neighbours", () => {
     const hit = hitFor("RESARE")!;
     expect(hit).toBeDefined();
     expect(hit.type).toBe("fill");
-    // Opacity 0, NOT visibility none: MapLibre hit-tests geometry, not alpha.
+    // Opacity 0, not visibility none: MapLibre hit-tests geometry, not alpha.
     expect((hit as { paint: Record<string, unknown> }).paint).toEqual({ "fill-opacity": 0 });
     expect(visible(hit)).toBe(true);
     expect(passes(hit, POLYGON, {})).toBe(true);
@@ -222,8 +226,8 @@ describe("the reported case and its neighbours", () => {
     const hit = hitFor("TSSLPT")!;
     expect(passes(hit, POLYGON, { sym: "TSS-arrow" })).toBe(true);
     expect(passes(hit, POLYGON, {})).toBe(false);
-    // M_NSYS: area-only, drawn only where chartcore baked a `sym_s` — on the
-    // real DK set none of 1026 polygons carry one, so none may answer.
+    // M_NSYS: area-only, drawn only where chartcore baked a `sym_s`, so one
+    // without it must not answer.
     expect(interiorHittable(layers, "M_NSYS", {})).toBe(false);
   });
 

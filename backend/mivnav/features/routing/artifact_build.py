@@ -1,79 +1,25 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The background job that builds one chart set's ``.mivnav`` routing
-artifact, or its routing mesh, in a child process.
+"""The background job that builds one chart set's ``.mivnav`` routing artifact, or
+its routing mesh, in a child process. ``RoutingConfig.engine`` decides which.
 
-Which of the two follows ``RoutingConfig.engine``: only what the chosen
-router reads is built. A mesh goes through everything below — child,
-daemon loan, memory and disk checks, watchdog, sealing, clean-up — with
-its own estimate (:class:`MeshEstimate`) and its own report numbers.
+Started by ``POST /routing/mivnav/build`` or by the idle-time auto-build
+(:mod:`.autobuild`), never as part of a chart install. Every number of chartcore's
+build report goes on the polled status (:class:`JobStatus`): they are the only
+evidence that the build saw the charts it should have.
 
-**Triggers.** ``POST /routing/mivnav/build``, and the idle-time
-auto-build (:mod:`.autobuild`, ``RoutingConfig.artifact_auto_build``)
-for a set with no current artifact, soon after a chart download or update.
-Never part of the install itself: the scheduler waits for it to finish,
-until no route has been asked for in a while and nothing else builds, and
-the memory checks below can refuse it.
+The child (:mod:`.build_child`) works in bounded memory: chartcore spills the grid
+to sealed scratch files and keeps its working sets within ``memory_budget_bytes``.
+:meth:`MivnavBuildRunner.build` picks that budget from the memory there is
+(:mod:`.memguard`) and refuses when even the floor does not fit, or the disk cannot
+take the spill. A watchdog kills the child when memory runs low; cancel kills it
+too.
 
-**The report is the point.** ``chartcore.mivnav_build_artifact`` hands
-back §20's record per run — tile counts, tiles per resolution rung,
-blocked/no-coverage/charted-depth cell counts — and those numbers are the
-only evidence that the build saw the charts it should have (CLAUDE.md's
-``#TSSLPT-OVERSCALE``: a build that ran over zero cells looks like one
-that worked unless something says what it saw). Every number goes on the
-polled status (:class:`JobStatus`), on the ingest job spine
-(:class:`mivnav.ingest.runner.IngestRunner`).
-
-**In a child process** (:mod:`.build_child`, ``python -I``), in bounded
-memory: chartcore spills the grid to sealed scratch files beside the
-artifact (~6 B per grid cell of disk) and keeps its working sets within
-``memory_budget_bytes`` (64 MiB floor, 512 MiB default), so the peak is
-the decoded cells plus the budget plus ~nothing per cell, not the old
-~9 B per grid cell (~10 GB for DK, which OOM-killed the server on
-2026-11-23). Then:
-
-- the child sets its ``oom_score_adj`` to 1000, so a kernel or cgroup
-  OOM kills the build, not the server;
-- before the build, :meth:`MivnavBuildRunner.build` picks the working
-  budget from what memory there is (:mod:`.memguard`: ``MemAvailable``
-  and the service cgroup's headroom against ``memory.max``/
-  ``memory.high``, less what the server measurably needs for a route;
-  swap never counts — the service runs with ``MemorySwapMax=0``), with
-  ``chartcore.mivnav_build_estimate``. It refuses only when even the
-  floor budget does not fit, or the disk cannot take the scratch spill
-  and the new file. After the decode the budget is chosen again from the
-  memory left, and handed to the child;
-- a watchdog thread kills the child when available memory falls below
-  :data:`WATCHDOG_FLOOR_BYTES` while it runs;
-- cancel kills the child, so it really stops;
-- the child's heap goes back to the OS when it exits.
-
-**oexserverd.** A set with o-charts-encrypted cells is decoded through
-``oexserverd``. The daemon reads ONE system-wide request FIFO and starting
-one reaps every other, so the child cannot start its own beside the
-server's, and it cannot share the server's either (a Daemon handle needs
-its own started process). Instead the server LENDS it its daemon slot for
-the decode stage (:class:`_DaemonLoan`, through the host's
-``OchartsService.lend_daemon()``): it stops its daemon and holds it, the
-child starts its own, decodes every cell, stops it and reports
-``decoded``; the server then lets go, and its next decode restarts its
-daemon. While the loan lasts, a server decode of a
-cell not already cached waits (bounded by :data:`DECODE_TIMEOUT_S`). Free
-sets (freenauticalchart.net, plain S-57/SENC files) need no daemon and no
-loan.
-
-**A cell that will not decode fails the build** (named in the error),
-never a partial artifact: the file records only ``(chart_set_id,
-sequence)``, so nothing could ever tell that it covers less than the set.
-
-**Publishing is atomic and sealed**: the child's
-``chartcore.mivnav_build_artifact`` writes a temp file beside the target
-and renames it, sealed under the machine key (:mod:`.artifact_seal`)
-which the child gets on stdin. A killed child leaves at most its temp
-file, removed here under the artifact lock. After a successful publish
+An encrypted set is decoded through ``oexserverd``, of which only one can run
+system-wide, so the server lends the child its daemon slot for the decode stage
+(:class:`_DaemonLoan`). A cell that will not decode fails the build: the file
+records only ``(chart_set_id, sequence)``, so nothing could tell that it covers less
+than the set. Publishing is atomic and sealed (:mod:`.artifact_seal`); afterwards
 the artifacts it supersedes are deleted (:mod:`.artifact_editions`).
-
-``ocharts`` is duck-typed (``backend/.importlinter`` forbids importing
-``mivnav.features.ocharts``); ``routes.py`` passes the live service.
 """
 
 from __future__ import annotations
@@ -111,22 +57,20 @@ _CHILD = Path(__file__).with_name("build_child.py")
 #: well under 1 %). An earlier artifact's size / this = its grid cells.
 ARTIFACT_BYTES_PER_GRID_CELL = 5
 GRID_CELLS_PER_TILE = 65_536
-#: Tiles per chart cell by compilation scale (DK, measured: 2/4/8/16 m
-#: rungs). ±2× — the Norwegian 1:3500 cells are far bigger.
+#: Tiles per chart cell by compilation scale (measured on a Danish set: 2/4/8/16 m
+#: rungs). ±2×: the Norwegian 1:3500 cells are far bigger.
 _TILES_BY_SCALE = ((4_000, 32), (8_000, 35), (12_000, 48), (22_000, 79))
 #: Decoded cells and their constraints, per byte of cell file.
 DECODE_BYTES_PER_FILE_BYTE = 3
 DECODE_BYTES_MIN = 128 << 20
-#: The refine's constraint geometry (per-cell decode, union scratch) per
-#: build thread, on top of the decoded cells. From chartcore's FNC-DE
-#: measurement (322 cells, 512 MiB budget): 1.32 GB peak on 16 threads,
-#: 0.95 GB on 4.
+#: The refine's constraint geometry (per-cell decode, union scratch) per build
+#: thread, on top of the decoded cells. Measured on 322 German cells with a 512 MiB
+#: budget: 1.32 GB peak on 16 threads, 0.95 GB on 4.
 GEOMETRY_BYTES_PER_THREAD = 32 << 20
 
 #: The working-set budget handed to chartcore: its default, and its floor
-#: (``BuildBudget::DEFAULT_WORKING_BYTES`` / ``MIN_WORKING_BYTES``). Past
-#: the default more cache buys no measurable speed (FNC-DE), so the
-#: pre-flight never asks for more; below the floor chartcore clamps up.
+#: (``BuildBudget::DEFAULT_WORKING_BYTES`` / ``MIN_WORKING_BYTES``). More than the
+#: default buys no measurable speed; below the floor chartcore clamps up.
 BUDGET_MAX_BYTES = 512 << 20
 BUDGET_MIN_BYTES = 64 << 20
 #: A mesh build's peak memory: this much, and so much per byte of cell file.
@@ -398,9 +342,9 @@ class _Preflight:
 
 
 class _DaemonLoan:
-    """The server's oexserverd, stopped and held for a build child's
-    decode stage through the host's ``OchartsService.lend_daemon()`` —
-    see the module docstring."""
+    """The server's oexserverd, stopped and held for a build child's decode stage
+    through the host's ``OchartsService.lend_daemon()``.
+    """
 
     def __init__(self, ocharts) -> None:
         self._ocharts = ocharts
@@ -498,14 +442,9 @@ def _exit_text(code: int | None) -> str:
 @dataclass
 class JobStatus(BaseJobStatus):
     """What a ``.mivnav`` build reports, on top of
-    :class:`~mivnav.ingest.runner.BaseJobStatus`'s generic
-    ``state``/``detail``/``error``/progress/``log`` fields.
-
-    Every ``chartcore.MivnavBuildReport`` number appears here verbatim
-    rather than summarised — see this module's docstring for why the
-    report IS the point of the endpoint. All default to 0/empty, so a
-    status polled before (or during) the first build is well-formed
-    rather than absent."""
+    :class:`~mivnav.ingest.runner.BaseJobStatus`'s generic fields: every
+    ``chartcore.MivnavBuildReport`` number, verbatim. All default to 0/empty.
+    """
 
     #: Which router the file is for: ``"mivnav"`` (the graph) or ``"mesh"``.
     engine: str = ENGINE_MIVNAV
@@ -514,9 +453,8 @@ class JobStatus(BaseJobStatus):
     #: tell what a later ``staleness()`` complaint is comparing against.
     chart_set_id: str = ""
     chart_set_sequence: int = 0
-    #: The CATZOC allowance policy the artifact was built under (§6's one
-    #: legitimate build-time knob), and where it was published. The mode
-    #: is part of the file NAME — see :mod:`.mivnav_artifact`.
+    #: The CATZOC allowance policy the artifact was built under, and where it was
+    #: published. The mode is part of the file name, see :mod:`.mivnav_artifact`.
     catzoc_allowance_mode: str = ""
     path: str = ""
     bytes: int = 0
@@ -525,16 +463,13 @@ class JobStatus(BaseJobStatus):
     #: while the key cannot be had.
     sealed: bool = False
 
-    #: Chart cells the build actually decoded and saw. The first number
-    #: to read: zero-ish against a set that has hundreds is the "the
-    #: build saw nothing" symptom this whole report exists to expose.
+    #: Chart cells the build decoded and saw. Near zero for a set that has hundreds
+    #: means the build saw nothing.
     cell_count: int = 0
-    #: Cells that would not decode. Always 0 on a ``done`` build — a
-    #: single unreadable cell FAILS the job rather than publishing a
-    #: partial region (see :meth:`MivnavBuildRunner._build`); this field
-    #: exists so a failed job says how many, alongside which.
+    #: Cells that would not decode. Always 0 on a ``done`` build: one unreadable
+    #: cell fails the job.
     skipped_cells: int = 0
-    #: §20's record per run, verbatim from ``BuildReport``.
+    #: The build report's own counts, verbatim from ``BuildReport``.
     tile_count: int = 0
     vector_required_tiles: int = 0
     total_cells: int = 0
@@ -554,13 +489,9 @@ class JobStatus(BaseJobStatus):
     triangles: int = 0
     marks: int = 0
     dropped_edges: int = 0
-    #: Wall clock, seconds, of the ``chartcore.mivnav_build_artifact``
-    #: call alone (not the decode stage before it) — the number that says
-    #: whether this is viable on the boat's Pi at all.
+    #: Wall clock, seconds, of the ``chartcore.mivnav_build_artifact`` call alone.
     build_seconds: float = 0.0
-    #: Wall clock, seconds, of the decode stage (every cell, in the build
-    #: process) that runs BEFORE the build — split out so a slow national
-    #: run can be attributed to decode vs. build.
+    #: Wall clock, seconds, of the decode stage that runs before the build.
     decode_seconds: float = 0.0
 
     #: Started by the idle-time auto-build rather than a request.
@@ -592,10 +523,11 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
     """One background ``.mivnav`` build at a time, in a child process;
     status is poll-able.
 
-    ``data_root`` and the CATZOC mode are read LIVE at the start of each
-    build, so a ``PATCH /config`` takes effect on the next build without
-    re-minting the runner. ``memory`` returns the current
-    :class:`~.memguard.MemorySnapshot` (replaced in tests)."""
+    ``data_root`` and the CATZOC mode are read live at the start of each build, so a
+    ``PATCH /config`` takes effect on the next build without re-minting the runner.
+    ``memory`` returns the current :class:`~.memguard.MemorySnapshot` (replaced in
+    tests).
+    """
 
     status_cls = JobStatus
     busy_error = MivnavBuildError
@@ -626,16 +558,14 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
         return self.busy() and self._decoding
 
     def build(self, ocharts, chart_set_id: str | None = None, *, auto: bool = False) -> None:
-        """Start a background build for ``chart_set_id``. Returns
-        immediately; poll :meth:`~mivnav.ingest.runner.IngestRunner.
-        status`.
+        """Start a background build for ``chart_set_id``. Returns immediately; poll
+        :meth:`~mivnav.ingest.runner.IngestRunner.status`.
 
-        ``chart_set_id=None`` is allowed only when exactly ONE chart set
-        is installed. The set, its ``sequence``, ``data_root``, the CATZOC
-        mode and the key are resolved HERE, synchronously, and so is the
-        memory pre-flight: an unknown set, a refusal to build unsealed, or
-        a build that would not fit is an immediate error (a 409), not a
-        background failure to poll for."""
+        ``chart_set_id=None`` is allowed only when exactly one chart set is
+        installed. The set, the CATZOC mode, the key and the memory pre-flight are
+        resolved here, synchronously, so an unknown set or a build that would not
+        fit is an immediate error (a 409), not a background failure.
+        """
         sets = ocharts.sets()
         if chart_set_id is None:
             if len(sets) != 1:
@@ -1000,8 +930,7 @@ class MivnavBuildRunner(IngestRunner[JobStatus]):
             f"{report['seconds']:.1f}s (decode {status['decode_seconds']:.1f}s), "
             f"build process peak {_mb(status['child_peak_rss_bytes'])}"
         )
-        # On the server's console too — a status blob nobody polls is not
-        # evidence.
+        # On the server's log too, for when nobody polls the status.
         log.info(
             "mivnav build %s: %d cells -> %d tiles, %d blocked, %d no-coverage, "
             "%d charted-depth, %d bands, %d portals, %d shortcuts, %d bytes, "

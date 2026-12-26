@@ -1,6 +1,6 @@
-// Debug styling for MVT layers the S-52 generator does not cover yet: one
-// fill/line/circle triplet per source-layer, hue keyed by a stable hash of
-// the layer name.
+// Debug styling for MVT layers the S-52 generator does not cover: one
+// fill/line/circle triplet per source-layer, hue keyed by a stable hash of the
+// layer name.
 
 import type { FilterSpecification, LayerSpecification } from "maplibre-gl";
 import { paletteColors, type Palette } from "./colors";
@@ -50,7 +50,8 @@ const KINDS: Kind[] = [
         "circle-radius": 2.5,
         "circle-color": color,
         "circle-stroke-width": 1,
-        // Was `#ffffff`: a hard white ring turned this into the brightest thing on the chart at night.
+        // The palette's halo: white would be the brightest thing on the chart
+        // at night.
         "circle-stroke-color": halo,
       },
     }),

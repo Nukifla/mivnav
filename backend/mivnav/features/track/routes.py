@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``/track`` — where the boat has been, and the ``FEATURE`` registration.
+"""``/track``: where the boat has been, and the ``FEATURE`` registration.
 
-See docs/architecture/track-route.md for the wire-format contract
-(GeoJSON lon/lat axis order), the per-status-code retry semantics, and why
-this is the one module in the package allowed to import ``mivnav.api.deps``.
+Lines are GeoJSON axis order (lon, lat).
 """
 
 from __future__ import annotations
@@ -34,7 +32,6 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/track")
 
 #: The stretch of track drawn prominently; everything older is subdued.
-#: A passage-length "where have I just come from", per the user's ask.
 RECENT_HOURS = 24.0
 
 __all__ = ["FEATURE", "get_track", "router"]
@@ -59,10 +56,10 @@ def track(
     ),
     track_runtime: TrackRuntime = Depends(get_track),
 ) -> dict:
-    """The vessel's track over the last ``hours`` (or, with ``all=true``,
-    all of it) as separate lines, oldest first — a line ends wherever the
-    record has a hole. ``complete: false`` means past days are still being
-    fetched: ask again. See docs/architecture/track-route.md."""
+    """The vessel's track over the last ``hours`` (or, with ``all=true``, all of it)
+    as separate lines, oldest first; a line ends where the record has a hole.
+    ``complete: false`` means past days are still being fetched: ask again.
+    """
     try:
         result = track_runtime.track(None if all_history else hours)
     except TrackUnavailable as e:
@@ -72,9 +69,8 @@ def track(
     except TrackUnreachable as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
     except TrackRefused as e:
-        # Our query, their rejection — logged here because the message
-        # names a parameter this backend built, so it is a bug report
-        # about ourselves that the user should not have to relay.
+        # The message names a parameter this backend built, so it is our bug: log it
+        # here.
         log.warning("SignalK refused the history query: %s", e)
         raise HTTPException(status_code=502, detail=str(e)) from e
 
@@ -103,9 +99,10 @@ def track(
 
 @router.get("/providers")
 def providers(track_runtime: TrackRuntime = Depends(get_track)) -> dict:
-    """The history providers the SignalK box has registered, for the
-    settings dropdown, and which one ``track.history_provider`` names
-    (``null`` = SignalK's default). Same status codes as ``GET /track``."""
+    """The history providers SignalK has registered, and which one
+    ``track.history_provider`` names (``null`` = SignalK's default). Same status
+    codes as ``GET /track``.
+    """
     try:
         found = track_runtime.providers()
     except TrackUnavailable as e:

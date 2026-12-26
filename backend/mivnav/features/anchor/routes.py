@@ -65,8 +65,8 @@ class MoveBody(BaseModel):
 
 class AckBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    #: The notification the user SAW — acking by id, not "whatever is up
-    #: now", so an alarm that changed underneath the tap is not swallowed.
+    #: The notification the user saw: acking by id, not "whatever is up now", so an
+    #: alarm that changed in the meantime is not swallowed.
     id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9-]+$")
 
 
@@ -98,9 +98,10 @@ def drop(
     anchor: AnchorClient = Depends(get_anchor),
     signalk: SignalKService = Depends(get_signalk),
 ) -> dict[str, bool]:
-    """Drop at the BOW — the antenna moved ``sensors.gps.fromBow`` along
-    the heading, as the plugin's own drop does, with the depth recorded —
-    watching at ``radiusM``, or not yet watching without one."""
+    """Drop the anchor at the bow (the antenna's position moved
+    ``sensors.gps.fromBow`` along the heading), watching at ``radiusM``, or not
+    watching yet without one.
+    """
     own, state = _own(signalk)
     lat, lng = bow_point(own["lat"], own["lng"], own.get("headingDeg"), state.get("gpsFromBowM"))
     depth = own.get("depthBelowSurfaceM")
@@ -148,9 +149,9 @@ def acknowledge(body: AckBody, anchor: AnchorClient = Depends(get_anchor)) -> di
 
 @router.get("/track")
 def track(signalk: SignalKService = Depends(get_signalk)) -> dict[str, list[list[float]]]:
-    """The swing track since the drop: ``{"fixes": [[lng, lat, time_ms], …]}``,
-    one fix per 10 s, recorded on this server while the anchor is down
-    (:mod:`mivnav.signalk.anchor`). Empty while it is up."""
+    """The swing track since the drop: ``{"fixes": [[lng, lat, time_ms], …]}``, one
+    fix per 10 s. Empty while the anchor is up.
+    """
     return {"fixes": signalk.anchor_track()}
 
 

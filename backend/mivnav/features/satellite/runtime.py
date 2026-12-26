@@ -17,9 +17,10 @@ from mivnav.features.satellite.store import SatelliteStore
 
 
 class SatelliteRuntime:
-    """The satellite feature's store + ingest-runner lifecycle. ``stores`` is
-    keyed on ``data_root`` alone (M-DATA-3: no more ``satellite.dir``), so
-    editing a source or zoom never churns the store's mmaps and rescan."""
+    """The satellite feature's store + ingest-runner lifecycle. ``stores`` is keyed
+    on ``data_root`` alone, so editing a source or zoom never churns the store's
+    mmaps and rescan.
+    """
 
     def __init__(self, ctx: FeatureCtx) -> None:
         self._config = ctx.config

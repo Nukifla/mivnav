@@ -1,5 +1,5 @@
-// "What route is here?" — an `InfoProvider` surfacing the DRAWN route on a
-// plain TAP when NOT in the editor. See docs/architecture/route-info-provider.md.
+// "What route is here?": an `InfoProvider` surfacing the drawn route on a
+// plain tap outside the editor.
 
 import type { Accessor } from "solid-js";
 import RouteIcon from "lucide-solid/icons/route";

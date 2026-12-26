@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""`.mivnav` artifacts at rest (`mivnav.features.routing.artifact_seal`):
-sealed with the machine key, never plaintext for an o-charts set, a
-plaintext one from before encryption sealed in place in the background,
-one sealed on another machine deleted — through the real HTTP layer and
-the real DE6OSTIM cell."""
+"""`.mivnav` artifacts at rest (`mivnav.features.routing.artifact_seal`): sealed with
+the machine key, never plaintext for an o-charts set; a plaintext one is sealed in place
+in the background, and one sealed on another machine is deleted. Through the real HTTP
+layer and the real DE6OSTIM cell."""
 
 from __future__ import annotations
 

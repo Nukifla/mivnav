@@ -1,13 +1,13 @@
-// mivport editing on the boat (docs/architecture/mivport-editing.md): the
-// account, the registry, the outbox and the local overlay as signals over
-// the backend's `/api/mivport/*` routes; the info-panel actions on a mivport
-// point (Edit, Delete / Restore, Write review, Add photo, Request removal,
-// History); the place editor's draft and its pin mode; the "Add mivport
-// place" command and "Add to mivport" on a mark; and Settings → mivport.
+// mivport editing: the account, the registry, the outbox and the local overlay
+// as signals over the backend's `/api/mivport/*` routes; the info-panel
+// actions on a mivport point (Edit, Delete / Restore, Write review, Add photo,
+// Request removal, History); the place editor's draft and its pin mode; the
+// "Add mivport place" command and "Add to mivport" on a mark; and Settings →
+// mivport.
 //
-// Every write answers at once from the boat (it is queued in the boat's
-// outbox and uploaded when mivport is reachable), so nothing here waits on
-// mivport except logging in and the history.
+// Every write answers at once (it is queued in the server's outbox and
+// uploaded when mivport is reachable), so nothing here waits on mivport except
+// logging in and the history.
 
 import { batch, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { Map as MLMap } from "maplibre-gl";

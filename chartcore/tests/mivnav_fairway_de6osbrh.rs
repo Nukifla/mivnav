@@ -1,18 +1,10 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! `Portal::touches_fairway`/`TopologyWeights::fairway_preference_
-//! weight` (Phase 5), proven on a REAL charted fairway — every other
-//! test of this mechanism (`chartcore/src/mivnav/portals.rs`,
-//! `chartcore/src/mivnav/query.rs`) uses a synthetic, hand-built
-//! fixture; this is the first to run it against a real S-57-decoded
-//! feature. `backend/data/fnc/DE6OSTIM.S57` (every other real-chart
-//! `mivnav`/`routing::artifact` test's own fixture) charts neither a
-//! fairway nor a TSS zone — see that directory's own `SOURCE.txt` for
-//! the direct feature-class scan that found this — so this is its own
-//! file against a second, purpose-selected real cell,
-//! `DE6OSBRH.S57` (34 KB, near Barhöft, a real charted `NAVLNE`+
-//! `RECTRC` fairway).
+//! `Portal::touches_fairway` and `TopologyWeights::fairway_preference_weight` on a real
+//! charted fairway. The fixture is `DE6OSBRH.S57` (near Barhöft, a charted `NAVLNE` +
+//! `RECTRC` fairway), because `DE6OSTIM.S57` charts neither a fairway nor a TSS; see
+//! `backend/data/fnc/SOURCE.txt`.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -46,9 +38,7 @@ fn region_extent() -> Extent {
     Extent::new(e.xmin - pad, e.xmax + pad, e.ymin - pad, e.ymax + pad)
 }
 
-/// (lon, lat) — the two ends of the cell's own charted `NAVLNE`
-/// (confirmed by decoding this exact cell and reading its own feature
-/// extent directly, not eyeballed off a chart image).
+/// (lon, lat) of the two ends of the cell's own charted `NAVLNE`.
 const FAIRWAY_NORTH: (f64, f64) = (13.03045, 54.43632);
 const FAIRWAY_SOUTH: (f64, f64) = (13.03667, 54.43316);
 const REQUIRED_DEPTH_M: f64 = 1.0;
@@ -70,10 +60,7 @@ fn a_real_fairway_produces_touches_fairway_portals_on_real_decoded_data() {
         "this cell charts a real NAVLNE/RECTRC fairway — at least one real portal must \
          report touches_fairway, or the flag never actually fires outside synthetic fixtures"
     );
-    // No TSS charted on this small cell (confirmed by the same scan that
-    // picked it) — asserted here so a future edit to the fixture, or to
-    // FLAG_TSS's own derivation, that starts firing spuriously on this
-    // cell doesn't go unnoticed.
+    // No TSS is charted on this cell, so a flag here would be spurious.
     assert!(
         portals.iter().all(|p| !p.touches_tss),
         "this fixture charts no TSS-family feature; a touches_tss here would be spurious"
@@ -111,10 +98,7 @@ fn fairway_preference_weight_discounts_a_real_route_along_the_charted_fairway() 
     let weighted = topology_route_with(&built, &portals, start.tile, goal.tile, draft_dm, weights)
         .expect("a preference weight must never turn a real route into no route at all");
 
-    // The real, measurable proof: a 0.9 fairway preference must make
-    // this REAL route's own reported cost markedly cheaper — not a
-    // synthetic fixture's hand-placed flag, a real NAVLNE/RECTRC this
-    // crate's own S-57 decode + derive pipeline produced.
+    // A 0.9 fairway preference must make this route's cost markedly lower.
     assert!(
         weighted.cost_mm < unweighted.cost_mm,
         "a 0.9 fairway preference on a route that runs the charted fairway's own length \
@@ -122,9 +106,8 @@ fn fairway_preference_weight_discounts_a_real_route_along_the_charted_fairway() 
         weighted.cost_mm,
         unweighted.cost_mm
     );
-    // Every hop on the winning route must be a portal this cell's own
-    // real fairway geometry actually flagged — the cost drop above is
-    // explained by THIS, not some other coincidental effect.
+    // Every hop on the winning route must be a fairway-flagged portal, which is what
+    // explains the cost drop.
     for hop in &weighted.hops {
         let portal = portals
             .iter()

@@ -1,6 +1,6 @@
-// Chart modes — the click seam (invariant #9). A click means "what is here?"
-// until a mode says otherwise. DOM-free and map-free (`chrome/` may never
-// import `maplibre-gl` for a value). See docs/architecture/chart-modes.md.
+// Chart modes — the click seam. A click means "what is here?" until a mode says
+// otherwise. DOM-free and map-free (`chrome/` may never import `maplibre-gl`
+// for a value).
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import type { Density, Mode, Registry } from "./registry";
@@ -14,9 +14,11 @@ export interface ModeClick {
   lngLat: { lng: number; lat: number };
   /** Tap tolerance in screen pixels — already grown for density. See `tapRadius`. */
   radius: number;
-  /** Screen-space hit-test against the mode's OWN overlay layers (see
-   * docs/architecture/chart-modes.md) — returns feature ids under the tap
-   * box, nearest first. A layer id this build lacks is skipped, never thrown. */
+  /**
+   * Screen-space hit-test against the mode's own overlay layers — returns
+   * feature ids under the tap box, nearest first. A layer id this build lacks
+   * is skipped, never thrown.
+   */
   pick: (layerIds: readonly string[]) => readonly string[];
 }
 
@@ -34,7 +36,7 @@ export interface ModeAction {
 
 /** A mode's whole UI, minus its name and its exit, which every mode has. */
 export interface ModePillView {
-  /** One mono line of what the CHART cannot say — e.g. Measure's leg time at
+  /** One mono line of what the chart cannot say — e.g. Measure's leg time at
    * the boat's actual speed, which has nowhere else to be shown. */
   status?: string;
   /** Why it can't be done, or did not work: a line of its own. */
@@ -42,16 +44,20 @@ export interface ModePillView {
   actions?: readonly ModeAction[];
 }
 
-/** `Instrument.read`'s `ReadCtx`, for a mode (README #7: kernel says how
- * tight it is, widget decides what to drop) — at `helm` the grown buttons
- * leave ~58px for status, enough to ellipsize into a plausible-looking lie. */
+/**
+ * `Instrument.read`'s `ReadCtx`, for a mode: at `helm` the grown buttons leave
+ * ~58px for status, enough to ellipsize into a misleading value, so the mode
+ * decides what to drop.
+ */
 export interface ModePillCtx {
   density: Density;
 }
 
-/** Tap tolerance in screen pixels, by POINTER not density (#DENS-SLIDER): a
- * gloved hand needs a bigger target regardless of tile scale. 14px is what's
- * left of the 44px recommendation once a tap must still distinguish two buoys. */
+/**
+ * Tap tolerance in screen pixels, by pointer not density: a gloved hand needs a
+ * bigger target regardless of tile scale. 14px still distinguishes two buoys,
+ * which the usual 44px would not.
+ */
 export const tapRadius = (pointerCoarse: boolean): number => (pointerCoarse ? 14 : 8);
 
 export interface ModeState {
@@ -59,15 +65,15 @@ export interface ModeState {
   active: Accessor<string | null>;
   current: Accessor<Mode | null>;
   enter(id: string): void;
-  /** Leave the active mode. Returns false when the mode VETOED (`requestLeave`)
+  /** Leave the active mode. Returns false when the mode vetoed (`requestLeave`)
    * — e.g. the route editor armed a discard confirm instead of dropping a
    * draft — so a caller mid-switch knows not to proceed. */
   leave(): boolean;
   /** Entering the mode that is already active leaves it — the launcher entry is
    * a toggle, because a menu item that only ever turns something on is a trap. */
   toggle(id: string): void;
-  /** THE SEAM. Returns true if the active mode consumed the click, in which
-   * case the caller must NOT probe. False (or no `onClick`) lets the click
+  /** The seam. Returns true if the active mode consumed the click, in which
+   * case the caller must not probe. False (or no `onClick`) lets the click
    * through: a mode does not have to mean the chart stops answering questions. */
   handleClick(click: ModeClick): boolean;
 }
@@ -83,7 +89,7 @@ export function createModeState(reg: Registry): ModeState {
   });
 
   const leave = (): boolean => {
-    // The mode's veto is asked FIRST — before its state is touched — so it can
+    // The mode's veto is asked first — before its state is touched — so it can
     // hold the exit open (a discard confirm) rather than lose an unsaved draft.
     if (current()?.requestLeave?.() === false) return false;
     // Read before clearing: `leave()` is the mode's chance to drop its state,

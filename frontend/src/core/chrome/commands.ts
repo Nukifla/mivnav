@@ -1,6 +1,8 @@
-// `buildCommands(deps)` assembles the command list; each `run` calls the SAME
+// `buildCommands(deps)` assembles the command list; each `run` calls the same
 // `deps` handler the on-screen control calls, so a command is a second way in,
-// never a second copy of logic. Exception: the INLINE go-to (`inlineCoordinateCommand`), built live when the search text itself parses as a coordinate.
+// never a second copy of logic. Exception: the inline go-to
+// (`inlineCoordinateCommand`), built live when the search text itself parses as
+// a coordinate.
 
 import { formatCoordinate, parseCoordinate } from "../coordinate";
 import { THEMES, themePatch, type ThemeId } from "../style/look";
@@ -65,7 +67,7 @@ function parseGoto(raw: string): ParseResult<GotoTarget> {
 }
 
 /**
- * The INLINE go-to: given the live search query, returns a one-shot command
+ * The inline go-to: given the live search query, returns a one-shot command
  * when the text parses as a position, else `null`. The palette prepends it so
  * a fix ranks above every word-match; runs on the same `onGoto` seam.
  */
@@ -119,8 +121,10 @@ export interface CommandDeps {
   togglePalette: () => void;
   debugLayers: () => boolean;
   setDebugLayers: (v: boolean) => void;
-  /** The boat's off/show/tell — server config, every screen. Optional so a
-   * test's deps need not stub it; absent → the three CPA commands are left out. */
+  /**
+   * Collision off/show/tell: server config, applies to every screen. Optional;
+   * absent → the three CPA commands are left out.
+   */
   setCpaMode?: (mode: CpaMode) => void;
 }
 

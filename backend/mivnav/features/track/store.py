@@ -1,18 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The track, assembled from UTC days: fine fixes from SignalK, turned into
-lines once per finished day and kept on disk.
+"""The track, assembled from UTC days: fine fixes from SignalK, turned into lines
+once per finished day and kept on disk.
 
-Why days: a past day never changes, so its lines are computed once and
-every later request — any window, any device — is a file read. Only the
-days still being written (today, and yesterday for :data:`SETTLE_S` after
-midnight, for plugins that flush late) are asked of SignalK again, and
-those incrementally: only fixes newer than the last ones held.
+A past day never changes, so its lines are computed once and every later request is
+a file read. Only the days still being written (today, and yesterday for
+:data:`SETTLE_S` after midnight, for plugins that flush late) are asked of SignalK
+again, and only for fixes newer than the last ones held.
 
-This is a **cache of SignalK's answers, not a recording** — every file is
-rebuildable from the history plugin (delete the directory and it is), and
-nothing is written for a time SignalK has no fixes for. It does outlive the
-plugin's own retention, which for a "where have I been" chart is a feature.
-See docs/architecture/track-route.md.
+This is a cache of SignalK's answers, not a recording: every file can be rebuilt
+from the history plugin for as long as the plugin keeps the data.
 """
 
 from __future__ import annotations
@@ -37,14 +33,13 @@ log = logging.getLogger(__name__)
 #: finer than any hazard a chart shows, and 1/5 of a 1 Hz store's rows.
 FINE_RESOLUTION_S = 5
 
-#: The last this-many hours are every fix the plugin holds, as recorded:
-#: no stay collapse, no simplification — only lines broken at holes. User
-#: (2026-10-03): "perfect precision the last 12 hours, i do not care about
-#: lots of lines in the same spot". Older track is the day cache's lines.
+#: The last this-many hours are every fix the plugin holds, as recorded: no stay
+#: collapse, no simplification, only lines broken at holes. Older track is the day
+#: cache's lines.
 PRECISE_HOURS = 12.0
 
-#: Narrower than any plugin's recording rate, so every stored row comes
-#: back. Measured on the boat: 12 h of a sailing day is ~3800 rows, 0.2 s.
+#: Narrower than any plugin's recording rate, so every stored row comes back: 12 h
+#: under way is ~3800 rows.
 RAW_RESOLUTION_S = 1
 
 #: How long after midnight a day is still re-fetched instead of cached —
@@ -55,10 +50,9 @@ SETTLE_S = 3600.0
 #: in the plugin late is not missed.
 OVERLAP_S = 120.0
 
-#: Wall time one request may spend fetching uncached past days before it
-#: answers with what it has (``complete: false``) — the UI asks again at
-#: once, so "forever" on a new box fills in newest-first over a few polls
-#: instead of one request timing out.
+#: Wall time one request may spend fetching uncached past days before it answers
+#: with what it has (``complete: false``) — the UI asks again at once, so a long
+#: history fills in newest-first over a few polls.
 FETCH_BUDGET_S = 8.0
 
 #: Where a first-fix probe starts: before any SignalK install existed.
@@ -69,10 +63,8 @@ HISTORY_EPOCH = datetime(2010, 1, 1, tzinfo=UTC)
 FIRST_FIX_PROBE_S = 7 * 86400
 DAY_PROBE_S = 86400
 
-#: Bump when anything in :mod:`mivnav.features.track.geometry` changes the
-#: lines a day yields — old files are then simply not read. 4: drops the
-#: days v3 cached empty while KIP's empty provider was SignalK's default
-#: (see :mod:`mivnav.features.track.config`).
+#: Bump when anything in :mod:`mivnav.features.track.geometry` changes the lines a
+#: day yields; old files are then not read.
 CACHE_VERSION = 4
 
 _DAY = timedelta(days=1)
@@ -90,9 +82,10 @@ class TrackResult:
 
 
 class _Sources:
-    """The client, asked once per context of this boat and merged by time.
-    Past contexts are skipped for still-open days: nothing writes to an
-    identity the boat no longer has."""
+    """The client, asked once per context of the vessel and merged by time. Past
+    contexts are skipped for still-open days: nothing writes to an identity the boat
+    no longer has.
+    """
 
     def __init__(self, client: TrackClient, past_contexts: tuple[str, ...]) -> None:
         self.client = client
@@ -214,10 +207,10 @@ class TrackStore:
             holds: list[bool] = []  # asked at most once per request
 
             def save(d: date, lines: list[list[Fix]]) -> None:
-                # An empty day only once the provider is known to hold *some*
-                # history. One with none (an empty provider that became
-                # SignalK's default, a wiped store) is a fault, not days
-                # without sailing — cached, it would hide them for good.
+                # Cache an empty day only once the provider is known to hold some
+                # history. One with none (an empty provider that became SignalK's
+                # default, a wiped store) is a fault, and caching it would hide
+                # those days for good.
                 if not lines:
                     if not holds:
                         holds.append(self._holds_history(src, server_dir, now))

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``notices`` feature's ``/providers`` descriptor and its
-``IngestSpec`` — notices are a dataset provider like POI or weather: each
+"""The ``notices`` feature's ``/providers`` descriptor and its ``IngestSpec``: each
 ``Config.datasets`` entry with provider ``"notices"`` names a source
-(``implementation``, see :mod:`.catalog`), its regions
-(``params.regions``) and its own schedule. ``stats()`` reads in-memory
-state only — never a pull, never the network."""
+(``implementation``, see :mod:`.catalog`), its regions (``params.regions``) and its
+own schedule. ``stats()`` reads in-memory state only — never a pull, never the
+network.
+"""
 
 from __future__ import annotations
 
@@ -33,8 +33,9 @@ from mivnav.ingest.runner import IngestRunner
 
 class NoticesDatasetParams(BaseModel):
     """A notices dataset's ``params``. The source is the dataset's
-    ``implementation`` (validation CONTEXT, as for weather's ``domains``),
-    so the regions validate against THAT source's catalog."""
+    ``implementation`` (validation context), so the regions validate against that
+    source's catalog.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -105,7 +106,7 @@ def notices_data_provider(config: Config, runtime: NoticesRuntime) -> DataProvid
             # Not Config.regions: a source's own regions, in params.
             region="none",
             artifact="file-mirror",
-            # What a NEW notices dataset defaults to: safety data,
+            # What a new notices dataset defaults to: safety data,
             # navigational warnings change during the day.
             schedule="ttl",
             ttl_s=DEFAULT_TTL_S,

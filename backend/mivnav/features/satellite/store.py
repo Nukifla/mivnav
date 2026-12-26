@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Satellite-set registry: pre-baked raster PMTiles archives in a directory.
 
-A near-clone of :class:`mivnav.features.poi.store.PoiStore` pointed at
-``data_root/satellite``. Tiles are RASTER (JPEG/PNG) not MVT — the only
-difference from a POI set, handled entirely on the serving side; the store
-itself is payload-agnostic."""
+Like :class:`mivnav.features.poi.store.PoiStore`, pointed at
+``data_root/satellite``. Tiles are raster (JPEG/PNG), not MVT, which only the
+serving side cares about.
+"""
 
 from __future__ import annotations
 
@@ -44,9 +44,10 @@ class SatelliteStore(RescanRegistry[SatelliteSet]):
         self.root = root
 
     def delete(self, set_id: str) -> bool:
-        """Delete a baked satellite set's ``.pmtiles`` (and sidecar), then
-        rescan. Path comes from the store's own scan, never string-built from
-        ``set_id``, so a traversal-y id can't escape ``satellite.dir``."""
+        """Delete a baked satellite set's ``.pmtiles`` (and sidecar), then rescan.
+        The path comes from the store's own scan, never from ``set_id``, so an id
+        cannot escape the directory.
+        """
         ss = self.get(set_id)
         if ss is None:
             return False
@@ -57,8 +58,8 @@ class SatelliteStore(RescanRegistry[SatelliteSet]):
             return False
         ss.archive.close()
         path.unlink(missing_ok=True)
-        # dataset_dir: flat root (legacy) or the set's own nested `<id>/` folder
-        # (M-DATA-3) — see mivnav.rescan.pmtiles_candidates.
+        # Flat root (legacy) or the set's own nested `<id>/` folder, see
+        # mivnav.rescan.pmtiles_candidates.
         dataset_dir = path.parent
         sidecar = sidecar_path(dataset_dir, ss.id).resolve()
         if root in sidecar.parents:

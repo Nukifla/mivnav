@@ -6,7 +6,7 @@
   (``/poi/mivport/local``);
 - ``/poi/live/mivport/...`` — the live layer (``live.py``): every place in
   the world, per viewport tile, while online and ``Config.mivport.live``;
-- ``/mivport/...`` — editing (docs/architecture/mivport-editing.md): the
+- ``/mivport/...`` — editing: the
   boat-wide account, the kinds/attrs registry, the writes (queued in the
   outbox and answered at once), the outbox itself and history.
 """
@@ -198,14 +198,12 @@ def place_detail(
     store: PoiStore = Depends(get_poi_store),
     rt: MivportRuntime = Depends(_runtime),
 ) -> dict:
-    """One mivport place as the bake stored it — attributes, OSM attributes,
-    reviews, photos (pointing at the boat's copies where downloaded) and the
-    data attribution — with the boat's own changes merged over it: ``local``
-    (``pending``/``synced``/``failed``) when the place was changed here, and
-    reviews/photos still in the outbox. ``set_id`` ``local`` reads a place
-    only the boat knows yet. 404 when neither knows the place. ``set_id``
-    resolves through the store's scan and ``ref`` is only a bound SQL
-    parameter, so neither reaches outside the store."""
+    """One mivport place as baked: attributes, OSM attributes, reviews, photos
+    (local copies where downloaded) and the data attribution, with the boat's own
+    changes merged over it: ``local`` (``pending``/``synced``/``failed``) when the
+    place was changed here, and reviews/photos still in the outbox. ``set_id``
+    ``local`` reads a place known only locally. 404 when neither knows the place.
+    """
     directory = store.set_dir(set_id)
     found = (
         mp_store.read_detail(mp_store.details_path(directory, set_id), ref)
@@ -291,9 +289,9 @@ class MivportLocalOverlay(BaseModel):
 def local_overlay(
     store: PoiStore = Depends(get_poi_store), rt: MivportRuntime = Depends(_runtime)
 ) -> MivportLocalOverlay:
-    """The places changed on the boat, for their own map layer, and what the
-    baked layers must hide. A place's entry goes once a bake that started
-    after its upload holds it (``local.droppable``)."""
+    """The places changed on the boat, for their own map layer, and what the baked
+    layers must hide.
+    """
     outbox = rt.outbox()
     places = outbox.places()
     if not places:

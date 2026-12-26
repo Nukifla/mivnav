@@ -17,8 +17,8 @@ A bake, all of it while online, none of it needed at sea:
 A later bake downloads only what is new: export files are kept by checksum
 (``store.exports_dir``) and a photo already on the boat is never refetched.
 
-mivport already merges OpenStreetMap into its places, so a mivport set is
-used INSTEAD of an OpenStreetMap one, never beside it: no merge ``family``.
+mivport already merges OpenStreetMap into its places, so a mivport set is used
+instead of an OpenStreetMap one, never beside it: no merge ``family``.
 """
 
 from __future__ import annotations
@@ -50,11 +50,11 @@ from .mapping import SRC, normalize, point_feature
 #: The ``implementation`` of a mivport dataset and the ``src`` of its points.
 MIVPORT = SRC
 
-#: Folded into the content hash: bump when what a feature list turns INTO
-#: changes (tile props, ranks).
+#: Folded into the content hash: bump when what a feature list turns into changes
+#: (tile props, ranks).
 BAKE_VERSION = 1
 
-#: Cull the export in chunks of this many places (bounds RAM on the Pi).
+#: Cull the export in chunks of this many places (bounds RAM on a Raspberry Pi).
 CULL_CHUNK = 20_000
 
 #: More changed places than this since the export: skip the catch-up (one

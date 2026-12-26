@@ -80,9 +80,10 @@ impl Board<'_> {
 /// Up to `max` ways from `from` to `to` that differ in kind, not in detail:
 /// the best first, `Ok` never empty. `params.relaxed` is ignored: strict
 /// first, relaxed when strict finds nothing (or would move an end where
-/// relaxed need not). Ends move no farther than `reach`. `avoid`: points an earlier
-/// answer was refused at; the triangles they lie in are closed. `sketch` is
-/// shown the ways as they take shape: roughly, pulled tight, chosen.
+/// relaxed need not). Ends move no farther than `reach`. `avoid`: points an
+/// earlier answer was refused at; the triangles they lie in are closed.
+/// `sketch` is shown the ways as they take shape: roughly, pulled tight,
+/// chosen.
 #[allow(clippy::too_many_arguments)]
 pub fn find_ways(
     mesh: &OpenMesh,

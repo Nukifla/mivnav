@@ -1,9 +1,8 @@
 /**
- * The place editor's rules (./form.ts, ported from the poi-testclient's
- * form.js): which fields a kind has and how they group, when a field
- * applies, what is wrong with a value, and — the part mivport sees — what an
- * edit sends: everything set for a new place, only the changes for an edit,
- * a linked create for an OSM-only place.
+ * The place editor's rules (./form.ts): which fields a kind has and how they
+ * group, when a field applies, what is wrong with a value, and what an edit
+ * sends: everything set for a new place, only the changes for an edit, a
+ * linked create for an OSM-only place.
  */
 
 import { describe, expect, test } from "bun:test";

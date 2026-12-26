@@ -1,50 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Where a chart set's precomputed ``.mivnav`` routing artifact lives on
-disk, and whether the one that is there may be used right now.
-
-``chartcore::mivnav::persist`` builds and re-loads the file; this module
-answers the two questions that are the BACKEND's to answer — which path,
-and is it current — and nothing else. See ``MIVNAV_ARTIFACT_TODO.md`` at
-the repo root for the whole v3 effort this is one wiring step of.
-
-**The path is a fixed convention, not a config field.** CLAUDE.md's "no
-configuration environment variables — one JSON file" rule means anything
-tunable would have to be a real ``~/.config/mivnav/config.json`` key with
-a real reason to exist; there is none here. An artifact is derived data
-keyed entirely by the chart set it was built from, so it belongs under
-the same boat-wide ``Config.data_root`` every other provider's derived
-data does (:func:`mivnav.config.base.provider_root`, the M-DATA-3 shape),
-under the ``routing`` provider that owns it::
+"""Where a chart set's precomputed ``.mivnav`` routing artifact lives on disk, and
+whether the one that is there may be used right now. ``chartcore::mivnav::persist``
+builds and loads the file. The path is fixed, not configurable::
 
     <data_root>/routing/mivnav/<chart_set_id>.catzoc-<mode>.mivnav
 
-**Why NOT beside the chart set** (``data_root/ocharts/<set_id>/``), which
-is where this was expected to go — measured, not assumed:
-:func:`mivnav.features.ocharts.sets.dir_sequence` defines a chart set's
-``sequence`` as *the max ``st_mtime_ns`` over the set directory AND its
-direct entries*. Writing an artifact into that directory therefore moves
-the very number the artifact records as its own
-``ChartSetIdentity.sequence`` — the file would be born stale, every
-build's own ``staleness()`` check would report ``Staleness::Sequence``
-immediately, and no artifact could ever be used. That is a hard,
-mechanical reason, not a preference. It also keeps a big derived file out
-of a directory whose contents are otherwise all licensed chart material a
-user may back up or move wholesale.
+Not beside the chart set: a set's ``sequence`` is the newest mtime in its own
+directory, so an artifact written there would make itself stale.
 
-**Why the CATZOC mode is in the FILENAME.** ``catzoc_allowance_mode`` is
-the one build-time policy knob ``chartcore::mivnav::build_region`` takes
-(§6: a survey-confidence policy for the whole artifact, never a vessel
-property), and it is *not* recorded in the file's own header — nothing in
-``ArtifactVersions``/``ChartSetIdentity`` covers it, so ``staleness()``
-cannot notice a mismatch. An artifact built under ``"off"`` served to a
-request running ``"full"`` would be exactly the bug code review already
-found once inside ``chartcore::python::topology_diagnostics``: the
-topology cross-check silently answering under a laxer hazard policy than
-the fine search it is checking. Putting the mode in the name makes that
-unrepresentable — a request under a mode nothing was built for simply
-finds no file and says so — at the cost of one file per mode actually
-used. The alternative (a header field) is a `.mivnav` format change, and
-the format is deliberately out of scope for this wiring step.
+The CATZOC mode is in the filename because the file's header does not record it: an
+artifact built under ``"off"`` must not serve a request running ``"full"``. A
+request under a mode nothing was built for finds no file and says so.
 """
 
 from __future__ import annotations
@@ -57,23 +23,20 @@ import chartcore
 from mivnav.config.base import provider_root
 
 #: The provider whose ``data_root`` subtree owns routing-derived data.
-#: ``routing`` already exists as a provider id (``routing_data_provider``);
-#: this is the first thing it actually keeps on disk.
 ARTIFACT_PROVIDER = "routing"
 
-#: One more level under the provider root, so a future second kind of
-#: routing-derived artifact does not have to share a flat directory with
-#: this one.
+#: One more level under the provider root, so another kind of routing data need not
+#: share the directory.
 ARTIFACT_SUBDIR = "mivnav"
 
 ARTIFACT_SUFFIX = ".mivnav"
 
-#: The mesh router's file, beside the `.mivnav` ones and in the same
-#: container: sealed, versioned and named after its chart set the same way
-#: (``chartcore/src/routing/mesh/store.rs``). It ends in
-#: :data:`ARTIFACT_SUFFIX` on purpose — the sealer goes by that. No CATZOC
-#: mode in the name: it holds the charted depths as they are. What it keeps is
-#: the set's charts; the squares of the map (:mod:`.chart_map`) are made of them.
+#: The mesh router's file, beside the `.mivnav` ones and in the same container:
+#: sealed, versioned and named after its chart set the same way
+#: (``chartcore/src/routing/mesh/store.rs``). It ends in :data:`ARTIFACT_SUFFIX`
+#: because the sealer goes by that. No CATZOC mode in the name: it holds the charted
+#: depths as they are. What it keeps is the set's charts; the squares of the map
+#: (:mod:`.chart_map`) are made of them.
 MESH_SUFFIX = ".mesh" + ARTIFACT_SUFFIX
 SQUARE_SUFFIX = ".square" + ARTIFACT_SUFFIX
 
@@ -86,26 +49,16 @@ READY_SUFFIX = ".ready" + ARTIFACT_SUFFIX
 ENGINE_MIVNAV = "mivnav"
 ENGINE_MESH = "mesh"
 
-#: The two values ``chartcore.MivnavRoute.topology_source`` can take,
-#: mirrored here so nothing on this side compares against a bare literal.
-#: Defined in Rust (``chartcore/src/python.rs``'s
-#: ``TOPOLOGY_SOURCE_ARTIFACT``/``TOPOLOGY_SOURCE_REBUILT``) — this is a
-#: mirror of a cross-language contract, not the definition, so a change
-#: there has to be made here too. Kept short deliberately: the pair is
-#: small enough that a mirror is cheaper and clearer than reaching back
-#: across the pyo3 boundary for two constants.
+#: The two values ``chartcore.MivnavRoute.topology_source`` can take. Defined in
+#: ``chartcore/src/python.rs``
+#: (``TOPOLOGY_SOURCE_ARTIFACT``/``TOPOLOGY_SOURCE_REBUILT``); change both together.
 TOPOLOGY_SOURCE_ARTIFACT = "artifact"
 TOPOLOGY_SOURCE_REBUILT = "rebuilt"
 
-#: Chart-set ids that may be turned into a path. Identical to
-#: :data:`mivnav.features.ocharts.sets._ID_OK` — duplicated rather than
-#: imported for ``backend/.importlinter``'s feature-independence contract,
-#: the same reason ``routing/hazards.py`` duck-types its ``ocharts``
-#: parameter. Nothing here should ever see an id that fails this (the
-#: o-charts store skips such directories outright), which is exactly why
-#: it is worth refusing loudly: a path built from an unvalidated id is a
-#: traversal waiting to happen, and this module's only inputs come off
-#: HTTP request bodies.
+#: Chart-set ids that may be turned into a path: they come off request bodies, so an
+#: unchecked one could traverse. The same as
+#: :data:`mivnav.features.ocharts.sets._ID_OK`, copied because features must not
+#: import each other.
 _ID_OK = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
@@ -156,12 +109,10 @@ def engine_path(data_root: Path, chart_set_id: str, engine: str, mode: str) -> P
 
 
 def artifact_path(data_root: Path, chart_set_id: str, catzoc_allowance_mode: str) -> Path:
-    """Where THIS chart set's artifact for THIS CATZOC allowance mode
-    lives. See the module docstring for why the mode is part of the name.
-
-    Raises :class:`UnusableChartSetId` for an id that is not a plain
-    ``[A-Za-z0-9._-]+`` token — the guard, not a formality: the id
-    reaches here straight off a request body."""
+    """Where this chart set's artifact for this CATZOC allowance mode lives. Raises
+    :class:`UnusableChartSetId` for an id that is not a plain ``[A-Za-z0-9._-]+``
+    token.
+    """
     _check_id(chart_set_id)
     mode = catzoc_allowance_mode if _ID_OK.match(catzoc_allowance_mode) else "unknown"
     return artifact_dir(data_root) / f"{chart_set_id}.catzoc-{mode}{ARTIFACT_SUFFIX}"
@@ -175,30 +126,22 @@ def artifact_status(
     ocharts=None,
     engine: str = ENGINE_MIVNAV,
 ) -> dict:
-    """Whether the artifact for ``chart_set_id`` may be used right now,
-    and if not, precisely why — ``chartcore.mivnav_artifact_status``
-    (§19's own ``Staleness``, which NAMES the stale component) plus the
-    two states that stop the file being opened at all.
+    """Whether the artifact for ``chart_set_id`` may be used right now, and if not,
+    why: ``chartcore.mivnav_artifact_status`` plus the states that stop the file
+    being opened at all. ``sequence`` must be the o-charts store's own
+    ``cs.sequence``, which the artifact records.
 
-    ``sequence`` MUST be the o-charts store's own ``cs.sequence``, the
-    same max-mtime number that already invalidates the tile cache
-    (CLAUDE.md's ``TILE_SCHEMA_VERSION`` note) — that is the whole reason
-    ``chartcore::mivnav::ChartSetIdentity`` reuses it, so the two caches
-    can never disagree about what "current" means.
+    Never raises for a missing or broken file; the returned dict says so
+    (``present``/``usable``/``kind``/``reason``) and names the chart set and CATZOC
+    mode.
 
-    Never raises for a missing/broken file; the returned dict says so
-    (``present``/``usable``/``kind``/``reason``). Adds the two facts the
-    Rust side has no way to know: which chart set and which CATZOC mode
-    this status is about.
+    With ``ocharts``, answered under the sealing policy the route path applies
+    (:mod:`.artifact_seal`): ``kind: "locked"`` for an encrypted set while the key
+    is unavailable. Without it, plaintext only. ``sealed`` says which the file on
+    disk is.
 
-    With ``ocharts``, answered under the sealing policy the route path
-    applies (:mod:`.artifact_seal`): opened with the machine key (and
-    plaintext ones queued for sealing), or ``kind: "locked"`` for an
-    encrypted set while the key is unavailable. Without it, plaintext only.
-    ``sealed`` says which the file on disk is.
-
-    ``engine`` picks the file: the `.mivnav` graph or the routing mesh,
-    under the same policy."""
+    ``engine`` picks the file: the `.mivnav` graph or the routing mesh.
+    """
     path = engine_path(data_root, chart_set_id, engine, catzoc_allowance_mode)
     read_status = (
         chartcore.mesh_status if engine == ENGINE_MESH else chartcore.mivnav_artifact_status

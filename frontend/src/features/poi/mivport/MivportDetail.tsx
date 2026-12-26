@@ -1,12 +1,8 @@
-// A mivport place's info-panel body — the structured `InfoNoteBody` the POI
+// A mivport place's info-panel body: the structured `InfoNoteBody` the POI
 // provider's inline note resolves to (./detail.ts builds every value; this
-// only lays it out). Every string is user-edited data and goes into TEXT
-// nodes — never innerHTML. Colours are chrome tokens, so the palette switch
-// (day/dusk/night) re-tints it like every other panel surface.
-//
-// Layout after the poi-testclient's place details (form.js `placeDetails`,
-// `roseSvg`/`roseLegend`; app.js `reviewsSection`, `photosSection`), compacted
-// for a chart plotter's info panel.
+// only lays it out). Every string is user-edited data and goes into text
+// nodes, never innerHTML. Colours are chrome tokens, so the palette switch
+// re-tints it like every other panel surface.
 
 import { createSignal, For, Show, type Component } from "solid-js";
 import { Lightbox } from "../../../core/chrome/Lightbox";
@@ -42,8 +38,7 @@ const BADGE_CLASS: Record<LocalBadge["tone"], string> = {
   ok: "border-ok text-ok",
 };
 
-/** "Changed · not uploaded" on a place (or a review, a photo) changed on
- * the boat. */
+/** "Changed · not uploaded" on a place (or a review, a photo) changed here. */
 export const LocalBadgeChip: Component<{ badge: LocalBadge; short?: boolean }> = (props) => (
   <span
     class={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${BADGE_CLASS[props.badge.tone]}`}

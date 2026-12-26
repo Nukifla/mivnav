@@ -1,8 +1,8 @@
-// The POI overlay: OSM points of interest as a top-most VECTOR layer, served
-// from the boat's pre-baked POI PMTiles, drawn above the chart but below
-// every safety overlay (`z` is `Z.poi` — see layers/overlay.ts). See
-// docs/architecture/poi-overlay-design.md for the union-source and
-// disabledSets/max_zoom/dedup rationale (#xnlxroux, #wuvqsnxy, #snyzntrn).
+// The POI overlay: points of interest as a top-most vector layer, served from
+// the server's pre-baked POI PMTiles, drawn above the chart but below every
+// safety overlay (`z` is `Z.poi`, see layers/overlay.ts). The server
+// composites every set into one union source; a disabled set stays in the
+// request and is hidden by a layer filter.
 
 import type { Accessor } from "solid-js";
 import type { ExpressionSpecification, Map as MLMap } from "maplibre-gl";
@@ -20,8 +20,7 @@ import { addLayer } from "../../core/layers/addLayer";
 /** The MVT vector layer id inside every POI set (Protomaps-style OSM extract). */
 export const POI_SOURCE_LAYER = "pois";
 
-/** The one union source + its one marker layer (#xnlxroux). See
- * docs/architecture/poi-overlay-design.md. */
+/** The one union source and its one marker layer. */
 export const POI_ALL_SOURCE_ID = "poi-all";
 export const POI_MARKER_LAYER_ID = "poi-marker";
 
@@ -48,13 +47,11 @@ export interface PoiOverlayDeps {
   disabledSets?: Accessor<readonly string[]>;
 }
 
-/** Kinds an older POI archive still carries that no bake produces any more,
- * hidden here WITHOUT a re-bake. Settlements (pre task nvpxzxxq): the
- * basemap now labels these, so filter them out rather than draw a
- * meaningless fallback-ring dot under the same label. `tide_station`: a
- * retired plugin-source kind (a name + position, no tide data); the next bake
- * of such a set drops them for good. Removable once no such archive can still
- * be in service. */
+/**
+ * Kinds an older POI archive can carry that no bake produces, hidden here
+ * without a re-bake. Settlements: the basemap labels these. `tide_station`: a
+ * name and position, no tide data.
+ */
 const LEGACY_PLACE_KINDS = ["city", "town", "village", "tide_station"] as const;
 
 /** The zoom the POI archives top out at (`DEFAULT_POI_MAX_ZOOM`, backend
@@ -71,18 +68,18 @@ export interface HarbourOnlyMatch {
   values: readonly string[];
 }
 
-/** POI types that only matter once zoomed right in to the harbour: drawn
- * from `POI_HARBOUR_ZOOM` only, whichever source they come from — ONE rule
- * per thing (a harbour office), so a merged source+OSM pair (merge.py's
- * "office" family) and an unmerged OSM harbourmaster behave alike.
- *
- * - OSM `harbourmaster` (by `kind` — `office=harbour_master` /
- *   `amenity=harbourmaster`; rank was 10).
+/**
+ * POI types that only matter once zoomed right in to the harbour: drawn from
+ * `POI_HARBOUR_ZOOM` only, whichever source they come from, so a merged
+ * source+OSM pair (merge.py's "office" family) and an unmerged OSM
+ * harbourmaster behave alike.
+ * - OSM `harbourmaster` (by `kind`: `office=harbour_master` /
+ *   `amenity=harbourmaster`).
  * - whatever each plugin source declares (`PoiSourcePlugin.harbourOnly`).
  *
- * The bakes rank these at min_zoom 14 themselves (tags.py), so on a fresh
- * archive this is a no-op; it is what hides them in archives baked BEFORE
- * that, WITHOUT a re-bake. */
+ * The bakes rank these at min_zoom 14 themselves (tags.py); this covers older
+ * archives.
+ */
 export function harbourOnly(): readonly HarbourOnlyMatch[] {
   return [
     ...poiSources().flatMap((s) => (s.harbourOnly ?? []).map((m) => ({ src: s.id, ...m }))),
@@ -151,8 +148,10 @@ export function poiFilter(
   return parts.length === 1 ? base : ["all", ...parts];
 }
 
-/** Union's minzoom/maxzoom — max, not min (see poi-overlay-design.md).
- * Callers only call this with a non-empty `sets`. */
+/**
+ * Union's minzoom/maxzoom: max, not min, so the highest-detail set keeps its
+ * detail. Callers only call this with a non-empty `sets`.
+ */
 function poiUnionZoom(sets: readonly ChartSet[]): { min: number; max: number } {
   return {
     min: Math.min(...sets.map((s) => s.min_zoom)),
@@ -198,8 +197,10 @@ function installUnion(
   }
 }
 
-/** THE POI marker layer spec — the baked union's and any plugin layer's are
- * both built here, so the two sources can never drift in look or filter. */
+/**
+ * The POI marker layer spec: the baked union's and any plugin layer's are both
+ * built here, so the two sources can never drift in look or filter.
+ */
 export function poiMarkerLayer(
   id: string,
   source: string,
@@ -214,10 +215,10 @@ export function poiMarkerLayer(
     filter,
     layout: {
       "icon-image": poiIconExpr(palette),
-      // Never drop an icon in a crowd, like AIS/aids/route markers. Density
-      // is managed by min_zoom (rank), not collision-thinning, which
-      // silently hid marinas next to a neighbour. sort-key still orders
-      // draw so the more prominent kind stacks on top when they overlap.
+      // Never drop an icon in a crowd, like AIS/aids/route markers. Density is
+      // managed by min_zoom (rank), not collision-thinning, which silently
+      // hides marinas next to a neighbour. sort-key still orders draw so the
+      // more prominent kind stacks on top when they overlap.
       "icon-allow-overlap": true,
       "icon-ignore-placement": true,
       "symbol-sort-key": ["get", "min_zoom"],
@@ -266,7 +267,7 @@ function reconcile(
     .join(",");
   if (signature !== nextSignature) removeUnion(map); // stale bounds/zoom — force a fresh install
   // Read here, in `update`'s effect: a source's hidden refs change as places
-  // are edited on the boat, and the filter follows without a refetch.
+  // are edited, and the filter follows without a refetch.
   const hidden = hiddenPoiRefs();
   installUnion(map, sets, disabledSets, palette, hidden);
   refreshPoiFilters(map, disabledSets, hidden);
@@ -285,8 +286,10 @@ export function applyPoiPaint(
   }
 }
 
-/** The POI overlay — one `Overlay` for App's feature list, rendering every
- * known set through the one union source (see the header, #xnlxroux). */
+/**
+ * The POI overlay: one `Overlay` for App's feature list, rendering every known
+ * set through the one union source (see the header).
+ */
 export function createPoiOverlay(deps: PoiOverlayDeps): Overlay {
   let signature: string | undefined;
   const disabledSets = deps.disabledSets ?? ((): readonly string[] => []);

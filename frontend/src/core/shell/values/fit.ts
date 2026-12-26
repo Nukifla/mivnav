@@ -1,5 +1,5 @@
 // Text that always fits. Widths come from a canvas, not from the page: nothing
-// here causes a layout. The result only depends on a text's SHAPE (every digit
+// here causes a layout. The result only depends on a text's shape (every digit
 // is as wide as the next), so a new number normally costs one map lookup.
 
 export const FONT_STACK = 'ui-sans-serif, system-ui, sans-serif';

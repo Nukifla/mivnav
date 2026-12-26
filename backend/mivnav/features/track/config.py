@@ -1,23 +1,17 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``track`` feature's config slice: which history provider to read,
-and this boat's earlier SignalK identities, whose history is still this
-boat's track.
+"""The ``track`` feature's config slice: which history provider to read, and the
+vessel's earlier SignalK identities.
 
-**Which provider.** SignalK lets several plugins register as a history
-provider and answers from its *default* one unless a query names another.
-Installing KIP made KIP the default on this boat (measured 2026-10-28): it
-answers 200 with no data for every range, while signalk-to-influxdb2 still
-held the whole track — so the track silently stopped at the install. Naming
-the provider is what keeps a later plugin install from doing that again.
+SignalK lets several plugins register as a history provider and answers from its
+default one unless a query names another. Installing a plugin can change that
+default to a provider with no data, which answers 200 with an empty list; naming the
+provider guards against that.
 
-SignalK names its own vessel by a generated ``urn:mrn:signalk:uuid:…``
-until an MMSI is entered, then by ``urn:mrn:imo:mmsi:…``; a reinstall mints
-a new uuid. History plugins keep each fix under the identity it was written
-with, and ``vessels.self`` resolves only to the current one — so without
-this list, everything before the last identity change is invisible. The
-plugin's own ``/contexts`` does not list them either (measured on the boat,
-2026-09-28), hence a hand-set list rather than discovery.
-See docs/architecture/track-route.md.
+SignalK names its own vessel by a generated ``urn:mrn:signalk:uuid:…`` until an MMSI
+is entered, then by ``urn:mrn:imo:mmsi:…``; a reinstall makes a new uuid. History
+plugins keep each fix under the identity it was written with, and ``vessels.self``
+is only the current one. Their ``/contexts`` may not list the old ones, so the list
+is set by hand.
 """
 
 from __future__ import annotations

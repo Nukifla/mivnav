@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The autopilot's live state, folded from the SignalK delta stream.
 
-Pure: no sockets, no clock, no config. Read-only — commands go through
-:mod:`mivnav.features.autopilot.client`, not here. See
-docs/architecture/autopilot-state-model.md for why "unknown" must never be
-read as "disengaged", why there is no staleness TTL, and why ``target`` is
-not a heading.
+Pure: no sockets, no clock, no config. Read-only; commands go through
+:mod:`mivnav.features.autopilot.client`.
+
+"Unknown" must never be read as "disengaged", so absence stays ``None``. There is no
+staleness TTL: the report rate is not specified, so a guess would flap to "unknown"
+on a healthy pilot. ``target`` is not always a heading: its meaning follows ``mode``
+(a wind angle in wind mode).
 """
 
 from __future__ import annotations
@@ -15,9 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-# SignalK angles are radians; a chart plotter thinks in degrees. Same
-# constant, same reason, as mivnav.signalk.model — the unit rides in every
-# name at both ends, because a units bug here is a silent wrong answer.
+# SignalK angles are radians, a chart plotter uses degrees. The unit is in every
+# name because a units bug here is a silent wrong answer.
 _DEG = 180.0 / math.pi
 
 
@@ -25,16 +26,13 @@ _DEG = 180.0 / math.pi
 class Autopilot:
     """What the pilot has told us, in plotter units.
 
-    Every field is ``None`` until heard. See the module docstring: that is
-    the difference between "off" and "we do not know", and it is load
-    bearing.
+    Every field is ``None`` until heard: "off" and "not known" are different.
     """
 
-    #: ``steering.autopilot.state`` — the pilot's own vocabulary
-    #: ("enabled"/"disabled" on pypilot; "auto"/"standby"/"wind" elsewhere).
-    #: Never remapped to a vocabulary of ours: the set of legal values is
-    #: whatever the device reports in its ``options`` (see the client), and
-    #: a state we failed to recognise is still the truth.
+    #: ``steering.autopilot.state`` in the pilot's own vocabulary
+    #: ("enabled"/"disabled" on pypilot; "auto"/"standby"/"wind" elsewhere). Never
+    #: remapped: the legal values are whatever the device reports in its ``options``
+    #: (see the client).
     state: str | None = None
     #: ``steering.autopilot.mode`` — likewise the device's own.
     mode: str | None = None
@@ -43,9 +41,7 @@ class Autopilot:
     #: ``steering.autopilot.target``, radians on the wire. See the module
     #: docstring for why this is a target and not a heading.
     target_deg: float | None = None
-    #: ``steering.rudderAngle`` — where the rudder actually is, which is
-    #: the one field that says the pilot is doing something rather than
-    #: claiming to.
+    #: ``steering.rudderAngle``: where the rudder is.
     rudder_angle_deg: float | None = None
     #: ``steering.autopilot.defaultPilot`` — which provider the server
     #: routes ``_default`` to. The commands in
@@ -65,10 +61,8 @@ class Autopilot:
         """The JSON the browser consumes, or ``None`` if nothing is known.
 
         camelCase and omit-when-absent, matching
-        :meth:`mivnav.signalk.model.Vessel.wire` exactly — a client already
-        reads "key missing = the boat did not tell us" everywhere else in
-        this snapshot, and the autopilot must not be the one place where
-        that convention differs.
+        :meth:`mivnav.signalk.model.Vessel.wire`: a missing key means the boat did
+        not tell us.
         """
         if not self.seen:
             return None
@@ -76,9 +70,7 @@ class Autopilot:
         for key, value in (
             ("state", self.state),
             ("mode", self.mode),
-            # Explicitly not `if value` — False is an answer, and the whole
-            # point of this module is that it is a different one from
-            # absence.
+            # Not `if value`: False is an answer, and differs from absence.
             ("engaged", self.engaged),
             ("targetDeg", self.target_deg),
             ("rudderAngleDeg", self.rudder_angle_deg),
@@ -105,9 +97,8 @@ class AutopilotState:
     def apply(self, path: str, value: Any) -> None:
         """Fold one path/value in, recursing into unrecognised objects.
 
-        Fed **every** path of the own vessel's deltas, not a pre-filtered
-        ``steering.*`` subset — see docs/architecture/autopilot-state-model.md
-        for why a prefilter would silently miss some delta shapes.
+        Fed every path of the own vessel's deltas, not just ``steering.*``: a delta
+        may carry the values nested under a parent or root path.
         """
         self._apply(path, value, 0)
 
@@ -152,9 +143,8 @@ def _text(attr: str) -> _Setter:
 
 def _boolean(attr: str) -> _Setter:
     def apply(pilot: Autopilot, value: Any) -> None:
-        # Strictly a bool. `engaged: 1` is not a boat's answer to "are you
-        # steering", and coercing it would be guessing on the one field
-        # that most directly means "the wheel is not yours".
+        # Strictly a bool: `engaged: 1` is not an answer to "are you steering", and
+        # guessing is not acceptable on this field.
         if isinstance(value, bool):
             setattr(pilot, attr, value)
             pilot.seen = True
@@ -172,8 +162,7 @@ def _strings(attr: str) -> _Setter:
 
 
 #: One entry per SignalK path we understand. `steering.autopilot.target.
-#: headingTrue` is deliberately absent — a different, disagreeing source;
-#: see docs/architecture/autopilot-state-model.md.
+#: headingTrue` is left out: it is a different source that can disagree.
 _HANDLERS: dict[str, _Setter] = {
     "steering.autopilot.state": _text("state"),
     "steering.autopilot.mode": _text("mode"),

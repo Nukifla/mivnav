@@ -1,9 +1,8 @@
-// The o-charts licence texts the UI shows, defined once. See
-// docs/ocharts-licence-compliance-plan.md (W4–W6).
+// The o-charts licence texts the UI shows, defined once.
 
 import type { components } from "../api.generated";
 
-/** o-charts' own wording, VERBATIM from their licence policy — do not
+/** o-charts' own wording, verbatim from their licence policy — do not
  * paraphrase, shorten or translate it. Shown in the shop window, next to
  * the install-time EULA accept button, and on the Chart licences page. */
 export const NOT_OFFICIAL_CHARTS = "o-charts sets are not official charts under carriage requirements.";

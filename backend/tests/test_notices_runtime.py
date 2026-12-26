@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Notices as DATASETS, against a fake Niord (tests/fake_niord.py): an
-update through the generic dataset path persists the raw bundle; a failed
-update KEEPS the last good copy; a reboot with no network serves disk;
-regions filter at serve time; several datasets merge; the dataset
-scheduler drives the ttl schedule; side-feed fallbacks, attachments,
-search slices, unknown-id details."""
+"""Notices as datasets, against a fake Niord (tests/fake_niord.py): an update through
+the generic dataset path persists the raw bundle; a failed update keeps the last good
+copy; a restart with no network serves disk; regions filter at serve time; several
+datasets merge; the dataset scheduler drives the ttl schedule; side-feed fallbacks,
+attachments, search slices, unknown-id details."""
 
 from __future__ import annotations
 
@@ -406,7 +405,7 @@ def test_a_failing_scheduled_update_keeps_serving(rt, fake):
 
 
 def test_the_pre_dataset_snapshot_is_adopted(rt, fake, tmp_path):
-    """A boat upgrading with no uplink keeps the notices it had."""
+    """Notices stored by an older version survive an upgrade with no network."""
     update(rt)
     legacy_root = notices_of(rt).root()
     body = snapshot(rt).read_bytes()

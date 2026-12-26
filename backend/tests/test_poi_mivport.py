@@ -16,7 +16,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-import mivnav.config  # noqa: F401 — import order, as in the host tests
+import mivnav.config  # noqa: F401 — imported first to avoid an import cycle
 from mivnav.feature import params_context
 from mivnav.features.poi.provider import PoiDatasetParams
 from mivnav.features.poi.sources import implementations

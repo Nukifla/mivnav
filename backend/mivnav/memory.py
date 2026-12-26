@@ -1,25 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Giving freed heap back to the OS after big transient work.
 
-glibc keeps what a burst of work freed: freed chunks below an arena's top,
-and the per-thread arenas that AnyIO, rayon and job threads each allocate
-from, are not returned on their own. So without a trim, the server's RSS
-ratchets up to the high-water mark of its worst burst and stays there.
-On the boat (2026-11-30) that was ~5 GB of an 8.9 GB process, and the
-service's memory limit counts it (see deploy/mivnav.service).
+glibc does not return freed chunks below an arena's top, nor the per-thread arenas
+that AnyIO, rayon and job threads allocate from. Without a trim, RSS stays at the
+high-water mark of the worst burst, and the service's memory limit counts it (see
+deploy/mivnav.service).
 
-Call :func:`trim_heap` after work that allocated and freed a lot: a tile
-render with a large peak (ocharts), a finished background job (every
-:class:`~mivnav.ingest.runner.IngestRunner` does it, plugins' builds
-included), a route plan. It is a no-op off glibc (musl, macOS). It walks
-every arena, so it costs a few to some tens of ms on a big heap and briefly
-holds each arena's lock. Use it after seconds of work, not per request.
+Call :func:`trim_heap` after work that allocated and freed a lot: a large tile
+render, a finished background job (every :class:`~mivnav.ingest.runner.IngestRunner`
+does it), a route plan. It walks every arena, taking up to tens of ms on a big heap
+and briefly holding each arena's lock, so use it after seconds of work, not per
+request.
 
-``MALLOC_ARENA_MAX=2`` was measured as the alternative: it cut the peak but
-made the same renders 2.7x slower (arena lock contention).
+``MALLOC_ARENA_MAX=2`` is not used instead: it cuts the peak but makes the same
+renders 2.7x slower (arena lock contention).
 
-Kernel module: imports nothing from the features or the composition root,
-so features and plugins can all use it.
+Kernel module: imports nothing from the features or the composition root.
 """
 
 from __future__ import annotations
@@ -49,7 +45,7 @@ def _load_malloc_trim():
 _malloc_trim = _load_malloc_trim()
 
 try:
-    _PAGE = os.sysconf("SC_PAGE_SIZE")  # 16 KB on the Pi 5's kernel
+    _PAGE = os.sysconf("SC_PAGE_SIZE")  # 16 KB on a Raspberry Pi 5's kernel
 except (AttributeError, OSError, ValueError):
     _PAGE = 4096
 

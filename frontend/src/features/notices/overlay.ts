@@ -1,58 +1,27 @@
-// Notices to Mariners overlay (efs.md §2.3): one GeoJSON source fed with the
-// prepared snapshot (`./time.ts`'s `prepareNotices` — time state stamped on
-// every feature, toggles applied).
+// Notices to Mariners overlay: one GeoJSON source fed with the prepared
+// snapshot (`./time.ts`'s `prepareNotices`: time state stamped on every
+// feature, toggles applied).
 //
-// AREAS and LINES are portrayed with the CHART'S OWN styles (user: "just
-// use the same outlines the chart already uses for shooting areas and the
-// rest"): the restricted-group boundary paint from core/style/aidsHazards.ts
-// (`restrictedBoundaryPaint` — the S-52 LC/LS degraded to a bcol/bwid dash),
-// with the S-57 class each family stands in for choosing the colour token:
-//   firing exercise / firing area (fe, fa) → MIPARE, `bcol` CHMGD;
-//   every other notice (NW, NM T/P/permanent) → CTNARE, `bcol` TRFCD;
-//   a cable line → CBLSUB's `cable` line pattern (core/style/cablesPipelines.ts);
-//   any other line → the boundary of its family's area class.
-// Same palette tokens as the chart, so day/dusk/night behave identically.
-// No interior fill, no band — EXCEPT a firing area in use today, which keeps
-// its red hatch under the MIPARE line (user: "the firing now can get the
-// fill"). Time state is opacity only (upcoming dimmed; the chart dash is
-// never re-dashed); smaller areas draw over larger ones (`ar`, ./shape.ts).
-// The boundary is drawn from `edge` features (./time.ts `boundaryEdges`),
-// each edge ONCE however many areas share it: two offset dashes on one edge
-// read as a solid line, which the chart's own MIPARE never is.
+// Areas and lines are portrayed with the chart's own styles: the
+// restricted-group boundary paint from core/style/aidsHazards.ts, with the
+// S-57 class each family stands in for choosing the colour token:
+// - firing exercise / firing area (fe, fa) → MIPARE, `bcol` CHMGD;
+// - every other notice (NW, NM T/P/permanent) → CTNARE, `bcol` TRFCD;
+// - a cable line → CBLSUB's `cable` line pattern
+//   (core/style/cablesPipelines.ts);
+// - any other line → the boundary of its family's area class.
 //
-// Then class icons from z10 (sub badge composited into the image) — nothing
-// below it: no stand-in dots when zoomed out (user: "when i zoom out the
-// icons disappear but are replaced by dots, im guessing they should just
-// disappear"); the outlines carry the zoomed-out view — with the
-// shortId label as the SAME symbol's optional text from z11, and the
-// numbered vertex labels from z13. Warnings' icons never drop; the rest
-// declutter, firing first (`symbol-sort-key`) — and a dropped icon takes its
-// label with it, so no orphan "NM-656" floats where no icon is.
+// No interior fill, except a red hatch in a firing area in use today. Time
+// state is opacity only; smaller areas draw over larger ones (`ar`,
+// ./shape.ts). Boundaries come from `edge` features (./time.ts
+// `boundaryEdges`).
 //
-// HIGHLIGHT: the notice open on the info panel is redrawn on its own source
-// (`notices-hl`) — present even with the overlay off, so a notice opened
-// from the list/search still shows where it is — in the chart's OWN
-// selection look (core/info/highlight.ts `highlightLayerSpecs`: magenta wash
-// over the whole area, white halo, magenta edge), so a selected notice area
-// reads exactly like a tapped depth area (user: "when clicked mark the whole
-// area like when clicking on a depth area").
+// Class icons from z10, their optional shortId label from z11, numbered vertex
+// labels from z13; nothing stands in for an icon below z10.
 //
-// TAP TARGETS: an invisible fill (`notices-area-hit`, opacity 0) makes a tap
-// anywhere INSIDE an area answer with its notice too (user: "when clicking
-// in the middle of a area the notice for mariners should also show up"); the
-// provider ranks such an interior hit in the chart's background-AREA tier
-// (with DEPARE), so it joins depth/weather instead of heading them.
-// An invisible circle per icon position (`notices-point-hit`) does the same
-// for POINTS: a symbol that lost its collision is not rendered, so
-// `queryRenderedFeatures` never returns it — and notices do share a position
-// (a warning and the NM for the same unlit light, a correction and the notice
-// it corrects, an exercise and its firing area: 17 notices had no icon of
-// their own at any zoom, measured 2026-10-04). The circle is always there, so
-// a tap answers with EVERY notice at that point, drawn or not.
-//
-// INERT when off: no source, no layer (and `./client.ts` stops polling).
-// Colours come from the theme's `notices` block; a palette switch is a paint
-// swap (`applyNoticesPaint`), never a style reload.
+// Off: no source, no layer (and `./client.ts` stops polling), except the
+// highlight of a selected notice. A palette switch is a paint swap
+// (`applyNoticesPaint`), never a style reload.
 
 import type { FeatureCollection } from "geojson";
 import type {
@@ -82,8 +51,12 @@ export const NOTICES_SOURCE_ID = "notices";
 
 /** Paints nothing (opacity 0): the areas' interiors as a TAP TARGET only. */
 export const NOTICES_AREA_HIT_LAYER_ID = "notices-area-hit";
-/** Paints nothing (opacity 0): every icon position as a TAP TARGET, whether
- * or not its icon survived the collision. */
+/**
+ * Paints nothing (opacity 0): every icon position as a tap target. A symbol
+ * that lost its collision is not rendered, so `queryRenderedFeatures` never
+ * returns it, and notices do share a position (a warning and the NM for the
+ * same unlit light).
+ */
 export const NOTICES_POINT_HIT_LAYER_ID = "notices-point-hit";
 export const NOTICES_HATCH_LAYER_ID = "notices-hatch";
 export const NOTICES_OUTLINE_LAYER_ID = "notices-outline";
@@ -123,18 +96,16 @@ export const NOTICES_HIGHLIGHT_LAYER_IDS = [
   NOTICES_HIGHLIGHT_POINT_LAYER_ID,
 ] as const;
 
-/** The layers a tap should hit (the info provider): icons, lines, the
- * boundary — and the interior, through the invisible `notices-area-hit`
- * fill. Each feature carries `msg` (the notice uuid) and `role`, which the
- * provider turns into a rank: icon/line/boundary hits keep the notice's own
- * priority (hazard/regulated), an interior hit (`role: "area"`) sits in the
- * chart's background-area tier — so a survey area covering half the
- * Kattegat shows up on a tap inside it WITHOUT heading depth and weather
- * (user, earlier: "when i click on one i should still have the ability to
- * switch to other poi near it like i normally can eg weather or depth").
- * `notices-point-hit` answers for an icon the collision dropped — same
- * role, so same rank as a drawn one. The firing-today hatch is paint, not a
- * target (the hit fill covers it). */
+/**
+ * The layers a tap should hit (the info provider): icons, lines, the boundary,
+ * and the interior through the invisible `notices-area-hit` fill. Each feature
+ * carries `msg` (the notice uuid) and `role`, which the provider turns into a
+ * rank: icon/line/boundary hits keep the notice's own priority
+ * (hazard/regulated), an interior hit (`role: "area"`) sits in the chart's
+ * background-area tier, so a huge area doesn't head depth and weather on every
+ * tap inside it. The firing-today hatch is paint, not a target (the hit fill
+ * covers it).
+ */
 export const NOTICES_QUERY_LAYER_IDS: readonly string[] = [
   NOTICES_WARNING_ICON_LAYER_ID,
   NOTICES_ICON_LAYER_ID,
@@ -145,8 +116,10 @@ export const NOTICES_QUERY_LAYER_IDS: readonly string[] = [
   NOTICES_AREA_HIT_LAYER_ID,
 ];
 
-/** Zoom bands (efs.md §2.3). Integers: MapLibre's `["zoom"]` in a filter is
- * the tile's integer z (CLAUDE.md), and these are layer min/maxzooms anyway. */
+/**
+ * Zoom bands. Integers: MapLibre's `["zoom"]` in a filter is the tile's
+ * integer z, and these are layer min/maxzooms anyway.
+ */
 export const NOTICES_ZOOM = {
   /** Icons from here; no point marker at all below it. */
   icons: 10,
@@ -156,8 +129,10 @@ export const NOTICES_ZOOM = {
   vertex: 13,
 } as const;
 
-/** Time-state styling (efs.md §2.2): active full, upcoming half, ended faint
- * (ended only reaches the map with "Show ended" on). */
+/**
+ * Time-state styling: active full, upcoming half, ended faint (ended only
+ * reaches the map with "Show ended" on).
+ */
 export const NOTICES_STYLE = {
   hatchOpacity: { a: 0.55, u: 0.35, e: 0.2 },
   /** Over the chart's own boundary/line paint: the only time-state cue a
@@ -516,8 +491,10 @@ export interface NoticesOverlayModel {
   /** The prepared collection (`prepareNotices`), re-derived each minute and
    * on any toggle change. */
   features: Accessor<FeatureCollection>;
-  /** Called with the live map on `ensure` — the info provider (task 5) is
-   * built before the map exists and queries it through this. */
+  /**
+   * Called with the live map on `ensure`: the info provider is built before
+   * the map exists and queries it through this.
+   */
   onMap?: (map: MLMap) => void;
   /** The selected notice's features (prepared: `fc` set), or null for no
    * selection. Drawn whether or not the overlay is on. */

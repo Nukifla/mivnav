@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 //! The S-57 `COLOUR` and `COLPAT` lists (IHO S-57 Appendix A) with the day
-//! colour each is drawn in. See docs/architecture/s52-palette-tables.md.
+//! colour each is drawn in.
 
 /// `COLOUR` id, name, day hex.
 pub const OBJECT_COLOURS: &[(u32, &str, &str)] = &[
@@ -37,7 +37,7 @@ pub const LIGHT_COLOURS: &[(&str, &str)] = &[
 pub const LIGHTS: &[&str] = &["light", "floodlight"];
 
 /// The chart magenta of the fixed symbols, and the one colour a `,RRGGBB`
-/// suffix replaces — see docs/architecture/s52-palette-tables.md.
+/// suffix replaces.
 pub const WARNING_MAGENTA: &str = "#ec008c";
 
 /// A `COLPAT` value the drawings have splits for.

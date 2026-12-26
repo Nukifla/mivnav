@@ -1,4 +1,4 @@
-// The dashboard's EDIT surface, split out of Dashboard.tsx (which keeps the
+// The dashboard's edit surface, split out of Dashboard.tsx (which keeps the
 // read-only board/tablist/carousel). Prop-drilled with no shared mutable
 // state: every writer is a pure `ChromeConfig → ChromeConfig` via `onChrome`.
 
@@ -218,23 +218,23 @@ const WidgetEditMenu: Component<{
 };
 
 /**
- * One card in EDIT mode: reorder/move via the board's touch-first drag
+ * One card in edit mode: reorder/move via the board's touch-first drag
  * ({@link createDashboardDrag} — `onDragStart` only starts it, Dashboard.tsx
  * owns the drag state), plus an edit pencil and a remove.
  *
  * Descriptor-driven: a `deletable` widget (a user SignalK path) is fully
- * DELETED (`removeWidget` — no other home for it), everything else is only
- * taken off THIS TAB (`removeWidgetFromTarget`, still exists, re-addable).
+ * deleted (`removeWidget` — no other home for it), everything else is only
+ * taken off this tab (`removeWidgetFromTarget`, still exists, re-addable).
  */
 export const EditCard: Component<{
   inst: Instrument;
   density: Density;
-  /** The TARGET this card belongs to — a dashboard tab id or `RAIL_TARGET`. The
+  /** The target this card belongs to — a dashboard tab id or `RAIL_TARGET`. The
    * remove control and the drag both act on this target uniformly. */
   target: string;
   chrome: Accessor<ChromeConfig>;
   onChrome: ChromeUpdater;
-  /** The full widget registry — passed through to the DEFAULT cell so a feature
+  /** The full widget registry — passed through to the default cell so a feature
    * widget's own `render` (the autopilot control set) shows in edit mode too.
    * Unused when `renderCell` overrides the visual. */
   widgetReg?: WidgetRegistry;
@@ -248,7 +248,7 @@ export const EditCard: Component<{
   const stored = () => props.chrome().dashboard.widgets[props.inst.id];
   const widget = (): Widget | undefined => {
     const s = stored();
-    // The SAME registry the board's drag-remove consults (Dashboard.tsx
+    // The same registry the board's drag-remove consults (Dashboard.tsx
     // `isDeletable`), so the card's controls and the gesture agree on a
     // feature widget; the built-in index only as the no-registry fallback.
     return s ? (props.widgetReg ?? WIDGET_REG).byKind(s.kind) : undefined;
@@ -258,21 +258,20 @@ export const EditCard: Component<{
   // Two-step confirm only for the permanent, no-undo delete (like
   // ProfilesSection) — a reversible move/remove-from-tab stays single action.
   const [confirmRemove, setConfirmRemove] = createSignal(false);
-  // Drag sources (docs/architecture/dashboard-drag.md): a board card has a
-  // dedicated GRIP HANDLE (`touch-none`) that lifts on move; the rest of the
-  // card stays `pan-y`, so a swipe scrolls the board, and a still long-press
-  // anywhere on it lifts too. A mouse drags from anywhere. The compact strip
-  // cells (`renderCell`: rail tile, route-band cell) have no room for a grip
-  // and rely on the mouse/long-press path alone.
+  // Drag sources: a board card has a dedicated grip handle (`touch-none`) that
+  // lifts on move; the rest of the card stays `pan-y`, so a swipe scrolls the
+  // board, and a still long-press anywhere on it lifts too. A mouse drags from
+  // anywhere. The compact strip cells (`renderCell`: rail tile, route-band
+  // cell) have no room for a grip and rely on the mouse/long-press path alone.
   // `guardDragScroll` cancels the scroll once a long-press has lifted.
   const bindSource = (el: HTMLElement): void => {
     onCleanup(guardDragScroll(el));
   };
   const hasGrip = () => !props.renderCell;
-  // Card controls. A BOARD card puts them in a toolbar ROW above the cell
+  // Card controls. A board card puts them in a toolbar row above the cell
   // (44px on a coarse pointer), so they never cover the widget's label or the
   // body you long-press. A strip cell (rail tile, route-band cell — 36px) has
-  // no room: it gets small corner badges hung half OUTSIDE the cell, so they
+  // no room: it gets small corner badges hung half outside the cell, so they
   // never cover the whole grab area (a full-size × once did, exactly).
   const btn = (): string | undefined => (hasGrip() ? "pointer-coarse:size-11" : BADGE);
   const controls = (): JSX.Element => (
@@ -327,7 +326,7 @@ export const EditCard: Component<{
   return (
     <div
       ref={bindSource}
-      // Latches the SHEET's touch machine out (../gesture.ts `begin`), so a
+      // Latches the sheet's touch machine out (../gesture.ts `begin`), so a
       // press here never drags the board sheet itself.
       data-no-drag
       title="Drag to reorder — or onto another tab, the rail, or the remove bar to take it off"
@@ -371,7 +370,7 @@ export const EditCard: Component<{
           {controls()}
         </div>
       </Show>
-      {/* The live cell is DISPLAY ONLY while editing: `inert` + no pointer
+      {/* The live cell is display only while editing: `inert` + no pointer
           events, so grabbing a card can never press a control inside it (the
           autopilot widget's buttons send real commands). */}
       <div inert class="pointer-events-none" classList={{ "opacity-45": hiddenNow(props.inst) }}>
@@ -402,21 +401,22 @@ export const EditCard: Component<{
 };
 
 /**
- * The add-widget picker. `PICK_SOURCES` today has just `INSTRUMENT_SOURCE`;
- * DE-E's seam ("add a SignalK path as a widget") appends a second
- * {@link PickSource} whose `body` is a combo over {@link PickCtx} — the
- * popover frame, section headers and added/addable affordance need no change.
+ * The add-widget picker. `PICK_SOURCES` starts with `INSTRUMENT_SOURCE`; the
+ * SignalK path source adds a second {@link PickSource} whose `body` is a combo
+ * over {@link PickCtx}, inside the same popover frame.
  */
 interface PickCtx {
   reg: Registry;
   /** The tab being edited. Read lazily so a source re-renders as cards land. */
   tab: DashboardTab;
   chrome: Accessor<ChromeConfig>;
-  /** Device fact, not the size slider (#DENS-SLIDER, see registry.ts's
-   * Density doc) — hides a `desktopOnly` reading a gloved device can't reach. */
+  /**
+   * Device fact, not the size slider: hides a `desktopOnly` reading a gloved
+   * device can't reach.
+   */
   pointerCoarse: boolean;
   isAdded: (widgetId: string) => boolean;
-  /** ROOM guard: a strip-only band (`top`) refuses a `needsRoom:"board"`
+  /** Room guard: a strip-only band (`top`) refuses a `needsRoom:"board"`
    * widget, so the picker never offers a placement that would never render. */
   fits: (inst: Instrument) => boolean;
   /** Place an existing id (instrument or static widget) on the current tab;
@@ -434,7 +434,7 @@ interface PickSource {
   body: (ctx: PickCtx) => JSX.Element;
 }
 
-/** A widget KIND's custom picker body, keyed by `Widget.id`. Default is the
+/** A widget kind's custom picker body, keyed by `Widget.id`. Default is the
  * generated {@link SpecForm}; a kind without an entry here gets that for free. */
 const CUSTOM_PICK_BODIES: Record<string, (ctx: PickCtx, widget: Widget) => JSX.Element> = {
   sk: (ctx) => <SkPickBody ctx={ctx} />,
@@ -464,9 +464,11 @@ const PickRow: Component<{
   </button>
 );
 
-/** Every registry instrument, grouped by contributing feature (same order the
- * rail seeds). Drops `desktopOnly` readings when `pointerCoarse` — offering
- * one would be offering a lie (`bands.configurable`'s reasoning). */
+/**
+ * Every registry instrument, grouped by contributing feature (same order the
+ * rail seeds). Drops `desktopOnly` readings when `pointerCoarse`, as
+ * `bands.configurable` does.
+ */
 const INSTRUMENT_SOURCE: PickSource = {
   id: "instruments",
   label: "Instruments",
@@ -507,10 +509,10 @@ const INSTRUMENT_SOURCE: PickSource = {
 };
 
 /**
- * DE-E's SignalK-path source body: a searchable combo, resolving to `[]` when
- * SignalK is unreachable (degrades to pure freeform, never errors). The
- * search box doubles as the freeform field, so an unreported path still gets
- * a widget. Selecting opens a label/unit confirm, then `ctx.addInstance`.
+ * The SignalK-path source body: a searchable combo, resolving to `[]` when
+ * SignalK is unreachable (degrades to pure freeform, never errors). The search
+ * box doubles as the freeform field, so an unreported path still gets a widget.
+ * Selecting opens a label/unit confirm, then `ctx.addInstance`.
  */
 const SkPickBody: Component<{ ctx: PickCtx }> = (props) => {
   const [query, setQuery] = createSignal("");
@@ -660,7 +662,7 @@ const GeneratedAddBody: Component<{ widget: Widget; ctx: PickCtx }> = (props) =>
 );
 
 /**
- * A picker source for one parameterized widget KIND — its custom body when it
+ * A picker source for one parameterized widget kind — its custom body when it
  * has registered one ({@link CUSTOM_PICK_BODIES}), else the generated form.
  */
 const paramSource = (w: Widget): PickSource => ({
@@ -742,10 +744,10 @@ const AddWidgetMenu: Component<{
 };
 
 /**
- * Tab-management bar for a CONFIG tab: add-widget and remove-tab. Rename
- * moved onto the tab itself (tap its name in edit mode). The reserved Pilot
- * tab never gets this bar, so it can be neither renamed nor removed
- * (invariant #1) — the caller gates on it.
+ * Tab-management bar for a config tab: add-widget and remove-tab. Renaming is
+ * on the tab itself (tap its name in edit mode). The reserved Pilot tab never
+ * gets this bar, so it can be neither renamed nor removed; the caller gates on
+ * it.
  */
 export const TabEditBar: Component<{
   tab: DashboardTab;
@@ -755,13 +757,13 @@ export const TabEditBar: Component<{
   canRemove: boolean;
   onChrome: ChromeUpdater;
   onRemoved: () => void;
-  /** A BAND target's bar (rail or top): only the add-widget control, since a
+  /** A band target's bar (rail or top): only the add-widget control, since a
    * band is not a config tab and can't be renamed/removed/reordered. */
   band?: boolean;
 }> = (props) => {
   const list = () => props.chrome().dashboard.tabs;
   const idx = () => list().findIndex((t) => t.id === props.tab.id);
-  // No undo — deletes the tab AND every widget on it — so it arms first.
+  // No undo — deletes the tab and every widget on it — so it arms first.
   const [confirmRemove, setConfirmRemove] = createSignal(false);
   const hint = (): string =>
     props.tab.id === RAIL_TARGET
@@ -836,12 +838,11 @@ export const TabEditBar: Component<{
 };
 
 /**
- * The board-wide Layouts bar: save/switch/manage named arrangements. Shown
- * once per board, above the per-tab `TabEditBar` — a layout is the WHOLE
- * `{enabled, bands, dashboard}` slice (`arrangementFromChrome`), not scoped
- * to a tab. Server-stored counterpart of a visual Profile (`../profiles.ts`);
- * a Profile may reference one by name, but this is where one is authored.
- * Two-step confirm on delete/overwrite, same idiom as `ProfilesSection.tsx`.
+ * The board-wide Layouts bar: save, switch and manage named arrangements. Shown
+ * once per board, above the per-tab `TabEditBar`: a layout is the whole
+ * `{enabled, bands, dashboard}` slice (`arrangementFromChrome`), not one tab. A
+ * visual Profile (`../profiles.ts`) may reference one by name. Two-step confirm
+ * on delete/overwrite, as in `ProfilesSection.tsx`.
  */
 export const LayoutsBar: Component<{
   reg: Registry;

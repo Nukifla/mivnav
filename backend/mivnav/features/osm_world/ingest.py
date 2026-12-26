@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The OSM-world-basemap ingest-bake job: resolve today's Protomaps daily
-build -> range-extract a zoom-capped sub-pyramid -> ``<id>.pmtiles`` -> rescan.
-Uses the external ``pmtiles`` CLI rather than baking from Overpass ourselves
-— see docs/architecture/osm-world-ingest.md for why.
+"""The world-basemap bake job: resolve the newest Protomaps daily build ->
+range-extract a zoom-capped sub-pyramid -> ``<id>.pmtiles`` -> rescan.
+
+Uses the external ``pmtiles`` CLI; building the same map from Overpass does not
+scale past a small region.
 """
 
 from __future__ import annotations
@@ -54,9 +55,10 @@ class BuildNotFoundError(OsmWorldIngestError):
 def resolve_build_url(
     http: httpx.Client, build_host: str, *, today: date, lookback_days: int
 ) -> tuple[str, str]:
-    """Most recent Protomaps daily build at or before ``today``, HEAD-checked
-    back to ``lookback_days`` ago. Re-resolved at the START of every bake,
-    never cached — a pinned date would 404 once it ages out of retention."""
+    """Most recent Protomaps daily build at or before ``today``, HEAD-checked back to
+    ``lookback_days`` ago. Re-resolved at the start of every bake, never cached — a
+    pinned date would 404 once it ages out of retention.
+    """
     for i in range(lookback_days):
         d = today - timedelta(days=i)
         datestr = d.strftime("%Y%m%d")
@@ -80,9 +82,10 @@ Box = tuple[float, float, float, float]
 
 
 def region_boxes(region: Region | None) -> tuple[Box, ...]:
-    """Boxes ``region`` should be extracted to — empty for ``None`` (whole-
-    planet bake). Country regions use just ``Region.bbox``; bbox regions use
-    ``.bboxes`` in FULL — see docs/architecture/osm-world-ingest.md."""
+    """Boxes ``region`` should be extracted to; empty for ``None`` (whole-planet
+    bake). A country uses its one enclosing box; a bbox region uses all of its
+    ``.bboxes``.
+    """
     if region is None:
         return ()
     if region.country is not None:
@@ -193,9 +196,9 @@ class OsmWorldIngestRunner(IngestRunner[JobStatus]):
         # Must match the dataset dir's own name: `mivnav.rescan.pmtiles_candidates`
         # requires `dirname == file stem`, else the bake 404s forever, invisibly.
         self._dataset_id = dataset_id
-        # Own lock, not IngestRunner's `_lock`: `_interrupt` runs on the
-        # CANCELLING request's thread and must never wait on whatever `_lock`
-        # the bake thread might be holding.
+        # Own lock, not IngestRunner's `_lock`: `_interrupt` runs on the cancelling
+        # request's thread and must never wait on whatever `_lock` the bake thread
+        # might be holding.
         self._proc_lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
 
@@ -207,12 +210,12 @@ class OsmWorldIngestRunner(IngestRunner[JobStatus]):
         region: Region | None = None,
     ) -> None:
         """Start a background extract. Returns immediately. ``min_zoom``/
-        ``max_zoom`` are per-dataset overrides (``None`` keeps the live
-        config); see docs/architecture/osm-world-ingest.md for merge order."""
+        ``max_zoom`` are per-dataset overrides; ``None`` keeps the live config.
+        """
         cfg = self._osm_world_config()
         boxes = region_boxes(region)
-        # Region default applied FIRST so the per-dataset override still wins,
-        # and a blank override still tracks a later PATCH /config.
+        # Region default applied first so the per-dataset override still wins, and a
+        # blank override still follows a later PATCH /config.
         if boxes and max_zoom is None:
             cfg = cfg.model_copy(update={"max_zoom": cfg.region_max_zoom})
         if min_zoom is not None or max_zoom is not None:

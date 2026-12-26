@@ -4,10 +4,8 @@ that checks every declared dataset's ``schedule``/``ttl_s`` and dispatches
 through the same path ``POST /datasets/{id}/ingest`` uses
 (:func:`mivnav.data.provider.trigger_dataset_ingest`).
 
-Builds its own isolated ``Runtime`` per test, same reasoning as
-``tests.test_datasets_api``: these tests mutate ``Config.datasets`` and drive
-real bakes, and the session ``client`` fixture's Runtime is shared across the
-whole test session.
+Builds its own isolated ``Runtime`` per test, like ``tests.test_datasets_api``: these
+tests change ``Config.datasets`` and drive real bakes.
 
 :func:`~mivnav.data.provider.dataset_due` (the pure due-ness function) is
 covered directly, without any Runtime at all.
@@ -39,8 +37,7 @@ def _set_datasets(runtime, datasets: list[dict]) -> None:
 
 
 def _poi_dataset(id_: str, **kw) -> dict:
-    # "solent" — the default region's `id`, not its `name` ("Solent"); see
-    # Region's docstring for why `region_id` means the former since uxzqvqpv.
+    # "solent" is the default region's `id`, not its `name` ("Solent").
     return {"id": id_, "provider": "poi", "name": id_, "region_id": "solent", **kw}
 
 
@@ -79,8 +76,8 @@ def test_ttl_schedule_past_its_ttl_is_due():
 
 
 def test_disabled_dataset_is_never_due_even_past_its_ttl():
-    """jt lvpkxtsr: a disabled dataset is paused, not deleted — the
-    scheduler must never auto-bake it, TTL past due or not."""
+    """A disabled dataset is paused, not deleted: the scheduler must never auto-bake it,
+    TTL past due or not."""
     last_bake_at = (NOW - timedelta(seconds=7200)).isoformat()
     ds = _dataset(schedule="ttl", ttl_s=3600, enabled=False)
     assert not dataset_due(ds, last_bake_at, now=NOW)
@@ -130,10 +127,7 @@ def test_tick_skips_dataset_with_no_generic_bake_path(runtime, monkeypatch):
 
 
 def test_tick_skips_a_disabled_ttl_dataset(runtime, monkeypatch):
-    """jt lvpkxtsr: disabling a dataset must stop the scheduler from
-    re-baking it, same as any other skip case — gated through `dataset_due`
-    itself (covered directly above), exercised here through the real
-    `tick()` path."""
+    """The same rule through the real `tick()` path."""
     _set_datasets(runtime, [_poi_dataset("a", schedule="ttl", ttl_s=1, enabled=False)])
     calls = []
     monkeypatch.setattr(
@@ -176,10 +170,9 @@ def test_tick_skips_a_busy_dataset(runtime, monkeypatch):
 
 
 def test_tick_dispatches_a_due_ttl_dataset_and_it_bakes_for_real(runtime, monkeypatch):
-    """End to end, same as test_datasets_api's own POI bake test: a
-    never-baked "ttl" dataset is due immediately, tick() dispatches it
-    through trigger_dataset_ingest exactly like the manual route would, and
-    the real bake (Overpass fetch stubbed) completes."""
+    """End to end: a never-baked "ttl" dataset is due immediately, tick() dispatches it
+    through trigger_dataset_ingest as the manual route would, and the bake (Overpass
+    fetch stubbed) completes."""
     import time
 
     from mivnav.features.poi import overpass
@@ -212,10 +205,8 @@ def test_tick_dispatches_a_due_ttl_dataset_and_it_bakes_for_real(runtime, monkey
 
 
 def test_a_failed_dispatch_is_not_retried_before_ttl_s_elapses(runtime, monkeypatch):
-    """The floor this class adds on top of disk-derived due-ness: a bake
-    that fails before writing anything must not be re-dispatched on the very
-    next tick, or a scheduler running every POLL_INTERVAL_S would hammer
-    whatever just failed."""
+    """A bake that fails before writing anything must not be dispatched again on the
+    next tick, or the scheduler would hammer whatever just failed."""
     _set_datasets(runtime, [_poi_dataset("a", schedule="ttl", ttl_s=3600)])
 
     calls = []
@@ -228,7 +219,7 @@ def test_a_failed_dispatch_is_not_retried_before_ttl_s_elapses(runtime, monkeypa
 
     sched = DatasetScheduler(runtime)
     sched.tick()
-    sched.tick()  # still due on disk (nothing was ever written) -- must NOT re-attempt
+    sched.tick()  # still due on disk (nothing was ever written) -- must not re-attempt
     assert len(calls) == 1
 
 

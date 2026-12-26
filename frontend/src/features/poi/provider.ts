@@ -1,6 +1,6 @@
 // InfoProvider answering taps against the POI union's fixed layers and any
-// plugin layer drawn with the same spec (scopedQuery, poiQueryLayerIds
-// #xnlxroux) — never a chart/vessel/raster hit.
+// plugin layer drawn with the same spec (scopedQuery, poiQueryLayerIds), never
+// a chart/vessel/raster hit.
 
 import type { Accessor } from "solid-js";
 import Anchor from "lucide-solid/icons/anchor";
@@ -14,8 +14,10 @@ import { poiSource } from "./sources";
 
 export const POI_PROVIDER_ID = "poi";
 
-/** `set` is the union's provenance tag (chartcore `merge_tiles_tagged`,
- * #wuvqsnxy) — used to keep `queryAt`'s dedup fallback set-scoped. */
+/**
+ * `set` is the union's provenance tag (chartcore `merge_tiles_tagged`), used
+ * to keep `queryAt`'s dedup fallback set-scoped.
+ */
 interface PoiProps {
   name?: unknown;
   kind?: unknown;
@@ -25,9 +27,11 @@ interface PoiProps {
   src?: unknown;
   /** A plugin source's own id for the place — its points only. */
   ref?: unknown;
-  /** On a plugin source's point that an OpenStreetMap point describes too: the OSM
-   * point(s) the backend merged into it (hidden from the map), as a JSON
-   * list of `{name?, kind, kind_detail?, set}` (docs/architecture/poi-merge.md). */
+  /**
+   * On a plugin source's point that an OpenStreetMap point describes too: the
+   * OSM point(s) the backend merged into it (hidden from the map), as a JSON
+   * list of `{name?, kind, kind_detail?, set}`.
+   */
   osm?: unknown;
 }
 
@@ -105,8 +109,8 @@ export function createPoiProvider(deps: PoiProviderDeps): InfoProvider {
     id: POI_PROVIDER_ID,
     label: "POI",
 
-    // Reversed from an earlier "always anchor" design: mirrors the map
-    // marker so a tapped POI reads as its kind. Anchor is the fallback.
+    // Mirrors the map marker so a tapped POI reads as its kind. Anchor is the
+    // fallback.
     defaultIcon: Anchor,
 
     /** The map marker's own glyph (`poiGlyphFor` — a source type's, else the
@@ -134,12 +138,12 @@ export function createPoiProvider(deps: PoiProviderDeps): InfoProvider {
         const name = str(props.name);
         const kind = str(props.kind);
         const src = str(props.src);
-        // A plugin source may key its points by its own place id, so the
-        // same place from a baked set and from a live layer is ONE hit,
-        // while two different places sharing a name ("Marina") stay two.
-        // Otherwise `set` is folded into the fallback (#xnlxroux/#wuvqsnxy):
-        // without it, nameless POIs from different sets in one query radius
-        // collide under the union's single marker-layer id and one vanishes.
+        // A plugin source may key its points by its own place id, so the same
+        // place from a baked set and from a live layer is one hit, while two
+        // different places sharing a name ("Marina") stay two. Otherwise `set`
+        // is folded into the fallback: without it, nameless POIs from
+        // different sets in one query radius collide under the union's single
+        // marker-layer id and one vanishes.
         const sourceId = src ? poiSource(src)?.hitId?.(props as Record<string, unknown>) : undefined;
         const id = sourceId ? `${src}:${sourceId}` : otherId;
         if (byId.has(id)) return;
@@ -164,9 +168,9 @@ export function createPoiProvider(deps: PoiProviderDeps): InfoProvider {
         const set = str(props.set);
         add(props, String(feature.id ?? str(props.name) ?? `${feature.layer?.id}:${set ?? ""}`));
         // A source marker that also stands for OpenStreetMap point(s) of the
-        // same place (merged by the backend, poi-merge.md): each OSM point is
-        // its own hit, right AFTER the source one (rankHits is stable, so the
-        // source hit leads). It keeps the OSM subtitle/icon: it is its payload.
+        // same place (merged by the backend): each OSM point is its own hit,
+        // right after the source one (rankHits is stable, so the source hit
+        // leads). It keeps the OSM subtitle/icon: it is its payload.
         const ref = str(props.ref);
         for (const osm of mergedOsmProps(props)) {
           // Named: the name, as for a drawn OSM point (so a copy still drawn
@@ -182,9 +186,9 @@ export function createPoiProvider(deps: PoiProviderDeps): InfoProvider {
       const name = str(props.name);
       const kind = str(props.kind);
       const src = str(props.src);
-      // No rows: what the place is lives in the subtitle (`poiSubtitle`) — a
-      // Type/Detail/Source section only repeated it. A plugin source adds
-      // its own notes (details) and links (its page for the place).
+      // No rows: what the place is lives in the subtitle (`poiSubtitle`). A
+      // plugin source adds its own notes (details) and links (its page for the
+      // place).
       const source = src ? poiSource(src) : undefined;
       const extra = source?.detail?.(props as Record<string, unknown>);
       const acts = source?.actions?.(props as Record<string, unknown>);

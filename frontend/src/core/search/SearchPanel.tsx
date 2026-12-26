@@ -18,15 +18,17 @@ import { HitIcon } from "../info/HitIcon";
 import type { InfoHit, InfoProvider } from "../info/types";
 import type { GeoPoint } from "../chrome/geo";
 
-// See docs/architecture/search-panel.md: overlay reached from both the
-// command palette and Ctrl/Cmd-F; results are server-sorted nearest-first
-// and `center` is read untracked so panning doesn't retrigger the search.
+// The search overlay, reached from the command palette and Ctrl/Cmd-F. Results
+// are server-sorted nearest-first; `center` is read untracked so panning
+// doesn't retrigger the search.
 
 export interface SearchPanelProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** A result was picked. App decides go-to vs. info-panel selection based on
-   * `source` — this file deliberately never branches on it (see module doc). */
+  /**
+   * A result was picked. App decides go-to vs. info-panel selection based on
+   * `source` — this file never branches on it.
+   */
   onSelect: (r: SearchResult) => void;
   /** Every registered info provider, forwarded to `HitIcon` to resolve an icon. */
   providers: readonly InfoProvider[];
@@ -36,13 +38,11 @@ export interface SearchPanelProps {
   /** Chart view centre, sent with every request for server-side nearest-first
    * sort. `undefined` before the map has reported one. */
   center?: GeoPoint;
-  /** Extra results PREPENDED ahead of the coordinate result and the real
-   * search results, unconditionally (not query-filtered) — a caller's own
-   * synthesized rows, the same shape `coordinateResult` below is but built
-   * outside this file (e.g. App's "Choose on map", shown only while the panel
-   * is open in "pick a route To" mode). Defaults to none; this file never
-   * inspects what it's given beyond rendering it, per the no-source-branching
-   * rule above. */
+  /**
+   * Extra results prepended ahead of the coordinate result and the search
+   * results, not query-filtered: a caller's own rows (e.g. App's "Choose on
+   * map", shown in "pick a route To" mode). This file only renders them.
+   */
   pinned?: SearchResult[];
 }
 

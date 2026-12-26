@@ -1,8 +1,7 @@
-// Load last time's label fonts as the map is created.
-//
-// MapLibre asks for a font range when the first tile needs it, and then every
-// worker waits: the answer comes through the main thread, at its busiest. The
-// same few ranges are needed at every start, so have them ready by then.
+// Load last time's label fonts as the map is created. MapLibre asks for a font
+// range when the first tile needs it, and then every worker waits, because the
+// answer comes through the main thread at its busiest. The same few ranges are
+// needed at every start.
 
 import type { Map as MLMap } from "maplibre-gl";
 import { remember, remembered } from "../bootMemory";

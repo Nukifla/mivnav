@@ -1,19 +1,19 @@
-// What the info surface WILL cover once it opens, for a caller that moves the
-// camera BEFORE opening it (features/notices `openNotice`: fit the notice,
-// then show it on the panel). The marker's reveal-warp (./marker.ts) measures
-// the live sheet (../chrome/Sheet.ts `measureObscured`) because it runs after
-// the sheet has settled; a fit-then-open cannot measure a surface that does not
-// exist yet, so it predicts the info surface's resting box from the same
-// constants that size it, and feeds the result through the same
-// `obscuredFromRects` arithmetic the measured path uses.
+// What the info surface will cover once it opens, for a caller that moves the
+// camera before opening it (features/notices `openNotice`: fit the notice, then
+// show it on the panel). The marker's warp (./marker.ts) can measure the live
+// sheet; a fit-then-open cannot, so it predicts the resting box from the
+// constants that size it and feeds the result through the same
+// `obscuredFromRects` arithmetic.
 
 import { untrack } from "solid-js";
 import { isCompact } from "../media";
 import { chartCover, type Cover as ShellCover } from "../shell/geometry";
 import { obscuredFromRects, SHEET_MAX_FRACTION, type ObscuredEdges } from "../chrome/Sheet";
 
-/** The phone info sheet's PEEK detent (./InfoPanel.tsx `detents`) — the
- * fraction of the sheet's height showing when it opens. */
+/**
+ * The phone info sheet's peek detent (./InfoPanel.tsx `detents`): the fraction
+ * of the sheet's height showing when it opens.
+ */
 export const INFO_SHEET_PEEK = 0.5;
 
 /** It opens at least this far, px: the button row and a few rows of details. */
@@ -43,13 +43,12 @@ export interface FitPadding {
 
 /**
  * The info surface's coverage once open, pure. Phone: the nav band (measured)
- * on top, and the non-modal info sheet at its peek on the bottom — the sheet
- * is content-sized up to `SHEET_MAX_FRACTION` of the viewport, so the peek
- * covers at most `SHEET_MAX_FRACTION * INFO_SHEET_PEEK` of it; the bound is
- * used (a notice's text all but always fills the sheet, and erring high only
- * frames the notice a little smaller). Desktop: the floating card's column on
- * the left; the docked list panel is a flex sibling of the map (DockPanel.tsx)
- * and already outside the container.
+ * on top, and the info sheet at its peek on the bottom. The sheet is
+ * content-sized up to `SHEET_MAX_FRACTION` of the viewport, so the peek covers
+ * at most `SHEET_MAX_FRACTION * INFO_SHEET_PEEK`; that bound is used, since
+ * erring high only frames the notice a little smaller. Desktop: the floating
+ * card's column on the left; the docked list panel is a flex sibling of the map
+ * (DockPanel.tsx) and already outside the container.
  */
 export function predictInfoCover(args: {
   compact: boolean;

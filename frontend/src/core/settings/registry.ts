@@ -1,12 +1,10 @@
-// The SETTINGS registry: one descriptor for every setting the app exposes,
-// plus the generic wiring that turns those descriptors into a rendered
-// surface. THREE LEVELS, smallest first: a Setting is one control; a
-// SettingsSection is a block of them (or one bespoke component); a
-// SettingsCategory is one entry in the settings surface's navigation whose
-// pane holds one or more sections. Modelled on `chrome/widget.ts`'s
-// `defineWidget`: a `define*` validates+freezes at import time, a
-// `create*Registry` indexes+dedups, `SettingsView.tsx` walks it. See
-// docs/architecture/settings-registry.md.
+// The settings registry: one descriptor for every setting the app exposes, plus
+// the wiring that turns those descriptors into a rendered surface. Three
+// levels: a Setting is one control; a SettingsSection is a block of them (or
+// one bespoke component); a SettingsCategory is one navigation entry whose pane
+// holds one or more sections. As in `chrome/widget.ts`, a `define*` validates
+// and freezes at import time, a `create*Registry` indexes and dedups, and
+// `SettingsView.tsx` walks it.
 
 import type { LucideIcon } from "lucide-solid";
 import type { Component, JSX } from "solid-js";
@@ -17,7 +15,7 @@ import type { Component, JSX } from "solid-js";
  *  - `server` → the always-on server; `write` issues a merge-`PATCH /config`
  *    through `ServerConfigController` and the panel refills from the
  *    response (`settings/boat.tsx`).
- *  - `profile` → not its own settings, a SNAPSHOT of the device-scoped ones:
+ *  - `profile` → not its own settings, a snapshot of the device-scoped ones:
  *    loading one copies each coerced `scope:"device"` value into the device
  *    signals (a copy, not a live binding). See `deviceScopedSettings`. */
 export type SettingScope = "device" | "server" | "profile";
@@ -52,10 +50,12 @@ export interface NumberControl {
   format?: (value: number) => string;
   /** The on-chart colour this value governs — the swatch beside the label. */
   swatch?: string;
-  /** How the number is entered. `slider` (the default) is the depth/predictor
-   * dial; `field` COMMITS ON BLUR — each commit is a network write, and a
-   * slider dragged across the boat config would fire a PATCH per frame. A
-   * `field` write is accepted only when finite and within `[min, max]`. */
+  /**
+   * How the number is entered. `slider` (the default) is the depth/predictor
+   * dial; `field` commits on blur — each commit is a network write, and a
+   * slider dragged across the server config would fire a PATCH per frame. A
+   * `field` write is accepted only when finite and within `[min, max]`.
+   */
   as?: "slider" | "field";
 }
 
@@ -66,7 +66,7 @@ export interface TextControl {
   live?: boolean;
 }
 
-/** ESCAPE HATCH: a single setting renders itself. The component is mounted in the
+/** Escape hatch: a single setting renders itself. The component is mounted in the
  * setting's place, in order, and handed the live `ctx` + its computed `disabled`. */
 export interface CustomControl<C> {
   kind: "custom";
@@ -88,7 +88,7 @@ export interface CustomControlProps<C> {
   disabled: boolean;
 }
 
-/** A master/sub cascade — the sub is enabled only when EVERY listed master
+/** A master/sub cascade — the sub is enabled only when every listed master
  * satisfies `enabledWhen`. One master reproduces Text→AtonText; an array
  * reproduces Lights+Text→LightDescriptions (both masters must be on). */
 export interface DependsOn {
@@ -99,7 +99,7 @@ export interface DependsOn {
 
 /**
  * One setting. `C` is the shared context type a feature's read/write close over
- * (the DEVICE context bundles `ChartSettings` + the debug-layers signal — see
+ * (the device context bundles `ChartSettings` + the debug-layers signal — see
  * `settings/device.tsx`), kept generic so this module stays feature-agnostic.
  */
 export interface Setting<C = unknown> {
@@ -114,15 +114,15 @@ export interface Setting<C = unknown> {
   group: string;
   /** Sort order within its section. */
   order: number;
-  /** Flagged for a future quick-settings surface (feeds C4). Metadata only here. */
+  /** Flagged for a quick-settings surface. Metadata only here. */
   quick?: boolean;
   /**
    * The value's default — the value a fresh device shows. Required for a
    * generated control; a display-only `custom` control may omit it.
    */
   default?: SettingValue;
-  /** TOTAL storage→value coercer (reuse `persist.ts`'s primitives);
-   * `defineSetting` checks `default` is a fixpoint of it. MUST NOT throw — the
+  /** Total storage→value coercer (reuse `persist.ts`'s primitives);
+   * `defineSetting` checks `default` is a fixpoint of it. Must not throw — the
    * last line of defence against a stored blob written by an older client. */
   coerce?: (raw: unknown) => SettingValue;
   /** Read the live value from `ctx`. Required for a generated control. */
@@ -132,29 +132,29 @@ export interface Setting<C = unknown> {
   dependsOn?: DependsOn;
   /** Optional extra check of a candidate value; returns an error string or nothing. */
   validate?: (value: SettingValue) => string | undefined;
-  /** A live, ctx-derived disable that is NOT a setting-to-setting cascade —
-   * ANDed into `isSettingEnabled` on top of any `dependsOn`. Used to grey a
-   * boat control while a write is in flight, without the `dependsOn` indent
-   * (a boat gate isn't a sub-toggle under a master in the same section). */
+  /**
+   * A live, ctx-derived disable that is not a setting-to-setting cascade, ANDed
+   * into `isSettingEnabled` on top of any `dependsOn`. Used to grey a server
+   * control while a write is in flight, without the `dependsOn` indent.
+   */
   disabledWhen?: (ctx: C) => boolean;
-  /** Documentation of a WRITE's blast radius (a SignalK re-dial, a cache
+  /** Documentation of a write's blast radius (a SignalK re-dial, a cache
    * drop) for settings whose write isn't a local paint change. Metadata only
    * — empty on a plain device/profile setting. */
   writeSideEffect?: string;
 }
 
 /**
- * One CATEGORY — one entry in the settings surface's navigation, one content
- * pane. Exists because a pane often wants MORE THAN ONE section: a
- * contributor joins an existing pane by naming its `category`, no shell edit
- * needed. A section naming none gets one SYNTHESIZED from itself — see
- * docs/architecture/settings-registry.md.
+ * One category — one entry in the settings surface's navigation, one content
+ * pane. Exists because a pane often wants more than one section: a contributor
+ * joins an existing pane by naming its `category`, no shell edit needed. A
+ * section naming none gets one synthesized from itself.
  */
 export interface SettingsCategory {
   id: string;
   /** The rail/list label, and the pane's heading. */
   title: string;
-  /** The rail/list icon. Required of a hand-declared category; a SYNTHESIZED one
+  /** The rail/list icon. Required of a hand-declared category; a synthesized one
    * inherits its section's `icon`, which a render-only section does not have —
    * so the renderer carries a documented default for that case. */
   icon?: LucideIcon;
@@ -180,7 +180,7 @@ export interface SettingsSection<C = unknown> {
   /** Which top-level tab this rides — device or server. Must match its category's. */
   group: "device" | "server";
   /** The `SettingsCategory.id` whose pane this section renders in. Omitted = the
-   * section IS its own category (one synthesized from it). */
+   * section is its own category (one synthesized from it). */
   category?: string;
   /** Curated prose at the top of the section body. */
   intro?: JSX.Element;
@@ -197,11 +197,10 @@ export interface SettingsSection<C = unknown> {
 }
 
 /**
- * Validate a setting descriptor and freeze it — the `defineWidget` twin. Throws
- * at import time rather than trusting review: a generated control must have a
- * total coercer, a read/write binding, and a default that survives its own
- * coercion (a mismatched default/coerce is a silent bug — the default would
- * be rewritten the first time the value round-trips).
+ * Validate a setting descriptor and freeze it. Throws at import time unless a
+ * generated control has a total coercer, a read/write binding, and a default
+ * that survives its own coercion (otherwise the default would be rewritten the
+ * first time the value round-trips).
  */
 export function defineSetting<C = unknown>(s: Setting<C>): Setting<C> {
   if (!s.id) throw new Error("setting needs an id");
@@ -246,7 +245,7 @@ export function defineSettingsSection<C = unknown>(s: SettingsSection<C>): Setti
 }
 
 /**
- * Validate a category descriptor and freeze it. A hand-declared category MUST
+ * Validate a category descriptor and freeze it. A hand-declared category must
  * carry an icon — it is a navigation row, and a rail entry with no icon is a
  * hole in the rail. (A synthesized one may end up iconless; the renderer
  * defaults it.)
@@ -315,11 +314,9 @@ export function createSettingsRegistry<C = unknown>(
   }
   const orderedSections = [...sections].sort((a, b) => a.order - b.order);
 
-  // Category resolution is the ONE place this function is deliberately
-  // tolerant rather than throwing (a partial two-arg registry, or a plugin
-  // whose pane owner is absent, must still render). A category that IS
-  // found still must agree on `group`, which does throw. See
-  // docs/architecture/settings-registry.md.
+  // Category resolution tolerates a missing category rather than throwing: a
+  // partial registry, or a plugin whose pane owner is absent, must still
+  // render. A category that is found must agree on `group`, which does throw.
   const categoryById = new Map<string, SettingsCategory>();
   for (const c of categories) {
     if (categoryById.has(c.id)) throw new Error(`duplicate category id: "${c.id}"`);
@@ -378,7 +375,7 @@ function normalizeDeps(setting: string | readonly string[]): readonly string[] {
 }
 
 /**
- * The profile-scope adapter: the DEVICE-scoped settings a profile is a
+ * The profile-scope adapter: the device-scoped settings a profile is a
  * snapshot of (`profiles.ts`, `settingsFromProfile`) — loading one copies
  * each into the device signals, so a new device setting rides into profiles
  * for free.
@@ -388,7 +385,7 @@ export function deviceScopedSettings<C>(reg: SettingsRegistry<C>): readonly Sett
 }
 
 /**
- * Whether a setting's cascade leaves it ENABLED, given the live `ctx`. Reads each
+ * Whether a setting's cascade leaves it enabled, given the live `ctx`. Reads each
  * master through its own `read(ctx)`, so the answer tracks the master signals
  * reactively when called inside a reactive scope (the renderer's `disabled`
  * binding). A missing master or one without a `read` is treated as satisfied —

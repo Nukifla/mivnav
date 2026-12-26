@@ -1,5 +1,5 @@
 // The shell's own slice of a device's chrome config: which values sit on the
-// shelf, which on the PC strip, and how big each dashboard card is. Pages ARE
+// shelf, which on the PC strip, and how big each dashboard card is. Pages are
 // `dashboard.tabs`, so the old dashboard and the shell share one layout.
 // Pure: every writer returns a new config and no-ops on ids that are not there.
 
@@ -13,7 +13,7 @@ import type { Registry } from "../chrome/registry";
 
 export type Size = "S" | "M" | "L";
 
-/** The shelf shows however many are chosen, up to this (the user's pick). */
+/** The shelf shows however many are chosen, up to this. */
 export const SHELF_MAX = 7;
 export const STRIP_MAX = 14;
 
@@ -195,7 +195,7 @@ export function removeCard(cfg: ChromeConfig, tab: string, id: string): ChromeCo
 export function moveCardToTab(cfg: ChromeConfig, id: string, from: string, to: string): ChromeConfig {
   if (from === to || !cfg.dashboard.tabs.some((t) => t.id === to)) return cfg;
   const size = sizeOf(cfg, from, id);
-  // Only `from` lets go of it: a value may honestly sit on two pages.
+  // Only `from` lets go of it: a value may sit on two pages.
   const kept = cfg.dashboard.tabs.filter((t) => t.id !== from && t.id !== to && t.order.includes(id));
   const out = moveWidgetToTab(setSize(cfg, from, id, "S"), id, to);
   const back = kept.reduce((c, t) => {

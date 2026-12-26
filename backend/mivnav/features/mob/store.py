@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The one active MOB, persisted on the always-on server.
+"""The one active MOB, persisted on the server.
 
-``$XDG_STATE_HOME/mivnav/mob.json`` — state, not config: it is written by
-a button, never hand-edited, and must survive a mivnav restart (or a
-power blip on the Pi) mid-recovery. This file, not SignalK, is the source
-of truth: a MOB has to keep alarming on every screen with the SignalK box
-down, and SignalK forgets notifications on restart.
+``$XDG_STATE_HOME/mivnav/mob.json``: state, not config, and it must survive a
+restart or a power cut in the middle of a recovery. This file, not SignalK, is the
+source of truth: a MOB has to keep alarming with SignalK down, and SignalK forgets
+notifications on restart.
 """
 
 from __future__ import annotations
@@ -78,9 +77,10 @@ class MobStore:
     def activate(
         self, lat: float | None, lng: float | None, *, source: str = "button", now: datetime | None = None
     ) -> tuple[Mob, bool]:
-        """Drop the mark — or, if one is already up, keep it: a second tap
-        (another screen, a panicked double press) must never move the mark
-        away from where the person went in. Returns ``(mob, created)``."""
+        """Drop the mark, or, if one is already up, keep it: a second tap must never
+        move the mark away from where the person went in. Returns ``(mob,
+        created)``.
+        """
         with self._lock:
             self._load()
             if self._mob is not None:

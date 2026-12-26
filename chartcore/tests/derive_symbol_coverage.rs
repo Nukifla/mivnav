@@ -1,40 +1,20 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! **The single-icon-source invariant**: every symbol `derive/` can emit must
-//! be a name `icons::resolve` — and therefore the backend's `/api/icons/`
-//! endpoint — can answer for. That is the whole point of the migration off
-//! the chartsymbols.xml sprite atlas (`assets/s52-icons/port-map.json`), and
-//! this file is what stops it rotting: add an emit site with no artwork behind
-//! it and one of these two tests fails.
+//! Every symbol `derive/` can emit must be a name `icons::resolve`, and so the
+//! backend's `/api/icons/` endpoint, can answer for. Two tests, as neither is
+//! enough alone:
 //!
-//! It takes **two** tests, because neither alone is enough:
+//! - [`every_symbol_derive_can_emit_resolves`] runs `derive::apply` over
+//!   synthetic features spanning each class's branch attributes and resolves
+//!   whatever `sym*` it finds. It checks the values, but may miss an arm.
+//! - [`no_unexpected_chartsymbols_token_in_derive_sources`] scans the derive
+//!   sources for chartsymbols.xml-shaped tokens and pins the set, so a literal
+//!   the sweep never reaches still shows up.
 //!
-//! 1. [`every_symbol_derive_can_emit_resolves`] runs the REAL
-//!    `derive::apply` pipeline over synthetic features spanning each class's
-//!    branch attributes and resolves whatever `sym*` it finds. It proves the
-//!    values are right, by construction rather than by us writing the same
-//!    string twice — but a fixture sweep can never prove it reached every
-//!    arm of ~50 classes, so on its own an unreached emit site hides.
-//! 2. [`no_unexpected_chartsymbols_token_in_derive_sources`] closes that by
-//!    scanning the derive sources themselves for chartsymbols.xml-shaped
-//!    tokens and pinning the set. It IS exhaustive (it reads every line) and
-//!    costs nothing, so a literal the sweep's fixtures never reach still
-//!    shows up.
-//!
-//! Three things deliberately do NOT have to resolve:
-//!
-//! * **`lc` line-pattern names.** A different mechanism — seamless tiling, no
-//!   pivot — and a separate, later migration stage (`port-map.json`'s `drop`
-//!   block). They share spellings with symbols (`CTYARE51` is both a centred
-//!   caution symbol and a dashed magenta boundary), which is exactly why the
-//!   sweep looks at `sym*` attributes only and never at `lc`.
-//! * **`bcol`/`lsty`/`fill`/`txt`** and the rest of the derived schema — not
-//!   symbol names at all.
-//! * The [`NO_ARTWORK`] list: symbols the chart genuinely still needs and
-//!   that nothing in the tree can draw. They are named one by one, and the
-//!   sweep asserts each is still BOTH reachable and unresolvable — so the
-//!   list cannot quietly outlive the gap it documents.
+//! Not covered: `lc` line-pattern names, which share spellings with symbols
+//! (`CTYARE51`) but are not icons, the rest of the derived schema, and the
+//! [`NO_ARTWORK`] list.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,53 +26,17 @@ use chartcore::model::{AttrValue, Cell, CellMeta, Feature, Geometry, Polygon};
 // the symbols with no artwork anywhere
 // ---------------------------------------------------------------------------
 
-/// Symbol values `derive/` still emits that resolve to NOTHING — not real
-/// artwork, not even a traced chartsymbols.xml stand-in.
-///
-/// These are not an oversight of the port: neither is a `<symbol>` in
-/// chartsymbols.xml, so there is no HPGL to trace and never was, and the old
-/// raster atlas ALIASED both onto the question-mark glyph — which is why
-/// `tools/gen-placeholders.py` refused to generate for them (cropping the
-/// atlas would have produced byte-identical "?" images labelled as different
-/// symbols).
-///
-/// jt task ntyrwnnr closed the other four this list used to carry, and how it
-/// closed them is the template for these two — none of the four needed a
-/// speculative drawing:
-///
-/// * `DGPS01DRFSTA01` and `FLTHAZ02` were RENAMED onto artwork that already
-///   existed. chartsymbols.xml's *Paper* row for RDOSTA CATROS=10 spells out
-///   what its *Simplified* row's run-together name meant (`SY(RDOSTA02);
-///   TX('DGPS')`), and the port map routes the FLTHAZ02
-///   rows to `obstruction`.
-/// * `DANGER53` and `LOWACC03` became real drawn artwork under their own token
-///   name — see [`expected::DRAWN_AS_TOKEN`] and each SVG's header.
-///
-/// `FOULGND1` was the second survivor until 2026-07-29 and closed the same way
-/// as the first two: RENAMED onto artwork that already existed. It was never a
-/// missing drawing — S-52 invokes it as an area PATTERN (`AP`), never a point
-/// symbol — so emitting the bare token 404'd `/api/icons/FOULGND1.svg` and drew
-/// a question mark on the chart. Its three `derive::hazards` sites now emit the
-/// `foul`: CATOBS 6/7 are foul ground
-/// (which [`obstrn_area`]'s own doc already stated as the rule), and
-/// `port-map.json` carries `OBSTRN11 -> foul` at `confidence: high` for the
-/// same rows. WRECKS CATWRK=3 goes there too, as a recorded divergence — see
-/// that call site.
-///
-/// The one survivor is not in `port-map.json` at all, which is worth knowing
-/// when picking it up:
-///
-/// * `LNDARE01` (`derive::hazards`, OBSTRN with WATLEV 1/2) is the land-area
-///   fill, and `port-map.json`'s `drop` block already says so — an OBSTRN that
-///   is always above water is drawn as land, not as a point symbol.
+/// Symbol values `derive/` emits on purpose that resolve to nothing. `LNDARE01`
+/// (OBSTRN with WATLEV 1/2) is the land-area fill: an obstruction that is
+/// always above water is drawn as land.
 const NO_ARTWORK: &[&str] = &["LNDARE01"];
 
 // ---------------------------------------------------------------------------
 // 1. the runtime sweep
 // ---------------------------------------------------------------------------
 
-/// One attribute's branch-relevant value domain. `Absent` is always included
-/// explicitly — "attribute missing" is a real arm in nearly every CS table.
+/// One attribute's branch-relevant value domain. `Absent` is always included:
+/// "attribute missing" is an arm of its own in nearly every CS table.
 #[derive(Clone, Copy)]
 enum Val {
     Absent,
@@ -126,9 +70,9 @@ struct Sweep {
     attrs: &'static [(&'static str, &'static [Val])],
 }
 
-/// RESTRN's whole domain plus a few multi-value lists — RESARE02/RESTRN01
-/// bucket it (entry 7/8/14, anchoring 1/2, fishing 3-6, other 9-13) and the
-/// buckets combine, so the pairs matter as much as the singletons.
+/// RESTRN's whole domain plus a few multi-value lists: RESARE02/RESTRN01 bucket
+/// it (entry 7/8/14, anchoring 1/2, fishing 3-6, other 9-13) and the buckets
+/// combine.
 const RESTRN: &[Val] = &[
     Val::Absent,
     Val::IntList(&[]),
@@ -155,8 +99,8 @@ const RESTRN: &[Val] = &[
     Val::IntList(&[3, 9]),
 ];
 
-/// CATREA's whole domain (1..=28) — RESARE02's creaC/creaI buckets pick out
-/// scattered members of it, and 27/28 are the D8 no-symbol special case.
+/// CATREA's whole domain (1..=28): RESARE02 picks out scattered members of it,
+/// and 27/28 have no symbol.
 const CATREA: &[Val] = &[
     Val::Absent,
     Val::IntList(&[1]),
@@ -197,9 +141,8 @@ const WATLEV: &[Val] = &[
     Val::Int(7),
 ];
 
-/// Every branch attribute of every class `derive/` bakes a symbol for, with
-/// the full domain of each. The product is taken per class, so a class with
-/// two three-valued attributes really does see all nine combinations.
+/// Every branch attribute of every class `derive/` bakes a symbol for, with the
+/// full domain of each. The product is taken per class.
 const SWEEPS: &[Sweep] = &[
     // -- derive::restricted (area rows) -----------------------------------
     Sweep {
@@ -306,7 +249,7 @@ const SWEEPS: &[Sweep] = &[
             ],
         )],
     },
-    // -- derive::restricted / stations (genuine point rows) ----------------
+    // -- derive::restricted / stations (point rows) ------------------------
     Sweep {
         classes: &[
             "ACHARE", "CTNARE", "MIPARE", "DMPGRD", "PIPARE", "PRCARE", "MARCUL", "CTSARE",
@@ -391,8 +334,8 @@ const SWEEPS: &[Sweep] = &[
             ),
         ],
     },
-    // QUAPOS is orthogonal to the symbol pick (it only feeds `sym_pos`), so
-    // it gets its own pass rather than multiplying the table above by 9.
+    // QUAPOS is orthogonal to the symbol pick (it only feeds `sym_pos`), so it
+    // gets its own pass instead of multiplying the table above by 9.
     Sweep {
         classes: &["WRECKS", "OBSTRN", "UWTROC"],
         geoms: &[Geom::Point],
@@ -619,9 +562,10 @@ const SWEEPS: &[Sweep] = &[
         ],
     },
     // -- derive::aton ------------------------------------------------------
-    // The combinatorial catalogue: shape x colour-pattern x colour. Every
-    // shape id in the S-57 domain, including the ones with no vendored
-    // artwork (BOYSHP=8 ice buoy), which must degrade rather than fail.
+    //
+    // Shape x colour-pattern x colour. Every shape id in the S-57 domain,
+    // including those without artwork (BOYSHP=8 ice buoy), which must degrade
+    // rather than fail.
     Sweep {
         classes: &["BOYLAT", "BOYCAR", "BOYSAW", "BOYSPP", "BOYINB", "BOYISD"],
         geoms: &[Geom::Point],
@@ -679,9 +623,8 @@ const TOPSHP_DOMAIN: [Val; 34] = int_domain_34();
 const COLPAT_DOMAIN: [Val; 8] = list_domain_8();
 const CATSPM_DOMAIN: [Val; 56] = list_domain_56();
 
-// `const fn` domain builders: `Val::Absent` then 1..N as the right shape.
-// Written out rather than generated at runtime so the tables above stay
-// `const` and the sweep needs no lazy initialisation.
+// `const fn` domain builders: `Val::Absent` then 1..N as the right shape, so
+// the tables above can stay `const`.
 macro_rules! domain {
     ($name:ident, $n:literal, $ctor:ident) => {
         const fn $name() -> [Val; $n] {
@@ -700,8 +643,8 @@ const fn int_val(i: i64) -> Val {
     Val::Int(i)
 }
 
-/// `IntList` needs a `&'static [i64]`, which a `const fn` cannot synthesise
-/// per element — so list-shaped domains index a fixed table of singletons.
+/// `IntList` needs a `&'static [i64]`, which a `const fn` cannot make per
+/// element, so list-shaped domains index a fixed table of singletons.
 const SINGLETONS: [[i64; 1]; 56] = {
     let mut t = [[0i64; 1]; 56];
     let mut i = 0;
@@ -725,9 +668,8 @@ domain!(list_domain_18, 18, list_val);
 domain!(list_domain_56, 56, list_val);
 
 fn geometry(g: Geom, n: i32) -> Geometry {
-    // Distinct coordinates per feature: `derive::aid_group` joins CO-LOCATED
-    // features, and a sweep is not a co-location fixture — stacking every
-    // synthetic feature on the origin would have them fold into each other.
+    // Distinct coordinates per feature: `derive::aid_group` joins co-located
+    // features.
     let (x, y) = (n * 1_000, n * 1_000);
     match g {
         Geom::Point => Geometry::Point(WorldXy::new(x, y)),
@@ -783,9 +725,8 @@ fn emitted_symbols() -> BTreeSet<String> {
         features.len()
     );
     let mut found = BTreeSet::new();
-    // Chunked: `derive::apply` has cross-feature passes (contour prev,
-    // co-location grouping) that are superlinear in one cell's feature count,
-    // and nothing in this sweep depends on cross-feature state.
+    // Chunked: `derive::apply` has cross-feature passes that are superlinear in
+    // the feature count, and this sweep needs no cross-feature state.
     for chunk in features.chunks(500) {
         let mut cell = Cell {
             meta: CellMeta::default(),
@@ -795,11 +736,8 @@ fn emitted_symbols() -> BTreeSet<String> {
         chartcore::derive::apply(&mut cell);
         for f in &cell.features {
             for (key, value) in &f.attributes {
-                // Every symbol-name attribute in the derived schema is
-                // `sym`-prefixed (`sym`, `sym_cs`, `sym_s`,
-                // `sym_extra`, `sym_pos`, `sym_topmark`) — matching the
-                // prefix rather than a fixed list means a NEW one is covered
-                // the day it is added, which is the point of this file.
+                // Every symbol-name attribute is `sym`-prefixed; matching the
+                // prefix covers a new one automatically.
                 if !key.starts_with("sym") {
                     continue;
                 }
@@ -835,20 +773,19 @@ fn every_symbol_derive_can_emit_resolves() {
 
     assert_eq!(
         unresolvable, expected,
-        "\nEVERY symbol derive/ emits must resolve through icons::resolve, so \
+        "\nEvery symbol derive/ emits must resolve through icons::resolve, so \
          that /api/icons/ can answer for it — see this file's module doc.\n\
          If a name is missing from the left side, artwork landed for it and \
          NO_ARTWORK should shed that entry.\n\
-         If a name is EXTRA on the left, a new emit site was added with \
+         If a name is extra on the left, a new emit site was added with \
          nothing to draw it: either map it in assets/s52-icons/port-map.json \
          and emit the name, or add artwork for it under \
          chartcore/assets/s52-icons/."
     );
 }
 
-/// The `NO_ARTWORK` list is only honest if the sweep actually reaches every
-/// name on it — otherwise an entry could survive long after its emit site was
-/// deleted, quietly widening the exemption for the next person.
+/// Every name on the `NO_ARTWORK` list must still be emitted, so an entry
+/// cannot outlive its emit site.
 #[test]
 fn every_no_artwork_symbol_is_still_actually_emitted() {
     let found = emitted_symbols();
@@ -860,24 +797,15 @@ fn every_no_artwork_symbol_is_still_actually_emitted() {
     );
 }
 
-/// Resolving is necessary but NOT sufficient: a name can resolve to real
-/// artwork and still be the WRONG artwork, if it names one of the
-/// **parametric ATON shape assets**.
+/// A name can resolve and still be the wrong artwork, if it names one of the
+/// coloured shapes (`icons::catalog::is_parametric`: `barrel`, `cylinder`,
+/// `tower`, `can`, …). Those are buoy bodies, beacon bodies and topmarks,
+/// addressed through `derive::aton`'s numeric form (`BOYSHP/6/0/3`), which
+/// picks the colours. Named bare they draw the uncoloured template, so a tank
+/// farm asking for `barrel` would draw a buoy.
 ///
-/// Those are the `COLORING{}` base icons (`icons::catalog::is_parametric` —
-/// `barrel`, `cylinder`, `tower`, `can`, `conical`, `spar`, …): buoy bodies,
-/// beacon bodies and topmark shapes, whose S-57 names are shape words from
-/// the S-57 `BOYSHP`/`BCNSHP`/`TOPSHP` domains. They exist only to be
-/// addressed through `derive::aton`'s COMPOSED numeric form
-/// (`BOYSHP/6/0/3`), which picks the colour/pattern variant. Named bare by
-/// any other module they render the uncoloured template — so a tank farm
-/// asking for `barrel` draws a barrel BUOY, which is exactly the bug this
-/// test exists to prevent (jt task wyzqklzz; `derive::lndmrk` had already hit
-/// it and dodged it by hand with `tower-lmk`/`cairn-lmk`).
-///
-/// The invariant is **universal, with no exception list**: `aton.rs` composes
-/// its names at runtime and never writes a bare shape word, so no legitimate
-/// emit site names one. Add an exception here and the bug class comes back.
+/// No exceptions: `aton.rs` composes its names at runtime and never writes a
+/// bare shape word.
 #[test]
 fn no_derive_symbol_names_a_bare_parametric_icon() {
     let mut offenders: Vec<String> = emitted_symbols()
@@ -890,10 +818,10 @@ fn no_derive_symbol_names_a_bare_parametric_icon() {
     offenders.sort();
     assert!(
         offenders.is_empty(),
-        "\nderive/ emits bare PARAMETRIC ATON shape names: {offenders:?}\n\
+        "\nderive/ emits bare coloured-shape names: {offenders:?}\n\
          These render the uncoloured buoy/beacon/topmark template, not the \
          land structure the emitting class means.\n\
-         Pick a non-parametric icon (the `-lmk` variants exist for \
+         Pick a fixed icon (the `-lmk` variants exist for \
          exactly this: tower-lmk, cairn-lmk, cross-lmk) and record the change \
          in assets/s52-icons/port-map.json."
     );
@@ -904,8 +832,8 @@ fn no_derive_symbol_names_a_bare_parametric_icon() {
 // ---------------------------------------------------------------------------
 
 /// Every `chartcore/src/derive/*.rs`, at compile time. Listed by hand because
-/// `include_str!` needs a literal — a new module added here without being
-/// listed is caught by `all_derive_modules_are_scanned` below.
+/// `include_str!` needs a literal; `all_derive_modules_are_scanned` below
+/// catches a missing one.
 const DERIVE_SOURCES: &[(&str, &str)] = &[
     ("aid_group.rs", include_str!("../src/derive/aid_group.rs")),
     ("aton.rs", include_str!("../src/derive/aton.rs")),
@@ -924,59 +852,42 @@ const DERIVE_SOURCES: &[(&str, &str)] = &[
     ("waterways.rs", include_str!("../src/derive/waterways.rs")),
 ];
 
-/// chartsymbols.xml symbol tokens still named in derive CODE (comments
-/// stripped), grouped by why each is allowed to still be there.
-///
-/// A token here means a name the OLD raster sprite atlas answered for. After
-/// the port the only legitimate reasons to still write one are the three
-/// below; anything else is an unported emit site.
+/// chartsymbols.xml symbol tokens named in derive code (comments stripped),
+/// grouped by why each is allowed there. Anything else is an emit site that
+/// should name an icon.
 mod expected {
-    /// S-52 complex line-style names — `lc`, a different mechanism from a
-    /// point symbol and a separate migration stage (`port-map.json`'s `drop`
-    /// block). These are NOT symbols and must never be resolved as one.
+    /// S-52 complex line-style names (`lc`). These are not symbols and must
+    /// never be resolved as one.
     pub const LINE_PATTERNS: &[&str] = &[
         "ACHRES51", "CBLARE51", "CBLSUB06", "CTNARE51", "CTYARE51", "ESSARE01", "FERYRT01",
         "FERYRT02", "FSHRES51", "NAVARE51", "PIPARE51", "PIPARE61", "PIPSOL05", "PIPSOL06",
         "PRCARE51", "RESARE51",
     ];
 
-    /// Symbols with no equivalent, TRACED from chartsymbols.xml's
-    /// own HPGL (`port-map.json`'s `gap` block). They keep their token as
-    /// their icon name and DO resolve.
+    /// Symbols traced from chartsymbols.xml (`port-map.json`'s `gap` block).
+    /// They keep their token as their icon name.
     pub const TRACED_AS_TOKEN: &[&str] = &[
         "DANGER01", "FAIRWY51", "FAIRWY52", "ITZARE51", "LIGHTS81", "POSGEN01", "POSGEN03",
         "PRDINS02", "QUAPOS01", "QUARRY01", "QUESMRK1", "RACNSP01", "RCLDEF01", "TMBYRD01",
         "TSSCRS51", "TSSRON51",
     ];
 
-    /// Symbols whose artwork was DRAWN for mivnav (jt task lppokvtq) rather
-    /// than renamed onto a equivalent, so they keep the S-52 token as
-    /// their icon name — `port-map.json`'s `drawn` block, files in
-    /// `assets/s52-icons/` proper.
+    /// Symbols drawn for mivnav under the S-52 token's own name
+    /// (`port-map.json`'s `drawn` block). Unlike [`TRACED_AS_TOKEN`], whose
+    /// canvases are centred on the symbol's pivot and must never be composited
+    /// (`icons::pack::TRACED_LITERAL_KEYS`), these composite normally.
     ///
-    /// The difference from [`TRACED_AS_TOKEN`] is provenance, and one served
-    /// consequence: both sets are real vector art in the normal catalogue and
-    /// both follow the theme through `icons::roles` (xytoltso closed that gap
-    /// — the traced set used to be short-circuited placeholders that could
-    /// not), but the traced canvases are inflated to centre the presentation
-    /// library's own PIVOT and so must never be composited
-    /// (`icons::pack::TRACED_LITERAL_KEYS`), while these composite normally.
-    /// Keeping the token as the name is the same choice `TSS-arrow`/`VHF`
-    /// already represent — there was simply no better upstream name to rename
-    /// onto, unlike `ACHARE02` -> `anchor`.
-    ///
-    /// `ISODGR51` is in the `drawn` block too but not here: only the frontend
-    /// ever names it, never `derive/`.
+    /// `ISODGR51` is in the `drawn` block but not here: only the frontend names
+    /// it.
     pub const DRAWN_AS_TOKEN: &[&str] = &[
         "DANGER51", "DANGER52", "DANGER53", "LOWACC03", "QUAPOS02", "QUAPOS03",
     ];
 }
 
-/// Is `s` shaped like a chartsymbols.xml symbol token? Their form is a
-/// 6-letter class-ish stem plus a 2-digit variant (`ACHARE02`), with a
-/// 7-letter/1-digit minority (`QUESMRK1`, `FOULGND1`). Deliberately tight
-/// enough that S-57 ATTRIBUTE names in the same sources (`DRVAL1`, `SECTR2`,
-/// `COLOUR1`, `BCNSHP1`) don't match — they are 6 or 7 characters, never 8.
+/// Is `s` shaped like a chartsymbols.xml symbol token? A 6-letter stem plus a
+/// 2-digit variant (`ACHARE02`), or 7 letters plus 1 digit (`QUESMRK1`). S-57
+/// attribute names in the same sources (`DRVAL1`, `BCNSHP1`) are 6 or 7
+/// characters, never 8.
 fn is_token(s: &str) -> bool {
     if s.len() != 8
         || !s
@@ -994,9 +905,8 @@ fn is_token(s: &str) -> bool {
 fn code_string_literals(src: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in src.lines() {
-        // `//` never appears inside a string literal anywhere in derive/, so
-        // a plain split is enough to drop doc comments, line comments and
-        // trailing comments alike.
+        // `//` never appears inside a string literal in derive/, so a plain
+        // split drops every kind of line comment.
         let code = line.split("//").next().unwrap_or("");
         for (i, part) in code.split('"').enumerate() {
             if i % 2 == 1 {
@@ -1032,10 +942,9 @@ fn no_unexpected_chartsymbols_token_in_derive_sources() {
     let gone: Vec<&String> = expected.difference(&found).collect();
     assert!(
         extra.is_empty(),
-        "unported chartsymbols.xml token(s) in chartcore/src/derive: {extra:?}\n\
+        "chartsymbols.xml token(s) in chartcore/src/derive: {extra:?}\n\
          Map each in chartcore/assets/s52-icons/port-map.json and emit the \
-         icon name instead — the old raster sprite atlas is the one \
-         thing that could draw these, and it is being retired."
+         icon name instead."
     );
     assert!(
         gone.is_empty(),
@@ -1044,9 +953,7 @@ fn no_unexpected_chartsymbols_token_in_derive_sources() {
     );
 }
 
-/// `DERIVE_SOURCES` is hand-listed (`include_str!` needs a literal), so pin
-/// that it really is every module — otherwise a new file could carry an
-/// unported token past the scan above without anyone noticing.
+/// `DERIVE_SOURCES` is hand-listed, so pin that it really is every module.
 #[test]
 fn all_derive_modules_are_scanned() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/derive");
@@ -1066,12 +973,7 @@ fn all_derive_modules_are_scanned() {
     assert_eq!(on_disk, listed);
 }
 
-/// The port map is the migration's authority, so pin that its `port` block —
-/// the rename list — has real artwork behind every target. An entry pointing
-/// at a name `icons::resolve` cannot answer for would make the rename it
-/// prescribes impossible, and this says so at the map rather than at the
-/// twentieth call site.
-/// The icon names `port-map.json`'s `port` block prescribes.
+/// The icon names `port-map.json`'s `port` block maps onto.
 fn port_map_target_icons() -> BTreeSet<String> {
     let map = include_str!("../assets/s52-icons/port-map.json");
     let port = map
@@ -1106,13 +1008,10 @@ fn every_port_map_target_icon_resolves() {
     }
 }
 
-/// The other half of the port: `port-map.json` prescribing a rename is only
-/// worth anything if `derive/` actually emits the name. Two entries
-/// Note this passes on the target ICON, not on the source token, which is
-/// what lets three misfiled `port` entries through harmlessly: `FERYRT01`/
-/// `FERYRT02` -> `ferry` and `RESARE51` -> `no-entry` name `lc` line patterns
-/// everywhere derive writes them, so those three tokens were NOT renamed —
-/// but both target icons are emitted anyway, by FERYRT's area `sym` and
+/// The mapping in `port-map.json` is only worth anything if `derive/` emits the
+/// name. This checks the target icon, not the source token: `FERYRT01`,
+/// `FERYRT02` and `RESARE51` also name `lc` line patterns in derive, and their
+/// icons are emitted by the same classes' area symbols.
 /// RESARE02/RESTRN01's own entry-restricted arms.
 #[test]
 fn every_port_map_target_icon_is_actually_emitted() {
@@ -1124,7 +1023,7 @@ fn every_port_map_target_icon_is_actually_emitted() {
     assert!(
         missing.is_empty(),
         "port-map.json renames onto these icons but derive/ never \
-         emits them — an emit site was missed by the port, or the map entry \
+         emits them — an emit site is missing, or the map entry \
          describes an `lc` line pattern rather than a symbol: {missing:?}"
     );
 }

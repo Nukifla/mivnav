@@ -1,41 +1,23 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""At-rest encryption of the ``.mivnav`` routing artifacts — the machine
-key, the policy of which artifact must be sealed, and the background job
-that seals artifacts from before encryption.
+"""At-rest encryption of the ``.mivnav`` routing artifacts: the machine key, the
+policy of which artifact must be sealed, and the background job that seals plaintext
+ones.
 
-A ``.mivnav`` holds every depth, hazard and coverage cell of a chart set:
-for an o-charts set it is licensed chart data in another shape. So it
-gets the posture of the host's disk tile cache
-(``mivnav.features.ocharts.disk_tiles``, "Encrypted at rest, bound to the
-machine"): sealed with a key derived from the machine's o-charts
-fingerprint (``OchartsService.machine_key``, HKDF over the stable machine
-identity with its own salt, ``"routing artifact"``), so a copied card is
-unreadable anywhere else. The file format is chartcore's
-(``chartcore/src/mivnav/sealed.rs``: 64 KiB XChaCha20-Poly1305 blocks,
-read through a bounded block cache, never decrypted whole).
+A ``.mivnav`` holds every depth, hazard and coverage cell of a chart set, so for an
+o-charts set it is licensed chart data and is sealed like the disk tile cache, with
+its own machine-bound key (``OchartsService.machine_key``). The file format is
+chartcore's (``chartcore/src/mivnav/sealed.rs``).
 
-**Policy.** An artifact for a set with o-charts-encrypted cells is always
-sealed: it is never built, read or listed as usable in plaintext, and
-without the key (``oexserverd`` missing or failing) it is simply not used
-— the route rebuilds the region from its own cells, as when no artifact
-exists — and a build refuses. A set without encrypted cells
-(freenauticalchart.net, CC0) is sealed whenever the key can be had and
-built in plaintext only when it cannot: a boat with only free charts may
-never have downloaded ``oexserverd``, and its artifact holds nothing to
-protect. chartcore enforces the match: given a key it opens only a sealed
-file, without one only a plaintext file.
+An artifact for a set with o-charts-encrypted cells is never built, read or listed
+as usable in plaintext; without the key it is not used, and a build refuses. A set
+without encrypted cells is sealed whenever the key can be had, and built in
+plaintext only when it cannot. chartcore enforces the match: given a key it opens
+only a sealed file, without one only a plaintext file. The same goes for a routing
+mesh (``.mesh.mivnav``, :mod:`.mesh_plan`) and one boat's water on it
+(``.ready.mivnav``).
 
-A routing mesh (``.mesh.mivnav``, :mod:`.mesh_plan`) holds the same
-licensed depths, uses the same container and goes by the same policy, key
-and clean-up; so does what is kept beside it (``.ready.mivnav``, one boat's
-water on that mesh). Everything here applies to all of them.
-
-**Artifacts from before encryption** are sealed in place, in the
-background (:class:`ArtifactSealer`), not rebuilt: a national rebuild
-costs the Pi ~1 h and ~10 GB, sealing one read and one write of the file
-(streaming, constant memory; one extra copy of disk while it runs). Until
-it is sealed, a plaintext artifact is not used once the key is known. One
-sealed under another machine's key is deleted, as the tile cache wipes.
+:class:`ArtifactSealer` seals plaintext artifacts in place, in the background, and
+deletes one sealed under another machine's key.
 """
 
 from __future__ import annotations
@@ -50,8 +32,7 @@ import chartcore
 
 log = logging.getLogger(__name__)
 
-#: The HKDF purpose of the artifact key — its own salt, so it never equals
-#: the tile cache's key.
+#: The purpose of the artifact key: never the same key as the tile cache's.
 ROUTING_KEY_PURPOSE = "routing artifact"
 
 #: Between attempts to get the key after one failed. The route path asks

@@ -1,17 +1,14 @@
 /**
- * The autopilot AS A FEATURE. It used to be reserved chrome; these lock in that
- * it is now driven entirely by the ordinary registries — a rail instrument, two
- * static widgets, and a normal dashboard page — and that the narrowed safety
- * property still holds: it is never alarm-grade, and `alerts()` never sees it.
+ * The autopilot as a feature: driven by the ordinary registries (a rail
+ * instrument, two static widgets, a normal dashboard page), and never
+ * alarm-grade, so `alerts()` never sees it.
  *
- * DOM-free, like the rest of chrome/: there is no DOM under `bun test`, so the
- * widgets' `render` (a Solid component) is asserted to EXIST and be wired, not
- * mounted. The command SEMANTICS of the controller the control widget invokes
- * (engage/adjust/setMode/tack/gybe → the client) are covered exhaustively in
- * ../../core/autopilot.test.ts; here we assert the feature builds those widgets
- * and wires them to a controller.
+ * DOM-free: the widgets' `render` is asserted to exist and be wired, not
+ * mounted. The controller's command semantics are covered in
+ * ../../core/autopilot.test.ts.
  *
- * NB: needs `--conditions=browser` (the `test` script), like every chrome test.
+ * NB: needs `--conditions=browser` (the `test` script), like every chrome
+ * test.
  */
 
 import { createSignal, type Accessor } from "solid-js";
@@ -109,11 +106,9 @@ describe("createAutopilot — the feature shape", () => {
 });
 
 describe("createAutopilot — the control widget is wired to a controller (c)", () => {
-  // The control widget's `render` is a Solid component that closes over the
-  // injected controller and calls engage/adjust/setMode/tack/gybe on it (the
-  // command SEMANTICS are proven in ../../core/autopilot.test.ts). Without a DOM
-  // we assert the wiring: the feature accepts the controller and hands the
-  // control widget a render, and the controller exposes exactly the command
+  // The control widget's `render` closes over the injected controller. Without
+  // a DOM this asserts the wiring: the feature accepts the controller and
+  // hands the control widget a render, and the controller exposes the command
   // surface the widget drives.
   test("accepts an injected controller and gives the control a render", () => {
     const controller = spyController();

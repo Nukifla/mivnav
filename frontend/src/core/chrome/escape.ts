@@ -1,16 +1,14 @@
-// The Escape key: one press closes the topmost open window. The DECISION
-// only — pure and DOM-free like ./accelerators.ts — of whether a given
-// keydown is an Escape nobody else has claimed. What it then closes is the
-// back-stack's top layer (./backStack.ts `dismissTopBackLayer`), the same
-// dismissers the hardware Back button peels, so a surface needs no Escape
-// listener of its own. Wired once, in App.tsx's keydown listener.
+// The Escape key: one press closes the topmost open window. This decides,
+// DOM-free, whether a keydown is an Escape nobody else has claimed. What it
+// closes is the back-stack's top layer (./backStack.ts `dismissTopBackLayer`),
+// so a surface needs no Escape listener of its own. Wired once, in App.tsx's
+// keydown listener.
 //
-// "Claimed" is how double-closing is avoided. Every surface with its own
-// Escape handling marks the event before it reaches the window's bubble
-// phase: Kobalte's dialogs/popovers/menus `preventDefault()` it from a
-// document listener, the palette / search / lightbox stop it in the capture
+// Every surface with its own Escape handling marks the event before it reaches
+// the window's bubble phase: Kobalte's dialogs/popovers/menus
+// `preventDefault()` it, the palette / search / lightbox stop it in the capture
 // phase, an inline edit `preventDefault()`s its cancel. So an unprevented
-// Escape arriving here means nothing above the stack's top layer wanted it.
+// Escape arriving here is free.
 
 /** The KeyboardEvent fields read — structural, so tests need no DOM. */
 export interface EscapeKeyEvent {
@@ -34,7 +32,7 @@ interface MaybeField {
 }
 
 /** Escape already means something to the focused control itself, and the
- * browser does it as a DEFAULT action (so nothing is `defaultPrevented`): a
+ * browser does it as a default action (so nothing is `defaultPrevented`): a
  * native `<select>` closes its dropdown, a non-empty `type="search"` field
  * clears. That comes first; the next press closes the window. */
 function fieldOwnsEscape(target: EventTarget | null | undefined): boolean {

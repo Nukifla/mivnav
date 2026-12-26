@@ -57,9 +57,8 @@ import type { WidgetRegistry } from "./widget";
 // Dashboard↔DashboardEditor cycle. Consumers import them from that leaf.
 export type { ChromeUpdater } from "./config";
 
-// The board: `band.rail`, widened (see docs/architecture/chrome-bands.md for
-// invariants #4/#7). Renders the SAME LIST as the rail strip, so a tile
-// turned off is off in both — except the alarm band: `AlarmStrip` reads
+// The board: `band.rail`, widened. Renders the same list as the rail strip, so
+// a tile turned off is off in both — except the alarm band: `AlarmStrip` reads
 // `alerts(reg)` directly and never consults this config.
 
 export interface DashboardProps {
@@ -73,12 +72,12 @@ export interface DashboardProps {
    * still fires. `defer`red so mount never forces a tab. */
   openTab?: Accessor<{ tab: string; n: number } | undefined>;
   /** Chrome updater (App.tsx `setChrome`); its presence gates the board's
-   * EDIT mode — no persist path, no Edit toggle. */
+   * edit mode — no persist path, no Edit toggle. */
   onChrome?: ChromeUpdater;
   /** Publish this board's drag controller upward so an ancestor (Rail.tsx)
    * can become a direct drop target. Still created/driven here. */
   onDnd?: (dnd: DashboardDrag | undefined) => void;
-  /** Publish EDIT state upward so the rail strip renders as an editable
+  /** Publish edit state upward so the rail strip renders as an editable
    * drop zone while the board is being edited. */
   onEditing?: (v: boolean) => void;
 }
@@ -97,13 +96,13 @@ const EmptyNote: Component<{ children: string }> = (props) => (
  * as the rail strip — the board is the rail widened, not a second system.
  */
 const Dashboard: Component<DashboardProps> = (props) => {
-  // EDIT mode: gated on a persist path (`onChrome`) — nothing to save without one.
+  // Edit mode: gated on a persist path (`onChrome`) — nothing to save without one.
   const [editing, setEditing] = createSignal(false);
   const canEdit = () => !!props.onChrome;
-  // Android/gesture Back exits EDIT mode rather than leaving the app.
+  // Android/gesture Back exits edit mode rather than leaving the app.
   useBackDismiss(editing, () => setEditing(false));
 
-  // In EDIT mode, the RAIL appends as one more synthetic TARGET (backed by
+  // In edit mode, the rail appends as one more synthetic target (backed by
   // `bands.rail.order`) — not a config tab (unrenamable, unremovable), absent
   // in view mode, so the read-only board is unchanged.
   const configTabs = () => props.chrome().dashboard.tabs;
@@ -112,7 +111,7 @@ const Dashboard: Component<DashboardProps> = (props) => {
     label: "Rail",
     order: [...props.chrome().bands.rail.order],
   });
-  // The TOP (route) band, same synthetic-target treatment.
+  // The top (route) band, same synthetic-target treatment.
   const topTab = (): DashboardTab => ({
     id: TOP_TARGET,
     label: "Route band",
@@ -150,9 +149,9 @@ const Dashboard: Component<DashboardProps> = (props) => {
     }),
   );
 
-  // Inline tab rename: draft lives in a LOCAL buffer, not config — writing
-  // config per keystroke used to remount the controlled input mid-type
-  // (focus/cursor lost) and feed keystrokes to Kobalte's typeahead/arrow-nav.
+  // Inline tab rename: the draft lives in a local buffer, not config. Writing
+  // config per keystroke would remount the input mid-type and feed keystrokes
+  // to Kobalte's typeahead and arrow navigation.
   const [editTabId, setEditTabId] = createSignal<string | null>(null);
   const [draft, setDraft] = createSignal("");
   const startRename = (t: DashboardTab): void => {
@@ -191,12 +190,11 @@ const Dashboard: Component<DashboardProps> = (props) => {
     return !!(stored ? reg.byKind(stored.kind) : reg.staticById(inst.id))?.wide;
   };
 
-  // Drag-and-drop layout editing: drag a card's handle to reorder, onto a
-  // tab header to move it, or onto the remove bar. Drag state lives in
-  // `createDashboardDrag`; every commit is a pure config writer from `planDrop`.
-  // Ghost label is derived from the dragged id via the registry, not a signal
-  // set at drag start, so a drag begun from the rail strip (which shares this
-  // controller but has no board-local signal) still labels it.
+  // Drag-and-drop layout editing: drag a card's handle to reorder, onto a tab
+  // header to move it, or onto the remove bar. Drag state lives in
+  // `createDashboardDrag`; every commit is a pure config writer from
+  // `planDrop`. The ghost label comes from the dragged id via the registry, so
+  // a drag begun from the rail strip is labelled too.
   const draggedLabel = (): string => {
     const id = dnd.draggingId();
     return id ? props.reg.byId(id)?.label ?? "" : "";
@@ -263,7 +261,7 @@ const Dashboard: Component<DashboardProps> = (props) => {
           overGrid: f.overGrid,
           deletable: isDeletable(f.id),
           gap: f.gap,
-          // Reorder is by drawn index in the zone UNDER THE POINTER, not the
+          // Reorder is by drawn index in the zone under the pointer, not the
           // shown tab; falls back to origin when over no grid.
           visibleIds: visibleIdsIn(props.chrome(), f.overGrid ?? f.originTab),
         }),
@@ -343,7 +341,7 @@ const Dashboard: Component<DashboardProps> = (props) => {
   // slide's height and transition to it, or paging snaps the drawer.
   const [contentH, setContentH] = createSignal(0);
   const slideEls = new Map<string, HTMLElement>();
-  // In the fixed-height phone sheet the pager must ALSO fill the space below
+  // In the fixed-height phone sheet the pager must also fill the space below
   // the widgets: a swipe only pages where the scroll-snap viewport is, so a
   // content-tall viewport left everything under a short tab dead to swipes.
   const [fillH, setFillH] = createSignal(0);
@@ -403,10 +401,10 @@ const Dashboard: Component<DashboardProps> = (props) => {
       }
     >
       <Tabs ref={(el: HTMLElement) => (rootEl = el)} value={tab()} onChange={setTab}>
-        {/* The tab row: the tabs (+ Tab) SCROLL sideways in their own strip,
-            and Edit/Done sits OUTSIDE it, always on screen. Five tabs plus
-            the edit-mode band tabs used to be 374px in a 328px phone row —
-            Done was pushed off-screen and the sheet panned sideways. */}
+        {/* The tab row: the tabs (+ Tab) scroll sideways in their own strip, and
+            Edit/Done sits outside it. A phone row is narrower than five tabs
+            plus the edit-mode band tabs, so inside the strip Done would be
+            pushed off-screen. */}
         <div class="sticky top-0 z-[2] flex items-end border-b border-line bg-chrome">
         <Tabs.List
           class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain px-2 pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -447,7 +445,7 @@ const Dashboard: Component<DashboardProps> = (props) => {
                   </Tabs.Trigger>
                 }
               >
-                {/* NOT a Tabs.Trigger while editing (<input> in <button> is
+                {/* Not a Tabs.Trigger while editing (<input> in <button> is
                     invalid HTML). `stopPropagation` keeps typing off tab nav. */}
                 <input
                   ref={(el) => queueMicrotask(() => (el.focus(), el.select()))}
@@ -477,7 +475,7 @@ const Dashboard: Component<DashboardProps> = (props) => {
           </For>
         </Tabs.List>
           {/* ＋ Tab: not a Tabs.Trigger, it is an action, not a group — and
-              OUTSIDE the tablist: inside it, focusing it made Kobalte's
+              outside the tablist: inside it, focusing it made Kobalte's
               roving focus jump to the selected tab, which scrolled the strip
               under the finger so the tap's click landed elsewhere. */}
           <Show when={editing()}>
@@ -491,7 +489,7 @@ const Dashboard: Component<DashboardProps> = (props) => {
               <Plus size={13} aria-hidden="true" /> Tab
             </button>
           </Show>
-          {/* EDIT toggle, present only when there is a persist path (`onChrome`).
+          {/* Edit toggle, present only when there is a persist path (`onChrome`).
               Outside the scrolling strip, so it can never scroll away. */}
           <Show when={canEdit()}>
             <button
@@ -517,7 +515,7 @@ const Dashboard: Component<DashboardProps> = (props) => {
         <Show when={editing() && canEdit()}>
           <LayoutsBar reg={props.reg} chrome={props.chrome} onChrome={props.onChrome!} />
         </Show>
-        {/* KEYED on the tab ID (a string, so a config write that only
+        {/* Keyed on the tab ID (a string, so a config write that only
             reshapes the tab object keeps the bar — and an open Add-widget
             picker — mounted): switching tab must drop the bar's armed
             "delete tab?" confirm, or its ✓ would delete the tab you moved to. */}
@@ -558,13 +556,11 @@ const Dashboard: Component<DashboardProps> = (props) => {
           {/* Keyed by tab ID, same reason as the tablist above. */}
           <For each={tabValues()}>
             {(id) => {
-              // `targetCards` resolves a tab OR synthetic band target uniformly;
-              // a band target ignores `when`, so the top band's route widgets
-              // stay editable with no route followed.
-              // EDIT shows every CONFIGURED widget (`targetCards` ignores
-              // `when`, so a route reading with no route followed is still
-              // there to move/remove); the read-only board hides what is
-              // conditionally absent (`boardTab`).
+              // `targetCards` resolves a tab or a band target uniformly. Edit
+              // shows every configured widget (it ignores `when`), so a route
+              // reading can be moved or removed with no route followed; the
+              // read-only board hides what is conditionally absent
+              // (`boardTab`).
               const cards = () => {
                 if (editing()) return targetCards(props.reg, props.chrome(), id);
                 const t = configTabs().find((x) => x.id === id);
@@ -655,14 +651,13 @@ const Dashboard: Component<DashboardProps> = (props) => {
             </Portal>
           )}
         </Show>
-        {/* Dropping a re-addable instrument here removes it immediately;
-            a deletable widget arms the two-step confirm below instead.
-            Body-portaled (fixed to the VIEWPORT, not the transformed sheet),
-            so it needs `pointer-events-auto`: a modal sheet sets the body to
-            `pointer-events: none`, and `elementFromPoint` (the drag's hit
-            test) skips such elements — the drop would never register. On a
-            phone it sits at the TOP, over the strip of chart the sheet
-            leaves, clear of the board's bottom auto-scroll edge. */}
+        {/* Dropping a re-addable instrument here removes it immediately; a
+            deletable widget arms the two-step confirm below. Portaled to the
+            body (fixed to the viewport, not the transformed sheet), so it needs
+            `pointer-events-auto`: a modal sheet sets the body to
+            `pointer-events: none`, and `elementFromPoint` (the drag's hit test)
+            skips such elements. On a phone it sits at the top, clear of the
+            board's bottom auto-scroll edge. */}
         <Show when={dnd.draggingId()}>
           <Portal>
             <div
@@ -681,10 +676,10 @@ const Dashboard: Component<DashboardProps> = (props) => {
             </div>
           </Portal>
         </Show>
-        {/* Two-step delete confirm — the repo's destructive-action pattern.
-            Mounted INSIDE the modal phone sheet when there is one (a body
-            portal is untappable under the dialog, and a tap on it would
-            count as outside the dialog) — see `modalSheetMount`. */}
+        {/* Two-step delete confirm — the usual pattern for destructive actions.
+            Mounted inside the modal phone sheet when there is one (a body portal
+            is untappable under the dialog, and a tap on it would count as
+            outside the dialog) — see `modalSheetMount`. */}
         <Show when={pendingDelete()}>
           {(id) => (
             <Portal mount={modalSheetMount(rootEl)}>

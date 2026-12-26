@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""/ocharts — o-charts account, fingerprint, and chart-set management, plus
+"""``/ocharts``: o-charts account, fingerprint, and chart-set management, plus
 ``/ocharts/fnc/*`` (freenauticalchart.net CC0 charts), ``/ocharts/enc/*`` (free
-official ENCs from the OpenCPN chart catalogues), and the ``FEATURE``
-registration. See docs/architecture/ocharts-routes.md."""
+official ENCs from the OpenCPN chart catalogues), and the ``FEATURE`` registration.
+"""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ __all__ = [
 ]
 
 
-# xfpr registration is irreversible; never retry blindly (research-11.md)
+# Registering a fingerprint is irreversible; never retry blindly.
 _register_lock = threading.Lock()
 _register_attempted = False
 
@@ -167,9 +167,9 @@ def status(
 
 @router.delete("/sets/{set_id}")
 def delete_set(set_id: str, service: OchartsService = Depends(get_service)) -> dict:
-    """Remove an installed chart set (its directory of encrypted cells
-    and license material). The license slot at o-charts.org is untouched
-    — the set can be reinstalled from the shop at any time."""
+    """Remove an installed chart set. The licence slot at o-charts.org is untouched:
+    the set can be reinstalled from the shop at any time.
+    """
     cs = service.get(set_id)
     if cs is None:
         raise HTTPException(status_code=404, detail=f"unknown chart set {set_id!r}")
@@ -214,7 +214,7 @@ def shop_register(
     service: OchartsService = Depends(get_service),
     runtime: Runtime = Depends(get_runtime),
 ) -> dict:
-    """Register this machine's fingerprint (irreversible; one attempt)."""
+    """Register this machine's fingerprint at the shop. Irreversible; one attempt."""
     global _register_attempted
     name = body.system_name.strip()
     if not name:
@@ -247,7 +247,7 @@ class InstallBody(BaseModel):
     detail: str = ""
     # a slot already assigned to system_name, …
     slot_uuid: str = ""
-    # … or the chart to assign one from (consumes a slot binding)
+    # … or the chart to assign one from (uses up one of its licence slots)
     chart_id: str = ""
     order: str = ""
     quantity_id: str = ""
@@ -260,7 +260,7 @@ def shop_install(
     runtime: Runtime = Depends(get_runtime),
 ) -> dict:
     creds = _credentials(runtime)
-    # Before assigning a slot: that spends a licence binding.
+    # Before assigning a slot, which cannot be undone.
     _idle_installer(installer)
     client = ShopClient(creds)
     try:
@@ -296,10 +296,9 @@ class FncInstallBody(BaseModel):
 
 @router.get("/fnc/catalog")
 def fnc_catalog(service: OchartsService = Depends(get_service)) -> dict:
-    """The freenauticalchart.net regions, each with what the publisher serves
-    now and what is installed here. One HEAD per region — cheap, on demand,
-    and never polled: the unattended updater (`updates.py`) asks only about
-    the regions that are installed."""
+    """The freenauticalchart.net regions, each with what the publisher serves now
+    and what is installed here. One HEAD request to the publisher per region.
+    """
     return {"regions": fnc.FncClient().catalog(service.sets_dir)}
 
 
@@ -309,9 +308,9 @@ def fnc_install(
     installer: Installer = Depends(get_installer),
     service: OchartsService = Depends(get_service),
 ) -> dict:
-    """Download and install one freenauticalchart.net region. No
-    credentials/fingerprint/keys needed — the charts are CC0, the way to
-    exercise o-charts serving with no subscription."""
+    """Download and install one freenauticalchart.net region. The charts are CC0: no
+    account needed.
+    """
     try:
         r = fnc.region(body.region)
         version = fnc.FncClient().version(r.id)
@@ -320,9 +319,8 @@ def fnc_install(
         raise HTTPException(status_code=code, detail=str(e)) from e
     installed = fnc.installed_marker(service.sets_dir, r.id)
     if not body.force and not fnc.update_available(version.as_dict(), installed):
-        # Same shape as an install status, so a client can feed this straight
-        # into whatever renders one — `current` simply is not an *active*
-        # state. Nothing was started, so there is no job to poll.
+        # Same shape as an install status, so a client can render it the same way;
+        # `current` is not an active state. Nothing was started.
         return {
             "state": "current",
             "progress": 0,
@@ -460,9 +458,9 @@ def enc_install_route(
     installer: Installer = Depends(get_installer),
     service: OchartsService = Depends(get_service),
 ) -> dict:
-    """Add, update or remove charts of one provider's set, from the cached
-    copy of the catalogue (the one the sailor picked from). Refuses more
-    than fits on disk."""
+    """Add, update or remove charts of one provider's set, from the cached copy of
+    the catalogue. Refuses more than fits on disk.
+    """
     store = _enc_catalogs(service)
     try:
         cat = store.catalog(body.catalog)
@@ -613,9 +611,9 @@ def licences(
     service: OchartsService = Depends(get_service),
     acceptances: EulaAcceptances = Depends(get_eula_acceptances),
 ) -> LicencesOut:
-    """Every installed licensed set with its licence agreement and when it
-    was accepted — the EULA must be retrievable at any time. Not
-    device-gated: an agreement is not chart data."""
+    """Every installed licensed set with its licence agreement and when it was
+    accepted. Available to every device, registered or not.
+    """
     out: list[LicenceOut] = []
     for cs in sorted(gate.licensed_sets(service), key=lambda cs: cs.id):
         try:
@@ -641,8 +639,7 @@ def licences(
 async def upload(file: UploadFile, installer: Installer = Depends(get_installer)) -> dict:
     """Manual install: upload a chart zip (offline shop download)."""
     _idle_installer(installer)
-    # spool to disk (the zip is encrypted-at-rest shop material, not
-    # decrypted chart data); the installer job deletes it
+    # Spool to disk (a zip can be large); the installer job deletes it.
     spool = tempfile.NamedTemporaryFile(prefix="mivnav-upload-", suffix=".zip", delete=False)
     try:
         while chunk := await file.read(1 << 20):
@@ -657,9 +654,8 @@ async def upload(file: UploadFile, installer: Installer = Depends(get_installer)
     return installer.status()
 
 
-# -- registered devices (see .devices) ----------------------------------------
-# Anyone on the boat network may list, register and remove: the cap counts
-# screens, it does not authenticate them.
+# -- registered devices (see .devices) ---------------------------------------- Any
+# screen on the boat network can manage the list.
 
 
 class DeviceOut(BaseModel):
@@ -722,7 +718,7 @@ def _status(gate: DeviceGate, service: OchartsService, token: str | None) -> Dev
 
 
 def _set_device_cookie(response: Response, token: str) -> None:
-    # Not `secure`: the boat serves plain HTTP over its LAN.
+    # Not `secure`: the server is normally reached over plain HTTP on the LAN.
     response.set_cookie(
         COOKIE,
         token,
@@ -833,7 +829,7 @@ def device_remove(
     response: Response,
     gate: DeviceGate = Depends(get_device_gate),
 ) -> dict:
-    """Free a slot. Any device may remove any other (see .devices)."""
+    """Free a slot. Any device may remove any other."""
     me = gate.store.by_token(device_token(request), touch=False)
     try:
         gate.store.remove(device_id, by=me)
@@ -851,10 +847,10 @@ def eula(
     service: OchartsService = Depends(get_service),
     installer: Installer = Depends(get_installer),
 ) -> Response:
-    """One EULA document as the chart set ships it: an installed set's, or
-    the one an install is waiting on (not installed yet — it must be read
-    before it is). Vendor HTML, so it is served sandboxed: no script, no
-    same-origin access. Not device-gated."""
+    """One EULA document as the chart set ships it: an installed set's, or the one
+    an install is waiting on. Served sandboxed: no script, no same-origin access.
+    Not device-gated.
+    """
     path: Path | None = None
     for e in gate.eulas(service):
         if e.id == eula_id:

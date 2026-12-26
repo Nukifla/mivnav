@@ -1,30 +1,20 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! End-to-end check of the `"artifact"` routing algorithm on a REAL
-//! chart cell: decode → derive → `routing::artifact::build_constraints`
-//! → `artifact_route_lonlat`, against `backend/data/fnc/DE6OSTIM.S57`
-//! (a real, small, CC0 freenauticalchart.net cell — see that directory's
-//! `SOURCE.txt`). Same fixture and same "plain OSENC despite the `.S57`
-//! extension, so no `s57-ingest` feature gate" reasoning as
-//! `routing_de6ostim.rs`, which does the equivalent for the `raster`
-//! algorithm; this file is deliberately its sibling rather than an
-//! addition to it, so a regression in one algorithm cannot be mistaken
-//! for a regression in the other.
+//! End-to-end check of the artifact routing algorithm on a real chart cell:
+//! decode → derive → `routing::artifact::build_constraints` →
+//! `artifact_route_lonlat`, against `backend/data/fnc/DE6OSTIM.S57` (a small
+//! CC0 freenauticalchart.net cell, see that directory's `SOURCE.txt`). Despite
+//! the extension it is plain OSENC and needs no GDAL. Its sibling is
+//! `routing_de6ostim.rs`.
 //!
-//! Why this fixture is a good one for THIS algorithm specifically
-//! (checked directly against the decoded cell, not assumed): it charts
-//! **14 `PILPNT`** mooring piles, **9 `SLCONS`** (`CATSLC` 1 breakwater,
-//! 4 pier, 6 wharf), **5 `UWTROC`** with NO `VALSOU` at all, **one
-//! `SOUNDG` multipoint carrying 32 real soundings** from 0.7m to 3.4m,
-//! and **no `M_COVR` and no `M_QUAL`** — i.e. it exercises the four
-//! §3.3/§3.4 rules that no existing algorithm in this crate implements
-//! (the construction family, missing-`VALSOU`-blocks, `SOUNDG` as a
-//! hazard, and the coverage/CATZOC fallbacks) on genuine hydrographic
-//! data rather than on a synthetic square.
+//! The cell charts 14 `PILPNT` mooring piles, 9 `SLCONS` (`CATSLC` 1
+//! breakwater, 4 pier, 6 wharf), 5 `UWTROC` without `VALSOU`, one `SOUNDG`
+//! multipoint of 32 soundings from 0.7m to 3.4m, and no `M_COVR` or `M_QUAL`.
+//! That covers constructions, missing `VALSOU`, soundings as hazards, and the
+//! coverage/CATZOC fallbacks.
 //!
-//! Compilation scale is 1:4 000, so §4.1 resolves to the ladder's own 2m
-//! floor — see `the_resolution_ladder_reads_this_real_chart`.
+//! Compilation scale is 1:4 000, which resolves to the ladder's 2m floor.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -66,9 +56,9 @@ fn constraint_params(required_depth_m: f64) -> ConstraintParams {
     }
 }
 
-/// The hard union at `required_depth_m`, wrapped so the crate's public
-/// `hazard_contains` point test can be pointed at it. The extent is left
-/// invalid deliberately — `hazard_contains` never reads it.
+/// The hard union at `required_depth_m`, wrapped for the crate's public
+/// `hazard_contains` point test. The extent is left invalid because
+/// `hazard_contains` never reads it.
 fn hard_union(required_depth_m: f64) -> HazardIndex {
     HazardIndex {
         rings: build_constraints(&[cell()], &constraint_params(required_depth_m)).hard,
@@ -102,23 +92,19 @@ fn route(from: (f64, f64), to: (f64, f64)) -> Option<ArtifactRoute> {
     )
 }
 
-/// A point in the west-side channel — the only substantial stretch of
-/// water this cell leaves navigable at 1.0m required depth (everything
-/// east of it is a 0-2m `DEPARE`, the harbour moles, or the basin).
+/// A point in the west-side channel, the only substantial stretch of water
+/// navigable at 1.0m required depth.
 const CHANNEL_NORTH: (f64, f64) = (11.3711, 53.9930);
 const CHANNEL_SOUTH: (f64, f64) = (11.3711, 53.9896);
 /// Inside the harbour basin, reachable only around the moles.
 const BASIN: (f64, f64) = (11.37513, 53.992133);
 
-// ── §3.3's expanded hard-constraint set, on real features ─────────────
+// ── the hard-constraint set, on real features ─────────────────────────
 
 #[test]
 fn every_charted_mooring_pile_blocks_here_and_did_not_before() {
-    // `PILPNT` is in v3 §3.3's construction table and in NO class list
-    // any existing algorithm consults — `routing::hazards`' own module
-    // docs list its classes explicitly and this is not among them. At an
-    // absurdly permissive depth nothing else can be doing the blocking,
-    // so this isolates the class rather than the depth rule.
+    // At an absurdly permissive depth no depth rule can be blocking, so this
+    // isolates the class.
     let artifact = hard_union(-100.0);
     let existing = build_hazard_index(cell(), -100.0, 0.0, 0.0)
         .expect("the cell charts real land and shoreline construction");
@@ -147,8 +133,7 @@ fn every_charted_mooring_pile_blocks_here_and_did_not_before() {
 
 #[test]
 fn the_charted_moles_and_piers_block_at_any_depth() {
-    // 9 real `SLCONS`: `CATSLC` 1 (breakwater), 4 (pier/jetty), 6
-    // (wharf/quay) — none of them in `NON_BLOCKING_CATSLC`'s
+    // 9 real `SLCONS`, none of them in `NON_BLOCKING_CATSLC`'s
     // ramp/slipway/landing-steps exemption, so all nine must block.
     let artifact = hard_union(-100.0);
     let mut checked = 0;
@@ -169,12 +154,10 @@ fn the_charted_moles_and_piers_block_at_any_depth() {
 
 #[test]
 fn an_underwater_rock_with_no_valsou_blocks_however_deep_the_boat_wants() {
-    // All 5 `UWTROC` on this cell carry NO `VALSOU` (checked directly:
-    // `derive::hazards` synthesises a `depth_value` of 0.01 for them, but
-    // this algorithm reads the RAW attribute on purpose — v3 §3.3's
-    // "unknown VALSOU → blocked"). A boat wanting -100m of water is not
-    // a real case; it is the cleanest way to prove the block is not the
-    // depth rule in disguise.
+    // All 5 `UWTROC` on this cell carry no `VALSOU`. `derive::hazards` gives
+    // them a `depth_value` of 0.01, but this algorithm reads the raw attribute:
+    // unknown `VALSOU` blocks. The depth of -100m proves the block is not the
+    // depth rule.
     let artifact = hard_union(-100.0);
     for f in cell().features_of("UWTROC") {
         assert!(
@@ -193,10 +176,8 @@ fn an_underwater_rock_with_no_valsou_blocks_however_deep_the_boat_wants() {
 
 #[test]
 fn real_soundings_gate_on_the_boats_own_required_depth() {
-    // No existing algorithm reads `SOUNDG` for hazard purposes at all.
-    // This cell's single 32-point multipoint spans 0.7m .. 3.4m, so the
-    // set of blocking soundings must GROW with required depth — and must
-    // grow by a real number of points, not one.
+    // The cell's 32-point multipoint spans 0.7m .. 3.4m, so the set of blocking
+    // soundings must grow with required depth, by more than one point.
     let shallow_boat = hard_union(3.0);
     let deep_water_boat = hard_union(0.1);
     let mut only_when_deeper = 0;
@@ -220,7 +201,7 @@ fn real_soundings_gate_on_the_boats_own_required_depth() {
     );
 }
 
-// ── §4.1/§4.2 on a real compilation scale ─────────────────────────────
+// ── resolution and allowances on a real compilation scale ─────────────
 
 #[test]
 fn the_resolution_ladder_reads_this_real_chart() {
@@ -229,14 +210,11 @@ fn the_resolution_ladder_reads_this_real_chart() {
         4_000,
         "fixture assumption: a 1:4 000 harbour chart"
     );
-    // 4000/2000 = 2m, which is the ladder's own floor.
+    // 4000/2000 = 2m, which is the ladder's floor.
     assert_eq!(ladder_finest_allowed_cell_m(4_000, 0.0), 2.0);
 
-    // This cell charts NO `M_QUAL` at all, so §3.4's D/U fallback
-    // applies: 1000m horizontal at `Full`, and 1000/4 = 250m -> the 256m
-    // rung. That is v3 §25 open decision #1 working exactly as
-    // specified — "full application ... will close a great deal of
-    // inshore water" — not a defect.
+    // This cell charts no `M_QUAL`, so the unassessed fallback applies: 1000m
+    // horizontal at `Full`, and 1000/4 = 250m -> the 256m rung.
     assert!(
         cell().features_of("M_QUAL").next().is_none(),
         "fixture assumption: no charted zone of confidence"
@@ -266,10 +244,8 @@ fn the_resolution_ladder_reads_this_real_chart() {
 
 #[test]
 fn catzoc_full_really_closes_water_this_cell_leaves_open() {
-    // The same query, the same chart, two allowance modes: `Off` routes,
-    // `Full` (a kilometre of horizontal buffer on a 400m-wide harbour)
-    // cannot. Documenting the consequence of the default in a test, so
-    // nobody has to rediscover it live.
+    // The same query on the same chart: `Off` routes, `Full` (a kilometre of
+    // horizontal buffer on a 400m-wide harbour) cannot.
     assert!(route(CHANNEL_NORTH, CHANNEL_SOUTH).is_some());
     let full = artifact_route_lonlat(
         CHANNEL_NORTH.0,
@@ -310,18 +286,17 @@ fn a_real_route_down_the_west_channel_verifies_exactly() {
         "nothing here is unsurveyed or an openable bridge: {:?}",
         r.check_manually_legs
     );
-    // §4.1 says 2m; the corridor's own cell budget then steps the ladder
-    // up. Whatever it lands on must still be a real rung or the budget
-    // floor, never an arbitrary quotient below the source's limit.
+    // The scale allows 2m; the corridor's cell budget then steps the ladder up,
+    // never below the source's limit.
     assert!(r.diagnostics.cell_size_m >= r.diagnostics.finest_allowed_cell_m);
     assert_eq!(r.diagnostics.finest_allowed_cell_m, 2.0);
 }
 
 #[test]
 fn a_real_harbour_approach_bends_around_the_real_moles() {
-    // From the open west channel into the basin: the only way in is
-    // around the charted moles, so this cannot come back as a straight
-    // line — and every leg of the bend must still verify exactly.
+    // From the open west channel into the basin: the only way in is around the
+    // charted moles, so this cannot be a straight line, and every leg of the
+    // bend must still verify exactly.
     let r = route(CHANNEL_NORTH, BASIN).expect("the basin is reachable");
     assert!(
         r.waypoints.len() > 2,
@@ -338,10 +313,8 @@ fn a_real_harbour_approach_bends_around_the_real_moles() {
 #[test]
 fn uncharted_water_beyond_the_cell_blocks_rather_than_reading_as_free() {
     // This cell declares no `M_COVR`, so its own extent is the coverage
-    // statement — v3 §24's first trap ("No coverage is not free water.
-    // The renderer leaves it unpainted; the router blocks it"). A
-    // destination a kilometre outside the cell is not merely far, it is
-    // uncharted, and the 150m grace radius cannot reach it.
+    // statement. A destination a kilometre outside is uncharted, not free
+    // water, and the 150m grace radius cannot reach it.
     let far_outside = (11.3900, 53.9930);
     assert!(
         route(CHANNEL_NORTH, far_outside).is_none(),
@@ -349,7 +322,7 @@ fn uncharted_water_beyond_the_cell_blocks_rather_than_reading_as_free() {
     );
 }
 
-// ── §13.2's two REQUIRED determinism assertions, on real data ─────────
+// ── determinism, on real data ─────────────────────────────────────────
 
 #[test]
 fn determinism_holds_on_real_chart_geometry() {
@@ -373,8 +346,8 @@ fn determinism_holds_on_real_chart_geometry() {
             backward.diagnostics.route_cost_mm
         );
 
-        // Repeated identical queries: byte-identical, including every
-        // diagnostic.
+        // Repeated identical queries give identical results, diagnostics
+        // included.
         let again = route(a, b).expect("routes");
         assert_eq!(forward, again);
     }

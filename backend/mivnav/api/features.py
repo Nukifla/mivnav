@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The one explicit static list of every registered ``Feature`` — a plain
-tuple, not runtime discovery. Its own module rather than living in
-``api/deps.py``: see docs/architecture/composition-root-cycle.md."""
+"""The one static list of every registered ``Feature``. Its own module because every
+feature's routes.py imports ``api/deps.py``: listing them there would be an import
+cycle.
+"""
 
 from __future__ import annotations
 

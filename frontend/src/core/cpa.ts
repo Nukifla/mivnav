@@ -1,6 +1,6 @@
 // CPA / TCPA collision assessment, ported in spirit from OpenCPN's
-// `AisDecoder::UpdateOneCPA` (ais_decoder.cpp, GPLv2). Real safety aid — full
-// derivation and unit rationale: docs/architecture/cpa-math.md.
+// `AisDecoder::UpdateOneCPA` (ais_decoder.cpp, GPLv2). Relative motion in a
+// local plane at the mid latitude: nautical miles, knots, minutes.
 
 /** Nautical miles per arcmin of latitude — 1, by the definition of the nm. */
 const NM_PER_ARCMIN = 1;
@@ -13,9 +13,8 @@ const MIN_PER_HOUR = 60;
 // practical at-rest threshold is `MOORED_SPEED_KN`.
 const SPEED_EPS_KN = 1e-6;
 
-// At/below this SOG a vessel is at rest (velocity (0,0)) even with a
-// reported COG — a stopped ship isn't numerically stopped (GPS jitter).
-// Full rationale: docs/architecture/cpa-math.md.
+// At/below this SOG a vessel is at rest (velocity (0,0)) even with a reported
+// COG: a stopped ship still shows some GPS jitter.
 const MOORED_SPEED_KN = 0.2;
 
 // Below this CPA the direction to the target is float dust — a numerical
@@ -38,9 +37,11 @@ export function knotsFromMs(sogMs: number): number {
   return sogMs * KNOTS_PER_MS;
 }
 
-/** A vessel as this module needs it. `cogDeg`/`sogKn` are optional because
- * real AIS targets genuinely lack them (a Class B target may report position
- * only). Their absence is a first-class input, not a caller error. */
+/**
+ * A vessel as this module needs it. `cogDeg`/`sogKn` are optional because real
+ * AIS targets lack them (a Class B target may report position only). Their
+ * absence is a first-class input, not a caller error.
+ */
 export interface CpaVessel {
   /** Degrees, positive north. */
   lat: number;
@@ -132,9 +133,11 @@ export interface CpaOptions {
   thresholds: RiskThresholds;
   /** Half-width of the abeam sector, degrees. Defaults to `DEFAULT_ABEAM_BAND_DEG`. */
   abeamBandDeg?: number;
-  /** SOG at/below which a vessel is at rest. Defaults to `MOORED_SPEED_KN`;
-   * the app threads the boat's `collision.at_rest_kn` through here so a
-   * mariner can tune it against their own GPS's jitter. */
+  /**
+   * SOG at/below which a vessel is at rest. Defaults to `MOORED_SPEED_KN`; the
+   * app passes the server's `collision.at_rest_kn`, so it can be tuned to a
+   * GPS's jitter.
+   */
   atRestKn?: number;
 }
 
@@ -175,7 +178,7 @@ type Resolved = { ok: true; v: Vec; moving: boolean } | { ok: false };
  * other missing/implausible value fails rather than guessing a course. */
 function resolve(v: CpaVessel, atRestKn: number): Resolved {
   const { cogDeg, sogKn } = v;
-  // Guard stays ABOVE the at-rest check: "no data" must never read as "at rest".
+  // Guard stays above the at-rest check: "no data" must never read as "at rest".
   if (sogKn === undefined || !Number.isFinite(sogKn)) return { ok: false };
   if (sogKn < 0 || sogKn > MAX_PLAUSIBLE_SOG_KN) return { ok: false };
 
@@ -185,9 +188,9 @@ function resolve(v: CpaVessel, atRestKn: number): Resolved {
   return { ok: true, v: velocity(cogDeg, sogKn), moving: true };
 }
 
-// Do we pass ahead of the target, or astern — own ship's action relative to
-// the target's bow. NOT a typo: target FORWARD of our beam at CPA -> we
-// pass ASTERN; ABAFT -> AHEAD. See docs/architecture/cpa-math.md.
+// Do we pass ahead of the target, or astern — own ship's action relative to the
+// target's bow. Not a typo: target forward of our beam at CPA -> we pass
+// astern; abaft -> ahead.
 function crossingAspect(
   dCpa: Vec,
   ownCourse: Vec,
@@ -209,7 +212,7 @@ function crossingAspect(
   // = cos(relative bearing of the target at CPA).
   const cosTheta = along / cpaNm;
 
-  // |cos θ| <= sin(band)  ⟺  θ within `band` degrees of 90°.
+  // |cos θ| <= sin(band) ⟺ θ within `band` degrees of 90°.
   if (Math.abs(cosTheta) <= Math.sin(abeamBandDeg * DEG_TO_RAD)) return "abeam";
   return along > 0 ? "astern" : "ahead";
 }
@@ -225,8 +228,8 @@ function crossingSide(dCpa: Vec, ownCourse: Vec, cpaNm: number, atRestKn: number
   return cross > 0 ? "port" : "starboard";
 }
 
-// Risk from CPA/TCPA. Full rationale (incl. the classic CPA "receding
-// target" bug): docs/architecture/cpa-math.md.
+// Risk from CPA/TCPA. A negative TCPA is a target already past its closest
+// approach, so it is never red however small the CPA.
 export function classifyRisk(cpaNm: number, tcpaMin: number, t: RiskThresholds): Risk {
   // NaN would otherwise sail through every comparison to the default green.
   if (!Number.isFinite(cpaNm) || !Number.isFinite(tcpaMin)) return "unknown";
@@ -283,9 +286,8 @@ export function computeCpa(own: CpaVessel, target: CpaVessel, opts: CpaOptions):
   const v: Vec = { e: tgtV.v.e - ownV.v.e, n: tgtV.v.n - ownV.v.n };
   const vSq = v.e * v.e + v.n * v.n;
 
-  // |v| = 0: splits on *our own* velocity. Both-at-rest computes (CPA=range,
-  // TCPA=0, risk forced GREEN, #CPA-MOORED-REST); under-way-matching stays
-  // unknown (#AIS-GRAY). Full case split: docs/architecture/cpa-math.md.
+  // |v| = 0: splits on our own velocity. Both-at-rest computes (CPA=range,
+  // TCPA=0, risk forced green); under-way-matching stays unknown.
   if (vSq <= SPEED_EPS_KN * SPEED_EPS_KN) {
     if (!ownV.moving) {
       return {
@@ -297,9 +299,8 @@ export function computeCpa(own: CpaVessel, target: CpaVessel, opts: CpaOptions):
         // the same reasoning `crossingAspect` applies to a stationary own ship.
         aspect: "unknown",
         side: "unknown",
-        // Both at rest → no closing motion → not a threat. Green, never red:
-        // this is the one place a close constant-range pair is deliberately not
-        // alarmed. Threats require a moving vessel, which never reaches here.
+        // Both at rest → no closing motion → not a threat. Green, never red: a
+        // threat needs a moving vessel, which never reaches here.
         risk: "green",
       };
     }

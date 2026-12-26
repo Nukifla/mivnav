@@ -27,19 +27,19 @@ const savedOn = (updated: number) =>
   updated > 0 ? new Date(updated * 1000).toLocaleDateString() : "";
 
 /**
- * Named snapshots of the display settings, kept on the boat's server.
- * Presentation only — rules live in `createProfiles`. This file's own call:
- * both destructive actions (overwrite, delete) are two-step and in-panel,
- * since on a moving boat the wrong button is one lurch away.
+ * Named snapshots of the display settings, kept on the server. Presentation
+ * only; the rules live in `createProfiles`. Both destructive actions
+ * (overwrite, delete) are two-step and in-panel, since a mis-tap is easy on a
+ * moving boat.
  */
 const ProfilesSection: Component<ProfilesSectionProps> = (props) => {
   const state = createProfiles((settings) => props.onSettings(settings));
   // Read-only picker list here; layouts are created/renamed/deleted from the
-  // Layouts bar (DashboardEditor.tsx) — this section only REFERENCES one.
+  // Layouts bar (DashboardEditor.tsx) — this section only references one.
   const layouts = createLayouts();
   const [name, setName] = createSignal("");
-  // "" means no layout selected for the NEXT save. Seeded from `load` and
-  // from typing an EXISTING profile's name below, so "load, tweak, Replace"
+  // "" means no layout selected for the next save. Seeded from `load` and
+  // from typing an existing profile's name below, so "load, tweak, Replace"
   // can't silently drop that profile's own layout reference.
   const [layoutSel, setLayoutSel] = createSignal("");
   /** Which destructive action is one click from happening: the name being
@@ -51,7 +51,7 @@ const ProfilesSection: Component<ProfilesSectionProps> = (props) => {
   const nameError = () => (trimmed() ? profileNameError(trimmed()) : null);
   const canSave = () => !state.busy() && !!trimmed() && !nameError();
 
-  // Typing an existing profile's name seeds the layout picker from ITS
+  // Typing an existing profile's name seeds the layout picker from its
   // selection, so overwriting-by-typing still carries the layout forward.
   // Only reacts to the name changing, not to picking a different layout after.
   createEffect(() => {

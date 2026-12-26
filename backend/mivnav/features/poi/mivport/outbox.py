@@ -9,7 +9,7 @@ edit), ``review``, ``review_delete``, ``photo``, ``photo_delete``,
 (mivport refused it; kept, with its ``error``, until the skipper discards
 it) — back to ``pending`` when the upload did not get through.
 
-Queueing rules (docs/architecture/mivport-editing.md, "Decisions"):
+Queueing rules:
 
 - one pending place edit per place: a ``modify`` is merged into the place's
   pending, never-sent ``create`` or ``modify`` (``set`` fields replaced,

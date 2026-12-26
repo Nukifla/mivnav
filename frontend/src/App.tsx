@@ -121,8 +121,8 @@ import type { ChartSettings } from "./core/style/settings";
  */
 function searchResultToHit(r: SearchResult): InfoHit | undefined {
   if (r.source === "ais") {
-    // Backend prefixes AIS search rows `ais:<vessel id>` (backend/mivnav/
-    // api/search.py) — strip it back to the id the live vessel list keys on.
+    // The backend prefixes AIS search rows `ais:<vessel id>`; strip it back to
+    // the id the live vessel list keys on.
     return vesselInfoHit(r.id.replace(/^ais:/, ""), r.title ?? "Vessel");
   }
   // Notices to Mariners rows (the backend index's `notices` slice) open the
@@ -138,8 +138,8 @@ function searchResultToHit(r: SearchResult): InfoHit | undefined {
       title: r.title ?? "POI",
       subtitle: r.category ?? undefined,
       lngLat: r.lat !== null && r.lon !== null ? { lng: r.lon, lat: r.lat } : undefined,
-      // POI provider's `detail` reads {name, kind, kind_detail} — the exact
-      // shape mivnav.ingest.poi's `_search_records` already produces as `data`.
+      // The POI provider's `detail` reads {name, kind, kind_detail}, the shape
+      // mivnav.ingest.poi's `_search_records` produces as `data`.
       payload: r.data,
     };
   }
@@ -152,18 +152,17 @@ const App: Component = () => {
   // boat-wide default profile below.
   const hadLocalSettings = hasStored("settings");
   // settingsFromProfile is the coercer: a stored settings blob and a profile
-  // blob are the same opaque document, so the field-by-field robustness the
-  // profile path always had now guards the device key too. See profiles.ts.
+  // blob are the same opaque document. See profiles.ts.
   const [stored, setSettings] = deviceSetting<ChartSettings>("settings", {
     coerce: settingsFromProfile,
   });
   const settings = createMemo(() => withFixedLayers(stored()));
-  // First boot, once: a device that has run before never re-asks, so an admin
-  // changing the default later can't stomp a device that has sailed with its
-  // own settings. Resolves even offline — see adoptDefaultProfile. Normally
-  // already adopted by index.tsx's boot gate and applied HERE, before MapView
-  // builds the map (see prefetchDefaultProfile); onMount is the fallback when
-  // the gate timed out.
+  // First boot, once: a device that has run before never re-asks, so changing
+  // the default later can't overwrite its own settings. Resolves even offline
+  // (see adoptDefaultProfile). Normally already adopted by index.tsx's boot
+  // gate and applied here, before MapView builds the map (see
+  // prefetchDefaultProfile); onMount is the fallback when the gate timed out.
+  //
   // Keep the screen awake while the chart is visible (no-op over plain http).
   createScreenWakeLock(() => settings().keepScreenOn);
   const bootDefault = hadLocalSettings ? undefined : takeBootDefaultProfile();
@@ -174,10 +173,9 @@ const App: Component = () => {
     // gate/fade track the server's boundary from the first paint.
     void seedChartDetail();
     // Re-check every 5 min and on focus-regain: this tab can stay open for
-    // days as a kiosk display (visibilitychange may never fire), so a
-    // one-shot boot read alone would miss every later deploy. Also re-observes
-    // /api/config's boot_id (serverConfig.ts noteBootId), busting the tile
-    // cache on a backend restart even if Settings is never opened.
+    // days as a kiosk display, where visibilitychange may never fire. Also
+    // re-observes /api/config's boot_id (serverConfig.ts noteBootId), busting
+    // the tile cache on a backend restart.
     const recheckServerBoot = () => void seedChartDetail();
     const timer = setInterval(recheckServerBoot, 5 * 60 * 1000);
     const onVisible = () => {
@@ -211,13 +209,12 @@ const App: Component = () => {
   const [fpsDebug, setFpsDebug] = deviceSetting<boolean>("fpsDebug", {
     coerce: (raw) => coerceBoolean(raw, false),
   });
-  // Closed on every load — a permanent sidebar ate too much chart for what's
-  // worth one tap. Immersion itself comes from the PWA manifest display mode,
-  // not a Fullscreen-API toggle here.
+  // Closed on every load: a permanent sidebar takes too much chart for what's
+  // worth one tap.
   const [sidebarOpen, setSidebarOpen] = createSignal(false);
 
-  // Retries with backoff and reports its own failure — a fetch-once resource
-  // that just logged and returned [] left the plotter chartless until reload.
+  // Retries with backoff and reports its own failure, so a failed first fetch
+  // doesn't leave the plotter chartless until reload.
   const catalog = createCatalog();
   const allSets = () => catalog.sets();
   // This screen's o-charts registration (core/ochartsDevice.ts): an
@@ -236,10 +233,8 @@ const App: Component = () => {
   // countdown). A failure holds the splash as a fault; reaching the app
   // without a catalog is the crew's call ("Open anyway"), then CatalogAlert's.
   // Recovery reloads: a hung boot also missed the themes, config and profile,
-  // and MapLibre never re-asks for a tile that failed, so a map patched up in
-  // place stays part dead. Nothing is on screen to lose behind the splash.
-  // Once the catalog settles MapView takes over the line with what it is
-  // still drawing (`onBootStatus`).
+  // and MapLibre never re-asks for a tile that failed. Once the catalog
+  // settles MapView takes over the line (`onBootStatus`).
   const [now, setNow] = createSignal(Date.now());
   const tick = setInterval(() => (splashShowing() ? setNow(Date.now()) : clearInterval(tick)), 1000);
   onCleanup(() => clearInterval(tick));
@@ -279,7 +274,7 @@ const App: Component = () => {
     prevSeq = sig;
   });
 
-  // No URL: the boat's server holds the connection and every device
+  // No URL: the server holds the SignalK connection and every device
   // subscribes to it. See signalk.ts.
   const signalk = createSignalK();
   onCleanup(ochartsDevice.start(signalk.linkDownSince));
@@ -293,30 +288,24 @@ const App: Component = () => {
       { defer: true },
     ),
   );
-  // The collision alarm's off/show/tell is the boat's (server config), set
-  // from the rail or the palette for every screen and SignalK at once.
+  // The collision alarm's off/show/tell is boat-wide (server config), set from
+  // the rail or the palette for every screen and SignalK at once.
   const cpaMode = createCpaModeControl(
     () => signalk.collisionSettings().mode,
     (mode) => patchServerConfig({ collision: { mode } }),
   );
 
-  // The chrome, assembled once, here, and prop-drilled — the same shape as
-  // `attachInfoPanel(map, { providers: [...] })`. Deliberately not a module
-  // singleton: that would leak between tests and would put import order in
-  // charge of the rail's order, which belongs to the feature list on this line
-  // and to nothing else.
-  // Measure and the cursor readout are just features — one line each, no shell
-  // edit and no menu to update. They are the two halves of README #6: hover
-  // gives a desktop bearing and range for free, a phone cannot hover, so it taps
-  // for the same answer. Each factory hands back the feature AND the model the
-  // map needs, because a mode owns its state and the kernel does not.
+  // The chrome, assembled once, here, and prop-drilled. Deliberately not a
+  // module singleton: that would leak between tests and let import order
+  // decide the rail's order, which belongs to the feature list below. Each
+  // factory hands back the feature and the model the map needs, because a mode
+  // owns its state and the kernel does not.
   const cursor = createCursor(signalk);
   const measure = createMeasure(signalk);
   // Region-draw mode: draws a bounding box for the Regions settings section.
-  // No launcher of its own — reached via `startRegionDraw` below. Needs a
-  // THIRD bind (`bindLeft`, beyond enter/exit) because Settings is a true
-  // modal and must reopen on every exit, not just a completed box (see
-  // features/region-draw/index.ts).
+  // No launcher of its own; reached via `startRegionDraw` below. Needs a third
+  // bind (`bindLeft`) because Settings is a true modal and must reopen on
+  // every exit, not just a completed box (see features/region-draw/index.ts).
   const regionDraw = createRegionDraw();
   // Routes are BOAT data on the server; the client is the live view, the
   // feature takes it so GO/insert/append logic is testable without a network.
@@ -338,8 +327,8 @@ const App: Component = () => {
     showLegs: legTable.model.openRoute,
     starting: () => shell.ctx.foldBar(),
   });
-  // Anchor watch: a front-end to SignalK's anchoralarm plugin (anchor.md) —
-  // the plugin watches, this shows, alarms and commands it.
+  // Anchor watch: a front-end to SignalK's anchoralarm plugin. The plugin
+  // watches; this shows, alarms and commands it.
   const anchor = createAnchor({ signalk });
   // Man overboard: the button (reserved chrome, below), the O key, the
   // alarm and the mark. Raised on the server, so every screen and the MFD agree.
@@ -384,8 +373,8 @@ const App: Component = () => {
       setSearchOpen(true);
     },
   });
-  // Built out-of-line like satellite; `onCatalogChanged` below is the
-  // only thing that still deletes a POI set (the old ingest UI is retired).
+  // Built out-of-line like satellite; `onCatalogChanged` below is what deletes
+  // a POI set.
   const poi = createPoi();
   // Overlay is a negative-z underlay, born inert (no source when off), so it
   // never perturbs the top overlay z-stack or costs anything disabled.
@@ -404,10 +393,10 @@ const App: Component = () => {
     routes: { client: routesClient, notify: (n) => notices.push(n), edit: () => routePlanner()?.editRoute },
   });
   // Notices to Mariners (Danish EfS/NW from the backend's Niord snapshot):
-  // overlay + per-family filters. `noticesToMariners.client` is the shared store the info
-  // provider / list panel read. Not `notices`: that is the arrival strip.
-  // `showHits`/`beforeOpenList` close over signals declared further down —
-  // only ever called after mount, by which time they exist.
+  // overlay and per-family filters. `noticesToMariners.client` is the shared
+  // store the info provider and list panel read. Not `notices`: that is the
+  // arrival strip. `showHits`/`beforeOpenList` close over signals declared
+  // further down; they are only called after mount, when those exist.
   const noticesToMariners = createNoticesToMariners({
     settings,
     showHits: (hits) => setInfoHitRequest(hits),
@@ -449,10 +438,10 @@ const App: Component = () => {
     // "Add to mivport" on a mark (prefilled name and position).
     extraActions: (m) => mivport.markActions({ name: m.name, lat: m.lat, lon: m.lon }),
   });
-  // mivport editing (docs/architecture/mivport-editing.md): the account and
-  // outbox (Settings → mivport), the info-panel actions on mivport points,
-  // the place editor and its pin mode, and the boat's own changes drawn
-  // from a local layer the baked POIs make way for.
+  // mivport editing: the account and outbox (Settings → mivport), the
+  // info-panel actions on mivport points, the place editor and its pin mode,
+  // and this server's own changes drawn from a local layer the baked POIs make
+  // way for.
   const mivport = createMivportEditing({
     showHits: (hits) => setInfoHitRequest(hits),
     notify: (title, detail) => notices.push({ id: "mivport", title, ...(detail ? { detail } : {}) }),
@@ -468,12 +457,11 @@ const App: Component = () => {
       marks.list.setOpen(false);
     },
   });
-  // THE ONE LIST: every registry below is a projection of this array (the
-  // `feature*` collectors in chrome/feature.ts). Adding a feature is one
-  // entry here — it then appears in the rail/board, map overlays, info
-  // panel, command palette, dashboard widgets and settings drawer, no
-  // other edit. Maplibre overlay/provider values live in this app-layer
-  // file, never the pure kernel registry.
+  // The one list: every registry below is a projection of this array (the
+  // `feature*` collectors in chrome/feature.ts). Adding a feature is one entry
+  // here; it then appears in the rail/board, map overlays, info panel, command
+  // palette, dashboard widgets and settings drawer. Maplibre overlay/provider
+  // values live in this app-layer file, never the pure kernel registry.
   const features: AppFeature[] = [
     createCoreFeature({
       signalk,
@@ -531,8 +519,8 @@ const App: Component = () => {
   // Distinct from the SignalK link status: the link can be up while the fix
   // is dead.
   const gpsStatus = createGpsStatus({ signalk });
-  // The chart-mode seam (invariant #9): a click means "what is here?" until a
-  // mode says otherwise.
+  // The chart-mode seam: a click means "what is here?" until a mode says
+  // otherwise.
   const modes = createModeState(reg);
   // A mode is built before the state machine that owns it (registry needs
   // the feature first), so bind leave/enter here once both exist.
@@ -544,7 +532,7 @@ const App: Component = () => {
   regionDraw.model.bindEnter(() => modes.enter("region-draw"));
   regionDraw.model.bindExit(() => modes.leave());
   regionDraw.model.bindLeft(() => setSidebarOpen(true));
-  // Close Settings (a true modal) before entering the mode — the chart
+  // Close Settings (a true modal) before entering the mode: the chart
   // underneath isn't tappable while it's up. `bindLeft` above reopens it.
   const startRegionDraw = (existing: readonly BBox[], onDone: (boxes: BBox[]) => void) => {
     setSidebarOpen(false);
@@ -561,11 +549,10 @@ const App: Component = () => {
     return draft;
   };
   // Android/gesture Back peels the active chart mode instead of leaving the
-  // app. `leave()` can veto in principle (`requestLeave`), but no mode does
-  // today. See core/chrome/backStack.ts. Back-only (`escape: false`): the
-  // mode's Escape is the `exit-mode` command, which is suppressed while
-  // typing — the generic Escape peel must not leave the mode from inside one
-  // of its own text fields (a route name), nor reach under it.
+  // app. `leave()` can veto (`requestLeave`). See core/chrome/backStack.ts.
+  // Back-only (`escape: false`): the mode's Escape is the `exit-mode` command,
+  // which is suppressed while typing, so the generic Escape peel must not
+  // leave the mode from one of its own text fields.
   useBackDismiss(
     () => modes.active() !== null,
     () => void modes.leave(),
@@ -596,7 +583,6 @@ const App: Component = () => {
   };
   // The route planner reaches the saved-routes list through this too
   // (`PluginHost.routes.openList`).
-  // (#RT-GONAV).
   const legTableFollow = {
     following: (r: { id: string }) => routes.model.activeRouteId() === r.id,
     run: (r: Route) => void routes.model.follow(r),
@@ -610,10 +596,9 @@ const App: Component = () => {
     }).map((l) => l.id),
   );
 
-  // Coercer runs every boot; seedDefaults is only a first-run guess (density
-  // is a setting, not a breakpoint — invariant #10). bootChrome then repairs
-  // a stale stored config and seats new widgets — not optional, a shallow
-  // merge used to silently drop any widget added since (see boot.ts).
+  // The coercer runs every boot; seedDefaults is only a first-run guess
+  // (density is a setting, not a breakpoint). bootChrome then repairs a stale
+  // stored config and seats widgets added since it was saved (see boot.ts).
   const [chrome, setChrome] = deviceSetting<ChromeConfig>("chrome", {
     coerce: (raw) =>
       bootChrome(
@@ -640,9 +625,7 @@ const App: Component = () => {
     setCustom: (next) => setShortcuts(() => next),
   });
 
-  // ONE settings registry for the whole surface — used to be two (this one
-  // plus a module-local `boatReg` nothing else could see), which is why the
-  // boat group used to bypass the registry for four of its sections.
+  // One settings registry for the whole surface.
   const settingsReg = createSettingsRegistry(
     [...DEVICE_SETTINGS, ...BOAT_SETTINGS, ...COLLISION_SETTINGS, ...GNSS_SETTINGS, ...featureSettings(features)],
     [...DEVICE_SECTIONS, shortcutsPane.section, ...BOAT_SECTIONS, ...featureSettingsSections(features)],
@@ -711,9 +694,10 @@ const App: Component = () => {
     if (owning) setTabRequest((prev) => ({ tab: owning.id, n: (prev?.n ?? 0) + 1 }));
   };
   // The new dashboard (core/shell), or the old rail and board: a switch in
-  // Settings → Dashboard until the old one goes.
+  // Settings → Dashboard.
   const newUi = createMemo(() => shellOn(chrome));
-  // The MOB bar has no room for these; the old dashboard's card says them itself.
+  // The MOB bar has no room for these; the old dashboard's card says them
+  // itself.
   createEffect(() => {
     if (!newUi()) return;
     const title = mob.model.feedback() ?? (mob.model.unsent() ? "MOB not on the server yet" : null);
@@ -806,27 +790,23 @@ const App: Component = () => {
     },
   };
 
-  // ONE listener, dispatched through the command registry (dispatchKey): every
-  // keystroke is a command's `keybinding`, no key→action map here. A bare key
-  // is suppressed while typing or the palette is open; a modifier chord fires
-  // regardless. `preventDefault` lets Ctrl/Cmd-K win over the browser's own
-  // history/search shortcut.
+  // One listener, dispatched through the command registry (dispatchKey): every
+  // keystroke is a command's `keybinding`. A bare key is suppressed while
+  // typing or the palette is open; a modifier chord fires regardless.
+  // `preventDefault` lets Ctrl/Cmd-K win over the browser's own shortcut.
   //
-  // Escape ("make the escape button close any windows, like the poi pop up"),
-  // in precedence order:
-  //  1. Already claimed (a Kobalte dialog/popover/menu closed itself and
-  //     `preventDefault`ed, an inline edit cancelled, an IME is composing…) →
-  //     nothing here acts, so one press never closes two things.
-  //  2. A chart mode is active → `exit-mode` (a command, so it is first).
-  //  3. Otherwise the TOPMOST open window closes — the back-stack's top
-  //     layer, through the same dismisser Back and its own X use.
+  // Escape, in precedence order:
+  // 1. Already claimed (a Kobalte dialog/popover/menu closed itself, an inline
+  //    edit cancelled, an IME is composing): nothing here acts, so one press
+  //    never closes two things.
+  // 2. A chart mode is active: `exit-mode` (a command, so it is first).
+  // 3. Otherwise the topmost open window closes, through the back-stack's
+  //    dismisser.
   //
-  // Chart keys ("the arrow keys should move us around the map"), last: a
-  // keydown that is no command and closed nothing goes to `chartKeys`
-  // (core/map/keyNav.ts) — arrows pan, +/- zoom, wherever focus is, unless
-  // the key is not free: already claimed, typed into a field, owned by the
-  // focused control (slider, list, menu, tabs, a scrolling panel) or a modal
-  // surface is open. Its keyup/blur listeners only ever RELEASE a held arrow.
+  // Chart keys come last: a keydown that is no command and closed nothing goes
+  // to `chartKeys` (core/map/keyNav.ts) unless it is claimed, typed into a
+  // field, owned by the focused control, or a modal surface is open. Its
+  // keyup/blur listeners only ever release a held arrow.
   onMount(() => {
     const ctx = commandCtx;
     // A modal surface owns the keyboard wherever focus happens to sit: the
@@ -875,9 +855,10 @@ const App: Component = () => {
   // density (told, not measured) decides how big, not the viewport query.
   return (
     <div class="flex h-full w-full" classList={{ "flex-col": isCompact() }}>
-      {/* Route list is a LEFT DOCKED flex sibling (shrinks the map, chart stays
-          visible); Settings is a true modal, contributes no width. Only one
-          open at a time (openSettings/openRoutes close the sibling). */}
+      {/* Route list is a left docked flex sibling (shrinks the map, chart
+          stays visible); Settings is a true modal, contributes no width.
+          Only one open at a time (openSettings/openRoutes close the
+          sibling). */}
       <Sidebar
         open={sidebarOpen()}
         onOpenChange={setSidebarOpen}
@@ -908,10 +889,9 @@ const App: Component = () => {
         onCatalogChanged={() => {
           clearChartTileCache();
           catalog.refresh();
-          // The generic Datasets list is the one place that deletes a
-          // poi/satellite set now, so a delete there must refresh every
-          // provider's overlay through this shared callback, not a per-
-          // provider one.
+          // The generic Datasets list deletes poi/satellite sets, so a delete
+          // there must refresh every provider's overlay through this shared
+          // callback.
           poi.onCatalogChanged();
           satellite.onCatalogChanged();
         }}
@@ -1060,7 +1040,7 @@ const App: Component = () => {
         </VisibleChart>
         {/* MOB: reserved like the alarm strip — every mode, every layout. */}
         <MobControl model={mob.model} corner={newUi() ? shell.corner : undefined} coarse={chrome().pointerCoarse} />
-        {/* Alarms come last so nothing covers them (docs/architecture/alarm-strip-placement.md). */}
+        {/* Alarms come last so nothing covers them. */}
         <Show when={newUi()} fallback={<AlarmStrip reg={reg} />}>
           <Show when={isCompact()}>
             <ToolBar>
@@ -1096,11 +1076,10 @@ const App: Component = () => {
           />
         </Show>
       </div>
-      {/* Plugins' rail-side chrome: a COLUMN
-          SIBLING of the Rail (#RT-BARLAYOUT), not inside the map pane — a
-          phone bottom bar must occupy the SAME 72px slot the Rail widget bar
-          does (mutually exclusive, `Mode.ownsBottomBar`), so the map pane
-          height never jumps. */}
+      {/* Plugins' rail-side chrome: a column sibling of the Rail, not
+          inside the map pane. A phone bottom bar must occupy the same 72px
+          slot as the Rail widget bar (mutually exclusive,
+          `Mode.ownsBottomBar`), so the map pane height never jumps. */}
       <Show when={!newUi() || !isCompact()}>
         <For each={pluginInstances.filter((i) => i.RailChrome)}>{(i) => <Dynamic component={i.RailChrome} />}</For>
       </Show>

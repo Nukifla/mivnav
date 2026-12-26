@@ -1,17 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """/routes over HTTP.
 
-The load-bearing test here is `test_a_route_drawn_on_one_device_is_on_the_other`:
-routes are boat data, and the whole reason this store exists rather than
-localStorage is that a route drawn on the phone in the cockpit must be on
-the screen at the nav station. Everything else is detail.
-
-Since #vozswkrl "the server" is not the last stop: routes are persisted on
-SignalK and nowhere else, so every test here runs against a real fake
-SignalK box over loopback (tests/fake_course.py) rather than a temp file.
-That is not ceremony — with SignalK unreachable these endpoints legitimately
-answer 503, which is its own test at the bottom.
-"""
+Routes live on the server, not in browser storage, so that a route drawn on one device
+is on the others. They are persisted on SignalK and nowhere else, so these tests run
+against a fake SignalK server over loopback (tests/fake_course.py). With SignalK
+unreachable the endpoints answer 503, tested at the bottom. """
 
 from __future__ import annotations
 
@@ -74,8 +67,7 @@ def client(runtime: Runtime) -> Iterator[TestClient]:
 
 
 def test_a_route_drawn_on_one_device_is_on_the_other(client: TestClient) -> None:
-    """The point of the whole chunk. Two clients, one boat, one server —
-    no shared browser storage anywhere in the picture."""
+    """Two clients, one server, no shared browser storage."""
     phone = client.put("/routes/r1", json=HOME)
     assert phone.status_code == 200
 
@@ -90,17 +82,15 @@ def test_a_route_drawn_on_one_device_is_on_the_other(client: TestClient) -> None
 
 
 def test_the_route_survives_a_restart(client: TestClient, tmp_path: Path, box) -> None:
-    """It survives because SignalK has it, not because this process wrote a
-    file — which is also why a brand-new process on a DIFFERENT config
-    directory still finds it."""
+    """SignalK has the route, not a file of this process, so a new process with a
+    different config directory still finds it."""
     client.put("/routes/r1", json=HOME)
     client.put("/routes/active", json={"route_id": "r1", "waypoint_id": "w2"})
 
     reborn = runtime_against(tmp_path / "a-fresh-config-dir", box)
     assert [r.name for r in reborn.routes.refresh()] == ["Home"]
-    # The LEG is not in the resource store; SignalK holds it as the course,
-    # and the nav watcher adopts it back on its first delta. A cold store
-    # inventing one would be the inference invariant #8 forbids.
+    # The leg is not in the resource store: SignalK holds it as the course, and the nav
+    # watcher adopts it on its first delta. A cold store must not invent one.
     assert reborn.routes.active() is None
     reborn.close()
 
@@ -123,10 +113,8 @@ def test_get_put_delete_one_route(client: TestClient) -> None:
 
 
 def test_a_waypoints_stop_flag_round_trips(client: TestClient) -> None:
-    """`Waypoint.stop` (frontend's From/Stop/To vs router-bend tag) is just
-    another persisted field — put one route with a mix of stop/non-stop
-    waypoints and confirm GET echoes the flags back, and that an omitted
-    flag defaults `False` rather than erroring (an older client's PUT)."""
+    """`Waypoint.stop` tells the From/Stop/To points from the router's bends. GET echoes
+    the flags back, and an omitted flag defaults to `False`."""
     route = {
         "name": "Mixed",
         "waypoints": [
@@ -142,9 +130,8 @@ def test_a_waypoints_stop_flag_round_trips(client: TestClient) -> None:
 
 
 def test_a_retried_put_does_not_create_a_second_route(client: TestClient) -> None:
-    """Why the client mints the id and this is a PUT: the boat's wifi is
-    flaky, and a POST that minted server-side would leave two copies of
-    the route behind on a retry."""
+    """The client mints the id and this is a PUT, so a retry over a flaky network does
+    not leave two copies of the route."""
     for _ in range(3):
         client.put("/routes/r1", json=HOME)
     assert len(client.get("/routes").json()["routes"]) == 1
@@ -174,9 +161,8 @@ def test_an_invalid_route_is_422(client: TestClient) -> None:
 
 
 def test_go_picks_a_waypoint_outright_and_nothing_advances_it(client: TestClient) -> None:
-    """Invariant #8 over HTTP. There is no endpoint that advances a leg,
-    and there must never be one: `GO` names the waypoint, and it stays
-    named until a human names another."""
+    """No endpoint advances a leg: `GO` names the waypoint, and it stays named until a
+    person names another."""
     client.put("/routes/r1", json=HOME)
 
     go = client.put("/routes/active", json={"route_id": "r1", "waypoint_id": "w3"})
@@ -237,8 +223,7 @@ def test_deleting_the_followed_route_stops_the_boat_following_it(client: TestCli
 def test_deleting_the_followed_route_clears_the_signalk_course(
     client: TestClient, box: FakeCourse
 ) -> None:
-    # Otherwise the autopilot keeps steering a route mivnav says it is not
-    # following.
+    # Otherwise the autopilot keeps steering a route mivnav says it is not following.
     client.put("/routes/r1", json=HOME)
     client.put("/routes/active", json={"route_id": "r1", "waypoint_id": "w2"})
     assert box.active_route is not None
@@ -339,9 +324,8 @@ def test_without_if_match_it_is_last_write_wins(client: TestClient) -> None:
 
 
 def test_a_malformed_if_match_is_refused_rather_than_ignored(client: TestClient) -> None:
-    """A client that meant to guard and typoed the header must not be told
-    it succeeded — that is the silent overwrite the header exists to
-    prevent."""
+    """A client that meant to guard its write and mistyped the header must not be told
+    it succeeded."""
     client.put("/routes/r1", json=HOME)
     r = client.put("/routes/r1", json={"name": "x"}, headers={"If-Match": '"abc"'})
     assert r.status_code == 400
@@ -354,10 +338,8 @@ def test_a_malformed_if_match_is_refused_rather_than_ignored(client: TestClient)
 def test_routes_are_not_stored_on_this_server_at_all(
     client: TestClient, runtime: Runtime, box: FakeCourse
 ) -> None:
-    """Routes are boat data, not a tunable — and since #vozswkrl not this
-    server's data either. Nothing under the config directory records them:
-    no routes.json, not a key in config.json, not a profile blob. The one
-    copy is on SignalK."""
+    """The one copy of a route is on SignalK. Nothing under the config directory records
+    it: no routes.json, no key in config.json, no profile blob."""
     client.put("/routes/r1", json=HOME)
     assert "r1" in box.resources
     config_dir = runtime.config.path.parent
@@ -371,10 +353,8 @@ def test_routes_are_not_stored_on_this_server_at_all(
 def test_signalk_being_down_is_a_503_on_a_write_and_stale_on_a_read(
     client: TestClient, box: FakeCourse
 ) -> None:
-    """The offline policy at the HTTP boundary. A write refuses loudly; a
-    read keeps working off the mirror and admits it is not fresh, because
-    taking the followed route off the screen the moment the box hiccups is
-    the one thing a plotter must not do."""
+    """A write is refused; a read keeps working off the mirror and says it is not fresh,
+    so the followed route stays on the screen."""
     client.put("/routes/r1", json=HOME)
     client.put("/routes/active", json={"route_id": "r1", "waypoint_id": "w1"})
     box.stop()
@@ -389,9 +369,8 @@ def test_signalk_being_down_is_a_503_on_a_write_and_stale_on_a_read(
 
 
 def test_a_route_drawn_in_another_app_shows_up_here(client: TestClient, box: FakeCourse) -> None:
-    """Import, over HTTP: Freeboard writes a plain SignalK route resource,
-    with none of mivnav's own properties, and GET /routes finds it because
-    it re-reads the box."""
+    """Freeboard writes a plain SignalK route resource, with none of mivnav's own
+    properties, and GET /routes finds it because it re-reads SignalK."""
     box.resources["from-freeboard"] = {
         "name": "Drawn elsewhere",
         "feature": {
@@ -411,9 +390,9 @@ def test_a_route_drawn_in_another_app_shows_up_here(client: TestClient, box: Fak
 def test_a_poll_racing_a_go_here_does_not_drop_the_new_leg(
     client: TestClient, box: FakeCourse, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A GET /routes whose SignalK listing was read BEFORE "Go here" saved
-    over the go-here route, and applied after, put the old route back and
-    dropped the leg just followed — the route vanished, course cleared."""
+    """A GET /routes whose SignalK listing was read before "Go here" saved over the
+    go-here route must not be applied after it: that would put the old route back and
+    drop the leg."""
     old = [{"id": "a1", "lat": 37.79, "lon": -122.28}, {"id": "a2", "lat": 37.80, "lon": -122.30}]
     new = [{"id": "b1", "lat": 37.79, "lon": -122.28}, {"id": "b2", "lat": 37.81, "lon": -122.31}]
     rev = client.put("/routes/go", json={"waypoints": old}).json()["rev"]
@@ -440,7 +419,7 @@ def test_a_poll_racing_a_go_here_does_not_drop_the_new_leg(
 
     writer = threading.Thread(target=go_here)
     writer.start()
-    writer.join(timeout=0.5)  # unfixed: done by now; fixed: waiting on the poll
+    writer.join(timeout=0.5)  # must be waiting on the poll
     release.set()
     poll.join(5)
     writer.join(5)

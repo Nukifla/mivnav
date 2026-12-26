@@ -1,13 +1,11 @@
 // Results from MapLibre's workers are taken in a few ms per frame while the
-// chart moves. Unpacking a tile costs 5-15 ms on a phone, and the workers
-// finish when they finish: three in one frame made a visible stutter.
-//
+// chart moves. Unpacking a tile costs 5-15 ms on a phone, and three in one
+// frame make a visible stutter.
 // While a card or the dashboard moves over a chart at rest they wait, up to
-// half a second: selecting an object reloads its tiles, and the finger that
-// swipes on or pulls the card away would feel them come in.
-//
-// Order is kept, and otherwise at least one message is handled every frame. Not public
-// API; if it moves, nothing is changed. See docs/architecture/smooth-map.md.
+// half a second: selecting an object reloads its tiles, which would interrupt
+// the swipe.
+// Order is kept, and otherwise at least one message is handled every frame.
+// Uses MapLibre internals; without them nothing is changed.
 
 import type { Map as MLMap } from "maplibre-gl";
 import { motionBusy } from "../shell/motion/busy";

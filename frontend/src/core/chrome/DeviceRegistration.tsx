@@ -1,8 +1,8 @@
 // The full-screen "register this screen for o-charts" prompt, and the device
 // list it shares with Settings. Opens on its own once per launch while this
-// screen may not show the boat's licensed charts (core/ochartsDevice.ts);
-// closable, reopenable from Settings → Charts → Screens, and silenced for
-// good by "Don't show again". Nothing else on the plotter depends on it.
+// screen may not show the licensed charts (core/ochartsDevice.ts); closable,
+// reopenable from Settings → Charts → Screens, and silenced for good by "Don't
+// show again". Nothing else on the plotter depends on it.
 
 import { Dialog } from "@kobalte/core/dialog";
 import { createEffect, createResource, createSignal, For, Show, type Component } from "solid-js";

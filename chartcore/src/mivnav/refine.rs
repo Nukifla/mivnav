@@ -1,117 +1,32 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §12.4 — local vector refinement for the passages the grid layer
-//! cannot represent faithfully.
+//! Local vector refinement for passages the grid cannot represent faithfully.
 //!
-//! # Why this exists
+//! A conservative rasterization closes narrow or diagonal channels: a gap one or two
+//! cells wide can read as blocked, or as a portal too narrow for the vessel. Such a
+//! portal stays in the topology and is recorded as demoted
+//! ([`super::query::TopologyRoute::demoted_portals`]); this module then routes the
+//! crossing against the chart's own hazard rings. Refinement can only improve a route or
+//! decline.
 //!
-//! Everything upstream of this module reasons on a grid: [`super::field`]
-//! rasterizes the region onto a per-tile lattice, [`super::topology`]
-//! labels navigable components cell by cell, [`super::portals`] measures a
-//! crossing's width off that same raster. A grid is exact only down to its
-//! own cell size, and §4.4/§24 both name the failure it produces: "a
-//! conservative rasterisation closes channels". A channel that runs
-//! DIAGONALLY across the lattice, or that is only one to two cells wide at
-//! the band's chosen resolution, can read as blocked — or as a portal too
-//! narrow for the vessel's beam — when the real charted geometry leaves a
-//! perfectly usable gap.
+//! [`refine_segment`] solves a visibility graph for one straight sub-segment: the
+//! vertices are the two ends and every hazard-ring corner in a window around it, an edge
+//! exists where [`crate::routing::visibility::visible`] finds the chord clear, and
+//! Dijkstra picks the cheapest path. [`splice`] puts it back into the route. The `O(n²)`
+//! visibility pass is bounded by the window and [`RefineParams::max_nodes`]; above that
+//! it declines rather than solving a truncated graph.
 //!
-//! §8.3's rule for that case is **demote, never reject**: a marginal-width
-//! portal ([`super::portals::Portal::min_horizontal_width_dm`] below a
-//! beam threshold) stays a usable edge in the topology graph, and the
-//! query records it (see [`super::query::TopologyRoute::demoted_portals`])
-//! so this module gets a chance to route the crossing exactly, against the
-//! chart's own hazard rings rather than their rasterization. If this
-//! module then finds no clear local path, the caller keeps whatever the
-//! grid layers produced — refinement can only ever *improve* a route or
-//! decline, it can never make one worse or invent connectivity the exact
-//! verifier (§16) would reject.
+//! # Safety: the pre-stored rings are depth-blind
 //!
-//! # What it does
+//! [`super::persist::region_hazard_rings`] is built at `required_depth_m = 0.0`, so it
+//! holds land, breakwaters, foul ground and wrecks, but not a shoal that only blocks a
+//! deep vessel. A path clear of those rings can still be too shallow. A caller that
+//! splices a refined leg must therefore also pass the band's non-navigable geometry, or
+//! re-verify the result with `routing::corridor::verify_route_legs`.
 //!
-//! [`refine_segment`] is a classic visibility-graph solve, scoped to one
-//! straight sub-segment of a dense route:
-//!
-//! 1. Take the hazard rings whose bounding box is within a window of the
-//!    `entry`→`exit` segment (the caller passes the full set;
-//!    [`window_rings`] does the clip).
-//! 2. Graph vertices are `entry`, `exit`, and every hazard-ring CORNER in
-//!    that window that is not itself buried inside another hazard.
-//!    Corners are exactly what
-//!    [`crate::routing::visibility::visible`]/[`segments_cross`] were
-//!    built to consume — see that module's own docs ("every candidate
-//!    edge here legitimately shares an endpoint with the segment being
-//!    tested whenever that endpoint IS a hazard vertex").
-//! 3. An edge exists between two vertices iff the straight chord between
-//!    them is `visible`-clear of every ring interior (the "supercover-
-//!    clear" test §12.4 names — `visible` is the exact segment-vs-ring
-//!    primitive, strictly better than a sampled supercover walk).
-//! 4. Edge cost is real-metre length, scaled by an optional per-point
-//!    cost multiplier (`cost_at`) so a caller can integrate the same
-//!    soft-cost field the fine search uses (survey quality, fairway
-//!    preference, TSS avoidance). The default multiplier is `1.0`
-//!    everywhere — pure shortest geometric path.
-//! 5. Dijkstra from `entry` to `exit`, deterministic `(cost, vertex
-//!    index)` ordering. The reconstructed polyline is `visible`-clear on
-//!    every consecutive pair by construction.
-//!
-//! [`splice`] puts the result back into the dense route.
-//!
-//! # Bounds and the conservative direction
-//!
-//! * The vertex count is capped ([`RefineParams::max_nodes`]). When the
-//!   window's own corner set alone would exceed it, [`refine_segment`]
-//!   returns `None` (decline) rather than solving a truncated graph —
-//!   §8.3's "never worse" again.
-//! * The visibility pass is `O(n²)` in the vertex count, each check
-//!   `O(rings × edges)` with a bounding-box prefilter. `max_nodes` and
-//!   the window clip are what keep that bounded; this path runs only for
-//!   a demoted portal or a `VECTOR_REQUIRED` tile, never on an ordinary
-//!   request.
-//! * A returned path is guaranteed clear of every ring *this module was
-//!   given*. It is NOT a substitute for §16's exact verification over
-//!   decoded cells — the caller still owes that, exactly as it does for
-//!   the fine search's own output.
-//!
-//! # Where the rings come from
-//!
-//! The plan's open storage question — re-derive hazard geometry from
-//! decoded cells per query, or pre-store it — is resolved in favour of
-//! **pre-storing** clipped rings per region at import time
-//! ([`super::persist::load_hazard_rings`], [`super::format::SectionKind::
-//! HazardRings`]): the query path then never has to hold decoded cells
-//! resident just to refine a crossing. An artifact built before that
-//! section existed simply carries no rings, and a caller re-derives them
-//! from `routing::artifact::constraints::build` the same way the fine
-//! search already does — so the pre-store is a resident-set optimisation,
-//! not a correctness dependency.
-//!
-//! # SAFETY: the pre-stored rings are HARD hazards only — depth-blind
-//!
-//! [`super::persist::region_hazard_rings`] / the `HazardRings` section
-//! hold `ArtifactConstraints::hard`, built at `required_depth_m = 0.0`
-//! (§6 forbids the build from knowing a vessel's draft). They contain
-//! land, breakwaters, foul ground, wrecks — **not** a shoal that is a
-//! "wall" for a deep-draft vessel but open water for a shallow one. So
-//! `refine_segment`, given only those rings, can return a polyline that
-//! is genuinely clear of every HARD hazard yet runs through water too
-//! shallow for the vessel — precisely the "shoal-narrowed portal" case
-//! that gets demoted in the first place.
-//!
-//! Therefore a production caller that splices a refined leg **MUST**
-//! either (a) hand `refine_segment` the band's non-navigable geometry
-//! alongside the hard rings, or (b) re-run the fine search's own
-//! draft-aware clearance / §16 leg verification
-//! (`routing::corridor::verify_route_legs`) over the spliced result and
-//! keep the splice only if it passes.
-//!
-//! [`refine_demoted_route`] is that production caller, and it takes
-//! route (b): every surviving splice's replacement legs are re-checked
-//! with `routing::corridor::verify_route_legs` against the request's
-//! draft-aware hard-constraint union before the splice is kept. The
-//! depth-blind `refine_rings` and the draft-aware `verify_rings` are
-//! two different sets, passed separately — see that function's docs.
+//! [`refine_demoted_route`] does the latter: it checks every replacement leg against the
+//! request's draft-aware `verify_rings` before keeping the splice.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -126,11 +41,8 @@ use super::portals::{portal_crossing_point, Portal};
 /// Knobs for one [`refine_segment`] solve.
 #[derive(Debug, Clone, Copy)]
 pub struct RefineParams {
-    /// Hard cap on total graph vertices (window corners kept, plus the
-    /// two endpoints). When the window's corner set alone would exceed
-    /// this, [`refine_segment`] declines (`None`) — it never solves a
-    /// truncated graph, because a path missed that way would look exactly
-    /// like "no clear route" and could lose a real passage.
+    /// Hard cap on graph vertices (window corners plus the two endpoints). Above it
+    /// [`refine_segment`] declines, because a truncated graph could miss a real passage.
     pub max_nodes: usize,
     /// How far past the straight `entry`→`exit` segment's own bounding
     /// box a hazard ring may sit and still be considered, in real metres.
@@ -140,14 +52,9 @@ pub struct RefineParams {
 }
 
 impl RefineParams {
-    /// A window wide enough for a harbour-entrance detour, and a vertex
-    /// cap that keeps the `O(n²)` visibility pass on a Pi's budget while
-    /// still admitting every corner of a realistically intricate mole
-    /// field. Measured on the real DE6OSTIM harbour: ~290 hazard-ring
-    /// corners fall in a 400 m window around a mole-blocked crossing, so
-    /// the cap is set well above that — a genuinely larger charted
-    /// obstruction field still declines (`None`), which keeps the
-    /// caller's route unchanged rather than solving a truncated graph.
+    /// A window wide enough for a harbour-entrance detour, and a vertex cap that bounds
+    /// the `O(n²)` visibility pass on a Raspberry Pi. The DE6OSTIM harbour has ~290
+    /// hazard-ring corners in a 400 m window, so the cap is well above that.
     pub const DEFAULT: RefineParams = RefineParams {
         max_nodes: 1024,
         window_pad_m: 400.0,
@@ -160,35 +67,23 @@ impl Default for RefineParams {
     }
 }
 
-/// Refine one straight sub-segment `entry`→`exit` of a dense route
-/// against the exact hazard geometry in `hazard_rings` (signed ring set,
-/// the [`crate::routing::artifact::constraints::ArtifactConstraints`]
-/// convention: positive-area ring adds, negative-area ring subtracts,
-/// nonzero winding decides — [`visible`] already reads it that way).
+/// Refine one straight sub-segment `entry`→`exit` against the hazard geometry in
+/// `hazard_rings` (signed ring set as in
+/// [`crate::routing::artifact::constraints::ArtifactConstraints`]: positive-area rings
+/// add, negative-area rings subtract).
 ///
-/// `cost_at` returns a per-point cost multiplier (`>= 0`); an edge's cost
-/// is its real-metre length times the mean of its two endpoints'
-/// multipliers. Pass [`unit_cost`] for a pure shortest-geometric-path
-/// solve.
+/// `cost_at` returns a per-point cost multiplier (`>= 0`); an edge costs its length in
+/// metres times the mean of its endpoints' multipliers. Pass [`unit_cost`] for the
+/// shortest path.
 ///
-/// The returned polyline is clear of every ring **in `hazard_rings`** and
-/// nothing more — see the module docs' SAFETY section: the pre-stored
-/// hazard set is HARD hazards only, so a caller splicing this over a
-/// draft-constrained route still owes a draft-aware / §16 re-check.
+/// The returned polyline runs from `entry` to `exit` and every leg is clear of
+/// `hazard_rings`, and of nothing else: see the module docs' safety section. It is
+/// exactly `[entry, exit]` when the straight chord is already clear. Returns `None`,
+/// meaning "keep your input", when:
 ///
-/// Returns a polyline that starts at `entry`, ends at `exit`, and is
-/// `visible`-clear on every consecutive pair. Returns `None` — meaning
-/// "keep your input unchanged" — when:
-///
-/// * `entry` or `exit` is itself inside a hazard ring (nothing to route
-///   between);
-/// * the window's hazard-corner set would exceed [`RefineParams::
-///   max_nodes`] (declined rather than truncated);
-/// * no visibility-graph path connects `entry` to `exit`.
-///
-/// When the straight `entry`→`exit` chord is already clear, the returned
-/// polyline is exactly `[entry, exit]` — the shortest possible answer,
-/// and the caller's splice becomes a no-op.
+/// * `entry` or `exit` is inside a hazard ring;
+/// * the window holds more corners than [`RefineParams::max_nodes`];
+/// * no path connects `entry` to `exit`.
 pub fn refine_segment(
     entry: WorldXy,
     exit: WorldXy,
@@ -201,23 +96,19 @@ pub fn refine_segment(
     }
 
     let win = WindowBox::around(entry, exit, params.window_pad_m);
-    // Whole rings whose bbox meets the window are kept (`window_rings`),
-    // so `visible`'s edge-crossing test always sees a COMPLETE ring — a
-    // clipped one could open or close a gap that is not there.
+    // Whole rings are kept, because a clipped one could open or close a gap that is not
+    // there.
     let rings = window_rings(entry, exit, hazard_rings, params.window_pad_m);
     let bboxes: Vec<RingBox> = rings.iter().map(|r| RingBox::of(r)).collect();
 
-    // Straight line already clear: that IS the optimal refinement.
+    // Straight line already clear: that is the optimal refinement.
     if visible(entry, exit, &rings, &bboxes) {
         return Some(vec![entry, exit]);
     }
 
-    // Vertices: the two endpoints, then every ring corner that (a) falls
-    // INSIDE the window — a corner far outside it can only ever add a
-    // pointless long detour, never open a local passage — and (b) is not
-    // buried inside some OTHER hazard (its own ring's boundary never
-    // counts as "inside": `rings_contain` resolves an exactly-on-a-
-    // boundary point to "clear", see its docs).
+    // Vertices: the two endpoints, then every ring corner that is inside the window (one
+    // far outside only adds a long detour) and not buried inside another hazard.
+    // `rings_contain` counts a point on its own ring's boundary as clear.
     let mut nodes: Vec<WorldXy> = Vec::with_capacity(params.max_nodes.min(1024));
     nodes.push(entry);
     nodes.push(exit);
@@ -227,8 +118,7 @@ pub fn refine_segment(
                 continue;
             }
             if nodes.len() >= params.max_nodes {
-                // The in-window corner set outgrew the budget — decline
-                // rather than solve over an arbitrary truncation of it.
+                // Too many corners in the window: decline.
                 return None;
             }
             if !rings_contain(&rings, v) {
@@ -237,9 +127,8 @@ pub fn refine_segment(
         }
     }
 
-    // The per-node cost multiplier, sampled ONCE per node (not once per
-    // edge): with a real soft-cost sampler `cost_at` is a spatial-field
-    // lookup, and the adjacency pass below is `O(n²)`.
+    // Sampled once per node, not per edge: `cost_at` can be a spatial lookup and the
+    // adjacency pass is `O(n²)`.
     let mult: Vec<f64> = nodes.iter().map(|&p| cost_at(p).max(0.0)).collect();
 
     // Adjacency: every visible pair, real-metre length times the mean of
@@ -269,11 +158,9 @@ pub fn unit_cost(_p: WorldXy) -> f64 {
     1.0
 }
 
-/// Is the straight chord `a`→`b` clear of every hazard ring's interior?
-/// A thin wrapper over [`crate::routing::visibility::visible`] (which is
-/// `pub(crate)`), exposed so a caller that has just spliced a refined
-/// leg into a route can re-check it, and so the refinement's own output
-/// can be verified leg by leg from outside the crate.
+/// Is the straight chord `a`→`b` clear of every hazard ring's interior? Exposes
+/// [`crate::routing::visibility::visible`], so a spliced route can be re-checked from
+/// outside the crate.
 pub fn segment_clear(a: WorldXy, b: WorldXy, hazard_rings: &[Vec<WorldXy>]) -> bool {
     let bboxes: Vec<RingBox> = hazard_rings.iter().map(|r| RingBox::of(r)).collect();
     visible(a, b, hazard_rings, &bboxes)
@@ -340,13 +227,9 @@ impl WindowBox {
     }
 }
 
-/// Every ring in `all` whose bounding box overlaps the straight
-/// `entry`→`exit` segment's box grown by `pad_m` real metres — the set
-/// [`refine_segment`] would consider. Exposed for a caller that refines
-/// several segments against one large ring set and wants to clip once.
-///
-/// Rings are cloned so the caller can hand in a set it owns transiently;
-/// the clone is bounded by the window, off the ordinary request path.
+/// Every ring in `all` whose bounding box overlaps the `entry`→`exit` segment's box
+/// grown by `pad_m` metres. For a caller that refines several segments against one large
+/// ring set and wants to clip once.
 pub fn window_rings(
     entry: WorldXy,
     exit: WorldXy,
@@ -357,12 +240,9 @@ pub fn window_rings(
     all.iter().filter(|r| win.meets_ring(r)).cloned().collect()
 }
 
-/// Plain Dijkstra over `adj` (index → `[(neighbour, cost_mm)]`), from
-/// `start` to `goal`. Deterministic: the open set is ordered by
-/// `(cost, vertex index)`, and a vertex is only ever relaxed on a
-/// STRICTLY smaller cost, so which of two equal-cost paths wins is fixed
-/// by `adj`'s own (build-order-deterministic) iteration, never by heap
-/// tie-breaking. `None` when `goal` is unreachable.
+/// Dijkstra over `adj` (index → `[(neighbour, cost_mm)]`), from `start` to `goal`.
+/// Deterministic: ordered by `(cost, vertex index)`, and an equal cost never replaces an
+/// earlier one. `None` when `goal` is unreachable.
 fn dijkstra(adj: &[Vec<(usize, i64)>], start: usize, goal: usize) -> Option<Vec<usize>> {
     let n = adj.len();
     let mut dist = vec![i64::MAX; n];
@@ -410,12 +290,11 @@ fn dijkstra(adj: &[Vec<(usize, i64)>], start: usize, goal: usize) -> Option<Vec<
     Some(path)
 }
 
-/// Replace `dense[i..=j]` with `replacement`, which must start at
-/// `dense[i]` and end at `dense[j]`. Returns the spliced route.
+/// Replace `dense[i..=j]` with `replacement`, which must start at `dense[i]` and end at
+/// `dense[j]`. Returns the spliced route.
 ///
-/// A `replacement` that does not match its endpoints, or indices out of
-/// range / out of order, leave `dense` returned unchanged — a splice is
-/// an optimisation, and a malformed one is declined, not forced.
+/// A `replacement` that does not match its endpoints, or indices out of range / out of
+/// order, leave `dense` returned unchanged — a malformed splice is declined.
 pub fn splice(dense: &[WorldXy], i: usize, j: usize, replacement: &[WorldXy]) -> Vec<WorldXy> {
     if i >= j || j >= dense.len() || replacement.len() < 2 {
         return dense.to_vec();
@@ -438,12 +317,9 @@ fn polyline_len_m(points: &[WorldXy]) -> f64 {
         .sum()
 }
 
-/// Real-metre distance from `p` to the segment `a`→`b`. The projection
-/// parameter is computed in raw world units — good enough to PICK the
-/// nearest leg, the modest x/y anisotropy at these latitudes cannot flip
-/// which leg wins — and the returned gap is measured with the
-/// crate-standard [`world_distance_m`] at the clamped foot of the
-/// perpendicular.
+/// Distance in metres from `p` to the segment `a`→`b`. The projection is computed in raw
+/// world units, which is good enough to pick the nearest leg; the gap is measured with
+/// [`world_distance_m`].
 fn point_to_segment_m(p: WorldXy, a: WorldXy, b: WorldXy) -> f64 {
     let (ax, ay) = (f64::from(a.x), f64::from(a.y));
     let (bx, by) = (f64::from(b.x), f64::from(b.y));
@@ -460,19 +336,11 @@ fn point_to_segment_m(p: WorldXy, a: WorldXy, b: WorldXy) -> f64 {
     world_distance_m(p, foot)
 }
 
-/// One demoted crossing: bracket `work` around `crossing`, refine that
-/// stretch against `refine_rings`, and keep the splice only if it (a) is
-/// no longer than the sub-path it replaces and (b) survives a re-check of
-/// its replacement legs against `verify_rings` — the draft-aware blocking
-/// union (at least `ArtifactConstraints::hard`, plus whatever
-/// same-polarity sets the caller folds in), which `refine_rings` (HARD
-/// hazards at `required_depth_m = 0.0`, module docs' SAFETY section) does
-/// NOT include.
+/// One demoted crossing: bracket `work` around `crossing`, refine that stretch against
+/// `refine_rings`, and keep the splice only if it is no longer than what it replaces and
+/// its legs are clear of the draft-aware `verify_rings`.
 ///
-/// Returns the spliced route, or `None` to keep `work` unchanged: fewer
-/// than two waypoints, a degenerate bracket, [`refine_segment`] declined
-/// or returned only the straight `[entry, exit]` chord, the detour came
-/// out longer, or the draft-aware re-check flagged a replacement leg.
+/// Returns the spliced route, or `None` to keep `work`.
 fn refine_one_crossing(
     work: &[WorldXy],
     crossing: WorldXy,
@@ -484,13 +352,8 @@ fn refine_one_crossing(
     if work.len() < 2 {
         return None;
     }
-    // Anchor on the LEG that passes closest to the crossing, not the two
-    // globally-nearest route VERTICES: where the fine route doubles back
-    // near the crossing (a hairpin around a mole) the nearest pair of
-    // vertices can lie on different passes, so the pair need neither be
-    // adjacent nor bracket the leg that actually crosses the demoted
-    // portal. Point-to-segment picks the real crossing leg. `total_cmp`
-    // keeps the choice deterministic (our distances are finite).
+    // Anchor on the leg that passes closest to the crossing, not on the two nearest
+    // vertices: where the route doubles back, those can lie on different passes.
     let seg = (0..work.len() - 1).min_by(|&a, &b| {
         point_to_segment_m(crossing, work[a], work[a + 1]).total_cmp(&point_to_segment_m(
             crossing,
@@ -498,12 +361,8 @@ fn refine_one_crossing(
             work[b + 1],
         ))
     })?;
-    // One waypoint of margin beyond each end of that leg, so the
-    // visibility solver has room to re-shape the approach — and, where
-    // the fine route's grid answer zig-zags here, to replace the whole
-    // wasteful bend rather than a single straight leg it could only ever
-    // lengthen (the length gate below rejects anything that does not come
-    // out shorter).
+    // One waypoint of margin beyond each end of that leg, so the solver can replace a
+    // whole bend rather than a single straight leg.
     let i = seg.saturating_sub(1);
     let j = (seg + 2).min(work.len() - 1);
     if i >= j {
@@ -516,20 +375,13 @@ fn refine_one_crossing(
     if replacement.len() < 3 {
         return None;
     }
-    // Never lengthen the route: the stretch being replaced is the grid
-    // fine search's own hazard-avoiding answer here, and §8.3 is explicit
-    // that refinement may only improve a route or decline. The 1 mm slack
-    // absorbs float noise between two distance sums of the same span.
+    // Never lengthen the route. The 1 mm slack absorbs float noise.
     if polyline_len_m(&replacement) > polyline_len_m(&work[i..=j]) + 1.0e-3 {
         return None;
     }
-    // The load-bearing re-check. `refine_rings` is depth-blind, so a
-    // detour it calls clear can still cross water too shallow for the
-    // vessel — exactly the "shoal-narrowed portal" that got demoted.
-    // `verify_rings` is the request's draft-aware hard union, the same
-    // set `routing::corridor::verify_route_legs` checks the fine search's
-    // own legs against (`routing::artifact::route_with_constraints`). A
-    // straightened-aground splice is rejected here and `work` is kept.
+    // `refine_rings` is depth-blind, so a detour it calls clear can still be too
+    // shallow. `verify_rings` is the request's draft-aware hard union, the set the fine
+    // search's own legs are checked against.
     let repl_lonlat: Vec<(f64, f64)> = replacement
         .iter()
         .map(|&p| (worldx_to_lon(p.x), worldy_to_lat(p.y)))
@@ -549,50 +401,31 @@ fn refine_one_crossing(
     }
 }
 
-/// The fine route with every KEPT Phase-6 refinement splice applied, in
-/// world coordinates — what a production caller gets from consuming
-/// [`super::query::TopologyRoute::demoted_portals`].
+/// The fine route with every kept splice applied, in world coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RefinedRoute {
     /// The fine search's waypoints with each surviving splice applied,
     /// start to end.
     pub waypoints: Vec<WorldXy>,
-    /// Ground metres along [`Self::waypoints`], summed with the crate's
-    /// standard [`world_distance_m`] (the fine search's own
-    /// `search::path_distance_m` is module-private; the two agree to
-    /// within great-circle-vs-projection rounding).
+    /// Ground metres along [`Self::waypoints`], summed with [`world_distance_m`].
     pub distance_m: f64,
-    /// Ids of the demoted portals whose splice was actually kept — a
-    /// subset of the `demoted` input. Never empty: an all-declined pass
-    /// returns `None` from [`refine_demoted_route`], not a `RefinedRoute`.
+    /// Ids of the demoted portals whose splice was kept. Never empty: when all are
+    /// declined, [`refine_demoted_route`] returns `None`.
     pub refined_portals: Vec<u32>,
 }
 
-/// For each portal id in `demoted` (the marginal-width portals §8.3
-/// demoted onto a [`super::query::TopologyRoute`]), bracket
-/// `fine_waypoints` around that crossing (via
-/// [`super::portals::portal_crossing_point`]) and try to replace the
-/// bracketed stretch with a [`refine_segment`] solve against
-/// `refine_rings`. A splice is kept only when it is no longer than the
-/// sub-path it replaces AND its replacement legs re-verify clear of
-/// `verify_rings` — see [`refine_one_crossing`] and this module's SAFETY
-/// section for why the second gate is not optional.
+/// For each portal id in `demoted`, bracket `fine_waypoints` around that crossing (via
+/// [`super::portals::portal_crossing_point`]) and try to replace the stretch with a
+/// [`refine_segment`] solve. See [`refine_one_crossing`] for when a splice is kept.
 ///
-/// `refine_rings` is the depth-blind HARD hazard set (pre-stored
-/// [`super::persist::RegionArtifact::hazard_rings`], or re-derived from
-/// `routing::artifact::constraints::build`); `verify_rings` is the
-/// draft-aware set a replacement leg must test CLEAR of before its splice
-/// is kept — at minimum the request's hard-constraint union
-/// (`routing::artifact::ArtifactConstraints::hard`), and a caller may
-/// fold in further same-polarity blocking sets it wants the refinement to
-/// respect that the `unit_cost` geometry solve is blind to (UNSARE,
-/// area-to-be-avoided, weighted TSS / caution / cable zones). The two
-/// arguments are DIFFERENT sets on purpose — `refine_rings` shapes the
-/// solve, `verify_rings` vetoes its result.
+/// `refine_rings` is the depth-blind hard hazard set that shapes the solve
+/// ([`super::persist::RegionArtifact::hazard_rings`], or derived from
+/// `routing::artifact::constraints::build`). `verify_rings` is the draft-aware set that
+/// vetoes its result: at least the request's
+/// `routing::artifact::ArtifactConstraints::hard`, plus any other blocking sets the
+/// caller wants respected.
 ///
-/// Returns `None` — "keep the fine route exactly as it is" — when no
-/// splice survives, so a caller can treat `Some` as "the route genuinely
-/// changed" without re-comparing.
+/// Returns `None` when no splice survives, so `Some` means the route changed.
 #[allow(clippy::too_many_arguments)]
 pub fn refine_demoted_route(
     fine_waypoints: &[WorldXy],
@@ -635,11 +468,8 @@ pub fn refine_demoted_route(
 mod tests {
     use super::*;
 
-    /// A ring set with ONE feature: a wall running diagonally across the
-    /// lattice, with a gap in the middle — the canonical "non-grid-
-    /// aligned passage a conservative rasterisation would close". Built
-    /// as two disjoint rectangles (the two halves of the wall) so the
-    /// gap between them is real open water.
+    /// A wall running diagonally across the lattice with a gap in the middle, a passage
+    /// a conservative rasterization would close. Built as two disjoint rectangles.
     fn diagonal_wall_with_gap() -> Vec<Vec<WorldXy>> {
         // World units. A rectangle from (x0,y0) to (x1,y1) as a CCW ring.
         fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<WorldXy> {
@@ -670,9 +500,8 @@ mod tests {
     #[test]
     fn a_blocked_diagonal_passage_is_routed_through_the_real_gap() {
         let rings = diagonal_wall_with_gap();
-        // `entry` below the wall, `exit` above it: the straight chord
-        // slices clean through the lower rectangle, so the grid layer
-        // (which sees only rasterized cells) would call this closed.
+        // `entry` below the wall, `exit` above it: the straight chord cuts through the
+        // lower rectangle.
         let entry = WorldXy::new(700, -400);
         let exit = WorldXy::new(1900, 1400);
         let path = refine_segment(entry, exit, &rings, &unit_cost, RefineParams::DEFAULT)
@@ -681,7 +510,7 @@ mod tests {
         assert_eq!(path.last(), Some(&exit));
         assert!(path.len() > 2, "a detour through the gap needs a waypoint");
 
-        // Every consecutive pair is genuinely clear of the walls.
+        // Every consecutive pair is clear of the walls.
         let bboxes: Vec<RingBox> = rings.iter().map(|r| RingBox::of(r)).collect();
         for w in path.windows(2) {
             assert!(
@@ -713,9 +542,8 @@ mod tests {
 
     #[test]
     fn a_fully_walled_off_pair_finds_no_path_and_declines() {
-        // A wall whose ENDS are far outside any sane refinement window
-        // (~38 km each way), so there is genuinely no way around it
-        // locally: no in-window corner, no graph vertex, no path.
+        // A wall whose ends are far outside the refinement window (~38 km each way), so
+        // there is no way around it locally.
         let rings = vec![vec![
             WorldXy::new(-2_000_000, 0),
             WorldXy::new(2_000_000, 0),
@@ -743,19 +571,16 @@ mod tests {
 
     #[test]
     fn cost_multiplier_bends_the_route_away_from_expensive_water() {
-        // A corridor with NO hazards at all but a cost ridge down the
-        // middle (x near 0 is expensive): the straight line is clear, so
-        // with unit cost we get it back untouched...
+        // No hazards but a cost ridge down the middle (x near 0 is expensive): with unit
+        // cost the straight line comes back untouched...
         let rings: Vec<Vec<WorldXy>> = Vec::new();
         let entry = WorldXy::new(-1000, 0);
         let exit = WorldXy::new(1000, 0);
         let flat = refine_segment(entry, exit, &rings, &unit_cost, RefineParams::DEFAULT).unwrap();
         assert_eq!(flat, vec![entry, exit]);
-        // ...and with no hazards there are no graph vertices to bend
-        // around, so cost alone cannot reroute here. This documents the
-        // boundary: `refine_segment` optimises PATH CHOICE among hazard
-        // corners; it is not a free-space cost-field descent. A caller
-        // wanting the latter seeds extra vertices via the ring set.
+        // ...and without hazards there are no vertices to bend around, so cost alone
+        // cannot reroute. `refine_segment` chooses among hazard corners; it is not a
+        // free-space cost search.
         let ridge = |p: WorldXy| if p.x.abs() < 200 { 10.0 } else { 1.0 };
         let got = refine_segment(entry, exit, &rings, &ridge, RefineParams::DEFAULT).unwrap();
         assert_eq!(got, vec![entry, exit]);
@@ -798,9 +623,8 @@ mod tests {
         assert_eq!(splice(&dense, 0, 9, &dense), dense);
     }
 
-    /// A grid route that clears the wall by a needlessly wide bend. The
-    /// bracket around the gap, refined, replaces that bend with a tighter
-    /// one — shorter, and re-verified clear against the SAME ring set.
+    /// A grid route that clears the wall by a needlessly wide bend: refinement replaces
+    /// it with a shorter one, clear of the same ring set.
     #[test]
     fn refine_one_crossing_tightens_a_wide_grid_bend_and_keeps_the_splice() {
         let rings = diagonal_wall_with_gap();
@@ -839,10 +663,8 @@ mod tests {
         );
     }
 
-    /// The load-bearing safety gate: `refine_rings` (depth-blind) leaves
-    /// the gap open, but `verify_rings` adds a ring sealing it — a shoal
-    /// that is open water to a shallow vessel and a wall to this one. The
-    /// splice `refine_segment` proposes through the gap must be REJECTED
+    /// `refine_rings` leaves the gap open, but `verify_rings` adds a ring sealing it, a
+    /// shoal that only blocks this vessel. The splice through the gap must be rejected
     /// and the route left untouched.
     #[test]
     fn refine_one_crossing_rejects_a_splice_that_the_draft_aware_recheck_flags() {
@@ -876,14 +698,10 @@ mod tests {
         );
     }
 
-    /// Finding: the bracket must follow the LEG nearest the crossing, not
-    /// the two nearest route VERTICES. Here the fine route passes the
-    /// crossing twice — a clear pass whose vertices sit ~45 units away,
-    /// and a wasteful zig-zag pass whose crossing leg runs right through
-    /// it. Anchoring on the nearest vertices brackets the clear pass
-    /// (already straight → nothing to do) and the real marginal-width
-    /// crossing is never refined; anchoring on the nearest leg brackets
-    /// the zig-zag and straightens it.
+    /// The bracket must follow the leg nearest the crossing, not the two nearest
+    /// vertices. The route passes the crossing twice: a clear pass whose vertices sit
+    /// ~45 units away, and a zig-zag pass whose leg runs right through it. Only the
+    /// zig-zag should be refined.
     #[test]
     fn refine_one_crossing_anchors_on_the_crossing_leg_not_the_nearest_vertices() {
         fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<WorldXy> {

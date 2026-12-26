@@ -1,11 +1,9 @@
 /**
- * The role vocabulary is a CONTRACT WITH RUST, not a frontend table.
- *
- * chartcore bakes `#fe00XX` sentinels into every roles-mode render off
- * `icons/roles.rs`, which is itself pinned against
- * `chartcore/assets/s52-icons/icon-roles.json` by its own test. This file is
- * generated from that same JSON — so the check that matters is that it has not
- * drifted, plus that the substitution does what the sentinel scheme promises.
+ * The role vocabulary is shared with Rust: chartcore bakes `#fe00XX` sentinels
+ * into every roles-mode render off `icons/roles.rs`, which its own test pins
+ * against `chartcore/assets/s52-icons/icon-roles.json`. This checks that the
+ * frontend's table matches that same JSON, and that the substitution does what
+ * the sentinel scheme promises.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -67,11 +65,10 @@ describe("substituteIconRoles", () => {
     expect(out).toBe('<path fill="#aa0000"/><path stroke="#111111"/><path fill="#aa0000"/>');
   });
 
-  test("roles that share a DAY hex stay separable", () => {
+  test("roles that share a day hex stay separable", () => {
     // `lit-white`/`lit-yellow` are both #fab20b on day, `obj-magenta` and
-    // `warn-magenta` both #ec008c — a faithful upstream quirk. Substituting on
-    // the day VALUE instead of the sentinel would collapse them, which is
-    // exactly what a paper theme wants to avoid.
+    // `warn-magenta` both #ec008c, as upstream. Substituting on the day value
+    // instead of the sentinel would collapse them.
     const magenta = iconRoleSentinel(ICON_ROLES.find((r) => r.role === "obj-magenta")!.index);
     const warn = iconRoleSentinel(ICON_ROLES.find((r) => r.role === "warn-magenta")!.index);
     const out = substituteIconRoles(`${magenta}|${warn}`, {

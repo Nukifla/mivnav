@@ -1,7 +1,7 @@
-// The S-52 isolated-danger predicate (ISODGR51 / UDWHAZ03), expressed ONCE so
-// aidsHazards.ts's MapLibre expression and info/chartProvider.ts's plain-TS
-// check can't drift apart. See docs/architecture/aids-hazards-style.md for
-// the formula and the WRECKS QUASOU=7 gate.
+// The S-52 isolated-danger predicate (ISODGR51 / UDWHAZ03), written once for
+// both aidsHazards.ts's MapLibre expression and info/chartProvider.ts's
+// plain-TS check: the hazard is no deeper than the safety contour, and lies in
+// water that is at least that deep. WRECKS adds a QUASOU=7 gate.
 
 import type { ExpressionSpecification as Expr } from "maplibre-gl";
 
@@ -16,9 +16,10 @@ export function isHazardClass(cls: string): cls is HazardClass {
   return HAZARD_SET.has(cls);
 }
 
-/** The primitive terms the predicate is built from; an interpreter (booleans
- * or MapLibre `Expr`) supplies each so the rule's *shape* lives in exactly
- * one function and both consumers inherit it. */
+/**
+ * The primitive terms the predicate is built from. An interpreter (booleans or
+ * MapLibre `Expr`) supplies each, so the rule's shape is in one function.
+ */
 export interface DangerOps<T> {
   /** `props[attr]` is present (a number) and `<= ref`. */
   leq(attr: string, ref: number): T;
@@ -45,8 +46,10 @@ export function isolatedDanger<T>(ops: DangerOps<T>, cls: HazardClass, safety: n
 
 type Props = Readonly<Record<string, unknown>>;
 
-/** Present-and-numeric, matching the style: MapLibre's `<=`/`>=` over a missing
- * `get` does not match, so an absent depth reads as "not a danger" here too. */
+/**
+ * Present-and-numeric, matching the style: MapLibre's `<=`/`>=` over a missing
+ * `get` does not match, so an absent depth is not a danger here either.
+ */
 function propsOps(props: Props): DangerOps<boolean> {
   const cmp = (attr: string, ok: (v: number) => boolean): boolean => {
     const v = props[attr];
@@ -62,8 +65,8 @@ function propsOps(props: Props): DangerOps<boolean> {
 }
 
 /**
- * Evaluate the predicate on a tapped feature. `cls` that is not a hazard class
- * is never a danger — the caller need not pre-filter.
+ * Evaluate the predicate on a tapped feature. A `cls` that is not a hazard
+ * class is never a danger, so the caller need not pre-filter.
  */
 export function isIsolatedDangerProps(cls: string, props: Props, safety: number): boolean {
   if (!isHazardClass(cls)) return false;
@@ -72,8 +75,10 @@ export function isIsolatedDangerProps(cls: string, props: Props, safety: number)
 
 // ---- interpreter 2: a MapLibre expression -----------------------------------
 
-/** Each comparison guards its attribute with `has`, so a missing attribute is
- * `false` not a type error — matching the TS interpreter. */
+/**
+ * Each comparison guards its attribute with `has`, so a missing attribute is
+ * `false` and not a type error, as in the TS interpreter.
+ */
 const exprOps: DangerOps<Expr> = {
   leq: (attr, ref) => ["all", ["has", attr], ["<=", ["get", attr], ref]],
   geq: (attr, ref) => ["all", ["has", attr], [">=", ["get", attr], ref]],

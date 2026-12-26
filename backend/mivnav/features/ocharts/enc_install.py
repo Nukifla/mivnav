@@ -16,11 +16,10 @@ The set layout (the contract with the S-57 reader):
   brought;
 - ``Chartinfo.txt``: only a title and date for the set list.
 
-Adding, updating or removing charts builds a *new* directory: the
-unchanged charts' files are hard-linked from the current set, only new or
-changed charts are downloaded, and the previous set is deleted once the
-new one is in place. A half-finished install is never visible as a set.
-See docs/architecture/enc-catalogues.md.
+Adding, updating or removing charts builds a *new* directory: the unchanged charts'
+files are hard-linked from the current set, only new or changed charts are
+downloaded, and the previous set is deleted once the new one is in place. A
+half-finished install is never visible as a set.
 """
 
 from __future__ import annotations
@@ -58,8 +57,8 @@ DISK_RESERVE = 200_000_000
 CELL_FILE = re.compile(r"^(?!catalog\.)[A-Za-z0-9_-]{1,32}\.\d{3}$", re.IGNORECASE)
 #: Files a cell refers to by name (TXTDSC/NTXTDS, PICREP), kept beside it.
 SIDE_SUFFIXES = {".txt", ".tif", ".tiff"}
-#: Uncompressed bytes one zip may unpack to — a guard, not a real limit
-#: (NOAA's largest cell is ~10 MB).
+#: Uncompressed bytes one zip may unpack to: a guard, not a real limit (NOAA's
+#: largest cell is ~10 MB).
 MAX_UNPACKED_PER_ZIP = 4_000_000_000
 
 STAGING_PREFIX = ".enc-staging-"
@@ -237,13 +236,13 @@ def check_disk(sets_dir: Path, plan: Plan) -> None:
 def find_updates(
     installed: dict[str, dict], contents: dict[str, CatalogContents]
 ) -> tuple[list[tuple[str, EncChart]], list[str]]:
-    """Installed charts whose catalogue lists another version: ``(updates,
-    withdrawn ids)``. A chart its catalogue no longer lists, or lists as
-    withdrawn, is reported, never removed — that is the sailor's call.
-    A chart is looked up in its own catalogue, else in a smaller one that
-    also lists it (``also_in``); catalogues missing from ``contents`` (not
-    fetched, not reachable) are skipped, and only the chart's own catalogue
-    can say it was withdrawn by leaving it out."""
+    """Installed charts whose catalogue lists another version: ``(updates, withdrawn
+    ids)``. A chart its catalogue no longer lists, or lists as withdrawn, is
+    reported, never removed. A chart is looked up in its own catalogue, else in a
+    smaller one that also lists it (``also_in``); catalogues missing from
+    ``contents`` (not fetched, not reachable) are skipped, and only the chart's own
+    catalogue can say it was withdrawn by leaving it out.
+    """
     updates: list[tuple[str, EncChart]] = []
     withdrawn: list[str] = []
     for chart_id, entry in sorted(installed.items()):
@@ -285,8 +284,8 @@ def check_catalogs(installed: dict[str, dict], known: set[str], large: set[str])
         for cands in todo.values():
             for c in cands:
                 counts[c] = counts.get(c, 0) + 1
-        # Ties go to a state over a Coast Guard district: measured
-        # 2026-12-21, WA 0.44 MB vs 13 CGD 0.76 MB, FL 1.0 vs 07 CGD 1.5.
+        # Ties go to a state over a Coast Guard district, whose catalogues are
+        # usually larger.
         best = max(sorted(counts), key=lambda c: (counts[c], not c.endswith("cgd")))
         picked.add(best)
         todo = {k: v for k, v in todo.items() if best not in v}
@@ -402,7 +401,7 @@ class EncInstallJob:
     """Carries out one :class:`Plan`. Run by the installer's worker thread
     (:meth:`Installer.install_job`), which owns the status it reports to."""
 
-    #: Attempts per zip: the boat's uplink drops out, a retry is cheap.
+    #: Attempts per zip: a mobile uplink drops out, a retry is cheap.
     ATTEMPTS = 3
 
     def __init__(

@@ -1,8 +1,8 @@
 // Buddies: boats the skipper follows wherever they are, kept on the chart
 // after they go quiet. One AppFeature: the overlay of quiet buddies, their
 // info provider, and the palette command for the list panel (`list`, rendered
-// by App as <BuddyList>). The server owns the list and every position; this
-// is one poller over `/api/buddies`. See docs/architecture/buddies.md.
+// by App as <BuddyList>). The server owns the list and every position; this is
+// one poller over `/api/buddies`.
 
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { Map as MLMap } from "maplibre-gl";

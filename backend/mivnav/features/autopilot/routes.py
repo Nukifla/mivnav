@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``/autopilot`` — commanding the pilot, asking what it can do, and the
-``FEATURE`` registration. See docs/architecture/autopilot-api.md for the
-route map and — safety-critical — what each failure status code means."""
+"""``/autopilot``: commanding the pilot, asking what it can do, and the ``FEATURE``
+registration.
+
+503 = our configuration (no SignalK, no or refused token), 502 = SignalK did not
+answer, so the command may or may not have landed; any other error is the pilot's
+own refusal, passed on as is.
+"""
 
 from __future__ import annotations
 
@@ -39,9 +43,9 @@ def get_autopilot(runtime: Runtime = Depends(get_runtime)) -> AutopilotClient:
     return cast(AutopilotRuntime, runtime.feature("autopilot")).client()
 
 
-#: Modes whose target is a compass bearing chosen by the *helmsman* — used to
-#: decide whether ``engage`` seeds the target from COG. ``"nav"`` is
-#: deliberately excluded: its target is the published route leg, not COG.
+#: Modes whose target is a compass bearing chosen by the helmsman: ``engage`` sets
+#: the target from COG in these. Not ``"nav"``, whose target is the published route
+#: leg.
 _BEARING_MODES = ("compass", "gps")
 
 
@@ -87,10 +91,9 @@ class DodgeBody(BaseModel):
 
 
 def _require_direction(direction: str) -> None:
-    """Reject an unknown tack/gybe direction at our edge, before it reaches
-    the boat. A 400 (the client asked for something that is not a direction),
-    not a 404: the route exists, the value does not — and "port|starboard
-    only" is a more useful answer than the box's "no such action"."""
+    """Reject an unknown tack/gybe direction before it reaches the pilot. A 400, not
+    a 404: the route exists, the value does not.
+    """
     if direction not in _DIRECTIONS:
         raise HTTPException(
             status_code=400,
@@ -119,9 +122,9 @@ def _command(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 @router.get("")
 def get_info(autopilot: AutopilotClient = Depends(get_autopilot)) -> dict[str, Any]:
-    """What this pilot is and what it supports: ``options`` is the device's
-    own vocabulary. The state fields are a curl convenience; a UI should
-    watch /signalk/stream for live state instead."""
+    """What this pilot is and what it supports: ``options`` is the device's own
+    vocabulary. For live state use /signalk/stream.
+    """
     return _command(autopilot.info)
 
 
@@ -130,9 +133,9 @@ def engage(
     autopilot: AutopilotClient = Depends(get_autopilot),
     signalk: SignalKService = Depends(get_signalk),
 ) -> dict[str, Any]:
-    """Hand the helm to the pilot. In a bearing mode, we PUT the boat's
-    current COG as the target AFTER engage confirms (real-pypilot testing:
-    otherwise it steers a stale target). See docs/architecture/autopilot-api.md."""
+    """Engage the pilot. In a bearing mode the current course over ground is then
+    set as the target, so it does not steer to an old one.
+    """
     mode = _current_mode(autopilot)
     result = _command(autopilot.engage)
     if mode in _BEARING_MODES:
@@ -141,8 +144,7 @@ def engage(
 
 
 def _current_mode(autopilot: AutopilotClient) -> str | None:
-    """The pilot's mode, or ``None`` if it could not be read. See the "why
-    ``info()``" note on :func:`engage`."""
+    """The pilot's mode, or ``None`` if it could not be read."""
     try:
         mode = autopilot.info().get("mode")
     except AutopilotError:
@@ -153,9 +155,9 @@ def _current_mode(autopilot: AutopilotClient) -> str | None:
 def _seed_bearing_target(
     autopilot: AutopilotClient, signalk: SignalKService, result: dict[str, Any]
 ) -> None:
-    """PUT the boat's current COG as the target, noted on ``result``.
-    Best-effort: logged not raised — ``engage`` already succeeded, and
-    turning its COMPLETED into an error would say the wrong thing."""
+    """PUT the boat's current COG as the target, noted on ``result``. Best-effort:
+    logged, not raised, since ``engage`` already succeeded.
+    """
     own = signalk.snapshot().get("self") or {}
     cog = own.get("cogDeg")
     if not isinstance(cog, (int, float)):
@@ -175,7 +177,7 @@ def _seed_bearing_target(
 
 @router.post("/disengage")
 def disengage(autopilot: AutopilotClient = Depends(get_autopilot)) -> dict[str, Any]:
-    """Take the helm back."""
+    """Disengage the pilot."""
     return _command(autopilot.disengage)
 
 
@@ -211,9 +213,9 @@ def adjust_target(
 def tack(
     direction: str, autopilot: AutopilotClient = Depends(get_autopilot)
 ) -> dict[str, Any]:
-    """Tack the boat to port or starboard. The pilot decides how far/fast,
-    and whether it can at all (a non-wind-mode refusal comes back as its own
-    400). Direction validated here first, so a typo fails at our edge."""
+    """Tack to port or starboard. The pilot decides how far and how fast, and may
+    refuse (e.g. outside wind mode).
+    """
     _require_direction(direction)
     return _command(lambda: autopilot.tack(direction))
 
@@ -222,7 +224,7 @@ def tack(
 def gybe(
     direction: str, autopilot: AutopilotClient = Depends(get_autopilot)
 ) -> dict[str, Any]:
-    """Gybe the boat to port or starboard. See :func:`tack`."""
+    """Gybe to port or starboard. The pilot may refuse."""
     _require_direction(direction)
     return _command(lambda: autopilot.gybe(direction))
 

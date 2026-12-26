@@ -41,8 +41,9 @@ def _motion(vessel: dict[str, Any]) -> Motion:
 
 
 def _worse(a: Computed, b: Computed) -> bool:
-    """Is ``a`` the bigger threat: risk, then still-coming, then smaller CPA.
-    See docs/architecture/cpa-risk-ranking.md."""
+    """Is ``a`` the bigger threat: risk, then still-coming, then smaller CPA. A ship
+    that has already passed close by must not outrank one still closing.
+    """
     by_risk = _RISK_RANK[a.risk] - _RISK_RANK[b.risk]
     if by_risk:
         return by_risk > 0
@@ -72,19 +73,17 @@ def assess(snapshot: dict[str, Any], cfg: CollisionConfig) -> dict[str, Any] | N
     """``{"threat": {...}, "alarms": [{...}, ...]}``, or ``None`` with no own
     fix, a stale one, or nothing computable.
 
-    ``threat`` is the ONE target the CPA tile is about (the worst computable,
-    green included — the tile shows the closest pass even when it is safe).
-    ``alarms`` is every red/yellow target, sorted by id so an unchanged
-    picture compares equal — what gets published to SignalK.
+    ``threat`` is the one target the CPA tile is about (the worst computable, green
+    included — the tile shows the closest pass even when it is safe). ``alarms`` is
+    every red/yellow target, sorted by id so an unchanged picture compares equal —
+    what gets published to SignalK.
     """
     own = snapshot.get("self")
     if not own:
         return None
     if snapshot.get("fixAge") is not None:
-        # A dead GPS: every CPA would keep computing from a position and
-        # velocity the boat no longer has — plausible and quietly wrong. No
-        # assessment at all, so nothing alarms on it (invariant #6; the
-        # browser's `staleAge: fixAge` did the same while the alarm lived there).
+        # A dead GPS: a CPA from an old position looks plausible and is wrong. No
+        # assessment at all, so nothing alarms on it.
         return None
     own_motion = _motion(own)
     t = thresholds(cfg)

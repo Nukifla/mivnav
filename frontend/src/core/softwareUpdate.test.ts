@@ -1,10 +1,7 @@
 /**
- * `softwareUpdate.ts` — the pure decisions (`isNewRun`, `watchStep`) and the
- * controller's watch loop across a server restart.
- *
- * Driven with injected seams (no DOM, no network, no real time), the same way
- * the routing feature's `mivnavBuild.test.ts` drives its build loop. The Software section itself
- * (`settings/Software.tsx`) is a thin renderer over this controller.
+ * `softwareUpdate.ts`: the pure decisions (`isNewRun`, `watchStep`) and the
+ * controller's watch loop across a server restart. Driven with injected seams
+ * (no DOM, no network, no real time).
  *
  * NB: needs `--conditions=browser` (the `test` script passes it).
  */
@@ -93,7 +90,7 @@ describe("isNewRun", () => {
   test("the previous run's settled outcome does not count", () => {
     expect(isNewRun(status({ state: "done", started_at: base }), base)).toBe(false);
   });
-  test("a settled outcome of a NEW run counts (a fast failure)", () => {
+  test("a settled outcome of a new run counts (a fast failure)", () => {
     expect(isNewRun(status({ state: "failed", started_at: "2026-11-05T10:00:00Z" }), base)).toBe(
       true,
     );

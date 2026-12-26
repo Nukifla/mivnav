@@ -1,6 +1,5 @@
-// SBDARE reads `txt` alone, NOT an OBJNAM-first coalesce: that would
-// silently hide the letters on the one case most worth showing them on
-// (convention from derive/lndmrk.rs's module doc).
+// SBDARE reads `txt` alone, not an OBJNAM-first coalesce: a name would hide the
+// seabed letters.
 
 import { line, point, poly, PRIO, TEXT_FONT, type AddLayer } from "./expr";
 import { paletteColors, themeFonts } from "./colors";
@@ -32,8 +31,8 @@ export function sbdareLineLayers(add: AddLayer, source: string, settings: ChartS
 
 export function sbdareSymbolLayers(add: AddLayer, source: string, settings: ChartSettings): void {
   const C = paletteColors(settings.palette);
-  // Italic like seaare.ts, but no halo like plain shorthand (soundings) —
-  // deliberate straddle between the two groups, user's call (2026-07-29).
+  // Italic like seaare.ts, but no halo like plain shorthand (soundings): it
+  // belongs to both groups.
   const face = themeFonts(settings.palette).italic ?? TEXT_FONT;
   add(PRIO.SYM_SBDARE, "SBDARE", {
     id: `${source}-sbdare-pt-txt`,

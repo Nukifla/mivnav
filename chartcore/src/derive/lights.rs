@@ -1,29 +1,32 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! LIGHTS derived facts (specs-12.md §1.2) — the settings-independent parts
-//! of LIGHTS06 (`S52CondRules.cpp:1092-1237`) and the full LITDSN01 light
-//! description string (`:783-1091`). Emits `lit_arc`/`lit_range` (sector arc
-//! and its range-derived overlay radius), `sym`/`sym_extra` (flare/QUESMRK1
-//! icon plus flood/strip adjunct), `sym_star` (position star — see
-//! docs/architecture/light-position-star.md), `lit_col` and `litdsn*`
-//! (description text). Full field-by-field derivation and the D6/D7
-//! divergences: docs/architecture/lights-derive.md.
+//! LIGHTS derived facts: the settings-independent parts of LIGHTS06
+//! (`S52CondRules.cpp:1092-1237` in ochartsng, GPLv2) and the full LITDSN01
+//! light description string (`:783-1091`).
+//!
+//! Emits `lit_arc`/`lit_range` (sector arc, and the range that sizes its
+//! overlay radius), `sym`/`sym_extra` (flare/QUESMRK1 icon plus flood/strip
+//! adjunct), `sym_star` (position star, where nothing else marks the position),
+//! `lit_col` and `litdsn*` (description text).
+//!
+//! Two deliberate differences from the reference: directional is CATLIT {1,16}
+//! (the reference tests octal `\016`, which is 14), and the yellow colour set
+//! is {1,6,9,11} for flare annotations and arcs alike.
 
 use std::collections::BTreeSet;
 
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 
-/// Attributes that mean "this feature draws a symbol ON its own position".
-/// `sym_topmark` is deliberately absent — a topmark is drawn stacked ABOVE
-/// its body, not on the point itself. See docs/architecture/light-position-star.md.
+/// Attributes that mean "this feature draws a symbol on its own position".
+/// `sym_topmark` is absent: a topmark is drawn above its body, not on the point
+/// itself.
 const POSITION_SYMBOL_ATTRS: [&str; 3] = ["sym", "sym_s", "sym_cs"];
 
 /// World coordinates where something already draws a symbol on the position;
-/// decides whether a light earns `sym_star`. LIGHTS features are excluded
-/// (a light's own flare is offset away from its point and must not mark
-/// itself). Matched on the EXACT coordinate, not a tolerance — see
-/// docs/architecture/light-position-star.md.
+/// decides whether a light earns `sym_star`. LIGHTS features are excluded,
+/// because a light's own flare is offset away from its point. Matched on the
+/// exact coordinate, not a tolerance.
 fn marked_positions(cell: &Cell) -> BTreeSet<(i32, i32)> {
     cell.features
         .iter()
@@ -65,7 +68,7 @@ pub fn apply(cell: &mut Cell) {
             .attr("VALNMR")
             .and_then(AttrValue::as_float)
             .unwrap_or(9.0);
-        let directional = catlit.contains(&1) || catlit.contains(&16); // D6
+        let directional = catlit.contains(&1) || catlit.contains(&16);
 
         // sector sweep (S52CondRules.cpp:1129-1174)
         let sectr1 = f.attr("SECTR1").and_then(AttrValue::as_float);
@@ -80,7 +83,7 @@ pub fn apply(cell: &mut Cell) {
 
         if lit_arc {
             derived.push(("lit_arc", AttrValue::Bool(true)));
-            // Raw, unclamped VALNMR for the frontend's own radius mapping —
+            // Raw, unclamped VALNMR for the frontend's own radius mapping,
             // distinct from the scamin gate's [4,30] cap below.
             derived.push(("lit_range", AttrValue::Float(valnmr)));
         } else if directional {
@@ -88,21 +91,18 @@ pub fn apply(cell: &mut Cell) {
         } else if valnmr < 10.0 {
             derived.push(("sym", AttrValue::Str(flare_symbol(&colours).into())));
         } else {
-            // All-round ring: same sector-lights overlay as the arc, sized
-            // by radiusForRange(lit_range) — see lights-derive.md.
+            // All-round ring: same sector-lights overlay as the arc, sized by
+            // radiusForRange(lit_range).
             derived.push(("lit_range", AttrValue::Float(valnmr)));
         }
-        // Branch-independent by design; only `position_marked` withholds it.
-        // See docs/architecture/light-position-star.md.
+        // Every branch gets the star; only `position_marked` withholds it.
         if !position_marked {
             derived.push(("sym_star", AttrValue::Str(star_symbol(valnmr).into())));
         }
-        // Every light form takes the same VALNMR-derived scamin gate, so the
-        // server owns range-driven declutter uniformly (see lights-derive.md).
+        // Every light form takes the same VALNMR-derived scamin gate.
         gate_by_range(f, valnmr);
 
-        // Flood/strip/spot adjunct, independent of sectors (:1097-1104). See
-        // lights-derive.md for the LIGHTS82/LIGHTS81 vendoring rationale.
+        // Flood/strip/spot adjunct, independent of sectors (:1097-1104).
         if catlit.contains(&8) || catlit.contains(&11) {
             derived.push((
                 "sym_extra",
@@ -137,10 +137,9 @@ const METERS_TO_FEET: f64 = 3.2808399;
 /// so a light stays on the wire exactly as long as its annotation is visible.
 const SCAMIN_PER_NM: f64 = 60_000.0;
 
-/// Caps (not just defaults) `f.scamin` to `60000*VALNMR` — see
-/// docs/architecture/lights-derive.md for why a coarse charted SCAMIN must be
-/// capped down rather than kept (constant-screen-size arcs/rings would
-/// otherwise clutter a whole-country overview). A finer charted SCAMIN wins.
+/// Caps (not just defaults) `f.scamin` to `60000*VALNMR`. Major lights chart a
+/// very small-scale SCAMIN, but arcs and rings have a constant screen size and
+/// would clutter an overview. A finer charted SCAMIN wins.
 fn gate_by_range(f: &mut Feature, valnmr: f64) {
     let v = valnmr.clamp(4.0, 30.0);
     let range_gate = (SCAMIN_PER_NM * v).round() as u32;
@@ -150,8 +149,8 @@ fn gate_by_range(f: &mut Feature, valnmr: f64) {
     });
 }
 
-/// The big star from 10 nm, the range at which an all-round light also gets
-/// its ring — see docs/architecture/light-position-star.md.
+/// The big star from 10 nm, the range at which an all-round light also gets its
+/// ring.
 fn star_symbol(valnmr: f64) -> &'static str {
     if valnmr >= 10.0 {
         "light-major"
@@ -160,10 +159,9 @@ fn star_symbol(valnmr: f64) -> &'static str {
     }
 }
 
-/// Flare symbol by colour set (`lightSymbol`, S52CondRules.cpp:720-748).
-/// NOT [`light_colour_word`]'s bucket — orange/11 stays `light/generic` here
-/// even though `light_colour` calls it LITYW; a real, pre-existing
-/// divergence preserved verbatim, see docs/architecture/lights-derive.md.
+/// Flare symbol by colour set (`lightSymbol`, S52CondRules.cpp:720-748). Not
+/// [`light_colour_word`]'s bucket: as in the reference, orange/11 stays
+/// `light/generic` here although `light_colour` calls it LITYW.
 fn flare_symbol(colours: &[i64]) -> &'static str {
     match colours {
         [c] => match c {
@@ -186,10 +184,8 @@ fn flare_symbol(colours: &[i64]) -> &'static str {
     }
 }
 
-/// [`light_colour`]'s CHART-token bucket, mapped onto the icon catalogue's
-/// word set (red/green/yellow/generic). Floodlight adjunct only — unlike the
-/// flare, it has no pre-existing colour rule to stay bug-compatible with, so
-/// it simply reuses `lit_col`'s bucket.
+/// [`light_colour`]'s chart-token bucket, mapped onto the icon catalogue's word
+/// set (red/green/yellow/generic). Floodlight adjunct only.
 fn light_colour_word(colours: &[i64]) -> &'static str {
     match light_colour(colours) {
         "LITRD" => "red",
@@ -199,7 +195,7 @@ fn light_colour_word(colours: &[i64]) -> &'static str {
     }
 }
 
-/// Resolved light colour token — D7-unified yellow set {1,6,9,11}.
+/// Resolved light colour token, with the one yellow set {1,6,9,11}.
 fn light_colour(colours: &[i64]) -> &'static str {
     match colours {
         [c] => match c {
@@ -256,10 +252,10 @@ fn litchr_abbrev(code: i64) -> (&'static str, bool, &'static str) {
     }
 }
 
-/// `_LITDSN01` (S52CondRules.cpp:783-1091) with the height in metres
-/// scaled by `height_scale` (1.0 → `m` suffix, ×3.28… → `ft`, /6 of that →
-/// `fm`). Reproduces the C `printf` width padding exactly — the leading
-/// space is the only separator (`" 5s"`, `"  5m"`).
+/// `_LITDSN01` (S52CondRules.cpp:783-1091) with the height in metres scaled by
+/// `height_scale` (1.0 → `m` suffix, ×3.28… → `ft`, /6 of that → `fm`).
+/// Reproduces the C `printf` width padding exactly: the leading space is the
+/// only separator (`" 5s"`, `"  5m"`).
 fn litdsn(f: &Feature, height_scale: f64) -> String {
     let mut rt = String::new();
 
@@ -412,10 +408,8 @@ mod tests {
         let f = derive(&[("VALNMR", AttrValue::Float(22.0))]);
         assert_eq!(f.scamin, Some(range_gate));
 
-        // A very-small-scale charted SCAMIN (~1:1.5M, as major lights carry so an
-        // ECDIS shows them on passage charts) is CAPPED to the range gate — else
-        // the constant-screen-size arcs/rings clutter a whole-country overview
-        // (user-reported regression). This is the fail→pass case.
+        // A very-small-scale charted SCAMIN (~1:1.5M, as major lights carry so
+        // an ECDIS shows them on passage charts) is capped to the range gate.
         let f = derive_with_scamin(1_499_999, &[("VALNMR", AttrValue::Float(22.0))]);
         assert_eq!(
             f.scamin,
@@ -423,8 +417,7 @@ mod tests {
             "a coarse charted SCAMIN must be capped to the light's range gate"
         );
 
-        // A charted SCAMIN finer than the range gate wins (chart wanted it
-        // decluttered even sooner — keep it).
+        // A charted SCAMIN finer than the range gate wins.
         let f = derive_with_scamin(200_000, &[("VALNMR", AttrValue::Float(22.0))]);
         assert_eq!(f.scamin, Some(200_000), "a finer charted SCAMIN is kept");
     }
@@ -448,7 +441,7 @@ mod tests {
             assert_eq!(s(&f, "sym").as_deref(), Some(sym), "COLOUR {colour}");
             assert_eq!(s(&f, "lit_col").as_deref(), Some(col), "COLOUR {colour}");
             // a light with its own icon (flare/QUESMRK1) never also carries
-            // lit_range — only the arc/ring cases the overlay draws need it.
+            // lit_range: only the arc and ring overlays need it.
             assert!(f.attr("lit_range").is_none());
         }
         // missing/empty COLOUR counts as magenta
@@ -463,7 +456,7 @@ mod tests {
         // VALNMR defaults to 9 (< 10): flare without VALNMR
         let f = derive(&[("COLOUR", AttrValue::StrList(vec!["3".into()]))]);
         assert_eq!(s(&f, "sym").as_deref(), Some("light/red"));
-        // orange (11) is LITYW under D7 even though the flare would be light/generic
+        // orange (11) is LITYW even though the flare is light/generic
         let f = derive(&[("COLOUR", AttrValue::StrList(vec!["11".into()]))]);
         assert_eq!(s(&f, "sym").as_deref(), Some("light/generic"));
         assert_eq!(s(&f, "lit_col").as_deref(), Some("LITYW"));
@@ -471,13 +464,9 @@ mod tests {
 
     #[test]
     fn ring_case_carries_lit_range() {
-        // All-round major-light ring (no sector, VALNMR >= 10): no sym, and
-        // now carries raw lit_range like the arc does — the frontend
-        // overlay sizes the ring off it via the same radiusForRange as the
-        // arc (slsynkln), replacing the retired per-colour `lit_ring_off`
-        // pixel offset. EXCLIT's fog-detector inset is applied frontend-side
-        // off the raw EXCLIT attribute, identically to the arc — no colour
-        // or fog handling left to do here.
+        // All-round major-light ring (no sector, VALNMR >= 10): no sym, and raw
+        // lit_range like the arc, from which the frontend overlay sizes the
+        // ring. EXCLIT's fog-detector inset is applied in the frontend.
         for colour in ["3", "4", "1", "12", "5", "1,3", "1,4", "2,5", "1,3,4"] {
             let list = AttrValue::StrList(colour.split(',').map(String::from).collect());
             let f = derive(&[("COLOUR", list), ("VALNMR", AttrValue::Float(15.0))]);
@@ -493,12 +482,10 @@ mod tests {
         }
     }
 
-    /// The two branches that emit no `sym` — all-round ring and sector arc —
-    /// carry `sym_star` like every other light, so the annotation the overlay
-    /// draws AROUND them still has its centre marked. (szrwnlum's original
-    /// case; stlozvlo widened it to all four branches, see
-    /// `every_light_carries_a_position_star`.) The star is
-    /// the major one from 10 nm, the ring branch's own limit.
+    /// The two branches that emit no `sym`, all-round ring and sector arc,
+    /// carry `sym_star` like every other light, so the centre of the annotation
+    /// is marked. The star is the major one from 10 nm, the ring branch's own
+    /// limit.
     #[test]
     fn ring_and_arc_carry_a_position_star() {
         // ring branch (no sector, VALNMR >= 10)
@@ -514,10 +501,8 @@ mod tests {
             assert!(f.attr("sym").is_none(), "VALNMR {valnmr}: ring has no sym");
             assert_eq!(s(&f, "sym_star").as_deref(), Some(star), "VALNMR {valnmr}");
         }
-        // arc branch — a sector at any range, including below 10 nm and with
-        // no VALNMR at all (the local default 9 -> minor). Upstream's
-        // `["has","VALNMR"]` filter would draw nothing for the last case;
-        // it still draws an arc with nothing at the light, so we star it.
+        // arc branch: a sector at any range, including below 10 nm and with no
+        // VALNMR at all (the default 9 -> minor)
         for (attr, star) in [
             (Some(3.0), "light-minor"),
             (Some(10.0), "light-major"),
@@ -539,10 +524,8 @@ mod tests {
         }
     }
 
-    /// stlozvlo: EVERY light carries a position star, whichever of the four
-    /// branches it takes — the reversal of szrwnlum's narrowing (see the
-    /// module doc's `sym_star` entry). This is the half-fix guard: the defect
-    /// was "four branches, two remembered", so assert all four by name.
+    /// Every light carries a position star, whichever of the four branches it
+    /// takes.
     #[test]
     fn every_light_carries_a_position_star() {
         let cases: [(&str, Vec<(&str, AttrValue)>, &str, Option<&str>); 4] = [
@@ -592,11 +575,9 @@ mod tests {
             assert_eq!(s(&f, "sym").as_deref(), sym, "{what}");
         }
 
-        // The bare standalone minor light the user reported: no buoy/beacon
-        // body anywhere near it, no sector, no VALNMR at all (local default
-        // 9 -> minor). It used to draw a lone off-centre flare and nothing on
-        // the position itself. Upstream's `["has","VALNMR"]` filter would
-        // draw no star here either; we are a superset, deliberately.
+        // A bare standalone minor light: no buoy/beacon body near it, no
+        // sector, no VALNMR (default 9 -> minor). Without the star only an
+        // off-centre flare would be drawn, and nothing on the position.
         let f = derive(&[("COLOUR", AttrValue::StrList(vec!["3".into()]))]);
         assert_eq!(s(&f, "sym").as_deref(), Some("light/red"));
         assert_eq!(s(&f, "sym_star").as_deref(), Some("light-minor"));
@@ -615,17 +596,14 @@ mod tests {
         }
     }
 
-    /// mtxkkkom: the star marks a position that is OTHERWISE UNMARKED, so a
-    /// light sitting on a charted body does not get one — the body IS the
-    /// position mark, and stacking a star on it is the redundant clutter the
-    /// user reported. The predicate is co-location, NOT the light's branch and
-    /// NOT the body's class: any non-LIGHTS feature at the same point that
-    /// bakes a position symbol suppresses it, which is the broad rule the user
-    /// chose (buoys, beacons, landmarks — all of them).
+    /// The star marks a position that is otherwise unmarked, so a light sitting
+    /// on a charted body gets none. The predicate is co-location, not the
+    /// light's branch or the body's class: any non-LIGHTS feature at the same
+    /// point that bakes a position symbol suppresses it.
     #[test]
     fn a_light_on_a_charted_body_draws_no_star() {
         // Every attribute name that means "I draw a symbol on my own point",
-        // and one class per family, so the rule cannot quietly narrow to buoys.
+        // and one class per family, so the rule is not limited to buoys.
         for (acronym, key) in [
             ("BOYLAT", "sym_s"),  // buoy body, from derive::aton
             ("BOYCAR", "sym_s"),  // ... another one
@@ -652,13 +630,12 @@ mod tests {
             apply(&mut c);
             let f = &c.features[1];
             assert_eq!(s(f, "sym_star"), None, "{acronym} ({key}) should suppress");
-            // ... and only the star: the flare and the rest are untouched.
+            // Only the star: the flare and the rest are untouched.
             assert_eq!(s(f, "sym").as_deref(), Some("light/red"), "{acronym}");
         }
     }
 
-    /// The three ways a neighbour must NOT satisfy the predicate. Each of
-    /// these silently reintroduces a shipped bug if it does.
+    /// The three ways a neighbour must not satisfy the predicate.
     #[test]
     fn only_a_real_co_located_position_symbol_suppresses_the_star() {
         let lit = |extra: Vec<Feature>| {
@@ -684,7 +661,7 @@ mod tests {
             f
         };
 
-        // A body somewhere ELSE in the cell marks nothing here.
+        // A body somewhere else in the cell marks nothing here.
         assert_eq!(
             lit(vec![at("BOYLAT", "sym_s", 5)]).as_deref(),
             Some("light-minor")
@@ -693,14 +670,13 @@ mod tests {
         let mut bare = at("BOYLAT", "sym_s", 0);
         bare.attributes.remove("sym_s");
         assert_eq!(lit(vec![bare]).as_deref(), Some("light-minor"));
-        // A TOPMAR stacks ABOVE the body, so it is not a position mark.
+        // A TOPMAR stacks above the body, so it is not a position mark.
         assert_eq!(
             lit(vec![at("TOPMAR", "sym_topmark", 0)]).as_deref(),
             Some("light-minor")
         );
-        // A SECOND light at the same point does not mark it: `-lights-sym` is
-        // rotated and offset [0,2] AWAY from the position. This is the exact
-        // shape of the bug stlozvlo fixed, so it is pinned here, not assumed.
+        // A second light at the same point does not mark it: its flare is
+        // rotated and offset away from the position.
         assert_eq!(
             lit(vec![light(&[(
                 "COLOUR",
@@ -711,10 +687,9 @@ mod tests {
         );
     }
 
-    /// The star must not escape the VALNMR declutter gate `gate_by_range`
-    /// applies to every light form: it rides the SAME feature as the ring/arc
-    /// it marks, so it carries that feature's `scamin` by construction and
-    /// cannot outlive the annotation it belongs to.
+    /// The star follows the VALNMR declutter gate `gate_by_range` applies to
+    /// every light form: it rides the same feature as the ring/arc it marks, so
+    /// it carries that feature's `scamin`.
     #[test]
     fn the_star_rides_the_same_range_gate_as_its_ring() {
         let f = derive(&[
@@ -762,8 +737,7 @@ mod tests {
         assert_eq!(s(&f, "sym").as_deref(), Some("QUESMRK1"));
         assert_eq!(f.scamin, Some(1_800_000));
 
-        // rings and arcs now ALSO get the VALNMR gate — the filtering moved
-        // server-side, so every light form carries the same 60000·VALNMR scamin
+        // rings and arcs get the VALNMR gate too
         let f = derive(&[
             ("COLOUR", AttrValue::StrList(vec!["3".into()])),
             ("VALNMR", AttrValue::Float(15.0)),
@@ -779,7 +753,7 @@ mod tests {
         assert_eq!(f.attr("lit_arc"), Some(&AttrValue::Bool(true)));
         assert_eq!(f.scamin, Some(300_000)); // 60000·5
 
-        // a real charted SCAMIN wins — never overridden
+        // a charted SCAMIN finer than the gate wins
         let f = derive(&[
             ("COLOUR", AttrValue::StrList(vec!["3".into()])),
             ("VALNMR", AttrValue::Float(5.0)),
@@ -803,7 +777,7 @@ mod tests {
             );
             assert!(f.attr("lit_range").is_none());
         }
-        // 14 is NOT directional for us (the reference's \016 bug, D6)
+        // 14 is not directional (the reference reads its octal \016 as such)
         let f = derive(&[
             ("CATLIT", AttrValue::IntList(vec![14])),
             ("COLOUR", AttrValue::StrList(vec!["3".into()])),
@@ -838,8 +812,8 @@ mod tests {
 
     #[test]
     fn arc_carries_raw_valnmr_as_lit_range() {
-        // VALNMR rides the arc feature raw (unclamped) — the frontend does its
-        // own clamp/log-scale for the radius mapping (tpkonpry).
+        // VALNMR rides the arc feature raw (unclamped); the frontend does its
+        // own clamp/log-scale for the radius mapping.
         let f = derive(&[
             ("SECTR1", AttrValue::Float(45.0)),
             ("SECTR2", AttrValue::Float(135.0)),
@@ -848,7 +822,7 @@ mod tests {
         ]);
         assert_eq!(f.attr("lit_range"), Some(&AttrValue::Float(22.0)));
 
-        // out-of-[4,30]-range values still ride raw — no server-side clamp.
+        // out-of-[4,30]-range values still ride raw: no server-side clamp.
         let f = derive(&[
             ("SECTR1", AttrValue::Float(45.0)),
             ("SECTR2", AttrValue::Float(135.0)),
@@ -866,15 +840,15 @@ mod tests {
         assert_eq!(f.attr("lit_range"), Some(&AttrValue::Float(9.0)));
 
         // a light with its own icon (flare, VALNMR < 10) never carries
-        // lit_range — only the arc and ring cases the overlay draws need it.
+        // lit_range: only the arc and ring overlays need it.
         let f = derive(&[
             ("COLOUR", AttrValue::StrList(vec!["3".into()])),
             ("VALNMR", AttrValue::Float(5.0)),
         ]);
         assert!(f.attr("lit_range").is_none());
 
-        // the non-arc ring case (VALNMR >= 10, no sector) ALSO carries
-        // lit_range now (slsynkln) — see `ring_case_carries_lit_range`.
+        // the ring case (VALNMR >= 10, no sector) also carries lit_range, see
+        // `ring_case_carries_lit_range`.
         let f = derive(&[
             ("COLOUR", AttrValue::StrList(vec!["3".into()])),
             ("VALNMR", AttrValue::Float(22.0)),
@@ -905,10 +879,9 @@ mod tests {
 
     #[test]
     fn sym_extra_floodlight_is_colour_parametric() {
-        // The floodlight adjunct (CATLIT 8/11) rides the SAME red/green/
-        // yellow/generic bucket as the flare (`light_colour_word`) — a
-        // red light's floodlight adjunct is `floodlight/red`, not a fixed
-        // colour.
+        // The floodlight adjunct (CATLIT 8/11) uses `light_colour_word`'s
+        // red/green/yellow/generic bucket: a red light's adjunct is
+        // `floodlight/red`, not a fixed colour.
         for (colour, extra) in [
             ("3", "floodlight/red"),
             ("4", "floodlight/green"),
@@ -931,7 +904,7 @@ mod tests {
 
     #[test]
     fn litdsn_spec_example() {
-        // specs-12.md §5.1: Fl(3)R10s 12m 5Nm
+        // Fl(3)R10s 12m 5Nm
         let f = derive(&[
             ("LITCHR", AttrValue::Int(2)),
             ("SIGGRP", AttrValue::Str("(3)".into())),

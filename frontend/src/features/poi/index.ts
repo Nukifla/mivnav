@@ -16,9 +16,10 @@ export type PoiDeps = PoiCatalogOptions;
 
 export interface Poi {
   feature: AppFeature;
-  /** Drops the RAM tile cache (a re-baked/deleted set reuses its tile URLs,
+  /**
+   * Drops the RAM tile cache (a re-baked/deleted set reuses its tile URLs,
    * which a URL-keyed cache can't see on its own) and refetches the catalog.
-   * See docs/architecture/dataset-list.md. */
+   */
   onCatalogChanged: () => void;
 }
 
@@ -38,9 +39,8 @@ export function createPoi(deps: PoiDeps = {}): Poi {
       provider: createPoiProvider({
         map: () => map() as QueryableMap | undefined,
       }),
-      // No `settings.sections`: list+delete lives in the generic dataset list
-      // (docs/architecture/dataset-list.md). No standalone settings either —
-      // exists only to carry `datasetParams`: the source picker (OSM or a
+      // No standalone settings: list and delete live in the generic dataset
+      // list. This only carries `datasetParams`: the source picker (OSM or a
       // plugin source) and that source's own params (DatasetParams.tsx).
       settings: { settings: [], datasetParams: { poi: PoiDatasetParams } },
     }),

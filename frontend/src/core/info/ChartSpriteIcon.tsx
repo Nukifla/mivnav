@@ -1,6 +1,5 @@
-// A chart object's own S-52 symbol(s), rendered from the SAME source
-// (`/api/icons/<key>.svg?roles=1`) the map draws them from, as real vector
-// geometry. Geometric invariants: see docs/architecture/chart-sprite-icon.md.
+// A chart object's own S-52 symbol(s), rendered as vector geometry from the
+// same source (`/api/icons/<key>.svg?roles=1`) the map draws them from.
 
 import { createResource, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
@@ -8,9 +7,11 @@ import type { InfoIconProps } from "./types";
 import { atonIconUrl, sizeSvg, svgViewBoxSize } from "../style/atonIcons";
 import { substituteIconRoles, type IconRoleColors } from "../style/themes/iconRoles";
 
-/** A symbol's tight ink box in its own canvas coordinates — the canvas being
- * the icon's `viewBox` mapped to `0..width`/`0..height`, which is the space
- * `svgCompositeMarkup` places and crops in. */
+/**
+ * A symbol's tight ink box in its own canvas coordinates: the icon's `viewBox`
+ * mapped to `0..width`/`0..height`, the space `svgCompositeMarkup` places and
+ * crops in.
+ */
 export interface SvgIconInk {
   x: number;
   y: number;
@@ -18,18 +19,22 @@ export interface SvgIconInk {
   height: number;
 }
 
-/** A raw RGBA raster — tightly packed, 4 bytes/pixel, row-major. The common
+/**
+ * A raw RGBA raster: tightly packed, 4 bytes/pixel, row-major. The common
  * subset of an `ImageData` and anything else that shape, so `alphaBounds` runs
- * without touching the DOM (and stays unit testable headless). */
+ * without the DOM.
+ */
 interface Raster {
   width: number;
   height: number;
   data: Uint8Array | Uint8ClampedArray;
 }
 
-/** Tight bounding box of non-transparent (alpha > 0) pixels, or `undefined`
- * when every pixel is transparent — this is "the symbol", not the
- * pivot-centring padding around it. */
+/**
+ * Tight bounding box of non-transparent (alpha > 0) pixels, i.e. the symbol
+ * without the pivot-centring padding around it. `undefined` when every pixel is
+ * transparent.
+ */
 export function alphaBounds(raster: Raster): SvgIconInk | undefined {
   const { width, height, data } = raster;
   let minX = width;
@@ -56,18 +61,21 @@ export function alphaBounds(raster: Raster): SvgIconInk | undefined {
 const INK_SAMPLE_SCALE = 8;
 const INK_SAMPLE_MAX_PX = 512;
 
-/** A pixel-space alpha box back in canvas units — the inverse of the sampling
- * above, per axis (the two scales differ by a rounding pixel). Kept separate
- * from the canvas work so the conversion itself is testable headless. */
+/**
+ * A pixel-space alpha box back in canvas units: the inverse of the sampling
+ * above, per axis (the two scales differ by a rounding pixel).
+ */
 export function inkFromAlpha(raster: Raster, sx: number, sy: number): SvgIconInk | undefined {
   const b = alphaBounds(raster);
   if (!b) return undefined;
   return { x: b.x / sx, y: b.y / sy, width: b.width / sx, height: b.height / sy };
 }
 
-/** Ink box, measured by rasterising once into a throwaway canvas. `undefined`
- * with no canvas/2D context or unreadable pixels — caller falls back to the
- * full canvas rather than showing nothing. */
+/**
+ * Ink box, measured by rasterising once into a throwaway canvas. `undefined`
+ * with no canvas/2D context or unreadable pixels; the caller then falls back to
+ * the full canvas.
+ */
 async function measureInk(
   svg: string,
   box: { width: number; height: number },
@@ -77,9 +85,9 @@ async function measureInk(
   const width = Math.max(1, Math.round(box.width * scale));
   const height = Math.max(1, Math.round(box.height * scale));
   const url = URL.createObjectURL(
-    // Pixel box goes INTO the document: an <img>'s width/height doesn't
-    // reliably scale an SVG with no intrinsic size (atonIcons.ts's decoder
-    // settled the same way).
+    // The pixel box goes into the document: an <img>'s width/height doesn't
+    // reliably scale an SVG with no intrinsic size (as in atonIcons.ts's
+    // decoder).
     new Blob([sizeSvg(svg, width, height)], { type: "image/svg+xml" }),
   );
   try {
@@ -111,10 +119,12 @@ export interface IconArtwork {
   ink: SvgIconInk;
 }
 
-/** One fetch + measurement per key per session — module-scoped so panel
- * remounts reuse in-flight/completed work. "No artwork" (404, unreadable
- * viewBox) is cached too; an unanswered request is not, so one dropped
- * connection doesn't cost the symbol for the rest of the session. */
+/**
+ * One fetch + measurement per key per session, module-scoped so panel remounts
+ * reuse in-flight or completed work. "No artwork" (404, unreadable viewBox) is
+ * cached too; an unanswered request is not, so a dropped connection doesn't
+ * cost the symbol for the rest of the session.
+ */
 const artworkCache = new Map<string, Promise<IconArtwork | undefined>>();
 
 export function iconArtwork(key: string): Promise<IconArtwork | undefined> {
@@ -142,18 +152,22 @@ async function loadIconArtwork(key: string): Promise<IconArtwork | undefined> {
   return { svg, ink };
 }
 
-/** One symbol of a chart icon, by its role in the stack. `role` is identity
- * only (`aidLayerRole` in ./chartProvider.ts) — placement is geometry.
- * `rotateDeg` set only for `light`/LIGHTS `base` (`lightRotateDeg`, same file). */
+/**
+ * One symbol of a chart icon, by its role in the stack. `role` is identity only
+ * (`aidLayerRole` in ./chartProvider.ts); placement is geometry. `rotateDeg` is
+ * set only for `light`/LIGHTS `base` (`lightRotateDeg`, same file).
+ */
 export interface AidLayerSprite {
   spriteId: string;
   role: "base" | "topmark" | "daymark" | "light";
   rotateDeg?: number;
 }
 
-/** Rewrites an SVG document's root x/y/width/height, placing the whole
- * document (viewBox/pivot untouched) inside an outer `<svg>` — nested `<svg>`
- * establishes its own viewport there per spec, so no transform is needed. */
+/**
+ * Rewrites an SVG document's root x/y/width/height, placing the whole document
+ * (viewBox/pivot untouched) inside an outer `<svg>`. A nested `<svg>`
+ * establishes its own viewport, so no transform is needed.
+ */
 function positionSvg(svg: string, x: number, y: number, width: number, height: number): string {
   const open = svg.indexOf(">");
   if (open < 0) return svg;
@@ -166,17 +180,21 @@ function positionSvg(svg: string, x: number, y: number, width: number, height: n
   return `${head} x="${x}" y="${y}" width="${width}" height="${height}"${svg.slice(open)}`;
 }
 
-/** One layer ready for stacking: its document (own viewBox, pivot at the
- * exact centre) and its ink box in that SAME space. */
+/**
+ * One layer ready for stacking: its document (own viewBox, pivot at the exact
+ * centre) and its ink box in that same space.
+ */
 export interface SvgLayer {
   svg: string;
   ink: SvgIconInk;
   rotateDeg?: number;
 }
 
-/** Stack several layers pivot-centred on one shared canvas (see
- * docs/architecture/chart-sprite-icon.md#2). `undefined` if any layer has no
- * readable `viewBox`; `rotateDeg` rotates about that layer's own baked pivot. */
+/**
+ * Stack several layers pivot-centred on one shared canvas, cropped to their
+ * union ink. `undefined` if any layer has no readable `viewBox`; `rotateDeg`
+ * rotates about that layer's own baked pivot.
+ */
 export function svgCompositeMarkup(layers: SvgLayer[]): string | undefined {
   const boxed = layers.map((l) => {
     const box = svgViewBoxSize(l.svg);
@@ -233,9 +251,11 @@ export function svgCompositeMarkup(layers: SvgLayer[]): string | undefined {
   );
 }
 
-/** The whole icon as one inline SVG, stacked and cropped to the union ink. A
- * layer that fails to load simply drops out (a missing topmark must not blank
- * the buoy under it); `undefined` only when NONE loaded. `load` injected for tests. */
+/**
+ * The whole icon as one inline SVG, stacked and cropped to the union ink. A
+ * layer that fails to load drops out (a missing topmark must not blank the buoy
+ * under it); `undefined` only when none loaded. `load` is injected for tests.
+ */
 export async function iconStackMarkup(
   layers: AidLayerSprite[],
   colors: Partial<IconRoleColors>,
@@ -255,10 +275,12 @@ export async function iconStackMarkup(
   );
 }
 
-/** The chart provider's per-hit icon: the S-52 symbol, or a composite aid's
- * stacked topmark/light/daymark. FACTORY like ./SectorLightGlyph.tsx's.
+/**
+ * The chart provider's per-hit icon: the S-52 symbol, or a composite aid's
+ * stacked topmark/light/daymark. A factory, like ./SectorLightGlyph.tsx's.
  * `inline-block` so `props.class`'s width/height take effect. `fallback` is
- * drawn when the server has none of the symbols; until then the box is kept. */
+ * drawn when the server has none of the symbols; until then the box is kept.
+ */
 export function createChartIconStack(
   layers: AidLayerSprite[],
   colors: Partial<IconRoleColors>,

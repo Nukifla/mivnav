@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Process singletons that are *derived from* config, and rebuild when it
-changes. See docs/architecture/config-derived-singletons.md for why this
-exists (the ``@lru_cache``-built-once bug it replaces) and the locking
-rationale.
+"""Process singletons that are derived from config, and rebuild when it changes.
+
+An ``@lru_cache`` factory builds once and never sees a config change; use
+:class:`Derived` for every object built from config.
 """
 
 from __future__ import annotations
@@ -47,8 +47,9 @@ class Derived(Generic[S, T]):
     def get(self, config: Config) -> T:
         """The object for this config, building or rebuilding as needed.
 
-        The build runs under the lock so concurrent callers of a cold
-        Derived block rather than racing (see module docstring)."""
+        The build runs under the lock so concurrent callers of a cold Derived block
+        rather than racing.
+        """
         wanted = self._select(config)
         with self._lock:
             if self._slice is not _MISSING and self._slice == wanted and self._value is not None:

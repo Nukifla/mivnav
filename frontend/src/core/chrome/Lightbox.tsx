@@ -1,15 +1,12 @@
-// A fullscreen photo viewer: one image at a time, big, on a dark scrim.
-// Swipe (touch or mouse drag), arrow keys or the on-screen chevrons page
-// through the set; the close button, Escape, the hardware/gesture Back
-// (./backStack.ts) or a tap on the backdrop closes it. Provider-agnostic —
-// handed plain URLs, it knows nothing about where they came from (first user:
-// a POI place's photos in a plugin's detail body).
+// A fullscreen photo viewer: one image at a time on a dark scrim. Swipe, arrow
+// keys or the on-screen chevrons page through the set; the close button,
+// Escape, the hardware Back (./backStack.ts) or a tap on the backdrop closes
+// it. It takes plain URLs and knows nothing about where they came from.
 //
-// Portalled to <body> above every surface (SHEET_Z.lightbox), so it clears the
-// info sheet/card it is usually opened from and the modal drawers alike. The
-// boat is often OFFLINE: a photo that fails to load shows a quiet placeholder,
-// never the browser's broken-image glyph. The pure rules (wrap, swipe
-// threshold, keys) live in ./lightboxNav.ts.
+// Portalled to <body> above every surface (SHEET_Z.lightbox). A photo that
+// fails to load (the boat is often offline) shows a quiet placeholder, never
+// the browser's broken-image glyph. The pure rules (wrap, swipe threshold,
+// keys) live in ./lightboxNav.ts.
 
 import {
   createSignal,
@@ -50,8 +47,10 @@ export interface LightboxProps {
   onClose: () => void;
 }
 
-/** 44px round control on the scrim — a finger target on the boat's tablet,
- * and still tidy under a mouse. */
+/**
+ * 44px round control on the scrim: a finger target on a tablet, still tidy
+ * under a mouse.
+ */
 const ROUND =
   "flex size-11 items-center justify-center rounded-full bg-black/45 text-on-scrim hover:bg-black/65 active:brightness-90 focus-ring";
 
@@ -73,7 +72,7 @@ const LightboxView: Component<LightboxProps & { index: number }> = (props) => {
     if (count() > 1) props.onIndexChange(wrapIndex(current() + step, count()));
   };
 
-  // Back peels THIS layer first — it registered after the panel under it.
+  // Back peels this layer first — it registered after the panel under it.
   useBackDismiss(() => true, () => props.onClose());
 
   // Offline, a photo 404s/times out: remember which, show the placeholder.
@@ -139,7 +138,7 @@ const LightboxView: Component<LightboxProps & { index: number }> = (props) => {
   };
 
   // A tap on the scrim closes; a tap on the photo or a control doesn't, and
-  // the click that ENDS a swipe is never a tap (it may land on the scrim).
+  // the click that ends a swipe is never a tap (it may land on the scrim).
   const onClick = (e: MouseEvent) => {
     e.stopPropagation();
     if (dragged) {

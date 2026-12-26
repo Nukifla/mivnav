@@ -1,6 +1,6 @@
-// The BOAT settings declaration — twin of `settings/device.tsx`, but reads/
-// writes a slice of the server config (serverConfig.ts) instead of a browser
-// signal. Only the two safe nav controls are generated (B4). See docs/architecture/boat-settings.md.
+// The generated server settings: like `settings/device.tsx`, but reading and
+// writing a slice of the server config (serverConfig.ts) instead of a browser
+// signal.
 
 import Navigation from "lucide-solid/icons/navigation";
 import { Show, type Component } from "solid-js";
@@ -17,9 +17,8 @@ import {
   type SettingsSection,
 } from "./registry";
 
-// `BoatCtx`/`SettingsCtx` live in ./ctx.ts (one registry spans device+boat,
-// task woqknwzy — see docs/architecture/boat-settings.md); re-exported here
-// for readers who look for them beside the boat declarations they describe.
+// `BoatCtx`/`SettingsCtx` live in ./ctx.ts: one registry spans device and
+// server settings.
 export type { BoatCtx, SettingsCtx };
 
 /** The feedback scope every nav write is addressed under — the `NavigationSection`
@@ -81,8 +80,7 @@ const NavFeedback: Component<CustomControlProps<SettingsCtx>> = (props) => {
   );
 };
 
-/** Route following (#yprzuqtt): replaced `auto_advance`/`arrival_radius_m`
- * one-for-one in shape. See docs/architecture/boat-settings.md for why. */
+/** Route following. */
 export const BOAT_SETTINGS: readonly Setting<SettingsCtx>[] = [
   boatSetting({
     id: "nav.course_sync",
@@ -111,8 +109,7 @@ export const BOAT_SETTINGS: readonly Setting<SettingsCtx>[] = [
     read: (config) => config.nav.course_match_tolerance_m,
     toPatch: (value) => ({ nav: { course_match_tolerance_m: value as number } }),
     done: "Saved.",
-    // NOT a `dependsOn` cascade: that would indent it under the toggle, and
-    // the hand-authored Field was not indented.
+    // Not a `dependsOn` cascade: that would indent it under the toggle.
     disabledWhen: (ctx) => {
       const config = ctx.cfg.config();
       return !config?.nav.course_sync || ctx.cfg.busy();
@@ -130,9 +127,10 @@ export const BOAT_SETTINGS: readonly Setting<SettingsCtx>[] = [
   }),
 ];
 
-/** The generated boat section the two nav settings render under — icon and title
- * as the former `NavigationSection`. It is the whole of the "Route following"
- * category (declared in `ServerSettings.tsx` with the rest of the boat rail). */
+/**
+ * The generated section the two nav settings render under: the whole of the
+ * "Route following" category (declared in `ServerSettings.tsx`).
+ */
 export const NAV_SECTION: SettingsSection<SettingsCtx> = defineSettingsSection<SettingsCtx>({
   id: "nav",
   title: "Route following",

@@ -1,17 +1,17 @@
 // Pure/DOM-free so "which alarms are shown" is assertable without a browser.
-// The strip is RESERVED CHROME (invariant #1, enforced in registry.ts) — it
-// has no band name, so nothing can `defineFeature` its way into it.
+// The strip is reserved chrome (enforced in registry.ts): it has no band name,
+// so no feature can place a widget in it.
 
 import type { Alert } from "./registry";
 
 /** Alerts not yet acknowledged. `alerts(reg)` ignores chrome config entirely —
  * a depth alarm fires whether or not its tile is on the rail (a tile toggles a
- * READOUT, never a guard); only acknowledgement may silence this. */
+ * readout, never a guard); only acknowledgement may silence this. */
 export const visibleAlerts = (all: readonly Alert[], acked: ReadonlySet<string>): Alert[] =>
   all.filter((a) => !acked.has(a.id));
 
 /**
- * Drop acks whose alarm stopped firing (REARMING). Why ack is a set, not a
+ * Drop acks whose alarm stopped firing (rearming). Why ack is a set, not a
  * bool: a boolean would stay set across a sail-out-and-back, silently hiding
  * the second, distinct instance of the same danger.
  */

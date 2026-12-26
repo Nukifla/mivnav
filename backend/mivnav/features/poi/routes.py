@@ -1,14 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``/poi/catalog`` and ``/poi/tiles`` — the POI feature's HTTP surface,
-and its ``FEATURE`` registration. (A plugin POI source may add routes of its
-own, e.g. for details it keeps beside a set; see :mod:`mivnav.plugins`.)
+"""``/poi/catalog`` and ``/poi/tiles``: the POI feature's HTTP surface and its
+``FEATURE`` registration. (A plugin POI source may add routes of its own, see
+:mod:`mivnav.plugins`.)
 
-``router`` mirrors :mod:`mivnav.api.charts` (ETag/304/gzip machinery is
-imported, not re-implemented) but makes no S-57 assumptions. See
-docs/architecture/poi-routes.md for the retired-route migration history
-(the old dedicated POI delete view, the old `/ingest/poi` trigger), the
-`/tiles/all` union-tile design (#wuvqsnxy), and why this file specifically
-is allow-listed to import `mivnav.api.deps`.
+``router`` mirrors :mod:`mivnav.api.charts` (its ETag/304/gzip machinery is
+imported) but makes no S-57 assumptions.
 """
 
 from __future__ import annotations
@@ -86,10 +82,9 @@ def _catalog_entry(ps: PoiSet) -> dict:
 
 
 def _union_version(sets: dict[str, PoiSet]) -> tuple[tuple[str, int], ...]:
-    """``(set id, sequence)`` for every known POI set, sorted by id — the
-    single definition of "what changed" for the union tile (mirrors
-    ``OchartsService.union_version``, #qwxtvtwo). Sorted explicitly so
-    merge/draw order is deterministic. See docs/architecture/poi-routes.md.
+    """``(set id, sequence)`` for every known POI set: the single definition of
+    "what changed" for the union tile. Sorted so the merge/draw order is
+    deterministic.
     """
     return tuple(sorted((ps.id, ps.sequence) for ps in sets.values()))
 
@@ -98,8 +93,8 @@ def _union_etag(sets: dict[str, PoiSet]) -> str:
     digest = hashlib.sha1(
         ";".join(f"{sid}-{seq}" for sid, seq in _union_version(sets)).encode()
     ).hexdigest()[:16]
-    # MERGE_VERSION: the source/OSM merge (poi-merge.md) is part of the tile's
-    # bytes, so a rule change must revalidate cached union tiles.
+    # MERGE_VERSION: the source/OSM merge is part of the tile's bytes, so a rule
+    # change must revalidate cached union tiles.
     return f'"all-{digest}-m{MERGE_VERSION}"'
 
 
@@ -112,13 +107,9 @@ def tile_all(
     store: PoiStore = Depends(get_poi_store),
     poi: PoiRuntime = Depends(get_poi_runtime),
 ) -> Response:
-    """Every known POI set, composited server-side into one tile (#wuvqsnxy).
-    An OSM point that describes the same place as a plugin source's point is
-    dropped and rides on that feature instead (``osm`` prop; poi-merge.md) — only
-    a tile holding such a point is decoded and re-encoded.
-    Registered BEFORE ``/tiles/{set_id}/{z}/{x}/{y}``: both match the same
-    4-segment shape, and a POI set literally named ``all`` is not forbidden
-    — see docs/architecture/poi-routes.md.
+    """Every known POI set, composited server-side into one tile. An OSM point that
+    describes the same place as another source's point is dropped and listed on that
+    feature instead (``osm`` prop).
     """
     sets = store.sets()
     etag = _union_etag(sets)
@@ -128,11 +119,9 @@ def tile_all(
     if not (0 <= z < 32 and 0 <= x < (1 << z) and 0 <= y < (1 << z)):
         return Response(status_code=404, headers=headers)
 
-    # The merge table builds in the background (poi-merge.md): until it is
-    # ready the tile goes out UNMERGED, and must then neither share the
-    # merged ETag nor be cached, or a client would keep the double markers
-    # past the build (a 304 against the merged ETag above is still right —
-    # the merged bytes are a pure function of the sets).
+    # The merge table builds in the background. Until it is ready the tile goes out
+    # unmerged, and must then neither share the merged ETag nor be cached, or a
+    # client would keep the double markers past the build.
     merge = poi.merge_table(store)
     if merge is None:
         headers["ETag"] = etag[:-1] + '-pending"'
@@ -188,9 +177,9 @@ def tile_all(
     return Response(content=merged, media_type=MVT_CONTENT_TYPE, headers=headers)
 
 
-# /poi/catalog, /poi/tiles/{set_id}/{z}/{x}/{y}, DELETE /poi/sets/{set_id} —
-# shared with satellite via build_pmtiles_router. Included AFTER tile_all so
-# /tiles/all/... keeps winning the same-shape route race.
+# /poi/catalog, /poi/tiles/{set_id}/{z}/{x}/{y}, DELETE /poi/sets/{set_id} — shared
+# with satellite via build_pmtiles_router. Included after tile_all so /tiles/all/...
+# keeps winning the same-shape route race.
 router.include_router(
     build_pmtiles_router(
         prefix="",

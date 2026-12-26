@@ -1,36 +1,20 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``notices`` feature's lifecycle: every notices DATASET keeps its own
-raw copy of its source on the boat's disk; ``/notices/*`` serves all
-enabled ones merged — online or not.
+"""The ``notices`` feature's lifecycle: every notices dataset keeps its own raw copy
+of its source on disk; ``/notices/*`` serves all enabled ones merged, online or not.
 
-Notices are a dataset provider like POI or satellite: what is pulled
-(source + regions) and when (``schedule``/``ttl_s``) is one
-``Config.datasets`` entry each, and updates run through the generic path —
-:class:`~mivnav.features.notices.ingest.NoticesIngestRunner`, dispatched by
-the dataset scheduler, the Datasets tab's Bake button or ``POST
-/notices/refresh``. This module is the part that is NOT generic:
-
-* :meth:`NoticesRuntime.pull` — one update's body. The RAW bundle (every
-  feed, as Niord sent it) is written atomically to
-  ``data_root/notices/<dataset id>/snapshot.json``. **A failed update never
-  touches it** (osm_world's rule): stale notices are still the best
-  information on a boat with no uplink, and the client shows how old they
-  are. Side feeds degrade separately: firing areas, EfS A/B and today's
-  firing schedule each fall back to the previous bundle's copy when only
-  they fail; the schedule (an unofficial endpoint) falls back further to
-  the firing-exercise messages' own dates
-  (:func:`normalize.firing_windows_today`).
-* :meth:`NoticesRuntime.served` — normalising is a pure function of
-  ``(bundle, today, options)`` and simply re-runs when a snapshot changes,
-  the Danish day rolls over (today's firing state stays right offline) or
-  a dataset's regions change: the REGION FILTER applies here, so editing a
-  dataset's regions takes effect at once, without a refetch. The datasets
-  are merged in config order (a message two datasets hold appears once),
-  and the search index gets one ``notices`` slice per dataset.
-* A brand-new dataset on an automatic schedule is pulled on the first
-  ``/notices/status`` request (:meth:`NoticesRuntime.first_runs_due`)
-  rather than waiting out the scheduler's first poll — safety data should
-  be there as soon as the plotter is opened.
+* :meth:`NoticesRuntime.pull` is one update's body. The raw bundle is written
+  atomically to ``data_root/notices/<dataset id>/snapshot.json``; a failed update
+  never touches it, since stale notices are better than none and the client shows
+  their age. Side feeds (firing areas, EfS A/B, today's firing schedule) each fall
+  back to the previous bundle's copy; the schedule falls back further to the
+  firing-exercise messages' own dates (:func:`normalize.firing_windows_today`).
+* :meth:`NoticesRuntime.served` normalises: a pure function of ``(bundle, today,
+  options)``, re-run when a snapshot changes, the Danish day rolls over or a
+  dataset's regions change. Datasets are merged in config order, and the search
+  index gets one ``notices`` slice per dataset.
+* :meth:`NoticesRuntime.first_runs_due`: a new dataset on an automatic schedule is
+  pulled on the first ``/notices/status`` request, not at the scheduler's first
+  poll.
 """
 
 from __future__ import annotations
@@ -94,8 +78,8 @@ ATTACHMENTS_DIR = "attachments"
 #: Details of notices no dataset holds (cancelled references), fetched once
 #: — provider-wide, beside the dataset directories.
 REFERENCES_DIR = "extra"
-#: Bump when the stored bundle's SHAPE changes (not when normalising does —
-#: that re-runs on load anyway). An unknown schema is ignored, not parsed.
+#: Bump when the stored bundle's shape changes (not when normalising does, which
+#: re-runs on load). An unknown schema is ignored, not parsed.
 BUNDLE_SCHEMA = 1
 
 #: A first pull that failed is not retried from ``/notices/status`` sooner
@@ -147,9 +131,10 @@ def _dumps(obj: object) -> bytes:
 
 
 def _trim_periods(raw: list[Any]) -> list[Any]:
-    """The firing-schedule answer embeds every area's FULL parent chain with
-    geometry (the whole Danish coastline, ~450 KB); only the area's
-    identity and its periods are used."""
+    """The firing-schedule answer embeds every area's full parent chain with geometry
+    (the whole Danish coastline, ~450 KB); only the area's identity and its periods
+    are used.
+    """
     out = []
     for entry in raw:
         if not isinstance(entry, dict):
@@ -287,10 +272,10 @@ class NoticesRuntime:
         return entry
 
     def _adopt_legacy(self, cfg: Config) -> None:
-        """Before notices were datasets the one snapshot lived at
-        ``data_root/notices/snapshot.json``. Move it (and its attachments)
-        into the first notices dataset that has none yet, so a boat that
-        upgrades with no uplink keeps its notices."""
+        """The older layout had one snapshot at ``data_root/notices/snapshot.json``.
+        Move it (and its attachments) into the first notices dataset that has none
+        yet.
+        """
         root = provider_root(cfg.data_root, PROVIDER)
         if root in self._adopted:
             return
@@ -378,10 +363,11 @@ class NoticesRuntime:
             log.warning("notices: search-index clear failed", exc_info=True)
 
     def _rebake_search(self, served: Served) -> None:
-        """One search slice per dataset (``region`` = dataset id, so the
-        Datasets tab attributes its rows), each holding only the notices it
-        CONTRIBUTES to the merge — no duplicate hits for a notice two
-        datasets share. Slices of datasets no longer served are emptied."""
+        """One search slice per dataset (``region`` = dataset id, so the Datasets tab
+        attributes its rows), each holding only the notices it contributes to the
+        merge — no duplicate hits for a notice two datasets share. Slices of
+        datasets no longer served are emptied.
+        """
         if served.version == self._baked_version:
             return
         try:
@@ -409,10 +395,11 @@ class NoticesRuntime:
         progress: Callable[[int, int, str], None] = lambda c, t, task: None,
         note: Callable[[str], None] = lambda msg: None,
     ) -> int:
-        """One dataset update — the runner's job body. Fetches the whole
-        source, writes ``directory/snapshot.json`` atomically, then caches
-        attachments. Raises on failure WITHOUT touching the old snapshot.
-        Returns the number of messages in the main feed."""
+        """One dataset update — the runner's job body. Fetches the whole source, writes
+        ``directory/snapshot.json`` atomically, then caches attachments. Raises on
+        failure without touching the old snapshot. Returns the number of messages in
+        the main feed.
+        """
         if source.id != SOURCE_DK_NIORD:
             raise ValueError(f"no fetcher for notices source {source.id!r}")
         path = directory / SNAPSHOT_FILE
@@ -468,7 +455,7 @@ class NoticesRuntime:
         now = self._clock()
         steps = 5 if cfg.include_firing_areas else 3
         progress(0, steps, "notices feed")
-        # The main feed is the one that must succeed: it IS the update.
+        # The main feed is the one that must succeed: it is the update.
         main = client.fetch_messages()
         note(f"notices feed: {len(main)} messages")
         bundle: dict[str, Any] = {
@@ -698,7 +685,7 @@ class NoticesRuntime:
         return loading, errors
 
     def status(self) -> dict[str, Any]:
-        """efs.md §6 ``GET /notices/status``, over the merged datasets."""
+        """``GET /notices/status``, over the merged datasets."""
         served = self.served()
         datasets = self.datasets()
         loading, errors = self._run_states(datasets)

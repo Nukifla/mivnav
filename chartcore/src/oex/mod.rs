@@ -5,22 +5,19 @@
 // provider/include/OexControl.h; GPLv2, Andreas Vogel), with the raw-FIFO
 // transport of the upstream o-charts plugin (o-charts_pi src/Osenc.cpp).
 
-//! `oexserverd` client: the interface to the closed-source o-charts
-//! decryption daemon. Sends a fixed 1025-byte [`OexMessage`] naming a chart
-//! file and its license key, reads back a plaintext OSENC record stream
-//! (decoded by [`crate::osenc`]).
+//! `oexserverd` client: the interface to the o-charts daemon. Sends a fixed
+//! 1025-byte [`OexMessage`] naming a chart file and its user key, reads back an
+//! OSENC record stream (decoded by [`crate::osenc`]).
 //!
-//! Implements **raw FIFO mode** (stock daemon reads `/tmp/OCPN_PIPEX`,
-//! writes each response to the pipe named in `fifo_name`) rather than
-//! ochartsng's `LD_PRELOAD` shim onto abstract unix sockets. Requests are
-//! serialized one at a time. The response pipe is created by this client
-//! (mode 0600) so decrypted bytes never touch a regular file on disk —
-//! [`FifoTransport`] verifies the response path is a FIFO before every
-//! request.
+//! Uses the stock daemon's raw FIFO mode: it reads `/tmp/OCPN_PIPEX` and writes
+//! each response to the pipe named in `fifo_name`. Requests are serialized. The
+//! client creates the response pipe (mode 0600), and [`FifoTransport`] checks
+//! that it is a FIFO before every request, so a chart stream never lands in a
+//! regular file.
 //!
 //! [`OexControl`] supervises the daemon: `Unknown -> Starting -> Running ->
-//! Error`, pinging every 2s once running; a dead daemon moves to `Error`
-//! with no automatic restart (call [`OexControl::restart`]).
+//! Error`, pinging every 2s once running; a dead daemon moves to `Error` with
+//! no automatic restart (call [`OexControl::restart`]).
 //!
 //! `/tmp/OCPN_PIPEX` is a system-wide resource: running mivnav next to
 //! OpenCPN's o-charts plugin or AvNav on the same machine collides.
@@ -147,9 +144,9 @@ fn put_field(slot: &mut [u8], value: &str, what: &'static str) -> Result<(), Oex
     Ok(())
 }
 
-/// The read end of the per-request named pipe. `deadline` bounds the *whole*
-/// response, not each `read()` call — see
-/// docs/architecture/oexserverd-response-stream.md. Unlinked on drop.
+/// The read end of the per-request named pipe. `deadline` bounds the whole
+/// response, not each `read()` call, so a daemon that trickles bytes still
+/// times out. Unlinked on drop.
 pub struct OexStream {
     file: File,
     path: PathBuf,
@@ -253,8 +250,7 @@ impl FifoTransport {
             .join(format!("resp-{}-{n}", std::process::id()));
         let _ = std::fs::remove_file(&resp_path);
         unix::make_fifo(&resp_path, 0o600)?;
-        // the memory-only guarantee: the daemon must write into a pipe,
-        // never a regular file
+        // the daemon must write into a pipe, never a regular file
         if !unix::is_fifo(&resp_path) {
             let _ = std::fs::remove_file(&resp_path);
             return Err(OexError::Protocol(format!(
@@ -645,9 +641,8 @@ fn is_fpr_oneshot(pid: i32) -> bool {
         .unwrap_or(false)
 }
 
-/// Kill every `oexserverd` left over from an earlier run, before starting
-/// ours: the daemon reads one system-wide FIFO, so two silently steal each
-/// other's requests. See docs/architecture/oexserverd-stale-daemon-reaping.md.
+/// Kill every `oexserverd` left over from an earlier run before starting ours:
+/// they all read one system-wide FIFO and would take each other's requests.
 fn reap_stale_daemons(exe: &Path) -> Vec<i32> {
     let mut stale: Vec<i32> = unix::find_processes_by_exe(exe)
         .into_iter()
@@ -689,10 +684,8 @@ fn start_daemon(shared: &Arc<Shared>) -> Result<Child, String> {
             config.daemon.display()
         ));
     }
-    // Never add a second daemon to the shared FIFO. `unix::harden_child`'s
-    // PDEATHSIG should mean there is nothing here to find, but it binds only
-    // our direct child — a daemon that forked, or one stranded by an older
-    // build, still has to be cleared by somebody.
+    // Never add a second daemon to the shared FIFO. `unix::harden_child` binds
+    // only our direct child, so a daemon that forked has to be cleared here.
     let reaped = reap_stale_daemons(&config.daemon);
     if !reaped.is_empty() {
         shared.add_log(format!(
@@ -721,9 +714,8 @@ fn start_daemon(shared: &Arc<Shared>) -> Result<Child, String> {
         .stderr(Stdio::piped())
         .process_group(0); // own group: stop kills descendants too
 
-    // fd hygiene (an inherited :8000 listener EADDRINUSE'd the next dev start)
-    // and, critically, the parent-death binding that stops the daemon
-    // outliving us when we die without running `stop_daemon`
+    // no inherited fds, and the daemon dies with us even when we exit without
+    // running `stop_daemon`
     unix::harden_child(&mut cmd);
     let mut child = cmd
         .spawn()
@@ -843,9 +835,8 @@ impl ChartKind {
     }
 }
 
-/// Open a chart file as an OSENC byte stream: plain files are read
-/// directly (the fully-testable-today path); encrypted ones go through the
-/// daemon with their license key. This is the analog of
+/// Open a chart file as an OSENC byte stream: plain files are read directly,
+/// encrypted ones go through the daemon with their user key. The analog of
 /// `ChartFactory::OpenChartStream`.
 pub fn open_chart_stream(
     control: Option<&OexControl>,
@@ -922,11 +913,10 @@ mod tests {
         assert!(matches!(msg.encode(), Err(OexError::FieldTooLong(_))));
     }
 
-    /// A stand-in for the vendor binary: a copy of `sort`, which blocks
-    /// forever on a stdin that never closes and — unlike `sleep` — accepts a
-    /// `-g` flag, so it can impersonate the fpr one-shot too. Copied so that
-    /// `/proc/<pid>/exe` points at *our* path and nothing else on the machine
-    /// can match it.
+    /// A stand-in for the vendor binary: a copy of `sort`, which blocks on a
+    /// stdin that never closes and, unlike `sleep`, accepts a `-g` flag, so it
+    /// can play the fpr one-shot too. Copied so that `/proc/<pid>/exe` points
+    /// at our own path.
     fn fake_daemon_binary(dir: &Path) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
         let exe = dir.join("oexserverd");
@@ -952,10 +942,9 @@ mod tests {
             .unwrap()
     }
 
-    /// The invariant that makes the observed six-daemons-on-one-FIFO state
-    /// unreachable: a start clears whatever is already running from our binary
-    /// instead of adding to it — while sparing a concurrent `-g` fpr one-shot,
-    /// which execs the same binary but is not a daemon and holds no FIFO.
+    /// A start clears whatever is already running from our binary instead of
+    /// adding to it, but spares a concurrent `-g` fpr one-shot, which execs the
+    /// same binary and holds no FIFO.
     #[test]
     fn start_reaps_stale_daemons_but_spares_the_fpr_oneshot() {
         let _guard = unix::spawn_guard();
@@ -996,7 +985,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Nothing to reap must stay cheap and silent — no signals to strangers.
+    /// Nothing to reap: no signals to strangers.
     #[test]
     fn reap_is_a_noop_when_no_daemon_is_running() {
         let _guard = unix::spawn_guard();
@@ -1026,14 +1015,9 @@ mod tests {
         assert_eq!(ChartKind::from_path(Path::new("/a/x.000")), None);
     }
 
-    /// The production incident this closes: a daemon dribbling one byte
-    /// well within the per-call window (here 40ms, far under the 150ms
-    /// deadline) must still time out once the WHOLE response has run past
-    /// `deadline` — not keep getting a fresh per-call allowance forever. The
-    /// pre-fix behavior (`deadline` recomputed inside `read()` on every
-    /// call) would only time out ~150ms after the writer's last byte, i.e.
-    /// close to 950ms here; this asserts it fires near the 150ms budget
-    /// instead.
+    /// A daemon that sends one byte at a time, each well within the deadline,
+    /// must still time out once the whole response has run past `deadline`: the
+    /// budget is not renewed per `read()`.
     #[test]
     fn read_bounds_whole_response_not_just_per_call_gaps() {
         let dir = std::env::temp_dir().join(format!(

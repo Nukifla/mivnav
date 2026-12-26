@@ -1,7 +1,6 @@
-// The one sheet (D5): declarative modal/non-modal + desktop-presentation
-// config replacing three separate bottom-sheet implementations. See
-// docs/architecture/sheet-component.md. Gesture physics: ../gesture.ts;
-// enter/exit stage machine: ./useEnterExit.ts (shared with CommandPalette).
+// The one sheet: declarative modal/non-modal and desktop-presentation config.
+// Gesture physics: ../gesture.ts; enter/exit stage machine: ./useEnterExit.ts
+// (shared with CommandPalette).
 
 import { Dialog } from "@kobalte/core/dialog";
 import { Show, createEffect, createSignal, on, onCleanup, untrack, type Component, type JSX } from "solid-js";
@@ -20,23 +19,24 @@ export type SheetSide = "bottom" | "left" | "right";
  */
 export const SHEET_MAX_FRACTION = 0.85;
 
-/** The phone-sheet stacking scale (#DRAWER-ZORDER, user decision) — see
- * docs/architecture/sheet-component.md for the modal-vs-non-modal rule. */
+/** The phone-sheet stacking scale. */
 export const SHEET_Z = {
   /** Route-edit mode sheet — the lowest sheet; still clears the rail (z-10). */
   routeEdit: 20,
-  /** Work-with-the-chart mode sheets (weather, and any future mode). */
+  /** Work-with-the-chart mode sheets. */
   mode: 30,
   /** The feature-info peek — above the mode it can co-exist with. */
   info: 40,
   /** Modal read-and-dismiss overlays: Layers, Settings, Routes, Dashboard.
    *  Above every mode; below the command palette. */
   modal: 45,
-  /** Popovers/menus (z-50, the literal Tailwind class they carry — test-pinned
-   *  to this value). Above the modal sheet, because a popover opened FROM the
-   *  dashboard/settings sheet must not paint behind it (#BOARD-PHONE). */
+  /**
+   * Popovers/menus (z-50, the literal Tailwind class they carry — test-pinned
+   * to this value). Above the modal sheet, because a popover opened from the
+   * dashboard/settings sheet must not paint behind it.
+   */
   popover: 50,
-  /** The fullscreen photo viewer (./Lightbox.tsx) — opened FROM a sheet or a
+  /** The fullscreen photo viewer (./Lightbox.tsx) — opened from a sheet or a
    *  modal, so above them all, and above the palette/popovers (z-50…60) and
    *  the colour picker (z-70) it can never co-exist with anyway. */
   lightbox: 80,
@@ -44,7 +44,7 @@ export const SHEET_Z = {
 
 /**
  * Where an overlay (popover, confirm bar) opened from `el` must mount: the
- * enclosing MODAL phone sheet's panel, else `undefined` (= document.body).
+ * enclosing modal phone sheet's panel, else `undefined` (= document.body).
  *
  * Why not the body: a modal Kobalte Dialog sets `pointer-events: none` on the
  * body and cancels every `touchmove` outside its own content (its scroll
@@ -83,7 +83,7 @@ export function beyondCover(o: ObscuredEdges, c: Cover): ObscuredEdges {
 
 /**
  * The pure arithmetic behind {@link measureObscured} (no DOM in the test
- * harness). `bottom`/`top` are ACTUAL measured coverage, not a guessed
+ * harness). `bottom`/`top` are actual measured coverage, not a guessed
  * fraction of the viewport, so a peeking or dragged sheet reports correctly.
  */
 export function obscuredFromRects(args: {
@@ -102,10 +102,10 @@ export function obscuredFromRects(args: {
 }
 
 /**
- * How much of the chart the info surface actually covers, measured off the
- * live DOM — the one coverage figure the three chart cursors share (info
- * marker, weather/measure crosshairs). See docs/architecture/sheet-component.md.
- * Counted from the edge of what the shell leaves visible ({@link beyondCover}).
+ * How much of the chart the info surface actually covers, measured off the live
+ * DOM — the one coverage figure the three chart cursors share (info marker,
+ * crosshairs). Counted from the edge of what the shell leaves visible ({@link
+ * beyondCover}).
  */
 export function measureObscured(container: HTMLElement): ObscuredEdges {
   if (typeof document === "undefined") return { bottom: 0 };
@@ -143,7 +143,7 @@ export interface SheetLayout {
 }
 
 /**
- * The phone MODAL sheet's container shape. `fixedHeight` swaps the
+ * The phone modal sheet's container shape. `fixedHeight` swaps the
  * content-driven `max-h-[85dvh]` cap for a hard `h-[85dvh]`: a modal sheet
  * with explicit `detents` (dashboard only) needs a stable height for those.
  */
@@ -178,7 +178,7 @@ export function sheetLayout(side: SheetSide): SheetLayout {
 }
 
 /**
- * The detent OFFSETS (px, ascending) for a phone sheet, pure. Priority:
+ * The detent offsets (px, ascending) for a phone sheet, pure. Priority:
  * explicit `detents` → measured height; else `peek` → [full, peek]; else `[0]`.
  */
 export function sheetSnaps(args: {
@@ -200,15 +200,15 @@ export function sheetSnaps(args: {
   return [0];
 }
 
-/** The sheet's lowest detent (largest offset) — where it OPENS and where a
+/** The sheet's lowest detent (largest offset) — where it opens and where a
  * floor-at-peek drag-down settles. Empty pins to 0 (fully open). */
 export function lowestSnap(snaps: number[]): number {
   return snaps.length ? snaps[snaps.length - 1]! : 0;
 }
 
 /**
- * Is a peek slot present? A REFERENCE check on the render thunk, never an
- * invocation (#RT-PEEK) — see docs/architecture/sheet-component.md.
+ * Is a peek slot present? A reference check on the render thunk, never an
+ * invocation.
  */
 export function hasPeek(peek?: () => JSX.Element): boolean {
   return peek != null;
@@ -222,8 +222,8 @@ export function hasPeek(peek?: () => JSX.Element): boolean {
 const OVERSCROLL_BG =
   "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-[50vh] after:bg-chrome after:content-['']";
 
-/** The shadow token, not `shadow-2xl` — `--color-shadow` is a shadow COLOUR
- * (index.css) that goes the OTHER way from black: ~0.18 alpha by day, ~0.7 at
+/** The shadow token, not `shadow-2xl` — `--color-shadow` is a shadow colour
+ * (index.css) that goes the other way from black: ~0.18 alpha by day, ~0.7 at
  * night, so the drawer's edge survives the night palette that most needs it. */
 const SHEET_SHADOW = "0 10px 40px var(--color-shadow)";
 
@@ -253,8 +253,10 @@ const GrabPill: Component = () => (
   <div aria-hidden="true" class="mx-auto h-1 w-10 rounded-full bg-fg-3/40" />
 );
 
-/** `edge-drawer` — a non-modal Kobalte side sheet beside a chart the mariner
- * is still reading. Mouse-first; deliberately no finger-tracking drag. */
+/**
+ * `edge-drawer` — a non-modal Kobalte side sheet beside a chart the mariner is
+ * still reading. Mouse-first; no finger-tracking drag.
+ */
 const EdgeDrawer: Component<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -501,7 +503,7 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
     return `${resting()}px`;
   };
 
-  // The chart dims as a MODAL sheet covers it, and un-dims 1:1 as it is dragged
+  // The chart dims as a modal sheet covers it, and un-dims 1:1 as it is dragged
   // down — a live tie between the surface and what it hides.
   const overlayOpacity = (): number => {
     if (ee.stage() !== "open") return 0;
@@ -557,8 +559,8 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
   });
 
   // The whole floor (grab pill + header/peek) owns the drag outright, not just
-  // the pill, so a thumb anywhere on it drags (#NO-PULL-REFRESH). Interactive
-  // controls inside tag `data-no-drag` to tap instead (../gesture.ts `begin`).
+  // the pill, so a thumb anywhere on it drags. Interactive controls inside tag
+  // `data-no-drag` to tap instead (../gesture.ts `begin`).
   const Body: Component = () => (
     <>
       <div
@@ -598,9 +600,9 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
       fallback={
         <Show when={ee.rendered()}>
           <div
-            // Tagged so the chart can MEASURE coverage (measureObscured,
-            // shared by the info marker and weather/measure crosshairs) —
-            // queryable exactly like `[data-nav-band]`.
+            // Tagged so the chart can measure coverage (measureObscured, shared
+            // by the info marker and crosshairs) — queryable exactly like
+            // `[data-nav-band]`.
             data-sheet-panel
             ref={(el) => {
               contentEl = el;
@@ -641,7 +643,7 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
             // Same tag as the non-modal branch: whichever renders is the sheet
             // the chart must measure (measureObscured).
             data-sheet-panel
-            // The mount point for overlays opened from INSIDE this sheet
+            // The mount point for overlays opened from inside this sheet
             // (see `modalSheetMount`).
             data-sheet-modal
             ref={(el) => (contentEl = el)}
@@ -659,7 +661,7 @@ const PhoneSheet: Component<PhoneSheetProps> = (props) => {
 };
 
 /** `floating-card` — a corner annotation. Fades and scales up from ~0.97 to 1
- * on the way in and back on the way out, the SAME feel as the command palette
+ * on the way in and back on the way out, the same feel as the command palette
  * (chrome/CommandPalette.tsx), so a summoned desktop surface never just pops. */
 const FloatingCard: Component<{ open: boolean; class?: string; children: JSX.Element }> = (
   props,
@@ -759,13 +761,15 @@ export interface SheetProps {
    *  swipe away; task sheets floor at peek and exit only via their own control,
    *  so a stray flick never eats a draft. */
   dismissable?: boolean;
-  /** May the sheet rubber-band ABOVE fully-open? Defaults to `dismissable`. A
+  /** May the sheet rubber-band above fully-open? Defaults to `dismissable`. A
    *  floor-at-peek task sheet passes `false` so an upward flick cannot lift a
    *  `bottom-0` sheet off the floor and expose the rail beneath it. */
   overdragAbove?: boolean;
-  /** Always-visible content below the grab strip, as a render THUNK so
-   *  testing its presence ({@link hasPeek}) never instantiates it (#RT-PEEK).
-   *  When `detents` is omitted its measured height derives the peek detent. */
+  /**
+   * Always-visible content below the grab strip, as a render thunk so testing
+   * its presence ({@link hasPeek}) never instantiates it. When `detents` is
+   * omitted its measured height derives the peek detent.
+   */
   peek?: () => JSX.Element;
   /** Desktop presentation. Defaults to `none` (phone-only). */
   desktop?: SheetDesktop;

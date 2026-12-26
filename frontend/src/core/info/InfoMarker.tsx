@@ -1,15 +1,15 @@
-// "This one, here": magenta+halo, not a taste — S-52 reserves magenta for
-// pointing something out (not depicting it), never red, which means
-// *danger* here. A ring, not a pin, so the tapped object stays visible.
+// The ring around the selected object. S-52 reserves magenta for pointing
+// something out; red would mean danger. A ring, not a pin, so the tapped object
+// stays visible.
 
 import { type Accessor, type Component } from "solid-js";
 import type { InfoMarkerModel } from "./marker";
 import { MapMarker, type MapMarkerMap } from "../map/MapMarker";
 import { MARKER_HALO, markerMagenta, type Palette } from "../style/colors";
 
-// Placement is MapMarker's job; this only draws the ring, following the
-// model's live `lngLat`. `palette` is read live so the ring stays the
-// ACTIVE theme's CHMGD — same token as the selection wash (./highlight.ts).
+// Placement is MapMarker's job; this only draws the ring, following the model's
+// live `lngLat`. `palette` is read live so the ring uses the active theme's
+// CHMGD, the same token as the selection wash (./highlight.ts).
 const InfoMarker: Component<{
   map: MapMarkerMap;
   model: InfoMarkerModel;

@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The anchor watch as SignalK's anchoralarm plugin reports it. Own-ship,
-read-only: the plugin is the watcher (anchor.md Q1); mivnav only shows it.
+"""The anchor watch as SignalK's anchoralarm plugin reports it. Own-ship, read-only:
+the plugin is the watcher, mivnav only shows it.
 
-Source-filtered on purpose. ``signalk-nmea2000-emitter-cannon`` writes its
-own copy of the anchor alarm back onto ``notifications.navigation.anchor`` —
-measured on the boat as a stale ``emergency`` beside the plugin's live
-``normal``. Latest-delta-wins would show that echo as the current state, so
-only updates whose ``$source`` is the plugin are folded in.
+Only updates whose ``$source`` is the plugin are folded in.
+``signalk-nmea2000-emitter-cannon`` writes its own copy of the alarm onto
+``notifications.navigation.anchor``, and a stale copy must not replace the plugin's
+live state.
 """
 
 from __future__ import annotations
@@ -27,23 +26,21 @@ _DEG = 180.0 / math.pi
 #: source: it is boat configuration, not the plugin's output.
 FROM_BOW_PATH = "sensors.gps.fromBow"
 
-#: The swing track: one own-ship fix per this many seconds while anchored,
-#: for this long. Kept HERE, on the always-on server — the plugin's own
-#: track is behind an admin-only route (signalk-server makes every plugin
-#: route admin unless the plugin opts it down, and anchoralarm 2.0.1 does
-#: not), and the History API's track collapses a stay at anchor to a point
-#: by design (track.geometry.collapse_stays).
+#: The swing track: one own-ship fix per this many seconds while anchored, for this
+#: long. Kept here because the plugin's own track is behind an admin-only route, and
+#: the History API's track collapses a stay at anchor to a point
+#: (track.geometry.collapse_stays).
 TRACK_EVERY_S = 10.0
 TRACK_MAX = int(24 * 3600 / TRACK_EVERY_S)
 
-#: While it watches, the plugin answers every own-ship fix. Fixes for this
-#: long on a new connection without a word from it mean it watches nothing:
-#: after a restart it resumes an armed anchor and says nothing of any other
-#: (raised, or down with no radius yet — measured, anchoralarm 2.0.1).
+#: While it watches, the plugin answers every own-ship fix. Fixes for this long on a
+#: new connection without a word from it mean it watches nothing: after a restart it
+#: resumes an armed anchor and says nothing of any other (raised, or down with no
+#: radius yet; anchoralarm 2.0.1).
 SILENT_AFTER_S = 15.0
-#: The plugin also says "raised" when SignalK shuts down, half a second
-#: before the connection closes (measured). A raise is one only once the
-#: connection has outlived it by this long.
+#: The plugin also says "raised" when SignalK shuts down, half a second before the
+#: connection closes. A raise is one only once the connection has outlived it by
+#: this long.
 RAISE_SETTLES_S = 5.0
 
 
@@ -289,7 +286,7 @@ class AnchorState:
                 self.radius_reports += 1
             return
         # `navigation.anchor` delivered whole, as an object. Not the
-        # notification: its value IS an object and is matched above.
+        # notification: its value is an object and is matched above.
         if isinstance(value, dict) and depth < _MAX_DEPTH:
             for key, child in value.items():
                 if isinstance(key, str):

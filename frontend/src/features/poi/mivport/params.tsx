@@ -10,7 +10,7 @@ import { Toggle } from "../../../core/ui/Controls";
  * switch to another source. */
 export const MIVPORT_PARAM_KEYS = ["download_photos"] as const;
 
-/** Backend default: on — every place photo is kept on the boat. */
+/** Backend default: on, every place photo is kept on the server. */
 export function downloadPhotosOf(value: Record<string, unknown>): boolean {
   return typeof value.download_photos === "boolean" ? value.download_photos : true;
 }

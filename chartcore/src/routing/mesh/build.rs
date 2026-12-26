@@ -1,8 +1,9 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Tagged polygons → the triangle mesh. Minutes on a Pi for a national set,
-//! run in the backend's build process, never on a request.
+//! Tagged polygons → the triangle mesh. Takes minutes for a national set on a
+//! Raspberry Pi, so it runs in the backend's build process, never on a
+//! request.
 
 use std::collections::HashMap;
 

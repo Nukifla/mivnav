@@ -1,12 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The SignalK v1 device access-request API, faked on a real loopback port.
 
-Real HTTP, for the same reason :mod:`tests.fake_autopilot` uses real
-sockets: what can actually be wrong is the request — the paths, the body
-shape (``clientId``/``description``), the two-step PENDING→COMPLETED
-protocol — and a mock at the client's seam would only assert our own
-beliefs back at us. This serves the two routes over TCP and records what
-arrived.
+Real HTTP, because what can be wrong is the request: the paths, the body shape
+(``clientId``/``description``), the two-step PENDING→COMPLETED protocol. This serves the
+two routes over TCP and records what arrived.
 
 Faithful to the flow signalk-server implements:
 
@@ -17,8 +14,7 @@ Faithful to the flow signalk-server implements:
   ``{"state": "COMPLETED", "statusCode": 200, "accessRequest": {...}}``.
 
 A human approving in the SignalK admin is modelled by the test calling
-``approve``/``deny`` between two polls — which is exactly the PENDING→…
-transition the frontend polls across.
+``approve``/``deny`` between two polls.
 """
 
 from __future__ import annotations

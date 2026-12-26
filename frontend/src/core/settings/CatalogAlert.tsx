@@ -5,13 +5,13 @@ import { Button } from "../ui/Button";
 import { describeFetchError, faultHint } from "../splash";
 
 // The one on-chart signal that the chart is missing (the sidebar hides this
-// otherwise). Amber not red (red is reserved for real alarms), shown only
-// when no chart at all — a stale-but-present chart stays silent.
-// See docs/architecture/catalog-alert.md.
+// otherwise). Amber not red (red is reserved for real alarms), shown only when
+// no chart at all — a stale-but-present chart stays silent.
 
-/** Pure decision behind the component, extracted so it's testable without a
- * DOM. `"empty"` requires `!error`, so error wins over empty by
- * construction. See docs/architecture/catalog-alert.md for the three states. */
+/**
+ * Pure decision behind the component, extracted so it's testable without a DOM.
+ * `"empty"` requires `!error`, so error wins over empty by construction.
+ */
 export type CatalogSignpost = "error" | "empty" | "none";
 
 export function catalogSignpost(s: {
@@ -61,9 +61,9 @@ const CatalogAlert: Component<{
       </div>
     </Show>
 
-    {/* First-run signpost: quiet and neutral, no Retry — nothing to retry,
-        the mariner installs a chart. Deliberately distinct from the fault
-        box above so failure and empty folder never read as the same thing. */}
+    {/* First-run signpost: quiet and neutral, no Retry — nothing to retry, the
+        mariner installs a chart. Kept distinct from the fault box above so
+        failure and empty folder never read as the same thing. */}
     <Show when={signpost() === "empty"}>
       <div
         role="status"

@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """SPAFiles: the SPA/static-asset serving class (mivnav.api.spa) app.py mounts at "/" in
-production (served_app). Exercised directly against a temp directory rather
-than the real build (frontend/dist doesn't exist in a plain backend checkout,
-which is exactly why `_DIST.is_dir()` gates the real mount)."""
+production (served_app). Exercised against a temp directory, because frontend/dist
+doesn't exist in a plain backend checkout."""
 
 import gzip
 from pathlib import Path

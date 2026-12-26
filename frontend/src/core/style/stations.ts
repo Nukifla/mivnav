@@ -1,7 +1,6 @@
-// Pilot, signal, rescue and radio-station point facilities — PILBOP,
-// RSCSTA, SISTAT, SISTAW, RDOCAL, RDOSTA. None calls a CS procedure.
-// See docs/architecture/stations-layer.md for per-class reasoning and the
-// RDOCAL VHF-circle pivot math / double-label bug history.
+// Pilot, signal, rescue and radio stations: PILBOP, RSCSTA, SISTAT, SISTAW,
+// RDOCAL, RDOSTA. None calls a CS procedure. S57Object.cpp is an ochartsng
+// (GPLv2) file.
 
 import type { ExpressionSpecification } from "maplibre-gl";
 import { line, point, PRIO, TEXT_FONT, type AddLayer } from "./expr";
@@ -9,25 +8,28 @@ import { noIcon } from "./aidsHazards";
 import { haloPaint, paletteColors } from "./colors";
 import type { ChartSettings } from "./settings";
 
-/** Point-only classes with a constant symbol and no text. RDOSTA is
- * deliberately not here — see docs/architecture/stations-layer.md — because
- * its DGPS variant needs a text label to stay distinguishable. */
+/**
+ * Point-only classes with a constant symbol and no text. RDOSTA is not here
+ * because its DGPS variant needs a text label to stay distinguishable.
+ */
 const SIMPLE_POINT_CLASSES = ["RSCSTA", "SISTAT", "SISTAW"] as const;
 
-// RDOCAL VHF channel: no icon offset needed, symbol pivot (8,20) is the
-// circle centre. See docs/architecture/stations-layer.md for the math.
+// RDOCAL VHF channel: no text offset needed, since the symbol's pivot (8,20) is
+// the circle centre.
 
 /** Fits with room to spare inside the circle at up to {@link CHANNEL_MAX_CHARS} glyphs. */
 const CHANNEL_TEXT_SIZE = 13;
 
-/** Longest COMCHA that still fits inside the ring (see
- * {@link CHANNEL_TEXT_SIZE}); longer values draw no number, but remain
- * visible on the info panel (`core/info/s57.ts`). */
+/**
+ * Longest COMCHA that still fits inside the ring (see {@link
+ * CHANNEL_TEXT_SIZE}); longer values draw no number, but remain visible in the
+ * info panel (`core/info/s57.ts`).
+ */
 const CHANNEL_MAX_CHARS = 3;
 
 /**
- * The channel string to draw. A COMCHA can arrive as a list (`"[16]"`); see
- * docs/architecture/stations-layer.md for the double-label bug this guards.
+ * The channel string to draw. A COMCHA can arrive as a list (`"[16]"`), so the
+ * brackets are stripped.
  */
 const COMCHA: ExpressionSpecification = ["to-string", ["get", "COMCHA"]];
 const channelText: ExpressionSpecification = [
@@ -87,9 +89,8 @@ export function stationsSymbolLayers(
     paint: { "text-color": C.CHBLK, ...haloPaint(settings.palette) },
   });
 
-  // PILBOP: the symbol alone. The S-52 row's `TE('Plt %s','OBJNAM',…)` label
-  // is deliberately not drawn (jt qqmoqkul), so chartcore bakes no `txt` for
-  // this class and there is nothing here for a text-field to coalesce.
+  // PILBOP: the symbol alone. The S-52 row's `TE('Plt %s','OBJNAM',…)` label is
+  // deliberately not drawn, and chartcore bakes no `txt` for this class.
   add(PRIO.SYM_STATIONS, "PILBOP", {
     id: `${source}-pilbop-pt-sym`,
     type: "symbol",
@@ -130,8 +131,8 @@ export function stationsSymbolLayers(
     },
     paint: { "text-color": C.CHMGD }, // matches the open magenta ring it sits in
   });
-  // Same icon+txt facts as the Point layer, placed at the line midpoint —
-  // cablesPipelines.ts's `symbol-placement: "line-center"` technique.
+  // Same icon+txt facts as the Point layer, placed at the line midpoint like
+  // cablesPipelines.ts's `symbol-placement: "line-center"`.
   add(PRIO.SYM_STATIONS, "RDOCAL", {
     id: `${source}-rdocal-line-sym`,
     type: "symbol",

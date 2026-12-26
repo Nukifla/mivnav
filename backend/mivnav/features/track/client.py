@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The vessel's past positions, over SignalK's History API. Written without
-a running box to test against — **unverified against this boat's server**,
-why the feature stays in `testing`. See docs/architecture/signalk-history-api.md.
-"""
+"""The vessel's past positions, over SignalK's History API."""
 
 from __future__ import annotations
 
@@ -17,23 +14,20 @@ from mivnav.features.track.geometry import Fix
 
 log = logging.getLogger(__name__)
 
-#: Object-valued (``{latitude, longitude}``), so the server's path parser
-#: defaults its aggregate to ``first`` rather than ``average`` — relied on
-#: rather than named. See docs/architecture/signalk-history-api.md.
+#: Object-valued (``{latitude, longitude}``), so the server defaults its aggregate
+#: to ``first``, not ``average``.
 POSITION_PATH = "navigation.position"
 
-#: Asked alongside positions on fine queries, to drop fixes the receiver
-#: itself reports as poor. Measured on the boat: good fixes HDOP ~0.9 with
-#: ~10 satellites (at sea and on the hard alike); fixes from inside a boat
-#: hall HDOP 2.3-4.0 with 3.5-4.5 satellites, scattered 100-300 m. The
-#: thresholds below dropped 0.1% of a sailing day and 15-45% of the hall
-#: days. A null (receiver does not report it) is unknown, not bad: kept.
+#: Asked alongside positions on fine queries, to drop fixes the receiver itself
+#: reports as poor. A good fix has an HDOP near 1 with about 10 satellites; under a
+#: roof it is 2.3-4 with 3.5-4.5 (averaged) and the position scatters by 100-300 m.
+#: The thresholds below drop many of those, and about 0.1% of a day under way. A
+#: null (not reported) is kept.
 QUALITY_PATHS = ("navigation.gnss.horizontalDilution", "navigation.gnss.satellites")
 MAX_HDOP = 3.0
 MIN_SATELLITES = 5
 
-#: ``vessels.self``. Sent explicitly (not left to the server default) since
-#: this decides *whose* track is drawn.
+#: ``vessels.self``. Sent explicitly, since this decides whose track is drawn.
 SELF_CONTEXT = "vessels.self"
 
 #: Longer than the autopilot's 4s budget on purpose: a database query over
@@ -71,8 +65,9 @@ class TrackUnreachable(TrackError):
 
 
 class TrackRefused(TrackError):
-    """The server rejected the query itself (HTTP 400) — ours to fix, not
-    the user's; surfaced verbatim so the message names the parameter."""
+    """The server rejected the query itself (HTTP 400) — our bug; passed on as is, so
+    the message names the parameter.
+    """
 
 
 @dataclass(frozen=True)
@@ -120,9 +115,9 @@ class TrackClient:
         return self._provider
 
     def providers(self) -> list[HistoryProvider]:
-        """The history providers this box has registered, from
-        ``GET …/history/_providers`` — ``{id: {isDefault}}`` on
-        signalk-server 2.34 (measured on the boat, 2026-10-28)."""
+        """The history providers this SignalK server has registered, from ``GET
+        …/history/_providers``: ``{id: {isDefault}}`` on signalk-server 2.34.
+        """
         payload = self._get("_providers", {})
         if not isinstance(payload, dict):
             raise TrackRefused("the SignalK server's provider list was not an object")
@@ -140,16 +135,16 @@ class TrackClient:
         context: str = SELF_CONTEXT,
         quality: bool = True,
     ) -> list[Fix]:
-        """Own-vessel fixes in ``[start, end)``, oldest first, one per
-        ``resolution_s`` bucket (the server's own ``first`` aggregate for
-        positions). Rows with ``null`` position are dropped, and so are rows
-        outside the window — the API's range is inclusive at both ends.
-        ``context`` names an earlier identity of this boat (see
-        :mod:`mivnav.features.track.config`); the default is the current one.
-        ``quality`` also asks for the receiver's HDOP and satellite count and
-        drops poor fixes (see :data:`MAX_HDOP`); coarse probes, where an
-        averaged HDOP means nothing, pass ``False``. Asks :attr:`provider`
-        by name when one is set."""
+        """Own-vessel fixes in ``[start, end)``, oldest first, one per ``resolution_s``
+        bucket (the server's own ``first`` aggregate for positions). Rows with
+        ``null`` position are dropped, and so are rows outside the window — the
+        API's range is inclusive at both ends. ``context`` names an earlier identity
+        of the vessel (see :mod:`mivnav.features.track.config`); the default is the
+        current one. ``quality`` also asks for the receiver's HDOP and satellite
+        count and drops poor fixes (see :data:`MAX_HDOP`); coarse probes, where an
+        averaged HDOP means nothing, pass ``False``. Asks :attr:`provider` by name
+        when one is set.
+        """
         params = {
             "context": context,
             "paths": ",".join((POSITION_PATH, *QUALITY_PATHS)) if quality else POSITION_PATH,
@@ -178,8 +173,8 @@ class TrackClient:
                 "SignalK is disabled in this server's configuration, so there "
                 "is no history to read the vessel's track from"
             )
-        # Sent when we have one; whether a read needs it is the server's own
-        # policy (the boat's `readOnlyAccess: true` lets it through anonymously).
+        # Sent when we have one; whether a read needs it is the server's policy
+        # (with `readOnlyAccess: true` it does not).
         headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
         url = f"{self._base_url}/{route}"
         try:

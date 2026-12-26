@@ -19,10 +19,9 @@ import { planRouteMetrics, type RoutesModel } from "./index";
 import { formatRange } from "../../core/format";
 import { downloadGpx } from "./download";
 
-// The surface that makes a saved-but-inactive route reachable: open one back
-// into the editor, save its return passage as a copy, export it as GPX, or
-// delete it; and the way routes come IN — New, Import GPX, From track. Before this,
-// `routesClient.routes()` held every saved route but nothing listed them.
+// The saved routes: open one in the editor, save its return passage as a copy,
+// export it as GPX, or delete it; and the way routes come in: New, Import GPX,
+// From track.
 
 export interface RouteListProps {
   open: boolean;

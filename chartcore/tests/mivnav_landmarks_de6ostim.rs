@@ -1,35 +1,14 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §14's ALT landmark / lower-bound tables, proven on a REAL chart cell.
+//! Landmark lower-bound tables on a real chart cell, `backend/data/fnc/DE6OSTIM.S57`:
 //!
-//! `mivnav::landmarks`' own unit tests establish the algebra on tiny
-//! hand-built graphs; this file establishes the two things only real data
-//! can:
-//!
-//! 1. **The bound is admissible on real topology.** For every pair among
-//!    the three known-good points on `DE6OSTIM.S57`,
-//!    `BandLandmarks::lower_bound_mm` is never greater than the real
-//!    `topology_route` cost between the same tiles, in both travel
-//!    directions — the end-to-end check on the whole "reduced weights are
-//!    a lower bound, triangle inequality does the rest" argument in that
-//!    module's docs.
-//!
-//! 2. **The symmetry the bound leans on actually holds.**
-//!    `lower_bound_mm` takes the absolute anchor-distance difference,
-//!    which is only valid because `detect_portals` emits every seam as a
-//!    bidirectional pair with an identical `lower_bound_cost_mm`. That is
-//!    an invariant of `detect_portals`, not of `landmarks`, so it is
-//!    guarded here against real chart geometry.
-//!
-//! Plus the persistence round trip: a built table survives publish →
-//! re-open byte for byte, and an artifact written without the section
-//! loads with an empty table rather than an error (the same
-//! absence-is-not-staleness rule `HazardRings`/`Semantics` follow).
-//!
-//! Fixture and query points are the same `backend/data/fnc/DE6OSTIM.S57`
-//! and `CHANNEL_NORTH`/`CHANNEL_SOUTH`/`BASIN` every other `mivnav_*`
-//! integration test in this directory uses.
+//! 1. `BandLandmarks::lower_bound_mm` is never greater than the `topology_route` cost
+//!    between the same tiles, in both directions.
+//! 2. `detect_portals` emits every seam as a bidirectional pair with an identical
+//!    `lower_bound_cost_mm`, which the bound relies on.
+//! 3. A built table survives publishing and re-opening, and an artifact without the
+//!    section loads with an empty table rather than an error.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -159,9 +138,7 @@ fn every_band_table_is_structurally_sound() {
 
 #[test]
 fn the_build_is_deterministic() {
-    // Farthest-point sampling and the per-anchor Dijkstra are pure
-    // functions of the portal set; a second build of the identical input
-    // must produce byte-identical tables.
+    // A second build of the same input must produce byte-identical tables.
     let a = build_artifact(&[cell().clone()], region_extent(), CatzocMode::Off);
     let b = build_artifact(&[cell().clone()], region_extent(), CatzocMode::Off);
     for (x, y) in a.bands.iter().zip(&b.bands) {
@@ -211,9 +188,8 @@ fn the_bound_never_exceeds_the_real_topology_cost() {
         ("BASIN", snap_tile(art, BASIN)),
     ];
 
-    // The ALT bound is on the TOPOLOGY route cost (tile-centre graph),
-    // which is exactly what `topology_route` returns — an apples-to-
-    // apples comparison. It is NOT a bound on the fine grid route.
+    // The bound is on the topology route cost, which is what `topology_route` returns,
+    // not on the fine grid route.
     let mut checked_a_real_route = false;
     for &(sn, s) in &points {
         for &(gn, g) in &points {
@@ -262,8 +238,7 @@ fn tables_survive_the_publish_round_trip() {
             want.tag.band_index
         );
     }
-    // Sanity: at least one band actually carries a non-empty table, so
-    // the round trip is not vacuously comparing ten empty structs.
+    // At least one band must carry a non-empty table, so the round trip is not vacuous.
     assert!(
         art.bands.iter().any(|b| !b.landmarks.is_empty()),
         "the fixture built no landmark tables at all"

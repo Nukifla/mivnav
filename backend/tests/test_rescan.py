@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The shared rescan registry (A1): id-keyed, sequence/token reuse, drop-if-gone,
-rate-limited, invalidate-able. Proven twice — once against a tiny synthetic
-subclass that isolates the mechanics, once against the real PMTiles ``ChartStore``
-that gained the rate-limit + ``invalidate`` in this chunk."""
+"""The shared rescan registry: id-keyed, sequence/token reuse, drop-if-gone,
+rate-limited, invalidate-able. Tested against a small synthetic subclass that isolates
+the mechanics, and against the PMTiles ``ChartStore``."""
 
 import os
 from pathlib import Path
@@ -92,7 +91,7 @@ def test_rate_limit_throttles_but_invalidate_bypasses():
     assert reg.builds == ["a", "a"]
 
 
-# ---- the real PMTiles store, exercising what it GAINED --------------------
+# ---- the real PMTiles store, sequence and rate limit ----------------------
 
 
 @pytest.fixture
@@ -123,7 +122,7 @@ def test_chartstore_rate_limit_defers_out_of_band_reingest(pmtiles_bytes, tmp_pa
     _bump_mtime(src)
     assert store.get(SET_ID).sequence == seq  # rate-limited: not yet seen
 
-    store.invalidate()  # the explicit escape hatch PMTiles gained in A1
+    store.invalidate()
     assert store.get(SET_ID).sequence != seq
 
 

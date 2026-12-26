@@ -10,9 +10,9 @@
 //! from the M_COVR features, so it is in there too.) The cell's edition and
 //! update numbers, LNAM links and group are left out: no tile byte reads them.
 //!
-//! Two cells with equal digests must cut identical tiles, so **anything new
-//! the tiler reads from the model has to be hashed here**. The safe mistake is
-//! hashing too much, which only re-renders tiles that did not need it.
+//! Two cells with equal digests must cut identical tiles, so anything new the
+//! tiler reads from the model has to be hashed here. Hashing too much is safe:
+//! it only re-renders tiles that did not need it.
 
 use chacha20poly1305::aead::{AeadInOut, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};

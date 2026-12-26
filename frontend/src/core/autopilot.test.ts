@@ -1,17 +1,13 @@
 /**
- * The autopilot COMMAND client — the write half that steers the boat.
+ * The autopilot command client, the write half that steers the boat. Tested
+ * without a socket or a clock:
  *
- * Two things are load-bearing and tested directly here, without a socket or a
- * clock:
+ * 1. The status→outcome mapping is the safety contract. 200 "it happened", 502
+ * "it did not happen", 503 "cannot command", 400/404 "the pilot said no,
+ * verbatim" must never collapse into one another.
  *
- *  1. The status→outcome mapping IS the safety contract. 200 "it happened",
- *     502 "it did NOT happen", 503 "cannot command", 400/404 "the pilot said
- *     no, verbatim" must never collapse into one another. A helmsman's
- *     disengage depends on the difference.
- *
- *  2. Hold-to-engage fires only after an unbroken 600 ms and abort sends
- *     NOTHING. The timing is injected so the decision — fire vs abort — is
- *     asserted deterministically.
+ * 2. Hold-to-engage fires only after an unbroken 600 ms, and abort sends
+ * nothing. The timing is injected.
  *
  * NB: needs `--conditions=browser` like the other Solid tests (see the `test`
  * script); the signals below are vacuous under the SSR build.
@@ -65,21 +61,21 @@ describe("classifyStatus — the safety contract", () => {
     expect(classifyStatus(503)).toBe("unavailable");
     expect(classifyStatus(400)).toBe("refused");
     expect(classifyStatus(404)).toBe("refused");
-    // Anything else — 422 our own validation, 500 — is an honest "error", never
-    // softened into success.
+    // Anything else (422 our own validation, 500) is an "error", never softened
+    // into success.
     expect(classifyStatus(422)).toBe("error");
     expect(classifyStatus(500)).toBe("error");
   });
 });
 
 describe("createAutopilotClient — outcomes", () => {
-  test("200 is ok — the device COMPLETED", async () => {
+  test("200 is ok — the device completed", async () => {
     const { fetch } = fakeFetch([{ status: 200, body: { state: "COMPLETED" } }]);
     const out = await createAutopilotClient({ fetch }).disengage();
     expect(out.status).toBe("ok");
   });
 
-  test("502 is unreachable and says it did NOT happen", async () => {
+  test("502 is unreachable and says it did not happen", async () => {
     const { fetch } = fakeFetch([{ status: 502, body: { detail: "box did not answer" } }]);
     const out = await createAutopilotClient({ fetch }).engage();
     expect(out.status).toBe("unreachable");
@@ -95,7 +91,7 @@ describe("createAutopilotClient — outcomes", () => {
     expect((out as Extract<ApOutcome, { status: "unavailable" }>).message).toBe("SignalK disabled");
   });
 
-  test("400/404 is refused, message passed through VERBATIM", async () => {
+  test("400/404 is refused, message passed through verbatim", async () => {
     const { fetch: f400 } = fakeFetch([{ status: 400, body: { detail: "not in a wind mode" } }]);
     const refused = await createAutopilotClient({ fetch: f400 }).tack("port");
     expect(refused.status).toBe("refused");
@@ -160,14 +156,12 @@ describe("createAutopilotClient — wire shapes", () => {
   });
 });
 
-describe("createAutopilotController — ±° accumulate an ABSOLUTE target", () => {
-  // A client that records both the ABSOLUTE `setTarget` PUTs (what we now send)
-  // and any RELATIVE `adjustTarget` PUTs (the superseded path — should stay
-  // empty). The helmsman's bug: deliberate consecutive relative adjusts RACE on
-  // the pilot side and are lost, so four "+1" taps move the target ~1°. Sending
-  // the full absolute target each time makes last-write-wins converge, so the
-  // assertions are about the LAST `setTarget` carrying the fully-accumulated
-  // value — and about accumulating from `intended`, not the laggy confirmed one.
+describe("createAutopilotController — ±° accumulate an absolute target", () => {
+  // Records both the absolute `setTarget` PUTs (what we send) and any relative
+  // `adjustTarget` PUTs (should stay empty). Consecutive relative adjusts race
+  // on the pilot side and get lost; sending the full absolute target makes
+  // last-write-wins converge. So the assertions are about the last `setTarget`,
+  // accumulated from `intended`, not from the lagging confirmed target.
   const ok: ApOutcome = { status: "ok" };
   function recordingClient() {
     const setTargetCalls: number[] = [];
@@ -220,13 +214,12 @@ describe("createAutopilotController — ±° accumulate an ABSOLUTE target", () 
     };
   }
 
-  test("THE BUG: four +1 presses spaced beyond the window accumulate to base+4", async () =>
+  test("four +1 presses spaced beyond the window accumulate to base+4", async () =>
     await createRoot(async (dispose) => {
       const { client, setTargetCalls, adjustCalls } = recordingClient();
       const t = timerHarness();
-      // The confirmed target LAGS at 130 the whole time — the device has not
-      // echoed any of our presses back yet (exactly the racing/laggy world the
-      // bug lives in).
+      // The confirmed target lags at 130 the whole time: the device has not
+      // echoed any of our presses back yet.
       const [confirmed] = createSignal<number | undefined>(130);
       const ctrl = createAutopilotController({
         client,
@@ -241,10 +234,10 @@ describe("createAutopilotController — ±° accumulate an ABSOLUTE target", () 
         t.fire();
         await p;
       }
-      // Absolute values, accumulating: 131, 132, 133, 134. The LAST carries the
-      // fully-accumulated target — base+4 — which is the whole point.
+      // Absolute values, accumulating: the last carries the full target,
+      // base+4.
       expect(setTargetCalls).toEqual([131, 132, 133, 134]);
-      expect(setTargetCalls.at(-1)).toBe(134); // base+4, NOT base+1
+      expect(setTargetCalls.at(-1)).toBe(134); // base+4, not base+1
       // The superseded relative path is never used.
       expect(adjustCalls).toEqual([]);
       dispose();
@@ -269,7 +262,7 @@ describe("createAutopilotController — ±° accumulate an ABSOLUTE target", () 
         t.fire();
         await p;
       }
-      expect(setTargetCalls).toEqual([131, 132, 133]); // NOT [131,131,131]
+      expect(setTargetCalls).toEqual([131, 132, 133]); // Not [131,131,131]
       dispose();
     }));
 
@@ -309,10 +302,10 @@ describe("createAutopilotController — ±° accumulate an ABSOLUTE target", () 
       t.fire();
       await p1;
       // The device echoes 131 → reconcile clears `intended`. Then the target is
-      // changed EXTERNALLY to 200 (another helm / a mode change).
+      // changed externally to 200 (another helm / a mode change).
       setConfirmed(131); // catches up → intended cleared
       setConfirmed(200); // external change
-      // The next press must re-base on 200 (→ 201), NOT on the stale 131 (→ 132).
+      // The next press must re-base on 200 (→ 201), not on the stale 131 (→ 132).
       const p2 = ctrl.adjust(1);
       t.fire();
       await p2;
@@ -342,7 +335,7 @@ describe("createAutopilotController — ±° accumulate an ABSOLUTE target", () 
       dispose();
     }));
 
-  test("a burst inside one window coalesces to ONE setTarget of the sum", async () =>
+  test("a burst inside one window coalesces to one setTarget of the sum", async () =>
     await createRoot(async (dispose) => {
       const { client, setTargetCalls } = recordingClient();
       const t = timerHarness();
@@ -357,7 +350,7 @@ describe("createAutopilotController — ±° accumulate an ABSOLUTE target", () 
       void ctrl.adjust(1);
       const p = ctrl.adjust(10); // second press inside the same window
       // Nothing sent yet; the pending feedback already reflects the accumulated
-      // absolute target it is HEADING to.
+      // absolute target it is heading to.
       expect(setTargetCalls.length).toBe(0);
       expect(ctrl.feedback()).toEqual({ label: "→ 141°", kind: "pending" });
       t.fire();
@@ -434,7 +427,7 @@ describe("createHoldToFire — deliberate 600 ms, release aborts", () => {
       dispose();
     }));
 
-  test("releasing before the timer aborts and sends NOTHING", () =>
+  test("releasing before the timer aborts and sends nothing", () =>
     createRoot((dispose) => {
       const h = harness();
       h.hold.start();

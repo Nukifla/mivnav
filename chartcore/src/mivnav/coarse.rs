@@ -1,41 +1,17 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Turning a found [`TopologyRoute`] into a coarse world-space polyline
-//! the backend can drive a LEG-BY-LEG fine search along.
+//! Turns a found [`TopologyRoute`] into a coarse world-space polyline the backend can
+//! run the fine search along, leg by leg.
 //!
-//! # Why this exists
+//! The fine search derives its grid resolution from all the cells it is given, so it
+//! cannot be handed a corridor-scoped slice ([`super::query::corridor_scope_extent`]).
+//! Instead the portal graph finds a coarse route over the whole chart set and each short
+//! leg gets its own fine search with its own cells. The backend does the per-leg
+//! composition (`mivnav.features.routing.routes._stitch_mivnav_coarse_route`).
 //!
-//! [`super::query`]'s own docs spell out the conservative call this module
-//! works around: you cannot hand `routing::artifact`'s fine search a
-//! corridor-scoped cell slice from outside that module, because
-//! `routing::artifact::constraints::build` derives two region-global
-//! scalars (finest `compilation_scale`, coarsest `catzoc_horizontal_m`)
-//! over whatever slice it gets, so dropping a distant cell can move the
-//! grid's resolution rung and change the route
-//! ([`super::query::corridor_scope_extent`]'s counterexample test). That
-//! closes the "one big fine search, scoped to a topology corridor" path.
-//!
-//! It does NOT close the *hierarchical* path: let the portal graph
-//! produce a coarse polyline over the WHOLE chart set (no ±50 km
-//! straight-line corridor cap — that cap is `routing::raster`'s, and the
-//! portal graph search in [`super::query::topology_route_graced`] has no
-//! such limit), then run the existing fine search between each pair of
-//! consecutive coarse points. Every such leg is short, so its own honest
-//! candidate-cell slice is small and the region-global-scalar problem
-//! never bites — each leg genuinely is a local route. This is the same
-//! shape the backend's `_stitch_macro_route` already uses for the
-//! `raster` algorithm, driven there by `routing::raster::macro_route`
-//! instead of this portal graph.
-//!
-//! This module is the seam between the two halves: [`coarse_polyline`]
-//! extracts the polyline; the backend
-//! (`mivnav.features.routing.routes._stitch_mivnav_coarse_route`) does
-//! the per-leg composition. Nothing here looks at a real depth sounding
-//! or hazard ring — it is pure geometry over the artifact's own tile
-//! lattice and portal list, exactly as loose as [`super::query::
-//! corridor_extent`] is and for the same reason (§8.4: "the topology is
-//! an acceleration structure and never overrides §5.2 or §16").
+//! This is pure geometry over the tile lattice and portal list; the fine search and its
+//! exact verifier decide what is safe.
 
 use crate::coords::WorldXy;
 use crate::routing::hazards::world_distance_m;
@@ -44,37 +20,19 @@ use super::build::BuiltRegion;
 use super::portals::{portal_crossing_point, Portal};
 use super::query::TopologyRoute;
 
-/// Consecutive coarse points closer than this (real metres) are merged —
-/// the second is dropped. Purely a guard against a DEGENERATE leg the
-/// fine search cannot use (two portal crossings that are effectively the
-/// same point: adjacent tiny tiles, or the same seam corner reached
-/// twice on the way in and out of one tile). It is deliberately small:
-/// a real bend in the route is two portals that are whole tiles apart,
-/// well beyond this, so merging never straightens a turn the per-leg
-/// fine search would then have to re-discover. Not a corridor-shaping
-/// parameter — [`coarse_polyline`] shapes nothing, it only reports where
-/// the portal graph already went.
+/// Consecutive coarse points closer than this (metres) are merged by dropping the
+/// second. It only guards against degenerate legs the fine search cannot use, such as
+/// the same seam corner reached twice; real bends are whole tiles apart.
 pub const MIN_COARSE_LEG_M: f64 = 200.0;
 
-/// The coarse world-space polyline implied by a found [`TopologyRoute`]:
-/// the [`portal_crossing_point`] of each hop, in hop order, with a
-/// consecutive point dropped when it sits within [`MIN_COARSE_LEG_M`] of
-/// the previous kept one.
+/// The coarse polyline of a found [`TopologyRoute`]: the [`portal_crossing_point`] of
+/// each hop in order, dropping a point within [`MIN_COARSE_LEG_M`] of the previous kept
+/// one.
 ///
-/// **INTERIOR points only.** `route`'s own `start_tile`/`goal_tile` are
-/// tile indices, and a topology route's endpoints snap to tile CENTRES
-/// ([`super::query::snap_point`]), not to where the caller's real query
-/// points were — so the caller prepends its own `from` and appends its
-/// own `to`, and re-applies the same near-merge at those two joints.
-///
-/// Empty when `route.hops` is empty — a same-tile "already there" route,
-/// which is a valid answer (the caller's polyline is then just
-/// `[from, to]`), not a failure. A hop whose `portal` index is out of
-/// range for `portals`, or whose two tiles are not edge-adjacent in
-/// `built` (neither can happen for a route this crate's own search
-/// produced against the matching band), is skipped rather than panicked
-/// on — this module tree's standing "a version-skewed or corrupt file
-/// must not panic" rule.
+/// Interior points only: the caller adds its own `from` and `to`, because the route's
+/// endpoints are snapped to tile centres. Empty for a same-tile route, which is a valid
+/// answer. A hop with an out-of-range portal or non-adjacent tiles is skipped, so a
+/// corrupt file cannot cause a panic.
 pub fn coarse_polyline(
     built: &BuiltRegion,
     portals: &[Portal],
@@ -147,11 +105,9 @@ fn with_endpoints(interior: Vec<WorldXy>, from: WorldXy, to: WorldXy) -> Vec<Wor
             out.push(pt);
         }
     }
-    // `to` replaces EVERY trailing interior point within the merge slack
-    // of it — a loop, not a single pop, and symmetric with the leading
-    // joint above: `coarse_polyline` only spaces interior points against
-    // each OTHER, never against `to`, so more than one can sit inside the
-    // slack of the real destination. `out.len() > 1` keeps `from`.
+    // `to` replaces every trailing interior point within the merge distance, hence a
+    // loop: `coarse_polyline` only spaces interior points against each other. `out.len()
+    // > 1` keeps `from`.
     while out.len() > 1 && world_distance_m(*out.last().expect("non-empty"), to) < MIN_COARSE_LEG_M
     {
         out.pop();
@@ -174,23 +130,16 @@ impl<F: Fn(usize) -> bool> CellNavigable for F {
     }
 }
 
-/// Drop every corridor point a straight line can skip: from each kept
-/// point, extend to the farthest following point the straight segment
-/// reaches through `nav` cells only, then continue from there.
+/// Drop every corridor point a straight line can skip: from each kept point, extend to
+/// the farthest following point the straight segment reaches through `nav` cells only.
 /// The first and last point are always kept.
 ///
-/// Why: [`coarse_polyline_with_endpoints`]' interior points are the
-/// portals' tile-edge crossings, so a route stitched through all of them
-/// follows the tile grid (Livø Bredning: due west along one tile edge,
-/// then due south) even where the water is open. After this only the
-/// corners land or a hazard forces are left, and each leg between them
-/// is still the fine search's to verify.
+/// The interior points are tile-edge crossings, so a route stitched through all of them
+/// would follow the tile grid even in open water.
 ///
-/// The segment is sampled every half cell of whichever tile it is in. The
-/// anchor's own cell is not checked (the route is already there), nor the
-/// destination's (it may be a graced snap off a blocked cell); a corner
-/// the line ENDS at must itself pass `nav`, or a corner point sitting in
-/// "may be deep enough" water would drag the fine search through it.
+/// The segment is sampled every half cell. The anchor's own cell is not checked, nor the
+/// destination's (it may be a graced snap off a blocked cell); a corner the line ends at
+/// must itself pass `nav`.
 pub fn straighten_polyline(
     built: &BuiltRegion,
     nav: &impl CellNavigable,
@@ -281,12 +230,9 @@ mod tests {
     const COLS: u16 = 16;
     const ROWS: u16 = 16;
 
-    /// A horizontal strip of `n` identical square tiles anchored near
-    /// 55°N 10°E (so `world_distance_m`'s secant(lat) scaling is
-    /// realistic), tile `k` one tile-width east of tile `k - 1`.
-    /// Edge-adjacent, same rung — enough for [`portal_crossing_point`]'s
-    /// seam geometry, which is all [`coarse_polyline`] leans on. Payload
-    /// columns are left empty: nothing here reads them.
+    /// A horizontal strip of `n` identical square tiles near 55°N 10°E, tile `k` one
+    /// tile-width east of tile `k - 1`. Payload columns are left empty: nothing here
+    /// reads them.
     fn strip(n: u32) -> BuiltRegion {
         let anchor = lat_lon_to_world(55.0, 10.0);
         let tiles = (0..n)
@@ -410,7 +356,7 @@ mod tests {
     #[test]
     fn consecutive_duplicate_crossings_are_merged() {
         let built = strip(3);
-        // Two portals on the SAME seam (0|1) with the IDENTICAL span ->
+        // Two portals on the same seam (0|1) with the identical span ->
         // the identical crossing point -> the second is dropped. hop 2
         // crosses the next seam and is kept.
         let portals = vec![
@@ -470,9 +416,8 @@ mod tests {
 
     #[test]
     fn the_trailing_to_merge_drops_every_interior_point_near_the_destination() {
-        // A dedicated fine-cell region so two SURVIVING interior points
-        // (>= MIN_COARSE_LEG_M apart) can BOTH still sit within the merge
-        // slack of `to` — the asymmetry a single trailing `pop()` missed.
+        // Small cells, so two surviving interior points can both sit within the merge
+        // distance of `to`.
         let anchor = lat_lon_to_world(55.0, 10.0);
         let cw: i32 = 512;
         let rows: u16 = 32;
@@ -496,11 +441,8 @@ mod tests {
             stitch: Vec::new(),
             report: BuildReport::default(),
         };
-        // Two crossings on the one seam, rows 10..14 and 20..24 -> seam
-        // midpoints ~10 rows * 512 ~ 219 m apart (just over the floor, so
-        // both survive `coarse_polyline`). An artificial two-hop route:
-        // it only has to exercise the trailing merge, not be a realistic
-        // topology path.
+        // Two crossings on one seam, ~219 m apart, so both survive `coarse_polyline`. An
+        // artificial route that only exercises the trailing merge.
         let portals = vec![east_portal(0, 0, 10, 14), east_portal(1, 0, 20, 24)];
         let a = portal_crossing_point(&built, &portals[0]).unwrap();
         let b = portal_crossing_point(&built, &portals[1]).unwrap();
@@ -509,7 +451,7 @@ mod tests {
             "both interior points survive"
         );
         // `to` at the seam, midway between the two crossings: within the
-        // slack of BOTH.
+        // slack of both.
         let to = WorldXy::new(a.x, (a.y + b.y) / 2);
         assert!(world_distance_m(a, to) < MIN_COARSE_LEG_M);
         assert!(world_distance_m(b, to) < MIN_COARSE_LEG_M);

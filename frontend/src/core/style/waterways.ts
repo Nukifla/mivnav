@@ -1,6 +1,7 @@
-// MARCUL/FERYRT ride the same restricted-group Line schema (sym/lc/bcol/bwid/
-// dpri) chartcore's derive::restricted bakes for RESARE etc (see aidsHazards.ts
-// loop sites, restricted.rs module doc). No sym/txt here, unlike cablesPipelines.ts.
+// MARCUL/FERYRT use the same restricted-group Line schema
+// (sym/lc/bcol/bwid/dpri) chartcore's derive::restricted bakes for RESARE etc
+// (see aidsHazards.ts and restricted.rs's module doc). No sym/txt here, unlike
+// cablesPipelines.ts.
 
 import { line, PRIO, type AddLayer } from "./expr";
 import { paletteColors } from "./colors";

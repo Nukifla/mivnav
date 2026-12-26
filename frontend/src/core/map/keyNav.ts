@@ -1,33 +1,19 @@
 // Keyboard chart navigation: the arrow keys pan the chart and +/- zoom it,
-// app-wide — no click on the map first. ("the arrow keys should move us
-// around the map".) See docs/architecture/map-key-nav.md.
-//
-// MapLibre's own keyboard handler is switched off (MapView `wireMap`) and
-// this replaces it, for two measured reasons:
-//   - it listens on the map's canvas container only, and the app boots with
-//     focus on <body>, so the arrows did nothing until the chart was clicked;
-//   - its pan is an `easeTo` stamped with `originalEvent`, which follow-boat
-//     then read as a gesture ZOOM (boat stays at its old offset), so with
-//     follow on the chart glided straight back to the boat after every
-//     press. (Follow-boat no longer makes that distinction — every move that
-//     is not its own re-bases the offset, core/followGate.ts — but the first
-//     reason stands, and one pan per frame is smoother than one ease per
-//     keydown.)
-//
-// Three parts, all DOM-free so they test under `bun test`:
-//   1. `chartKeyOf` / `ownsChartKeys` / `freeChartKey` — the ROUTING decision:
-//      is this keydown a chart key nobody else has a use for? Same "free key"
-//      reading as ../chrome/escape.ts (`isFreeEscape`): not claimed
-//      (`defaultPrevented`), not composing, no foreign modifier, and the
-//      focused control does not need it for itself.
-//   2. `createKeyPan` — held keys → a per-frame pixel delta (smooth while
-//      held, diagonal with two keys, a minimum step for a quick tap).
-//   3. `createChartKeyNav` — the controller App.tsx's ONE keydown listener
-//      calls after the command registry and Escape; MapView binds the map.
+// app-wide, with no click on the map first. MapLibre's own keyboard handler is
+// switched off (MapView `wireMap`): it listens on the map's canvas container
+// only, while the app boots with focus on <body>, and it eases once per keydown
+// where one pan per frame is smoother.
+// - `chartKeyOf` / `ownsChartKeys` / `freeChartKey`: is this keydown a chart
+//   key nobody else has a use for? Same "free key" reading as
+//   ../chrome/escape.ts (`isFreeEscape`): not claimed (`defaultPrevented`), not
+//   composing, no foreign modifier, and not needed by the focused control.
+// - `createKeyPan`: held keys → a per-frame pixel delta.
+// - `createChartKeyNav`: the controller App.tsx's keydown listener calls after
+//   the command registry and Escape; MapView binds the map.
 
 import { isTypingTarget } from "../chrome/accelerators";
 
-/** The KeyboardEvent fields read — structural, so tests need no DOM. */
+/** The KeyboardEvent fields read; structural, so tests need no DOM. */
 export interface ChartKeyEvent {
   key: string;
   defaultPrevented: boolean;
@@ -44,8 +30,10 @@ export interface ChartKeyEvent {
 
 export type PanKey = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
 
-/** Which way the VIEW moves, in screen pixels (down is +y): ArrowRight looks
- * further east, so the chart slides left under it — MapLibre's convention. */
+/**
+ * Which way the view moves, in screen pixels (down is +y): ArrowRight looks
+ * further east, so the chart slides left, as in MapLibre.
+ */
 export const PAN_DIRECTION: Readonly<Record<PanKey, readonly [number, number]>> = {
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],
@@ -58,13 +46,12 @@ export type ChartKey = { kind: "pan"; key: PanKey } | { kind: "zoom"; delta: 1 |
 const isPanKey = (key: string): key is PanKey => Object.hasOwn(PAN_DIRECTION, key);
 
 /**
- * The chart action a key SPELLS, from the key and its modifiers alone.
- *
- * Arrows pan; `+` / `=` zoom in and `-` zooms out (MapLibre's own keys).
- * Ctrl/Cmd/Alt chords belong to the browser and OS (Alt-Left is Back,
- * Cmd-Plus is page zoom). Shift-arrow is deliberately nothing: in MapLibre it
- * rotates and pitches, and the chart is permanently north-up and flat. Shift
- * is allowed on the zoom keys because `+` IS Shift-`=` on most layouts.
+ * The chart action a key spells, from the key and its modifiers alone.
+ * Arrows pan; `+` / `=` zoom in and `-` zooms out. Ctrl/Cmd/Alt chords belong
+ * to the browser and OS (Alt-Left is Back, Cmd-Plus is page zoom). Shift-arrow
+ * is deliberately nothing: in MapLibre it rotates and pitches, and the chart is
+ * always north-up and flat. Shift is allowed on the zoom keys because `+` is
+ * Shift-`=` on most layouts.
  */
 export function chartKeyOf(e: ChartKeyEvent): ChartKey | null {
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
@@ -74,7 +61,7 @@ export function chartKeyOf(e: ChartKeyEvent): ChartKey | null {
   return null;
 }
 
-/** The DOM bits the ownership walk reads — structural, not `HTMLElement`. */
+/** The DOM parts the ownership walk reads; structural, not `HTMLElement`. */
 export interface KeyTargetElement {
   tagName?: string;
   isContentEditable?: boolean;
@@ -82,9 +69,10 @@ export interface KeyTargetElement {
   parentElement?: KeyTargetElement | null;
 }
 
-/** ARIA widgets whose own keyboard model uses the arrow keys. A handler that
- * forgets `preventDefault` (the weather ruler's slider does) must still keep
- * its arrows, so the role alone is enough. */
+/**
+ * ARIA widgets whose own keyboard model uses the arrow keys. The role alone is
+ * enough, since a handler may forget `preventDefault`.
+ */
 const ARROW_ROLES: ReadonlySet<string> = new Set([
   "slider",
   "spinbutton",
@@ -111,16 +99,16 @@ const ARROW_ROLES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Does the focused element — or anything it sits in — have its own use for
- * the arrow / +/- keys? Walks from the event target to the document root:
- *  - a text field, `<select>` or contenteditable (`isTypingTarget`; also
- *    covers native range / radio / number inputs, which are all `<input>`);
- *  - an ARIA widget that navigates with arrows (slider, listbox, menu, tabs,
- *    radio group…), or a trigger that opens one on ArrowDown
- *    (`aria-haspopup`: Kobalte's select and menu buttons);
- *  - a scrollable container (`scrolls`, DOM-only, injected): with focus
- *    inside a scrolling panel the arrows scroll it, and that is the browser's
- *    DEFAULT action, so nothing is `defaultPrevented` to warn us.
+ * Does the focused element, or anything it sits in, have its own use for the
+ * arrow / +/- keys? Walks from the event target to the document root:
+ * - a text field, `<select>` or contenteditable (`isTypingTarget`; also covers
+ *   native range / radio / number inputs, which are all `<input>`);
+ * - an ARIA widget that navigates with arrows (slider, listbox, menu, tabs,
+ *   radio group…), or a trigger that opens one on ArrowDown (`aria-haspopup`:
+ *   Kobalte's select and menu buttons);
+ * - a scrollable container (`scrolls`, DOM-only, injected): the arrows scroll
+ *   it as the browser's default action, so nothing is `defaultPrevented` to
+ *   tell us.
  * A plain button, a link, the map canvas and `<body>` own nothing.
  */
 export function ownsChartKeys(
@@ -142,8 +130,10 @@ export function ownsChartKeys(
 
 /** What the routing decision needs beyond the event itself. */
 export interface ChartKeyContext {
-  /** A modal surface is open (dialog, menu, palette, search, lightbox): the
-   * chart is not what the keyboard is talking to, wherever focus sits. */
+  /**
+   * A modal surface is open (dialog, menu, palette, search, lightbox), so keys
+   * are not meant for the chart, wherever focus sits.
+   */
   modalOpen: boolean;
   /** See `ownsChartKeys`. Omitted in tests / without a DOM. */
   scrolls?: (el: KeyTargetElement) => boolean;
@@ -151,7 +141,7 @@ export interface ChartKeyContext {
 
 /**
  * The chart action for `e`, or null when the key is not free: already claimed
- * (`defaultPrevented` — Kobalte's sliders/menus/tabs, the palette and search
+ * (`defaultPrevented`: Kobalte's sliders/menus/tabs, the palette and search
  * lists, the lightbox), an IME composing (`keyCode` 229 is the legacy
  * spelling), a modal open, or the focused control owning the key.
  */
@@ -180,15 +170,16 @@ export function domScrolls(el: KeyTargetElement): boolean {
 
 // --- the pan itself --------------------------------------------------------
 
-/** Pan speed while an arrow is held, px/s — a 1280 px chart crosses in ~2 s:
- * fast enough to travel, slow enough to stop on a mark. */
+/** Pan speed while an arrow is held, px/s: a 1280 px chart crosses in ~2 s. */
 export const KEY_PAN_SPEED = 600;
 /** The least one press moves, px (MapLibre's own step): a quick tap is
  * shorter than the time this takes, so the pan runs on after the key lifts. */
 export const KEY_PAN_STEP = 100;
-/** Longest frame gap integrated, ms — a stalled frame (tile decode, a
- * backgrounded tab) must not turn into one giant jump. Generous, so a device
- * rendering at 10 fps still pans at full speed. */
+/**
+ * Longest frame gap integrated, ms: a stalled frame (tile decode, a
+ * backgrounded tab) must not turn into one giant jump. Long enough that a
+ * device rendering at 10 fps still pans at full speed.
+ */
 export const KEY_PAN_MAX_FRAME_MS = 100;
 
 /** The frame clock, injectable so the pan is testable without a browser. */
@@ -205,11 +196,10 @@ const browserFrames = (): FrameEnv => ({
 });
 
 /**
- * Held arrow keys → a stream of per-frame pixel deltas. Velocity-based (not
- * one ease per keydown), so it is smooth and continuous for as long as a key
- * is held, independent of the OS auto-repeat rate, and two held keys simply
- * add into a diagonal; opposite keys cancel. A press always moves at least
- * `KEY_PAN_STEP`, so a tap is a usable step.
+ * Held arrow keys → a stream of per-frame pixel deltas. Velocity-based, not one
+ * ease per keydown, so it is smooth, independent of the OS auto-repeat rate,
+ * and two held keys add into a diagonal; opposite keys cancel. A press always
+ * moves at least `KEY_PAN_STEP`.
  */
 export function createKeyPan(move: (dx: number, dy: number) => void, env: FrameEnv = browserFrames()) {
   const held = new Set<PanKey>();
@@ -241,9 +231,11 @@ export function createKeyPan(move: (dx: number, dy: number) => void, env: FrameE
   };
 
   return {
-    /** keydown. Idempotent while held, so auto-repeat keydowns are harmless;
-     * a fresh press ADDS its step to whatever an earlier tap still has to
-     * run, so three quick taps are three steps. */
+    /**
+     * keydown. Idempotent while held, so auto-repeat keydowns are harmless; a
+     * fresh press adds its step to whatever an earlier tap still has to run, so
+     * three quick taps are three steps.
+     */
     press(key: PanKey) {
       if (held.has(key)) return;
       held.add(key);
@@ -257,8 +249,10 @@ export function createKeyPan(move: (dx: number, dy: number) => void, env: FrameE
     release(key: PanKey) {
       held.delete(key);
     },
-    /** Stop dead (window blur, a modifier chord, unbind): a `keyup` we will
-     * never see must not leave the chart sailing away. */
+    /**
+     * Stop dead (window blur, a modifier chord, unbind): a missed `keyup` must
+     * not leave the chart moving.
+     */
     stop() {
       held.clear();
       owed.clear();
@@ -269,7 +263,7 @@ export function createKeyPan(move: (dx: number, dy: number) => void, env: FrameE
   };
 }
 
-/** What the controller drives — MapView binds the real map. */
+/** What the controller drives; MapView binds the real map. */
 export interface ChartKeyDriver {
   /** Move the view by this many screen pixels, immediately. */
   panBy(dx: number, dy: number): void;
@@ -299,7 +293,7 @@ export function createChartKeyNav(env?: FrameEnv) {
      * the browser scrolling the page with the same arrow). */
     keydown(e: ChartKeyEvent, ctx: ChartKeyContext): boolean {
       // A chord starting mid-hold (Cmd-Tab, Alt-…): macOS never delivers the
-      // `keyup` of a key released under Cmd, so stop rather than run on.
+      // `keyup` of a key released under Cmd, so stop.
       if (e.ctrlKey || e.metaKey || e.altKey) pan.stop();
       if (!driver) return false;
       const action = freeChartKey(e, ctx);

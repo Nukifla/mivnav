@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""M-DATA-3's on-disk mover: relocating pre-existing flat provider dirs into
-``data_root/<provider>/<dataset_id>/``, and the small ``dataset.json`` sidecar.
+"""Relocating flat provider directories into ``data_root/<provider>/<dataset_id>/``, and
+the small ``dataset.json`` sidecar.
 
-Unit-level (the pure filesystem behaviour), plus one test driving it through
-:class:`~mivnav.config.store.ConfigStore` end to end — the same "through the
-store" pairing :mod:`test_config_migrate` uses for the pure key-rename half.
-"""
+Unit tests of the filesystem behaviour, plus one that drives it through
+:class:`~mivnav.config.store.ConfigStore`. """
 
 from __future__ import annotations
 
@@ -113,11 +111,9 @@ def _search_index_with(tmp_path: Path, rows: list[tuple[str, str, int]]):
 
 
 def _total_db_bytes(index) -> int:
-    """The real on-disk footprint `search_index_share` attributes shares
-    of: WAL mode (`SearchIndex.__init__`) defers most writes into the
-    `-wal` file rather than the main db file, so `index.path.stat()` alone
-    massively undercounts a freshly-rebaked index — same reasoning as
-    `search_index_share` itself."""
+    """The on-disk footprint `search_index_share` attributes shares of. In WAL mode most
+    writes sit in the `-wal` file, so `index.path.stat()` alone undercounts a freshly
+    rebaked index."""
     total = index.path.stat().st_size
     for suffix in ("-wal", "-shm"):
         p = index.path.with_name(index.path.name + suffix)
@@ -143,10 +139,9 @@ def test_search_index_share_is_zero_for_a_dataset_with_no_rows(tmp_path: Path) -
 
 
 def test_search_index_share_splits_the_db_bytes_by_row_count(tmp_path: Path) -> None:
-    """Two datasets share one index, one with 3x the other's rows — their
-    shares must be proportional AND sum to (about) the real file size, never
-    exceeding it (Storage.tsx totals `size` across datasets, so a double- or
-    over-count would inflate that total past what is actually on disk)."""
+    """Two datasets share one index, one with 3x the other's rows. Their shares must be
+    proportional and sum to about the real file size (Storage.tsx totals `size` across
+    datasets)."""
     from mivnav.config.dataset_layout import search_index_share
 
     index = _search_index_with(tmp_path, [("poi", "solent", 30), ("poi", "denmark", 10)])
@@ -163,8 +158,8 @@ def test_search_index_share_splits_the_db_bytes_by_row_count(tmp_path: Path) -> 
 def test_search_index_share_is_zero_for_a_provider_that_never_fed_search(
     tmp_path: Path,
 ) -> None:
-    """satellite/ocharts/charts feed nothing into the shared index today —
-    their share must be 0, not a slice of POI's own rows."""
+    """satellite/ocharts/charts feed nothing into the shared index, so their share is 0,
+    not a slice of POI's rows."""
     from mivnav.config.dataset_layout import search_index_share
 
     index = _search_index_with(tmp_path, [("poi", "solent", 5)])
@@ -299,10 +294,8 @@ def test_merges_ocharts_sets_one_at_a_time_when_new_root_already_exists(tmp_path
 
 
 def test_reading_an_old_config_relocates_files_via_the_store(tmp_path: Path) -> None:
-    """The same regression shape as test_config_migrate's "an old config
-    file loads and migrates", but for the PHYSICAL move, not just the key
-    rename: reading a config.json that still names the old per-provider
-    dirs must relocate whatever is actually sitting there."""
+    """Reading a config.json that still names per-provider directories must move the
+    files that are there, not only rename the keys."""
     old_poi = tmp_path / "old-poi"
     old_poi.mkdir()
     (old_poi / "solent.pmtiles").write_bytes(b"poi bytes")
@@ -326,8 +319,7 @@ def test_reading_an_old_config_relocates_files_via_the_store(tmp_path: Path) -> 
 def test_a_config_already_in_the_new_vocabulary_triggers_no_mover_work(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """No legacy keys present -> the mover is never even called (nothing to
-    look at), so a boat long since migrated pays nothing on every boot."""
+    """No legacy keys present: the mover is never called."""
     from mivnav.config import store as store_mod
 
     calls = []

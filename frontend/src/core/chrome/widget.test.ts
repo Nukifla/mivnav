@@ -1,16 +1,15 @@
 /**
- * The unified Widget registry (C-WIDGET). Three things the chunk MUST prove are
- * asserted directly:
+ * The unified widget registry:
  *
- *  (a) a NEW widget KIND registers via one `defineWidget` descriptor + one array
- *      line — it appears in the registry the picker derives its sources from, and
- *      carries the `spec` schema the add/edit forms are GENERATED from, with NO
- *      edit to config.ts / DashboardEditor.tsx;
- *  (b) the SAFETY invariant holds — a parameterized (user) widget is forced to
- *      `maxUrgency:"none"`, cannot request urgency / raise an alarm, and is never
- *      in `alerts()`;
- *  (c) the persistence MIGRATION maps an old `skWidgets` spec onto the new
- *      `{kind, spec}` shape without loss, and the migrated instance resolves.
+ * (a) a new widget kind registers via one `defineWidget` descriptor and appears
+ * in the registry the picker reads, with the `spec` schema its forms are
+ * generated from;
+ *
+ * (b) a parameterized (user) widget is forced to `maxUrgency: "none"` and is
+ * never in `alerts()`;
+ *
+ * (c) the migration maps an old `skWidgets` spec onto `{kind, spec}` without
+ * loss.
  *
  * NB: needs `--conditions=browser` (the `test` script).
  */
@@ -65,7 +64,7 @@ describe("defineWidget — validates and enforces the safety invariant", () => {
     ).toThrow(/must not have an idPrefix/);
   });
 
-  test("a parameterized widget is FORCED to maxUrgency:none, whatever it asks for", () => {
+  test("a parameterized widget is forced to maxUrgency:none, whatever it asks for", () => {
     const w = defineWidget({
       id: "danger",
       kind: "parameterized",
@@ -104,7 +103,7 @@ describe("defineWidget — validates and enforces the safety invariant", () => {
   });
 });
 
-describe("(a) a NEW widget kind registers via ONE descriptor + ONE array line", () => {
+describe("(a) a new widget kind registers via one descriptor + one array line", () => {
   // A brand-new parameterized kind — the acceptance test's "gauge". No edit to
   // config.ts or DashboardEditor.tsx: just this descriptor and the array below.
   const GAUGE: Widget = defineWidget({
@@ -130,12 +129,12 @@ describe("(a) a NEW widget kind registers via ONE descriptor + ONE array line", 
 
   test("appears in the registry the picker derives its sources from", () => {
     // DashboardEditor's PICK_SOURCES is `[INSTRUMENT_SOURCE, ...reg.parameterized.map(...)]`,
-    // so being in `.parameterized` IS appearing in the picker.
+    // so being in `.parameterized` is appearing in the picker.
     expect(reg.parameterized.map((w) => w.id)).toContain("gauge");
     expect(reg.byKind("gauge")).toBe(GAUGE);
   });
 
-  test("carries the spec schema the add/edit forms are GENERATED from", () => {
+  test("carries the spec schema the add/edit forms are generated from", () => {
     // A field stated once drives both forms; there is no per-kind form to write.
     expect(GAUGE.spec.map((f) => f.key)).toEqual(["path", "max"]);
     expect(GAUGE.spec.find((f) => f.key === "max")?.default).toBe(100);
@@ -154,8 +153,8 @@ describe("(a) a NEW widget kind registers via ONE descriptor + ONE array line", 
   });
 });
 
-describe("(b) the SAFETY invariant — a parameterized widget can never alarm", () => {
-  // A malicious/buggy build that tries to be alarm-grade and scream every tick.
+describe("(b) the safety invariant — a parameterized widget can never alarm", () => {
+  // A build that tries to be alarm-grade every tick.
   const ROGUE: Widget = defineWidget({
     id: "rogue",
     kind: "parameterized",
@@ -185,7 +184,7 @@ describe("(b) the SAFETY invariant — a parameterized widget can never alarm", 
     expect(urgencyOf(inst)).toBe("none");
   });
 
-  test("it is NOT in reg.instruments, so alerts() never sees it", () => {
+  test("it is not in reg.instruments, so alerts() never sees it", () => {
     expect(merged.instruments).toBe(base.instruments);
     expect(merged.instruments.some((i) => i.id === "r:1")).toBe(false);
     expect(alerts(merged)).toEqual([]);
@@ -201,7 +200,7 @@ describe("(b) the SAFETY invariant — a parameterized widget can never alarm", 
   });
 });
 
-describe("(c) persistence MIGRATION — old skWidgets → {kind, spec}, no loss", () => {
+describe("(c) persistence migration — old skWidgets → {kind, spec}, no loss", () => {
   const legacy = {
     density: "desk",
     enabled: {},

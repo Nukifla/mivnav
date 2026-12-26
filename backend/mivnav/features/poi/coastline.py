@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Coast-proximity test — the "is this POI near the sea?" filter for land POIs.
-
-See docs/architecture/poi-coastline-filter.md for why marine POIs are
-exempt, the data source, and the CoastIndex prefilter's perf rationale.
-"""
+"""Coast-proximity test: the "is this POI near the sea?" filter."""
 
 from __future__ import annotations
 
@@ -20,7 +16,6 @@ from mivnav.features.poi.clip import (
 
 _DATA_PATH = Path(__file__).parent / "data" / "ne_50m_coastline.json.gz"
 
-# Not config, same reasoning as COUNTRY_CLIP_BUFFER_KM in clip.py.
 COAST_BUFFER_KM = 10.0
 
 Segment = tuple[float, float, float, float]  # (ax, ay, bx, by) endpoints
@@ -46,8 +41,9 @@ def _load() -> list[Segment]:
 
 
 def _lon_buffer_deg(km: float, lat: float) -> float:
-    """km → degrees of longitude at ``lat`` (the widest span, so over-includes;
-    cos is floored to keep it finite near the poles)."""
+    """km → degrees of longitude at ``lat``; cos is floored to keep it finite near
+    the poles.
+    """
     coslat = max(math.cos(math.radians(lat)), 0.01)
     return km / (_KM_PER_DEG_LON * coslat)
 
@@ -64,9 +60,8 @@ class CoastIndex:
             return
         min_lon, min_lat, max_lon, max_lat = bbox
         dlat = km / _KM_PER_DEG_LAT
-        # Widest lon buffer over the bbox occurs at its highest |lat| (smallest
-        # cos) — use it so the prefilter never clips a segment that could be in
-        # range.
+        # The lon buffer is widest at the bbox's highest |lat| (smallest cos); use
+        # it so the prefilter never drops a segment that could be in range.
         dlon = _lon_buffer_deg(km, max(abs(min_lat), abs(max_lat)))
         lo_lon, hi_lon = min_lon - dlon, max_lon + dlon
         lo_lat, hi_lat = min_lat - dlat, max_lat + dlat
@@ -82,11 +77,8 @@ class CoastIndex:
 
     def near(self, lon: float, lat: float, km: float | None = None) -> bool:
         """Is ``(lon, lat)`` within ``km`` (default the index buffer) of any
-        retained coastline segment?
-
-        A cheap degree-window reject skips the trig distance for segments that
-        are clearly too far; only survivors pay for
-        :func:`~mivnav.features.poi.clip._dist_point_to_segment_km`.
+        retained coastline segment? A degree-window reject skips the trig for
+        segments clearly too far.
         """
         km = self.km if km is None else km
         dlat = km / _KM_PER_DEG_LAT
@@ -104,11 +96,8 @@ class CoastIndex:
 def near_coast(
     lon: float, lat: float, km: float = COAST_BUFFER_KM, *, bbox: BBox | None = None
 ) -> bool:
-    """True if ``(lon, lat)`` is within ``km`` of the coastline.
-
-    A convenience for one-off checks: it builds a throwaway :class:`CoastIndex`
-    (optionally prefiltered to ``bbox``). For a whole batch build a
-    :class:`CoastIndex` once and call :meth:`CoastIndex.near` per point instead —
-    that is what the POI bake does.
+    """True if ``(lon, lat)`` is within ``km`` of the coastline. For one-off checks:
+    it builds a throwaway :class:`CoastIndex`. For a batch build one and call
+    :meth:`CoastIndex.near` per point.
     """
     return CoastIndex(bbox=bbox, km=km).near(lon, lat)

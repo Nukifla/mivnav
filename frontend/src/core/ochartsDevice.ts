@@ -1,23 +1,21 @@
 // This screen's o-charts device registration (backend:
 // mivnav/features/ocharts/devices.py). At most five registered devices are
-// served licensed (encrypted) chart sets; any other screen still gets every
-// free chart and everything else — it draws `/tiles/free` instead of
-// `/tiles/all` and leaves the licensed sets out of its style.
+// served licensed chart sets; any other screen still gets every free chart: it
+// draws `/tiles/free` instead of `/tiles/all` and leaves the licensed sets out
+// of its style.
 //
-// The device's identity is an HttpOnly cookie the server sets, so nothing
-// here stores it. What lives here: polling the status, the once-per-launch
-// prompt (and its "don't show again"), and dropping cached o-charts tiles
-// when this screen loses its slot.
+// The device's identity is an HttpOnly cookie the server sets, so nothing here
+// stores it. What lives here: polling the status, the once-per-launch prompt
+// (and its "don't show again"), and dropping cached o-charts tiles when this
+// screen loses its slot.
 //
-// Also the o-charts licence's "no o-charts without a live connection" rule
-// (docs/ocharts-licence-compliance-plan.md, W2): once this screen has lost
-// the server for longer than DISCONNECT_GRACE_MS it draws `/tiles/free`, as
-// an unregistered screen does. Licensed tiles are `no-store`, so MapLibre's
-// RAM cache is their only copy; switching the union changes the `chart-all`
-// source URL, and MapLibre's setStyle diff then removes that source and its
-// tiles. The Service Worker's tile cache is deliberately NOT cleared here: it
-// holds no licensed tiles (core/tileCache.ts refuses `no-store`, and never
-// sees `/tiles/all`), only the free tiles this screen can still draw offline.
+// The o-charts licence also requires a live connection: once this screen has
+// lost the server for longer than DISCONNECT_GRACE_MS it draws `/tiles/free`.
+// Licensed tiles are `no-store`, so MapLibre's RAM cache is their only copy;
+// switching the union changes the `chart-all` source URL, and MapLibre's
+// setStyle diff then removes that source and its tiles. The Service Worker's
+// tile cache is not cleared here: it holds only free tiles, which this screen
+// can still draw offline.
 
 import { createSignal, untrack, type Accessor } from "solid-js";
 import type { components } from "../api.generated";
@@ -38,8 +36,10 @@ export const POLL_MS = 60_000;
  * reconnect brings the o-charts back within seconds, not a minute. */
 export const FAST_POLL_MS = 3_000;
 
-/** How long the server may be lost before this screen stops showing o-charts
- * (decided 2026-11-13): long enough that a Wi-Fi blip does not blank the chart. */
+/**
+ * How long the server may be lost before this screen stops showing o-charts:
+ * long enough that a Wi-Fi blip does not blank the chart.
+ */
 export const DISCONNECT_GRACE_MS = 20_000;
 
 /** A status poll that has not answered by now counts as failed — a hung
@@ -49,8 +49,10 @@ const POLL_TIMEOUT_MS = 10_000;
 /** The controller's clock tick: evaluates the grace period and drives the polls. */
 const TICK_MS = 1_000;
 
-/** Answers that mean "the backend is not there" even though something (the
- * dev proxy, the Pi's reverse proxy) did answer. Anything else is contact. */
+/**
+ * Answers that mean "the backend is not there" even though something (the dev
+ * proxy, a reverse proxy) did answer. Anything else is contact.
+ */
 const BACKEND_DOWN = new Set([502, 503, 504]);
 
 /** Is the server reachable, as far as the o-charts rule is concerned? False
@@ -88,16 +90,15 @@ export function drawableSets(sets: ChartSet[], union: OchartsUnion): ChartSet[] 
   return union === "free" ? sets.filter((s) => !s.licensed) : sets;
 }
 
-/** Open the full-screen prompt on its own? Once per launch, never after
- * "Don't show again", and only when there is something to register for. */
-/** The EULAs still to accept, by id — the KEYS the prompt lists its frames
- * by. Each 60 s poll is a new status object; keyed by these strings the
- * frames survive it (keyed by object, every iframe reloaded and lost the
- * reader's scroll). */
+/** The EULAs still to accept, by id — the keys the prompt lists its frames
+ * by. Each 60 s poll is a new status object; keyed by object, every iframe
+ * would reload and lose the reader's scroll. */
 export function pendingEulaIds(status: DeviceStatus | undefined): string[] {
   return (status?.eulas ?? []).filter((e) => !e.accepted).map((e) => e.id);
 }
 
+/** Open the full-screen prompt on its own? Once per launch, never after
+ * "Don't show again", and only when there is something to register for. */
 export function shouldPrompt(
   status: DeviceStatus | undefined,
   shownThisLaunch: boolean,
@@ -240,9 +241,9 @@ export function createOchartsDevice(deps: OchartsDeviceDeps = {}): OchartsDevice
 
   const apply = (next: DeviceStatus) => {
     const prev = status();
-    // Lost the right to show o-charts while running, or found out at boot
-    // that another screen removed this one: drop the tiles already cached
-    // here. Offline, nothing can be done until it next reaches the boat.
+    // Lost the right to show o-charts while running, or found out at boot that
+    // another screen removed this one: drop the tiles already cached here.
+    // Offline, nothing can be done until it next reaches the server.
     const lost = prev !== undefined && unionFor(prev) === "all" && unionFor(next) === "free";
     if (lost || next.removed) clearTiles();
     setStatus(next);

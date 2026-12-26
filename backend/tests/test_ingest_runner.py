@@ -1,11 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``mivnav.ingest.runner.IngestRunner`` — the shared background-job spine
-every concrete bake runner (POI, satellite, osm, osm_world, weather) builds
-on. Covers cancellation (jt lvpkxtsr) directly against a synthetic runner
-rather than any one provider's real bake, since the mechanism itself
-(`cancel()`/`cancel_requested()`/`_interrupt()`) is provider-independent —
-see that module's docstring for the design.
-"""
+"""``mivnav.ingest.runner.IngestRunner`` — the shared background-job base of every bake
+runner. Cancellation (`cancel()`/`cancel_requested()`/`_interrupt()`) does not depend on
+the provider, so it is tested on a synthetic runner. """
 
 from __future__ import annotations
 
@@ -45,9 +41,8 @@ class _CooperativeRunner(IngestRunner[BaseJobStatus]):
 
 
 class _InterruptibleRunner(IngestRunner[BaseJobStatus]):
-    """A job with NO checkpoint of its own — it only stops because
-    `_interrupt()` (the forceful path, e.g. `subprocess.terminate()` for
-    osm_world's real one) wakes it up."""
+    """A job with no checkpoint of its own: it only stops because `_interrupt()` wakes
+    it (osm_world's calls `subprocess.terminate()`)."""
 
     status_cls = BaseJobStatus
     busy_error = _BusyError
@@ -99,9 +94,8 @@ def test_cancel_returns_true_while_a_bake_is_running() -> None:
 
 
 def test_cancel_stops_a_cooperative_job_status_ends_up_error_not_stuck_baking() -> None:
-    """The core claim this task makes: cancel() must not leave a bake
-    reporting "baking" forever — it settles to "error" with a clear
-    "cancelled" reason, distinguishable from a real failure."""
+    """cancel() must not leave a bake reporting "baking" forever: it settles to "error"
+    with "cancelled", distinguishable from a real failure."""
     runner = _CooperativeRunner()
     runner.ingest()
     assert runner.started.wait(2.0)
@@ -115,10 +109,9 @@ def test_cancel_stops_a_cooperative_job_status_ends_up_error_not_stuck_baking() 
 
 
 def test_cancel_when_the_job_has_no_checkpoint_relies_on_interrupt() -> None:
-    """A runner whose job body never calls `cancel_requested()` (e.g. it is
-    blocked in one single call, not a loop) still gets stopped — via
-    `_interrupt()`, the forceful hook (osm_world's real override calls
-    `Popen.terminate()`; this fake just wakes a blocked wait())."""
+    """A job blocked in a single call never checks `cancel_requested()`; `_interrupt()`
+    stops it (osm_world's calls `Popen.terminate()`; this fake wakes a blocked
+    wait())."""
     runner = _InterruptibleRunner()
     runner.ingest()
     assert runner.started.wait(2.0)
@@ -131,8 +124,8 @@ def test_cancel_when_the_job_has_no_checkpoint_relies_on_interrupt() -> None:
 
 
 def test_a_second_bake_after_a_cancelled_one_is_not_itself_pre_cancelled() -> None:
-    """`_cancel_event` is reset per bake (`_begin`) — a stale cancel flag
-    from a PREVIOUS run must never immediately kill the next one."""
+    """`_begin` resets `_cancel_event`, so a cancel flag from a previous run must not
+    stop the next one."""
     runner = _CooperativeRunner()
     runner.ingest()
     assert runner.started.wait(2.0)
@@ -150,8 +143,8 @@ def test_a_second_bake_after_a_cancelled_one_is_not_itself_pre_cancelled() -> No
 
 
 def test_a_bake_that_finishes_before_cancel_is_noticed_still_reports_done() -> None:
-    """`cancel()` on an already-finished bake is simply "nothing to cancel"
-    (`False`) — it must not retroactively flip a real success to "error"."""
+    """`cancel()` on a finished bake returns `False` and must not turn a success into
+    "error"."""
     runner = _CooperativeRunner()
 
     def _fast_job() -> None:

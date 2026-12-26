@@ -1,88 +1,31 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §4 and §5.1 — the persisted spatial field: the tile lattice, the
-//! per-tile resolution choice, and the SoA cell payload rasterized onto
-//! it.
+//! The persisted spatial field: the tile lattice, the per-tile resolution choice, and
+//! the cell columns rasterized onto it. In the order the build ([`super::build`]) uses
+//! them:
 //!
-//! Three things live here, in the order the build pipeline
-//! ([`super::build`]) uses them:
+//! 1. [`RegionLattice`] fixes one integer world-unit cell size per ladder rung for a
+//!    whole region; [`TileEntry`] is one tile on it.
+//! 2. [`choose_tile_resolution`] takes the finest cell size the charts support and
+//!    records which refinement triggers fired.
+//! 3. [`rasterize_tile`] fills `depth_min`/`depth_max`/`flags`, with supercover
+//!    rasterization of thin blocking features.
 //!
-//! 1. **The lattice.** [`RegionLattice`] fixes one integer world-unit
-//!    cell size per §4.2 ladder rung for a whole region, and
-//!    [`TileEntry`] is one tile on it: a world-space origin, a rung, and
-//!    `cols`/`rows` (always [`TILE_CELLS`] square, see below).
-//! 2. **[`choose_tile_resolution`]** — §4.1's `finest_allowed_cell` as
-//!    the floor, escalated by the §4.3 refinement triggers actually found
-//!    inside the tile, and recording WHICH trigger fired (§18's
-//!    resolution overlay needs that, not just the rung).
-//! 3. **[`rasterize_tile`]** — §5.1's `depth_min`/`depth_max`/`flags`
-//!    payload, with §4.4's supercover rasterization of thin blocking
-//!    features and its `VECTOR_REQUIRED` escalation.
+//! Design notes:
 //!
-//! # The §5.1 constants are `format`'s, not this module's
-//!
-//! [`DEPTH_NO_COVERAGE`], [`DEPTH_UNIT_DM_PER_M`] and every `FLAG_*` bit
-//! are defined in [`super::format`] and used verbatim here. They are part
-//! of the *file* contract — a reader that disagrees with this writer
-//! about bit 5 does not fail, it silently routes through a traffic
-//! separation scheme. There is exactly one definition of each.
-//!
-//! # Judgment calls (stated, per this tree's convention)
-//!
-//! * **Tile size is a fixed CELL COUNT, not a fixed ground extent**
-//!   ([`TILE_CELLS`] = 256, a build-time decision already taken in the
-//!   plan). Per-tile byte cost is then roughly uniform across the ladder
-//!   — 256×256×5 B ≈ 327 KB whether the tile covers 512 m or 262 km of
-//!   ground — which is what makes an mmap'd artifact's page behaviour
-//!   predictable. The cost is that tile EXTENT depends on the resolution
-//!   choice, which depends on what is inside the extent; [`super::build`]
-//!   resolves that circularity and documents how.
-//!
-//! * **Every rung's cell size is a power-of-two multiple of the finest
-//!   one, fixed for the whole region.** [`RegionLattice`] derives ONE
-//!   base cell size in world units from the region's own centre latitude
-//!   and doubles it up the ladder, rather than converting each rung's
-//!   metres to world units at each tile's own latitude. Two consequences
-//!   the artifact depends on: a coarse tile's cell boundaries always fall
-//!   on a fine tile's cell boundaries (so §4.2's stitch table is exact
-//!   power-of-two runs, see [`super::stitch`]), and a coarse tile's
-//!   origin is always on every finer lattice (so the tiling is a true
-//!   quadtree partition with no overlaps and no gaps). Deriving cell size
-//!   per tile would break both for a few world units of latitude
-//!   accuracy that §4.1's own ladder does not claim.
-//!
-//! * **Open water outside every §4.3 trigger stays at 1024 m**
-//!   ([`OPEN_WATER_CELL_M`]), the coarsest rung. §4.3 says "256 m or
-//!   coarser" and licenses either; 1024 m is chosen because a tile that
-//!   reaches this branch has been *proven* to contain none of the eight
-//!   triggers over its whole extent, so there is nothing in it for a
-//!   finer grid to resolve, and every tile saved here is one fewer node
-//!   in Phase 3's per-band component sweep and one fewer row in the tile
-//!   index. The floor still applies: a tile never goes coarser than
-//!   §4.1's answer only because §4.1's answer is itself never coarser
-//!   than 1024 m (`snap_up_to_ladder` caps there).
-//!
-//! * **Depth VALUES are extracted here, separately from the hazard
-//!   CLASSIFICATION.** `routing::artifact::constraints::build` answers
-//!   "is this blocked at `required_depth_m`" — a *vessel* question. §6
-//!   forbids the artifact from knowing the vessel, so the build calls it
-//!   at `required_depth_m = 0.0` (which yields exactly the
-//!   boat-independent geometry: land, constructions, foul ground, hazards
-//!   of unknown depth — all of which block regardless of draft) and this
-//!   module separately reads `DEPARE`/`DRGARE`/`SOUNDG` for the raw
-//!   charted numbers that go in `depth_min`/`depth_max`. §10.4: "the
-//!   artifact stores the physical facts (`depth_min`, `depth_max`) needed
-//!   to evaluate an arbitrary curve cheaply".
-//!
-//! * **The scanline fill and the supercover walk are `routing::artifact`'s
-//!   own**, reached through `pub(crate)` rather than copied:
-//!   [`scanline_spans`](crate::routing::artifact::search::scanline_spans)
-//!   for area fill and
-//!   [`Supercover`](crate::routing::artifact::search::Supercover) for
-//!   §4.4. A second, subtly different copy of either is the specific
-//!   failure §4.4 warns about — the two would disagree about one diagonal
-//!   barrier and nothing would say so.
+//! - Tiles have a fixed cell count ([`TILE_CELLS`]), so their byte size is uniform
+//!   across the ladder.
+//! - Every rung's cell size is a power-of-two multiple of the finest one, derived once
+//!   from the region's centre latitude. Coarse cell boundaries therefore fall on fine
+//!   ones, which [`super::stitch`] and the quadtree partition rely on.
+//! - Depth values are stored raw and separately from the hazard flags: the build does
+//!   not know the vessel, so it calls the constraint code at `required_depth_m = 0.0`
+//!   and reads `DEPARE`/`DRGARE`/`SOUNDG` itself.
+//! - The scanline fill and the supercover walk are shared with `routing::artifact`
+//!   ([`scanline_spans`](crate::routing::artifact::search::scanline_spans),
+//!   [`Supercover`](crate::routing::artifact::search::Supercover)), so the two layers
+//!   cannot disagree about a diagonal barrier.
 
 use crate::coords::{Extent, WorldXy};
 use crate::coverage::signed_area2_world;
@@ -107,39 +50,30 @@ use super::format::{
 // Build-time constants
 // ---------------------------------------------------------------------------
 
-/// Cells per tile edge. Fixed for every ladder rung — see the module
-/// docs' first judgment call. A change here is a
+/// Cells per tile edge, the same for every ladder rung. A change here needs a
 /// `resolution_policy_version` bump (`ArtifactVersions`).
 pub const TILE_CELLS: u32 = 256;
 
-/// §7.1's band ladder, metres. Phase 2 reads it only for §4.3's
-/// depth-band refinement trigger; Phase 3 builds a connected-component
-/// product per entry, in this order, and the artifact's
-/// `band_ladder_version` covers both uses.
+/// The depth-band ladder, metres. Used for the depth-band refinement trigger and for the
+/// per-band topology; `band_ladder_version` covers both.
 pub const BAND_LADDER_M: [f64; 10] = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 7.0, 10.0, 15.0];
 
-/// §4.3's "SOUNDG cluster" threshold: strictly MORE than this many
-/// soundings inside one tile counts as a cluster and refines it.
-///
-/// A Phase-0-style tuning knob with no evidence behind it yet — §4.3
-/// says "a SOUNDG cluster" and names no number, and §20 lists "area per
-/// ladder level" among the figures a real build run is supposed to
-/// produce precisely so thresholds like this stop being guesses. Five is
-/// low enough that any surveyed channel trips it and high enough that a
-/// stray offshore sounding does not.
+/// More than this many soundings inside one tile refines it. A tuning value: low enough
+/// that any surveyed channel trips it, high enough that a stray offshore sounding does
+/// not.
 pub const SOUNDG_CLUSTER_MIN: usize = 5;
 
-/// The rung a tile with no §4.3 trigger at all settles on — the ladder's
-/// coarsest. See the module docs' third judgment call.
+/// The rung a tile with no trigger settles on, the ladder's coarsest: there is nothing
+/// in it for a finer grid to resolve.
 pub const OPEN_WATER_CELL_M: f64 = RESOLUTION_LADDER_M[RESOLUTION_LADDER_M.len() - 1];
 
 // ---------------------------------------------------------------------------
-// §4.3 refinement triggers
+// Refinement triggers
 // ---------------------------------------------------------------------------
 
-/// Coastline, `SLCONS`, or any §3.3 blocking LINE feature.
+/// Coastline, `SLCONS`, or any blocking line feature.
 pub const TRIGGER_BLOCKING_LINE: u32 = 1 << 0;
-/// A depth transition crossing any §7.1 band threshold.
+/// A depth transition crossing any band threshold.
 pub const TRIGGER_DEPTH_BAND: u32 = 1 << 1;
 /// `FAIRWY`, `RECTRC`, `NAVLNE`, `DWRTPT`.
 pub const TRIGGER_PREFERRED_ROUTE: u32 = 1 << 2;
@@ -147,47 +81,23 @@ pub const TRIGGER_PREFERRED_ROUTE: u32 = 1 << 2;
 pub const TRIGGER_HAZARD: u32 = 1 << 3;
 /// `BRIDGE`, `CBLOHD`, `PIPOHD`, `CONVYR`.
 pub const TRIGGER_OVERHEAD: u32 = 1 << 4;
-/// A TSS boundary crossing this tile's own edge — not mere presence
-/// inside it, which would refine the whole interior of a scheme for no
-/// gain (the direction rule lives on transitions, §11, not on cells).
+/// A TSS boundary crossing this tile's own edge. Mere presence inside would refine the
+/// whole interior of a scheme for no gain: the direction rule applies to crossings, not
+/// cells.
 pub const TRIGGER_TSS_BOUNDARY: u32 = 1 << 5;
-/// §4.3's "free-water width below 200 m". **Not implemented in Phase 2**
-/// — reserved so the bit position is fixed before anything ships.
-///
-// TODO Phase 3/5: §4.3's "free-water width below 200 m" needs a distance
-// transform over already-classified free water, which does not exist
-// until the raster is built (this pass) and, to be useful across tile
-// seams, until §4.2's stitch table is consumed by the component sweep.
-// The natural home is the same targeted second pass the topology
-// bottleneck trigger below needs, reusing
-// `routing::distance_field::DistanceField` rather than a second
-// Felzenszwalb–Huttenlocher implementation.
+/// Free water narrower than 200 m. Not implemented (it needs a distance transform across
+/// tile seams); reserved so the bit position is fixed.
 pub const TRIGGER_NARROW_WATER: u32 = 1 << 6;
-/// §4.3's "a topology bottleneck identified in §8". **Not implemented in
-/// Phase 2** — reserved so the bit position is fixed before anything
-/// ships.
-///
-// Phase 3 will add a second, targeted pass here — see the plan's Phase 2
-// bullet on the two-pass build: coarse components first, then
-// re-rasterize only the tiles whose components meet at a bottleneck.
-// §20's pipeline lists the build as one linear pass and it is not; that
-// discrepancy is deliberate and recorded rather than papered over with a
-// stub that silently does nothing.
+/// A topology bottleneck. Not implemented (it needs a second pass after the component
+/// sweep); reserved so the bit position is fixed.
 pub const TRIGGER_TOPOLOGY_BOTTLENECK: u32 = 1 << 7;
 
-/// Not a §4.3 trigger at all — [`super::build`]'s own bookkeeping bit,
-/// living in this same bitmask because it answers the identical §18
-/// question ("why is this tile as fine as it is") for the one case none
-/// of the eight real triggers can: a leaf whose OWN extent contains no
-/// trigger, but which still landed at a fine rung because a SIBLING
-/// inside the same parent split needed it (the "no re-coarsening"
-/// judgment call in [`super::build`]'s module docs). Without this bit
-/// such a leaf's `triggers` reads `0` — indistinguishable from ordinary
-/// open water — which is exactly the misleading "no reason" a resolution
-/// overlay must not show.
+/// Not a trigger but [`super::build`]'s own bookkeeping bit: a leaf whose own extent
+/// contains no trigger, yet landed at a fine rung because a sibling in the same split
+/// needed it. Without it such a tile would look like unexplained open water.
 pub const TRIGGER_INHERITED_FROM_SPLIT: u32 = 1 << 8;
 
-/// The triggers Phase 2 actually evaluates.
+/// The triggers that are evaluated.
 pub const TRIGGERS_IMPLEMENTED: u32 = TRIGGER_BLOCKING_LINE
     | TRIGGER_DEPTH_BAND
     | TRIGGER_PREFERRED_ROUTE
@@ -195,8 +105,7 @@ pub const TRIGGERS_IMPLEMENTED: u32 = TRIGGER_BLOCKING_LINE
     | TRIGGER_OVERHEAD
     | TRIGGER_TSS_BOUNDARY;
 
-/// Stable names for §18's resolution overlay ("which §4.3 trigger caused
-/// it"), lowest bit first.
+/// Stable names of the triggers in `mask`, lowest bit first.
 pub fn trigger_names(mask: u32) -> Vec<&'static str> {
     [
         (TRIGGER_BLOCKING_LINE, "blocking_line"),
@@ -219,10 +128,8 @@ pub fn trigger_names(mask: u32) -> Vec<&'static str> {
 // The lattice
 // ---------------------------------------------------------------------------
 
-/// One region's world-unit cell size per ladder rung.
-///
-/// Built once per region from its centre latitude; see the module docs'
-/// second judgment call for why it is NOT per tile.
+/// One region's world-unit cell size per ladder rung, built once from its centre
+/// latitude (see the module docs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegionLattice {
     /// World units per cell at [`RESOLUTION_LADDER_M`]`[0]` (2 m).
@@ -244,10 +151,8 @@ impl RegionLattice {
 
     /// World units per cell at ladder `rung` (`0..=8`).
     ///
-    /// `RESOLUTION_LADDER_M[rung] / 2` is an exact power of two for every
-    /// rung — including the 256 m → 1024 m step, which is a factor of
-    /// FOUR rather than two. That is why every ratio in this module is
-    /// computed from cell sizes and never from a rung-index difference.
+    /// The 256 m → 1024 m step is a factor of four, not two, so ratios are always
+    /// computed from cell sizes, never from a rung-index difference.
     pub fn cell_world(&self, rung: u8) -> i32 {
         let factor = RESOLUTION_LADDER_M[rung as usize] as i32 / 2;
         self.base_cell_world.saturating_mul(factor)
@@ -261,7 +166,7 @@ impl RegionLattice {
     /// A tile of `rung` anchored to the global lattice, containing the
     /// world point `(x, y)`.
     ///
-    /// The origin is a multiple of the tile's OWN edge in world units,
+    /// The origin is a multiple of the tile's own edge in world units,
     /// which makes the tiling a quadtree partition: a coarse tile's
     /// bounds always coincide with some finer tile's bounds, never cut
     /// across them.
@@ -287,17 +192,16 @@ impl RegionLattice {
 // TileEntry
 // ---------------------------------------------------------------------------
 
-/// [`TileEntry::tile_flags`] bit 0 — §4.4: some blocking line inside this
-/// tile could not be resolved two cells thick even at
-/// `finest_allowed_cell`, so §12.4 vector refinement is mandatory for any
-/// route entering it.
+/// [`TileEntry::tile_flags`] bit 0: some blocking line inside this tile is thinner than
+/// two cells even at the finest allowed cell size, so a route entering it needs vector
+/// refinement.
 pub const TILE_FLAG_VECTOR_REQUIRED: u8 = 1 << 0;
 
 /// Serialized size of one [`TileEntry`], bytes.
 pub const TILE_ENTRY_LEN: usize = 32;
 
-/// One tile of the spatial field: where it is, how fine it is, and where
-/// its cells live in the `DepthMin`/`DepthMax`/`Flags` SoA columns.
+/// One tile of the spatial field: where it is, how fine it is, and where its cells live
+/// in the `DepthMin`/`DepthMax`/`Flags` SoA columns.
 ///
 /// ```text
 /// off  len  field
@@ -309,14 +213,12 @@ pub const TILE_ENTRY_LEN: usize = 32;
 ///  14    2  cols            u16
 ///  16    2  rows            u16
 ///  18    2  reserved             zero
-///  20    4  triggers        u32  §4.3 bitmask that chose `rung`
+///  20    4  triggers        u32  bitmask that chose `rung`
 ///  24    8  payload_offset  u64  index of cell (0,0) in the SoA columns
 /// ```
 ///
-/// `payload_offset` is a CELL index, not a byte offset: the same number
-/// indexes `depth_min[]` (u16), `depth_max[]` (u16) and `flags[]` (u8),
-/// which is the whole point of the SoA layout (§15: "a search touching
-/// only `depth_min` and `flags` should not pull `depth_max` into cache").
+/// `payload_offset` is a cell index, not a byte offset: the same number indexes
+/// `depth_min[]` (u16), `depth_max[]` (u16) and `flags[]` (u8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TileEntry {
     pub origin_x: i32,
@@ -331,28 +233,19 @@ pub struct TileEntry {
 }
 
 impl TileEntry {
-    /// This tile's cell size in ground metres — the ladder rung itself.
+    /// This tile's cell size in ground metres, the ladder rung itself.
     ///
     /// # Panics
     ///
-    /// If `rung` is outside [`RESOLUTION_LADDER_M`]. Never true of a
-    /// `TileEntry` this crate's own build pipeline produced, and equally
-    /// never CHECKED by [`TileEntry::parse`], which reads `rung` straight
-    /// off the file — so any caller walking a DECODED tile index must use
-    /// [`Self::cell_size_m_checked`] instead, per this module tree's
-    /// standing rule that a corrupted or version-skewed file must not
-    /// panic (see [`super::stitch::resolve_run_pair`]'s own docs for the
-    /// same rule stated for edge-cell indices).
+    /// If `rung` is outside [`RESOLUTION_LADDER_M`]. [`TileEntry::parse`] does not check
+    /// it, so callers walking a decoded tile index must use
+    /// [`Self::cell_size_m_checked`].
     pub fn cell_size_m(&self) -> f64 {
         RESOLUTION_LADDER_M[self.rung as usize]
     }
 
-    /// [`Self::cell_size_m`], `None` rather than a panic for a `rung` no
-    /// ladder entry exists for. Added for
-    /// [`super::portals::detect_portals`], the first consumer to read a
-    /// ladder rung off a decoded tile index rather than off one it just
-    /// built (§8.2's `min_horizontal_width` needs a real metre-per-cell
-    /// figure for its own raster window).
+    /// [`Self::cell_size_m`], or `None` for a `rung` with no ladder entry, as a corrupt
+    /// decoded index may hold.
     pub fn cell_size_m_checked(&self) -> Option<f64> {
         RESOLUTION_LADDER_M.get(self.rung as usize).copied()
     }
@@ -362,7 +255,7 @@ impl TileEntry {
     }
 
     /// The tile's world-coordinate bounds. `xmax`/`ymax` are the far
-    /// EDGE, i.e. one past the last cell.
+    /// edge, i.e. one past the last cell.
     pub fn extent(&self) -> Extent {
         Extent::new(
             self.origin_x,
@@ -397,10 +290,7 @@ impl TileEntry {
         self.in_range(col, row).then_some((col as u32, row as u32))
     }
 
-    /// The CENTRE of `(col, row)` in world coordinates — the artifact's
-    /// own persisted canonical point for that cell (§13.1's "snap start
-    /// and destination to the centre of the finest cell containing
-    /// them", now a stored lattice rather than a per-query one).
+    /// The centre of `(col, row)` in world coordinates.
     pub fn centre_of(&self, col: u32, row: u32) -> WorldXy {
         WorldXy::new(
             self.origin_x + col as i32 * self.cell_world + self.cell_world / 2,
@@ -408,38 +298,12 @@ impl TileEntry {
         )
     }
 
-    /// Straight-line distance to another tile's own extent MIDPOINT, in
-    /// REAL metres — the topology layer's shared, deliberately coarse
-    /// tile-graph distance model (not the exact crossing-cell geometry
-    /// [`super::stitch`] could in principle give). Used by
-    /// [`super::shortcuts`] for a physical edge's length and by
-    /// [`super::query`] for its admissible search heuristic — both need
-    /// the identical number, so it is computed here once rather than
-    /// twice, matching this crate's own "one rule, defined once"
-    /// convention.
+    /// Straight-line distance between the two tiles' midpoints, in metres: the topology
+    /// layer's deliberately coarse distance model, shared by [`super::shortcuts`] and
+    /// [`super::query`].
     ///
-    /// Raw World-unit deltas are NOT metres — `COORD_FACTOR` is units
-    /// per 360° of longitude, not units per metre — the exact gotcha a
-    /// comment elsewhere in this file already warns about
-    /// (`"World units, not metres"`, `rasterize_tile`'s own tests). An
-    /// EARLIER version of this function hypot'd the raw World-unit delta
-    /// directly and called the result metres — every consumer
-    /// (`shortcuts.rs`'s `lower_bound_mm`/`upper_bound_mm`, `query.rs`'s
-    /// entire A* cost model) inherited a real ~13x scale error at
-    /// coastal latitudes as a result (found by code review; the search
-    /// ALGORITHMS themselves stayed correct throughout, since every
-    /// distance in a given search used the identical wrong scale
-    /// consistently — but the reported mm VALUES were wrong). Fixed by
-    /// converting through [`radius_world_units`] — the same
-    /// secant(latitude) reference-point conversion `RegionLattice`
-    /// itself already uses to turn `RESOLUTION_LADDER_M` into
-    /// `cell_world` in the first place, evaluated at `self`'s own
-    /// midpoint (the same "one reference latitude is accurate enough at
-    /// coastal scale" call that function's own docs make). Now a thin
-    /// wrapper over [`world_distance_m`], extracted (code review on a
-    /// later commit) so `query.rs`'s own graced snapping can measure a
-    /// raw query point's distance to a tile centre with the identical
-    /// conversion rather than a fourth hand-rolled copy of it.
+    /// World units are not metres (`COORD_FACTOR` is units per 360° of longitude), so
+    /// this converts through [`world_distance_m`].
     pub fn centre_distance_m(&self, other: &TileEntry) -> f64 {
         world_distance_m(self.extent().midpoint(), other.extent().midpoint())
     }
@@ -460,10 +324,8 @@ impl TileEntry {
         b
     }
 
-    /// Decode from at least [`TILE_ENTRY_LEN`] bytes. A LONGER slice is
-    /// accepted and its tail ignored, which is what lets a future
-    /// chartcore grow the entry without this reader bouncing the file
-    /// (the section header carries the real stride — see
+    /// Decode from at least [`TILE_ENTRY_LEN`] bytes. A longer slice is accepted and its
+    /// tail ignored, so the entry can grow (the section header carries the stride, see
     /// [`decode_tile_index`]).
     pub fn parse(b: &[u8]) -> Option<TileEntry> {
         if b.len() < TILE_ENTRY_LEN {
@@ -487,14 +349,8 @@ impl TileEntry {
 /// Header length of a [`crate::mivnav::SectionKind::TileIndex`] payload.
 const TILE_INDEX_HEADER_LEN: usize = 8;
 
-/// Serialize a tile index: `count`, entry stride, then the entries, in
-/// `(origin_y, origin_x)` order.
-///
-/// The stride is written out so a reader built against an older
-/// [`TILE_ENTRY_LEN`] can still walk a newer file's index — the same
-/// skip-what-you-do-not-know discipline
-/// [`crate::mivnav::SectionKind::Unknown`] gives whole sections, one
-/// level down.
+/// Serialize a tile index: `count`, entry stride, then the entries, in `(origin_y,
+/// origin_x)` order. The stride lets an older reader walk a newer file's index.
 pub fn encode_tile_index(tiles: &[TileEntry]) -> Vec<u8> {
     let mut out = Vec::with_capacity(TILE_INDEX_HEADER_LEN + tiles.len() * TILE_ENTRY_LEN);
     out.extend_from_slice(&(tiles.len() as u32).to_le_bytes());
@@ -531,7 +387,7 @@ pub fn decode_tile_index(bytes: &[u8]) -> Option<Vec<TileEntry>> {
 }
 
 // ---------------------------------------------------------------------------
-// §4.1 + §4.3 — the resolution choice
+// The resolution choice
 // ---------------------------------------------------------------------------
 
 /// What [`choose_tile_resolution`] decided, and why.
@@ -541,23 +397,18 @@ pub struct TileResolution {
     pub rung: u8,
     /// `RESOLUTION_LADDER_M[rung]`.
     pub cell_m: f64,
-    /// §4.1's own answer for this tile's charts — the FLOOR. The chosen
-    /// rung is never finer than this and never claims precision the
-    /// source does not support (§24: "do not out-resolve the survey").
+    /// The finest cell size this tile's charts support. The chosen rung is never finer
+    /// than this.
     pub finest_allowed_cell_m: f64,
-    /// Which §4.3 triggers fired. `0` means open water. §18's resolution
-    /// overlay wants this, not just the rung: "the first thing to open
-    /// when a channel is inexplicably closed".
+    /// Which refinement triggers fired. `0` means open water.
     pub triggers: u32,
 }
 
-/// §4.1's cap, escalated by §4.3's triggers — building the constraint set
-/// itself.
+/// The tile's resolution, building the constraint set itself.
 ///
 /// Prefer [`choose_tile_resolution_with`] when the caller already has an
-/// [`ArtifactConstraints`] for the same cells: `constraints::build` runs
-/// real polygon buffering over every hard feature and is by far the most
-/// expensive thing in the per-tile pipeline.
+/// [`ArtifactConstraints`] for the same cells: building one is by far the most expensive
+/// step per tile.
 pub fn choose_tile_resolution(
     cells: &[&Cell],
     extent: Extent,
@@ -567,13 +418,9 @@ pub fn choose_tile_resolution(
     choose_tile_resolution_with(cells, extent, &constraints)
 }
 
-/// [`choose_tile_resolution`] against an already-built constraint set.
-///
-/// Only two numbers are taken from `constraints` — the finest
-/// compilation scale and the coarsest applied CATZOC horizontal figure,
-/// i.e. exactly §4.1's own two inputs. Everything else comes from the
-/// cells' own features, because §4.3's triggers are about what is
-/// CHARTED in the tile, not about what happens to block at some depth.
+/// [`choose_tile_resolution`] against an already-built constraint set. Only the finest
+/// compilation scale and the coarsest applied CATZOC horizontal figure come from
+/// `constraints`; the triggers read the cells' own features.
 pub fn choose_tile_resolution_with(
     cells: &[&Cell],
     extent: Extent,
@@ -584,10 +431,8 @@ pub fn choose_tile_resolution_with(
         constraints.catzoc_horizontal_m,
     );
     let triggers = tile_triggers(cells, extent);
-    // §4.3: a trigger refines the tile TO `finest_allowed_cell`; with no
-    // trigger it stays at the coarsest rung. Either way `finest` is a
-    // floor that is never crossed — escalation only ever goes finer, and
-    // only ever as far as the source supports.
+    // A trigger refines the tile to `finest_allowed_cell`; without one it stays at the
+    // coarsest rung. `finest` is never exceeded.
     let cell_m = if triggers != 0 {
         finest
     } else {
@@ -601,10 +446,8 @@ pub fn choose_tile_resolution_with(
     }
 }
 
-/// The ladder index of an exact rung value. Every producer of a cell size
-/// in this module runs it through `snap_up_to_ladder` first, so the
-/// lookup cannot miss; a value off the ladder resolves to the coarsest
-/// rung rather than panicking.
+/// The ladder index of an exact rung value. A value off the ladder resolves to the
+/// coarsest rung.
 pub fn rung_of(cell_m: f64) -> u8 {
     RESOLUTION_LADDER_M
         .iter()
@@ -612,12 +455,11 @@ pub fn rung_of(cell_m: f64) -> u8 {
         .unwrap_or(RESOLUTION_LADDER_M.len() - 1) as u8
 }
 
-/// Which §4.3 triggers `cells` fire inside `extent`.
+/// Which refinement triggers `cells` fire inside `extent`.
 fn tile_triggers(cells: &[&Cell], extent: Extent) -> u32 {
     let mut mask = 0u32;
-    // Depth evidence, accumulated across every depth statement that
-    // reaches the tile — a "transition crossing a band threshold" is a
-    // property of the tile's own depth RANGE, not of one feature.
+    // The tile's depth range over every depth statement that reaches it; a band
+    // threshold inside that range is a trigger.
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
     let mut soundings = 0usize;
@@ -676,10 +518,8 @@ fn tile_triggers(cells: &[&Cell], extent: Extent) -> u32 {
     mask
 }
 
-/// `DRVAL1`/`DRVAL2` under either case. Real OSENC producers write both
-/// the upper-case S-57 acronym and a lower-case derived copy (see the
-/// fixture's own attribute dump); reading only one silently loses depth
-/// evidence on half the producers.
+/// `DRVAL1`/`DRVAL2` under either case: OSENC producers write the upper-case S-57
+/// acronym, a lower-case copy, or both.
 fn depth_attr(f: &Feature, lower: &str) -> Option<f64> {
     f.attr(lower)
         .or_else(|| f.attr(&lower.to_uppercase()))
@@ -690,31 +530,14 @@ fn is_line(f: &Feature) -> bool {
     matches!(f.geometry, Some(Geometry::Lines(_)))
 }
 
-/// §4.4's "blocking line feature": a §3.3 hard-constraint class carrying
-/// LINE geometry.
+/// A hard-constraint class carrying line geometry.
 ///
-/// `COALNE` is deliberately NOT here even though §4.3 names it as a
-/// refinement trigger (and [`tile_triggers`] treats it as one): a
-/// coastline is the *edge* of an `LNDARE`, not an independent obstruction
-/// — blocking it would double-stamp the land boundary and, where a chart
-/// digitises `COALNE` without a matching `LNDARE`, would block the
-/// seaward side as readily as the landward one.
+/// `COALNE` is deliberately not here, although [`tile_triggers`] refines on it: a
+/// coastline is the edge of an `LNDARE`, not an obstruction of its own.
 ///
-/// # A synthetic test fixture gotcha, worth knowing before writing one
-///
-/// This function's own `is_line(f)` gate means a bare AREA-shaped
-/// `LNDARE` (the ordinary S-57 encoding) is NOT itself a "blocking line
-/// feature", and `tile_triggers` fires `TRIGGER_BLOCKING_LINE` only
-/// through THIS function — so a hand-built `Cell` carrying only an area
-/// `LNDARE`, with no companion `COALNE` line the way a real producer
-/// almost always includes one, triggers no refinement at all and stays
-/// at the coarsest rung. The land still rasterizes and blocks correctly
-/// (`rasterize_tile_with` reads `LNDARE` directly, not through this
-/// function) — only the RESOLUTION near it suffers, silently, in a
-/// fixture that forgot the coastline. Real chart fixtures (DE6OSTIM)
-/// never hit this; synthetic ones building land from scratch have —
-/// pair a bare `LNDARE` area with a `COALNE` line tracing the same
-/// boundary if a test needs refinement to actually happen near it.
+/// An area `LNDARE` is not a blocking line either. It still rasterizes and blocks, but
+/// triggers no refinement, so a synthetic fixture that needs a fine grid near land must
+/// also carry a `COALNE` line, as real charts do.
 fn is_blocking_line_feature(f: &Feature) -> bool {
     if !is_line(f) {
         return false;
@@ -725,12 +548,8 @@ fn is_blocking_line_feature(f: &Feature) -> bool {
         || (acronym == "SLCONS" && slcons_blocks(f))
 }
 
-/// Does any of `f`'s geometry cross `extent`'s own boundary?
-///
-/// "Crossing" and not "present": a feature wholly inside the tile, or
-/// wholly containing it, does not fire §4.3's TSS trigger. What the
-/// trigger is for is the seam where a scheme's edge falls, which is where
-/// a coarse cell would straddle both sides of a directional rule.
+/// Does any of `f`'s geometry cross `extent`'s own boundary? A feature wholly inside, or
+/// wholly containing, the tile does not count.
 fn crosses_extent_boundary(f: &Feature, extent: &Extent) -> bool {
     match &f.geometry {
         Some(Geometry::Areas(polys)) => polys.iter().any(|p| {
@@ -771,10 +590,9 @@ fn path_crosses_boundary(pts: &[WorldXy], closed: bool, e: &Extent) -> bool {
     (0..last).any(|i| segment_crosses_rect(pts[i], pts[(i + 1) % n], e))
 }
 
-/// Does the segment `a`→`b` cross any side of `e`? Exact integer
-/// orientation arithmetic (world coordinates are 30-bit, products fit
-/// `i64` with room to spare), so a shared vertex or a collinear edge
-/// cannot be decided by float noise.
+/// Does the segment `a`→`b` cross any side of `e`? Exact integer arithmetic (world
+/// coordinates are 30-bit, products fit `i64`), so float noise cannot decide a shared
+/// vertex or collinear edge.
 fn segment_crosses_rect(a: WorldXy, b: WorldXy, e: &Extent) -> bool {
     if a.x.max(b.x) < e.xmin
         || a.x.min(b.x) > e.xmax
@@ -818,33 +636,28 @@ fn segments_intersect(p1: WorldXy, p2: WorldXy, p3: WorldXy, p4: WorldXy) -> boo
 }
 
 // ---------------------------------------------------------------------------
-// §5.1 — the raster
+// The raster
 // ---------------------------------------------------------------------------
 
-/// One tile's §5.1 SoA payload, plus what the build run needs to know
-/// about it (§20's per-run record).
+/// One tile's cell columns, plus what the build report needs about it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TileRaster {
     /// `u16` decimetres to chart datum, [`DEPTH_NO_COVERAGE`] where no
     /// chart states a depth. Length is `tile.cell_count()`.
     pub depth_min: Vec<u16>,
-    /// Likewise. A cell with no depth statement carries the sentinel in
-    /// BOTH columns — check `depth_min == DEPTH_NO_COVERAGE` before
-    /// applying §5.2's interval rules, or "no information" reads as
-    /// "definitely navigable".
+    /// Likewise. A cell with no depth statement carries the sentinel in both columns:
+    /// check for [`DEPTH_NO_COVERAGE`] before applying interval rules, or "no
+    /// information" reads as deep water.
     pub depth_max: Vec<u16>,
     /// `FLAG_*` bits from [`super::format`].
     pub flags: Vec<u8>,
     pub report: TileReport,
 }
 
-/// What one tile's rasterization observed — §20's "record per run"
-/// (tiles marked `VECTOR_REQUIRED`, area per ladder level), and Phase 6's
-/// refinement trigger list.
+/// What one tile's rasterization observed, for the build report.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TileReport {
-    /// §4.4: at least one blocking line could not be resolved two cells
-    /// thick, and the ladder had nothing finer to offer.
+    /// At least one blocking line could not be resolved two cells thick.
     pub vector_required: bool,
     /// How many such lines.
     pub thin_features: u32,
@@ -860,14 +673,11 @@ pub struct TileReport {
 
 /// Rasterize `cells` onto `tile`, building the constraint set itself.
 ///
-/// `cells` must already be AUTHORITY-FILTERED — the `kept` half of
-/// [`super::region_authority`], resolved back to real cells. Handing this
-/// every overlapping chart instead would union a coarse cell's
-/// generalized coastline over a harbour cell's real one, which is the
-/// defect §3.2 exists to prevent.
+/// `cells` must already be authority-filtered (the `kept` half of
+/// [`super::region_authority`]); otherwise a coarse cell's generalized coastline is
+/// unioned over a harbour cell's real one.
 ///
-/// Prefer [`rasterize_tile_with`] when the constraint set is already
-/// built (see [`choose_tile_resolution`]).
+/// Prefer [`rasterize_tile_with`] when the constraint set is already built.
 pub fn rasterize_tile(tile: &TileEntry, cells: &[&Cell], params: &ConstraintParams) -> TileRaster {
     let constraints = constraints::build(cells, params);
     rasterize_tile_with(tile, cells, &constraints)
@@ -882,62 +692,44 @@ pub fn rasterize_tile_with(
     let n = tile.cell_count();
     let mut flags = vec![0u8; n];
 
-    // ── flags, in §5.1's own bit order ────────────────────────────────
+    // ── flags, in bit order ─────────────────────────────────────────────
     //
-    // Every area set is scanline-filled AND has its boundary stamped
-    // (§4.4): a hazard can poke into a cell without covering its centre,
-    // and a centre-sample fill alone would leave that cell reading clear.
+    // Every area set is scanline-filled and has its boundary stamped: a hazard can poke
+    // into a cell without covering its centre.
 
-    // bit 0 — land. Taken from LNDARE directly rather than from the hard
-    // union, which is one merged ring set with no per-class provenance
-    // left in it. A land cell therefore carries BOTH bit 0 and bit 1.
+    // bit 0 — land. Taken from LNDARE directly, because the hard union has no per-class
+    // provenance. A land cell carries both bit 0 and bit 1.
     for f in features_of(cells, |f| f.acronym == "LNDARE") {
         mark_feature(tile, &mut flags, FLAG_LAND, f);
     }
-    // bit 1 — hard hazard: everything §3.3 blocks at chart datum.
+    // bit 1 — hard hazard: everything that blocks at chart datum.
     stamp_rings(tile, &mut flags, FLAG_HARD_HAZARD, &constraints.hard);
-    // Raw LNDARE includes a coarse cell's generalised land over ground a
-    // finer cell charts as water; `hard` (where every LNDARE also lands)
-    // has had that clipped away. Land is land only where hard agrees.
+    // Raw LNDARE includes a coarse cell's generalised land over ground a finer cell
+    // charts as water; `hard` (where every LNDARE also lands) has that clipped away, so
+    // land counts only where hard agrees.
     for f in flags.iter_mut() {
         if *f & FLAG_HARD_HAZARD == 0 {
             *f &= !FLAG_LAND;
         }
     }
-    // bit 2 — no coverage: OUTSIDE all M_COVR only.
+    // bit 2 — no coverage: outside all M_COVR only.
     //
-    // `constraints.unsurveyed` (S-57 `UNSARE`) is deliberately NOT
-    // stamped here. `bands::navigable_dm` hard-blocks `FLAG_NO_COVERAGE`
-    // (`BAND_BLOCKING_FLAGS`), but `routing::artifact` — the fine search
-    // this topology accelerates — treats `UNSARE` as `F_UNKNOWN`:
-    // grace-eligible, walkable at a cost (`routing::artifact::search`,
-    // "Absent coverage is unknown water, exactly like UNSARE"), the same
-    // "used to be a hard block, now just flag it" call
-    // `routing::preference`'s own `UNSARE` docs record making after a
-    // real UNSARE patch near Skagen refused an otherwise fine route. A
-    // topology that is STRICTER than its own fine search walls off water
-    // the search would use — and on an all-of-Denmark set, whose inner
-    // waters are blanketed with `UNSARE`, that is most of where a boat
-    // sails (measured: ~80% of the DK region read blocked). A `UNSARE`
-    // cell with a real charted `depth_max >= band` now labels navigable
-    // (like the fine search); one with no charted depth stays blocked by
-    // `navigable_dm`'s `DEPTH_NO_COVERAGE` sentinel. The per-request fine
-    // search still applies `UNSARE`'s own `F_UNKNOWN` cost + §9.3 grace,
-    // still flags those legs `check_manually`, and `refine.rs` still
-    // keeps `UNSARE` in its splice re-verification set.
+    // `UNSARE` is deliberately not stamped here. The fine search treats it as unknown
+    // water, passable at a cost, and a topology stricter than that would wall off water
+    // the search would use. An `UNSARE` cell with a charted depth is navigable by it;
+    // one without stays blocked by the `DEPTH_NO_COVERAGE` sentinel. The fine search
+    // still applies the cost and flags those legs `check_manually`.
     mark_uncovered(tile, &mut flags, cells, constraints);
-    // bit 3 — overhead present (a PRESENCE bit: VERCLR lives in the
-    // semantics store, and the artifact never knows the boat's mast).
+    // bit 3 — overhead present. Presence only: the build never knows the vessel's mast
+    // height.
     for f in features_of(cells, |f| AIR_DRAFT_CLASSES.contains(&f.acronym.as_str())) {
         mark_feature(tile, &mut flags, FLAG_OVERHEAD, f);
     }
     // bit 4 — fairway / recommended track.
     stamp_rings(tile, &mut flags, FLAG_FAIRWAY, &constraints.preferred);
-    // bit 5 — TSS present (direction via the topology, §11).
+    // bit 5 — TSS present (direction is in the directional semantics).
     stamp_rings(tile, &mut flags, FLAG_TSS, &constraints.tss);
-    // bit 6 — restricted (a PRESENCE bit: the RESTRN codes themselves go
-    // to the semantics store, since §3.3 reads three of them differently
-    // and one of those is query-overridable).
+    // bit 6 — restricted. Presence only: some restrictions can be overridden per query.
     for f in features_of(cells, |f| {
         let a = f.acronym.as_str();
         ENTRY_RESTRICTABLE_CLASSES.contains(&a) || RESTRICTED_ENTRY_CLASSES.contains(&a)
@@ -946,7 +738,7 @@ pub fn rasterize_tile_with(
     }
     stamp_rings(tile, &mut flags, FLAG_RESTRICTED, &constraints.atba);
 
-    // ── §4.4 thin blocking features ───────────────────────────────────
+    // ── thin blocking features ──────────────────────────────────────────
     let (thin_features, vector_required_cells) = thin_feature_pass(tile, cells, &mut flags);
 
     // ── depth values ──────────────────────────────────────────────────
@@ -986,7 +778,7 @@ fn features_of<'a>(
         .filter(move |f| pred(f))
 }
 
-/// Fill `rings` into `bit` and stamp their boundaries (§4.4).
+/// Fill `rings` into `bit` and stamp their boundaries.
 fn stamp_rings(tile: &TileEntry, flags: &mut [u8], bit: u8, rings: &[Vec<WorldXy>]) {
     if rings.is_empty() {
         return;
@@ -1016,9 +808,8 @@ fn stamp_rings(tile: &TileEntry, flags: &mut [u8], bit: u8, rings: &[Vec<WorldXy
     }
 }
 
-/// Mark a feature's own geometry — point, multipoint, line or area — into
-/// `bit`. Lines go through §4.4's supercover walk; areas are filled and
-/// boundary-stamped.
+/// Mark a feature's own geometry (point, multipoint, line or area) into `bit`. Lines go
+/// through the supercover walk; areas are filled and boundary-stamped.
 fn mark_feature(tile: &TileEntry, flags: &mut [u8], bit: u8, f: &Feature) {
     match &f.geometry {
         Some(Geometry::Point(p)) => {
@@ -1047,18 +838,11 @@ fn mark_feature(tile: &TileEntry, flags: &mut [u8], bit: u8, f: &Feature) {
     }
 }
 
-/// Anything the charts do not positively cover is no-coverage water,
-/// which §3.3 BLOCKS (§24: "No coverage is not free water. The renderer
-/// leaves it unpainted; the router blocks it. Same bug, opposite
-/// consequence.").
+/// Mark everything the charts do not positively cover as no-coverage.
 ///
-/// With no chart cell over the tile at all there is nothing to fill, and
-/// the whole tile is no-coverage — the honest answer, and the opposite
-/// call from `routing::artifact::search`'s corridor field, which skips
-/// the rule when no cell made a coverage statement because a corridor is
-/// always chosen to sit *inside* the charts. An artifact region is not:
-/// it is a rectangle the caller picked, and its unbuilt corners are
-/// genuinely uncharted.
+/// With no chart cell over the tile at all the whole tile is no-coverage.
+/// `routing::artifact::search` skips that rule because its corridor always sits inside
+/// the charts; an artifact region is a rectangle whose corners can be uncharted.
 fn mark_uncovered(
     tile: &TileEntry,
     flags: &mut [u8],
@@ -1080,34 +864,15 @@ fn mark_uncovered(
     }
 }
 
-/// §4.4: rasterize every blocking LINE feature with supercover coverage,
-/// then check the result is at least two cells thick perpendicular to the
-/// line. Where it is not, flag every cell the line touches
-/// [`FLAG_VECTOR_REQUIRED`].
+/// Rasterize every blocking line feature with supercover coverage, then check that the
+/// result is at least two cells thick perpendicular to the line. Where it is not, flag
+/// every cell the line touches [`FLAG_VECTOR_REQUIRED`]. Returns `(thin features, cells
+/// flagged)`.
 ///
-/// Returns `(thin features, cells flagged)`.
+/// A blocking line is itself a refinement trigger, so the tile is already at the finest
+/// allowed cell size and there is no finer rung to try.
 ///
-/// # Why this can only ever escalate to VECTOR_REQUIRED here
-///
-/// §4.4's rule is "refine until the feature is at least two cells thick;
-/// if the ladder cannot achieve that within `finest_allowed_cell`, mark
-/// the tile `VECTOR_REQUIRED`". By the time this runs the tile is already
-/// AT `finest_allowed_cell`, because the presence of a blocking line is
-/// itself [`TRIGGER_BLOCKING_LINE`] and [`choose_tile_resolution_with`]
-/// refines on any trigger. So there is no finer rung left to try and the
-/// escalation is the only remaining move — the refinement half of the
-/// rule is implemented by the trigger, not by a second loop here.
-///
-/// # Granularity: per FEATURE, not per thin cell
-///
-/// One cell along a feature failing the perpendicular-neighbour check
-/// flags every cell THAT FEATURE touches, not only the failing cell —
-/// coarser than "only the genuinely thin cell" but finer than §4.4's own
-/// literal wording ("mark the TILE `VECTOR_REQUIRED`"). This over-flags a
-/// feature that is thin only at one corner, which inflates §20's
-/// VECTOR_REQUIRED-area metric but never under-flags — the safe direction
-/// for a hard-constraint bit. Narrowing this to per-cell precision is a
-/// legitimate later refinement, not a correctness fix.
+/// One thin cell flags every cell of that feature. This can over-flag, never under-flag.
 fn thin_feature_pass(tile: &TileEntry, cells: &[&Cell], flags: &mut [u8]) -> (u32, u32) {
     let mut thin_features = 0u32;
     let mut thin_cells: Vec<usize> = Vec::new();
@@ -1120,9 +885,8 @@ fn thin_feature_pass(tile: &TileEntry, cells: &[&Cell], flags: &mut [u8]) -> (u3
         let mut thin = false;
         for line in lines {
             for w in line.windows(2) {
-                // Perpendicular to the segment's DOMINANT axis: a
-                // one-cell-wide line is always "thick" along its own
-                // direction, so measuring there would pass everything.
+                // Perpendicular to the segment's dominant axis: along its own direction
+                // a one-cell-wide line always looks thick.
                 let dx = (i64::from(w[1].x) - i64::from(w[0].x)).abs();
                 let dy = (i64::from(w[1].y) - i64::from(w[0].y)).abs();
                 let (px, py) = if dx >= dy { (0i32, 1i32) } else { (1i32, 0i32) };
@@ -1153,11 +917,9 @@ fn thin_feature_pass(tile: &TileEntry, cells: &[&Cell], flags: &mut [u8]) -> (u3
     (thin_features, thin_cells.len() as u32)
 }
 
-/// Is the neighbour of `(col, row)` at offset `(dx, dy)` hard-blocked? A
-/// neighbour outside the tile answers `false`: it may well be blocked in
-/// the tile next door, but this tile cannot see that and must not assume
-/// it — the conservative direction is to call the feature thin and let
-/// §12.4 look at the real geometry.
+/// Is the neighbour of `(col, row)` at offset `(dx, dy)` hard-blocked? `false` outside
+/// the tile: this tile cannot see the cell next door, and calling the feature thin is
+/// the safe answer.
 fn neighbour_hard(tile: &TileEntry, flags: &[u8], col: u32, row: u32, dx: i32, dy: i32) -> bool {
     let (c, r) = (
         i64::from(col) + i64::from(dx),
@@ -1166,20 +928,13 @@ fn neighbour_hard(tile: &TileEntry, flags: &[u8], col: u32, row: u32, dx: i32, d
     tile.in_range(c, r) && flags[tile.index(c as u32, r as u32)] & FLAG_HARD_HAZARD != 0
 }
 
-/// §5.1's `depth_min`/`depth_max` columns, plus the count of cells with a
-/// real charted depth.
+/// The `depth_min`/`depth_max` columns, plus the count of cells with a real charted
+/// depth.
 ///
-/// Sources, in §3.3's own terms: `DEPARE`/`DRGARE` contribute their
-/// `DRVAL1`(shallow)/`DRVAL2`(deep) band to every cell their INTERIOR
-/// covers, and `SOUNDG` contributes each sounding to the one cell holding
-/// it ("often the only depth data between contours inside a channel").
-///
-/// Deliberately interior-only, unlike the hazard bits above: a depth is a
-/// VALUE, not an obstruction, and stamping an area's boundary would make
-/// a cell claim a depth from a band it is not inside. Conservatism for
-/// depth lives in the interval itself — a cell straddling two bands ends
-/// up with the shallower `depth_min` and the deeper `depth_max`, i.e.
-/// §5.2's `mixed → refine`, which is exactly right.
+/// `DEPARE`/`DRGARE` contribute `DRVAL1`/`DRVAL2` to every cell their interior covers,
+/// and `SOUNDG` contributes each sounding to the cell holding it. Interior only, unlike
+/// the hazard bits: a depth is a value, not an obstruction. A cell straddling two bands
+/// gets the shallower `depth_min` and the deeper `depth_max`.
 fn depth_columns(tile: &TileEntry, cells: &[&Cell], flags: &[u8]) -> (Vec<u16>, Vec<u16>, u32) {
     let n = tile.cell_count();
     let mut lo = vec![DEPTH_NO_COVERAGE; n];
@@ -1257,11 +1012,8 @@ fn depth_columns(tile: &TileEntry, cells: &[&Cell], flags: &[u8]) -> (Vec<u16>, 
         }
     }
 
-    // §5.1's sentinel note: `0` (drying height / land) must be
-    // distinguishable from "no coverage", and it is the FLAGS that do
-    // that, not the number. A land cell no chart states a depth for is
-    // charted at 0, not sentinelled — the land is a fact, its depth is 0
-    // by definition of being land.
+    // A land cell with no charted depth gets 0, not the sentinel; the flags tell land
+    // and drying heights apart from no coverage.
     let mut count = 0u32;
     for i in 0..n {
         if charted[i] {
@@ -1274,11 +1026,9 @@ fn depth_columns(tile: &TileEntry, cells: &[&Cell], flags: &[u8]) -> (Vec<u16>, 
     (lo, hi, count)
 }
 
-/// Metres to §5.1's saturating `u16` decimetres. Never produces
-/// [`DEPTH_NO_COVERAGE`] for a real depth: a charted 6553.5 m would
-/// otherwise read as "no coverage", so the top of the range is one below
-/// the sentinel. Drying heights (negative charted depths) clamp to 0,
-/// which §5.1 gives its own meaning.
+/// Metres to saturating `u16` decimetres. The top of the range is one below
+/// [`DEPTH_NO_COVERAGE`], so a real depth never reads as the sentinel. Drying heights
+/// (negative) clamp to 0.
 fn depth_dm(m: f64) -> u16 {
     if !m.is_finite() {
         return 0;
@@ -1288,13 +1038,10 @@ fn depth_dm(m: f64) -> u16 {
         .clamp(0.0, f64::from(DEPTH_NO_COVERAGE - 1)) as u16
 }
 
-/// A feature's area rings, wound for the nonzero-winding fill: outer
-/// rings positive, holes negative.
-///
-/// The model does not promise an orientation, and
-/// [`scanline_spans`](crate::routing::artifact::search::scanline_spans)
-/// decides insideness by winding number — a hole wound the same way as
-/// its outer ring would fill solid instead of leaving the hole open.
+/// A feature's area rings, wound for the nonzero-winding fill: outer rings positive,
+/// holes negative. The model promises no orientation, and a hole wound like its outer
+/// ring would fill solid in
+/// [`scanline_spans`](crate::routing::artifact::search::scanline_spans).
 fn area_rings(f: &Feature) -> Vec<Vec<WorldXy>> {
     let mut out = Vec::new();
     let Some(Geometry::Areas(polys)) = &f.geometry else {
@@ -1322,40 +1069,23 @@ fn oriented(ring: &[WorldXy], positive: bool) -> Vec<WorldXy> {
 }
 
 // ---------------------------------------------------------------------------
-// §4.4 — the supercover primitive, on the artifact's own grid
+// The supercover walk on the tile's own grid
 // ---------------------------------------------------------------------------
 
-/// Every in-range cell of `tile` that the segment `a`→`b` touches — §4.4:
-/// "every cell the line touches is blocked, not only cells whose centre
-/// it crosses".
+/// Every in-range cell of `tile` that the segment `a`→`b` touches, not only cells whose
+/// centre it crosses. Uses the shared
+/// [`Supercover`](crate::routing::artifact::search::Supercover) walk.
 ///
-/// A thin wrapper over
-/// [`Supercover`](crate::routing::artifact::search::Supercover), the ONE
-/// Amanatides–Woo corner-doubling walk in this crate, shared with the
-/// corridor search's own cost-integrating line of sight. Two copies of
-/// this walk would disagree about exactly one diagonal barrier and
-/// nothing would say so.
-///
-/// The segment is clipped to the tile (plus a one-cell margin) BEFORE the
-/// walk, so a ring edge running for kilometres past the tile costs
-/// nothing and — more importantly — cannot exhaust the walk's step budget
-/// before it arrives, which would silently drop the cells it really does
-/// touch.
+/// The segment is clipped to the tile (plus a one-cell margin) first, so a long edge
+/// cannot exhaust the walk's step budget before it arrives.
 pub fn supercover_cells(tile: &TileEntry, a: WorldXy, b: WorldXy) -> Vec<(u32, u32)> {
     let mut out = Vec::new();
     walk_supercover(tile, a, b, |x, y| out.push((x, y)));
     out
 }
 
-/// [`supercover_cells`]'s own walk, without the `Vec` every caller inside
-/// this module immediately allocates and drops — `stamp_rings`,
-/// `mark_feature` and `thin_feature_pass` run this on every edge of every
-/// ring of every hard-constraint feature in a tile, on the CPU-constrained
-/// Pi this artifact is built on (CLAUDE.md: "Constrained = Pi CPU / decode
-/// throughput, not bandwidth"), so `f` is called in place instead.
-/// [`supercover_cells`] itself stays `pub` for callers that genuinely want
-/// the list — tests, and a future §18 debug overlay walking one segment at
-/// a time.
+/// [`supercover_cells`] without the `Vec`: calls `f` in place, because the rasterizer
+/// runs this on every edge of every hard-constraint ring.
 fn walk_supercover(tile: &TileEntry, a: WorldXy, b: WorldXy, mut f: impl FnMut(u32, u32)) {
     if tile.cell_world <= 0 || tile.cols == 0 || tile.rows == 0 {
         return;
@@ -1462,14 +1192,8 @@ mod tests {
 
     #[test]
     fn centre_distance_m_returns_real_metres_not_raw_world_units() {
-        // Regression: an earlier version hypot'd raw World-unit deltas
-        // and called the result metres, off by ~13x at this latitude
-        // (COORD_FACTOR is units per 360° of longitude, not units per
-        // metre — see this function's own doc comment). Two same-shape
-        // tiles a known number of CELLS apart at rung 0 give an exact
-        // expected real-metre answer to check against, via the identical
-        // `RESOLUTION_LADDER_M[0]` value `RegionLattice::for_region`
-        // itself used to derive `cell_world` in the first place.
+        // World units are not metres. Two tiles a known number of cells apart at rung 0
+        // give an exact expected distance.
         let a = tile_at(0);
         let cells_apart = 500i32;
         let b = TileEntry {
@@ -1574,9 +1298,7 @@ mod tests {
             let ratio = (cw / base) as u32;
             assert!(ratio.is_power_of_two(), "rung {rung} ratio {ratio}");
         }
-        // …including the 256 m -> 1024 m step, which is a factor of FOUR
-        // and is exactly why nothing here derives a ratio from a
-        // rung-INDEX difference.
+        // …including the 256 m -> 1024 m step, a factor of four.
         assert_eq!(l.cell_world(8) / l.cell_world(7), 4);
         assert_eq!(l.cell_world(5) / l.cell_world(4), 2);
     }
@@ -1593,7 +1315,7 @@ mod tests {
             assert!(t.extent().contains(p.x, p.y));
             assert_eq!(t.cols, TILE_CELLS as u16);
         }
-        // A coarse tile's bounds fall ON the fine lattice, which is what
+        // A coarse tile's bounds fall on the fine lattice, which is what
         // makes the tiling a quadtree partition rather than an overlap.
         let coarse = l.tile_at(5, p.x, p.y);
         let fine = l.tile_at(1, p.x, p.y);
@@ -1630,7 +1352,7 @@ mod tests {
             .is_none());
     }
 
-    // ── §4.3 triggers ─────────────────────────────────────────────────
+    // ── refinement triggers ────────────────────────────────────────────
 
     #[test]
     fn open_water_with_no_trigger_stays_at_the_coarsest_rung() {
@@ -1662,8 +1384,8 @@ mod tests {
         assert_eq!(r.cell_m, 8.0);
         assert_eq!(trigger_names(r.triggers), vec!["blocking_line"]);
 
-        // A ramp is not a blocking SLCONS (§3.3), so it is not a trigger
-        // either — the two rules share `slcons_blocks`, not a guess.
+        // A ramp is not a blocking SLCONS, so it is not a trigger either; both rules
+        // share `slcons_blocks`.
         let ramp = cell_of(
             vec![feature(
                 "SLCONS",
@@ -1703,7 +1425,7 @@ mod tests {
         assert_eq!(r.triggers & TRIGGER_DEPTH_BAND, TRIGGER_DEPTH_BAND);
         assert_eq!(r.cell_m, 16.0, "1:25 000 -> 12.5 m -> the 16 m rung");
 
-        // 10.0..15.0 are both band EDGES, and nothing lies strictly
+        // 10.0..15.0 are both band edges, and nothing lies strictly
         // between them, so no threshold is crossed.
         let between = cell_of(
             vec![area(
@@ -1809,9 +1531,8 @@ mod tests {
 
     #[test]
     fn the_source_cap_is_a_floor_that_a_trigger_cannot_break() {
-        // A very coarse chart with a trigger: §4.1 caps at 64 m and the
-        // trigger cannot refine past it (§24: "do not out-resolve the
-        // survey").
+        // A very coarse chart with a trigger: the cap is 64 m and the trigger cannot
+        // refine past it.
         let t = tile_at(8);
         let mid = t.extent().midpoint();
         let c = cell_of(
@@ -1831,7 +1552,7 @@ mod tests {
         assert_eq!(r.rung, 5);
     }
 
-    // ── §4.4 supercover and thin features ─────────────────────────────
+    // ── supercover and thin features ───────────────────────────────────
 
     #[test]
     fn supercover_marks_every_cell_a_diagonal_line_touches() {
@@ -1839,9 +1560,9 @@ mod tests {
         let a = t.centre_of(2, 2);
         let b = t.centre_of(6, 6);
         let hit = supercover_cells(&t, a, b);
-        // A pure diagonal crosses cell CORNERS, and supercover must
-        // visit both cells at each one — a centre-sampling DDA would
-        // return 5 cells and hop every barrier between them (§4.4).
+        // A pure diagonal crosses cell corners, and supercover must visit both cells at
+        // each one; a centre-sampling walk would return 5 cells and hop every barrier
+        // between them.
         assert!(
             hit.len() > 5,
             "a corner-crossing diagonal must touch more than the 5 centre cells: {hit:?}"
@@ -1863,9 +1584,8 @@ mod tests {
             WorldXy::new(e.xmin - 90_000, e.ymin - 90_000),
         )
         .is_empty());
-        // A segment starting far away and crossing the tile completely
-        // must still mark a full row — the clip is what keeps the walk's
-        // step budget from being spent before it arrives.
+        // A segment starting far away and crossing the tile completely must still mark a
+        // full row.
         let mid = e.midpoint();
         let hit = supercover_cells(
             &t,
@@ -1878,18 +1598,12 @@ mod tests {
 
     #[test]
     fn a_hairline_breakwater_is_blocked_and_flagged_vector_required() {
-        // A bare SLCONS LINE: after §3.4 buffering at CatzocMode::Off it
-        // is a polygon a fraction of a world unit wide, so a centre-
-        // sampling fill produces NOTHING and §4.4 calls its
-        // disappearance the specific silent failure to avoid.
+        // A bare SLCONS line buffers to a polygon a fraction of a world unit wide, so a
+        // centre-sampling fill alone would produce nothing.
         let t = tile_at(0);
         let mid = t.extent().midpoint();
-        // Offset off the tile's own centre row: `t.extent().midpoint()`
-        // sits EXACTLY on a cell-row boundary (256 is even), and a line
-        // placed there gets straddled into two rows by even the tiny
-        // §3.4 buffer below — genuinely two cells thick, so "thin" would
-        // never fire, for a reason that has nothing to do with the rule
-        // under test. Mid-cell keeps this a clean one-row case.
+        // Offset by half a cell: `t.extent().midpoint()` sits exactly on a cell-row
+        // boundary, where the line would straddle two rows and not count as thin.
         let line_y = mid.y + t.cell_world / 2;
         let a = WorldXy::new(mid.x - 2_000, line_y);
         let b = WorldXy::new(mid.x + 2_000, line_y);
@@ -1927,9 +1641,8 @@ mod tests {
 
     #[test]
     fn a_breakwater_wide_enough_to_resolve_is_not_vector_required() {
-        // The same structure digitised as an AREA two cells wide or more:
-        // the fill gives it a real interior, so every cell the boundary
-        // touches has a hard-blocked perpendicular neighbour.
+        // The same structure as an area two cells wide or more has a real interior, so
+        // every boundary cell has a hard-blocked perpendicular neighbour.
         let t = tile_at(0);
         let mid = t.extent().midpoint();
         let (lat, lon) = (
@@ -1955,7 +1668,7 @@ mod tests {
         assert!(!r.report.vector_required);
     }
 
-    // ── §5.1 payload ──────────────────────────────────────────────────
+    // ── cell columns ───────────────────────────────────────────────────
 
     #[test]
     fn depth_values_are_decimetres_and_no_coverage_is_the_sentinel() {
@@ -1994,11 +1707,8 @@ mod tests {
         assert_eq!(r.depth_max[i], 50);
         assert_eq!(r.flags[i] & FLAG_NO_COVERAGE, 0);
 
-        // Well outside the DEPARE (half-side 150 m, i.e. well under half
-        // the tile's own ~256 m radius) but still inside both the chart's
-        // coverage and the tile itself: covered, but nothing states a
-        // depth. World units, not metres — `t.cell_world` gives the
-        // conversion (2 m per [`RESOLUTION_LADDER_M`]`[0]` cell).
+        // Outside the DEPARE but inside both the chart's coverage and the tile: covered,
+        // but nothing states a depth.
         let offset = t.cell_world * 100; // ~200 m, inside the tile's ~256 m half-width
         let far = t.cell_of(WorldXy::new(mid.x + offset, mid.y)).unwrap();
         let j = t.index(far.0, far.1);
@@ -2014,11 +1724,9 @@ mod tests {
 
     #[test]
     fn unsurveyed_water_with_a_charted_depth_stays_navigable_not_no_coverage() {
-        // A UNSARE polygon over DEPARE-charted deep water inside M_COVR.
-        // `rasterize_tile` must NOT flag those cells `FLAG_NO_COVERAGE`
-        // (the band topology would hard-block them), even though the
-        // fine search classes UNSARE as grace-eligible unknown water. A
-        // cell with a real `depth_max` deeper than the band is navigable.
+        // A UNSARE polygon over DEPARE-charted deep water inside M_COVR must not be
+        // flagged `FLAG_NO_COVERAGE`: the fine search treats UNSARE as passable unknown
+        // water. A cell with a deep enough `depth_max` is navigable.
         let t = tile_at(0);
         let mid = t.extent().midpoint();
         let (lat, lon) = (
@@ -2070,13 +1778,9 @@ mod tests {
 
     #[test]
     fn unsurveyed_water_with_no_charted_depth_stays_blocked() {
-        // The safety-critical negative of the test above, and the reason
-        // `bands.rs`'s `no_coverage_sentinel_blocks_even_without_the_flag_
-        // set` is now load-bearing: a UNSARE polygon inside M_COVR with
-        // NO DEPARE / DRGARE / SOUNDG under it. `rasterize_tile` no
-        // longer flags it (`FLAG_NO_COVERAGE` unset), so the ONLY thing
-        // keeping it out of the band topology is `depth_max` staying the
-        // `DEPTH_NO_COVERAGE` sentinel.
+        // The safety-critical counterpart of the test above: UNSARE inside M_COVR with
+        // no charted depth under it. `FLAG_NO_COVERAGE` is unset, so only the
+        // `DEPTH_NO_COVERAGE` sentinel in `depth_max` keeps it out of the topology.
         let t = tile_at(0);
         let mid = t.extent().midpoint();
         let (lat, lon) = (
@@ -2193,14 +1897,13 @@ mod tests {
             FLAG_HARD_HAZARD,
             "land is also a hard block"
         );
-        assert_eq!(r.depth_min[i], 0, "§5.1: 0 is land/drying, not a sentinel");
+        assert_eq!(r.depth_min[i], 0, "0 is land/drying, not a sentinel");
         assert_eq!(r.depth_max[i], 0);
     }
 
     #[test]
     fn a_tile_no_chart_reaches_is_entirely_no_coverage() {
-        // §24: "No coverage is not free water." The renderer leaves it
-        // unpainted; the router must block it.
+        // The renderer leaves no-coverage water unpainted; the router must block it.
         let t = tile_at(8);
         let r = rasterize_tile(&t, &[], &params());
         assert_eq!(r.report.no_coverage_cells as usize, t.cell_count());
@@ -2216,11 +1919,8 @@ mod tests {
             crate::coords::worldy_to_lat(mid.y),
             crate::coords::worldx_to_lon(mid.x),
         );
-        // The tile is only ~512 m square (rung 0), so these anchors sit
-        // well inside its ~256 m half-width — `0.004` degrees of
-        // longitude (~260 m at this latitude) does not, and `t.cell_of`
-        // below would see the query point fall outside the tile
-        // entirely.
+        // The rung-0 tile is only ~512 m square, so these anchors must stay within its
+        // ~256 m half-width.
         const OFFSET_DEG: f64 = 0.0015; // ~98 m at LAT
         let c = cell_of(
             vec![
@@ -2266,10 +1966,10 @@ mod tests {
             at(WorldXy::new(mid.x, mid.y + 400)) & FLAG_OVERHEAD,
             FLAG_OVERHEAD,
             "overhead is a PRESENCE bit — set even though the artifact \
-             never knows the boat's mast height (§6)"
+             never knows the boat's mast height"
         );
-        // …and the overhead feature is NOT a hard block: §3.3's air-draft
-        // rule is a query-time threshold, not a build-time one.
+        // …and the overhead feature is not a hard block: air draft is a query-time
+        // threshold.
         assert_eq!(at(WorldXy::new(mid.x, mid.y + 400)) & FLAG_HARD_HAZARD, 0);
     }
 

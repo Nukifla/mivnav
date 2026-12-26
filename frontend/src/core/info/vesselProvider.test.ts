@@ -1,23 +1,13 @@
 /**
  * The vessel provider: what a mariner is told about a ship, and the two ways
- * they can ask.
- *
- * The provider takes its vessels, its thresholds and its projection as
- * arguments, so there is no map, no WebGL, no DOM and — importantly — no
- * `mock.module`, which bun leaks across every other test file in the run.
- *
- * What is actually pinned here, beyond the arithmetic:
- *
- *  - `detail` resolves from `hit.id` **alone**, with no payload. That is the
- *    difference between a panel that opens on a tap and one that also opens
- *    from a target list, a search or a collision alarm — the entry point the
- *    seam promised and the one the user asked for next.
- *  - Own ship is a subject, not a special case.
- *  - A target that reported almost nothing degrades to what it did report,
- *    never to "undefined".
- *  - `risk: "unknown"` never reads as safe. `cpa.ts` spends a discriminated
- *    union making that unrepresentable; the last chance to give it away is
- *    here, in the rendering.
+ * they can ask. It takes its vessels, thresholds and projection as arguments,
+ * so there is no map, DOM or `mock.module` here.
+ * - `detail` resolves from `hit.id` alone, with no payload, so the panel can
+ *   also open from a target list, a search or a collision alarm.
+ * - Own ship is a subject like any other.
+ * - A target that reported almost nothing degrades to what it did report, never
+ *   to "undefined".
+ * - `risk: "unknown"` never reads as safe.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -41,12 +31,11 @@ import {
 } from "./vesselProvider";
 import { bearingDeg } from "../chrome/geo";
 
-// The Øresund, where the boat sails.
+// The Øresund.
 const OWN_LAT = 55.9;
 const OWN_LNG = 12.6;
 
-/** 10 knots in SignalK's m/s. Named, because `5.144` in a literal is exactly
- * the units mix-up cpa.ts's naming convention exists to prevent. */
+/** 10 knots in SignalK's m/s, named to avoid a units mix-up. */
 const KN_10_MS = (10 * 1852) / 3600;
 
 const QUERY: InfoQuery = { point: { x: 100, y: 100 }, lngLat: { lng: OWN_LNG, lat: OWN_LAT }, radius: 8 };
@@ -56,8 +45,7 @@ const DENMARK_NAME = "Denmark";
 
 /**
  * A fake projection: 1 screen pixel per 0.001° in both axes, centred on the
- * query point. Enough to place a vessel exactly N pixels from a tap, which is
- * the only thing hit-testing needs a projection for.
+ * query point, so a vessel can be placed exactly N pixels from a tap.
  */
 const project = (p: InfoPoint) => ({
   x: 100 + (p.lng - OWN_LNG) * 1000,
@@ -81,8 +69,7 @@ function target(extra: Partial<AisVessel> = {}): AisVessel {
   return { id: "mmsi:265123456", lat: OWN_LAT, lng: OWN_LNG, ...extra };
 }
 
-/** All rows of a resolved detail, flattened — the panel renders sections, the
- * assertions mostly care about the label/value pairs. */
+/** All rows of a resolved detail, flattened to label/value pairs. */
 function rows(detail: InfoDetail): Record<string, string> {
   const out: Record<string, string> = {};
   for (const section of detail.sections) for (const row of section.rows) out[row.label] = row.value;
@@ -98,17 +85,16 @@ function section(detail: InfoDetail, label: string) {
 describe("units", () => {
   test("nautical miles, and metres under one — chrome/geo.ts's formatRange, shared", () => {
     expect(formatDistanceNm(2.5)).toBe("2.50 nm");
-    // Two decimal places throughout nm now (was 1dp above 10 nm before this
-    // shared with chrome/geo.ts's formatRange — the range-precision unification).
+    // Two decimal places throughout, shared with chrome/geo.ts's formatRange.
     expect(formatDistanceNm(12.34)).toBe("12.34 nm");
-    // 0.2 nm is 370.4 m — a CPA a mariner reads in metres, not in 0.20 nm.
+    // 0.2 nm is 370.4 m, which reads better in metres than as 0.20 nm.
     expect(formatDistanceNm(0.2)).toBe("370 m");
     expect(formatDistanceNm(0.999)).toBe("1850 m");
     expect(formatDistanceNm(1)).toBe("1.00 nm");
   });
 
   test("a past TCPA is phrased as past, not as a small number", () => {
-    // The classic CPA bug's cousin: "-4 min" reads as imminent at a glance.
+    // "-4 min" would read as imminent at a glance.
     expect(formatTcpaMin(-4)).toBe("4.0 min ago");
     expect(formatTcpaMin(4)).toBe("in 4.0 min");
     expect(formatTcpaMin(0.25)).toBe("in 15 s");
@@ -116,8 +102,8 @@ describe("units", () => {
   });
 
   test("a TCPA that rounds to zero seconds reads 'now', not 'in 0 s' or '0 s ago'", () => {
-    // Closest approach is happening: "in 0 s" reads as a countdown that never
-    // fires and "0 s ago" as already receding — both wrong. It is simply now.
+    // Closest approach is happening: "in 0 s" reads as a countdown and "0 s
+    // ago" as already receding.
     expect(formatTcpaMin(0)).toBe("now");
     // Tiny positive and tiny negative both round to 0 s → "now".
     expect(formatTcpaMin(0.005)).toBe("now"); // 0.3 s → rounds to 0
@@ -159,7 +145,7 @@ describe("queryAt", () => {
   });
 
   test("the tolerance covers the symbol, not just the point under it", () => {
-    // The seam's radius is 8 px, sized for a 1 px depth contour. The target
+    // The caller's radius is 8 px, sized for a 1 px depth contour. The target
     // triangle is ~22 px, so a finger on its visible edge is ~11 px out.
     const p = providerOver([target({ lng: OWN_LNG + 0.011 })]); // 11 px east
     expect(p.queryAt(QUERY)).toHaveLength(1);
@@ -182,7 +168,7 @@ describe("queryAt", () => {
   });
 });
 
-// ---- priority: the ranker never hears of AIS -------------------------------
+// ---- priority --------------------------------------------------------------
 
 describe("priority", () => {
   /** Own ship 10 nm south, making 10 kn north; the target's own motion sets
@@ -234,8 +220,7 @@ describe("priority", () => {
 
   test("a non-vessel station is traffic, not a danger, even on a closing course", () => {
     // An AtoN with a course put dead on a collision line. It is not a collision
-    // target — no CPA, no danger priority. If this ever reads "danger" the
-    // panel is calling a charted buoy a threat.
+    // target: no CPA, no danger priority.
     const vessels = [
       self({ lat: OWN_LAT - 0.1, lng: OWN_LNG, cogDeg: 0, sogMs: 5.144 }),
       target({ id: "mmsi:992191234", mmsi: "992191234", lat: OWN_LAT - 0.05, cogDeg: 180, sogMs: 5.144 }),
@@ -252,7 +237,7 @@ describe("priority", () => {
   });
 });
 
-// ---- detail from id alone: the non-map entry point --------------------------
+// ---- detail from id alone --------------------------------------------------
 
 describe("detail", () => {
   test("resolves the full record from id alone, with no payload", async () => {
@@ -278,8 +263,8 @@ describe("detail", () => {
         rotDegPerMin: -3,
       }),
     ];
-    // Exactly what a target list, a search result or an alarm builds: an id
-    // and nothing else. No query, no click, no payload.
+    // What a target list, a search result or an alarm builds: an id and nothing
+    // else.
     const providers = [providerOver(vessels)];
     const hit = vesselInfoHit("mmsi:265123456");
     expect(hit.payload).toBeUndefined();
@@ -292,8 +277,8 @@ describe("detail", () => {
     expect(r["IMO"]).toBe("IMO 9074729");
     expect(r["Ship type"]).toBe("Cargo (70)");
     expect(r["AIS class"]).toBe("A");
-    // Derived from the MMSI, and shown next to the flag the vessel reports
-    // rather than instead of it — see `vesselRows`.
+    // Derived from the MMSI, and shown next to the flag the vessel reports; see
+    // `vesselRows`.
     expect(r["Country"]).toBe("Sweden");
     expect(r["Flag"]).toBe("SE");
     expect(r["Length"]).toBe("120 m");
@@ -375,9 +360,9 @@ describe("own ship", () => {
     expect(section(detail, "Collision")).toBeUndefined();
   });
 
-  test("shows what it is NOT transmitting: absent AIS fields are blanks, not omissions", async () => {
-    // The user's actual ask — "see what ais data you send out". A missing MMSI
-    // is the answer to that question, and an omitted row cannot give it.
+  test("shows what it is not transmitting: absent AIS fields are blanks, not omissions", async () => {
+    // A missing MMSI is what the skipper may be checking for, and an omitted
+    // row cannot show it.
     const detail = await providerOver([self()]).detail(vesselInfoHit(OWN_SHIP_ID));
     const r = rows(detail);
     expect(r["MMSI"]).toBe("—");
@@ -400,14 +385,14 @@ describe("own ship", () => {
 // ---- partial data ----------------------------------------------------------
 
 describe("country of origin", () => {
-  // The MMSI grammar itself is pinned in ../mmsi.test.ts. This is the panel's
-  // half: that the row is derived, reaches the reader, and stays silent when
-  // there is nothing true to say.
+  // The MMSI grammar itself is pinned in ../mmsi.test.ts. Here: the row is
+  // derived, reaches the reader, and stays silent when there is nothing true to
+  // say.
   const countryOf = async (v: AisVessel) =>
     rows(await resolveDetail([providerOver([v])], vesselInfoHit(v.id)))["Country"];
 
   test("a target's country comes from its MMSI, with no help from the wire", async () => {
-    // `target()` sets no `flag` — the country is derived or it is nothing.
+    // `target()` sets no `flag`, so the country can only be derived.
     expect(await countryOf(target({ id: "a", mmsi: "219000001" }))).toBe("Denmark");
     expect(await countryOf(target({ id: "b", mmsi: "232098765" }))).toBe(
       "United Kingdom of Great Britain and Northern Ireland",
@@ -415,15 +400,13 @@ describe("country of origin", () => {
   });
 
   test("an AtoN is shown as the country that owns it, not as a bogus one", async () => {
-    // 99MIDXXXX. A first-three-digits reader would say nothing here; the
-    // buoy is Danish and saying so is the point of parsing the format.
+    // 99MIDXXXX: the country digits are not the first three.
     expect(await countryOf(target({ id: "aton", mmsi: "992191234", aisClass: "ATON" }))).toBe(DENMARK_NAME);
   });
 
   test("an AIS-SART gets no country row at all", async () => {
-    // The row must be *absent*, not blank and not guessed. A distress beacon
-    // captioned with a country invented from a manufacturer id is the worst
-    // thing this feature could do.
+    // The row must be absent, not blank or guessed: a distress beacon must not
+    // get a country invented from a manufacturer id.
     expect(await countryOf(target({ id: "sart", mmsi: "970265123" }))).toBeUndefined();
   });
 
@@ -436,8 +419,8 @@ describe("country of origin", () => {
   });
 
   test("own ship's country is blank rather than missing when it cannot be derived", async () => {
-    // Own ship's rows are blanked, not omitted (see `push`): "my AIS is
-    // transmitting no usable MMSI" is the answer the skipper opened this for.
+    // Own ship's rows are blanked, not omitted (see `push`): it tells the
+    // skipper that their AIS transmits no usable MMSI.
     const r = rows(await resolveDetail([providerOver([self({ mmsi: "265999999" })])], vesselInfoHit(OWN_SHIP_ID)));
     expect(r["Country"]).toBe("Sweden");
 
@@ -459,7 +442,7 @@ describe("a target that reported almost nothing", () => {
     expect(all.join(" ")).not.toContain("undefined");
     expect(all.join(" ")).not.toContain("NaN");
     // Position is unconditional: a vessel without one is never published, so
-    // the panel is never empty however little else the target said.
+    // the panel is never empty.
     expect(rows(detail)["Position"]).toBe("55° 54.000' N  012° 36.000' E");
   });
 
@@ -519,9 +502,8 @@ describe("a target that reported almost nothing", () => {
 
   test("a non-vessel station gets no Collision section — it is not a collision target", async () => {
     // Own ship is known and the AtoN even has a course, so a vessel would get a
-    // Collision section. An AtoN is not a vessel: no CPA is assessed, so there is
-    // nothing to say and the section is absent — not an "unknown CPA" row, which
-    // would imply we tried and failed to assess a threat that was never one.
+    // Collision section. An AtoN is not a vessel: the section is absent, not an
+    // "unknown CPA" row.
     const vessels = [self({ cogDeg: 0, sogMs: 5.144 }), target({ id: "aton", mmsi: "992191234", cogDeg: 180, sogMs: 5.144 })];
     const detail = await providerOver(vessels).detail(vesselInfoHit("aton"));
     expect(section(detail, "Collision")).toBeUndefined();
@@ -561,8 +543,7 @@ describe("risk: unknown never presents as safe", () => {
     test(name, async () => {
       const detail = await providerOver(vessels).detail(vesselInfoHit("mmsi:265123456"));
       const collision = section(detail, "Collision")!;
-      // The section exists: an absent collision section would read as "nothing
-      // to say", and nothing to say about a collision reads as safe.
+      // The section exists: a missing collision section would read as safe.
       expect(collision).toBeDefined();
       const risk = collision.rows.find((r) => r.label === "Collision risk")!;
       expect(risk.value).toContain("unknown");
@@ -575,7 +556,7 @@ describe("risk: unknown never presents as safe", () => {
 
   test("a NaN-positioned target is not hit-testable either", () => {
     const p = providerOver([target({ lat: NaN, lng: NaN })]);
-    // NaN distance <= radius is false — the negated comparison in queryAt.
+    // NaN distance <= radius is false, hence the negated comparison in queryAt.
     // Without it, a vessel of unknown position would answer a tap anywhere.
     expect(p.queryAt(QUERY)).toHaveLength(0);
   });
@@ -585,10 +566,9 @@ describe("risk: unknown never presents as safe", () => {
 
 describe("a closing target", () => {
   test("reads CPA, TCPA, aspect and risk, with the safety rows called out", async () => {
-    // Head-on, 4 nm apart, 10 kn each — cpa.ts's known-answer geometry at a
-    // range that is unambiguously an emergency: closing at 20 kn, so CPA 0 and
-    // TCPA 12 min, inside the 0.5 nm / 20 min red thresholds with room to
-    // spare. (The arithmetic is checkable with a pencil: 4 nm / 20 kn = 0.2 h.)
+    // Head-on, 4 nm apart, 10 kn each: closing at 20 kn, so CPA 0 and TCPA 12
+    // min (4 nm / 20 kn = 0.2 h), well inside the 0.5 nm / 20 min red
+    // thresholds.
     const vessels = [
       self({ lat: OWN_LAT, lng: OWN_LNG, cogDeg: 0, sogMs: KN_10_MS }),
       target({ lat: OWN_LAT + 4 / 60, lng: OWN_LNG, cogDeg: 180, sogMs: KN_10_MS, name: "Kolga" }),
@@ -609,11 +589,9 @@ describe("a closing target", () => {
   });
 
   test("the aspect is phrased as what WE do — the sign trap in cpa.ts", async () => {
-    // Own ship north-bound at 10 kn. The target is 5 nm up our track and
-    // 10 nm east of it, west-bound at 10 kn: it has 10 nm to run to the
-    // crossing and we have 5, so *we* get there first and cut across its bow.
-    // The literal mariner meaning of "we pass ahead", cross-checked against
-    // cpa.ts's own independent track-intersection definition in its tests.
+    // Own ship north-bound at 10 kn. The target is 5 nm up our track and 10 nm
+    // east of it, west-bound at 10 kn: it has 10 nm to run to the crossing and
+    // we have 5, so we get there first and cut across its bow.
     const vessels = [
       self({ lat: OWN_LAT, lng: OWN_LNG, cogDeg: 0, sogMs: KN_10_MS }),
       target({
@@ -633,8 +611,7 @@ describe("a closing target", () => {
 // ---- the two live lookups ---------------------------------------------------
 
 describe("locate", () => {
-  /** A provider over a list the test can swap under it — a SignalK tick,
-   * without SignalK. */
+  /** A provider over a list the test can swap under it, like a SignalK tick. */
   function providerOverMutable(initial: AisVessel[]) {
     let vessels = initial;
     const provider = createVesselInfoProvider({
@@ -651,8 +628,8 @@ describe("locate", () => {
     expect(hit.lngLat).toEqual({ lng: OWN_LNG, lat: OWN_LAT });
 
     tick([target({ lng: OWN_LNG + 0.01 })]);
-    // The hit still carries the old position, as a snapshot should. `locate`
-    // is the live answer, and it is the one `locateHit` takes.
+    // The hit still carries the old position, as a snapshot should. `locate` is
+    // the live answer, and the one `locateHit` takes.
     expect(hit.lngLat).toEqual({ lng: OWN_LNG, lat: OWN_LAT });
     expect(locateHit([provider], hit)).toEqual({ lng: OWN_LNG + 0.01, lat: OWN_LAT });
   });
@@ -663,8 +640,8 @@ describe("locate", () => {
     expect(hit.lngLat).toBeDefined();
 
     tick([]); // expired, or a positional id (see `vesselId`) whose ship moved
-    // A marker left on `hit.lngLat` would be pointing at open water and
-    // claiming a ship is in it.
+    // A marker left on `hit.lngLat` would point at open water and claim a ship
+    // is in it.
     expect(locateHit([provider], hit)).toBeUndefined();
   });
 
@@ -679,9 +656,11 @@ describe("locate", () => {
 });
 
 describe("watch", () => {
-  /** What `watch` reads is the whole of its contract, and reading is only
-   * observable from inside a tracking scope — so this counts the reads. What
-   * the *panel* then does with them is ./detail.test.ts. */
+  /**
+   * What `watch` reads is its whole contract, and reading is only observable
+   * from inside a tracking scope, so this counts the reads. What the panel does
+   * with them is in ./detail.test.ts.
+   */
   function reads() {
     const seen: string[] = [];
     const provider = createVesselInfoProvider({
@@ -723,8 +702,7 @@ describe("vesselsFromSignalK", () => {
     const [me] = vesselsFromSignalK(wire({ name: "Mivnav" }), []);
     expect(me.id).toBe(OWN_SHIP_ID);
     expect(me.self).toBe(true);
-    // Stable even on a boat whose own MMSI is never configured — which is
-    // exactly the boat whose skipper wants to check what it transmits.
+    // Stable even when own MMSI is never configured.
     expect(me.mmsi).toBeUndefined();
   });
 
@@ -734,10 +712,9 @@ describe("vesselsFromSignalK", () => {
   });
 
   test("today's wire has no vessel key, so identity falls back to position", () => {
-    // Documented degradation, not an accident: unique within a snapshot (two
-    // vessels cannot share a position without having collided) but stable only
-    // until the target moves. The backend follow-up — put the tracker's own
-    // vessel key back on the wire — is what makes it durable.
+    // Unique within a snapshot (two vessels cannot share a position) but stable
+    // only until the target moves; the tracker's own vessel key on the wire
+    // would make it durable.
     const [t] = vesselsFromSignalK(null, [wire({ lat: 55.912345678 })]);
     expect(t.id).toBe("at:55.91235,12.60000");
   });
@@ -764,19 +741,17 @@ describe("vesselsFromSignalK", () => {
   });
 });
 
-// ---- the panel's verdict tracks the CHART's (the boat's) thresholds ---------
-//
-// The bug this pins: the info panel once fell back to `DEFAULT_CPA_THRESHOLDS`
-// while the chart hull was coloured by other thresholds, so a tapped target
-// could read a different verdict than its own hull colour. Both now read the
-// boat's collision settings (`riskThresholds(signalk.collisionSettings())` in
-// attach.tsx); this asserts that with those same thresholds the provider's
-// verdict matches the chart, and that it would NOT have matched under the
-// default it used to fall back to.
+// ---- the panel's verdict matches the chart's -------------------------------
+// Both read the boat's collision settings
+// (`riskThresholds(signalk.collisionSettings())` in attach.tsx), so a tapped
+// target must read the same verdict as its hull colour. This asserts that with
+// those thresholds the provider agrees with the chart, and that it would not
+// under `DEFAULT_CPA_THRESHOLDS`.
 
 describe("collision verdict agrees with the chart hull under the settings thresholds", () => {
-  // The chart draws the hull as `ais-hull-<risk>-<palette>` (aisSymbols.hullIcon,
-  // dart body) — read the risk the chart actually painted, not one recomputed.
+  // The chart draws the hull as `ais-hull-<risk>-<palette>`
+  // (aisSymbols.hullIcon, dart body): read the risk the chart painted, not one
+  // recomputed.
   function chartHullRisk(settings: AisSettings): string {
     const scene = buildAisScene(own, [tgt], settings);
     const hull = scene.targets.features.find((f) => f.properties?.kind === KIND.vessel);
@@ -785,18 +760,17 @@ describe("collision verdict agrees with the chart hull under the settings thresh
   }
 
   // A moving own ship and a crossing target on a parallel track offset ~1.5 nm
-  // north, catching up from behind — a real, positive-TCPA closing geometry.
+  // north, catching up from behind: a positive-TCPA closing geometry.
   const own = self({ sogMs: KN_10_MS / 2, cogDeg: 90 });
   const tgt = target({ lat: OWN_LAT + 0.025, lng: OWN_LNG - 0.02, sogMs: KN_10_MS, cogDeg: 90 });
 
-  // Read the actual CPA once so the thresholds straddle it, rather than pinning a
-  // geometry that could drift.
+  // Read the actual CPA once so the thresholds straddle it.
   const base = computeCpa(cpaVessel(own), cpaVessel(tgt), { thresholds: DEFAULT_CPA_THRESHOLDS });
 
   test("the geometry gives a real, future closest approach", () => {
     expect(base.kind).toBe("computed");
     expect(base.tcpaMin).toBeGreaterThan(0);
-    // And the default calls it safe — the pre-fix panel state we are correcting.
+    // And the default calls it safe.
     expect(base.risk).not.toBe("red");
   });
 
@@ -821,20 +795,20 @@ describe("collision verdict agrees with the chart hull under the settings thresh
     });
     const detail = await p.detail(vesselInfoHit("mmsi:265123456"));
 
-    // Chart painted red; panel says "high" (RISK_LABEL.red) — they agree.
+    // Chart painted red; panel says "high" (RISK_LABEL.red).
     expect(chartHullRisk(settings)).toBe("red");
     expect(rows(detail)["Collision risk"]).toBe("high");
   });
 
-  test("the default fallback would have DISAGREED — the wiring is load-bearing", async () => {
+  test("the default fallback disagrees, so the wiring matters", async () => {
     const p = createVesselInfoProvider({
       vessels: () => [own, tgt],
       thresholds: () => DEFAULT_CPA_THRESHOLDS,
       project,
     });
     const detail = await p.detail(vesselInfoHit("mmsi:265123456"));
-    // Same tap, same target, same chart hull (red) — but the unwired default
-    // verdict is not "high". That mismatch is exactly the bug.
+    // Same tap, same target, same chart hull (red), but the default thresholds
+    // do not say "high".
     expect(rows(detail)["Collision risk"]).not.toBe("high");
   });
 });

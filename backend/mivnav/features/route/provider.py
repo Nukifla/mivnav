@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``route`` feature's ``/providers`` descriptor. See
-docs/architecture/route-storage-signalk.md for the ``kind``/``cache=None``
-reasoning and the ``route_storage`` stats field."""
+"""The ``route`` feature's ``/providers`` descriptor. ``cache=None``: routes live on
+SignalK, and the in-memory mirror is state, not a cache.
+"""
 
 from __future__ import annotations
 

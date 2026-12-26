@@ -1,4 +1,4 @@
-// The auto-router's server settings: `config.routing` in the boat's
+// The auto-router's server settings: `config.routing` in the server's
 // config.json (the backend's features/routing/config.py `RoutingConfig`).
 // Core's ServerConfig keeps the section opaque, so this module owns its type,
 // its coercion (any field may be absent) and the patch shape.

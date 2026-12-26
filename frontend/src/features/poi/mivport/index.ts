@@ -1,7 +1,7 @@
-// The built-in `mivport` POI source (registered at start-up, src/index.tsx): its kinds, place types,
-// dataset form, and the place details (attributes, shelter rose, fuel
-// prices, reviews, photos, the mivport and OpenStreetMap links) in the info
-// panel, read from the boat's own bake.
+// The built-in `mivport` POI source (registered at start-up, src/index.tsx):
+// its kinds, place types, dataset form, and the place details (attributes,
+// shelter rose, fuel prices, reviews, photos, the mivport and OpenStreetMap
+// links) in the info panel, read from the server's own bake.
 
 import type { InfoNote } from "../../../core/info/types";
 import type { PoiFeatureProps, PoiSourcePlugin } from "../sources";
@@ -35,7 +35,7 @@ export function mivportDetailNote(
     load: async () => {
       const h = hooks();
       const detail = await (h ? h.loadDetail(setId, ref) : load(setId, ref));
-      // With editing bound, the body follows the boat's own later writes
+      // With editing bound, the body follows this server's own later writes
       // (the remembered detail is refetched after each).
       return () =>
         MivportDetail({
@@ -47,8 +47,10 @@ export function mivportDetailNote(
   };
 }
 
-/** The set a point's detail is read from: the bake it came from, or "local"
- * for a place only known on the boat (the local layer). */
+/**
+ * The set a point's detail is read from: the bake it came from, or "local" for
+ * a place only known here (the local layer).
+ */
 export const detailSet = (props: PoiFeatureProps): string | undefined =>
   str(props.set) ?? (str(props.local) ? "local" : undefined);
 
@@ -78,10 +80,10 @@ export function mivportPoiSource(
     paramKeys: MIVPORT_PARAM_KEYS,
     kinds: MIVPORT_KIND_GLYPHS,
     types: MIVPORT_TYPES,
-    // A harbour office (POI kind `harbourmaster`) only matters at the
-    // harbour, like OSM's harbourmaster — but the host's rule for that
-    // matches only src-less (OSM) points. The bake ranks it at min_zoom 14;
-    // this hides it in archives baked before that.
+    // A harbour office (POI kind `harbourmaster`) only matters at the harbour,
+    // like OSM's harbourmaster, but the host's rule for that matches only
+    // src-less (OSM) points. The bake ranks it at min_zoom 14; this covers
+    // archives that rank it lower.
     harbourOnly: [{ prop: "kind_detail", values: ["harbour_office"] }],
     // Keyed by the mivport place id, so the same place from two baked sets
     // is ONE hit.

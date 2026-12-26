@@ -1,18 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """``/osm_world/tiles/all/{z}/{x}/{y}``'s live-cache fallback and
-``/osm_world/catalog``'s synthetic live entry (jt rtmtmntz) — the GATE
-itself (a declared+enabled ``on-demand`` ``osm_world`` dataset), exercised
-through the real FastAPI app rather than the bare ``OsmWorldLiveCache``
-(see ``test_osm_world_live.py`` for that). The runtime's own
-``OsmWorldLiveCache`` is swapped for a stub via ``live_cache`` — an instance
-attribute override, not a network stub — since the gate/routing logic under
-test does not care how a tile got fetched, only WHETHER the fallback fires
-at all.
+``/osm_world/catalog``'s synthetic live entry, exercised through the real FastAPI app:
+does the fallback fire when a live ``osm_world`` dataset is declared and enabled? The
+runtime's ``OsmWorldLiveCache`` is replaced by a stub (see ``test_osm_world_live.py``
+for the cache itself).
 
-Same isolated-Runtime/TestClient shape as ``test_datasets_api.py`` (own
-``Config.datasets`` mutations must not leak into the shared session
-``client`` fixture).
-"""
+Own isolated Runtime/TestClient, like ``test_datasets_api.py``. """
 
 from __future__ import annotations
 
@@ -57,11 +50,8 @@ def _osm_world_runtime(runtime):
 
 
 def _stub_live_cache(runtime, tile):
-    """Replace ``OsmWorldRuntime.live_cache`` on the live instance with one
-    returning ``tile`` (or ``None``) for ANY (z, x, y) — an instance
-    attribute override shadows the bound method (Python does not pass
-    ``self`` to a plain callable stored directly in an instance's
-    ``__dict__``), so ``osm_world_runtime.live_cache()`` calls this."""
+    """Replace ``OsmWorldRuntime.live_cache`` on the instance with one returning
+    ``tile`` (or ``None``) for any (z, x, y)."""
     from mivnav.features.osm_world.live import OsmWorldLiveCache
 
     class _Stub:
@@ -129,8 +119,8 @@ def test_tile_all_stays_off_for_a_disabled_on_demand_dataset(dc, runtime):
 
 
 def test_tile_all_falls_through_to_the_live_cache_past_the_baked_cap(dc, runtime):
-    """No baked osm_world set at all (`_baked_max_zoom` == -1), so the
-    live range starts at z0 — every zoom is "past the baked cap"."""
+    """No baked osm_world set at all (`_baked_max_zoom` == -1), so every zoom is past
+    the baked cap."""
     _set_datasets(runtime, [_on_demand_dataset(max_zoom=10)])
     tile = _live_tile()
     stub = _stub_live_cache(runtime, tile)
@@ -158,9 +148,9 @@ def test_tile_all_404s_without_caching_when_the_live_cache_itself_has_nothing(dc
 
 
 def test_tile_all_503s_not_404s_when_the_live_tile_cannot_be_had(dc, runtime):
-    """Offline and not cached: an error, never a 404 — MapLibre draws a 404
-    as an empty tile (the basemap vanishes when zoomed in), but on an error
-    it keeps the deepest parent it can load, the baked tiles overzoomed."""
+    """Offline and not cached: an error, never a 404. MapLibre draws a 404 as an empty
+    tile, but on an error it keeps the deepest parent it can load, the baked tiles
+    overzoomed."""
     from mivnav.features.osm_world.live import LiveTileUnavailable
 
     _set_datasets(runtime, [_on_demand_dataset(max_zoom=10)])
@@ -178,10 +168,8 @@ def test_tile_all_503s_not_404s_when_the_live_tile_cannot_be_had(dc, runtime):
 
 
 def test_tile_all_no_etag_on_a_live_served_tile(dc, runtime):
-    """A live tile's content can rotate day to day while the baked union's
-    own etag stays constant (no baked set changed) — see
-    `_live_tile_response`'s docstring for why reusing that etag would make
-    a client's cached If-None-Match incorrectly 304 stale content."""
+    """A live tile's content can change from day to day while the baked union's etag
+    stays the same, so that etag must not be sent with it."""
     _set_datasets(runtime, [_on_demand_dataset(max_zoom=10)])
     _stub_live_cache(runtime, _live_tile())
     r = dc.get("/osm_world/tiles/all/9/100/100")
@@ -190,17 +178,10 @@ def test_tile_all_no_etag_on_a_live_served_tile(dc, runtime):
 
 
 def test_tile_all_fills_a_hole_INSIDE_the_baked_zoom_range(dc, runtime, tmp_path: Path):
-    """Task unqqplrl's regression guard. With a REGION-scoped set baked deep
-    (z12 here) alongside a shallow global one, `_baked_max_zoom` is 12 — so
-    the old `baked_max_zoom + 1` gate refused to fetch anything at z<=12
-    ANYWHERE, including the whole rest of the world outside that region,
-    which is exactly where the fallback is most wanted. The gate is now "the
-    baked union missed this tile and z is within the live cap".
-
-    Baking a real archive is not needed to prove it: any set whose header
-    max_zoom is 12 puts `_baked_max_zoom` there, and every tile request below
-    still misses because the set covers nothing.
-    """
+    """With a region-scoped set baked deep (z12 here) beside a shallow global one,
+    `_baked_max_zoom` is 12 everywhere, but most of the world has no baked tile at that
+    zoom. So the fallback fires when the baked union misses the tile and z is within the
+    live cap. """
     import chartcore
 
     from mivnav.features.osm_world.routes import get_osm_world_store
@@ -238,10 +219,9 @@ def test_tile_all_fills_a_hole_INSIDE_the_baked_zoom_range(dc, runtime, tmp_path
 
 
 def test_tile_all_serves_a_lone_sets_stored_bytes_and_merges_only_an_overlap(dc, tmp_path: Path):
-    """A tile only ONE set has goes out as the archive's own stored bytes —
-    no decode/re-encode/gzip (measured ~17 ms per tile on the Pi, ~0.5 s per
-    viewport, for a `set` tag nothing reads). Two sets holding the same tile
-    are still merged, each feature tagged with its set."""
+    """A tile only one set has goes out as the archive's own stored bytes, without
+    decoding and re-encoding. Two sets holding the same tile are merged, each feature
+    tagged with its set."""
     import gzip
 
     import chartcore
@@ -325,10 +305,8 @@ def test_catalog_live_entry_falls_back_to_the_boat_wide_default_zoom(dc, runtime
 
 
 def test_a_datasets_max_zoom_override_can_only_lower_the_boat_wide_cap_never_raise_it(dc, runtime):
-    """`OsmWorldRuntime.live_max_zoom` takes `min(override, boat_wide)` —
-    a dataset's own override only ever narrows the boat-wide default, same
-    direction every other override in this codebase goes, never widens
-    past it (see that method's own docstring)."""
+    """`OsmWorldRuntime.live_max_zoom` takes `min(override, boat_wide)`: a dataset's
+    override only narrows the default."""
     runtime.patch_config({"osm_world": {"live_max_zoom": 8}})
     _set_datasets(runtime, [_on_demand_dataset(max_zoom=12)])
     body = dc.get("/osm_world/catalog").json()
@@ -336,18 +314,10 @@ def test_a_datasets_max_zoom_override_can_only_lower_the_boat_wide_cap_never_rai
 
 
 def test_baked_tile_all_stays_synchronous(dc, runtime):
-    """Regression guard: `tile_all` briefly became a plain `async def`
-    running the whole baked directory-scan/mmap-read/Rust-merge path
-    directly on the event loop — which would serialise a MapLibre
-    viewport's burst of tile requests instead of running them concurrently
-    in the threadpool the way a synchronous FastAPI route always has (see
-    `tile_all`'s own docstring). A timing-based test for this is exactly
-    the kind of flaky, load-sensitive test CLAUDE.md warns against (and one
-    was tried here and discarded for that reason — Starlette's TestClient
-    does not reliably demonstrate real multi-connection concurrency); this
-    asserts the STRUCTURAL property that actually prevents the regression
-    instead: `_baked_tile_all` — the part `tile_all` runs via
-    `run_in_threadpool` — must never become a coroutine function again."""
+    """`_baked_tile_all` does the directory scan, mmap read and merge, and `tile_all`
+    runs it via `run_in_threadpool`. As a coroutine it would run on the event loop and
+    serialise a viewport's burst of tile requests. Checked structurally, because a
+    timing test would be flaky."""
     import inspect
 
     from mivnav.features.osm_world.routes import _baked_tile_all

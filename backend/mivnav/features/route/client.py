@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Publish the followed route over SignalK's v2 Course/Resources APIs.
 
-Sibling of `mivnav.features.autopilot.client`, same reasoning. See
-docs/architecture/signalk-course-client.md for the wire-contract
-provenance, the three-verb registration/activation split, and current
-verification status against a live box.
+A route is saved as a resource, activated at a point index, and then stepped on by
+one point. Sibling of `mivnav.features.autopilot.client`.
 """
 
 from __future__ import annotations
@@ -23,9 +21,8 @@ PUBLISH_TIMEOUT = 4.0
 class CourseError(Exception):
     """The course update did not reach SignalK, or SignalK refused it.
 
-    One class, not the autopilot client's four: every caller logs and
-    swallows every failure the same way, so splitting them would be
-    ceremony.
+    One class, not the autopilot client's four: every caller logs and swallows every
+    failure the same way, so there is nothing to split.
     """
 
 
@@ -49,13 +46,13 @@ class CourseClient:
         self._token = token or None
         self._timeout = timeout
 
-    # -- the resource store (jt vozswkrl) — route persistence lives in
-    # SignalK now; this client knows the verbs and URLs, nothing about
-    # what a route means (see mivnav.features.route.wire for the shape).
+    # -- the resource store: SignalK holds the routes. This client knows the verbs
+    # and URLs, not what a route means (see mivnav.features.route.wire).
 
     def list_route_resources(self) -> dict[str, Any]:
-        """Every route resource on the box, `{id: resource}`. Includes
-        routes drawn in OTHER apps — that's the point (jt vozswkrl)."""
+        """Every route resource on the box, `{id: resource}`, including routes drawn
+        in other apps.
+        """
         payload = self._resources_json("GET", "/routes")
         return payload if isinstance(payload, dict) else {}
 
@@ -102,9 +99,10 @@ class CourseClient:
         )
 
     def advance_next_point(self) -> None:
-        """Step the active route on by one point; no position of any kind
-        (see docs/architecture/signalk-course-client.md for why). Raises
-        if nothing is active — callers check first (route.watcher)."""
+        """Step the active route on by one point. SignalK works out the new leg from
+        the route it holds. Raises if nothing is active; callers check first
+        (route.watcher).
+        """
         self._request("PUT", "/activeRoute/nextPoint", {})
 
     def clear_destination(self) -> None:
@@ -160,9 +158,8 @@ class CourseClient:
         if missing_ok and response.status_code == 404:
             return None
 
-        # Body's verdict outranks HTTP status (v2 REST answers a refusal
-        # with its own statusCode even under a 200). Every message names
-        # the verb and URL — see docs/architecture/signalk-course-client.md.
+        # The body's verdict outranks the HTTP status: v2 REST can answer a refusal
+        # with its own statusCode under a 200. Every message names the verb and URL.
         payload = _json(response)
         if isinstance(payload, dict) and payload.get("state") == "FAILED":
             raise CourseError(

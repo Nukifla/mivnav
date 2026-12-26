@@ -1,10 +1,10 @@
 // This device's chrome config: which widgets, in which band, in what order, at
-// what density. Per-device, never a network write — the o-charts login and
-// SignalK connection are the boat's and live in the server's config.json.
-// Stored as `storedSignal("chrome", DEFAULT_CHROME)` -> mivnav.chrome.
+// what density. Per-device, never a network write; the o-charts login and the
+// SignalK connection live in the server's config.json. Stored as
+// `storedSignal("chrome", DEFAULT_CHROME)` -> mivnav.chrome.
 //
-// Pure. App.tsx owns the signal; this file only says what a config IS and how
-// a loaded one adopts the defaults of a build it has never seen.
+// Pure. App.tsx owns the signal; this file only says what a config is and how a
+// loaded one adopts the defaults of a newer build.
 
 import { BAND_IDS, isBandId, type BandId } from "./bands";
 import { clampDensity, DEFAULT_DENSITY, homeOf, type Density, type Registry } from "./registry";
@@ -15,26 +15,26 @@ import { adoptShell, forgetValue, normalizeShell, type ShellConfig } from "../sh
  * descriptor's `spec` schema (`chrome/widget.ts`) gives it meaning. */
 export type WidgetSpec = Record<string, string | number | undefined>;
 
-/** One stored widget instance: which KIND built it and the params it was built
- * from, keyed by a minted id in `DashboardConfig.widgets` — generalizes the
- * old SK-only `skWidgets` store (see `migrateWidgets`) to any widget kind. */
+/**
+ * One stored widget instance: which kind built it and the params it was built
+ * from, keyed by a minted id in `DashboardConfig.widgets`.
+ */
 export interface StoredWidget {
-  /** The widget KIND (`Widget.id`) that resolves this instance — e.g. `"sk"`. */
+  /** The widget kind (`Widget.id`) that resolves this instance — e.g. `"sk"`. */
   kind: string;
   spec: WidgetSpec;
 }
 
 export interface BandConfig {
-  /** Instrument ids, in the user's order. Fixed: nothing re-ranks it (invariant #4). */
+  /** Instrument ids, in the user's order; nothing re-ranks it. */
   order: string[];
 }
 
 /**
- * One tab on the board, as a PER-DEVICE layout rather than a code default.
- * `order` is the tab's own widget order, decoupled from the rail band (a tab
- * used to inherit the rail's order — "the board is the rail widened"), seeded
- * once by `adoptDefaults` from the registry page so an unedited device is
- * unchanged. An id this build no longer has is left alone, never pruned.
+ * One tab on the board, a per-device layout. `order` is the tab's own widget
+ * order, decoupled from the rail band and seeded once by `adoptDefaults` from
+ * the registry page. An id this build no longer has is left alone, never
+ * pruned.
  */
 export interface DashboardTab {
   id: string;
@@ -44,10 +44,10 @@ export interface DashboardTab {
 }
 
 /**
- * A user-defined SignalK-path widget. PER-DEVICE like the rest of this
- * config: the server subscribing to the path lives in `signalk.extra_paths`
- * (PATCHed on add); this spec is only how THIS device renders the value.
- * `label`/`unit`/`decimals` are OVERRIDES — absent, the generic instrument
+ * A user-defined SignalK-path widget. Per-device like the rest of this config:
+ * the server subscribing to the path lives in `signalk.extra_paths` (PATCHed on
+ * add); this spec is only how this device renders the value.
+ * `label`/`unit`/`decimals` are overrides — absent, the generic instrument
  * derives them from the path/SignalK `meta`/a default.
  */
 export interface SkWidgetSpec {
@@ -57,7 +57,7 @@ export interface SkWidgetSpec {
   label?: string;
   /** The display unit. When the path's SignalK `meta.units` is a known
    * quantity and this names one of its units (id or alias — see
-   * `core/units.ts`), the value is CONVERTED to it; blank picks the
+   * `core/units.ts`), the value is converted to it; blank picks the
    * quantity's default (kn, °, °C, hPa, %...). Any other text is a plain
    * label on the raw value. */
   unit?: string;
@@ -69,9 +69,10 @@ export interface DashboardConfig {
   /** One tab per registry page, in seed order — Pilot included (the autopilot
    * is a normal feature). */
   tabs: DashboardTab[];
-  /** User-added, parameterized widget instances, keyed by a MINTED id (see
-   * `mintWidgetId`). Replaces the old SK-only `skWidgets` store — see
-   * `migrateWidgets` for the migration of existing dashboards. */
+  /**
+   * User-added, parameterized widget instances, keyed by a minted id (see
+   * `mintWidgetId`). `migrateWidgets` moves the older `skWidgets` store here.
+   */
   widgets: Record<string, StoredWidget>;
 }
 
@@ -80,7 +81,7 @@ export interface DashboardConfig {
  * name it without importing each other. */
 export type ChromeUpdater = (updater: (cfg: ChromeConfig) => ChromeConfig) => void;
 
-/** Id prefix for a user SK-widget, DISTINCT from every registry instrument id
+/** Id prefix for a user SK-widget, distinct from every registry instrument id
  * (dotted names like `nav.sog`) so a minted id can never collide. */
 export const SK_WIDGET_PREFIX = "sk:";
 
@@ -103,20 +104,19 @@ export function mintSkWidgetId(cfg: ChromeConfig): string {
 }
 
 export interface ChromeConfig {
-  /** The UI-scale slider, `0..1` (`registry.ts` DESK/HELM). A SETTING, not a
-   * breakpoint (invariant #10) — never re-derived from a media query. */
+  /**
+   * The UI-scale slider, `0..1` (`registry.ts` DESK/HELM). A setting, not a
+   * breakpoint: never re-derived from a media query.
+   */
   density: Density;
   /**
-   * Does this device point with a finger rather than a mouse? A SEPARATE
-   * device fact from `density` (#DENS-SLIDER), seeded once from
-   * `matchMedia("(pointer: coarse)")` at FIRST RUN ONLY and never re-read.
-   * It used to be the same bit as `density === "helm"`, which meant dragging
-   * the scale up would have silently turned off hover for a mouse user —
-   * wrong, since "gloves don't hover" is about the pointer, not tile size.
+   * Does this device point with a finger rather than a mouse? Separate from
+   * `density`: "gloves don't hover" is about the pointer, not tile size. Seeded
+   * once from `matchMedia("(pointer: coarse)")` at first run and never re-read.
    * Gates `desktopOnly` filtering, the rail hover card, and tap-target radius.
    */
   pointerCoarse: boolean;
-  /** Sparse and negative: absent means ON. Only what you turned OFF is recorded. */
+  /** Sparse and negative: absent means on. Only what you turned off is recorded. */
   enabled: Record<string, boolean>;
   bands: Record<BandId, BandConfig>;
   /** The board's per-device layout — one tab per registry page, each with its
@@ -131,9 +131,7 @@ export interface ChromeConfig {
  * on first boot, so the default order is stated once in the feature rather
  * than duplicated here and left to drift. */
 export const DEFAULT_CHROME: ChromeConfig = {
-  // DEFAULT_DENSITY is the old HELM size, now the slider's MIDPOINT
-  // (#DENS-SLIDER) since the scale extends upwards past it. `pointerCoarse`
-  // stays false (a mouse) — only the size default moved.
+  // The slider's midpoint; the scale extends upwards past it.
   density: DEFAULT_DENSITY,
   pointerCoarse: false,
   enabled: {},
@@ -142,22 +140,18 @@ export const DEFAULT_CHROME: ChromeConfig = {
 };
 
 /**
- * Seat every widget the config has never seen in its feature's declared home
- * band, at the end, ON. Returns a new config; never mutates.
+ * Seat every widget the config has never seen in its feature's home band, at
+ * the end, on. Returns a new config; never mutates.
  *
- * MUST run after load, on every boot: `storedSignal`'s shallow merge
- * (`{...initial, ...parsed}`) leaves arrays — `bands.rail.order` included —
- * AS-IS from storage, so without this a widget added in a later release would
- * silently never appear for an existing user. Placement is only ever ADDED,
- * never reordered (invariant #4); an id from a feature this build lacks is
- * left alone rather than pruned, so it keeps its placement if the feature
- * returns.
+ * Must run after load, on every boot: `storedSignal`'s shallow merge leaves
+ * arrays (`bands.rail.order` included) as stored, so without this a widget
+ * added in a later release would never appear for an existing user. Placement
+ * is only ever added, never reordered; an id from a feature this build lacks is
+ * kept in case the feature returns.
  *
- * The board's tabs are seeded the same way, for the same shallow-merge reason:
- * an unseen registry page becomes a tab, rail-resident members first in rail
- * order (matching the old rail-coupled board), then any member with no rail
- * home (a `band.top` follow instrument, a `static` widget) in declaration
- * order — so a page whose cards aren't rail tiles (Route, Pilot) still gets them.
+ * The board's tabs are seeded the same way: an unseen registry page becomes a
+ * tab, rail-resident members first in rail order, then members with no rail
+ * home in declaration order.
  */
 export function adoptDefaults(cfg: ChromeConfig, reg: Registry): ChromeConfig {
   const seated = new Set(BAND_IDS.flatMap((b) => cfg.bands[b].order));
@@ -195,8 +189,8 @@ export function adoptDefaults(cfg: ChromeConfig, reg: Registry): ChromeConfig {
 // is not there. Logic lives here, tested without a DOM; components are thin
 // renderers over it.
 
-/** Turn a widget on or off, SPARSELY: `enabled` records only what you turned
- * OFF (absent means on), so switching back on DELETES the key rather than
+/** Turn a widget on or off, sparsely: `enabled` records only what you turned
+ * off (absent means on), so switching back on deletes the key rather than
  * writing `true` — a widget added later is on for everyone with no migration. */
 export function setEnabled(cfg: ChromeConfig, id: string, on: boolean): ChromeConfig {
   const enabled = { ...cfg.enabled };
@@ -205,14 +199,13 @@ export function setEnabled(cfg: ChromeConfig, id: string, on: boolean): ChromeCo
   return { ...cfg, enabled };
 }
 
-/** Set the UI-scale slider. A SETTING, not a breakpoint (invariant #10):
- * clamped so a caller cannot push the stored value outside `[DESK, HELM]`. */
+/** Set the UI-scale slider, clamped to `[DESK, HELM]`. */
 export function setDensity(cfg: ChromeConfig, density: Density): ChromeConfig {
   return { ...cfg, density: clampDensity(density) };
 }
 
 /** Swap two widgets' positions within a band's order — the editor's up/down.
- * By id, not index: the caller passes the two VISIBLE neighbours, since the
+ * By id, not index: the caller passes the two visible neighbours, since the
  * raw `order` can interleave widgets this device hides. No-op if either id
  * is not in the band. */
 export function swapOrder(cfg: ChromeConfig, band: BandId, a: string, b: string): ChromeConfig {
@@ -225,7 +218,7 @@ export function swapOrder(cfg: ChromeConfig, band: BandId, a: string, b: string)
 }
 
 /** Move a widget to another band, appended at the end, keeping its enablement.
- * Removes it from EVERY band's order first, repairing a config that somehow
+ * Removes it from every band's order first, repairing a config that somehow
  * listed it twice. Does not re-check band legality — `defineFeature`/
  * `bands.configurable` already ensure the caller only offers a valid band. */
 export function moveBand(cfg: ChromeConfig, id: string, to: BandId): ChromeConfig {
@@ -240,8 +233,8 @@ export function moveBand(cfg: ChromeConfig, id: string, to: BandId): ChromeConfi
 // writers, tab-scoped. Every tab is an ordinary config tab, Pilot included;
 // AP surface widgets defend themselves with `deletable:false` instead.
 
-/** Swap two widgets' positions within ONE tab's order — the tab-scoped twin
- * of `swapOrder`, by id and VISIBLE neighbour for the same reason. */
+/** Swap two widgets' positions within one tab's order — the tab-scoped twin
+ * of `swapOrder`, by id and visible neighbour for the same reason. */
 export function moveWidgetInTab(cfg: ChromeConfig, tabId: string, a: string, b: string): ChromeConfig {
   const tab = cfg.dashboard.tabs.find((t) => t.id === tabId);
   if (!tab) return cfg;
@@ -260,7 +253,7 @@ export function moveWidgetInTab(cfg: ChromeConfig, tabId: string, a: string, b: 
 }
 
 /** Move a widget to another tab, appended at the end — the board's twin of
- * `moveBand`: removes it from EVERY tab first, then appends to the target.
+ * `moveBand`: removes it from every tab first, then appends to the target.
  * No-op if the target tab is gone; enablement is untouched. */
 export function moveWidgetToTab(cfg: ChromeConfig, id: string, toTabId: string): ChromeConfig {
   if (!cfg.dashboard.tabs.some((t) => t.id === toTabId)) return cfg;
@@ -271,30 +264,32 @@ export function moveWidgetToTab(cfg: ChromeConfig, id: string, toTabId: string):
   return { ...cfg, dashboard: { ...cfg.dashboard, tabs } };
 }
 
-/** Place a widget on a tab and make sure it SHOWS — the add-widget picker's
- * counterpart to `moveWidgetToTab`: this ADDS a card the board doesn't draw
- * yet (deduped, invariant #4) and ENABLES it, but does NOT remove it from
- * other tabs — a widget may honestly live on two (use `moveWidgetToTab` for
- * exclusivity). No-op if the target tab is gone. */
+/**
+ * Place a widget on a tab and make sure it shows — the add-widget picker's
+ * counterpart to `moveWidgetToTab`: this adds a card the board doesn't draw yet
+ * (deduped) and enables it, but does not remove it from other tabs — a widget
+ * may live on two (use `moveWidgetToTab` for exclusivity). No-op if the target
+ * tab is gone.
+ */
 export function addWidgetToTab(cfg: ChromeConfig, tabId: string, widgetId: string): ChromeConfig {
   if (!cfg.dashboard.tabs.some((t) => t.id === tabId)) return cfg;
   const enabled = { ...cfg.enabled };
-  delete enabled[widgetId]; // sparse: absent means ON — re-show a hidden instrument
+  delete enabled[widgetId]; // sparse: absent means on — re-show a hidden instrument
   const tabs = cfg.dashboard.tabs.map((t) =>
     t.id === tabId && !t.order.includes(widgetId) ? { ...t, order: [...t.order, widgetId] } : t,
   );
   return { ...cfg, enabled, dashboard: { ...cfg.dashboard, tabs } };
 }
 
-/** The dashboard tab that CONTAINS an instrument — the first tab whose `order`
+/** The dashboard tab that contains an instrument — the first tab whose `order`
  * includes it, or `undefined`. The resolver behind "click an instrument tile
  * -> open its dashboard tab" (App's `openInstrumentTab`). */
 export function owningTab(cfg: ChromeConfig, id: string): DashboardTab | undefined {
   return cfg.dashboard.tabs.find((t) => t.order.includes(id));
 }
 
-/** Add a parameterized widget instance to a tab — the MINTING twin of
- * `addWidgetToTab` (which places an EXISTING registry id): mints a fresh
+/** Add a parameterized widget instance to a tab — the minting twin of
+ * `addWidgetToTab` (which places an existing registry id): mints a fresh
  * `${prefix}N` id, stores `{kind, spec}`, appends it and enables it. Returns
  * `{cfg, id}`; a no-op-shaped return when the target tab is gone. The kind's
  * `onCommit` side effect (e.g. subscribing a SignalK path) is the caller's job. */
@@ -317,7 +312,7 @@ export function addWidget(
 }
 
 /** Replace a stored widget instance's spec in place — the generated edit
- * form's writer. The form always carries every field, so this REPLACES
+ * form's writer. The form always carries every field, so this replaces
  * rather than merges. No-op on an id that is not a stored widget. */
 export function updateWidget(cfg: ChromeConfig, id: string, spec: WidgetSpec): ChromeConfig {
   const cur = cfg.dashboard.widgets[id];
@@ -332,12 +327,12 @@ export function updateWidget(cfg: ChromeConfig, id: string, spec: WidgetSpec): C
 }
 
 /**
- * Remove a stored widget instance — drop it and take its id off every tab AND
+ * Remove a stored widget instance — drop it and take its id off every tab and
  * every band order (a parameterized widget can be placed on the rail too, so
  * this avoids leaving an orphan id in `bands.rail.order`). The only way to
  * delete a parameterized widget; a registry instrument is only ever disabled.
  *
- * NB: does NOT touch the server's `signalk.extra_paths` — that subscription
+ * NB: does not touch the server's `signalk.extra_paths` — that subscription
  * is BOAT-WIDE and another device may still show a widget on the same path,
  * which this per-device config cannot see.
  */
@@ -370,7 +365,7 @@ export function removeSkWidget(cfg: ChromeConfig, id: string): ChromeConfig {
   return removeWidget(cfg, id);
 }
 
-/** Take a widget off ONE tab. Unlike `removeSkWidget` (which erases the spec
+/** Take a widget off one tab. Unlike `removeSkWidget` (which erases the spec
  * and strips every tab, since an SK widget has nowhere else to live), this
  * only drops the id from the named tab — the instrument still exists in the
  * registry and stays enabled elsewhere. No-op if the tab is gone or lacks the id. */
@@ -385,11 +380,11 @@ export function removeWidgetFromTab(cfg: ChromeConfig, tabId: string, id: string
 
 /**
  * Edit a user SignalK-path widget's spec in place, merging `patch` into the
- * stored spec. Overrides (`label`/`unit`/`decimals`) are CLEARED, not stored
+ * stored spec. Overrides (`label`/`unit`/`decimals`) are cleared, not stored
  * empty, when the patch blanks them — absent means "derive it", same as a
  * freshly-added widget (`decimals: 0` is a real value and survives).
  *
- * NB: like `removeSkWidget`, does NOT touch `signalk.extra_paths` — changing
+ * NB: like `removeSkWidget`, does not touch `signalk.extra_paths` — changing
  * `path` subscribes the new one, but the old subscription (boat-wide, maybe
  * still read by another device) is left in place.
  */
@@ -437,9 +432,9 @@ export function renameTab(cfg: ChromeConfig, tabId: string, label: string): Chro
   };
 }
 
-/** Remove a tab. Widgets are NOT deleted from the registry, they just leave
+/** Remove a tab. Widgets are not deleted from the registry, they just leave
  * the layout — `adoptDefaults` won't re-seat a page it has already seen, so a
- * removed tab stays removed. The LAST tab cannot be removed. */
+ * removed tab stays removed. The last tab cannot be removed. */
 export function removeTab(cfg: ChromeConfig, tabId: string): ChromeConfig {
   if (cfg.dashboard.tabs.length <= 1) return cfg;
   if (!cfg.dashboard.tabs.some((t) => t.id === tabId)) return cfg;
@@ -462,12 +457,12 @@ export function moveTab(cfg: ChromeConfig, tabId: string, dir: -1 | 1): ChromeCo
   return { ...cfg, dashboard: { ...cfg.dashboard, tabs: next } };
 }
 
-// ── Generic widget TARGETS ───────────────────────────────────────────────────
+// ── Generic widget targets ───────────────────────────────────────────────────
 //
-// A "target" is any named place a widget can be placed and ordered: a BAND
-// (rail/top) or a dashboard TAB, addressed by one uniform id so the board's
+// A "target" is any named place a widget can be placed and ordered: a band
+// (rail/top) or a dashboard tab, addressed by one uniform id so the board's
 // drag/drop editor never special-cases either kind. Each writer below
-// DISPATCHES to the underlying band/tab writer, so the on-disk storage model
+// dispatches to the underlying band/tab writer, so the on-disk storage model
 // (`bands[band].order` vs `dashboard.tabs[].order`) is unchanged — only the
 // editor's vocabulary is unified.
 
@@ -476,7 +471,7 @@ export const RAIL_TARGET = "rail";
 /** The target id of the top (route) band. */
 export const TOP_TARGET = "top";
 
-/** Whether a target id names a BAND (rail or top) rather than a dashboard tab. */
+/** Whether a target id names a band (rail or top) rather than a dashboard tab. */
 export const isBandTarget = (target: string): boolean => isBandId(target);
 
 /** Whether a target id names the rail band specifically. */
@@ -502,12 +497,12 @@ const withBandOrder = (cfg: ChromeConfig, band: BandId, order: string[]): Chrome
 });
 
 /** Reorder within a target — dispatches to `swapOrder` (band) or
- * `moveWidgetInTab` (tab); both swap by VISIBLE neighbour. */
+ * `moveWidgetInTab` (tab); both swap by visible neighbour. */
 export function moveWidgetInTarget(cfg: ChromeConfig, target: string, a: string, b: string): ChromeConfig {
   return isBandTarget(target) ? swapOrder(cfg, target as BandId, a, b) : moveWidgetInTab(cfg, target, a, b);
 }
 
-/** Take a widget off ONE target, leaving it on any other. No-op when the
+/** Take a widget off one target, leaving it on any other. No-op when the
  * target does not hold it. */
 export function removeWidgetFromTarget(cfg: ChromeConfig, target: string, id: string): ChromeConfig {
   if (!isBandTarget(target)) return removeWidgetFromTab(cfg, target, id);
@@ -516,13 +511,13 @@ export function removeWidgetFromTarget(cfg: ChromeConfig, target: string, id: st
   return withBandOrder(cfg, band, cfg.bands[band].order.filter((x) => x !== id));
 }
 
-/** Place an EXISTING widget id on a target and make sure it SHOWS — appends
+/** Place an existing widget id on a target and make sure it shows — appends
  * (deduped) and enables it, dispatching to `addWidgetToTab` for a tab. */
 export function addWidgetToTarget(cfg: ChromeConfig, target: string, id: string): ChromeConfig {
   if (!isBandTarget(target)) return addWidgetToTab(cfg, target, id);
   const band = target as BandId;
   const enabled = { ...cfg.enabled };
-  delete enabled[id]; // sparse: absent means ON — re-show a hidden instrument
+  delete enabled[id]; // sparse: absent means on — re-show a hidden instrument
   const order = cfg.bands[band].order.includes(id) ? cfg.bands[band].order : [...cfg.bands[band].order, id];
   return withBandOrder({ ...cfg, enabled }, band, order);
 }
@@ -551,7 +546,7 @@ export function moveWidgetToTarget(
   };
 }
 
-/** MINT a parameterized widget instance onto a target, generalising `addWidget`
+/** Mint a parameterized widget instance onto a target, generalising `addWidget`
  * over bands. Returns `{cfg, id}`; no-op-shaped when a tab destination is gone. */
 export function mintWidgetToTarget(
   cfg: ChromeConfig,
@@ -571,17 +566,13 @@ export function mintWidgetToTarget(
 }
 
 /**
- * Repair a config that came back from storage structurally wrong — a
- * hand-edited localStorage, or a `bands` key missing a band this build has.
+ * Repair a config that came back from storage structurally wrong: a hand-edited
+ * localStorage, or a `bands` key missing a band this build has.
  *
- * `density` carries the #DENS-SLIDER MIGRATION: a stored NUMBER is clamped
- * and kept; anything else — including the legacy `"desk"`/`"helm"` strings —
- * becomes `DEFAULT_DENSITY`, not `DESK`. Deliberate, not "unknown -> safe
- * fallback": a stored `"desk"` was never a considered preference, only
- * `boot.ts`'s first-run guess from the pointer, indistinguishable in the
- * stored JSON from a human's pick — so every pre-slider device lands on the
- * new bigger default (the ask: "Helm size becomes the default on desktop
- * too"), and a genuinely-`"helm"` device is pixel-identical to before.
+ * A stored `density` number is clamped and kept; anything else, including the
+ * legacy `"desk"`/`"helm"` strings, becomes `DEFAULT_DENSITY`. A stored
+ * `"desk"` was only the first-run guess from the pointer, never a chosen
+ * preference.
  */
 export function normalize(cfg: ChromeConfig): ChromeConfig {
   return {
@@ -591,9 +582,9 @@ export function normalize(cfg: ChromeConfig): ChromeConfig {
     bands: Object.fromEntries(
       BAND_IDS.map((b) => [b, { order: [...(cfg.bands?.[b]?.order ?? [])] }]),
     ) as Record<BandId, BandConfig>,
-    // A missing/garbled dashboard becomes the empty default (the migration
-    // path for a config from before this slice existed); adoptDefaults then
-    // seeds a tab per registry page.
+    // A missing/garbled dashboard becomes the empty default (also for a config
+    // from before dashboards existed); adoptDefaults then seeds a tab per
+    // registry page.
     dashboard: {
       tabs: Array.isArray(cfg.dashboard?.tabs)
         ? cfg.dashboard.tabs.map((t) => ({ id: t.id, label: t.label, order: [...(t.order ?? [])] }))
@@ -608,11 +599,10 @@ export function normalize(cfg: ChromeConfig): ChromeConfig {
 const withShell = (shell: ShellConfig | undefined): { shell?: ShellConfig } => (shell ? { shell } : {});
 
 /**
- * The widget store's repair + MIGRATION, run on every boot (via `normalize`).
- * Two shapes must survive: the new `widgets: Record<id, {kind, spec}>`, and a
- * legacy `skWidgets: Record<id, SkWidgetSpec>` from before the store was
- * generalized — each legacy entry is lifted onto `{kind: "sk", spec}` so an
- * existing SignalK dashboard is not lost. An entry with no `path` is dropped.
+ * The widget store's repair + migration, run on every boot (via `normalize`).
+ * Accepts the current `widgets: Record<id, {kind, spec}>` and the legacy
+ * `skWidgets: Record<id, SkWidgetSpec>`, whose entries are lifted onto `{kind:
+ * "sk", spec}`. An entry with no `path` is dropped.
  */
 function migrateWidgets(d: unknown): Record<string, StoredWidget> {
   const dash = d as { widgets?: unknown; skWidgets?: unknown } | undefined;
@@ -636,15 +626,11 @@ function migrateWidgets(d: unknown): Record<string, StoredWidget> {
   return {};
 }
 
-// ── Named LAYOUTS — the arrangement half of a ChromeConfig, as an opaque
-//    server-stored blob (mivnav.config.profiles' `NamedBlobStore` at the
-//    "layout" kind, `/config/layouts` — see `../profiles.ts`'s `createLayouts`)
-//    ──────────────────────────────────────────────────────────────────────
-//
-// A "Layout" is a NAME for `{enabled, bands, dashboard}` — WHICH widgets show
-// and WHERE, minus `density`/`pointerCoarse` (device characteristics, not
-// something a sailing/motoring/docking profile chooses between). A PROFILE
-// may reference a layout by name; the reference is opaque to this file too.
+// ── Named layouts ───────────────────────────────────────────────────────────
+// A layout is a name for `{enabled, bands, dashboard}`: which widgets show and
+// where, minus `density`/`pointerCoarse`, which belong to the device. Stored on
+// the server as an opaque blob (`/config/layouts`, see `createLayouts` in
+// `../profiles.ts`). A profile may reference a layout by name.
 
 /** The arrangement slice of a `ChromeConfig` — what a Layout saves and
  * restores. `density`/`pointerCoarse` ride the device, never the layout. */
@@ -667,13 +653,13 @@ export function arrangementFromChrome(cfg: ChromeConfig): LayoutArrangement {
 
 /**
  * Apply a stored (opaque, untrusted) layout blob onto `cfg`, replacing its
- * arrangement WHOLESALE — never a merge. A merge would let a widget this
+ * arrangement wholesale — never a merge. A merge would let a widget this
  * device seated after the layout was saved survive alongside the layout's
  * own tabs, so the same layout would render differently per device; see
  * `settingsFromProfile` for the identical rule on profiles.
  *
  * Reuses `normalize` + `adoptDefaults` (`boot.ts`'s `bootChrome`, inlined here
- * to avoid a cycle — `boot.ts` imports FROM this module) so a layout saved by
+ * to avoid a cycle — `boot.ts` imports from this module) so a layout saved by
  * an older build repairs the same way a stored `ChromeConfig` does on boot.
  */
 export function applyArrangement(cfg: ChromeConfig, blob: unknown, reg: Registry): ChromeConfig {

@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""One id-keyed registry of on-disk resources, rescanned on demand.
-
-See docs/architecture/rescan-registry.md for the change-token/rate-limit
-design and the two on-disk layouts ``pmtiles_candidates`` tolerates.
-"""
+"""One id-keyed registry of on-disk resources, rescanned on demand."""
 
 from __future__ import annotations
 
@@ -20,11 +16,12 @@ DEFAULT_RESCAN_INTERVAL = 5.0
 
 
 class RescanRegistry(Generic[T]):
-    """Thread-safe: request handlers share one registry, scans serialized by
-    a lock. Objects dropped from the registry are NOT torn down here — another
-    thread may still hold one it fetched pre-rescan; cleanup is its own
-    finalizer's job. See docs/architecture/rescan-registry.md for the
-    ``excluded`` scan-time-filter design."""
+    """Thread-safe: request handlers share one registry, scans serialized by a lock.
+    Objects dropped from the registry are not torn down here: another thread may
+    still hold one it fetched before the rescan, so cleanup is its own finalizer's
+    job. ``excluded`` returns the ids to leave out and is asked on every scan, so
+    switching a dataset off or on needs no new registry.
+    """
 
     def __init__(
         self,
@@ -91,11 +88,10 @@ class RescanRegistry(Generic[T]):
 
 
 def pmtiles_candidates(root: Path) -> list[Path]:
-    """Every ``<id>.pmtiles`` under ``root``, in either shape a ``*Store``'s
-    ``_list()`` tolerates (M-DATA-3) — flat (``root/<id>.pmtiles``) or
-    nested one-folder-per-dataset (``root/<id>/<id>.pmtiles``). See
-    docs/architecture/rescan-registry.md for why both shapes exist and which
-    wins if an id appears in both."""
+    """Every ``<id>.pmtiles`` under ``root``, either flat (``root/<id>.pmtiles``) or
+    one folder per dataset (``root/<id>/<id>.pmtiles``), which wins if an id appears
+    in both.
+    """
     if not root.is_dir():
         return []
     flat = {p.stem: p for p in root.glob("*.pmtiles")}

@@ -1,12 +1,9 @@
 /**
- * `createNotices` — the transient, self-clearing notice list.
- *
- * The behaviours that matter are the dedup-by-id (a re-fired event refreshes
- * its card rather than stacking a second), the auto-clear timeout, dismiss
- * cancelling that timer, and the owner-scoped cleanup that clears every pending
- * timer on disposal. Each runs under a `createRoot` because `createNotices`
- * registers an `onCleanup`, which needs an owner. The timeout path uses bun's
- * fake timers so it is deterministic and instant.
+ * `createNotices`, the transient, self-clearing notice list: dedup by id (a
+ * re-fired event refreshes its card), the auto-clear timeout, dismiss
+ * cancelling that timer, and cleanup of pending timers on disposal. Each runs
+ * under a `createRoot` because `createNotices` registers an `onCleanup`. Uses
+ * bun's fake timers.
  */
 
 import { afterEach, describe, expect, jest, test } from "bun:test";
@@ -52,12 +49,12 @@ describe("createNotices", () => {
       expect(n.list()).toHaveLength(0);
 
       // Timer must have been cancelled: re-push the same id, then run past the
-      // ORIGINAL deadline. A leaked first timer would fire dismiss("wp") now and
+      // original deadline. A leaked first timer would fire dismiss("wp") now and
       // wipe the fresh card; a cleared one leaves it standing.
       n.push({ id: "wp", title: "Waypoint again" });
       jest.advanceTimersByTime(1000);
       // The fresh card's own timer has now also fired at t=1000 (armed at the
-      // re-push), so the list is empty — but via its OWN timeout, and only once.
+      // re-push), so the list is empty — but via its own timeout, and only once.
       expect(n.list()).toHaveLength(0);
       dispose();
     });

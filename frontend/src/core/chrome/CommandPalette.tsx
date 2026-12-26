@@ -28,7 +28,7 @@ import { createEnterExit } from "./useEnterExit";
 import { useBackDismiss } from "./backStack";
 
 // Searchable command overlay (Ctrl/Cmd-K, rail-foot launcher). Two phases:
-// BROWSE (Kobalte `Search`, filtered via ./commands.ts) and PROMPT (a value
+// browse (Kobalte `Search`, filtered via ./commands.ts) and prompt (a value
 // field). Not a Dialog: nesting Search in one gives two Escape/portal layers.
 
 export interface CommandPaletteProps {
@@ -39,7 +39,7 @@ export interface CommandPaletteProps {
   /** Open on this question instead of the list: a shortcut ran a command that
    * asks for something. */
   ask?: PromptSpec<never> | null;
-  /** The go-to seam, for the INLINE coordinate result: when the search text
+  /** The go-to seam, for the inline coordinate result: when the search text
    * parses as a fix, a "Go to …" command is surfaced on top of the list and this
    * moves the map on select (same seam the two-step command uses). */
   onCoordinate: (t: GotoTarget) => void;
@@ -56,12 +56,11 @@ const CommandPalette: Component<CommandPaletteProps> = (props) => {
   const [prompt, setPrompt] = createSignal<PromptSpec<never> | null>(null);
 
   // Ranked command matches, with a live "Go to <fix>" prepended whenever the
-  // query itself parses as a coordinate, so it ranks first.
-  // `props.commands` re-filters whenever any command's `enabled()` input
-  // ticks (live boat data, polls), producing a new but usually identical
-  // array — measured: every option node replaced within two 5 s polls. Keep
-  // the old one then, so Kobalte doesn't rebuild the listbox's items under
-  // the pointer and drop a tap.
+  // query itself parses as a coordinate, so it ranks first. `props.commands`
+  // re-filters whenever any command's `enabled()` input ticks (live boat data,
+  // polls), producing a new but usually identical array. Keep the old one then,
+  // so Kobalte doesn't rebuild the listbox's items under the pointer and drop a
+  // tap.
   const filtered = createMemo(
     () => {
       const q = query();
@@ -93,7 +92,7 @@ const CommandPalette: Component<CommandPaletteProps> = (props) => {
   const stage = ee.stage;
 
   // Capture-phase, ahead of Kobalte's Search (which swallows Escape on its
-  // force-open listbox). In a prompt, steps BACK to the list; else closes.
+  // force-open listbox). In a prompt, steps back to the list; else closes.
   createEffect(() => {
     if (!props.open) return;
     const onKey = (e: KeyboardEvent) => {

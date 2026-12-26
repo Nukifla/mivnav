@@ -1,6 +1,6 @@
-// The satellite/aerial imagery wash — a raster layer managed IMPERATIVELY,
+// The satellite/aerial imagery wash: a raster layer managed imperatively,
 // drawn over the chart's fills and under its lines (`LAYER_ORDER`,
-// core/style/look.ts). Inert when off. See docs/architecture/satellite-overlay.md for the design.
+// core/style/look.ts). Inert when off.
 
 import type { Accessor } from "solid-js";
 import type { Map as MLMap, RasterSourceSpecification } from "maplibre-gl";
@@ -23,8 +23,10 @@ export interface SatelliteState {
   key: string;
 }
 
-/** Reconcile the map's single imagery layer against the resolved source.
- * `null` removes it; same key is opacity-only. See docs/architecture/satellite-overlay.md. */
+/**
+ * Reconcile the map's single imagery layer against the resolved source. `null`
+ * removes it; same key is opacity-only.
+ */
 export function applySatelliteSource(
   map: MLMap,
   resolved: ResolvedSatellite | null,

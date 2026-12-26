@@ -10,11 +10,12 @@ export const Toggle: Component<{
   checked: boolean;
   onChange: (value: boolean) => void;
   /** Greyed out when the setting it depends on is off — the callers already
-   * AND the two, so an enabled-looking switch would do nothing. */
+   * and the two, so an enabled-looking switch would do nothing. */
   disabled?: boolean;
-  /** One line under the label, for a setting whose *label* cannot carry the
-   * consequence. Opt-in, not on every switch — that would teach a sailor to
-   * skip them all. */
+  /**
+   * One line under the label, for a setting whose *label* cannot carry the
+   * consequence. Opt-in, so it is not on every switch.
+   */
   hint?: string;
 }> = (props) => (
   <Switch
@@ -27,9 +28,9 @@ export const Toggle: Component<{
     <Switch.Control
       class={`h-5 w-9 shrink-0 cursor-pointer rounded-full bg-line transition-colors data-[checked]:bg-accent active:brightness-90 data-[disabled]:cursor-not-allowed ${props.hint ? "mt-0.5" : ""}`}
     >
-      {/* The hairline isn't decoration: at NIGHT the knob and unchecked
-          track collapse toward black (~1.35:1 contrast) and an off switch
-          loses its knob entirely without this border re-stating its edge. */}
+      {/* The hairline isn't decoration: at night the knob and unchecked track
+          collapse toward black (~1.35:1 contrast) and an off switch loses its
+          knob entirely without this border re-stating its edge. */}
       <Switch.Thumb class="m-0.5 block size-4 rounded-full border border-fg-3 bg-chrome transition-transform data-[checked]:translate-x-4" />
     </Switch.Control>
     <div class="flex flex-col">
@@ -44,11 +45,10 @@ export const Toggle: Component<{
 );
 
 /**
- * A numeric setting on a track, with an optional colour swatch for values
- * that mean nothing without knowing which on-chart thing they colour (AIS's
- * CPA rings). Visible bar and touch target differ in size — a thin bar with
- * a larger invisible hit area for wet/gloved hands. See
- * docs/architecture/controls-touch-targets.md.
+ * A numeric setting on a track, with an optional colour swatch for values that
+ * mean nothing without knowing which on-chart thing they colour (AIS's CPA
+ * rings). Visible bar and touch target differ in size — a thin bar with a
+ * larger invisible hit area for wet/gloved hands.
  */
 export const Slider: Component<{
   label: string;
@@ -61,9 +61,11 @@ export const Slider: Component<{
   swatch?: string;
   disabled?: boolean;
   onChange: (value: number) => void;
-  /** Fires once when the drag settles, not on every tick — the seam a control
-   * whose commit is expensive (a boat-config PATCH) hangs its write on, driving
-   * `onChange` only the local display in between. */
+  /**
+   * Fires once when the drag settles, not on every tick — the seam a control
+   * whose commit is expensive (a server config PATCH) hangs its write on,
+   * driving `onChange` only the local display in between.
+   */
   onChangeEnd?: (value: number) => void;
 }> = (props) => (
   <KSlider
@@ -93,11 +95,11 @@ export const Slider: Component<{
       </KSlider.Label>
       <KSlider.ValueLabel class="tabular-nums" />
     </div>
-    {/* Track's invisible hit band, stops at the root's gap-2 so it can't eat
-        a tap meant for label/control neighbours (see controls-touch-targets.md). */}
+    {/* Track's invisible hit band, stops at the root's gap-2 so it can't eat a
+        tap meant for label/control neighbours. */}
     <KSlider.Track class="relative h-1.5 w-full rounded-full bg-line before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] pointer-coarse:h-2">
       <KSlider.Fill class="absolute h-full rounded-full bg-accent" />
-      {/* Thumb's invisible hit area sits BEFORE it in tree order, so the
+      {/* Thumb's invisible hit area sits before it in tree order, so the
           thumb still wins the hit where they overlap. */}
       <KSlider.Thumb class="-top-1 block size-3.5 rounded-full bg-accent outline-none before:absolute before:-inset-2 before:touch-none before:content-[''] hover:bg-accent/90 active:bg-accent/80 focus:ring-2 focus:ring-accent pointer-coarse:-top-1.5 pointer-coarse:size-5 pointer-coarse:before:-inset-3">
         <KSlider.Input />
@@ -106,7 +108,3 @@ export const Slider: Component<{
   </KSlider>
 );
 
-// `SettingsGroup`'s device/boat rail is gone (task woqknwzy): the redesign
-// made that split navigational (separate tabs, `SettingsBrowser.tsx`)
-// instead, so the rail was redundant. `--color-notice` remains for marking
-// a boat-wide consequence elsewhere.

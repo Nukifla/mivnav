@@ -23,8 +23,7 @@ def autopilot_data_provider(config: Config, runtime: AutopilotRuntime) -> DataPr
         enabled = config.signalk.enabled
         return {
             "enabled": enabled,
-            # Never the token itself — this is a status surface, not
-            # `/config`, and `stats()` is not covered by
+            # Never the token itself: `stats()` is not covered by
             # `mivnav.config.model.SECRET_FIELDS`/`redacted()`.
             "token_configured": bool(config.credentials.signalk.token.get_secret_value()),
             "url": config.signalk.autopilot_url if enabled else None,

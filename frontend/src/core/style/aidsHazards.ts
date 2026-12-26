@@ -1,10 +1,9 @@
-// Phase 5 layers: ATON, non-sectored lights, wrecks/obstructions/underwater
-// rocks, and the restricted/cautionary area group (specs-12.md §3). See
-// docs/architecture/aids-hazards-style.md for class-membership reasoning.
-//
-// Two builders because draw order interleaves with the Phase 3 stack:
-// areaLayers goes in the DPRI-4 fill/boundary/line bands, symbolLayers sits
-// on top; both name their bands via `PRIO` (./expr.ts), not splice order.
+// ATON, non-sectored lights, wrecks/obstructions/underwater rocks, and the
+// restricted/cautionary area group. S52CondRules.cpp, S57Object.cpp and
+// S52TextParser.cpp below are files of ochartsng (GPLv2).
+// Two builders because draw order interleaves with the depth and land layers:
+// areaLayers goes in the DPRI-4 fill/boundary/line bands, symbolLayers sits on
+// top; both name their bands via `PRIO` (./expr.ts), not splice order.
 
 import { createPropertyExpression } from "@maplibre/maplibre-gl-style-spec";
 import type { ExpressionSpecification as Expr } from "maplibre-gl";
@@ -16,9 +15,10 @@ import type { ChartSettings } from "./settings";
 
 export const noIcon = { "icon-allow-overlap": true, "icon-ignore-placement": true } as const;
 
-/** Restricted-group classes whose LUP writes `SY(<sym>,ORIENT)`. FAIRWY is the
- * only one (jt mnvsttro fixed a dropped bearing); see
- * docs/architecture/aids-hazards-style.md for the rotation derivation. */
+/**
+ * Restricted-group classes whose LUP writes `SY(<sym>,ORIENT)`. FAIRWY is the
+ * only one.
+ */
 const ORIENTED_SYM: ReadonlySet<string> = new Set(["FAIRWY"]);
 
 /** ORIENT as a map-aligned `icon-rotate` (true bearing, must follow the map).
@@ -60,22 +60,24 @@ const compiledLightIconRotate = (() => {
   return r.value;
 })();
 
-/** `LIGHT_ICON_ROTATE` evaluated directly so the info-panel light icon
- * (`../info/ChartSpriteIcon.tsx`) rotates off the SAME expression the map
- * uses, never a hand-written copy that could drift. `zoom` is a dummy. */
+/**
+ * `LIGHT_ICON_ROTATE` evaluated directly, so the info-panel light icon
+ * (`../info/ChartSpriteIcon.tsx`) rotates off the same expression the map uses.
+ * `zoom` is a dummy.
+ */
 export function lightFlareRotationDeg(props: Record<string, unknown>): number {
   return compiledLightIconRotate.evaluate({ zoom: 12 } as never, {
     properties: props,
   } as never) as unknown as number;
 }
 
-// Symbol names are palette-neutral: chartcore serves one SVG per symbol, the
-// client substitutes theme hexes before rasterising (../style/atonIcons.ts)
-// — see docs/architecture/aids-hazards-style.md for why that IS the night fix.
+// Symbol names are palette-neutral: chartcore serves one SVG per symbol, and
+// the client substitutes the theme's colours before rasterising
+// (../style/atonIcons.ts).
 
-// The isolated-danger predicate lives once in ./isolatedDanger.ts, shared
-// with the info panel (../info/chartProvider.ts) so the two never disagree.
-// WRECKS' variant adds the QUASOU=7 gate (S52CondRules.cpp:591).
+// The isolated-danger predicate lives in ./isolatedDanger.ts, shared with the
+// info panel (../info/chartProvider.ts). WRECKS' variant adds the QUASOU=7 gate
+// (S52CondRules.cpp:591).
 function isDanger(safety: number): Expr {
   return isolatedDangerExpr("OBSTRN", safety);
 }
@@ -90,10 +92,10 @@ export const RESTRICTED_BOUNDARY_DASH: [number, number] = [3, 1];
 /**
  * The restricted/cautionary area boundary (RESARE, CTNARE, MIPARE, …): the
  * LUP's `LC`/`LS` degraded to a `bcol`/`bwid` dash. Exported so an overlay
- * portraying a comparable area (features/notices — a firing area IS a
- * MIPARE) draws EXACTLY the chart's line, palette tokens included. `bcol`
- * defaults to the baked chart fact; a caller with no baked `bcol` passes an
- * expression yielding the S-52 colour token its class would bake.
+ * portraying a comparable area (features/notices: a firing area is a MIPARE)
+ * draws the chart's own line. `bcol` defaults to the baked chart fact; a caller
+ * with no baked `bcol` passes an expression yielding the S-52 colour token its
+ * class would bake.
  */
 export function restrictedBoundaryPaint(
   C: S52Table,
@@ -105,14 +107,13 @@ export function restrictedBoundaryPaint(
       "match", bcol,
       "CHMGF", C.CHMGF,
       "TRFCD", C.TRFCD,
-      // CHGRD/CHBLK were missing until this slice — PIPARE's grey pick
-      // silently fell through to CHMGD, unnoticed for lack of test
-      // coverage on a benign PIPARE feature.
+      // Every token chartcore can bake needs an arm here, or it falls through
+      // to CHMGD.
       "CHGRD", C.CHGRD,
       "CHBLK", C.CHBLK,
-      // TRFCF: PILBOP's Plain-row dash colour (`LS(DASH,2,TRFCF)`), a
-      // distinct token from TRFCD — generated as TSEZNE's AREA FILL
-      // colour, reused as a LINE colour because PILBOP's LUP says so.
+      // TRFCF: PILBOP's Plain-row dash colour (`LS(DASH,2,TRFCF)`), a distinct
+      // token from TRFCD. Also TSEZNE's area fill colour; PILBOP's LUP uses it
+      // for a line.
       "TRFCF", C.TRFCF,
       C.CHMGD,
     ] as Expr,
@@ -151,8 +152,8 @@ export function aidsHazardsAreaLayers(
 
   // Restricted-group boundaries: LC/LS degraded to a bcol/bwid dash.
   // TSSCRS/TSSRON/TSSLPT are deliberately excluded (no LC/LS in their LUP).
-  // `filter: poly` (not `!= Point`) matters: MARCUL/FERYRT also have a real
-  // Line row (./waterways.ts) that a looser filter would double-draw here.
+  // `filter: poly` (not `!= Point`) matters: MARCUL/FERYRT also have a Line row
+  // (./waterways.ts) that a looser filter would draw twice.
   for (const cls of [
     "RESARE", "ACHARE", "CTNARE", "MIPARE", "DMPGRD", "CBLARE", "PIPARE", "ISTZNE", "PRCARE",
     "FAIRWY", "MARCUL", "CTSARE", "FERYRT", "PILBOP", "FSHFAC",
@@ -243,15 +244,15 @@ export function aidsHazardsSymbolLayers(
   const safety = settings.safetyContour;
   const obsDanger = isDanger(safety);
   const wrkDanger = wreckDanger(safety);
-  // ATON OBJNAM label italic (user: "named waters, names of beacons"), a
-  // choice of ours, not a chart rule.
+  // ATON OBJNAM label in italic, like the names of waters: our choice, not a
+  // chart rule.
   const nameItalic = themeFonts(settings.palette).italic ?? TEXT_FONT;
   const halo = haloPaint(settings.palette);
 
-  // Restricted-group centred symbols (genuine points + §1.5 label points).
-  // TSSLPT rides its own layer below (needs a conditional icon-rotate wrong
-  // for every other class here). MARCUL/PILBOP's `-sym`/`-sym-cs` simply
-  // never match (their `sym`/`sym_cs` are always absent); harmless no-ops.
+  // Restricted-group centred symbols (points + derived label points). TSSLPT
+  // has its own layer below (it needs a conditional icon-rotate that is wrong
+  // for every other class here). MARCUL/PILBOP's `-sym`/`-sym-cs` never match
+  // (their `sym`/`sym_cs` are always absent), which is harmless.
   for (const cls of [
     "RESARE", "ACHARE", "CTNARE", "MIPARE", "DMPGRD", "CBLARE", "PIPARE",
     "TSSCRS", "TSSRON", "ISTZNE", "PRCARE",
@@ -271,9 +272,8 @@ export function aidsHazardsSymbolLayers(
       id: `${source}-${cls.toLowerCase()}-sym-cs`,
       type: "symbol",
       filter: ["all", point, ["has", "sym_cs"]],
-      // A NUDGE, not a separation — the class symbol and stacked RESTRN01
-      // symbol are meant to overlap. See docs/architecture/aids-hazards-style.md
-      // for the 16->8 halving and the rejected per-class-offset alternative.
+      // A nudge, not a separation: the class symbol and stacked RESTRN01 symbol
+      // are meant to overlap.
       layout: { "icon-image": ["get", "sym_cs"], "icon-offset": [8, 0], ...noIcon },
     });
   }
@@ -286,9 +286,9 @@ export function aidsHazardsSymbolLayers(
       type: "symbol",
       filter: point,
       layout: {
-        // Danger promotion replaces the chart-fact symbol (official S-52;
-        // the reference's ISODGR51 is dead code — divergence D2). `has`
-        // guard, not coalesce: concat over a missing attribute would error.
+        // Danger promotion replaces the chart-fact symbol, as S-52 asks (in the
+        // reference ISODGR51 is dead code). `has` guard, not coalesce: concat
+        // over a missing attribute would error.
         "icon-image": [
           "case",
           obsDanger, "ISODGR51",
@@ -300,9 +300,9 @@ export function aidsHazardsSymbolLayers(
     }, obsDanger);
   }
 
-  // WRECKS points: danger, then baked symbol, then depth-based DANGER51/52,
-  // keyed on `sym`'s absence not `VALSOU`'s presence — keying on VALSOU left
-  // one combination invisible (docs/architecture/aids-hazards-style.md).
+  // WRECKS points: danger, then baked symbol, then depth-based DANGER51/52.
+  // Keyed on `sym`'s absence, not `VALSOU`'s presence, so a wreck with neither
+  // still draws.
   add(PRIO.SYM_HAZARD, "WRECKS", {
     id: `${source}-wrecks-sym`,
     type: "symbol",
@@ -312,17 +312,15 @@ export function aidsHazardsSymbolLayers(
         "case",
         wrkDanger, "ISODGR51",
         // QUASOU=7 ("depth unknown") wears the full dangerous-wreck symbol.
-        // Replaces the old detached WRECKS07 raster overbar (user decision
-        // lppokvtq) — see docs/architecture/aids-hazards-style.md.
         ["to-boolean", ["get", "quasou7"]], "wreck-dangerous",
         ["has", "sym"], ["get", "sym"],
         ["<", ["get", "depth_value"], safety],
         "DANGER51",
         "DANGER52",
       ],
-      // TX('Wk',…) group 21, S52CondRules.cpp:616 — plain sans (chart
-      // shorthand, not a proper name), sized to match the reference's tiny
-      // adjunct rather than MapLibre's 16px default.
+      // TX('Wk',…) group 21, S52CondRules.cpp:616: plain sans (chart shorthand,
+      // not a proper name), small like the reference's rather than MapLibre's
+      // 16px default.
       "text-field": [
         "case",
         ["all", ["!", ["has", "sym"]], ["!", wrkDanger]],
@@ -353,8 +351,8 @@ export function aidsHazardsSymbolLayers(
     }, danger);
   }
 
-  // Hazard VALSOU soundings; colour vs safetyDepth like SOUNDG (S3),
-  // suppressed under danger.
+  // Hazard VALSOU soundings; colour vs safetyDepth like SOUNDG, suppressed
+  // under danger.
   for (const [cls, danger] of [
     ["OBSTRN", obsDanger],
     ["UWTROC", obsDanger],
@@ -386,21 +384,20 @@ export function aidsHazardsSymbolLayers(
     }, danger);
   }
 
-  // ATON: topmarks under daymarks under buoys/beacons (DPRI 4 < 7 < 8). The
-  // `sym_p`/`lbl_p` Paper twins are gone (qpznkrtr): there is one symbol set.
+  // ATON: topmarks under daymarks under buoys/beacons (DPRI 4 < 7 < 8).
   const sym = "sym_s";
   const lbl = "lbl_s";
-  // User-facing scale on top of atonIcons.ts's baked ATON_ICON_SCALE — kept
-  // on the layer so a slider drag is a style diff, not an icon-atlas
-  // re-decode. Not applied to hazard/restricted symbols or light annotations.
+  // User-facing scale on top of atonIcons.ts's baked ATON_ICON_SCALE, kept on
+  // the layer so a slider drag is a style diff, not a re-decode of the icons.
+  // Not applied to hazard/restricted symbols or light annotations.
   const iconSize = settings.atonIconScale;
   for (const [prio, layer, id, withText] of [
     [PRIO.SYM_TOPMAR, "TOPMAR", "topmar", false],
     [PRIO.SYM_DAYMAR, "DAYMAR", "daymar", false],
     [PRIO.SYM_ATON, "ATON", "aton", true],
-    // chartcore::mvt::layer_name only folds BOY*/BCN* into shared "ATON";
-    // these four keep their own acronym as source-layer and need their own
-    // `add` calls (yxrmtltk: LITVES/LITFLT never rendered without this).
+    // chartcore::mvt::layer_name only folds BOY*/BCN* into shared "ATON"; these
+    // four keep their own acronym as source-layer and need their own `add`
+    // calls.
     [PRIO.SYM_ATON, "LITVES", "litves", true],
     [PRIO.SYM_ATON, "LITFLT", "litflt", true],
     [PRIO.SYM_ATON, "MORFAC", "morfac", true],
@@ -443,7 +440,7 @@ export function aidsHazardsSymbolLayers(
 
   // Gate for the custom overlay layer (SectorLightLayer, ./sectorGate.ts):
   // queries every light so one with no adjunct symbol is still tappable.
-  // Invisible by opacity, not `visibility: none` — the latter would make
+  // Invisible by opacity, not `visibility: none`, which would make
   // queryRenderedFeatures skip it (MapLibre hit-tests geometry, not alpha).
   add(PRIO.SYM_LIGHTS, SECTOR_GATE_SOURCE_LAYER, {
     id: `${source}${SECTOR_GATE_SUFFIX}`,
@@ -453,9 +450,8 @@ export function aidsHazardsSymbolLayers(
     paint: { "circle-radius": 8, "circle-opacity": 0 },
   });
 
-  // Major-light all-round ring is retired as a JSON layer (slsynkln), now
-  // drawn by the sector-lights overlay. `-lights-sym` draws the flare icon
-  // for lights with no sector/ring — see docs/architecture/aids-hazards-style.md.
+  // The flare icon, for lights with no sector or ring; sectors and range rings
+  // are drawn by the sector-lights overlay.
   add(PRIO.SYM_LIGHTS, "LIGHTS", {
     id: `${source}-lights-sym`,
     type: "symbol",
@@ -472,9 +468,8 @@ export function aidsHazardsSymbolLayers(
     // A little see-through, so a flare never hides what it lies across.
     paint: { "icon-opacity": 0.75 },
   });
-  // -lights-star: position star for lights unmarked otherwise. The rule was
-  // reversed three times chartcore-side before landing in
-  // `derive::lights::marked_positions` — see docs/architecture/aids-hazards-style.md.
+  // -lights-star: position star for lights not marked otherwise (chartcore's
+  // `derive::lights::marked_positions`).
   add(PRIO.SYM_LIGHTS, "LIGHTS", {
     id: `${source}-lights-star`,
     type: "symbol",
@@ -486,9 +481,9 @@ export function aidsHazardsSymbolLayers(
       visibility: litVis,
     },
   });
-  // flood/strip/spot adjunct — all lights, even sectored. `sym_extra` values
-  // miss MapLibre's image registry, resolving via the same
-  // styleimagemissing -> installAtonIconLoader path the ATON symbols use.
+  // flood/strip/spot adjunct for all lights, even sectored. `sym_extra` values
+  // load through the same styleimagemissing -> installAtonIconLoader path as
+  // the ATON symbols.
   add(PRIO.SYM_LIGHTS, "LIGHTS", {
     id: `${source}-lights-extra`,
     type: "symbol",
@@ -501,8 +496,7 @@ export function aidsHazardsSymbolLayers(
     },
   });
   // Light descriptions (LITDSN01, baked at ingest). Plain TEXT_FONT, never a
-  // theme's italic — chart shorthand like "Fl(2)G.6s" is not a proper name,
-  // same reasoning as WRECKS' "Wk" adjunct above.
+  // theme's italic: chart shorthand like "Fl(2)G.6s" is not a proper name.
   add(PRIO.SYM_LIGHTS, "LIGHTS", {
     id: `${source}-lights-text`,
     type: "symbol",

@@ -7,8 +7,7 @@
 //! classes: what a path is (`area`, `stripe`, `edge`, `stem`, `waterline`)
 //! and which section it belongs to (`uniform`, or `horizontal-0-2` for the
 //! first of two horizontal bands). [`recolor_variant_with`] writes one
-//! stylesheet for the wanted colours and lets `usvg` bake it in. See
-//! docs/architecture/s52-icon-recolor.md.
+//! stylesheet for the wanted colours and lets `usvg` bake it in.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -93,7 +92,7 @@ fn base_sheet(ink: &str, paper: &str) -> String {
 }
 
 /// The hex to paint `word` with, or its role sentinel. An S-57 object colour
-/// wins over a light colour of the same name (docs/architecture/icon-role-sentinels.md).
+/// wins over a light colour of the same name.
 fn paint(word: &str, mode: ColourMode) -> Option<&'static str> {
     let object = palette::colour_hex(word);
     match mode {
@@ -237,7 +236,7 @@ mod tests {
     }
 
     /// Every section of every split takes its colour: a drawing that names a
-    /// split but misses a section would leave a hole in a real buoy.
+    /// split but misses a section would leave a hole in a buoy.
     #[test]
     fn every_section_of_every_split_is_painted() {
         let words = ["red", "green", "yellow", "blue"];
@@ -258,7 +257,7 @@ mod tests {
         }
     }
 
-    /// The colour patterns IALA marks really use.
+    /// The colour patterns IALA marks use.
     #[test]
     fn the_shapes_have_the_splits_real_marks_need() {
         for (name, pattern, count) in [

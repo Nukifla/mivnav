@@ -2,28 +2,26 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 //! `oexserverd` binary acquisition: fetched from the public
-//! `github.com/bdbcat/o-charts_pi` repo, never vendored, cached in a
-//! git-ignored dir. See docs/architecture/oexserverd-binary-provenance.md.
+//! `github.com/bdbcat/o-charts_pi` repo into a git-ignored cache dir, never
+//! part of this repo.
 
 use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-/// Pinned o-charts_pi git tag the binaries are fetched from. `v2.1.17` is the
-/// newest tag on o-charts `main` that ships the daemon (daemon Version 1.48
-/// x86_64 / 1.49 aarch64); it supersedes 1.0.29.0's buggy "Version 1.21".
+/// Pinned o-charts_pi git tag the binaries are fetched from: the newest tag on
+/// its `main` that ships the daemon (1.48 x86_64 / 1.49 aarch64).
 pub const OCHARTS_PI_TAG: &str = "v2.1.17";
 
-/// Files each supported platform's daemon needs: the executable plus the
-/// dongle-support libraries it links against (`LD_LIBRARY_PATH` points at
-/// the cache dir). Library name/count differ by arch (verified against
-/// upstream o-charts_pi v2.1.17; aarch64 ships no libusb).
+/// Files each platform's daemon needs: the executable plus the libraries it
+/// links against (`LD_LIBRARY_PATH` points at the cache dir). They differ by
+/// arch; aarch64 ships no libusb.
 #[cfg(target_arch = "x86_64")]
 const FILES: &[&str] = &["oexserverd", "libsgllnx64-2.29.02.so", "libusb-0.1.so.4"];
 #[cfg(target_arch = "aarch64")]
 const FILES: &[&str] = &["oexserverd", "libsglarm64-2.31.0.0.so"];
-// Fallback so the crate still compiles on other arches; `ensure_daemon`
-// rejects them at runtime before these are ever used (behaviour unchanged).
+// Fallback so the crate still compiles on other arches; `ensure_daemon` rejects
+// them at runtime before these are used.
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 const FILES: &[&str] = &["oexserverd"];
 

@@ -1,12 +1,11 @@
 /**
- * Route test — the click-and-see probe for POST /api/routing/plan.
+ * Route test: the click-and-see probe for POST /api/routing/plan.
  *
- * Same split as measure.test.ts: taps go in as lng/lat, the model comes
- * out, no DOM and no map. `fetch` is injected (see client.ts's docstring
- * on why, not `mock.module` — CLAUDE.md's cross-file leak gotcha).
+ * Same split as measure.test.ts: taps go in as lng/lat, the model comes out,
+ * no DOM and no map. `fetch` is injected rather than `mock.module`d, which
+ * leaks across test files.
  *
- * NB: needs `--conditions=browser` (`bun run test`), same reason as every
- * other feature test in this tree.
+ * NB: needs `--conditions=browser` (`bun run test`).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -25,11 +24,10 @@ const at = (lng: number, lat: number): ModeClick => ({
   pick: () => [],
 });
 
-/** Flush the fetch → json() → setResult chain: a plain `await
- * Promise.resolve()` only advances one microtask, and `Response.json()`
- * spans more than one hop internally — a macrotask tick is the reliable
- * way to wait for "everything pending has settled" without hardcoding a
- * hop count that just happens to work today. */
+/**
+ * Flush the fetch → json() → setResult chain. `Response.json()` spans more
+ * than one microtask, so wait for a macrotask.
+ */
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function fakeFetch(body: unknown, status = 200): PlanFetch {

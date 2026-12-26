@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """``GET /storage`` lists the precomputed ``.mivnav`` graphs (under
-``data_root/routing/mivnav``) as their own "Routing graphs" group, through
-the feature's ``cache_dirs`` — the host no longer knows about them."""
+``data_root/routing/mivnav``) as their own "Routing graphs" group, through the feature's
+``cache_dirs``."""
 
 from __future__ import annotations
 

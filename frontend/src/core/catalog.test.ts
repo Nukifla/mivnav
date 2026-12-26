@@ -1,23 +1,14 @@
 /**
- * The catalog client's one job on a boat: never leave the plotter chartless
- * and silent.
+ * The catalog client must never leave the plotter chartless and silent. A blank
+ * map also looks like "no charts installed", so a failed fetch has to be
+ * retried and reported.
  *
- * The bug this pins: the app fetched /catalog exactly once, and a single
- * failure — a transient 500, a backend still warming up, vite's dev proxy
- * answering a dropped upstream connection with a bare 500 — logged to the
- * console and left the map blank forever. Blank is also what "there are no
- * charts installed" looks like, so the mariner had no way to tell a broken
- * plotter from an empty one, and no way back but a page reload. At night,
- * at sea, that is the worst failure this app has.
- *
- * The delay is injected, so the backoff is asserted by its *schedule* rather
- * than by sleeping: a test that waits 30 real seconds for the cap would be
- * deleted by the first person in a hurry.
+ * The delay is injected, so the backoff is asserted by its schedule rather than
+ * by sleeping.
  *
  * NB: needs `--conditions=browser` (see the `test` script). Bare `bun test`
- * resolves solid-js's `node` export — the SSR build — and every reactive
- * assertion here would pass vacuously. That matters more here than anywhere:
- * this file tests an async retry loop.
+ * resolves solid-js's SSR build, where every reactive assertion here would pass
+ * vacuously.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -133,7 +124,7 @@ describe("createCatalog", () => {
       const catalog = createCatalog({ fetch: h.fetch, delay: h.delay });
       await flush();
 
-      // The reproduction: one 500, and the old client stopped here forever.
+      // One 500 must not end the retry loop.
       expect(catalog.sets()).toEqual([]);
       expect(catalog.error()).toContain("500");
 
@@ -187,8 +178,8 @@ describe("createCatalog", () => {
 
   test("'the charts failed to load' is not 'there are no charts here'", async () => {
     await createRoot(async (dispose) => {
-      // These two look identical on a blank map, and the whole point of the
-      // failure state is that they must not look identical to the mariner.
+      // These two look identical on a blank map, so the state must tell them
+      // apart.
       const broken = harness([fails(500)]);
       const failed = createCatalog({ fetch: broken.fetch, delay: broken.delay });
       const bare = harness([serves()]);
@@ -251,8 +242,8 @@ describe("createCatalog", () => {
 
       catalog.refresh(); // e.g. after an install; the backend hiccups
       await flush();
-      // The catalog we have is stale, not wrong. Blanking the plotter over a
-      // failed *refresh* would be the bug this file exists to kill, inverted.
+      // The catalog we have is stale, not wrong: a failed refresh must not
+      // blank the plotter.
       expect(catalog.sets()).toEqual([SET]);
       expect(catalog.error()).toContain("500");
       dispose();
@@ -267,7 +258,7 @@ describe("createCatalog", () => {
       const calls = h.calls;
       dispose();
       await h.tick();
-      // A closed tab must not keep asking the boat's server for a catalog.
+      // A closed tab must not keep asking the server for a catalog.
       expect(h.calls).toBe(calls);
     });
   });

@@ -1,150 +1,67 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §11's directional / buoyage semantics: per-direction legality and cost
-//! for a topology edge.
+//! Directional and buoyage semantics: per-direction legality and cost for a topology
+//! edge.
 //!
-//! Every other cost this layer applies is direction-blind — a portal's
-//! [`super::portals::Portal::touches_tss`] is a soft scalar, the same
-//! whichever way you cross it (Phase 5). §11 is the first thing that has
-//! to know which way the boat is going:
+//! - **A traffic separation lane has a legal direction of flow.** Crossing a `TSSLPT`,
+//!   or a `DWRTPT`/`RECTRC` that is explicitly one-way (`TRAFIC ∈ {1,2,3}`), clearly
+//!   against its charted `ORIENT` is forbidden: the edge does not exist for that
+//!   direction. Crossing at about a right angle is allowed. See [`AGAINST_FLOW_COS_MAX`]
+//!   for the margin.
+//! - **A lateral mark has a correct side.** Passing it on the wrong side costs a
+//!   bounded, distance-graded penalty, using [`crate::routing::buoyage`]'s IALA hand
+//!   resolution.
 //!
-//! * **A Traffic Separation Scheme lane has a legal direction of flow.**
-//!   Crossing a `TSSLPT` — or a `DWRTPT`/`RECTRC` that is *explicitly*
-//!   one-way (`TRAFIC ∈ {1,2,3}`; `TSSLPT` needs no `TRAFIC`, it is
-//!   one-way by definition) — clearly against its charted `ORIENT` is
-//!   **forbidden**, not merely penalised: the edge does not exist for
-//!   that direction of travel. Crossing at (or near) a right angle to the
-//!   flow — the textbook-legal way to cross a TSS — is left alone; so is
-//!   any crossing of a two-way or `TRAFIC`-less route. See
-//!   [`AGAINST_FLOW_COS_MAX`] for why "clearly against" carries a margin
-//!   past 90°.
-//! * **A lateral mark has a correct side** relative to the direction of
-//!   travel. A crossing that would pass a port-hand mark to starboard (or
-//!   vice versa) for its own direction gets a bounded, distance-graded
-//!   **penalty** — soft, reusing [`crate::routing::buoyage`]'s existing
-//!   IALA hand-resolution verbatim.
+//! [`DirectionalSemantics`] stores the compiled zones and marks, not a verdict per
+//! portal: portals are numbered per band, so a verdict table would be per band too. The
+//! expensive work (features, polygons, `M_NSYS`) happens in
+//! [`build_directional_semantics`]; the query only runs a point-in-polygon test and a
+//! dot product per portal.
 //!
-//! # Why this is geometry, not a per-portal verdict table
+//! A crossing's direction is the bearing between the two tile centres, not the exact
+//! path. World Y grows southward, so north is `-Y`. Angles are compared through `cos(a −
+//! b)`, which has no wraparound case.
 //!
-//! [`super::portals::detect_portals`] numbers portals canonically PER
-//! BAND (§7.1's ten-rung ladder — each band has its own components, its
-//! own portal set, its own ids). A rule table keyed by portal id would
-//! therefore be band-specific, and a region-level artifact section
-//! (§15's single "attributed semantics store") cannot carry ten of them
-//! without becoming per-band like `Components`/`Portals`/`Topology`.
-//!
-//! So [`DirectionalSemantics`] stores the **compiled zones** — the
-//! `ORIENT`-bearing flow polygons and the classified lateral marks — not
-//! a verdict per directed edge. The expensive, once-per-build work
-//! (walking every cell's features, parsing polygons, resolving each
-//! mark's hand against the cell's own `M_NSYS`) happens in
-//! [`build_directional_semantics`]. The cheap part — a point-in-polygon
-//! test and a dot product per portal — runs in
-//! [`super::query::route_core`]'s adjacency build, once per edge per
-//! query, over the handful of zones a real region charts. That is still
-//! "compiled once" in the sense §0 means it: no feature decode, no
-//! geometry construction, on the query path.
-//!
-//! # Bearings
-//!
-//! A crossing's direction of travel is the bearing from
-//! [`super::portals::Portal::tile`]'s centre to
-//! [`super::portals::Portal::neighbour_tile`]'s centre — the SAME coarse
-//! tile-centre geometry [`super::field::TileEntry::centre_distance_m`]
-//! and [`super::query::corridor_extent`] already use for this layer, not
-//! the exact crossing-cell path. [`bearing_deg`] returns it in compass
-//! degrees (0 = true north, 90 = east); World coordinates increase Y
-//! **southward** (`crate::coords`), so north is `-Y` and the conversion
-//! is `atan2(Δeast, Δnorth)` with `Δnorth = from.y - to.y`.
-//!
-//! Angular comparisons go through `cos(a − b)` rather than a normalised
-//! angle difference: cosine is even and 2π-periodic, so there is no
-//! wraparound case to get wrong, and the one threshold this module needs
-//! ([`AGAINST_FLOW_COS_MAX`] `= 0.0`, i.e. exactly 90°) falls out of it
-//! directly.
-//!
-//! # Scope — what this phase does NOT produce
-//!
-//! [`TransitionRule`] reserves [`TransitionRule::Preferred`] (a discount
-//! for a recommended/preferred route) and
-//! [`TransitionRule::ScheduledGate`] (a lock or opening bridge as a fixed
-//! expected-wait cost, §9.2). Both round-trip through the on-disk format
-//! so the numbering is fixed, but nothing here emits them:
-//!
-//! * `ScheduledGate` needs `M_NSYS`-independent lock/bridge handling and
-//!   overlaps the semantics-store work Phase 5's remaining soft costs
-//!   also wait on. A `route_time_unix` query parameter is accepted from
-//!   day one (§9.2) but unused until this exists.
-//! * `Preferred` needs a defensible discount magnitude and a way to keep
-//!   the search heuristic admissible against a NEGATIVE added cost — real
-//!   work, deferred rather than guessed at.
-//!
-//! One-way `RECTRC`/`NAVLNE` recommended tracks are only picked up when
-//! they carry AREA geometry; a line-geometry track would need buffering
-//! to a polygon first, which is its own scoped follow-up (same bucket as
-//! the deferred items above). `TSSRON` (roundabout) has no single
-//! `ORIENT` and is skipped.
+//! [`TransitionRule::Preferred`] and [`TransitionRule::ScheduledGate`] are reserved in
+//! the file format but not produced. Line-geometry tracks are skipped, and so is
+//! `TSSRON`, which has no single `ORIENT`.
 
 use crate::coords::WorldXy;
 use crate::model::{AttrValue, Cell, Geometry};
 use crate::routing::buoyage::{lateral_marks, IalaRegion, LateralSide};
 use crate::routing::hazards::{rings_contain, world_distance_m};
 
-/// A crossing is [`TransitionRule::Forbidden`] only when it is *clearly*
-/// against the charted flow: `cos(bearing − ORIENT)` below this, i.e.
-/// more than ~105° of separation.
+/// A crossing is [`TransitionRule::Forbidden`] only when `cos(bearing − ORIENT)` is
+/// below this, i.e. more than ~105° of separation.
 ///
-/// The plan's literal spec is `0.0` (exactly 90° — any component opposing
-/// the flow). This carries a deliberate ~15° margin below that because
-/// the `bearing` fed in is the COARSE tile-centre-to-tile-centre bearing
-/// (see the module docs' "Bearings" section, and
-/// [`super::field::TileEntry::centre_distance_m`] for the same coarse
-/// model elsewhere in this layer), NOT the exact heading through the
-/// portal's own navigable gap. A near-right-angle crossing whose true
-/// heading is legal (< 90° off) but whose tile-centre bearing reads a few
-/// degrees over must not be deleted from the graph — forbidding removes
-/// the edge outright, and on an unlucky fixture that could be the only
-/// route. So the rule only fires when even a coarse bearing leaves no
-/// doubt the transit opposes the lane; a genuine wrong-way transit (~180°
-/// off) clears this by a wide margin. Same conservative direction the
-/// rest of this crate takes when a measurement is approximate: when
-/// unsure, do not block.
+/// The ~15° margin past a right angle is there because `bearing` is the coarse
+/// tile-centre bearing, not the exact heading through the portal. Forbidding removes the
+/// edge, so a legal near-right-angle crossing must not be caught; a real wrong-way
+/// transit (~180° off) clears the margin easily.
 pub const AGAINST_FLOW_COS_MAX: f64 = -0.26;
 
-/// How far from a lateral mark (real metres) its wrong-side penalty
-/// reaches — the same role `shallow_avoidance_radius_m` plays for the
-/// shallow-water preference and `radius_m` plays in
-/// [`crate::routing::buoyage::build_buoyage_penalty`]. A crossing farther
-/// than this from every wrong-side mark is [`TransitionRule::Allowed`].
+/// How far from a lateral mark (metres) its wrong-side penalty reaches.
 pub const LATERAL_RADIUS_M: f64 = 150.0;
 
-/// Ceiling on the summed wrong-side lateral penalty for one crossing, in
-/// millimetre cost units (`routing::artifact::cost::MM_PER_M` = 1000, so
-/// this is a 300 m detour-equivalent). A soft nudge between two real
-/// crossings of the same tile pair, never enough on its own to make a
-/// consistent-passage route lose to a genuinely longer one.
+/// Ceiling on the summed wrong-side lateral penalty for one crossing, in millimetre cost
+/// units (`routing::artifact::cost::MM_PER_M` = 1000, so this is a 300 m
+/// detour-equivalent). A soft nudge between two real crossings of the same tile pair,
+/// never enough on its own to make a consistent-passage route lose to a longer one.
 pub const LATERAL_MAX_PENALTY_MM: i64 = 300_000;
 
-/// S-57 area classes that can carry a directed traffic flow as `ORIENT`.
-/// `TSSLPT` (traffic separation scheme lane part) is one-way by
-/// definition — its `ORIENT` *is* "the direction of established traffic
-/// flow" and it carries no `TRAFIC`. `DWRTPT` (deep water route part) and
-/// `RECTRC` (recommended track) can each be one-way OR two-way, and both
-/// carry `TRAFIC`, so they only count as a flow zone here when
-/// `TRAFIC ∈ {1, 2, 3}` (see [`ONE_WAY_TRAFIC`]) — a two-way route has no
-/// single legal direction to forbid a crossing against. All three still
-/// require AREA geometry and a usable `ORIENT`.
+/// S-57 area classes that can carry a directed traffic flow as `ORIENT`. `TSSLPT` is
+/// one-way by definition and carries no `TRAFIC`. `DWRTPT` and `RECTRC` can be two-way,
+/// so they only count with a one-way `TRAFIC` (see [`ONE_WAY_TRAFIC`]). All three need
+/// area geometry and a usable `ORIENT`.
 const FLOW_AREA_CLASSES: [&str; 3] = ["TSSLPT", "DWRTPT", "RECTRC"];
 
 /// `TSSLPT` needs no `TRAFIC` gate — it is one-way by definition.
 const IMPLICIT_ONE_WAY_CLASS: &str = "TSSLPT";
 
-/// `DWRTPT` / `RECTRC` / `NAVLNE` `TRAFIC` values that mean one-way
-/// (inbound / outbound / one-way). `4` is two-way — no single legal
-/// direction, so not a flow zone. Absent `TRAFIC` is treated as
-/// not-one-way too: an unknown direction must not forbid a crossing,
-/// same conservative direction as [`AGAINST_FLOW_COS_MAX`]'s margin.
+/// `TRAFIC` values that mean one-way (inbound / outbound / one-way). `4` is two-way.
+/// Absent `TRAFIC` is treated as not one-way: an unknown direction must not forbid a
+/// crossing.
 const ONE_WAY_TRAFIC: [i64; 3] = [1, 2, 3];
 
 /// Per-direction verdict for one crossing of one topology edge.
@@ -162,13 +79,13 @@ pub enum TransitionRule {
     Forbidden,
     /// Wrong side of one or more lateral marks for this direction —
     /// `extra_mm` (`>= 0`, capped at [`LATERAL_MAX_PENALTY_MM`]) is added
-    /// to the edge's step cost AFTER the soft-preference multiplier.
+    /// to the edge's step cost after the soft-preference multiplier.
     Penalized { extra_mm: i64 },
-    /// RESERVED for the on-disk format — a discount for a preferred /
-    /// recommended route. Not produced this phase; see the module docs.
+    /// Reserved in the file format: a discount for a preferred or recommended route. Not
+    /// produced.
     Preferred { discount_mm: i64 },
-    /// RESERVED for the on-disk format — a lock or opening bridge as a
-    /// fixed expected-wait cost (§9.2). Not produced this phase.
+    /// Reserved in the file format: a lock or opening bridge as a fixed expected-wait
+    /// cost. Not produced.
     ScheduledGate { wait_mm: i64 },
 }
 
@@ -177,7 +94,7 @@ pub enum TransitionRule {
 /// new variant and its tag land together.
 impl TransitionRule {
     /// `(tag, operand)` for the payload. `Allowed` never reaches the
-    /// wire (an unlisted portal IS allowed), but has a tag for
+    /// wire (an unlisted portal is allowed), but has a tag for
     /// completeness.
     pub fn to_tag(self) -> (u8, i64) {
         match self {
@@ -189,8 +106,8 @@ impl TransitionRule {
         }
     }
 
-    /// Inverse of [`Self::to_tag`]. `None` for an unknown tag (a newer
-    /// build's variant an older boat cannot interpret).
+    /// Inverse of [`Self::to_tag`]. `None` for an unknown tag, such as one from a newer
+    /// build.
     pub fn from_tag(tag: u8, operand: i64) -> Option<TransitionRule> {
         Some(match tag {
             0 => TransitionRule::Allowed,
@@ -207,12 +124,8 @@ impl TransitionRule {
 
 /// One directed traffic zone: a charted polygon plus its `ORIENT`.
 ///
-/// `rings` are the polygons' OUTER rings only, in world coordinates —
-/// [`rings_contain`]'s nonzero-winding test needs no hole/exterior
-/// grouping, and a TSS lane has no holes in practice. Ignoring any hole
-/// errs toward treating more of the lane as "inside", i.e. toward
-/// applying the directional rule, which is the conservative direction
-/// for a lane whose whole point is a one-way constraint.
+/// `rings` are the outer rings only, in world coordinates. Ignoring a hole errs toward
+/// applying the directional rule.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlowZone {
     pub rings: Vec<Vec<WorldXy>>,
@@ -230,10 +143,9 @@ pub struct DirectionalMark {
     pub side: LateralSide,
 }
 
-/// The compiled §11 semantics for a region: every directed traffic zone
-/// and every classifiable lateral mark. Empty is the normal state for a
-/// chart set that charts neither — [`is_empty`](Self::is_empty) is then
-/// true and [`super::query`] treats it exactly as `None`.
+/// The compiled semantics for a region: every directed traffic zone and every
+/// classifiable lateral mark. Often empty; [`super::query`] treats an empty set as
+/// `None`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DirectionalSemantics {
     pub flow_zones: Vec<FlowZone>,
@@ -265,12 +177,10 @@ impl DirectionalSemantics {
     }
 }
 
-/// [`DirectionalSemantics::rule_for_crossing`] for many points: zone
-/// bounding boxes and marks sorted by x, so each query only runs the
-/// exact tests on zones and marks that can be near it. Same answers —
-/// the prefilters are supersets and the order of zones/marks does not
-/// change the verdict. The coarse search asks this once per portal (tens
-/// of thousands), where the plain scan cost seconds to minutes.
+/// [`DirectionalSemantics::rule_for_crossing`] for many points: zone boxes and marks
+/// sorted by x, so each query only runs the exact tests on what can be near it, with the
+/// same answers. The coarse search asks this once per portal, tens of thousands of
+/// times.
 pub struct CrossingRules<'a> {
     sem: &'a DirectionalSemantics,
     /// `(xmin, xmax, ymin, ymax)` per flow zone, over all its rings.
@@ -366,10 +276,8 @@ fn rule_from<'a>(
     }
 }
 
-/// The plan's `edge_allowed`, in compiled form: the [`TransitionRule`]
-/// for one directed crossing. A thin free-function alias over
-/// [`DirectionalSemantics::rule_for_crossing`] for callers that read
-/// better with a verb.
+/// The [`TransitionRule`] for one directed crossing; an alias of
+/// [`DirectionalSemantics::rule_for_crossing`].
 pub fn edge_allowed(
     sem: &DirectionalSemantics,
     crossing_point: WorldXy,
@@ -378,11 +286,9 @@ pub fn edge_allowed(
     sem.rule_for_crossing(crossing_point, bearing_deg)
 }
 
-/// Compass bearing from `from` to `to`, degrees true: 0 = north, 90 =
-/// east, in `(−180, 180]`. World Y grows southward, so north is `−Y`.
-/// Returns `0.0` for a zero-length input (a degenerate tile pair — no
-/// direction to speak of; the caller then can only ever get
-/// [`TransitionRule::Allowed`] out of it, the safe direction).
+/// Compass bearing from `from` to `to`, degrees true: 0 = north, 90 = east, in `(−180,
+/// 180]`. World Y grows southward, so north is `−Y`. Returns `0.0` for a zero-length
+/// input.
 pub fn bearing_deg(from: WorldXy, to: WorldXy) -> f64 {
     let east = (to.x - from.x) as f64;
     let north = (from.y - to.y) as f64;
@@ -392,7 +298,7 @@ pub fn bearing_deg(from: WorldXy, to: WorldXy) -> f64 {
     east.atan2(north).to_degrees()
 }
 
-/// Is a mark of hand `side` on the WRONG side of a boat at `at` heading
+/// Is a mark of hand `side` on the wrong side of a boat at `at` heading
 /// `bearing_deg`? Mirrors [`crate::routing::buoyage`]'s own convention
 /// exactly: in the Y-south frame "left of the direction of travel" is
 /// `cross(d, v) < 0`, a port mark belongs on the left and a starboard
@@ -413,26 +319,20 @@ fn wrong_side(side: LateralSide, at: WorldXy, mark: WorldXy, bearing_deg: f64) -
 }
 
 /// Compile [`DirectionalSemantics`] from a region's decoded cells: every
-/// `ORIENT`-bearing traffic polygon ([`FLOW_AREA_CLASSES`]) and every
-/// classifiable lateral mark ([`crate::routing::buoyage::lateral_marks`]).
+/// `ORIENT`-bearing traffic polygon ([`FLOW_AREA_CLASSES`]) and every classifiable
+/// lateral mark ([`crate::routing::buoyage::lateral_marks`]).
 ///
-/// The IALA region for the `CATLAM`-absent colour fallback is read from
-/// the cells' own `M_NSYS`
-/// ([`crate::routing::buoyage::resolve_region`]); when no cell charts
-/// one, [`IalaRegion::A`] is the documented default (the backend can
-/// thread a configured region later — out of scope here).
-///
-/// Deterministic: zones and marks are appended in `cells` order, then
-/// feature order within each cell. Never panics on degenerate input —
-/// an empty or feature-less cell simply contributes nothing.
+/// The IALA region for the colour fallback is read from the cells' own `M_NSYS`
+/// ([`crate::routing::buoyage::resolve_region`]), or [`IalaRegion::A`] when none charts
+/// one. Zones and marks are in `cells` order, then feature order, so the result is
+/// deterministic.
 pub fn build_directional_semantics(cells: &[Cell]) -> DirectionalSemantics {
     let refs: Vec<&Cell> = cells.iter().collect();
     build_directional_semantics_refs(&refs)
 }
 
-/// [`build_directional_semantics`] over borrowed cells — the bounded
-/// build takes the caller's cells by reference rather than cloning a
-/// whole chart set ([`super::bounded`]).
+/// [`build_directional_semantics`] over borrowed cells, so the bounded build need not
+/// clone a whole chart set ([`super::bounded`]).
 pub fn build_directional_semantics_refs(cells: &[&Cell]) -> DirectionalSemantics {
     let region = cells
         .iter()
@@ -453,11 +353,8 @@ pub fn build_directional_semantics_refs(cells: &[&Cell]) -> DirectionalSemantics
             if !orient_deg.is_finite() {
                 continue;
             }
-            // Only `TSSLPT` is one-way by definition. `DWRTPT`/`RECTRC`
-            // both carry `TRAFIC` and can be two-way (`TRAFIC = 4`) or
-            // unmarked — either way there is no single legal direction to
-            // forbid a crossing against, so they are a flow zone only
-            // with an explicit one-way `TRAFIC`.
+            // Only `TSSLPT` is one-way by definition; the others need an explicit
+            // one-way `TRAFIC`.
             if f.acronym != IMPLICIT_ONE_WAY_CLASS {
                 let one_way = f
                     .attr("TRAFIC")
@@ -468,7 +365,7 @@ pub fn build_directional_semantics_refs(cells: &[&Cell]) -> DirectionalSemantics
                 }
             }
             let Some(Geometry::Areas(polys)) = &f.geometry else {
-                continue; // line-geometry tracks need buffering first — deferred
+                continue; // line-geometry tracks would need buffering first
             };
             let rings: Vec<Vec<WorldXy>> = polys.iter().map(|p| p.outer.clone()).collect();
             if rings.iter().all(|r| r.len() < 3) {
@@ -561,9 +458,8 @@ mod tests {
 
     #[test]
     fn the_against_flow_rule_carries_a_margin_past_a_right_angle() {
-        // ORIENT 90 (due east). The `AGAINST_FLOW_COS_MAX` margin means a
-        // crossing only a few degrees past square is NOT forbidden — the
-        // tile-centre bearing is too coarse to delete an edge on that.
+        // A crossing only a few degrees past square is not forbidden: the tile-centre
+        // bearing is too coarse to delete an edge on that.
         let sem = eastbound_lane();
         let p = WorldXy::new(0, 0);
         // ~91° of separation (bearing -1° vs ORIENT 90°): within margin.
@@ -582,8 +478,7 @@ mod tests {
 
     #[test]
     fn a_two_way_or_trafic_less_dwrtpt_is_not_a_flow_zone() {
-        // DWRTPT carries TRAFIC and can be two-way — unlike TSSLPT it is
-        // NOT one-way by construction.
+        // DWRTPT carries TRAFIC and can be two-way, unlike TSSLPT.
         let two_way = build_directional_semantics(&[cell_with(vec![feat(
             "DWRTPT",
             Geometry::Areas(vec![square(0, 0, 1000)]),
@@ -633,7 +528,7 @@ mod tests {
     fn wrong_side_lateral_mark_penalizes_correct_side_does_not() {
         // Port mark (CATLAM 1) north of the origin. Heading east, a port
         // mark belongs to port = the boat's left = north in the Y-south
-        // frame, so north-of-track is CORRECT: no penalty.
+        // frame, so north-of-track is correct: no penalty.
         let correct = build_directional_semantics(&[cell_with(vec![feat(
             "BOYLAT",
             Geometry::Point(WorldXy::new(0, -30)),

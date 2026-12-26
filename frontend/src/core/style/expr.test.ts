@@ -1,9 +1,7 @@
 /**
- * `soundingText` — the traditional paper-chart sounding format: metres plus a
+ * `soundingText`: the traditional paper-chart sounding format, metres plus a
  * Unicode subscript decimetre digit, no decimal point. Evaluated as a real
- * MapLibre expression (not just tree-shape asserted), same pattern as
- * sectorGate.test.ts, so a mistake in the `match`/`concat` shape fails here
- * rather than on the chart.
+ * MapLibre expression, so a mistake in the `match`/`concat` shape fails here.
  */
 import { describe, expect, test } from "bun:test";
 import { createPropertyExpression, featureFilter } from "@maplibre/maplibre-gl-style-spec";
@@ -66,25 +64,20 @@ describe("soundingText", () => {
 });
 
 /**
- * `scaminVisible` — BEHAVIOUR at named zooms, not the shape of the expression
- * (#kyxkoonq). The SCAMIN values are the real distribution measured on the
- * US5OAKIQ fixture with `ogrinfo` (94x 17999, 85x 21999, 75x 29999, 24x 44999)
- * plus the two synthetic defaults chartcore's derive pass invents
- * (DEFAULT_POINT_SCAMIN 45000, DEFAULT_AREA_SYMBOL_SCAMIN 350000).
- *
- * These numbers must equal chartcore's `scamin_turn_on_zooms_on_real_chart_values`
- * exactly: the server DROPS a hidden feature off the tile, so if the two gates
- * ever disagree the mariner gets a seam — either a feature the client would show
- * that is not on the wire, or one on the wire the client refuses to draw.
- *
- * Every case used to turn on one zoom later, because the gate compared against
- * the 256 px pyramid denominator while MapLibre draws vector tiles at 512 CSS
- * px. The bulk of that cell only lit at z15.
+ * `scaminVisible` at named zooms. The SCAMIN values are those of the US5OAKIQ
+ * fixture (17999, 21999, 29999, 44999) plus the two defaults chartcore's derive
+ * pass invents (DEFAULT_POINT_SCAMIN 45000, DEFAULT_AREA_SYMBOL_SCAMIN 350000).
+ * These numbers must equal chartcore's
+ * `scamin_turn_on_zooms_on_real_chart_values` exactly: the server drops a
+ * hidden feature off the tile, so if the two gates disagree a feature is
+ * missing at some zoom, or sent and not drawn.
+ * The gate must use the 512 px denominator, since MapLibre draws vector tiles
+ * at 512 CSS px.
  */
 describe("scaminVisible — turn-on zooms on real chart values", () => {
-  // A real MapLibre FILTER, the way the map evaluates it: `["zoom"]` inside a
-  // filter is legal (and is the tile's integer overscaledZ), but it is illegal
-  // in a paint property, so `createPropertyExpression` is the wrong door here.
+  // A real MapLibre filter, as the map evaluates it: `["zoom"]` is legal inside
+  // a filter (and is the tile's integer overscaledZ) but not in a paint
+  // property, so `createPropertyExpression` would be wrong here.
   const shows = (props: Record<string, unknown>, zoom: number, B = 1) =>
     featureFilter(scaminVisible(B)).filter(
       { zoom } as never,
@@ -112,8 +105,8 @@ describe("scaminVisible — turn-on zooms on real chart values", () => {
   });
 
   test("chart_detail is still the lever for showing even earlier", () => {
-    // B = 2 buys exactly one more zoom on every value — the residual knob for a
-    // phone viewport, which no device-independent shift can reach.
+    // B = 2 buys exactly one more zoom on every value, e.g. for a phone
+    // viewport.
     for (const [scamin, hidden] of cases) {
       expect(shows({ scamin }, hidden)).toBe(false);
       expect(shows({ scamin }, hidden, 2)).toBe(true);
@@ -121,23 +114,17 @@ describe("scaminVisible — turn-on zooms on real chart values", () => {
   });
 
   test("the render denominator is exactly half the pyramid one (a uniform shift)", () => {
-    // Mirrors chartcore's RENDER_SCALE_DENOM_Z0; a uniform one-zoom offset
-    // preserves the cartographer's relative SCAMIN ordering, which a non-linear
-    // warp would not.
+    // Mirrors chartcore's RENDER_SCALE_DENOM_Z0. A uniform one-zoom offset
+    // preserves the relative SCAMIN ordering.
     expect(RENDER_SCALE_DENOM_Z0).toBe(279_541_132);
     expect(RENDER_SCALE_DENOM_Z0 * 2).toBe(SCALE_DENOM_Z0);
   });
 });
 
 /**
- * The turn-on SPREAD `k` (#qqlzrkkn), as BEHAVIOUR at named zooms.
- *
- * These numbers must equal chartcore's
+ * The turn-on spread `k`, at named zooms. These numbers must equal chartcore's
  * `spread_compresses_the_turn_on_range_toward_the_anchor` exactly, for the same
- * reason the block above must match its sibling: the server DROPS by this rule,
- * so any disagreement is a seam. The left column is the real fnc-de
- * CBLSUB/WRECKS distribution the "submarine cables arrive too late" report is
- * about.
+ * reason as above. The left column is the fnc-de CBLSUB/WRECKS distribution.
  */
 describe("scaminVisible — the turn-on spread k", () => {
   const shows = (scamin: number, zoom: number, bias: ScaminBias | number = 1) =>
@@ -170,9 +157,9 @@ describe("scaminVisible — the turn-on spread k", () => {
   });
 
   test("effectiveScamin mirrors chartcore, exactly at the neutral spread", () => {
-    // The `spread === 1` short-circuit is load-bearing: `A·(S/A)^1` would not
-    // round-trip these bit-for-bit through `Math.pow`, and the tiles would stop
-    // being byte-identical at the default.
+    // The `spread === 1` short-circuit matters: `A·(S/A)^1` would not
+    // round-trip these bit-for-bit through `Math.pow`, and the default style
+    // would change.
     for (const s of [1, 17_999, 21_999, 29_999, 44_999, 89_999, 350_000, 999_999]) {
       expect(effectiveScamin(s, NEUTRAL_SCAMIN_BIAS)).toBe(s);
       expect(effectiveScamin(s, { ...NEUTRAL_SCAMIN_BIAS, detail: 1.7 })).toBe(s * 1.7);

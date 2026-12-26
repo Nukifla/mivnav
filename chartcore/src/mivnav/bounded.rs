@@ -2,60 +2,27 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 //! The bounded-memory `.mivnav` build: the same file as
-//! [`super::persist::build_and_publish_region_reporting`], byte for byte,
-//! without ever holding a whole-region per-cell column.
+//! [`super::persist::build_and_publish_region_reporting`], byte for byte, without
+//! holding a whole-region per-cell column.
 //!
-//! # Why
+//! The in-memory build peaks at about 9 bytes per grid cell, which is ~9 GB for a
+//! national set, more than a Raspberry Pi has. Here memory is bounded by a
+//! [`BuildBudget`] or proportional to the tile, piece or portal count.
 //!
-//! The in-memory build holds the region's SoA grid (5 bytes per cell:
-//! `depth_min` + `depth_max` + `flags`) for its whole run, plus one band's
-//! `u32` labelling column (4 bytes per cell) at a time — ~9 bytes per grid
-//! cell at peak. National DK at CATZOC "off" is ~9.7×10⁸ cells: ~9.8 GB on
-//! the dev box. The boat's Pi has 8 GB, and the o-charts licence rules out
-//! letting the build swap (swap is chart-derived data unencrypted on
-//! disk). Every term here is instead either bounded by a [`BuildBudget`]
-//! or proportional to the tile / piece / portal count (≈ 10⁴–10⁶), never to
-//! the cell count.
+//! 1. **Region.** [`super::build::refine_region`] runs the same quadtree refine; each
+//!    finished raster is appended to a sealed scratch file ([`super::spill`]) and
+//!    dropped.
+//! 2. **Columns.** `DepthMin`, `DepthMax` and `Flags` are copied from the spill in tile
+//!    order. The `Flags` pass also derives a 1-byte-per-cell spill: how many rungs of
+//!    [`BAND_LADDER_M`] the cell is navigable at, plus its fairway/TSS bits.
+//! 3. **Bands**, one at a time, as two-level connected components: label each tile's
+//!    local pieces, union pieces across [`StitchRun`]s, and number components by
+//!    ascending lowest member. Pieces ascend by lowest cell and tiles are ascending
+//!    payload ranges, so the labels are identical to [`super::topology::label_band`]'s.
+//!    Tiles' pieces are re-derived on demand from a bounded cache to encode `Components`
+//!    and to walk the portals ([`TileCells`]).
 //!
-//! # How
-//!
-//! 1. **Region.** [`super::build::refine_region`] runs the identical
-//!    quadtree refine, a bounded slice of candidates at a time; each
-//!    finished leaf's raster is appended to a sealed scratch file
-//!    ([`super::spill`]) and dropped. Only the leaf's [`TileEntry`],
-//!    [`TileReport`] and spill offset stay resident. Sorting those gives
-//!    the tile index, payload offsets and stitch table exactly as
-//!    [`super::build`]'s `finish` does.
-//! 2. **Columns.** `DepthMin`, `DepthMax` and `Flags` are copied from the
-//!    spill into the artifact in tile order, a batch of tiles at a time.
-//!    The `Flags` pass also derives a second, 1-byte-per-cell spill — each
-//!    cell's *navigable level* (how many rungs of [`BAND_LADDER_M`] it is
-//!    navigable at; navigability is monotone down the ladder, so this one
-//!    number answers every band) plus its fairway/TSS bits — and each
-//!    tile's border `depth_max`, which is all the band pass reads.
-//! 3. **Bands**, one at a time, as two-level connected components:
-//!    - per tile, label its navigable cells into local *pieces* (the
-//!      identical within-tile rule, [`super::topology::union_tile_grid`]),
-//!      keeping only the piece count and the pieces on the tile's border;
-//!    - union pieces across [`StitchRun`]s (exactly the cross-tile pairs
-//!      [`super::topology::label_band`] unions), in a union-find over
-//!      PIECES, not cells;
-//!    - number components by ascending lowest member. Pieces are ordered
-//!      by their lowest cell and tiles are disjoint ascending payload
-//!      ranges, so ascending piece index IS ascending lowest flat cell —
-//!      the canonical order [`super::topology::Components`] promises, so
-//!      every cell's label is identical to `label_band`'s;
-//!    - re-derive tiles' local pieces on demand, a bounded LRU of them,
-//!      to run-length encode the `Components` section in flat order and to
-//!      walk the stitch runs for portals through the SAME
-//!      [`super::portals`] walker the in-memory path uses (only its
-//!      per-cell reads are served differently — [`TileCells`]).
-//!
-//!    Shortcuts and landmarks read only tiles + portals and are unchanged.
-//!
-//! Everything spilled is sealed under a per-spill random key and unlinked
-//! at creation ([`super::spill`]), so nothing outlives the build and
-//! nothing on disk is readable without this process's memory.
+//! Shortcuts and landmarks read only tiles and portals.
 
 use std::collections::HashMap;
 use std::io;
@@ -89,10 +56,8 @@ use super::spill::{SpillReader, SpillWriter};
 use super::stitch::{compute_stitch, Side, StitchRun};
 use super::topology::{union_tile_grid, ComponentsRle, NO_COMPONENT};
 
-/// Hand memory freed by the phase that just ended back to the kernel.
-/// glibc keeps freed heap in its (per-thread) arenas, so without this the
-/// refine's geometry scratch and the column batches stay resident through
-/// the band pass even though nothing uses them. No-op off glibc.
+/// Hand freed memory back to the kernel. glibc keeps it in per-thread arenas, so without
+/// this the refine's scratch stays resident through the band pass. No-op off glibc.
 fn release_free_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
@@ -111,21 +76,17 @@ fn release_free_heap() {
 // Budget and estimate
 // ---------------------------------------------------------------------------
 
-/// The memory the bounded build may spend on its *budgeted* working sets:
-/// rasters in flight during the refine, tile batches copied into the
-/// columns, and the band pass's cache of per-tile labellings. None of
-/// those scales with the region; the rest of a build's peak (the decoded
-/// chart cells, their constraint geometry, and the per-tile / per-piece
-/// tables) does not depend on this number — [`estimate_peak_bytes`] adds
-/// it all up.
+/// The memory the build may spend on its budgeted working sets: rasters in flight, tile
+/// batches, and the band pass's cache. The rest of the peak does not depend on this
+/// number; [`estimate_peak_bytes`] adds it up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildBudget {
     pub working_bytes: u64,
 }
 
 impl BuildBudget {
-    /// 512 MiB: comfortably inside a Pi's 8 GB next to the backend, and
-    /// past the point where more cache buys measurable speed on FNC-DE.
+    /// 512 MiB: fits a Raspberry Pi with 8 GB, and more cache gives no measurable
+    /// speed-up.
     pub const DEFAULT_WORKING_BYTES: u64 = 512 << 20;
 
     pub fn new(working_bytes: u64) -> BuildBudget {
@@ -141,9 +102,8 @@ impl BuildBudget {
         ((self.working_bytes / 4) / REFINE_BYTES_IN_FLIGHT).clamp(4, 4096) as usize
     }
 
-    /// Tiles per read batch when copying columns out of the raster spill.
-    /// Never below the pool width: a tile in flight is well under 1 MiB,
-    /// so a pool's worth is noise and fewer would serialise the copy.
+    /// Tiles per read batch when copying columns out of the raster spill. Never below
+    /// the pool width, or the copy would be serialised.
     fn column_batch(&self) -> usize {
         let threads = rayon::current_num_threads().max(1) as u64;
         ((self.working_bytes / 8) / (5 * TILE_N)).clamp(threads.min(512), 512) as usize
@@ -176,33 +136,21 @@ const REFINE_BYTES_IN_FLIGHT: u64 = 5 * TILE_N;
 /// One cached [`TileView`]: a `u16` piece per cell plus border data.
 const VIEW_BYTES: u64 = 2 * TILE_N + 4096;
 
-/// Resident bytes per TILE the bounded build keeps for the whole build —
+/// Resident bytes per tile the bounded build keeps for the whole build —
 /// the tile index and leaf records, the stitch table (~4 runs per tile),
 /// one band's border pieces, piece bases and spill offsets — rounded up.
 const PER_TILE_BYTES: u64 = 4096;
 
-/// Resident bytes per grid cell, from the per-PIECE union-find (one `u32`
-/// per local piece, per band, one band at a time). A piece is a whole
-/// connected run of navigable water inside one 256×256 tile; FNC-DE
-/// measures ~2 200 per band over 5×10⁸ cells. Charged at a far more
-/// generous 1 per 1024 cells × 4 bytes, for a fragmented coast.
+/// Resident bytes per grid cell for the per-piece union-find (one `u32` per local piece,
+/// one band at a time). Charged at 1 piece per 1024 cells, far above what real sets
+/// have.
 const PER_CELL_BYTES_NUM: u64 = 4;
 const PER_CELL_BYTES_DEN: u64 = 1024;
 
-/// Projected peak resident bytes of a bounded build of a region with
-/// `grid_cells` raster cells (a previous build's `total_cells`; the
-/// `.mivnav`'s own size / 5 is a close stand-in), on top of
-/// `fixed_bytes` — what does not depend on the grid at all: the decoded
-/// chart cells the caller holds, plus the refine's constraint geometry
-/// (per-cell decode, the pass-scoped union memo, each worker's union
-/// scratch). Measured on FNC-DE (322 cells, default budget): whole-build
-/// peak 1.32 GB on 16 threads, 0.95 GB on 4, of which ~0.27 GB is the
-/// decoded cells — so ~0.6–1.0 GB of `fixed_bytes` for a national set.
-/// Pass `0` to get the grid-dependent share alone.
-///
-/// The cell-proportional term is the per-piece union-find only (≈ 4 bytes
-/// per 1024 cells); everything else is the budget or per tile. Compare the
-/// in-memory build, at ≈ 9 bytes per cell.
+/// Projected peak resident bytes of a bounded build with `grid_cells` raster cells (a
+/// previous build's `total_cells`; file size / 5 is close), on top of `fixed_bytes`: the
+/// decoded chart cells the caller holds plus the refine's constraint geometry, about
+/// 0.6–1.0 GB for a national set. Pass `0` to get the grid-dependent share alone.
 pub fn estimate_peak_bytes(grid_cells: u64, budget: BuildBudget, fixed_bytes: u64) -> u64 {
     let tiles = grid_cells.div_ceil(TILE_N);
     fixed_bytes
@@ -321,7 +269,7 @@ pub fn build_and_publish_region_bounded(
 /// offsets assigned), stitch and report, plus where each tile's raster
 /// sits in the spill.
 struct SpilledRegion {
-    /// `depth_min`/`depth_max`/`flags` are EMPTY — shortcuts and landmarks
+    /// `depth_min`/`depth_max`/`flags` are empty — shortcuts and landmarks
     /// read only `tiles`, and the portal walk reads cells through
     /// [`TileCells`].
     built: BuiltRegion,
@@ -998,7 +946,7 @@ mod tests {
 
     #[test]
     fn the_estimate_is_far_below_the_in_memory_builds_nine_bytes_per_cell() {
-        // National DK at CATZOC off: ~9.67e8 cells.
+        // About a national set: ~9.67e8 cells.
         let dk = 967_000_000u64;
         let peak = estimate_peak_bytes(dk, BuildBudget::default(), 0);
         assert!(peak < dk * 9 / 3, "{peak}");

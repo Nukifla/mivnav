@@ -260,8 +260,8 @@ mod tests {
 
     #[test]
     fn per_feature_min_zoom_absent_tiles_full_range_as_before() {
-        // Backward-compat: without any per-feature min_zoom the tileset is
-        // identical to the pre-feature behaviour — full range, every zoom.
+        // Without any per-feature min_zoom every feature gets the full zoom
+        // range.
         let a = pf(9.0, 54.5, "alpha");
         let b = pf(-122.4194, 37.7749, "beta");
         let (min_z, max_z) = (8u8, 10u8);

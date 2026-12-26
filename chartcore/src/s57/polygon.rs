@@ -8,8 +8,8 @@
 // GDAL's MIT copyright and permission notice: see LICENSE-GDAL in this directory.
 
 //! S-57 area assembly: chain the edges of an area feature into rings, then
-//! decide which rings are holes of which — exactly as GDAL's S-57 driver
-//! does, so ring order, start vertex and orientation match the GDAL path.
+//! decide which rings are holes of which, in the same ring order, start vertex
+//! and orientation as GDAL's S-57 driver.
 
 use std::collections::{BTreeSet, HashMap};
 

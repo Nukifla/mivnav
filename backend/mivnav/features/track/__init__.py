@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ship's track — where this boat has been, from SignalK's History API.
-No local recording (only a rebuildable per-day cache of SignalK's answers,
-see :mod:`mivnav.features.track.store`), no ``config.py``: see
-docs/architecture/track-history-source.md for why.
+"""The ship's track: where the boat has been, from SignalK's History API. No
+recording of our own, only a rebuildable per-day cache of SignalK's answers
+(:mod:`mivnav.features.track.store`).
 """
 
 from mivnav.features.track.client import (

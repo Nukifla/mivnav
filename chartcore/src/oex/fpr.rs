@@ -4,9 +4,8 @@
 // Ported from ochartsng's OexControl::GetFpr / execOexCommand
 // (provider/src/OexControl.cpp:739-901; GPLv2, Andreas Vogel).
 
-//! System fingerprint generation, by running `oexserverd -g <dir>/` and
-//! parsing its stdout. See docs/architecture/oex-fingerprint.md for the
-//! flow and why the daemon version is pinned ([`super::download`]).
+//! System fingerprint generation, by running `oexserverd -g <dir>/` and parsing
+//! its stdout. The daemon version is pinned in [`super::download`].
 
 use std::io::Read;
 use std::path::Path;
@@ -48,8 +47,7 @@ pub fn get_fingerprint(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    // short-lived, but the same inherit-everything exec as the daemon — don't
-    // hand the vendor binary our embedder's sockets
+    // short-lived, but it must not inherit the host process's sockets either
     super::unix::harden_child(&mut cmd);
     let mut child = cmd
         .spawn()

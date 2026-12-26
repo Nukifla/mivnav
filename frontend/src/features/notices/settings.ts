@@ -1,4 +1,4 @@
-// The per-family filters of the Notices to Mariners overlay (efs.md §2.6).
+// The per-family filters of the Notices to Mariners overlay.
 
 import TriangleAlert from "lucide-solid/icons/triangle-alert";
 import { coerceBoolean } from "../../core/persist";

@@ -86,9 +86,8 @@ def test_assess_needs_an_own_fix() -> None:
 
 
 def test_receding_target_never_outranks_a_closing_one() -> None:
-    """The trap the ranking exists for (moved here with ``pickThreat``): a
-    ship that passed 0.05 nm away has TCPA < 0 and is green; "soonest TCPA
-    first" or "smallest CPA first" alone would pick it over one still coming."""
+    """A ship that passed 0.05 nm away has TCPA < 0 and is green; "soonest TCPA first"
+    or "smallest CPA first" alone would pick it over one still coming."""
     gone = {"id": A, "lat": 0.01 / 60, "lng": 0.0, "cogDeg": 0.0, "sogMs": 20 * KN}
     coming = {"id": B, "lat": 6 / 60, "lng": 3 / 60, "cogDeg": 200.0, "sogMs": 4 * KN}
     out = assess(snapshot(gone, coming), CollisionConfig())
@@ -106,9 +105,8 @@ def test_equal_risk_smaller_cpa_wins_whatever_the_order() -> None:
 
 
 def test_a_dead_gps_assesses_nothing() -> None:
-    """Invariant #6 at its sharpest, carried over from the browser's
-    ``staleAge: fixAge``: a CPA from a position the boat no longer has is a
-    confident wrong alarm — and now it would go out to every display."""
+    """A CPA from a position that is no longer current would be a wrong alarm on every
+    display."""
     assert assess({"self": OWN, "targets": [RED], "fixAge": 10}, CollisionConfig()) is None
 
 

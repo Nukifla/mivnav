@@ -1,11 +1,11 @@
 // The opt-in audible + haptic collision cue, extra nudge for a helm not
-// looking at the screen. Everything here is best-effort and must NEVER
+// looking at the screen. Everything here is best-effort and must never
 // throw — the visual alarm (`AlarmStrip.tsx`) must survive a dead speaker.
 
 /** `unackedAlarms` = alarm-urgency alerts the reserved strip is currently
  * showing. The siren follows the strip exactly: starts when a red appears,
  * stops the moment it's ACKed or clears. `soundRequested` = how many of
- * those ask to sound THEMSELVES (a SignalK notification whose method says
+ * those ask to sound themselves (a SignalK notification whose method says
  * `sound` — the anchor alarm); they sound even with the device opt-in off. */
 export function shouldSound(opts: {
   enabled: boolean;
@@ -18,9 +18,9 @@ export function shouldSound(opts: {
 /** The tone + haptic mechanics, isolated so the controller is testable. */
 export interface SirenSink {
   /** One audible pulse and one haptic buzz — the harsh siren sweep when
-   * `critical` (MOB, collision, anchor), else the plain beep. MUST NOT throw. */
+   * `critical` (MOB, collision, anchor), else the plain beep. Must not throw. */
   pulse(critical?: boolean): void;
-  /** Silence any tail and drop resources. MUST NOT throw. */
+  /** Silence any tail and drop resources. Must not throw. */
   stop(): void;
 }
 
@@ -86,9 +86,9 @@ export function createSiren(
         sink.pulse(critical); // heard now, not one interval from now
         timer = timers.set(() => sink.pulse(critical), critical ? criticalIntervalMs : intervalMs);
       } else {
-        // Idempotent when already silent: without this guard a cold,
-        // never-sounding siren fires a phantom vibrate burst on page load
-        // (#RT-HAPTIC) from a reactive effect's `set(false)`.
+        // Idempotent when already silent: a reactive effect calls `set(false)`
+        // on page load, and without this guard each call fires a phantom
+        // vibrate.
         if (timer === undefined) return;
         stop();
       }
@@ -97,7 +97,7 @@ export function createSiren(
   };
 }
 
-/** The real browser sink. WebAudio starts SUSPENDED until a user gesture, so
+/** The real browser sink. WebAudio starts suspended until a user gesture, so
  * a one-time capture listener on first pointer/key/touch primes it; a
  * gesture-less beep is skipped, but vibration still fires. */
 export function createBrowserSink(): SirenSink {

@@ -1,11 +1,8 @@
 /**
- * The boot path, and the one bug in it that ships silently.
- *
- * `chrome/config.test.ts` already proves `adoptDefaults` seats a new widget.
- * This file proves the thing App.tsx actually does — including a faithful
- * re-enactment of `storedSignal`'s shallow merge, because the merge is where
- * the damage happens and no test that starts from a well-formed config can see
- * it.
+ * The boot path. `chrome/config.test.ts` proves `adoptDefaults` seats a new
+ * widget; this file proves what App.tsx does, including a re-enactment of
+ * `storedSignal`'s shallow merge, which a test starting from a well-formed
+ * config cannot see.
  *
  * NB: needs `--conditions=browser` (the `test` script).
  */
@@ -49,19 +46,15 @@ const v2: Registry = createRegistry([
 ]);
 
 /**
- * `persist.ts` storedSignal(), exactly — the load half. Copied rather than
- * imported because importing it would need a `localStorage` this runner has
- * not got, and the point of the test is this expression, not that module's
- * plumbing.
+ * The load half of `persist.ts` storedSignal(). Copied because importing it
+ * needs a `localStorage` this runner has not got.
  */
 const asStored = (parsed: unknown): ChromeConfig =>
   ({ ...DEFAULT_CHROME, ...(parsed as object) }) as ChromeConfig;
 
 describe("seedDefaults", () => {
-  // #DENS-SLIDER: the pointer guess now seeds ONLY `pointerCoarse` — a coarse
-  // pointer opens the bidding on GLOVES, not on SIZE. Every device, coarse or
-  // not, starts at `DEFAULT_CHROME.density` (`DEFAULT_DENSITY`): a mouse user
-  // gets the bigger default too, which is the whole ask this split makes possible.
+  // The pointer guess seeds only `pointerCoarse`: a coarse pointer means
+  // gloves, not size. Every device starts at `DEFAULT_CHROME.density`.
   test("a coarse pointer opens the bidding on pointerCoarse, not on size", () => {
     expect(seedDefaults(true).pointerCoarse).toBe(true);
     expect(seedDefaults(false).pointerCoarse).toBe(false);
@@ -82,14 +75,14 @@ describe("bootChrome", () => {
     expect(cfg.bands.top.order).toEqual(["route.xte"]);
   });
 
-  test("THE TRAP: an upgrade over storedSignal's merge still sees the new widget", () => {
+  test("an upgrade over storedSignal's merge still sees the new widget", () => {
     // What v1 wrote to localStorage, then what persist.ts hands back on v2.
     const written = JSON.stringify(bootChrome(seedDefaults(true), v1));
     const loaded = asStored(JSON.parse(written));
 
-    // The merge has already done its damage: `bands` came back wholesale from
-    // the v1 payload, so DEFAULT_CHROME's `bands` contributed nothing at all.
-    // Without bootChrome, `dbk` is simply not on this user's rail, forever.
+    // `bands` came back wholesale from the v1 payload, so DEFAULT_CHROME's
+    // `bands` contributed nothing. Without bootChrome, `dbk` would never reach
+    // this user's rail.
     expect(bandList(v2, loaded, "rail").map((i) => i.id)).toEqual(["nav.sog", "nav.cog"]);
 
     const cfg = bootChrome(loaded, v2);
@@ -107,8 +100,8 @@ describe("bootChrome", () => {
     const cfg = bootChrome(asStored(JSON.parse(JSON.stringify(moved))), v2);
 
     expect(cfg.density).toBe(DEFAULT_DENSITY);
-    // Reordered by hand, and the newcomer went to the END rather than
-    // rearranging anything (invariant #4: nothing re-ranks the user's rail).
+    // Reordered by hand, and the newcomer went to the end rather than
+    // rearranging anything.
     expect(cfg.bands.rail.order).toEqual(["nav.cog", "nav.sog", "dbk"]);
     expect(cfg.enabled["nav.cog"]).toBe(false);
     expect(bandList(v2, cfg, "rail").map((i) => i.id)).toEqual(["nav.sog", "dbk"]);
@@ -122,10 +115,8 @@ describe("bootChrome", () => {
   test("survives a config that was hand-edited into nonsense", () => {
     const junk = { density: "gloves", bands: { rail: {} } } as unknown as ChromeConfig;
     const cfg = bootChrome(junk, v2);
-    // #DENS-SLIDER: anything that isn't a stored NUMBER — including a
-    // hand-edited string — falls back to `DEFAULT_DENSITY`, the new default,
-    // not `DESK`. See `config.ts` `normalize`'s doc for why "unknown" and
-    // "legacy desk" get the same fallback.
+    // Anything that isn't a stored number, including a hand-edited string,
+    // falls back to `DEFAULT_DENSITY`. See `config.ts` `normalize`.
     expect(cfg.density).toBe(DEFAULT_DENSITY);
     expect(cfg.bands.rail.order).toEqual(["nav.sog", "nav.cog", "dbk"]);
   });
@@ -150,9 +141,9 @@ describe("bootChrome — migrating a config from before the dashboard slice exis
     }),
   ]);
 
-  test("THE MIGRATION TRAP: a stored config with NO dashboard key gets its tabs SEEDED, not left blank", () => {
-    // What an OLDER release wrote to localStorage: no `dashboard` at all, and a
-    // rail the user had reordered. Re-enact persist.ts's shallow merge over it.
+  test("a stored config with no dashboard key gets its tabs seeded, not left blank", () => {
+    // What an older release wrote to localStorage: no `dashboard` at all, and a
+    // rail the user had reordered.
     const oldStored = {
       density: "helm",
       enabled: {},
@@ -160,14 +151,13 @@ describe("bootChrome — migrating a config from before the dashboard slice exis
     };
     const loaded = asStored(JSON.parse(JSON.stringify(oldStored)));
 
-    // The merge DID fill the missing top-level `dashboard` from DEFAULT_CHROME —
-    // but as the EMPTY default, so without adoptDefaults the board has no tabs and
-    // the whole dashboard is blank for everyone who ran the previous version.
+    // The merge filled the missing top-level `dashboard` from DEFAULT_CHROME,
+    // but as the empty default. Without adoptDefaults the board would have no
+    // tabs.
     expect(loaded.dashboard.tabs).toEqual([]);
 
     const cfg = bootChrome(loaded, withPage);
-    // Seeded — and the order follows the user's migrated RAIL, so the board is
-    // exactly what the old rail-coupled board would have shown.
+    // Seeded in the order of the user's migrated rail.
     expect(cfg.dashboard.tabs).toEqual([{ id: "nav", label: "Nav", order: ["nav.cog", "nav.sog"] }]);
   });
 

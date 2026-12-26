@@ -1,6 +1,5 @@
 // The contract between the route planner's parts: the engine (planner.ts), the
-// chart (chart/), and the sheet (sheet/, parts/). docs/route-sheet/SPEC.md says
-// who owns what.
+// chart (chart/), and the sheet (sheet/, parts/).
 
 import type { Accessor } from "solid-js";
 import type { GeoPoint } from "../../../core/chrome/geo";

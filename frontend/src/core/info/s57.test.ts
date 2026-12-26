@@ -33,10 +33,9 @@ describe("trimLitdsn: characteristic + period from chartcore's baked litdsn", ()
 });
 
 describe("classTitle: every drawn source-layer resolves to a human name", () => {
-  // Every class the style (../style/*.ts) actually queries against — a
-  // regression here means an info-panel hit with no OBJNAM falls back to the
-  // raw S-57 acronym (wkmquskz). ATON is excluded: it un-merges via
-  // BOYSHP/BCNSHP, tested separately below.
+  // Every class the style (../style/*.ts) queries against: one without a title
+  // would show the raw S-57 acronym when it has no OBJNAM. ATON is excluded: it
+  // un-merges via BOYSHP/BCNSHP, tested separately below.
   const DRAWN_CLASSES = [
     "UNSARE", "DEPARE", "DRGARE", "LNDARE", "LNDRGN", "DEPCNT", "SOUNDG", "COALNE", "SLCONS",
     "TOPMAR", "DAYMAR", "LIGHTS", "WRECKS", "OBSTRN", "UWTROC", "RESARE", "ACHARE", "CTNARE",
@@ -58,7 +57,7 @@ describe("classTitle: every drawn source-layer resolves to a human name", () => 
 });
 
 describe("landmark and industrial categories decode to words", () => {
-  // User report: a cemetery showed as "CATLMK 2" in the info panel.
+  // A cemetery reads as a word, not "CATLMK 2".
   test("CATLMK", () => {
     expect(attrLabel("CATLMK")).toBe("Category of landmark");
     expect(decodeAttr("CATLMK", 2)).toBe("cemetery");

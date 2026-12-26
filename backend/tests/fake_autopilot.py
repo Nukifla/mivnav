@@ -1,46 +1,27 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """A SignalK v2 Autopilot API, faked, on a real loopback port.
 
-Real HTTP, for the same reason :mod:`tests.fake_signalk` uses real
-sockets: the thing that can actually be wrong here is the request — the
-URL, the bearer header, the units, the shape of the body — and a mock at
-the client's seam would assert our own beliefs back at us. This serves the
-routes over TCP and records exactly what arrived.
+Real HTTP, for the same reason :mod:`tests.fake_signalk` uses real sockets: what can be
+wrong is the request — the URL, the bearer header, the units, the body — so this serves
+the routes over TCP and records what arrived.
 
-**How faithful, and how it was established.** Every route, body, response
-shape and status code below was taken from the boat's own server
-(signalk-server 2.30.0): its published OpenAPI document at
-``/skServer/openapi/autopilot`` and its live ``GET`` responses, read while
-writing this. Specifically it reproduces:
+Modelled on signalk-server 2.30.0, from its OpenAPI document
+(``/skServer/openapi/autopilot``) and recorded ``GET`` responses:
 
-- the base path ``/signalk/v2/api/vessels/self/autopilots/{id}`` and the
-  ``_default`` alias;
-- ``bearerAuth``: **401 to an unauthenticated write**, and 200 to an
-  unauthenticated read — which is the boat's real posture
-  (``readOnlyAccess: true``), and the reason our read path needs no token;
-- the two documented replies, verbatim: ``{"state": "COMPLETED",
-  "statusCode": 200}`` and ``{"state": "FAILED", "statusCode": 400|404,
-  "message": …}``;
+- the base path ``/signalk/v2/api/vessels/self/autopilots/{id}`` and the ``_default``
+  alias;
+- ``bearerAuth``: 401 to an unauthenticated write, 200 to an unauthenticated read, as
+  signalk-server does with ``readOnlyAccess`` on;
+- the two documented replies, verbatim: ``{"state": "COMPLETED", "statusCode": 200}``
+  and ``{"state": "FAILED", "statusCode": 400|404, "message": …}``;
 - ``AngleInput`` in **radians**, per the spec's "value in radians";
-- the real ``options`` payload of the boat's ``pypilot-sk`` provider,
-  copied from the live response — including that its actions are all
-  ``available: false``.
+- the ``options`` payload of the ``pypilot-sk`` provider, including that its actions are
+  all ``available: false``.
 
-**Where it is not faithful, and why that is safe.** It does not steer
-anything, so ``engage`` merely records; it validates values against
-``options`` rather than by asking a pilot; and it does not implement the
-routes we do not call (``_providers``). The action routes we *do* call —
-tack, gybe and dodge — it records: their v2 shape is the split ``POST
-…/tack/{port|starboard}`` (direction in the path, no body), and dodge is
-``POST`` to enter / ``DELETE`` to leave / ``PUT`` an AngleInput to steer,
-per the boat's OpenAPI document. It is a conversational double for our
-client, not a model of an autopilot — the one thing it is authoritative
-about is the wire, which is the only thing the client knows.
-
-**No real autopilot was commanded to build this.** The live server was
-probed with GETs only; the one write ever attempted against it went to a
-non-steering scratch path purely to observe that PUT answers 401.
-"""
+It does not steer anything: ``engage`` only records, and values are checked against
+``options``. Routes mivnav does not call (``_providers``) are missing. Tack and gybe are
+``POST …/tack/{port|starboard}`` (direction in the path, no body); dodge is ``POST`` to
+enter, ``DELETE`` to leave and ``PUT`` an AngleInput to steer. """
 
 from __future__ import annotations
 
@@ -51,8 +32,8 @@ from typing import Any
 
 TOKEN = "fake-signalk-device-token"
 
-#: The live `pypilot-sk` provider's own options, copied verbatim from
-#: GET /signalk/v2/api/vessels/self/autopilots/_default on the boat.
+#: The `pypilot-sk` provider's options, as signalk-server answers them on GET
+#: /signalk/v2/api/vessels/self/autopilots/_default.
 PYPILOT_OPTIONS: dict[str, Any] = {
     "states": [
         {"name": "enabled", "engaged": True},
@@ -78,7 +59,7 @@ class FakeAutopilot:
         self.state = "disabled"
         self.mode = "gps"
         self.engaged = False
-        #: Radians, as on the wire. 0.8901… is what the boat reported.
+        #: Radians, as on the wire.
         self.target = 0.8901179185171081
         #: The last action commanded, for assertions. The direction of the
         #: last tack/gybe ("port"/"starboard"), whether dodge mode is on, and
@@ -227,8 +208,8 @@ def _handler(pilot: FakeAutopilot) -> type[BaseHTTPRequestHandler]:
             if rest is None:
                 self._send(404, {"message": "not found"})
                 return
-            # Reads are anonymous, writes are not — the boat's real posture
-            # (readOnlyAccess: true, authenticationRequired: true).
+            # Reads are anonymous, writes are not (readOnlyAccess: true,
+            # authenticationRequired: true).
             if method != "GET" and not self._authorised():
                 self._send(401, {"message": "Unauthorized"})
                 return

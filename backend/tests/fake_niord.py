@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""A fake Niord server (an ``httpx.MockTransport``) answering from the
-recorded fixtures in ``tests/fixtures/niord/`` — trimmed copies of real
-niord.dma.dk answers from 2026-10-03 (see that directory's SOURCE.txt).
+"""A fake Niord server (an ``httpx.MockTransport``) answering from the recorded fixtures
+in ``tests/fixtures/niord/`` — trimmed copies of real niord.dma.dk answers (see that
+directory's SOURCE.txt).
 
-The notices tests never reach the network: every runtime under test is
-built with this transport.
-"""
+The notices tests never reach the network: every runtime under test is built with this
+transport. """
 
 from __future__ import annotations
 

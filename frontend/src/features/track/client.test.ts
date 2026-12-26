@@ -1,14 +1,12 @@
-// THE TRACK CLIENT'S TWO RULES, both about NOT asking:
+// The track client's two rules, both about not asking:
+// - it asks nothing at all while the overlay is off: the endpoint costs the
+//   SignalK server a database query, and the track is off by default;
+// - it stops asking, permanently, once the server says it keeps no history
+//   (501), while any other failure leaves the poll running.
 //
-//  (a) it asks nothing at all while the overlay is off — the endpoint costs the
-//      boat's SignalK box a database query, and the track is off by default;
-//  (b) it stops asking, permanently, once the server says this boat keeps no
-//      history (501) — while any OTHER failure leaves the poll running, because
-//      those are the ones that come back.
-//
-// Plus the reactive plumbing those two ride on: turning the overlay on fetches
-// at once, a window change refetches at once, and turning it off clears the
-// drawn line rather than leaving a stale one to flash on re-enable.
+// Plus the plumbing: turning the overlay on fetches at once, a window change
+// refetches at once, and turning it off clears the drawn line rather than
+// leaving a stale one to flash on re-enable.
 
 import { describe, expect, test } from "bun:test";
 import { createRoot, createSignal } from "solid-js";

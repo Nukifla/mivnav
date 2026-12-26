@@ -1,12 +1,9 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! The GDAL/OGR-backed S-57 reader (`s57-ingest` feature, dev box only).
-//!
-//! Kept as the test oracle for the pure-Rust reader in [`super`]: both must
-//! produce the same [`Cell`] (see `tests/s57_oracle.rs`). Decodes a `.000`
-//! base cell (sibling `.001`… updates applied by the driver) into the
-//! normalized [`crate::model`]; GDAL types stay inside this module.
+//! The GDAL/OGR-backed S-57 reader (`s57-ingest` feature): the test oracle for
+//! the pure-Rust reader in [`super`]. Both must produce the same [`Cell`] (see
+//! `tests/s57_oracle.rs`). GDAL types stay inside this module.
 
 mod convert;
 

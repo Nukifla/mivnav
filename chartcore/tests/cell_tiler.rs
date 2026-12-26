@@ -15,14 +15,10 @@ fn fixture_path() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/US5OAKIQ.000")
 }
 
-/// Every tile the batch path builds for the NOAA fixture cell must come
-/// out of the on-demand cutter byte-identical — the o-charts serving path
-/// may not depend on which pipeline produced a tile.
-///
-/// Both paths now finalize the tile with the same server-side SCAMIN drop
-/// (`build_tileset` bakes it in; the serve path applies `drop_scamin_hidden_tile`
-/// to the single-cell cut), so the comparison finalizes the raw cut the same
-/// way. The drop is byte-identical because both feed it the same raw cut bytes.
+/// Every tile the batch path builds for the NOAA fixture cell must come out of
+/// the on-demand cutter byte-identical. `build_tileset` bakes in the SCAMIN
+/// drop, so the raw cut gets the same `drop_scamin_hidden_tile` the serve path
+/// applies.
 #[test]
 fn cut_matches_build_tileset_on_real_cell() {
     let mut cell = read_cell(&fixture_path(), &S57OpenOptions::default()).expect("fixture reads");

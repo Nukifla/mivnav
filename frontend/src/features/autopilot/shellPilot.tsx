@@ -1,9 +1,9 @@
-// The pilot in the new dashboard: a new skin on the SAME controller, hold and
-// liveness rules as ./ui.tsx. SAFETY: docs/architecture/autopilot-ui-safety.md.
-//   - every control is dead unless the pilot is live (`apMode`), and is checked
-//     again at the moment it fires, not only when it was drawn;
-//   - engaging is a 600 ms hold, standby is one press;
-//   - "did not happen" is said loudly, in the place of the controls it is about.
+// The pilot in the new dashboard: another skin on the same controller, hold
+// and liveness rules as ./ui.tsx. SAFETY:
+// - every control is dead unless the pilot is live (`apMode`), and is checked
+//   again at the moment it fires, not only when it was drawn;
+// - engaging is a 600 ms hold, standby is one press;
+// - "did not happen" is said loudly, in the place of the controls it is about.
 
 import { createRoot, onCleanup, untrack } from "solid-js";
 import { createHoldToFire, type ApFeedback, type AutopilotController, type Direction } from "../../core/autopilot";
@@ -106,7 +106,7 @@ function pilotBody(signalk: SignalKState, controller: AutopilotController | unde
 
   root.style.setProperty("--vp-right", `${right + width + 8}px`);
 
-  // The rAF fill of the old skin is not needed: CSS draws it.
+  // No rAF fill as in ./ui.tsx: CSS draws it.
   const hold = createRoot((dispose) => {
     const h = createHoldToFire({
       onFire: () => {

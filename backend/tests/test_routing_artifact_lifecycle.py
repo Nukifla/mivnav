@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The `.mivnav` lifecycle on the boat: the build in a child process under
-memory checks, the previous edition's artifact guiding routes until the
-current one is built, the clean-up of artifacts nothing can use, and the
-idle-time auto-build — through the real HTTP layer, the real build child
-and the real DE6OSTIM cell."""
+"""The `.mivnav` lifecycle: the build in a child process under memory checks, the
+previous edition's artifact guiding routes until the current one is built, the clean-up
+of artifacts nothing can use, and the idle-time auto-build — through the real HTTP
+layer, the real build child and the real DE6OSTIM cell."""
 
 from __future__ import annotations
 
@@ -113,8 +112,8 @@ def _artifact_dir(tmp_path: Path) -> Path:
 
 
 def _bake_previous_edition(tmp_path: Path, set_id: str = _PREVIOUS) -> Path:
-    """An older edition's artifact, as the build would have left it: named
-    and stamped with the OLD set id and a sequence no installed set has."""
+    """An older edition's artifact, as the build would have left it: named and stamped
+    with the old set id and a sequence no installed set has."""
     directory = _artifact_dir(tmp_path)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{set_id}.catzoc-off.mivnav"
@@ -204,10 +203,9 @@ def test_stale_artifacts_keep_only_what_a_set_can_still_use(tmp_path: Path) -> N
 
 
 def test_superseded_artifacts_of_another_catzoc_mode_are_deleted(tmp_path: Path) -> None:
-    """The Pi's ``...-1-45-base.catzoc-full.mivnav``: superseded, built
-    under a mode routes do not read. Given the configured mode it goes;
-    the newest previous edition in the configured mode stays as the
-    fallback while the current edition has none."""
+    """A superseded artifact built under a mode routes do not read is deleted when the
+    configured mode is given; the newest previous edition in the configured mode stays
+    as the fallback while the current edition has none."""
     names = {
         "oeuSENC-DK-2026-1-45-base.catzoc-full.mivnav": "other mode, superseded",
         "oeuSENC-DK-2026-1-46-base.catzoc-full.mivnav": "other mode, superseded",
@@ -236,9 +234,9 @@ class _Set:
 
 
 def test_the_pi_preflight_now_allows_a_dk_sized_build(tmp_path: Path) -> None:
-    """The Pi on 2026-11-30: cgroup MemoryHigh 5.5 GB with ~3 GB in use,
-    DK's 1-46 artifact 4.95 GB on disk. The old in-memory estimate was
-    10.8 GB and refused; the bounded build fits with a budget."""
+    """A Raspberry Pi with a 5.5 GB cgroup MemoryHigh, ~3 GB of it in use, and a 4.95 GB
+    artifact for a national chart set. An in-memory build would need 10.8 GB; the
+    bounded build fits with a budget."""
     directory = tmp_path / "routing" / "mivnav"
     directory.mkdir(parents=True)
     old = directory / "oeuSENC-DK-2026-1-46-base.catzoc-off.mivnav"
@@ -261,7 +259,7 @@ def test_the_pi_preflight_now_allows_a_dk_sized_build(tmp_path: Path) -> None:
     assert plan.peak_bytes + plan.reserve <= pi.available
     assert plan.peak_bytes < 2 << 30, plan  # vs 10.8 GB in memory
 
-    # The headroom the Pi actually had at the refusal (2270 MB): still fits.
+    # A smaller headroom (2270 MB) still fits.
     tight = MemorySnapshot(3 << 30, 2270 << 20, "system.slice/mivnav.service")
     assert artifact_build.plan_memory(estimate, tight, 1 << 30).refusal is None
     # Below the floor budget it refuses, saying why.
@@ -531,8 +529,8 @@ def test_auto_build_waits_for_idle_then_builds_the_missing_set(
 def test_a_chart_download_is_built_soon_after_it_finishes(
     client: TestClient, ocharts: OchartsService, routing: RoutingRuntime, isolated_runtime
 ) -> None:
-    """New charts do not wait out the long idle time, but do wait for the
-    install, for the sets to hold still, and for a recent route."""
+    """New charts do not wait out the long idle time, but do wait for the install, for
+    the sets to hold still, and for a recent route."""
     isolated_runtime.config.patch(
         {"routing": {
             "artifact_auto_build": True,

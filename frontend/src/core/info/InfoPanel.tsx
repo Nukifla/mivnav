@@ -1,7 +1,6 @@
-// The info-at-point surface: the TOP-ranked hit's detail (./rank.ts), never a
-// bare list, with the rest reachable beside it (desktop: ranked list below;
-// phone: swipe carousel). Reuses ../Panel.tsx, not a MapLibre popup — see
-// docs/architecture/info-panel.md for the full layout/placement rationale.
+// The info-at-point surface: the top-ranked hit's detail (./rank.ts), with the
+// rest reachable beside it (desktop: ranked list below; phone: swipe carousel).
+// Reuses ../Panel.tsx, not a MapLibre popup.
 
 import { createMemo, For, mergeProps, Show, type Accessor, type Component, type JSX } from "solid-js";
 import { isCompact } from "../media";
@@ -9,8 +8,8 @@ import Sheet, { SHEET_Z } from "../chrome/Sheet";
 import { createHitDetail } from "./detail";
 import { HitCarousel, HitSlide } from "./HitCarousel";
 import { HitIcon } from "./HitIcon";
-// The phone sheet's PEEK detent. InfoMarker measures the real box instead;
-// only a fit-BEFORE-open caller predicts with it (./surface.ts).
+// The phone sheet's peek detent. InfoMarker measures the real box instead; only
+// a fit-before-open caller predicts with it (./surface.ts).
 import { INFO_SHEET_MIN_PX, INFO_SHEET_PEEK } from "./surface";
 import type { InfoState } from "./state";
 import { cover } from "../shell/geometry";
@@ -20,32 +19,36 @@ import "./info.css";
 interface InfoPanelProps {
   state: InfoState;
   providers: readonly InfoProvider[];
-  /** "Go here": route the boat to a point and follow it. Absent → no button. */
+  /** "Go here": route own ship to a point and follow it. Absent → no button. */
   goHere?: (to: InfoPoint, label?: string) => void;
-  /** Is there a fix to route FROM? Absent → assume yes. */
+  /** Is there a fix to route from? Absent → assume yes. */
   canGoHere?: Accessor<boolean>;
-  /** Is a route currently being FOLLOWED? When so, "Go here" confirms (two-tap)
-   * before it replaces that passage. Absent → assume not following. */
+  /**
+   * Is a route currently being followed? When so, "Go here" confirms (two-tap)
+   * before it replaces that passage. Absent → assume not following.
+   */
   isFollowing?: Accessor<boolean>;
-  /** "Measure": enter the measure tool anchored at this point. Absent → no
-   * button. Needs no fix — it measures point→point, not from the boat. */
+  /**
+   * "Measure": enter the measure tool anchored at this point. Absent → no
+   * button. Needs no fix.
+   */
   measureFrom?: (from: InfoPoint) => void;
   /** "Add mark": drop a new mark at this point. Absent → no button. */
   addMark?: (at: InfoPoint) => void;
 }
 
 /**
- * PC and tablet placement: bottom-left, above the man-overboard button. See
- * docs/architecture/info-panel.md. `!p-0` overrides the card's own padding so
- * the list's divider reaches the frame. `left-3.5` and `w-[300px]` are
- * restated in ./surface.ts (`INFO_CARD_*`) — test-pinned.
+ * PC and tablet placement: bottom-left, above the man-overboard button. `!p-0`
+ * overrides the card's own padding so the list's divider reaches the frame.
+ * `left-3.5` and `w-[300px]` are restated in ./surface.ts (`INFO_CARD_*`); a
+ * test pins them equal.
  */
 export const DESKTOP_CLASS = "hi hi-card left-3.5 bottom-[116px] w-[300px] !p-0 overflow-hidden";
 
 /**
- * Most hits carry a synchronous `subtitle` and show it straight away. The
- * weather wind hit has none — its glance needs an async resolve — so a
- * subtitle-less hit resolves its detail lazily instead of showing blank.
+ * Most hits carry a synchronous `subtitle` and show it straight away. A hit
+ * without one (a plugin's forecast, say) resolves its detail lazily instead of
+ * showing blank.
  */
 const ListRowSubtitle: Component<{ hit: InfoHit; providers: readonly InfoProvider[] }> = (props) => {
   const detail = props.hit.subtitle ? undefined : createHitDetail(props.providers, () => props.hit);
@@ -99,8 +102,8 @@ const InfoPanel: Component<InfoPanelProps> = (given) => {
   // Not shown here: every slide names its own subject.
   const title = () => current()?.title ?? "Info";
 
-  // The single detail every surface shares; desktop/phone differ only in the
-  // CONTAINER around it.
+  // The single detail every surface shares; desktop and phone differ only in
+  // the container around it.
   const detail = (): JSX.Element => (
     <HitSlide
       providers={props.providers}
@@ -116,8 +119,8 @@ const InfoPanel: Component<InfoPanelProps> = (given) => {
   );
 
   return (
-    // Fork D5: phone info sheet is NON-MODAL (chart stays interactive
-    // underneath). See docs/architecture/info-panel.md.
+    // The phone info sheet is non-modal: the chart stays interactive
+    // underneath.
     <Sheet
       open={props.state.open()}
       onOpenChange={(open) => !open && props.state.close()}
@@ -126,7 +129,7 @@ const InfoPanel: Component<InfoPanelProps> = (given) => {
       // `dismissable` defaults to `modal`; a non-modal sheet needs it explicit
       // or a drag-down can't close it.
       dismissable
-      // Above co-existing mode sheets, below modal read drawers — see SHEET_Z.
+      // Above co-existing mode sheets, below modal read drawers; see SHEET_Z.
       z={SHEET_Z.info}
       minShown={INFO_SHEET_MIN_PX}
       glide
@@ -137,8 +140,8 @@ const InfoPanel: Component<InfoPanelProps> = (given) => {
       <Show
         when={isCompact()}
         fallback={
-          // Desktop stack sizing (viewport cap, list vs detail share) — see
-          // docs/architecture/info-panel.md.
+          // The stack is capped to the viewport; the list and the detail share
+          // what there is.
           <div
             class="hi-stack flex flex-col overflow-hidden"
             style={{ "max-height": `calc(100dvh - ${136 + cover().top + cover().bottom}px)` }}

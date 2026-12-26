@@ -1,24 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Registered screens: at most five devices may show o-charts.
 
-- A device is a browser holding the ``mivnav_device`` cookie (an
-  HttpOnly, server-set token; a server-set cookie is the one browser
-  storage Safari does not cap at seven days). Two browsers on one tablet
-  are two devices; clearing site data makes a new one. There is no
-  hardware identity a web page can read, so nothing closer is possible.
-- Registering takes a name (the client suggests one, editable) and
-  acceptance of every EULA the installed licensed sets ship. A set's EULA
-  is the HTML file inside its directory (``EN_rrc_eula_…html``); its
-  version is its hash, so a changed text must be accepted again — the
-  device keeps its slot meanwhile but gets no o-charts until it does.
-- A sixth device sees the five and removes one. **Anyone may remove any
-  device**: this caps how many screens use the charts at once; it is not
-  access control, and must never be treated as such. Every removal is
-  logged.
+- A device is a browser holding the ``mivnav_device`` cookie (HttpOnly, set by the
+  server, which Safari does not cap at seven days). Two browsers on one tablet are
+  two devices; clearing site data makes a new one.
+- Registering takes a name and acceptance of every EULA the installed licensed sets
+  ship. A set's EULA is the HTML file inside its directory (``EN_rrc_eula_…html``);
+  its version is its hash, so a changed text must be accepted again before that
+  device gets o-charts.
+- A sixth device sees the five and removes one. Any screen on the boat network can
+  manage the list; every removal is logged.
 - Nothing is enforced while no licensed (encrypted) set is installed:
   freenauticalchart.net sets are CC0 and ship no EULA.
-- Unregistered devices lose o-charts tiles only — everything else,
-  including free charts, keeps working (``/tiles/free``).
+- Unregistered devices lose o-charts tiles only; everything else, including free
+  charts, keeps working (``/tiles/free``).
 
 The list is state, not settings: ``$XDG_STATE_HOME/mivnav/devices.json``.
 """

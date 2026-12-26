@@ -1,14 +1,14 @@
-// How much of the chart the shell hides. The chart canvas never resizes for
-// the shell: the shell slides OVER it and says here what it covers at rest, and
-// the chart treats the rest as the whole chart (MapView.tsx gives the map this
-// cover as camera padding). See docs/architecture/chart-cover.md.
+// How much of the chart the shell hides. The chart canvas never resizes for the
+// shell: the shell slides over it and says here what it covers at rest, and the
+// chart treats the rest as the whole chart (MapView.tsx gives the map this
+// cover as camera padding).
 
 import { batch, createSignal, untrack, type Accessor } from "solid-js";
 import { prefersReducedMotion } from "../media";
 import { motionBusy, whenCalm } from "./motion/busy";
 import type { Motion } from "./motion/motion";
 
-/** Px of the chart pane hidden by the shell AT REST, per edge. */
+/** Px of the chart pane hidden by the shell at rest, per edge. */
 export interface Cover {
   top: number;
   right: number;
@@ -98,7 +98,7 @@ export const [chartRoom, setChartRoom] = createSignal<{ top: number; bottom: num
   equals: (a, b) => a === b || (!!a && !!b && a.top === b.top && a.bottom === b.bottom && a.right === b.right),
 });
 
-/** `cover` as the CAMERA uses it (`usableCover`). */
+/** `cover` as the camera uses it (`usableCover`). */
 export const chartCover: Accessor<Cover> = chartCoverNow;
 
 function refresh(): void {

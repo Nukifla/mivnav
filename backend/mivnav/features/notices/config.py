@@ -1,16 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ``notices`` feature's config slice, plus the one notices DATASET a
-boat starts with.
+"""The ``notices`` feature's config slice, plus the notices dataset a new install
+starts with.
 
-WHAT is pulled and WHEN is no longer here: each notices dataset
-(``Config.datasets``, provider ``"notices"``) names a source, its regions
-(``params.regions``) and its own schedule, exactly like every other
-dataset — the old ``enabled``/``refresh_s``/``include_greenland`` keys of
-this slice became that dataset (:func:`mivnav.config.migrate.
-migrate_notices_datasets`). What stays is source-wide tuning.
+What is pulled and when is set per dataset (``Config.datasets``, provider
+``"notices"``); this slice only holds source-wide tuning.
 
-A LEAF within its package (see ``backend/.importlinter``): imports nothing
-else from ``mivnav.features.notices`` but the import-free :mod:`.ids`.
+A leaf within its package (see ``backend/.importlinter``): imports nothing else from
+``mivnav.features.notices`` but the import-free :mod:`.ids`.
 """
 
 from __future__ import annotations
@@ -25,16 +21,15 @@ from mivnav.features.notices.ids import REGION_DK, REGION_GL, SOURCE_DK_NIORD
 DEFAULT_BASE_URL = "https://niord.dma.dk"
 
 
-#: Full pull of the feed (~0.7 MB, no gzip, no ETag upstream) every 6 h: it is
-#: safety data, but the uplink is often cellular and every 30 min, with the
-#: side feeds, came to 60 MB a day. "Refresh" in the notices list pulls now.
+#: Full pull of the feed (~0.7 MB, no gzip, no ETag upstream) every 6 h: safety
+#: data, but the uplink is often cellular, and every 30 min would be 60 MB a day.
+#: "Refresh" in the notices list pulls now.
 DEFAULT_TTL_S = 6 * 3600.0
 #: After a failed pull, try again this soon rather than a whole TTL later: the
 #: link comes and goes, and a failed attempt costs next to nothing.
 RETRY_S = 1800.0
 
-#: The dataset a boat starts with (first start, or migrated from the old
-#: slice). User decision 2026-10-03 (efs.md Q1): Greenland included.
+#: The dataset a new install starts with (or migrated from the old slice).
 DEFAULT_DATASET_ID = "notices-dk"
 DEFAULT_DATASET_NAME = "Denmark + Greenland"
 DEFAULT_REGIONS: tuple[str, ...] = (REGION_DK, REGION_GL)

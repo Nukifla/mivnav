@@ -68,8 +68,8 @@ def test_never_a_fix_is_never_lost(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_no_gnss_alarm_while_signalk_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A dead link silences the GPS too — that is the link's alarm (the
-    screens'), not a GNSS loss."""
+    """A dead link silences the GPS too, but that is the link's alarm, not a GNSS
+    loss."""
     service = _service(5.0)
     monkeypatch.setattr("mivnav.signalk.service.time.time", lambda: 2000.0)
     _report(service, 1000.0)
@@ -179,7 +179,7 @@ def test_a_failed_raise_is_retried_after_the_backoff(pub) -> None:
 
 
 def test_a_failed_courtesy_clear_is_not_retried(pub) -> None:
-    """No write access is a normal boat: no warning, no retry loop."""
+    """No write access is a normal setup: no warning, no retry loop."""
     publisher, writer, clock, _ = pub
     writer.fail = True
     publisher.tick(snap())

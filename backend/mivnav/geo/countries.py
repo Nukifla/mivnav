@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Country administrative boundaries — the bundled lookup a POI region uses to
-turn an ISO country code into a real boundary polygon or a bounding box.
+"""Country administrative boundaries: the bundled lookup a POI region uses to turn
+an ISO country code into a boundary polygon or a bounding box.
 
-See docs/architecture/country-boundaries.md for the data source, the ISO
-join key vs. Overpass, and why this module must stay import-cycle-free.
+Imports only the standard library, so config validation can use it without an import
+cycle. Data: Natural Earth 1:50m admin-0 countries (public domain).
 """
 
 from __future__ import annotations

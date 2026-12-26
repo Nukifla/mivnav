@@ -1,15 +1,13 @@
-// Makes the chart be there before you look at it. MapLibre loads a tile when it
-// comes into view and shows nothing until it arrives, even if a coarser tile of
-// the same place sits in its own cache. This adds, for the chart and basemap:
-//
-//   1. stand-ins: cached coarser or finer tiles fill a gap until the real one is in;
-//   2. loading ahead of a moving chart and around a still one (tilePlan.ts);
-//   3. getting what came in ready bit by bit (spreadUpload.ts).
-//
+// Loads the chart before you look at it. MapLibre loads a tile when it comes
+// into view and shows nothing until it arrives, even if a coarser tile of the
+// same place sits in its own cache. This adds, for the chart and basemap:
+// - stand-ins: cached coarser or finer tiles fill a gap until the real one is
+//   in;
+// - loading ahead of a moving chart and around a still one (tilePlan.ts);
+// - getting what came in ready bit by bit (spreadUpload.ts).
 // It hooks TileManager._updateRetainedTiles, which is not public API. If a
-// MapLibre upgrade moves it, `loadTilesAhead` does nothing and the map is
-// plain MapLibre again; smoothMap.test.ts fails to say so.
-// See docs/architecture/smooth-map.md.
+// MapLibre upgrade moves it, `loadTilesAhead` does nothing; smoothMap.test.ts
+// checks that it is still there.
 
 import type { Map as MLMap } from "maplibre-gl";
 import { SpreadUpload, type UploadTile } from "./spreadUpload";
@@ -52,8 +50,10 @@ const MAX_LOADING = 4;
 const MAX_LOADING_SLOW = 1;
 /** Frames longer than this on average make a device slow. */
 const SLOW_FRAME_MS = 24;
-/** A tile loading ahead is only dropped once unwanted for this long: the plan
- * wobbles with the hand, and half-loaded tiles thrown away help nobody. */
+/**
+ * A tile loading ahead is only dropped once unwanted for this long: the plan
+ * shifts with small hand movements.
+ */
 const LINGER_MS = 400;
 /** Zoom levels per second above which levels in between are not loaded. */
 const PASSING_ZOOM_S = 1.5;

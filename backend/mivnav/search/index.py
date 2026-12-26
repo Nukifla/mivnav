@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The shared search index: one SQLite database every ingest source bakes
-searchable records into, so search is one query surface instead of one
-per source. See docs/architecture/search-index-schema.md for the schema,
-the FTS5/R-Tree compile-time dependency, and the migration/staleness
-details.
+"""The shared search index: one SQLite database every ingest source bakes searchable
+records into, so search is one query surface.
+
+Needs SQLite's FTS5 and R-Tree modules (compile-time options, present in CPython's
+bundled builds); opening the index fails without them.
 """
 
 from __future__ import annotations
@@ -36,8 +36,7 @@ CREATE TABLE IF NOT EXISTS records (
 CREATE INDEX IF NOT EXISTS records_source_region ON records(source, region);
 CREATE INDEX IF NOT EXISTS records_category ON records(category);
 
--- rowid-joined: neither virtual table can key on `id` (TEXT); see
--- docs/architecture/search-index-schema.md.
+-- rowid-joined: neither virtual table can key on `id` (TEXT).
 CREATE VIRTUAL TABLE IF NOT EXISTS records_rtree USING rtree(
     id, min_lon, max_lon, min_lat, max_lat
 );
@@ -93,8 +92,10 @@ class SearchIndex:
             self._migrate_fts_category()
 
     def _migrate_fts_category(self) -> None:
-        """Rebuild `records_fts` if it predates the `category` column —
-        see docs/architecture/search-index-schema.md."""
+        """Rebuild `records_fts` if it predates the `category` column: a virtual
+        table's columns can't be altered, and `CREATE ... IF NOT EXISTS` keeps the
+        old one.
+        """
         try:
             self._conn.execute("SELECT category FROM records_fts LIMIT 1")
         except sqlite3.OperationalError:
@@ -230,9 +231,9 @@ class SearchIndex:
         return [r[0][len(prefix):] for r in rows if r[0].startswith(prefix)]
 
     def slice_updated_at(self, source: str, region: str) -> float | None:
-        """The `updated_at` `rebake` last wrote for `(source, region)`, or
-        `None` if empty — doubles as a staleness key against an on-disk
-        source artifact (docs/architecture/search-index-schema.md)."""
+        """The `updated_at` `rebake` last wrote for `(source, region)`, or `None` if
+        empty. Also a staleness key against an on-disk source artifact.
+        """
         with self._lock:
             row = self._conn.execute(
                 "SELECT MAX(updated_at) FROM records WHERE source = ? AND region = ?",

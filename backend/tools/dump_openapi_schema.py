@@ -1,25 +1,16 @@
 #!/usr/bin/env python
 # SPDX-License-Identifier: GPL-2.0-only
-"""Dump the backend's OpenAPI schema — NO running server needed.
+"""Dump the backend's OpenAPI schema, without a running server.
 
-Imports `mivnav.api.app` (the FastAPI app FastAPI itself builds the schema
-from route declarations, so this is exactly what `GET /openapi.json` would
-serve, without paying for a live server) and calls its own `.openapi()`.
-
-Used by `just openapi-schema` (writes `frontend/tools/openapi/schema.json`,
-a gitignored build intermediate) and by the frontend's own drift test
-(`frontend/src/api.generated.test.ts`), which shells out to this script
-directly to get a FRESH schema to compare the committed
-`src/api.generated.ts` against — so a route/body change that isn't
-reflected in a regenerated `api.generated.ts` fails `just check`, not just
-`bun run api`.
+Imports `mivnav.api.app` and calls its `.openapi()`, which is what
+`GET /openapi.json` serves. Used by `just openapi-schema` (writes
+`frontend/tools/openapi/schema.json`, a gitignored intermediate) and by the
+frontend's drift test (`frontend/src/api.generated.test.ts`).
 
     uv run python tools/dump_openapi_schema.py [output-file]
 
-No argument: writes to stdout. `app`, not `served_app` — `served_app` only
-mounts `app` under `/api` for production serving (see api/app.py); `app`'s
-own paths ("/config", "/routes", …) are the ones every route module and the
-frontend actually declare and call against.
+No argument: writes to stdout. `app`, not `served_app`, which only mounts `app`
+under `/api` (see api/app.py); the frontend uses `app`'s own paths.
 """
 
 from __future__ import annotations
@@ -30,7 +21,7 @@ import sys
 from mivnav import plugins
 
 # The schema (and so the frontend's committed api.generated.ts) describes the
-# core API only — never whatever plugins this checkout happens to have.
+# core API only, not the plugins this checkout happens to have.
 plugins.disable()
 
 from mivnav.api.app import app  # noqa: E402

@@ -1,6 +1,6 @@
-// THE THEME BARREL. `THEMES`/`THEME_BY_ID` are REBUILT IN PLACE — ~60 modules
-// hold the imported binding, so object identities must survive (see
-// docs/architecture/theme-runtime-source.md). Chrome CSS is NOT here: it rides `GET /api/themes.css`.
+// The theme barrel. `THEMES`/`THEME_BY_ID` are rebuilt in place: many modules
+// hold the imported binding, so object identities must survive. The CSS half of
+// a theme is not here; it comes from `GET /api/themes.css`.
 
 import type { Palette } from "../colors";
 import { onThemesChanged, themeList } from "./source";
@@ -42,8 +42,7 @@ export {
   trackThemes,
 } from "./source";
 
-// The session-only theme-editor override (task mnsyyonx) — see override.ts's
-// own header for why this lives here rather than as a new field on ThemeDef.
+// The session-only theme-editor override; see override.ts.
 export {
   clearThemeOverride,
   getThemeOverride,
@@ -52,11 +51,13 @@ export {
   type ThemeOverridePatch,
 } from "./override";
 
-/** Settings-dropdown order (backend pre-orders). Day/dusk/night ROLES first,
- * matching the menu's (`THEMES` in ../look.ts). */
+/**
+ * Settings-dropdown order (the backend pre-orders). Day/dusk/night roles first,
+ * matching the menu's (`THEMES` in ../look.ts).
+ */
 export const THEMES: readonly ThemeDef[] = [];
 
-/** Index by id — every derived map in ../colors.ts is one line with this. */
+/** Index by id; the derived maps in ../colors.ts are built from this. */
 export const THEME_BY_ID: Readonly<Record<Palette, ThemeDef>> = {} as Record<Palette, ThemeDef>;
 
 function rebuild(): void {

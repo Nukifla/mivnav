@@ -6,8 +6,6 @@ import { setShellOn } from "../shell/config";
 import { setDensity, type ChromeConfig } from "./config";
 import { DEFAULT_DENSITY, DESK, HELM } from "./registry";
 
-// see docs/architecture/chrome-registry.md (`ChromeSection.tsx` — the density slider)
-
 interface ChromeSectionProps {
   /** This device's config, already through `bootChrome` (boot.ts). */
   chrome: Accessor<ChromeConfig>;
@@ -27,10 +25,7 @@ const formatDensity = (value: number): string =>
         ? "Helm"
         : `${Math.round(value * 100)}%`;
 
-/**
- * Density is a SETTING, not a breakpoint (invariant #10): a helm tablet is
- * wide and coarse, and no media query can see a glove.
- */
+/** Density is a setting, not a breakpoint: no media query can see a glove. */
 const ChromeSection: Component<ChromeSectionProps> = (props) => (
   <AccordionSection value="chrome" title="Dashboard" icon={Gauge}>
     <Toggle

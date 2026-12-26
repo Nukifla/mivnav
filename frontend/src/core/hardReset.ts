@@ -8,9 +8,9 @@ import { clearAllClientState } from "./tileCache";
 export async function hardResetClient(): Promise<void> {
   try {
     await clearAllClientState({
-      // `typeof` first: the boat's plain-HTTP LAN has neither Cache
-      // Storage nor Service Worker (both secure-context-only); a bare
-      // reference would throw before `storage.clear()` ran.
+      // `typeof` first: a plain-HTTP LAN has neither Cache Storage nor Service
+      // Worker (both secure-context-only); a bare reference would throw before
+      // `storage.clear()` ran.
       caches: typeof caches !== "undefined" ? caches : undefined,
       serviceWorker: typeof navigator !== "undefined" ? navigator.serviceWorker : undefined,
       storage: localStorage,

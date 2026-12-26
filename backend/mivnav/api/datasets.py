@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``/datasets`` — the generic, provider-agnostic surface over every declared
-``Config.datasets`` entry: list/live-status, declare/edit, bake, delete.
-See docs/architecture/dataset-api.md for why it replaced ad hoc routes."""
+"""``/datasets``: the provider-agnostic surface over every declared
+``Config.datasets`` entry: list with live status, declare/edit, bake, delete.
+"""
 
 from __future__ import annotations
 
@@ -52,9 +52,11 @@ def _find(config: Config, dataset_id: str) -> DatasetConfig:
 
 
 def _status(dataset: DatasetConfig, size: int, runtime: Runtime) -> str:
-    """One of ``"unbaked"``, ``"baking"``, ``"error"``, or ``"baked"`` —
-    ``"error"``/``"baking"`` only knowable in-process. See
-    docs/architecture/dataset-api.md#_status for the o-charts imprecision."""
+    """One of ``"unbaked"``, ``"baking"``, ``"error"``, or ``"baked"``.
+    ``"error"``/``"baking"`` are only known while this process runs. o-charts has
+    one shared installer, so any install reports every o-charts dataset as
+    ``"baking"``.
+    """
     if dataset.provider == "ocharts":
         installer = cast(OchartsRuntime, runtime.feature("ocharts")).installer()
         if installer.busy():
@@ -70,9 +72,9 @@ def _status(dataset: DatasetConfig, size: int, runtime: Runtime) -> str:
 
 
 def _progress(dataset: DatasetConfig, runtime: Runtime) -> dict | None:
-    """The live progress blob for ``dataset``, or ``None`` — appended to this
-    SAME polled ``GET /datasets`` blob rather than a new streaming endpoint,
-    kept populated after a bake FINISHES too. See docs/architecture/dataset-api.md#_progress."""
+    """The live progress blob for ``dataset``, or ``None``. Kept populated after a
+    bake finishes, so its log can still be read.
+    """
     if dataset.provider == "ocharts":
         return None
     runner = runtime.dataset_runner(dataset.id)
@@ -87,32 +89,27 @@ def _progress(dataset: DatasetConfig, runtime: Runtime) -> dict | None:
         "current": job.get("current", 0),
         "total": job.get("total", 0),
         "log": job.get("log", []),
-        # "cancelled" (jt lvpkxtsr's `IngestRunner.cancel`) vs. a real failure
-        # message — both report `state == "error"`; a sailor (or a test)
-        # needs this to tell "I asked it to stop" from "it broke".
+        # "cancelled" (`IngestRunner.cancel`) or a real failure message; both report
+        # `state == "error"`.
         "error": job.get("error", ""),
     }
 
 
 def _entry(config: Config, dataset: DatasetConfig, runtime: Runtime) -> dict:
-    """One ``GET /datasets`` list entry — also reused by ``PUT
-    /datasets/{id}`` so a create/edit response has exactly the same shape
-    a subsequent list read would show, rather than a hand-trimmed subset."""
+    """One ``GET /datasets`` list entry, also returned by ``PUT /datasets/{id}``."""
     directory = dataset_dir(config.data_root, dataset.provider, dataset.id)
     size, last_bake_at = dataset_disk_stats(directory)
     if dataset.mode == "live-cache":
-        # A live-cache dataset's directory lives OUTSIDE data_root, so the
-        # disk walk above reports 0; read real occupancy from the provider's
-        # own stats() instead. See docs/architecture/dataset-api.md#_entry-live-cache-size-attribution.
+        # A live-cache dataset's directory lives outside data_root, so the disk walk
+        # above reports 0; read the size from the provider's own stats().
         try:
             spec = runtime.feature_spec(dataset.provider)
             if spec is not None and spec.live_cache_bytes is not None:
                 size = spec.live_cache_bytes(runtime.feature(dataset.provider))
         except Exception:  # noqa: BLE001 — see comment above
             log.warning("could not size the %s live cache for %r", dataset.provider, dataset.id, exc_info=True)
-    # attribute this dataset's row share of the SHARED search-index db back
-    # onto its own reported size, or a bake that only grows the shared db
-    # looks near-empty here — see docs/architecture/dataset-api.md
+    # Add this dataset's row share of the shared search-index db to its size, or a
+    # bake that mostly grows that db looks near-empty.
     try:
         size += search_index_share(
             runtime.search_index(), source=dataset.provider, region=dataset.id
@@ -139,10 +136,10 @@ def _entry(config: Config, dataset: DatasetConfig, runtime: Runtime) -> dict:
 
 
 def _orphan_entries(config: Config, runtime: Runtime) -> list[dict]:
-    """Baked poi/satellite sets on disk with NO ``DatasetConfig`` entry
-    (``"declared": False``); the existing Edit form doubles as "adopt into a
-    declared dataset". Matched by ``(provider, id)``, not id alone — see
-    docs/architecture/dataset-api.md#_orphan_entries."""
+    """Baked poi/satellite sets on disk with no ``DatasetConfig`` entry
+    (``"declared": False``), so they can be deleted or adopted in the UI. Matched by
+    ``(provider, id)``: two providers may use the same id.
+    """
     declared = {(ds.provider, ds.id) for ds in config.datasets}
     entries: list[dict] = []
     stores = (
@@ -185,9 +182,9 @@ def _orphan_entries(config: Config, runtime: Runtime) -> list[dict]:
 
 
 def _provider_catalog(runtime: Runtime) -> list[dict]:
-    """Every ``DatasetProvider``, with label/bake-path, read off the live
-    registry rather than the frontend hand-copying it (#pxxukylq, went
-    stale before). See docs/architecture/dataset-api.md#_provider_catalog."""
+    """Every ``DatasetProvider``, with label and bake path, read off the live
+    registry.
+    """
     by_id = {p.id: p for p in runtime.provider_registry()}
     catalog = []
     for provider_id in dataset_providers():
@@ -199,10 +196,8 @@ def _provider_catalog(runtime: Runtime) -> list[dict]:
             {
                 "id": provider_id,
                 "label": p.label if p is not None else provider_id,
-                # Per-implementation labels ("POI (OSM)" vs a plugin's): the
-                # frontend resolves a row's label from these plus the row's
-                # own `implementation`, so an unsaved draft whose source is
-                # being picked labels itself the same way. {} for most providers.
+                # Per-implementation labels ("POI (OSM)" vs a plugin's), so the
+                # frontend can also label an unsaved draft. {} for most providers.
                 "implementation_labels": dict(p.implementation_labels) if p is not None else {},
                 "default_implementation": p.default_implementation if p is not None else None,
                 "creatable": p.creatable if p is not None else False,
@@ -210,7 +205,7 @@ def _provider_catalog(runtime: Runtime) -> list[dict]:
                 # live IngestSpec so DatasetEditForm can hide its Region
                 # <select> for a provider (osm_world) with no region concept.
                 "region_kind": (p.ingest.region if p is not None and p.ingest is not None else "none"),
-                # The schedule a NEW dataset of this provider starts with,
+                # The schedule a new dataset of this provider starts with,
                 # off the IngestSpec ("manual"/None for most; notices: "ttl"
                 # every 30 min) — the edit form pre-fills it for a fresh draft.
                 "schedule": (p.ingest.schedule if p is not None and p.ingest is not None else "manual"),
@@ -224,11 +219,10 @@ def _provider_catalog(runtime: Runtime) -> list[dict]:
 
 @router.get("")
 def list_datasets(runtime: Runtime = Depends(get_runtime)) -> dict:
-    """Every declared dataset: static config fields plus live disk/job facts
-    (walked off disk, so works uniformly for all four dataset-bearing
-    providers). Also returns ``providers`` (see ``_provider_catalog``) and
-    every ORPHAN poi/satellite set (see ``_orphan_entries``), bundled onto
-    this one response since both current consumers fetch nothing else."""
+    """Every declared dataset: its config fields plus live disk and job facts. Also
+    ``providers``, the provider catalog, and every baked poi/satellite set on disk
+    without a declaration (``"declared": false``).
+    """
     config = runtime.config.get()
     return {
         "datasets": [_entry(config, ds, runtime) for ds in config.datasets]
@@ -238,9 +232,9 @@ def list_datasets(runtime: Runtime = Depends(get_runtime)) -> dict:
 
 
 class DatasetPutBody(BaseModel):
-    """The declared side of a dataset. ``dataset_id`` comes from the path,
-    not the body. ``params`` is validated below against that provider's
-    ``IngestSpec.params_model``."""
+    """The declared side of a dataset. ``params`` is validated against the
+    provider's own model.
+    """
 
     provider: DatasetProvider
     name: str = Field(min_length=1)
@@ -254,9 +248,8 @@ class DatasetPutBody(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _legacy_on_demand_schedule(cls, data: object) -> object:
-        # The SAME permanent fold `DatasetConfig` applies — a service-worker-
-        # cached frontend several versions behind the server makes this a
-        # reachable request, not a hypothetical one.
+        # The same fold `DatasetConfig` applies: a frontend cached by the service
+        # worker can be several versions behind the server.
         return fold_legacy_dataset_schedule(data)
 
 
@@ -264,9 +257,10 @@ class DatasetPutBody(BaseModel):
 def put_dataset(
     dataset_id: str, body: DatasetPutBody, runtime: Runtime = Depends(get_runtime)
 ) -> dict:
-    """Declare a new dataset, or replace an existing one's declaration, by id.
-    **Never touches disk** (unlike ``DELETE``), so renaming/rescheduling never
-    discards what's baked; replacing ``provider`` orphans the old directory."""
+    """Declare a dataset, or replace an existing declaration, by id. Never touches
+    disk. Changing ``provider`` leaves the old provider's data behind as an
+    undeclared set.
+    """
     config = runtime.config.get()
     registry = runtime.provider_registry()
     try:
@@ -282,9 +276,8 @@ def put_dataset(
                 "the pre-baked chart store has no in-process bake path at all)"
             ),
         )
-    # mode/implementation carry forward from the PRIOR declaration when the
-    # body OMITS them (jt rsmpwtmw) — see
-    # docs/architecture/dataset-api.md#put_dataset-modeimplementation-forward-carry.
+    # mode/implementation carry forward from the existing declaration when the body
+    # omits them, so an older client cannot reset them.
     existing = next((ds for ds in config.datasets if ds.id == dataset_id), None)
     mode = body.mode if "mode" in body.model_fields_set or existing is None else existing.mode
     implementation = (
@@ -300,9 +293,8 @@ def put_dataset(
         except ValidationError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
-    # Whole-list replace: every OTHER dataset is round-tripped verbatim via
-    # model_dump() so editing one entry can't lose another's params/schedule
-    # (GET /datasets is trimmed and doesn't carry `params`).
+    # Whole-list replace: every other dataset is round-tripped verbatim via
+    # model_dump() (GET /datasets is trimmed and doesn't carry `params`).
     datasets = [ds.model_dump() for ds in config.datasets if ds.id != dataset_id]
     datasets.append(
         {
@@ -315,9 +307,8 @@ def put_dataset(
             "schedule": body.schedule,
             "ttl_s": body.ttl_s,
             "params": body.params,
-            # Carry the PRIOR enabled state forward (DatasetPutBody has no
-            # `enabled` field — toggling is enable_dataset/disable_dataset
-            # below), or every rename/reschedule would silently re-enable.
+            # Carry the enabled state forward (DatasetPutBody has no `enabled`
+            # field), or every rename/reschedule would silently re-enable.
             "enabled": existing.enabled if existing is not None else True,
         }
     )
@@ -347,9 +338,10 @@ def _raise_if_params_invalid(runtime: Runtime, dataset: DatasetConfig) -> None:
 
 @router.post("/{dataset_id}/ingest")
 def ingest_dataset(dataset_id: str, runtime: Runtime = Depends(get_runtime)) -> dict:
-    """Bake ``dataset_id`` using its OWN declared ``region_id``/``params`` —
-    no request body. 404 unknown id; 409 no bake path / live-cache mode /
-    disabled / already busy; 422 bad params."""
+    """Bake ``dataset_id`` with its declared region and params; no request body. 404
+    unknown id; 409 no bake path, live-cache mode, disabled or already running; 422
+    bad params.
+    """
     config = runtime.config.get()
     dataset = _find(config, dataset_id)
     if not dataset.enabled:
@@ -358,9 +350,8 @@ def ingest_dataset(dataset_id: str, runtime: Runtime = Depends(get_runtime)) -> 
             detail=f"dataset {dataset_id!r} is disabled; re-enable it before baking",
         )
     if dataset.mode == "live-cache":
-        # Guard is per-DATASET, not folded into `runner is None`: weather IS
-        # bakeable per-provider, so dataset_runner would hand back a real
-        # runner for this live-cache dataset id too.
+        # Checked per dataset, not through `runner is None`: a provider can be
+        # bakeable and still have a live-cache dataset.
         raise HTTPException(
             status_code=409,
             detail=(
@@ -371,10 +362,8 @@ def ingest_dataset(dataset_id: str, runtime: Runtime = Depends(get_runtime)) -> 
         )
     runner = runtime.dataset_runner(dataset_id)
     if runner is None:
-        # The runner manager silently skips a dataset whose params don't
-        # validate (e.g. a hand-edited config naming an unknown POI
-        # implementation) — surface THAT as the 422 it is, not as "no
-        # generic ingest trigger".
+        # The runner manager skips a dataset whose params don't validate (e.g. a
+        # hand-edited config); report that as the 422 it is.
         _raise_if_params_invalid(runtime, dataset)
         raise HTTPException(
             status_code=409,
@@ -398,9 +387,9 @@ def ingest_dataset(dataset_id: str, runtime: Runtime = Depends(get_runtime)) -> 
 
 @router.post("/{dataset_id}/ingest/cancel")
 def cancel_ingest(dataset_id: str, runtime: Runtime = Depends(get_runtime)) -> dict:
-    """Ask a running bake for ``dataset_id`` to stop: the runner settles to
-    ``"error"``/``"cancelled"`` rather than the only prior option, killing
-    the whole service (which could wedge on a held-open subprocess)."""
+    """Ask a running bake for ``dataset_id`` to stop. It settles to ``"error"`` with
+    the message ``"cancelled"``.
+    """
     config = runtime.config.get()
     dataset = _find(config, dataset_id)
     runner = runtime.dataset_runner(dataset_id)
@@ -418,17 +407,17 @@ def cancel_ingest(dataset_id: str, runtime: Runtime = Depends(get_runtime)) -> d
 
 @router.post("/{dataset_id}/enable")
 def enable_dataset(dataset_id: str, runtime: Runtime = Depends(get_runtime)) -> dict:
-    """Re-enable a previously-disabled dataset (jt lvpkxtsr) — flips
-    ``enabled`` back to ``True`` only, never bakes anything itself. 404
-    unknown id; idempotent (already-enabled is a no-op 200)."""
+    """Re-enable a disabled dataset. Does not bake anything. 404 unknown id;
+    idempotent.
+    """
     return _set_enabled(dataset_id, True, runtime)
 
 
 @router.post("/{dataset_id}/disable")
 def disable_dataset(dataset_id: str, runtime: Runtime = Depends(get_runtime)) -> dict:
-    """Disable a dataset WITHOUT deleting it: config entry and baked
-    directory both survive. 404 unknown id; 409 while actively baking;
-    idempotent. o-charts is a documented exception — see docs/architecture/dataset-api.md."""
+    """Disable a dataset without deleting it: config entry and baked files both
+    stay. 404 unknown id; 409 while it is baking; idempotent.
+    """
     config = runtime.config.get()
     dataset = _find(config, dataset_id)
     if dataset.provider == "ocharts":
@@ -469,9 +458,10 @@ def _set_enabled(dataset_id: str, enabled: bool, runtime: Runtime) -> dict:
 def delete_dataset(
     dataset_id: str, provider: str | None = None, runtime: Runtime = Depends(get_runtime)
 ) -> dict:
-    """Remove ``dataset_id`` from ``Config.datasets`` AND delete its folder;
-    falls back to deleting an ORPHAN poi/satellite set when no declared
-    dataset matches. ``provider`` disambiguates an orphan id-collision."""
+    """Remove ``dataset_id`` from the config and delete its folder. Also deletes an
+    undeclared poi/satellite set of that id; ``provider`` tells two sets with the
+    same id apart.
+    """
     config = runtime.config.get()
     dataset = next(
         (

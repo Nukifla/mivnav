@@ -68,17 +68,13 @@ pub fn make_fifo(path: &Path, mode: u32) -> io::Result<bool> {
 
 /// Live processes running exactly `exe`, excluding ourselves.
 ///
-/// Matches on the kernel's own `/proc/<pid>/exe` link rather than on a name or
-/// a cmdline, so it cannot be fooled by a process that merely calls itself
-/// `oexserverd`. Pids we may not inspect (other users') fail the readlink and
-/// are skipped — we could not signal them anyway.
+/// Matches the kernel's `/proc/<pid>/exe` link, not a name or cmdline. Pids of
+/// other users fail the readlink and are skipped. A zombie's link is empty, so
+/// an exited process counts as gone and callers can poll this to watch a kill
+/// land.
 ///
-/// A zombie's `exe` link is empty, so an exited-but-unreaped process is
-/// correctly reported as gone; callers can poll this to watch a kill land.
-///
-/// `exe` is canonicalized first: the kernel's link is always fully resolved, so
-/// comparing it against an unresolved path would silently match nothing — the
-/// worst possible failure for a caller that reaps what this finds.
+/// `exe` is canonicalized first: the kernel's link is fully resolved, and an
+/// unresolved path would match nothing.
 pub fn find_processes_by_exe(exe: &Path) -> Vec<i32> {
     let mut out = Vec::new();
     let Ok(exe) = exe.canonicalize() else {
@@ -102,8 +98,7 @@ pub fn find_processes_by_exe(exe: &Path) -> Vec<i32> {
     out
 }
 
-/// Is the path a FIFO? Used to assert the response channel is a pipe (no
-/// decrypted bytes may ever land in a regular file).
+/// Is the path a FIFO? Used to check that the response channel is a pipe.
 pub fn is_fifo(path: &Path) -> bool {
     use std::os::unix::fs::FileTypeExt;
     std::fs::metadata(path)
@@ -111,11 +106,11 @@ pub fn is_fifo(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Make `cmd`'s child safe to exec from a long-lived server: drop fds it has
-/// no business holding, and bind its lifetime to ours (both because
-/// `oexserverd` gets orphaned and holds whatever it has forever). Rationale,
-/// the SIGKILL-not-SIGTERM and per-thread PDEATHSIG subtleties, and the
-/// EADDRINUSE bug this fixes: see docs/architecture/oexserverd-child-hygiene.md.
+/// Make `cmd`'s child safe to exec from a long-lived server: drop inherited fds
+/// and bind its lifetime to ours, as an orphaned daemon would hold them
+/// forever. SIGKILL, because a hung daemon may ignore SIGTERM. The parent-death
+/// signal follows the forking *thread*, so spawn from one that lives as long as
+/// the child should.
 pub fn harden_child(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
     let parent = std::process::id() as c_int;
@@ -131,9 +126,8 @@ pub fn harden_child(cmd: &mut Command) {
             if prctl(PR_SET_PDEATHSIG, SIGKILL as c_ulong) != 0 {
                 return Err(io::Error::last_os_error());
             }
-            // closes the fork/prctl race: a reparented child means the
-            // parent died before the signal was armed, so refuse to exec
-            // rather than run on unsupervised and immortal
+            // closes the fork/prctl race: a reparented child means the parent
+            // died before the signal was armed, so refuse to exec
             if getppid() != parent {
                 _exit(1);
             }
@@ -142,10 +136,9 @@ pub fn harden_child(cmd: &mut Command) {
     }
 }
 
-/// Serializes every spawning test in the crate — between `fork` and `exec` a
-/// child holds every inheritable fd of the forking thread, so parallel tests
-/// race on shared sockets/fds. See docs/architecture/oexserverd-child-hygiene.md.
-/// Poison-tolerant: a failing test reports its own assertion, not a cascade.
+/// Serializes every spawning test in the crate: between `fork` and `exec` a
+/// child holds every inheritable fd, so parallel tests would race on shared
+/// sockets. Poison-tolerant: a failing test reports its own assertion only.
 #[cfg(test)]
 pub(super) fn spawn_guard() -> std::sync::MutexGuard<'static, ()> {
     static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -195,13 +188,9 @@ mod tests {
         out
     }
 
-    /// Regression test for the `oexserverd` port-8000 leak: an inheritable
-    /// listening socket must not ride into a spawned child.
-    ///
-    /// Mirrors the live failure exactly — `fastapi dev`'s reloader clears
-    /// `FD_CLOEXEC` on its listener, and `std::process::Command` only rewires
-    /// 0/1/2, so every other inheritable fd is exec'd into the child. The
-    /// orphaned daemon then pinned :8000 open after the backend died.
+    /// An inheritable listening socket must not ride into a spawned child.
+    /// `std::process::Command` only rewires 0/1/2, so every other inheritable
+    /// fd is exec'd into the child, and an orphan would keep the port bound.
     #[test]
     fn spawned_child_does_not_inherit_listening_socket() {
         use std::net::TcpListener;
@@ -235,28 +224,9 @@ mod tests {
             "child inherited the listening socket {socket}: {leaked:?}"
         );
 
-        // NO SOCKET above stderr, rather than NO FD above stderr. The wider
-        // form was flaky (jt task uwnotlts, observed twice under a loaded
-        // `just check`): this reads /proc/<pid>/fd of a child that has only
-        // just exec'd, and for a moment the dynamic loader still holds its
-        // own mapping fd — the failures both reported exactly
-        // `[("3", "/usr/lib/libc.so.6")]`. Concurrent load widens that
-        // window, so parallel work makes it MORE likely, not less.
-        //
-        // MEASURED, 400 runs of this one test with a full `cargo test --lib`
-        // running alongside: the `leaked.is_empty()` form failed 28 times
-        // (27 on the loader's libc fd, once on an `LC_COLLATE` locale fd —
-        // so it was never only libc), the form below zero times.
-        //
-        // Sockets are the property the test is actually for, and a
-        // /proc/<pid>/fd symlink says which kind an fd is directly
-        // (`socket:[...]` versus a file path), so narrowing costs nothing:
-        // this still fails on ANY inherited socket, including one this test
-        // never opened, which is strictly more than the assert above it
-        // checks. A retry/settle loop was the alternative and is worse — it
-        // would have to sleep long enough to outlast an arbitrary loader,
-        // and a sleep tuned to hide a transient also hides a real leak that
-        // is closed slightly later.
+        // Check for sockets, not for any fd above stderr: right after the exec
+        // the dynamic loader may still hold an fd of its own (libc, a locale
+        // file). This also catches an inherited socket the test did not open.
         let sockets: Vec<_> = leaked
             .iter()
             .filter(|(_, target)| target.starts_with("socket:["))
@@ -267,10 +237,8 @@ mod tests {
         );
     }
 
-    /// The user-visible symptom, end to end: after the socket's owner drops it,
-    /// the port must be free even though a child it spawned is still alive.
-    /// This is the EADDRINUSE that greeted the next `just dev` — an orphaned
-    /// `oexserverd` kept :8000 bound long after the backend exited.
+    /// The same, end to end: after the socket's owner drops it, the port must
+    /// be free even though a child it spawned is still alive.
     #[test]
     fn child_outliving_socket_owner_does_not_pin_the_port() {
         use std::net::TcpListener;
@@ -289,7 +257,7 @@ mod tests {
         harden_child(&mut cmd);
         let mut child = cmd.spawn().unwrap();
 
-        drop(listener); // the "backend" dies; the child lives on
+        drop(listener); // the server dies; the child lives on
         let rebound = TcpListener::bind(("127.0.0.1", port));
         let _ = child.kill();
         let _ = child.wait();
@@ -330,9 +298,8 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 
-    /// A hardened `sleep`, configured exactly like the real daemon spawn:
-    /// piped-away stdio and **its own process group**, which is what makes a
-    /// terminal SIGINT miss it.
+    /// A hardened `sleep`, configured like the real daemon spawn: piped stdio
+    /// and its own process group, so a terminal SIGINT misses it.
     fn spawn_hardened_sleep() -> std::process::Child {
         use std::os::unix::process::CommandExt;
         let mut cmd = Command::new("sleep");
@@ -369,21 +336,18 @@ mod tests {
         process_dead(pid)
     }
 
-    /// Not a real test — the child half of `child_dies_when_parent_is_killed`,
-    /// reached only when the test binary is re-executed with [`HELPER_ENV`]
-    /// set. Under a normal `cargo test` it returns immediately.
+    /// Not a real test: the child half of `child_dies_when_parent_is_killed`,
+    /// active only when the test binary is re-executed with [`HELPER_ENV`] set.
     ///
-    /// It stands in for the backend: spawn the daemon from a dedicated,
-    /// long-lived thread (as `supervisor_loop` does), report its pid, then
-    /// block forever. It never runs a graceful stop — the parent test kills it
-    /// outright.
+    /// Stands in for the server: spawn the daemon from a dedicated long-lived
+    /// thread (as `supervisor_loop` does), report its pid, then block until
+    /// killed.
     #[test]
     fn pdeathsig_helper() {
         if std::env::var(HELPER_ENV).is_err() {
             return;
         }
         // never waited on, deliberately: this process is about to be killed
-        // outright, which is the whole point of the scenario
         #[allow(clippy::zombie_processes)]
         std::thread::spawn(|| {
             let child = spawn_hardened_sleep();
@@ -395,21 +359,13 @@ mod tests {
         .unwrap();
     }
 
-    /// Regression test for the leaked-`oexserverd` P0: a daemon must not
-    /// survive the death of the process that spawned it.
+    /// A daemon must not survive the process that spawned it. `start_daemon`
+    /// gives it its own process group, so a terminal's Ctrl-C never reaches it,
+    /// and an exit that skips the graceful stop would strand it on the shared
+    /// request FIFO.
     ///
-    /// Reproduces the live failure. `start_daemon` puts the daemon in its own
-    /// process group so that a graceful `stop` can signal its descendants —
-    /// but that also means a terminal SIGINT (Ctrl-C on `just dev`), which the
-    /// tty delivers to the *backend's* group, never reaches the daemon. Any
-    /// exit that skips the graceful stop path therefore stranded a daemon;
-    /// they accumulated, contended on the one shared request FIFO, and wedged
-    /// the next backend.
-    ///
-    /// SIGKILL to the parent is the strongest form of that exit — no atexit
-    /// handler, no Drop, no supervisor code runs at all. Nothing the parent
-    /// could do on its way out can pass this test; only the kernel binding the
-    /// child's lifetime to the parent's can.
+    /// SIGKILL to the parent is the strongest such exit: no handler, no Drop,
+    /// no supervisor code runs, only the kernel binding is left.
     #[test]
     fn child_dies_when_parent_is_killed() {
         let _guard = spawn_guard();
@@ -438,7 +394,7 @@ mod tests {
             "grandchild {grandchild} never started"
         );
 
-        // the backend dies hard: no graceful stop, no unwinding
+        // the server dies hard: no graceful stop, no unwinding
         send_signal(helper.id() as i32, SIGKILL).unwrap();
         helper.wait().unwrap();
 
@@ -453,19 +409,11 @@ mod tests {
         );
     }
 
-    /// The other half of the parent-death contract, and the reason
-    /// `start_daemon` may only ever be called from the supervisor thread.
-    ///
-    /// `PR_SET_PDEATHSIG` fires when the parent **thread** that forked the
-    /// child exits — not when the parent process does. Our embedder is
-    /// threaded (uvicorn/Python), so a spawn from a short-lived worker thread
-    /// would kill the daemon the moment that thread finished. It is safe here
-    /// only because the fork happens on `oex-supervisor`, a dedicated thread
-    /// that lives exactly as long as the `OexControl` that owns the daemon.
-    ///
-    /// This test pins that semantic down so a future refactor that moves the
-    /// spawn onto a transient thread fails loudly here instead of silently
-    /// killing the daemon in production.
+    /// Why `start_daemon` may only be called from the supervisor thread:
+    /// `PR_SET_PDEATHSIG` fires when the parent *thread* that forked the child
+    /// exits, not the process. A spawn from a short-lived worker thread would
+    /// kill the daemon as soon as that thread finished; `oex-supervisor` lives
+    /// as long as the `OexControl` that owns the daemon.
     #[test]
     fn child_dies_when_spawning_thread_exits() {
         let _guard = spawn_guard();

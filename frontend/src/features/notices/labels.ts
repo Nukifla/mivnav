@@ -7,8 +7,10 @@ import { formatAgo } from "../../core/format";
 import { fromLabel, overlapsToday, timeState, nextStart } from "./time";
 import type { NoticeClass, NoticeFamily, NoticesStatus, NoticeWindow, NoticeWindows } from "./types";
 
-/** The family badge (efs.md §2.5). nm-misc is Niord's "miscellaneous" NM —
- * general information, no chart change. */
+/**
+ * The family badge. nm-misc is Niord's "miscellaneous" NM: general
+ * information, no chart change.
+ */
 export const FAMILY_LABELS: Record<NoticeFamily, string> = {
   nw: "Warning",
   fe: "Firing exercise",
@@ -80,8 +82,10 @@ export function stateText(fam: NoticeFamily, win: NoticeWindows | null | undefin
   return "Ended";
 }
 
-/** The list header's status line (efs.md §2.5 "Status"): stale warnings are
- * dangerous and the boat is often offline, so it always says how old. */
+/**
+ * The list header's status line: stale warnings are dangerous and the boat is
+ * often offline, so it always says how old.
+ */
 export function statusLine(
   status: Pick<NoticesStatus, "state" | "fetched_at"> | undefined,
   fallbackFetchedAt: string | null | undefined,

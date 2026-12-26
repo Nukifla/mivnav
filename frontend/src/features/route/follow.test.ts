@@ -1,7 +1,7 @@
 // Following a route without the autorouter (./follow.ts, wired through
 // createRoutes): Follow from the nearest leg ahead, the same-route no-op, the
-// "Switch to …?" ask, Next/Previous/Start at, the straight-line Go to — and
-// that a MANUALLY drawn route (every point `stop: true`, no `approximate`)
+// "Switch to …?" ask, Next/Previous/Start at, the straight-line Go to, and
+// that a manually drawn route (every point `stop: true`, no `approximate`)
 // lights band.top, the XTE and the arrival notices like any other.
 
 import { createRoot, createSignal } from "solid-js";

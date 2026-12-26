@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Commanding the anchoralarm plugin through the SignalK anchor paths
-(anchor.md), against :mod:`tests.fake_anchoralarm` over real TCP."""
+"""Commanding the anchoralarm plugin through the SignalK anchor paths, against
+:mod:`tests.fake_anchoralarm` over real TCP."""
 
 from __future__ import annotations
 
@@ -62,8 +62,8 @@ def test_radius_from_here_is_the_distance_plus_the_fudge_plus_10m() -> None:
 
 
 def test_place_sends_the_radius_before_the_position(plugin: FakeAnchorAlarm) -> None:
-    """The plugin starts watching with its REMEMBERED radius on a position
-    PUT; the fake, like the boat, remembers 49.79 m."""
+    """The plugin starts watching with its remembered radius on a position PUT; the fake
+    remembers 49.79 m."""
     client_for(plugin).place(55.91, 12.61, 40.0, depth_m=4.5)
     assert [(r[0], r[1].rsplit("/", 1)[-1]) for r in plugin.requests] == [
         ("PUT", "maxRadius"),
@@ -174,8 +174,8 @@ def api(tmp_path: Path):
 
 
 def test_drop_marks_the_anchor_at_the_bow_without_watching(api, plugin: FakeAnchorAlarm) -> None:
-    """Freeboard's flow: the alarm is off while the rode goes out. The
-    remembered 49.79 m must NOT arm it — the radius is PUT as null first."""
+    """The alarm is off while the rode goes out, as in Freeboard. The remembered 49.79 m
+    must not arm it: the radius is PUT as null first."""
     snap = {"status": "connected", "self": BOAT, "anchor": {"gpsFromBowM": 5.5}}
     r = api(plugin, snap).post("/anchor/drop", json={})
     assert r.status_code == 200, r.text

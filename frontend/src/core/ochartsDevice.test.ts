@@ -198,7 +198,7 @@ describe("the controller", () => {
   });
 });
 
-describe("no o-charts without a live connection (licence, plan W2)", () => {
+describe("no o-charts without a live connection", () => {
   test("unreachable only after the grace period, on either sign", () => {
     const G = DISCONNECT_GRACE_MS;
     expect(G).toBe(20_000);

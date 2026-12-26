@@ -29,20 +29,13 @@ ATT_OBJNAM = 116
 ATT_VALNMR = 178
 ATT_TOPSHP = 171
 
-# A nominal range that makes a LIGHTS point a major all-round ring (VALNMR >= 10).
-# The VALNMR-derived SCAMIN gate now applies to *all* light forms, rings included
-# (chartcore derive::lights): a light's effective scamin is min(charted, 60000*V),
-# so VALNMR=20 gates at 1200000, which would drop the probe at z8 and coarser
-# (scale_denom there is >= 1200000) and keep it through z10-z12 (scale_denom
-# < 1200000). That gate is only *computed* independent of S-52 — chartcore's
-# final derive::scamin pass, which turns a feature's computed scamin into the
-# tile's declutter tag, needs S-52 lookup data to resolve exemption and is a
-# no-op without it (see scamin_needs_lookup_data in chartcore's derive tests).
-# ocharts_env-based tests configure no S-52 data, so a LIGHTS probe there is
-# never actually SCAMIN-dropped — the cell-*selection* tests that must survive
-# to the coarsest zooms use a named, non-light LNDMRK probe instead (see
-# test_ocharts_serving._cell_with_landmark), and the one test that exercises
-# the SCAMIN drop itself loads a minimal S-52 LIGHTS lookup just for that case.
+# A nominal range that makes a LIGHTS point a major all-round ring (VALNMR >= 10). Its
+# effective SCAMIN is min(charted, 60000*V) (chartcore derive::lights), here 1200000:
+# dropped at z8 and coarser, kept at z10-z12. The drop itself needs S-52 lookup data,
+# without which chartcore's derive::scamin pass is a no-op. ocharts_env configures none,
+# so its LIGHTS probes are never dropped; the cell-selection tests that go to the
+# coarsest zooms use a non-light LNDMRK probe instead
+# (test_ocharts_serving._cell_with_landmark).
 PROBE_VALNMR = 20.0
 
 

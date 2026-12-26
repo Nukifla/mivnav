@@ -35,9 +35,9 @@ def build_track_client(config: Config) -> TrackClient:
 
 
 def track_cache_root(config: Config) -> Path:
-    """Under ``data_root`` rather than XDG cache: it outlives the history
-    plugin's retention, so it is closer to the boat's data than to a cache
-    you would clear, and it moves with the rest of the boat's data."""
+    """Under ``data_root`` rather than XDG cache: it outlives the history plugin's
+    retention, so it is closer to data than to a cache you would clear.
+    """
     return provider_root(config.data_root, "track")
 
 

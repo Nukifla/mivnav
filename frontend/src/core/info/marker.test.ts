@@ -1,14 +1,10 @@
 /**
  * The marker on the chart: which point the panel is talking about, whether it
- * follows a thing that moves, and when the chart is allowed to move itself.
- *
- * Driven against a Map-shaped double — `InfoMarkerMap` is four methods, so
- * there is no WebGL, no DOM and no `mock.module` here (which would leak into
- * every other file in the run anyway).
- *
- * NB: needs `--conditions=browser` (the `test` script). Bare `bun test`
- * resolves solid-js's `node` export, whose createEffect never runs — the warp
- * assertions below would then pass by never happening.
+ * follows a thing that moves, and when the chart may move itself. Driven
+ * against a Map-shaped double: no WebGL, no DOM, no `mock.module`.
+ * Needs `--conditions=browser` (the `test` script): solid-js's `node` export
+ * never runs createEffect, so the warp assertions below would pass by never
+ * happening.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -27,17 +23,16 @@ import {
 import { createInfoState, type InfoState } from "./state";
 import type { InfoHit, InfoPoint, InfoProvider } from "./types";
 
-/** Nothing covering the chart: the desktop card, and the baseline most of the
- * tests below want. */
+/**
+ * Nothing covering the chart: the desktop card, and the baseline for most tests
+ * below.
+ */
 const CLEAR: ObscuredEdges = { bottom: 0 };
 
 /**
- * The sheet's coverage as an `ObscuredEdges` — a FIXTURE for the marker rules
- * below, a fixed fraction of the viewport height so a central point lands behind
- * the sheet, which is all these tests need. Production no longer guesses a
- * fraction: it MEASURES the sheet's real box (../chrome/Sheet.ts
- * `measureObscured`). The 0.85 default matches the old sheet ceiling, so the
- * numeric expectations below (e.g. the ~15% free strip) read the same.
+ * The sheet's coverage as an `ObscuredEdges`: a fixture, a fixed fraction of
+ * the viewport height so a central point lands behind the sheet. Production
+ * measures the sheet's real box (../chrome/Sheet.ts `measureObscured`).
  */
 const sheetCover = (size: { clientHeight: number }, frac = 0.85): ObscuredEdges => ({
   bottom: size.clientHeight * frac,
@@ -45,7 +40,7 @@ const sheetCover = (size: { clientHeight: number }, frac = 0.85): ObscuredEdges 
 
 const SIZE = { clientWidth: 800, clientHeight: 600 };
 
-/** A phone, upright: the viewport the bug was reported on. */
+/** A phone, upright. */
 const PHONE = { clientWidth: 390, clientHeight: 844 };
 
 interface Warp {
@@ -130,10 +125,10 @@ function withMarker(
   const state = createInfoState();
   const map = fakeMap(opts.size);
   const [obscured, setObscured] = createSignal<ObscuredEdges>(CLEAR);
-  // The body runs *outside* the root: Solid flushes the effects a root creates
-  // when the root's body returns, so a body inside it would do all its work
-  // before the warp effect had ever run once — and prove nothing. Out here,
-  // every signal write flushes on its own, as it does in the app.
+  // The body runs outside the root: Solid flushes the effects a root creates
+  // when the root's body returns, so a body inside it would finish before the
+  // warp effect had run once. Out here every signal write flushes on its own,
+  // as in the app.
   const [marker, dispose] = createRoot((dispose) => {
     const model = createInfoMarker({
       state,
@@ -164,8 +159,8 @@ describe("isPointShown", () => {
   });
 
   test("a point behind the sheet is not shown, however central it looks", () => {
-    // The bug in one assertion. Same point, same viewport; the only difference
-    // is whether the thing describing it is covering it.
+    // Same point, same viewport; the only difference is whether the panel
+    // covers it.
     const covered = sheetCover(PHONE);
     expect(isPointShown({ x: 195, y: 400 }, PHONE, CLEAR)).toBe(true);
     expect(isPointShown({ x: 195, y: 400 }, PHONE, covered)).toBe(false);
@@ -174,14 +169,14 @@ describe("isPointShown", () => {
   });
 
   test("a point under the top nav band is not shown; just below it is", () => {
-    // Item 1(a): the nav-readout band across the top is now counted, so a point
-    // it covers reads as hidden — the same argument as the sheet, other edge.
+    // The nav-readout band across the top counts too, so a point it covers is
+    // hidden.
     const TOP = 90;
     const withBand: ObscuredEdges = { bottom: 0, top: TOP };
     expect(isPointShown({ x: 195, y: TOP - 10 }, PHONE, withBand)).toBe(false);
     // A marker's edge margin clear of the band is chart again.
     expect(isPointShown({ x: 195, y: TOP + EDGE_MARGIN_PX + 1 }, PHONE, withBand)).toBe(true);
-    // Without the band, that same covered point was "shown" — the old bug.
+    // Without the band, that same point is shown.
     expect(isPointShown({ x: 195, y: TOP - 10 }, PHONE, CLEAR)).toBe(true);
   });
 });
@@ -204,14 +199,14 @@ describe("visibleCentre", () => {
   });
 
   test("is the point warpOffset aims at — the two cursors share one centre", () => {
-    // The whole reason it is exported: the info marker warps *to* this, MapView's
-    // weather crosshair *sits at* it. They must be the same arithmetic, forever.
+    // The info marker warps to this point and MapView's crosshair sits at it,
+    // so both must use the same arithmetic.
     const obscured = { ...sheetCover(PHONE), top: 90 };
     const c = visibleCentre(PHONE, obscured);
     const off = warpOffset(PHONE, obscured);
     expect(off).toEqual([c.x - PHONE.clientWidth / 2, c.y - PHONE.clientHeight / 2]);
-    // And whatever it returns is somewhere the rule calls shown — the property
-    // the crosshair relies on so a tap there does not warp.
+    // And it is somewhere the rule calls shown, so a tap at the crosshair does
+    // not warp.
     expect(isPointShown({ x: c.x, y: c.y }, PHONE, obscured)).toBe(true);
   });
 });
@@ -231,9 +226,8 @@ describe("warpOffset", () => {
 
   test("centres the free strip — with no top band, the middle of what the sheet leaves", () => {
     // With only the sheet obscuring (no nav band → `obscured.top` 0), the free
-    // region is the strip above the sheet, and the point lands in its centre —
-    // the middle of the chart the mariner can actually see, not crammed at the
-    // top edge (the reported overshoot) nor down against the sheet.
+    // region is the strip above the sheet, and the point lands in its centre,
+    // not at the top edge or against the sheet.
     const obscured = sheetCover(PHONE);
     const strip = PHONE.clientHeight - obscured.bottom; // ~126.6px, at the top
     const [, dy] = warpOffset(PHONE, obscured);
@@ -245,9 +239,9 @@ describe("warpOffset", () => {
   });
 
   test("with a top band, centres BETWEEN the band and the sheet — not under either", () => {
-    // Item 1's core fix: the nav-readout band across the top is now counted, so
-    // the free region is band-to-sheet and the warp centres THAT. Without it the
-    // point landed under the band (`obscured.top` did not exist).
+    // With the nav-readout band across the top, the free region is
+    // band-to-sheet and the warp centres that; otherwise the point lands under
+    // the band.
     const TOP = 90;
     const obscured = { ...sheetCover(PHONE), top: TOP };
     const bottom = PHONE.clientHeight - obscured.bottom;
@@ -261,9 +255,7 @@ describe("warpOffset", () => {
 
   test("stays above the sheet on a viewport too short to spare an edge margin", () => {
     // A split-screen phone, and a landscape one. Clamping this up to a
-    // comfortable margin would put the marker back under the sheet — the one
-    // thing the offset is for. Regression-guarded because it has been fixed
-    // once already, in ynqvnotm's own self-review.
+    // comfortable margin would put the marker back under the sheet.
     for (const clientHeight of [780, 600, 400, 240, 160]) {
       const size = { clientWidth: 390, clientHeight };
       const obscured = sheetCover(size);
@@ -271,9 +263,9 @@ describe("warpOffset", () => {
       const y = clientHeight / 2 + dy;
       expect(y).toBeGreaterThan(0);
       expect(y).toBeLessThan(clientHeight - obscured.bottom);
-      // The trigger and the placement must agree at every one of these
-      // heights: a warp that lands somewhere `isPointShown` calls hidden would
-      // re-warp on the next selection, forever.
+      // The trigger and the placement must agree at every one of these heights:
+      // a warp that lands somewhere `isPointShown` calls hidden would re-warp
+      // on the next selection.
       expect(isPointShown({ x: size.clientWidth / 2, y }, size, obscured)).toBe(true);
     }
   });
@@ -323,10 +315,9 @@ describe("createInfoMarker", () => {
     });
   });
 
-  test("does NOT listen to the camera while nothing is selected", () => {
-    // The panel is closed for most of a session, and an idle info marker that
-    // still reprojected on every pan/zoom frame was per-frame waste on the chart-
-    // navigation path. It subscribes only while a hit is selected.
+  test("does not listen to the camera while nothing is selected", () => {
+    // The panel is closed for most of a session, so the marker subscribes to
+    // camera moves only while a hit is selected.
     const state = createInfoState();
     const map = fakeMap();
     const dispose = createRoot((dispose) => {
@@ -348,8 +339,8 @@ describe("createInfoMarker", () => {
       createInfoMarker({ state, providers: [staticProvider], map: map.map, obscured: () => CLEAR });
       return dispose;
     });
-    // A selection is what makes it subscribe (see the idle test above); with one
-    // shown, disposing the owner must remove the listener.
+    // A selection makes it subscribe (see the idle test above); disposing the
+    // owner must remove the listener.
     state.show([chartHit("wreck", { lng: 10, lat: 20 })]);
     expect(map.listening).toBe(true);
     dispose();
@@ -364,7 +355,7 @@ describe("createInfoMarker — a subject that moves", () => {
     });
     withMarker(
       ({ state, marker }) => {
-        // The hit carries where the ship *was*, exactly as a tap builds it.
+        // The hit carries where the ship was, as a tap builds it.
         state.show([vesselHit("mmsi:1", { lng: 10, lat: 20 })]);
         expect(marker.lngLat()).toEqual({ lng: 10, lat: 20 });
 
@@ -385,8 +376,7 @@ describe("createInfoMarker — a subject that moves", () => {
         state.show([vesselHit("mmsi:1", { lng: 10, lat: 20 })]);
         expect(marker.screen()).toBeDefined();
         setPositions({}); // expired, or a positional id that moved
-        // `hit.lngLat` is still sitting right there. Using it would put the
-        // marker exactly where the ship provably is not.
+        // `hit.lngLat` is still there, but it is where the ship no longer is.
         expect(marker.lngLat()).toBeUndefined();
         expect(marker.screen()).toBeUndefined();
       },
@@ -414,11 +404,9 @@ describe("createInfoMarker — the warp rule", () => {
   });
 
   test("a tap in the margin does warp — the rule is 'shown', and a sliver is not", () => {
-    // Observed on a phone: a tap 18 px from the right edge. The marker is
-    // drawn *around* its point, so leaving that one alone would answer
-    // "which one?" with a half-clipped ring at the screen edge. The tap-does-
-    // not-warp property is a consequence of taps being visible, not a rule of
-    // its own, and this is where the two come apart.
+    // A tap close to the edge. The marker is drawn around its point, so leaving
+    // it alone would show a half-clipped ring. A tap normally doesn't warp
+    // because taps are visible; here that doesn't hold.
     withMarker(({ state, map }) => {
       state.show([chartHit("edge", { lng: 79, lat: 30 })]); // (790, 300) of 800
       expect(map.warps).toHaveLength(1);
@@ -453,9 +441,8 @@ describe("createInfoMarker — the warp rule", () => {
       ({ state, map }) => {
         state.show([vesselHit("mmsi:1")]);
         expect(map.warps).toEqual([]);
-        // It sails clean off the chart. The marker goes with it; the camera
-        // does not — the mariner asked once, and moving the view is a reply to
-        // being asked.
+        // It sails off the chart. The marker goes with it; the camera does not,
+        // since only a selection moves the view.
         setPositions({ "mmsi:1": { lng: 500, lat: 30 } });
         expect(map.warps).toEqual([]);
       },
@@ -472,26 +459,16 @@ describe("createInfoMarker — the warp rule", () => {
 });
 
 describe("createInfoMarker — 'shown' means shown once the sheet is open", () => {
-  // The bug, verbatim: "on mobile it doesnt keep the POI in view when the info
-  // drawer opens".
-  //
-  // The rule was right and its input was wrong. "Already shown" was asked of
-  // the *pre-open* viewport, but opening the panel is what makes the sheet
-  // appear — so on a phone a POI in the lower 85% was shown when the question
-  // was asked and covered a frame later, and the trigger had already decided
-  // not to warp. `warpOffset` aims above the sheet and never got the chance to
-  // run: the whole sheet-aware half of this file was dead on the surface it was
-  // written for.
-  //
-  // So the sheet cannot be "handled in placement, not the trigger". On a phone
-  // its presence decides whether the trigger should fire at all.
+  // Opening the panel is what makes the sheet appear, so on a phone a point in
+  // the lower part is shown before the panel opens and covered a frame later.
+  // The trigger, not only the placement, must take the sheet into account.
 
   test("a phone tap on a POI the sheet is about to cover warps it clear", () => {
     withMarker(
       ({ state, map, setObscured }) => {
         setObscured(sheetCover(PHONE));
-        // Dead centre of the phone's screen: as visible as a tap gets, and
-        // under the sheet the moment the panel it opened is up.
+        // Dead centre of the phone's screen, and under the sheet once the panel
+        // is up.
         state.show([chartHit("buoy", { lng: 19.5, lat: 40 })]); // (195, 400)
         expect(map.warps).toHaveLength(1);
       },
@@ -511,10 +488,10 @@ describe("createInfoMarker — 'shown' means shown once the sheet is open", () =
         const y = PHONE.clientHeight / 2 + map.warps[0]!.offset[1];
         expect(y).toBeGreaterThan(0);
         expect(y).toBeLessThan(strip);
-        // The centre of the free strip — not crammed at the top (the bug).
+        // The centre of the free strip, not the top edge.
         expect(y).toBeCloseTo(strip / 2, 5);
-        // And having warped, it now passes the rule that moved it — otherwise
-        // the two halves disagree and the next selection warps it again.
+        // Having warped, it passes the rule that moved it; otherwise the next
+        // selection warps it again.
         expect(isPointShown({ x: 195, y }, PHONE, obscured)).toBe(true);
       },
       { size: PHONE },
@@ -522,9 +499,8 @@ describe("createInfoMarker — 'shown' means shown once the sheet is open", () =
   });
 
   test("a point under the top nav band warps out from under it; the band-to-sheet strip does not", () => {
-    // Item 1: with the band counted, a tap the band covers is no longer "shown"
-    // and earns a warp into the free region; a tap already in the strip between
-    // band and sheet is shown and stays put (no auto-centre when avoidable).
+    // A tap the band covers is hidden and warps into the free region; a tap in
+    // the strip between band and sheet is shown and stays put.
     const TOP = 120;
     withMarker(
       ({ state, map, setObscured }) => {
@@ -554,9 +530,8 @@ describe("createInfoMarker — 'shown' means shown once the sheet is open", () =
   });
 
   test("desktop is unmoved: the card is in a corner, the chart's middle is clear", () => {
-    // The same tap that must warp on a phone must not warp here. The surfaces
-    // differ, so the answer differs — a floating card obscures nothing the
-    // marker has to dodge.
+    // The same tap that warps on a phone must not warp here: a floating card
+    // obscures nothing the marker has to dodge.
     withMarker(({ state, map }) => {
       state.show([chartHit("buoy", { lng: 40, lat: 30 })]); // (400, 300)
       expect(map.warps).toEqual([]);

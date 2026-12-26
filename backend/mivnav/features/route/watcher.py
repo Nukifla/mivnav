@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""React to SignalK: adopt an externally-set course, and advance the
-followed route when SignalK says the boat has arrived (#svotsyyy,
-#yprzuqtt) — gated by ``nav.course_sync``. See docs/architecture/signalk-course-sync.md.
+"""React to SignalK: adopt an externally-set course, and advance the followed route
+when SignalK says the boat has arrived. Gated by ``nav.course_sync``.
 """
 
 from __future__ import annotations
@@ -48,9 +47,9 @@ class NavWatcher:
         self._queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._worker: threading.Thread | None = None
         self._unsubscribe: Callable[[], None] | None = None
-        # Guards the two edge-trigger sentinels below: last observed course
-        # (adoption, #svotsyyy) and last observed arrival state (#yprzuqtt).
-        # Both start `_NOT_OBSERVED` and reset on `_RESUBSCRIBE`.
+        # Guards the two edge-trigger sentinels below: last observed course and last
+        # observed arrival state. Both start `_NOT_OBSERVED` and reset on
+        # `_RESUBSCRIBE`.
         self._lock = threading.Lock()
         self._last_course: Any = _NOT_OBSERVED
         self._last_arrival: Any = _NOT_OBSERVED
@@ -103,9 +102,10 @@ class NavWatcher:
         self._maybe_react_to_arrival(arrival, course, nav)
 
     def _maybe_adopt_course(self, course: dict[str, Any] | None, nav: NavConfig) -> None:
-        """Edge-triggered (#svotsyyy): adopt SignalK's course as the active
-        leg when it CHANGES to one of mivnav's own waypoints. Never fires
-        twice for the same value — avoids the vpxkyynv republish loop."""
+        """Edge-triggered: adopt SignalK's course as the active leg when it changes
+        to one of mivnav's own waypoints. Never fires twice for the same value,
+        which would loop between the two.
+        """
         next_point = _course_point(course, "next")
         prev_point = _course_point(course, "previous")
         key = (next_point, prev_point)
@@ -121,8 +121,8 @@ class NavWatcher:
             self._runtime, next_point, nav.course_match_tolerance_m, current
         )
         if match is None:
-            # No matching waypoint — deliberately NOT clearing the active
-            # leg: an unmatched course is not mivnav's to act on.
+            # No matching waypoint: leave the active leg alone, an unmatched course
+            # is not mivnav's.
             return
         route, idx = match
         wp = route.waypoints[idx]
@@ -161,9 +161,9 @@ class NavWatcher:
         except ValueError:
             return  # active leg points at a waypoint no longer on the route
 
-        # Disagreement gate: this notification is about whatever SignalK's
-        # nextPoint currently is, which may belong to a course some OTHER
-        # app set — only act if it still matches mivnav's own stored leg.
+        # Disagreement gate: this notification is about whatever SignalK's nextPoint
+        # currently is, which may belong to a course another app set — only act if
+        # it still matches mivnav's own stored leg.
         target = route.waypoints[idx]
         next_point = _course_point(course, "next")
         if next_point is None or haversine_m(Point(target.lat, target.lon), next_point) > nav.course_match_tolerance_m:
@@ -202,9 +202,9 @@ class NavWatcher:
         with self._lock:
             self._last_course = _NOT_OBSERVED
             self._last_arrival = _NOT_OBSERVED
-        # Fill the route mirror before the first message arrives (#vozswkrl):
-        # `_nearest_waypoint` reads it from memory on the LISTENER thread,
-        # where HTTP is forbidden, so this worker does the blocking read.
+        # Fill the route mirror before the first message arrives:
+        # `_nearest_waypoint` reads it from memory on the listener thread, where
+        # HTTP is forbidden.
         try:
             self._runtime.routes.refresh()
         except Exception as e:  # noqa: BLE001 — a cold mirror is not fatal
@@ -266,10 +266,8 @@ class NavWatcher:
                 advanced = advance_active_route(self._runtime)
                 next_wp = route.waypoints[idx + 1]
                 if advanced.failed:
-                    # #zsswlmpz: this is the ONLY report this call site has
-                    # (an arrival has no HTTP caller) — must not say
-                    # "advancing" about a PUT that never reached the box.
-                    # The store stays put too: SignalK still steers to it.
+                    # An arrival has no HTTP caller, so this log line is the only
+                    # report. The store stays put too: SignalK still steers to it.
                     log.warning(
                         "a SignalK arrival at %s could NOT be advanced toward %s: %s",
                         from_leg.waypoint_id,

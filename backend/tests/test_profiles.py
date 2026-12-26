@@ -63,9 +63,8 @@ def test_saving_an_existing_name_replaces_it(tmp_path: Path) -> None:
 
 
 def test_the_settings_blob_is_opaque(tmp_path: Path) -> None:
-    """The backend stores and returns the frontend's object verbatim: it
-    does not model, validate or reshape display fields (it has no use for
-    a safety contour and would need a migration per new toggle)."""
+    """The backend stores and returns the frontend's object verbatim: it does not model,
+    validate or reshape display fields, so a new toggle needs no migration."""
     store = store_at(tmp_path)
     weird = {"fieldTheBackendHasNeverHeardOf": [1, {"nested": None}], "safetyContour": "not a number"}
     assert store.save("X", weird)["settings"] == weird
@@ -175,8 +174,7 @@ def test_a_dangling_default_on_disk_reads_as_unset(tmp_path: Path) -> None:
 
 
 def test_a_corrupt_profiles_file_does_not_stop_the_plotter(tmp_path: Path) -> None:
-    # presets are cosmetic; a boat that will not boot because of them is
-    # a worse boat than one that lost them
+    # presets are cosmetic; a broken file must not stop the server
     path = tmp_path / "profiles.json"
     path.write_text("{ not json")
     assert ProfileStore(path).list() == []
@@ -189,10 +187,9 @@ def test_a_corrupt_profiles_file_does_not_stop_the_plotter(tmp_path: Path) -> No
 
 
 # -- NamedBlobStore, at the "layout" kind (LayoutStore) ---------------------
-# `ProfileStore` IS `NamedBlobStore` at the profile kind/collection/entry-key
-# defaults (every test above already exercises the shared machinery); these
-# confirm the OTHER kind gets its own vocabulary, its own file-shaped
-# document, and never collides with a profile store pointed elsewhere.
+# `ProfileStore` is `NamedBlobStore` with the profile defaults, so the tests above cover
+# the shared parts. These check that the other kind gets its own vocabulary and its own
+# document.
 
 ARRANGEMENT = {"enabled": {"nav.sog": False}, "bands": {"rail": {"order": []}}}
 
@@ -202,8 +199,7 @@ def test_layout_store_is_a_named_blob_store_at_the_layout_kind(tmp_path: Path) -
     assert isinstance(store, NamedBlobStore)
     saved = store.save("Passage", ARRANGEMENT)
     assert saved["name"] == "Passage"
-    # the per-entry key is "arrangement", not "settings" — reusing the
-    # profile's wire name here would read as if a layout WERE settings
+    # the per-entry key is "arrangement", not "settings"
     assert saved["arrangement"] == ARRANGEMENT
     assert "settings" not in saved
     assert store.get("Passage")["arrangement"] == ARRANGEMENT
@@ -226,15 +222,10 @@ def test_layout_store_on_disk_uses_its_own_collection_key(tmp_path: Path) -> Non
 
 
 def test_two_kinds_must_never_share_a_path(tmp_path: Path) -> None:
-    """`_write` serialises the WHOLE document from this store's own
-    in-memory `_entries` — it does not read-modify-write the file, so it
-    has no way to preserve a sibling collection key it does not know
-    about. Pointing a profile store and a layout store at the same file is
-    therefore destructive (the second `save` wipes the first store's
-    entries entirely), which is exactly why `mivnav.api.deps.get_runtime`
-    always gives them separate files and `_DEFAULT_PATH_BY_KIND` gives
-    each kind its own default. This pins the hazard rather than asserting
-    a safety the class does not provide."""
+    """`_write` serialises the whole document from this store's own entries and knows
+    nothing of another kind's collection. Two kinds on one file would wipe each other's
+    entries, so `mivnav.api.deps.get_runtime` gives them separate files and
+    `_DEFAULT_PATH_BY_KIND` gives each its own default."""
     path = tmp_path / "shared.json"
     ProfileStore(path).save("Night", NIGHT)
     LayoutStore(path).save("Passage", ARRANGEMENT)
@@ -243,12 +234,9 @@ def test_two_kinds_must_never_share_a_path(tmp_path: Path) -> None:
 
 
 def test_layout_store_default_path_is_not_the_profile_store_default_path() -> None:
-    # the whole point of `_DEFAULT_PATH_BY_KIND`: a caller that forgets to
-    # pass a path for one kind must not land on the other kind's file. Not
-    # exercised by constructing a path-less store here — that would read
-    # whatever real file happens to sit at $XDG_CONFIG_HOME/mivnav on this
-    # machine — so this goes through the path helpers `_DEFAULT_PATH_BY_KIND`
-    # is built from directly.
+    # a caller that passes no path for one kind must not land on the other kind's file.
+    # Checked through the path helpers behind `_DEFAULT_PATH_BY_KIND`, because a
+    # path-less store would read the developer's real $XDG_CONFIG_HOME/mivnav.
     from mivnav.config.model import default_layouts_path, default_profiles_path
 
     assert default_layouts_path().name == "layouts.json"

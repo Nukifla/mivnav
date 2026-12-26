@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The day cache: what is asked of SignalK, and when it is NOT asked.
+"""The day cache: what is asked of SignalK, and when it is not asked.
 
 - a finished day is fetched once and then read from disk, by any window;
 - the day still being written is re-asked only for what is new;
 - days with no fixes cost one shared probe, not a query each;
 - "forever" finds where history starts once, then remembers;
-- a window too big for one request fills in newest-first over several,
-  saying so (``complete``) rather than timing out;
+- a window too big for one request fills in newest-first over several, saying so
+  (``complete``) rather than timing out;
 - a line crossing midnight is one line, and the window's edge clips it.
 """
 
@@ -154,8 +154,8 @@ def test_the_window_edge_clips_the_line(history, store, tmp_path: Path):
 
 
 def test_a_day_is_not_cached_until_the_plugin_has_settled(history, store, tmp_path: Path):
-    """Just after midnight yesterday is still re-asked: a plugin may not
-    have flushed its last writes yet."""
+    """Just after midnight yesterday is still re-asked: a plugin may not have flushed
+    its last writes yet."""
     history.set_positions(sail(datetime(2026, 7, 29, 23, 30, tzinfo=UTC), 20))
     store.clock["now"] = datetime(2026, 7, 30, tzinfo=UTC).timestamp() + SETTLE_S / 2
     store.track(client(history), tmp_path, 24)
@@ -178,10 +178,9 @@ OLD = "vessels.urn:mrn:signalk:uuid:d6f412c2-470c-470b-b861-d0219a156281"
 
 
 def test_past_identities_of_the_boat_are_part_of_its_track(history, store, tmp_path: Path):
-    """Measured on the boat: everything before the MMSI was entered is
-    stored under the uuid SignalK generated at setup, and `vessels.self`
-    resolves only to the MMSI. Without the old context, half the history
-    is invisible."""
+    """Fixes recorded before an MMSI is configured are stored under the uuid SignalK
+    generated at setup, and `vessels.self` resolves only to the MMSI. The old context
+    must be asked for too."""
     history.set_positions(sail(datetime(2026, 7, 29, 10, tzinfo=UTC), 20))
     history.rows_by_context[OLD] = [
         [t, {"latitude": lat, "longitude": lon}]
@@ -195,7 +194,7 @@ def test_past_identities_of_the_boat_are_part_of_its_track(history, store, tmp_p
 
 
 def test_open_days_ask_only_the_current_identity(history, store, tmp_path: Path):
-    """Nothing writes to an identity the boat no longer has."""
+    """Nothing writes to a past identity."""
     history.set_positions(sail(datetime(2026, 7, 30, 10, tzinfo=UTC), 20))
     store.track(client(history), tmp_path, 1, past_contexts=(OLD,))
     assert {q["context"] for q in history.queries} == {"vessels.self"}
@@ -213,8 +212,8 @@ def test_changing_the_identity_list_does_not_reuse_days_cached_without_it(
 
 
 def test_the_last_12_hours_are_every_fix_as_recorded(history, store, tmp_path: Path):
-    """No stay collapse, no simplification: a boat circling in one spot is
-    drawn as every fix it recorded — the user asked for exactly that."""
+    """No stay collapse, no simplification: every recorded fix is drawn, even when
+    circling in one spot."""
     start = datetime(2026, 7, 30, 10, tzinfo=UTC)
     rows = [
         (iso(datetime.fromtimestamp(start.timestamp() + 10 * i, UTC)), 55.0 + 1e-5 * (i % 3), 12.0)
@@ -255,9 +254,8 @@ def test_split_recent_meets_at_one_shared_fix():
 
 
 def test_a_provider_with_no_history_at_all_caches_no_empty_days(history, store, tmp_path: Path):
-    """An empty provider (KIP as SignalK's default, measured on the boat) is
-    a fault, not a week without sailing: caching its days empty would hide
-    them for good once the right provider answers."""
+    """An empty provider is a fault, not a week without sailing: caching its days as
+    empty would hide them for good once the right provider answers."""
     assert store.track(client(history), tmp_path, 72).lines == []
     assert not list(tmp_path.rglob("2026-07-2*.json"))
 

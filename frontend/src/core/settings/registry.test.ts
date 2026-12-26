@@ -1,18 +1,14 @@
 /**
- * The CORE settings registry (C3) — the feature-agnostic framework, proved
- * without a DOM (the codebase's idiom: descriptor + reactive-logic assertions,
- * not rendered markup — an on-screen eyeball of the generated panel is a
- * Phase-3 item). Four things the chunk MUST prove are asserted directly here on
- * synthetic descriptors, and again on the real device declarations in
- * `device.test.tsx`:
+ * The core settings registry on synthetic descriptors, without a DOM
+ * (`device.test.ts` covers the real declarations):
  *
- *  - `defineSetting`/`defineSettingsSection` enforce the invariants that make
- *    generation safe (a generated control has a total coercer, a read/write
- *    binding, and a coerce-stable default);
- *  - `createSettingsRegistry` indexes + dedups and refuses a mis-wired setting;
- *  - the master/sub `dependsOn` cascade disables the sub when the master is off
- *    (single AND multi-master);
- *  - a declared `coerce` falls a malformed stored value back to the default.
+ * - `defineSetting`/`defineSettingsSection` enforce what makes generation safe
+ *   (a generated control has a total coercer, a read/write binding, and a
+ *   coerce-stable default);
+ * - `createSettingsRegistry` indexes + dedups and refuses a mis-wired setting;
+ * - the `dependsOn` cascade disables the sub when the master is off (single and
+ *   multi-master);
+ * - a declared `coerce` falls a malformed stored value back to the default.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -193,7 +189,7 @@ describe("isSettingEnabled — the master/sub cascade", () => {
     expect(isSettingEnabled(reg, sub, ctx({ m: true }))).toBe(true);
   });
 
-  test("a sub with TWO masters needs both on (Lights + Text → descriptions)", () => {
+  test("a sub with two masters needs both on (Lights + Text → descriptions)", () => {
     const a = toggle("a", true);
     const b = toggle("b", true);
     const sub = toggle("s", true, { dependsOn: { setting: ["a", "b"] } });

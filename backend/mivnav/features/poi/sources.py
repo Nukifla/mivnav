@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The POI source REGISTRY — the one place that knows which implementations
-of the ``poi`` provider exist.
+"""The POI source registry: which implementations of the ``poi`` provider exist.
 
 - ``"overpass"``: OpenStreetMap via an Overpass API, built in.
 - ``"mivport"``: the mivport place database (:mod:`.mivport`), built in.
 - anything else: a :class:`PoiSource` contributed by a plugin
   (:mod:`mivnav.plugins`).
 
-Kept free of the rest of the POI feature on purpose: ``provider.py``
-(params validation), ``ingest.py`` (bake dispatch) and ``merge.py`` all
-import it, and none of them may import the others.
+Imports nothing else from the POI feature: ``provider.py``, ``ingest.py`` and
+``merge.py`` all import it, and none of them may import the others.
 """
 
 from __future__ import annotations
@@ -42,8 +40,8 @@ OVERPASS = "overpass"
 OVERPASS_LABEL = "POI (OSM)"
 
 #: What a POI dataset naming no implementation means. The frontend saves an
-#: OpenStreetMap dataset with ``implementation: null`` — so ``None`` is a
-#: real, permanent spelling of "overpass", not "unset".
+#: OpenStreetMap dataset with ``implementation: null``, so ``None`` is a permanent
+#: spelling of "overpass".
 DEFAULT_IMPLEMENTATION = OVERPASS
 
 
@@ -51,9 +49,9 @@ DEFAULT_IMPLEMENTATION = OVERPASS
 class PoiSource:
     """One non-Overpass POI implementation: built in (mivport) or a plugin's.
 
-    ``id`` is the dataset ``implementation`` value AND the ``src`` property
-    every point it bakes must carry (OpenStreetMap points carry none) — the
-    tile-level tag the merge and the frontend key on.
+    ``id`` is the dataset ``implementation`` value and the ``src`` property every
+    point it bakes must carry (OpenStreetMap points carry none) — the tile-level tag
+    the merge and the frontend key on.
     """
 
     id: str
@@ -66,10 +64,9 @@ class PoiSource:
     #: implementation; an OpenStreetMap dataset must carry no params at all).
     params_model: type[BaseModel] | None = None
     #: The merge family of one of this source's points (see
-    #: :mod:`mivnav.features.poi.merge`), or ``None``: never merges. Given,
-    #: a point of this source and an OpenStreetMap point of the same family
-    #: close together are drawn as ONE marker — this source's — carrying the
-    #: OSM point's props.
+    #: :mod:`mivnav.features.poi.merge`), or ``None``: never merges. Given, a point
+    #: of this source and an OpenStreetMap point of the same family close together
+    #: are drawn as one marker — this source's — carrying the OSM point's props.
     family: Callable[[Mapping[str, Any]], str | None] | None = None
     #: Files this source keeps beside set ``set_id`` in ``dataset_dir`` (not
     #: the archive/sidecar), removed with the set and when the set is re-baked
@@ -112,15 +109,16 @@ def implementations() -> tuple[str, ...]:
 
 def implementation_labels() -> dict[str, str]:
     """The dataset-list label per implementation (the ``poi`` provider's
-    ``implementation_labels``). Named after the DATA, not the transport."""
+    ``implementation_labels``). Named after the data, not the transport.
+    """
     return {OVERPASS: OVERPASS_LABEL, **{s.id: s.label for s in poi_sources().values()}}
 
 
 def resolve_implementation(implementation: str | None) -> str:
     """``None``/``""`` → :data:`DEFAULT_IMPLEMENTATION`; a known value as-is;
-    anything else raises :class:`ValueError` — an unknown backing (say, its
-    plugin was removed) is an error, never a silent fall back to Overpass
-    (it would bake the wrong data under the dataset's name)."""
+    anything else raises :class:`ValueError`. Falling back to Overpass would bake
+    the wrong data under the dataset's name.
+    """
     if not implementation:
         return DEFAULT_IMPLEMENTATION
     known = implementations()

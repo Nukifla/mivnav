@@ -1,7 +1,6 @@
-// Autopilot feature — no longer reserved chrome, but its safety property
-// holds: `alerts()` scans instruments only (ap.status can't alarm), and only
-// widgets built HERE can reach the controller. See
-// docs/architecture/autopilot-ui-safety.md.
+// Autopilot feature. Its safety property: `alerts()` scans instruments only
+// (ap.status can't alarm), and only widgets built here can reach the
+// controller.
 
 import { defineFeature, type AppFeature } from "../../core/chrome/feature";
 import type { Instrument, Reading } from "../../core/chrome/registry";
@@ -74,9 +73,9 @@ export function createAutopilot(deps: AutopilotDeps): AppFeature {
     read: (): Reading => ({ value: "" }),
   });
 
-  // The control set and the rudder bar — `deletable:false` since they ARE the
+  // The control set and the rudder bar. `deletable:false` since they are the
   // pilot surface (can only be taken off a tab, never deleted). `wide:true`
-  // spans both columns of the board's grid, matching the old reserved card.
+  // spans both columns of the board's grid.
   const apControl = defineWidget({
     id: "ap.control",
     kind: "static",

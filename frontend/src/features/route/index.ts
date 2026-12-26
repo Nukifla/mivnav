@@ -1,11 +1,10 @@
-// THE ROUTES FEATURE: the route store's live view, following, the band.top
-// instruments, the route overlay and info card, the straight-line "Go to",
-// and the pure tap-onto-leg geometry — maplibre-free. See
-// docs/architecture/route-model.md for the three-way split and why.
+// The routes feature: the route store's live view, following, the band.top
+// instruments, the route overlay and info card, the straight-line "Go to", and
+// the pure tap-onto-leg geometry. maplibre-free.
 //
-// The route planner (`route-edit`) is the routing feature's: it draws its
-// own plan, registers itself (core/routePlanner.ts), and only asks this feature
-// to step back meanwhile (`fadeWhile`). Without it, routes can be imported and
+// The route planner (`route-edit`) is the routing feature's: it draws its own
+// plan, registers itself (core/routePlanner.ts), and only asks this feature to
+// step back meanwhile (`fadeWhile`). Without it, routes can be imported and
 // followed but not edited, and "Go to" is a straight line.
 
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
@@ -117,20 +116,20 @@ export function crossTrack(a: GeoPoint, b: GeoPoint, p: GeoPoint): { nm: number;
   return { nm: Math.abs(cross) * NM_PER_DEG, side: cross > 0 ? "L" : "R" };
 }
 
-/** The stable id of the single ephemeral "Go here" route, reused (overwritten)
- * on every "Go here" so repeated taps don't accumulate orphan routes. A FIXED
- * uuid: routes are SignalK resources, and SignalK refuses a non-uuid id
- * (the old `"go-here"` failed every save with "Invalid resource id"). A
- * minted uuid will never collide with it. */
+/**
+ * The stable id of the single ephemeral "Go here" route, overwritten on every
+ * "Go here" so repeated taps don't accumulate orphan routes. A fixed uuid:
+ * routes are SignalK resources, and SignalK refuses a non-uuid id.
+ */
 export const GO_HERE_ROUTE_ID = "9e0e7e0e-0000-4000-a000-000000006e7e";
 
 /**
- * A direct two-waypoint route from the boat to a point: waypoint 0 is where the
- * boat is now, waypoint 1 the destination, named as the leg (invariant #8) so
- * band.top's followed strip reads BRG/DTW straight to it. Pure.
+ * A direct two-waypoint route from the boat to a point: waypoint 0 is where
+ * the boat is now, waypoint 1 the destination, named as the leg so band.top's
+ * followed strip reads BRG/DTW straight to it. Pure.
  *
- * The straight-line "Go to" (`goStraight`), and the routing feature's
- * fallback for when its planning request fails outright.
+ * The straight-line "Go to" (`goStraight`), and the routing feature's fallback
+ * for when its planning request fails outright.
  */
 export function directRoute(
   from: GeoPoint,
@@ -214,13 +213,15 @@ export function nearestWaypointIndex(boat: GeoPoint, waypoints: readonly Waypoin
  * default (OpenCPN's), a boat length or two of GPS noise around a mark. */
 export const ARRIVAL_RADIUS_NM = 0.05;
 
-/** "Start route"'s target (#RT-GONAV): the ARRIVAL waypoint of the leg the
- * boat is nearest, not `nearestWaypointIndex` — beside the middle of leg 3→4
- * the nearest waypoint can be 3, BEHIND the boat, running the leg backwards.
- * The exception is the start: a boat short of point 1 (nearest leg is leg 0,
- * projecting before its start, and farther than `ARRIVAL_RADIUS_NM` from it —
- * in the marina, a route starting at the harbour entrance) targets point 1,
- * not point 2, so it does not cut the corner. Sitting on point 1 → point 2. */
+/**
+ * "Start route"'s target: the arrival waypoint of the leg the boat is nearest,
+ * not `nearestWaypointIndex`: beside the middle of leg 3→4 the nearest
+ * waypoint can be 3, behind the boat, running the leg backwards. The exception
+ * is the start: a boat short of point 1 (nearest leg is leg 0, projecting
+ * before its start, and farther than `ARRIVAL_RADIUS_NM` from it) targets
+ * point 1, not point 2, so it does not cut the corner. Sitting on point 1 →
+ * point 2.
+ */
 export function nearestLegTargetIndex(boat: GeoPoint, waypoints: readonly Waypoint[]): number {
   if (waypoints.length === 0) return -1;
   if (waypoints.length < 2) return 0;
@@ -291,9 +292,9 @@ export function routeMetrics(
   };
 }
 
-// At-rest route metrics (the plan, RT-R2): pure, fix-free, leg-free — "what
-// does this route look like sailed end to end at planning speed", reusing the
-// SAME rangeNm/bearingDeg geometry `routeMetrics` (live follow) uses.
+// At-rest route metrics: pure, fix-free, leg-free. What the route looks like
+// sailed end to end at planning speed, with the same rangeNm/bearingDeg
+// geometry `routeMetrics` (live follow) uses.
 
 /** One leg at rest: distance, bearing, time at planning speed, and running
  * totals THROUGH this leg's end (the last leg's cumulative = the route's). */
@@ -354,9 +355,9 @@ export function planRouteMetrics(
   return { legs, totalNm: cumulativeNm, totalSec: cumulativeSec };
 }
 
-// Arrival detection: NO backend event channel for "you arrived" — the server
+// Arrival detection: the backend has no "you arrived" event. The server
 // advances the leg (nav.watcher) and the client re-GETs /routes, so arrival is
-// a pure heuristic off that motion. See docs/architecture/route-model.md.
+// a pure heuristic off that motion.
 
 export interface LegPos {
   routeId: string;
@@ -411,9 +412,11 @@ export function arrivalEvent(
   return null;
 }
 
-/** Mint a v4 UUID that works in ALL contexts: `crypto.randomUUID` is
- * secure-context-only (undefined over plain HTTP off localhost — the
- * boat's LAN deployment), so this falls back to `getRandomValues`/`Math.random`. */
+/**
+ * Mint a v4 UUID that works in all contexts: `crypto.randomUUID` is
+ * secure-context-only (undefined over plain HTTP off localhost, the normal LAN
+ * deployment), so this falls back to `getRandomValues`/`Math.random`.
+ */
 export function mintUuid(): string {
   const c = globalThis.crypto as Crypto | undefined;
   if (c && typeof c.randomUUID === "function") return c.randomUUID();
@@ -442,11 +445,15 @@ export interface RouteOverlay {
   /** The steer-to (rejoin) line for the LOCAL followed leg, or null when
    * `targetLine` (below) is the truth — at most one steering cue draws. */
   steerLine: Accessor<{ from: GeoPoint; to: GeoPoint } | null>;
-  /** The LOCAL active leg's steering mode (#RF-NAVMODE). No longer drives the
-   * yellow cue (see `targetLine`) — kept for local-state consumers. */
+  /**
+   * The local active leg's steering mode, for local-state consumers. The
+   * yellow cue is `targetLine`.
+   */
   activeMode: Accessor<SteerMode | null>;
-  /** THE YELLOW STEERING CUE (#RF-NAVMODE): boat position → SignalK's reported
-   * course, not mivnav's local leg state. See docs/architecture/route-model.md. */
+  /**
+   * The yellow steering cue: boat position → SignalK's reported course, not
+   * mivnav's local leg state.
+   */
   targetLine: Accessor<{ from: GeoPoint; to: GeoPoint } | null>;
 }
 
@@ -551,8 +558,10 @@ export function createRoutes(deps: {
     return a ? (client.routes().find((r) => r.id === a.route_id) ?? null) : null;
   });
   const activeWaypoint = () => active()?.waypoint_id ?? null;
-  /** The followed leg's steering mode (#RF-NAVMODE), or null when not
-   * following. `?? "line"` is belt-and-braces for an unnormalised leg. */
+  /**
+   * The followed leg's steering mode, or null when not following. `?? "line"`
+   * covers an unnormalised leg.
+   */
   const activeMode = (): SteerMode | null => {
     const a = active();
     return a ? (a.mode ?? "line") : null;
@@ -582,9 +591,10 @@ export function createRoutes(deps: {
     return { ...routeMetrics(boat, sailedPart(l.route.waypoints, l.index), l.index, sogKn), to: l.to, index: l.index };
   });
 
-  /** THE YELLOW STEERING CUE (#RF-NAVMODE, #wutpmypo): the ACTUAL SignalK
-   * course, not mivnav's local leg state (which lied under a second client).
-   * See docs/architecture/route-model.md. */
+  /**
+   * The yellow steering cue: the actual SignalK course. mivnav's local leg
+   * state is wrong as soon as a second client steers.
+   */
   const targetLine = createMemo<{ from: GeoPoint; to: GeoPoint } | null>(() => {
     const self = signalk.self();
     const c = signalk.course();
@@ -803,10 +813,9 @@ export function createRoutes(deps: {
     const saved: Route[] = [];
     const failed: string[] = [];
     // One at a time: the store serialises writes anyway, and a refusal (the
-    // 200-route cap, say) then names the route it hit.
-    // The same file imported twice would make look-alike twins — confusing in
-    // the list, and the route Signal K's course echo could match. Skip a
-    // route identical (name + points) to one already saved.
+    // 200-route cap, say) then names the route it hit. Skip a route identical
+    // (name and points) to one already saved: twins are confusing in the list,
+    // and SignalK's course echo could match either.
     const same = (a: Route, b: Route) =>
       a.name === b.name &&
       a.waypoints.length === b.waypoints.length &&
@@ -895,8 +904,8 @@ export function createRoutes(deps: {
   });
 
   // One app-layer `defineFeature` folds the band.top instruments, chart
-  // OVERLAY and the follow COMMANDS into a single `AppFeature` (the
-  // POI/weather shape). The overlay is attached below, once `model` exists.
+  // overlay and the follow commands into a single `AppFeature`. The overlay is
+  // attached below, once `model` exists.
   const feature = defineFeature({
     id: "routes",
     // Closes over `model` (built below).
@@ -945,8 +954,8 @@ export function createRoutes(deps: {
         const r = formatRange(m.dtwNm);
         return { value: r.value, unit: r.unit };
       }),
-      // DTG sums every leg still ahead; `maxUrgency: "none"` — distance still
-      // to run is never an alarm, so no invariant-#2 clamp is needed here.
+      // DTG sums every leg still ahead; `maxUrgency: "none"`: distance still
+      // to run is never an alarm.
       topInstrument("route.dtg", "DTG", "Distance to destination", () => {
         const m = metrics();
         if (!m) return { value: "– –", unit: "nm", state: "null" };
@@ -971,8 +980,8 @@ export function createRoutes(deps: {
           return { value: r.value, unit: r.unit, sub: m.xte.side === "L" ? "steer R" : "steer L" };
         },
         {
-          // Invariant #2, kept live: XTE asks `alarm` past 0.1 nm off track, but
-          // the kernel clamps it to `notice` — drifting off a route isn't a depth alarm.
+          // XTE asks `alarm` past 0.1 nm off track, but the kernel clamps it
+          // to `notice`: drifting off a route isn't a depth alarm.
           maxUrgency: "notice",
           urgency: () => {
             const m = metrics();
@@ -1026,8 +1035,8 @@ export function createRoutes(deps: {
   // info provider hit-tests the route line through.
   feature.overlay = createRouteOverlay(model, setRouteMap);
 
-  // The tap-for-info provider (#RT-INFO): surfaces the DRAWN route as a card,
-  // reusing the feature's own live `following`/`metrics`.
+  // The tap-for-info provider: surfaces the drawn route as a card, reusing the
+  // feature's own live `following`/`metrics`.
   feature.provider = createRouteProvider({
     map: () => routeMap() as QueryableMap | undefined,
     route: shownRoute,

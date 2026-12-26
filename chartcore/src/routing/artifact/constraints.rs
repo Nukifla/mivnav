@@ -1,84 +1,31 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §3.3 — the EXPANDED hard-constraint feature set, plus §3.4's CATZOC
-//! horizontal buffer applied per feature.
+//! The hard-constraint and soft-cost feature sets, with the CATZOC horizontal
+//! buffer applied per feature.
 //!
-//! This is the half of v3 that actually changes what a route is allowed
-//! to cross. `routing::hazards::build_hazard_index` (the existing
-//! algorithm's union, deliberately left untouched) covers `LNDARE`,
-//! `SLCONS`, depth-gated `DEPARE`/`DRGARE`/`WRECKS`/`OBSTRN`/`UWTROC`,
-//! entry-prohibited `RESARE`/`MIPARE`, and air-draft `BRIDGE`/`CBLOHD`.
-//! v3 §3.3's own table is wider, and this module implements the whole of
-//! it for this algorithm alone:
+//! On top of what `routing::hazards` blocks:
 //!
-//! | Added here | v3 rule |
+//! | Class | Rule |
 //! |---|---|
-//! | `PONTON` `FLODOC` `HULKES` `DAMCON` `DYKCON` `CAUSWY` `PILPNT` `MORFAC` `GATCON` | hard block, unconditional |
-//! | `LOKBSN` | explicitly NOT blocking — a lock basin is water you sit in |
-//! | `UNSARE` | hard block, but grace-eligible (§9.3) |
-//! | absent `M_COVR` coverage | hard block, but grace-eligible (§9.3) |
-//! | `SOUNDG` | each sounding shallower than required is its own point hazard |
+//! | `PONTON` `FLODOC` `HULKES` `DAMCON` `DYKCON` `CAUSWY` `PILPNT` `MORFAC` `GATCON` | hard block |
+//! | `LOKBSN` | not blocking: a lock basin is water |
+//! | `UNSARE` | not blocking: soft survey cost and `check_manually` |
+//! | absent `M_COVR` coverage | hard block, but grace-eligible |
+//! | `SOUNDG` | each sounding shallower than required is a point hazard |
 //! | `PIPOHD` `CONVYR` | air-draft block, same rule as `BRIDGE`/`CBLOHD` |
 //! | `RESARE` `RESTRN=8` | hard block unless `allow_restricted_entry` |
 //! | `RESARE` `RESTRN=14` | heavy soft cost, never a block |
 //! | `MARCUL` `FSHFAC` | areas: soft caution cost; points/lines: hard block unless `allow_restricted_entry` |
-//! | every hard feature | buffered by its own zone's §3.4 CATZOC horizontal figure |
 //!
-//! # Bugs deliberately not repeated
-//!
-//! Three of the existing algorithm's own live-found bugs have exact
-//! analogues here, and are pre-empted rather than rediscovered:
-//!
-//! * **`DRVAL1`, not `DRVAL2`** (fixed upstream in commit `fa6fbb3e`): a
-//!   depth band only promises its bottom lies somewhere between its
-//!   shallow and deep edge, so the SHALLOW edge is what gates. A real
-//!   0-10m Danish band is unsafe at 2.3m draft however deep its far edge
-//!   gets.
-//! * **`CATBRG` is a LIST attribute** (fixed upstream in commit
-//!   `28dda296`): a real OSENC producer encodes `CATBRG` as
-//!   `AttrValue::StrList(["2"])`, so `as_int` silently returns `None` for
-//!   every real bridge and every openable span stays wrongly hard-blocked.
-//!   [`is_openable_bridge`] uses `as_int_list`. The same applies to
-//!   `RESTRN` (already `as_int_list` in `routing::hazards`) and to
-//!   `CATOBS`, which is a SINGLE-valued attribute — [`is_foul_obstruction`]
-//!   accepts both encodings rather than betting on one.
-//! * **A missing attribute is not evidence of safety**: a `WRECKS`/
-//!   `OBSTRN`/`UWTROC` with no `VALSOU`, or a `BRIDGE`/`CBLOHD`/`PIPOHD`/
-//!   `CONVYR` with no `VERCLR`, BLOCKS. This is deliberately stricter than
-//!   the existing algorithm, which includes a hazard only when
-//!   `depth_value` is present — v3 §3.3 states the strict rule for all
-//!   three hazard classes ("unknown VALSOU → blocked"), and this
-//!   algorithm's whole premise is that stricter rule.
-//!
-//! # Judgment calls
-//!
-//! * **`CAUSWY`, not `CAUSWAY`.** v3's table (and the task spec derived
-//!   from it) writes `CAUSWAY`; the real S-57 acronym in chartcore's own
-//!   vendored `s57objectclasses.csv` (class 26, "Causeway") is `CAUSWY`.
-//!   Both strings are in the class list, so neither spelling can be
-//!   silently dropped by a producer that surprises us.
-//! * **`GATCON` is a plain block, `LOKBSN` is not a block at all.** §11
-//!   directional transitions are out of scope for this MVP (see
-//!   [`super`]'s own module docs), so a gate cannot be modelled as a
-//!   high-cost transition. Blocking is the conservative direction and is
-//!   what v3 §3.3 itself specifies for the un-modelled case ("Gate —
-//!   blocking unless modelled as a transition"). `LOKBSN` gets the
-//!   opposite treatment for the same reason it is listed separately in
-//!   that table: the basin is navigable water, and blocking it would make
-//!   every lock approach unreachable rather than merely un-schedulable.
-//! * **`SLCONS` is filtered by `CATSLC`.** v3: "Blocking for most CATSLC
-//!   values ... ramps, slipways and landing steps do not block navigable
-//!   water." [`NON_BLOCKING_CATSLC`] is that exemption list. A `CATSLC`
-//!   that is absent or unrecognised BLOCKS — absence is not evidence of a
-//!   ramp. (The existing algorithm blocks every `SLCONS` unconditionally;
-//!   this is the one place where the new algorithm is deliberately LESS
-//!   strict than the old, and only for values v3 names explicitly.)
-//! * **Water charted exactly as deep as a limit is deep enough**, for the
-//!   hard limit and the soft tiers alike: see `hazards::too_shallow`.
-//! * **`MARCUL`/`FSHFAC` share `allow_restricted_entry`** with `RESARE`
-//!   `RESTRN=8` rather than getting an override of their own. One knob
-//!   for the whole MVP; splitting it later is additive.
+//! - A missing attribute is no evidence of safety: a `WRECKS`/`OBSTRN`/
+//!   `UWTROC` without `VALSOU`, or a `BRIDGE`/`CBLOHD`/`PIPOHD`/`CONVYR`
+//!   without `VERCLR`, blocks.
+//! - `CATBRG` and `RESTRN` are list attributes: read them with `as_int_list`,
+//!   because an OSENC encodes even one value as a string.
+//! - `SLCONS` is filtered by `CATSLC`, see [`NON_BLOCKING_CATSLC`].
+//! - Water charted exactly as deep as a limit is deep enough, for the hard
+//!   limit and the soft tiers alike: see `hazards::too_shallow`.
 
 use std::sync::Arc;
 
@@ -98,48 +45,36 @@ use crate::routing::preference::CATZOC_LOW_CONFIDENCE_MIN;
 
 use super::catzoc::{allowance, CatzocAllowance, CatzocMode};
 
-/// v3 §3.3's "shoreline and harbour construction — the omitted class",
-/// minus `SLCONS` (which is `CATSLC`-filtered, see
-/// [`NON_BLOCKING_CATSLC`]) and minus `LOKBSN` (explicitly navigable).
-/// Every one of these is a hard block regardless of depth or draft: a
-/// real charted structure is impassable, the same footing `LNDARE` has.
-/// `LNDMRK` is mostly on land, where it changes nothing; at sea it is how
-/// wind turbines are charted.
+/// Structures that block at any depth or draft, minus `SLCONS` (filtered, see
+/// [`NON_BLOCKING_CATSLC`]) and `LOKBSN` (navigable). `LNDMRK` is mostly on
+/// land, where it changes nothing; at sea it is how wind turbines are charted.
 pub(crate) const STRUCTURE_BLOCK_CLASSES: [&str; 12] = [
     "PONTON", "FLODOC", "HULKES", "DAMCON", "DYKCON", "CAUSWY", "CAUSWAY", "PILPNT", "MORFAC",
     "GATCON", "OFSPLF", "LNDMRK",
 ];
 
-/// `CATSLC` values that describe a shore structure a small vessel can be
-/// over without grounding on it — v3 §3.3's own "ramps, slipways and
-/// landing steps do not block navigable water". Per the IHO S-57
-/// Appendix A domain: `11`=landing steps, `12`=ramp, `13`=slipway,
-/// `17`=log ramp. Everything else — breakwater, groyne, mole, pier,
-/// training wall, quay, sea wall, rip-rap, revetment, fender, wharf —
-/// blocks.
+/// `CATSLC` values that do not block navigable water. Per the IHO S-57
+/// Appendix A domain: `11`=landing steps, `12`=ramp, `13`=slipway, `17`=log
+/// ramp. Everything else (breakwater, mole, pier, quay, …) blocks, and so does
+/// an absent or unknown value.
 const NON_BLOCKING_CATSLC: [i64; 4] = [11, 12, 13, 17];
 
-/// Depth-gated area classes, exactly as `routing::hazards` — `DRVAL1`
-/// (the SHALLOW edge), see the module docs.
+/// Depth-gated area classes, by `DRVAL1` (the shallow edge).
 pub(crate) const DEPTH_AREA_CLASSES: [&str; 2] = ["DEPARE", "DRGARE"];
 
-/// Depth-gated point/line/area hazards. Unlike `routing::hazards`, a
-/// MISSING `VALSOU` blocks here.
+/// Depth-gated point/line/area hazards. Unlike `routing::hazards`, a missing
+/// `VALSOU` blocks here.
 pub(crate) const DEPTH_HAZARD_CLASSES: [&str; 3] = ["WRECKS", "OBSTRN", "UWTROC"];
 
-/// Vertical-clearance obstructions — v3 §3.3's overhead table in full.
-/// Two classes wider than `routing::hazards::AIR_DRAFT_CLASSES`, which
-/// deliberately deferred `PIPOHD` (and never covered `CONVYR`).
+/// Vertical-clearance obstructions: `routing::hazards::AIR_DRAFT_CLASSES` plus
+/// overhead pipes and conveyors.
 pub(crate) const AIR_DRAFT_CLASSES: [&str; 4] = ["BRIDGE", "CBLOHD", "PIPOHD", "CONVYR"];
 
-/// Hard-blocked by default, released by `allow_restricted_entry` —
-/// v3 §3.3's "Additional soft-block candidates ... both are physically
-/// obstructive and poorly surveyed".
+/// Points and lines of these are hard-blocked by default, released by
+/// `allow_restricted_entry`.
 pub(crate) const RESTRICTED_ENTRY_CLASSES: [&str; 2] = ["MARCUL", "FSHFAC"];
 
-/// The two classes that carry `RESTRN` as an entry rule — shared with
-/// `routing::hazards::ENTRY_RESTRICTABLE_CLASSES` in spirit, re-declared
-/// here because this algorithm reads THREE `RESTRN` codes, not one.
+/// The two classes that carry `RESTRN` as an entry rule.
 pub(crate) const ENTRY_RESTRICTABLE_CLASSES: [&str; 2] = ["RESARE", "MIPARE"];
 
 /// Soft-avoid families, reusing `routing::preference`'s own class split
@@ -149,32 +84,20 @@ pub(crate) const PREFERRED_ROUTE_CLASSES: [&str; 4] = ["FAIRWY", "RECTRC", "NAVL
 const CABLE_AVOID_CLASSES: [&str; 2] = ["CBLSUB", "PIPSOL"];
 pub(crate) const CAUTION_AVOID_CLASSES: [&str; 3] = ["ACHARE", "CTNARE", "OSPARE"];
 
-/// S-57 `RESTRN` codes this algorithm reads. `7` = entry prohibited
-/// (always hard, no override); `8` = entry restricted (hard by default,
-/// overridable); `14` = area to be avoided (heavy soft cost, never hard).
+/// S-57 `RESTRN` codes read here. `7` = entry prohibited (always hard, no
+/// override); `8` = entry restricted (hard by default, overridable); `14` =
+/// area to be avoided (heavy soft cost, never hard).
 pub(crate) const RESTRN_ENTRY_PROHIBITED: i64 = 7;
 pub(crate) const RESTRN_ENTRY_RESTRICTED: i64 = 8;
 pub(crate) const RESTRN_AREA_TO_BE_AVOIDED: i64 = 14;
 
-/// `CATOBS` values that mean foul ground: `6` = foul area, `7` = foul
-/// ground. v3 §3.3: "CATOBS foul area → blocked regardless of depth."
+/// `CATOBS` values that block regardless of depth: `6` = foul area, `7` = foul
+/// ground.
 const FOUL_CATOBS: [i64; 2] = [6, 7];
 
-// `CATZOC_LOW_CONFIDENCE_MIN` (the `>= 4`/C-D-U threshold for the SOFT
-// survey-quality term) is `routing::preference::CATZOC_LOW_CONFIDENCE_MIN`,
-// imported above — shared so a future retune of the threshold can't leave
-// this algorithm silently disagreeing with `raster` about the identical
-// M_QUAL zone.
-
-/// A `SOUNDG` point is a point observation, not an area, so it needs a
-/// nominal footprint to exist in a ring union at all — the same problem
-/// `routing::hazards::MIN_HAZARD_RADIUS_WORLD` solves for a bare `WRECKS`
-/// point, but sized as a real distance rather than a one-world-unit
-/// epsilon, because a sounding's own position carries real uncertainty
-/// and there is no per-feature margin behind it here. Deliberately a
-/// fixed internal constant, not a config field: nobody has a basis to
-/// tune it, exactly as `routing::hazards::LINE_PREFERENCE_HALF_WIDTH_M`'s
-/// own docs argue for that constant.
+/// Footprint of a `SOUNDG` point, so it exists in a ring union at all. A real
+/// distance, not `routing::hazards::MIN_HAZARD_RADIUS_WORLD`'s one world unit,
+/// because a sounding's own position is uncertain.
 const SOUNDING_HAZARD_RADIUS_M: f64 = 7.5;
 
 /// Point/line geometry gets at least this many world units of buffer so
@@ -182,25 +105,22 @@ const SOUNDING_HAZARD_RADIUS_M: f64 = 7.5;
 /// `routing::hazards::MIN_HAZARD_RADIUS_WORLD`.
 const MIN_HAZARD_RADIUS_WORLD: f64 = 1.0;
 
-/// Everything one `artifact` query needs to know about chart truth,
-/// as flat signed ring sets in world coordinates (the same convention
-/// `routing::hazards::HazardIndex::rings` and `coverage::Coverage::rings`
-/// both use: positive-area ring adds, negative-area ring subtracts,
-/// nonzero winding decides).
+/// Everything one query needs to know about chart truth, as flat signed ring
+/// sets in world coordinates (`routing::hazards::HazardIndex::rings`'
+/// convention: positive-area ring adds, negative-area ring subtracts, nonzero
+/// winding decides).
 #[derive(Debug, Clone, Default)]
 pub struct ArtifactConstraints {
-    /// §3.3's hard blocks, CATZOC- and margin-buffered. Never crossable,
-    /// never graced.
+    /// The hard blocks, CATZOC- and margin-buffered. Never crossable, never
+    /// graced.
     pub hard: Vec<Vec<WorldXy>>,
-    /// Water charted between `required_depth_m` and `avoid_depth_m` —
-    /// `avoid_depth_weight`, a HEAVY soft cost `search::build_field`
-    /// folds straight into the per-cell multiplier. Empty when the tier
-    /// is disabled.
+    /// Water charted between `required_depth_m` and `avoid_depth_m`:
+    /// `avoid_depth_weight`, a heavy soft cost. Empty when the tier is
+    /// disabled.
     pub depth_avoid: Vec<Vec<WorldXy>>,
-    /// Water charted between `avoid_depth_m` and `soft_prefer_depth_m` —
-    /// `prefer_depth_weight`, a LIGHT "prefer deeper" nudge. Empty when
-    /// disabled. Exclusive of `depth_avoid` (a 3 m area is only in the
-    /// avoid tier).
+    /// Water charted between `avoid_depth_m` and `soft_prefer_depth_m`:
+    /// `prefer_depth_weight`, a light "prefer deeper" nudge. Empty when
+    /// disabled. Exclusive of `depth_avoid`.
     pub depth_soft: Vec<Vec<WorldXy>>,
     /// `DEPARE` whose shallow edge (`DRVAL1`) fails `required_depth_m` but
     /// whose deep edge (`DRVAL2`) clears it — "may be deep enough".
@@ -210,14 +130,11 @@ pub struct ArtifactConstraints {
     /// [`ConstraintParams::split_depth_band`]; otherwise these areas are in
     /// `hard` like any other too-shallow depth area.
     pub depth_band: Vec<Vec<WorldXy>>,
-    /// Every `DEPARE`/`DRGARE` polygon in the corridor, ANY depth, UNbuffered
-    /// — "a chart states a depth here". `search` uses it to let a cell
-    /// that is OUTSIDE `M_COVR` but nonetheless carries a real charted
-    /// depth be crossed (at the unknown-water cost) instead of hard-
-    /// blocked: on the o-charts DK base set ~⅓ of the region is outside
-    /// `M_COVR` yet has a `DEPARE` depth bled in from a coarse overview
-    /// cell, and blocking it left routing unusable. A no-coverage cell
-    /// with NO `charted_depth` under it stays blocked.
+    /// Every `DEPARE`/`DRGARE` polygon in the corridor, any depth, unbuffered:
+    /// "a chart states a depth here". `search` lets a cell outside `M_COVR`
+    /// that has one be crossed at the unknown-water cost. Large parts of some
+    /// chart sets lie outside `M_COVR` with a depth from an overview cell, and
+    /// would otherwise be closed.
     pub charted_depth: Vec<Vec<WorldXy>>,
     /// `charted_depth`'s polygons not yet unioned, when the set was built
     /// for a fine search ([`combine_cropped`] with `lazy_charted_depth`):
@@ -225,53 +142,39 @@ pub struct ArtifactConstraints {
     /// searches never pay for the union. Read through
     /// [`ArtifactConstraints::charted_depth_rings`].
     pub(crate) charted_depth_lazy: Option<Arc<LazyRings>>,
-    /// `UNSARE`. Blocking, but GRACE-ELIGIBLE (§9.3) — unknown water, not
-    /// known-bad water.
-    ///
-    /// **Dead as of the depth-tier change**: `build_one_cell`'s `UNSARE`
-    /// arm no longer fills this (charted depth governs unsurveyed water
-    /// now, per a user decision — "i do not know what this low certainty
-    /// is, just avoid all under 2 m"). Only absent-`M_COVR` water still
-    /// reaches `search`'s `F_UNKNOWN` block, via the `coverage`
-    /// complement. Kept as a field so callers still compile; remove when
-    /// nothing reads it.
+    /// Always empty: `UNSARE` does not block, its charted depth decides.
     pub unsurveyed: Vec<Vec<WorldXy>>,
-    /// Positive chart coverage. Anything OUTSIDE this is no-coverage,
-    /// which blocks on the same grace-eligible footing as `unsurveyed`.
-    /// EMPTY means "no cell made any coverage statement at all", in which
-    /// case the no-coverage rule has no ground to stand on and is skipped
-    /// entirely rather than blocking the whole world.
+    /// Positive chart coverage. Anything outside this is no-coverage, which
+    /// blocks but is grace-eligible. Empty means no cell made any coverage
+    /// statement; the no-coverage rule is then skipped.
     pub coverage: Vec<Vec<WorldXy>>,
-    /// `ACHARE`/`CTNARE` + permitted-transit `RESARE`/`MIPARE` —
-    /// `caution_area_avoidance_weight`.
+    /// `ACHARE`/`CTNARE`/`OSPARE`, permitted-transit `RESARE`, and `MARCUL`/
+    /// `FSHFAC` areas: `caution_area_avoidance_weight`.
     pub caution: Vec<Vec<WorldXy>>,
     /// `CBLSUB`/`PIPSOL` — `cable_avoidance_weight`.
     pub cable: Vec<Vec<WorldXy>>,
-    /// `TSSLPT`/`TSSRON`/`TSSCRS`/`PRCARE` — `tss_avoidance_weight`.
+    /// `TSSLPT`/`TSEZNE`/`TSSRON`/`TSSCRS`/`PRCARE`: `tss_avoidance_weight`.
     pub tss: Vec<Vec<WorldXy>>,
-    /// `FAIRWY`/`RECTRC`/`NAVLNE`/`DWRTPT` — `fairway_preference_weight`,
-    /// the one NEGATIVE term.
+    /// `FAIRWY`/`RECTRC`/`NAVLNE`/`DWRTPT`: `fairway_preference_weight`, the
+    /// one negative term.
     pub preferred: Vec<Vec<WorldXy>>,
     /// Low-confidence `M_QUAL` zones + `UNSARE` —
     /// `low_confidence_survey_avoidance_weight`.
     pub survey: Vec<Vec<WorldXy>>,
-    /// `RESARE` `RESTRN=14`, area to be avoided — §10.3's `+5.0` tier.
+    /// `RESARE` `RESTRN=14`, area to be avoided.
     pub atba: Vec<Vec<WorldXy>>,
-    /// Purely informational: an openable `BRIDGE` this boat cannot clear
-    /// closed, and `UNSARE`. Feeds `check_manually_legs`, never the
-    /// search.
+    /// Informational: an openable `BRIDGE` this boat cannot clear closed, and
+    /// `UNSARE`. Feeds `check_manually_legs`, never the search.
     pub check_manually: Vec<Vec<WorldXy>>,
     /// Lateral and cardinal marks, for the side-of-mark soft cost.
     /// Authority-clipped like the polygon classes, so a coarse cell's
     /// copy of a mark a finer cell also charts is dropped.
     pub marks: Vec<BuoyMark>,
-    /// The COARSEST §3.4 horizontal figure over every `M_QUAL` zone
-    /// consulted (or the D/U figure when none was) — feeds
+    /// The coarsest horizontal figure applied over the cells consulted; feeds
     /// [`super::ladder::finest_allowed_cell_m`].
     pub catzoc_horizontal_m: f64,
-    /// The FINEST (numerically smallest nonzero) compilation-scale
-    /// denominator over the cells consulted — the other half of §4.1's
-    /// formula. `0` when no cell recorded one.
+    /// The finest (numerically smallest nonzero) compilation-scale denominator
+    /// over the cells consulted. `0` when no cell recorded one.
     pub compilation_scale: u32,
 }
 
@@ -279,43 +182,34 @@ pub struct ArtifactConstraints {
 /// `artifact_*` ones already exists on `RoutingConfig`.
 #[derive(Debug, Clone, Copy)]
 pub struct ConstraintParams {
-    /// `draft + under_keel_margin` (already combined by the caller, the
-    /// same convention `routing::hazards`' `safety_depth_m` uses). Water
-    /// charted shallower than this is a HARD block (`hard`).
+    /// `draft + under_keel_margin`, already combined by the caller. Water
+    /// charted shallower than this is a hard block (`hard`).
     pub required_depth_m: f64,
     /// Charted depths in `[required_depth_m, avoid_depth_m)` go to
-    /// [`ArtifactConstraints::depth_avoid`] — a HEAVY soft cost the
-    /// search takes only when there is no way around. `<= required_depth_m`
-    /// disables the tier (it would be a subset of `hard`).
+    /// [`ArtifactConstraints::depth_avoid`]. `<= required_depth_m` disables
+    /// the tier.
     pub avoid_depth_m: f64,
     /// Charted depths in `[avoid_depth_m, soft_prefer_depth_m)` go to
-    /// [`ArtifactConstraints::depth_soft`] — a LIGHT "prefer deeper"
-    /// nudge. `<= max(required_depth_m, avoid_depth_m)` disables it.
+    /// [`ArtifactConstraints::depth_soft`]. `<= max(required_depth_m,
+    /// avoid_depth_m)` disables it.
     pub soft_prefer_depth_m: f64,
     /// Mast height above the waterline. `0.0` = OFF; the whole overhead
     /// scan is skipped, matching `routing::hazards`' own air-draft gate.
     pub required_air_draft_m: f64,
-    /// A fixed clearance buffered onto every hard-blocking feature, on
-    /// TOP of the CATZOC figure.
+    /// A fixed clearance buffered onto every hard-blocking feature, on top of
+    /// the CATZOC figure.
     pub lateral_margin_m: f64,
     pub catzoc_mode: CatzocMode,
-    /// Releases `RESARE` `RESTRN=8`, `MARCUL` and `FSHFAC` — one knob for
-    /// all three, see the module docs.
+    /// Releases `RESARE` `RESTRN=8`, `MARCUL` and `FSHFAC` together.
     pub allow_restricted_entry: bool,
-    /// Populate [`ArtifactConstraints::charted_depth`] — the union of
-    /// EVERY `DEPARE`/`DRGARE` ring, any depth. Only
-    /// `routing::artifact::search::build_field`'s coverage-complement
-    /// grace reads it, so it is `true` only on the fine-search path.
-    /// The whole-region `mivnav` bake leaves it `false`: depth areas are
-    /// the most numerous polygon class on a chart and their `rings_of`
-    /// union is ~80 % of `build_region` already (see `mivnav::build`) —
-    /// unioning them a second time for a field the bake never reads
-    /// roughly doubled DK build time.
+    /// Populate [`ArtifactConstraints::charted_depth`]. Only the fine search
+    /// reads it. The region build leaves it `false`: depth areas are the most
+    /// numerous polygon class, and a second union of them would roughly double
+    /// the build time.
     pub build_charted_depth: bool,
     /// Route "may be deep enough" `DEPARE` (`DRVAL1` too shallow, `DRVAL2`
-    /// deep enough) to [`ArtifactConstraints::depth_band`] instead of
-    /// `hard`. Fine-search only; the `.mivnav` bake leaves it `false`, so
-    /// its baked hard flags are unchanged.
+    /// deep enough) to [`ArtifactConstraints::depth_band`] instead of `hard`.
+    /// Fine search only; the `.mivnav` build leaves it `false`.
     pub split_depth_band: bool,
 }
 
@@ -327,48 +221,27 @@ struct QualityZone {
     catzoc: Option<i64>,
 }
 
-/// Build the whole constraint set for `cells` at `params`.
+/// Build the whole constraint set for `cells` at `params`, unioned flatly.
 ///
-/// `cells` is every chart cell the corridor might cross, in the caller's
-/// own order, unioned flatly with NO authority resolution of its own
-/// (§3.2's "finest cell wins") — that pass runs one level up, at the
-/// CELL-SELECTION grain, not here: query-time callers go through
-/// [`super::build_query_constraints`], which drops a whole `cells` entry
-/// a finer one already charts in full before this function ever sees it
-/// ([`super`]'s own "What this algorithm does" docs have the story); the
-/// persisted-artifact bake (`crate::mivnav::build_region`) runs the
-/// identical pass itself, over each quadtree node's own extent, and hands
-/// an already-filtered slice straight to THIS function. Calling `build`
-/// directly with an unfiltered `cells` (as `mivnav::authority`'s own
-/// callers must not, and as no code in this tree still does) skips that
-/// pass entirely: cells would union flatly again, and a coarse cell's own
-/// ring can outvote a finer cell's "this is open water" for the same
-/// ground — the acceptable failure direction for a strict algorithm
-/// (errs toward blocking) but still a real, avoidable false refusal.
+/// Does not resolve which chart counts where they overlap. Query callers go
+/// through [`super::build_query_constraints`], and
+/// `crate::mivnav::build_region` filters its slice itself. With unfiltered
+/// cells a coarse chart can block water a finer one shows open.
 pub fn build(cells: &[&Cell], params: &ConstraintParams) -> ArtifactConstraints {
-    // `build` has NO cross-cell interaction — every cell's rings and
-    // scalar contributions are accumulated independently (concat for the
-    // ring vecs, `max`/`min` for the two scalars), and only then unioned
-    // by `combine`'s `rings_of`. So `build(cells)` is exactly
-    // `combine(cells.map(build_one_cell))`, which lets a caller that
-    // builds the same cell against many overlapping extents
-    // (`mivnav::build_region`'s quadtree) decode each cell ONCE and just
-    // re-`combine` the relevant subset per tile. `combine` runs the same
-    // `rings_of` over the same accumulated polygons, so the result is
-    // byte-identical — pinned by `build_equals_the_sum_of_its_per_cell_parts`.
+    // Cells do not interact before the unions, so this equals `combine` over
+    // cached parts, byte for byte (pinned by
+    // `build_equals_the_sum_of_its_per_cell_parts`). `mivnav::build_region`
+    // relies on that to decode each cell once.
     let parts: Vec<CellConstraints> = cells.iter().map(|c| build_one_cell(c, params)).collect();
     combine(&parts)
 }
 
-/// One cell's contribution to an [`ArtifactConstraints`], BEFORE the
-/// per-ring-type union `combine`/`build` finish with. Accumulate as many
-/// of these as the corridor needs, then hand them all to [`combine`].
+/// One cell's contribution to an [`ArtifactConstraints`], before the per-class
+/// union [`combine`] finishes with.
 ///
-/// The `geo::Polygon` vecs are already per-feature buffered (the CATZOC
-/// horizontal figure at each hard feature's own `M_QUAL` zone, plus the
-/// caller's fixed lateral margin) — that decode + buffer is the
-/// expensive part, and it depends only on the cell and `params`, never
-/// on any extent, so it is exactly what a per-cell cache should hold.
+/// The polygons are already buffered (CATZOC figure plus lateral margin). That
+/// is the expensive part, and it depends only on the cell and `params`, never
+/// on an extent, so it can be cached per cell.
 #[derive(Debug, Clone, Default)]
 pub struct CellConstraints {
     pub(crate) hard: Vec<geo::Polygon<f64>>,
@@ -388,9 +261,9 @@ pub struct CellConstraints {
     marks: Vec<BuoyMark>,
     coarsest_horizontal_m: f64,
     finest_scale: u32,
-    /// Set by [`Self::cropped`]: each class's union frame BEFORE the crop
-    /// (in [`Self::classes`] order), so [`combine`] can union the cropped
-    /// rings on the grid the uncropped ones would have used.
+    /// Set by [`Self::cropped`]: each class's union frame before the crop (in
+    /// [`Self::classes`] order), so [`combine`] can union the cropped rings on
+    /// the grid the uncropped ones would have used.
     full_frames: Option<[Option<UnionFrame>; CLASS_COUNT]>,
 }
 
@@ -419,20 +292,12 @@ impl CellConstraints {
         ]
     }
 
-    /// Clip every hazard-DEFINING class against `finer_regions` — one
-    /// already-resolved finer cell's own charted [`Coverage`] region at a
-    /// time, folded (never a pre-unioned batch of several; see
-    /// [`build_ring_clipped`]'s own docs for why). A no-op when
-    /// `finer_regions` is empty (the common case: most per-leg candidate
-    /// slices have nothing finer to defer to at all).
+    /// Clip every hazard-defining class against `finer_regions`, one finer
+    /// cell's charted [`Coverage`] region at a time (see [`clip_polys`]).
     ///
-    /// Deliberately NOT `coverage` (additive — every cell's own `M_COVR`
-    /// statement counts, clipping it would just be erasing information)
-    /// and NOT `charted_depth` (deliberately permissive DEPARE/DRGARE
-    /// evidence for the no-coverage-but-charted-depth rule — see its own
-    /// field docs; clipping it would only ever REDUCE routability, the
-    /// opposite of what that rule exists for). `unsurveyed` is always
-    /// empty (see the `UNSARE` arm) so clipping it is a no-op regardless.
+    /// Not `coverage`: every cell's own `M_COVR` statement counts. Not
+    /// `charted_depth`: it only ever permits, so clipping it would close
+    /// water.
     fn clip_hazard_classes(&mut self, finer_regions: &[&geo::MultiPolygon<f64>]) {
         if finer_regions.is_empty() {
             return;
@@ -460,23 +325,20 @@ impl CellConstraints {
 }
 
 impl CellConstraints {
-    /// A copy restricted to `crop` (world units): a polygon whose bbox
-    /// misses it is dropped, one wholly inside is kept untouched, and only
-    /// the straddlers are clipped ([`crop_polygon`]). For query time only:
-    /// the search never reads geometry outside its own widest corridor
-    /// (`search::search_extent`), and the per-class union over a cell's
-    /// WHOLE geometry was most of a 1 km window's cost.
+    /// A copy restricted to `crop` (world units): a polygon whose bbox misses
+    /// it is dropped, one wholly inside is kept untouched, and only the
+    /// straddlers are clipped ([`crop_polygon`]). For query time only: the
+    /// search never reads geometry outside its own widest corridor
+    /// (`search::search_extent`).
     ///
-    /// The two region-global scalars and `marks` are copied unchanged —
-    /// the scalars must describe the whole candidate slice (see
-    /// `mivnav::query`'s corridor-scope notes for the answer a dropped far
-    /// cell changed), and marks are cheap points the fence/axis code looks
-    /// hundreds of metres around.
+    /// The two region-global scalars and `marks` are copied unchanged: the
+    /// scalars must describe the whole candidate slice, and marks are cheap
+    /// points the fence/axis code looks hundreds of metres around.
     ///
-    /// Non-empty `coverage` that crops to nothing keeps a tiny sentinel
-    /// square just outside `crop`: an EMPTY coverage set means "no cell
-    /// made any coverage statement" and switches the no-coverage rule off,
-    /// while this cell's statement is "none of the crop is covered".
+    /// Non-empty `coverage` that crops to nothing keeps a tiny sentinel square
+    /// just outside `crop`: an empty coverage set means "no cell made any
+    /// coverage statement" and switches the no-coverage rule off, while this
+    /// cell's statement is "none of the crop is covered".
     pub(crate) fn cropped(&self, crop: &geo::Rect<f64>) -> CellConstraints {
         let full = self.classes();
         let mut frames = [None; CLASS_COUNT];
@@ -664,19 +526,11 @@ fn clip_ring_to_rect(
     (geo::Polygon::new(ls.clone(), vec![]).unsigned_area() > 0.0).then_some(ls)
 }
 
-/// `polys`, minus every ring in `finer_regions`, folded ONE REGION at a
-/// time — `(A − B) − C == A − (B ∪ C)` by plain set algebra, so this
-/// computes the identical answer to differencing against one big union
-/// while never asking the overlay engine to reason about more than two
-/// `MultiPolygon`s at once (`routing::hazards::clip_to_authority`'s own
-/// docs have the measured `i_overlay` non-monotonicity this fold
-/// pattern avoids). A no-op on an empty `polys` — nothing to clip.
+/// `polys`, minus every ring in `finer_regions`, folded one region at a time:
+/// `(A − B) − C == A − (B ∪ C)`. The overlay engine is not reliable on one big
+/// subtrahend, see `routing::hazards::clip_to_authority`.
 ///
-/// Bbox-gated per polygon: a polygon is only differenced against the
-/// regions whose bounding rect touches its own, and one that touches
-/// none is kept as-is without entering the overlay engine at all — the
-/// cheap "a ring whose own bbox misses the accumulator cannot touch any
-/// ground it might still hold" gate `clip_to_authority` relies on.
+/// Gated by bounding box: a polygon that touches no region is kept as it is.
 pub(crate) fn clip_polys(
     polys: &mut Vec<geo::Polygon<f64>>,
     finer_regions: &[&geo::MultiPolygon<f64>],
@@ -711,10 +565,10 @@ pub(crate) fn clip_polys(
     *polys = out;
 }
 
-/// One cell's row in [`probe_ring_clip`]: which constraint classes of
-/// this cell reach the probed point before and after the §3.2 clip, and
-/// whether its own coverage region holds the point (`None`: no positive
-/// coverage, so it clips nothing).
+/// One cell's row in [`probe_ring_clip`]: which constraint classes of this
+/// cell reach the probed point before and after the clip, and whether its own
+/// coverage region holds the point (`None`: no positive coverage, so it clips
+/// nothing).
 #[derive(Debug, Clone)]
 pub(crate) struct ClipProbeRow {
     pub name: String,
@@ -727,10 +581,10 @@ pub(crate) struct ClipProbeRow {
     pub sources: Vec<(String, &'static str)>,
 }
 
-/// DIAGNOSTIC: [`build_ring_clipped`] for one point — for "which chart's
-/// what still blocks here, and why didn't the clip remove it" questions.
-/// Rows come in clip order (finest first). A boundary touching the point
-/// counts as reaching it, since the rasterizers stamp ring boundaries.
+/// Diagnostic: [`build_ring_clipped`] for one point, to find which chart's
+/// feature still blocks there and why the clip did not remove it. Rows come in
+/// clip order (finest first). A boundary touching the point counts as reaching
+/// it, since the rasterizers stamp ring boundaries.
 pub(crate) fn probe_ring_clip(
     cells: &[&Cell],
     params: &ConstraintParams,
@@ -775,9 +629,9 @@ pub(crate) fn probe_ring_clip(
     rows
 }
 
-/// `(acronym, class)` for every feature of `cell` whose OWN constraints
-/// reach `pt` — each nearby feature built alone, in a copy of the cell
-/// that keeps its `M_QUAL` zones so CATZOC buffers match.
+/// `(acronym, class)` for every feature of `cell` whose own constraints reach
+/// `pt`: each nearby feature built alone, in a copy of the cell that keeps its
+/// `M_QUAL` zones so CATZOC buffers match.
 fn feature_sources(
     cell: &Cell,
     params: &ConstraintParams,
@@ -820,14 +674,12 @@ impl CellConstraints {
     }
 }
 
-/// Mean width (`2·area / perimeter`, world units) below which a piece
-/// the difference produced is a seam artifact, not ground. Two finer
-/// cells that abut exactly (Aggersund: E73114 and E73314 both end on
-/// lat 57.0, with different vertices along it) leave a zero-to-one-unit
-/// strip of the coarser cell between them after the one-region-at-a-time
-/// fold; the rasterizer stamps ring boundaries, so that strip became a
-/// solid wall across the channel. Every real hazard is at least
-/// `2 × MIN_HAZARD_RADIUS_WORLD` wide, so this never drops one.
+/// Mean width (`2·area / perimeter`, world units) below which a piece the
+/// difference produced is a seam artifact, not ground. Two finer cells that
+/// share an edge with different vertices along it leave a strip of the coarser
+/// cell between them, up to one unit wide, and stamping its boundary would
+/// wall off the channel. Every real hazard is at least `2 ×
+/// MIN_HAZARD_RADIUS_WORLD` wide, so this never drops one.
 const CLIP_SLIVER_WIDTH_WORLD: f64 = 1.5;
 
 fn is_clip_sliver(p: &geo::Polygon<f64>) -> bool {
@@ -839,23 +691,14 @@ fn is_clip_sliver(p: &geo::Polygon<f64>) -> bool {
     perimeter <= 0.0 || 2.0 * p.unsigned_area() / perimeter < CLIP_SLIVER_WIDTH_WORLD
 }
 
-/// One cell's own charted region — `Coverage`'s nonzero-winding rule
-/// (positive rings add, negative rings declare no-data and subtract),
-/// resolved into a plain `geo::MultiPolygon` — the authority mask
-/// [`build_ring_clipped`] clips a coarser cell's own hazard-defining
-/// polygons against. Mirrors `mivnav::authority`'s own `region_within`
-/// (the identical reconstruction, there also clipped to an extent and
-/// antimeridian-shifted — neither needed here: a routing corridor is
-/// always local, and this crate has no chart set anywhere near the
-/// seam), kept as its own small copy rather than exposed from a module
-/// this one has no other reason to depend on.
+/// One cell's own charted region: `Coverage`'s nonzero-winding rule (positive
+/// rings add, negative rings subtract) resolved into a plain
+/// `geo::MultiPolygon`, for [`build_ring_clipped`] to clip coarser cells
+/// against. `mivnav::authority`'s `region_within` does the same, plus an
+/// extent clip and an antimeridian shift that a corridor does not need.
 ///
-/// `None` when the cell declares no POSITIVE coverage at all — nothing
-/// to clip against, so the caller must KEEP the coarser cell's geometry
-/// rather than treat this as "covers everything" or "covers nothing";
-/// the same "unprovable ⇒ keep" direction
-/// `mivnav::authority::has_residual_in_region` documents for the
-/// identical case.
+/// `None` when the cell declares no positive coverage: nothing to clip
+/// against, so the caller keeps the coarser cell's geometry.
 pub(crate) fn coverage_region(cov: &Coverage) -> Option<geo::MultiPolygon<f64>> {
     let mut adds: Vec<geo::Polygon<f64>> = Vec::new();
     let mut subs: Vec<&Vec<WorldXy>> = Vec::new();
@@ -882,11 +725,11 @@ pub(crate) fn coverage_region(cov: &Coverage) -> Option<geo::MultiPolygon<f64>> 
     (!region.0.is_empty()).then_some(region)
 }
 
-/// Where [`build_ring_clipped`] gets each cell's own
-/// [`CellConstraints`] and coverage region: built fresh ([`Fresh`]), or
-/// from a cache that outlives one query (the pyo3 `Cell`'s — both depend
-/// only on the decoded cell, and the parts on `params`). Shared, never
-/// mutated: the clip and the crop work on copies.
+/// Where [`build_ring_clipped`] gets each cell's own [`CellConstraints`] and
+/// coverage region: built fresh ([`Fresh`]), or from a cache that outlives one
+/// query (the pyo3 `Cell`'s). Both depend only on the decoded cell, and the
+/// parts on `params`. Shared, never mutated: the clip and the crop work on
+/// copies.
 pub(crate) trait CellPartsSource: Sync {
     fn parts(&self, cell: &Cell, params: &ConstraintParams) -> Arc<CellConstraints>;
     fn coverage_region(&self, cell: &Cell) -> Option<Arc<geo::MultiPolygon<f64>>>;
@@ -1066,45 +909,21 @@ pub(crate) fn region_approx_bytes(r: &geo::MultiPolygon<f64>) -> usize {
         .sum()
 }
 
-/// [`build`], plus a second §3.2 pass over what's left: a cell's own
-/// hazard-defining polygons are clipped against every strictly-finer
-/// cell's own real coverage before the per-class union runs — the
-/// PARTIAL case [`super::authority_filtered`]'s whole-cell drop cannot
-/// reach. A cell authoritative for only SOME of a corridor keeps its
-/// full geometric contribution there (it is not redundant, so
-/// `authority_filtered` correctly keeps it whole) but must not also
-/// outvote a finer cell's "this is open water" for ground that finer
-/// cell demonstrably covers — the exact live-reproduced case a whole-
-/// cell drop alone does not fix: a real Nordby-narrows portal point
-/// stayed `goal_blocked` after `authority_filtered` landed, because the
-/// coarse cell polluting it also charts real, unique ground elsewhere in
-/// the same leg's corridor.
+/// [`build`], with each cell's hazard-defining polygons first clipped against
+/// every strictly finer cell's coverage. [`super::authority_filtered`] keeps a
+/// cell that charts some ground of its own; this stops it from outvoting a
+/// finer cell on the ground they share.
 ///
-/// `cells` is assumed ALREADY whole-cell-filtered
-/// (`super::authority_filtered`) — this pass is strictly additional, not
-/// a substitute: a fully-redundant cell dropped there never reaches this
-/// function at all, cheaper than clipping its contribution down to
-/// nothing here. Calling this directly with an unfiltered `cells` still
-/// produces a safe (if needlessly expensive) answer — a cell this pass
-/// would clip to nothing on its own is just clipped to nothing instead
-/// of never being decoded — but every real caller goes through
-/// `super::build_query_constraints`, which does both in order.
+/// `cells` should already be whole-cell-filtered, as
+/// `super::build_query_constraints` does: dropping a cell is cheaper than
+/// clipping it away.
 ///
-/// Processed FINEST scale first (a `0`, meaning no recorded scale, sorts
-/// as if coarsest — the same "worst-case, not best-case" call the
-/// unzoned CATZOC fallback elsewhere in this file makes), mirroring
-/// `hazard_indexes_for_bbox`'s own ordering. A per-leg candidate slice is
-/// small — single digits to a few dozen cells, typically one or two
-/// distinct scale tiers — nowhere near the "dozens of edge-tiling cells
-/// in one bbox" scale `clip_to_authority`'s docs measured non-monotonic,
-/// so folding by CELL rather than by ring (one cell's own `Coverage` can
-/// itself be a multi-ring shape) stays well inside the safe regime that
-/// fold pattern exists for.
+/// Finest scale first; `0` (no recorded scale) sorts as coarsest.
 ///
 /// `crop`, when given, restricts every cell's polygons to that world box
-/// ([`CellConstraints::cropped`]) between the clip and the union — this
-/// is [`clipped_parts`] then [`combine_cropped`], split so a search can
-/// crop the one clipped set once per widen attempt.
+/// ([`CellConstraints::cropped`]) between the clip and the union. This is
+/// [`clipped_parts`] then [`combine_cropped`]; a search calls the two itself
+/// to crop one clipped set once per widen attempt.
 pub(crate) fn build_ring_clipped(
     cells: &[&Cell],
     params: &ConstraintParams,
@@ -1114,17 +933,16 @@ pub(crate) fn build_ring_clipped(
     combine_cropped(&clipped_parts(cells, params, source, None), crop, false)
 }
 
-/// [`build_ring_clipped`]'s first half: every cell's parts, clipped
-/// against the coverage of the finer cells before it, in the order
-/// [`combine_cropped`] takes them. `source`'s parts are shared, so a
-/// part the clip changes is a copy.
+/// [`build_ring_clipped`]'s first half: every cell's parts, clipped against
+/// the coverage of the finer cells before it, in the order [`combine_cropped`]
+/// takes them. `source`'s parts are shared, so a part the clip changes is a
+/// copy.
 ///
-/// `within`, when given, must hold every crop the parts will later be
-/// cropped to: a part that gets clipped is cropped to it FIRST
-/// ([`CellConstraints::cropped`], which keeps the uncropped geometry's
-/// union frames), so the clip only sees the polygons the search can
-/// read. A coarse overview cell's whole-chart geometry was most of a
-/// fine search's cost on the Pi. Parts nothing clips stay uncropped.
+/// `within`, when given, must hold every crop the parts will later be cropped
+/// to: a part that gets clipped is cropped to it first
+/// ([`CellConstraints::cropped`], which keeps the uncropped geometry's union
+/// frames), so the clip skips an overview cell's distant geometry. Parts
+/// nothing clips stay uncropped.
 pub(crate) fn clipped_parts(
     cells: &[&Cell],
     params: &ConstraintParams,
@@ -1145,22 +963,19 @@ pub(crate) fn clipped_parts(
         }
     });
 
-    // Every cell's own parts and coverage region are independent: build
-    // them in parallel. Only the clip reads across cells — cell `k`
-    // against the regions of cells `0..k`, in that order — and with every
-    // region already built those clips are independent of each other too.
+    // Each cell's parts and coverage region are independent: build them in
+    // parallel. The clip reads cells `0..k` for cell `k`, and is independent
+    // too once every region is built.
     type Built = (Arc<CellConstraints>, Option<Arc<geo::MultiPolygon<f64>>>);
     let built: Vec<Built> = order
         .par_iter()
         .enumerate()
         .map(|(k, &i)| {
             let part = source.parts(cells[i], params);
-            // A cell's coverage region only ever clips cells LATER in
-            // this order, and only where their extents meet — so skip the
-            // `unary_union` entirely when no later cell overlaps this one.
-            // That always skips the coarsest cell (typically a national
-            // overview whose coverage is hundreds of island patches — the
-            // union that made this pass unaffordable per query).
+            // A cell's coverage region only clips cells later in this order,
+            // and only where their extents meet: skip the `unary_union` when
+            // no later cell overlaps this one. That always skips the coarsest
+            // cell, whose coverage is often hundreds of patches.
             let clips_something = order[k + 1..]
                 .iter()
                 .any(|&j| cells[j].extent.intersects(&cells[i].extent));
@@ -1172,14 +987,8 @@ pub(crate) fn clipped_parts(
             (part, region)
         })
         .collect();
-    // `combine` has no ordering requirement of its own (`build`'s docs:
-    // the only order-sensitive step, `M_QUAL` zone first-match, is
-    // entirely PER-CELL — `quality_zones`/`catzoc_at` never look past
-    // the one cell they were called with) — parts in scale order rather
-    // than `cells`' own input order is exactly as valid an input, and
-    // still a deterministic function of `cells` (a stable sort of a
-    // deterministic key), so the §13.2 byte-identical-repeated-query
-    // guarantee still holds.
+    // `combine` does not depend on order (the `M_QUAL` first-match lookup is
+    // per cell), and a stable sort keeps repeated queries byte-identical.
     built
         .par_iter()
         .enumerate()
@@ -1202,16 +1011,13 @@ pub(crate) fn clipped_parts(
         .collect()
 }
 
-/// [`build_ring_clipped`]'s second half: [`clipped_parts`]' output
-/// cropped to `crop` when given, then [`combine`]d. Cropped AFTER the
-/// §3.2 clip: the clip then sees exactly the uncropped polygons (its own
-/// overlay snaps by their bounds too), and the crop's recorded frames
-/// are the clipped set's, as `combine` on the uncropped set would see
-/// them — so one clipped set cropped to two boxes unions each the same
-/// way inside both.
+/// [`build_ring_clipped`]'s second half: [`clipped_parts`]' output cropped to
+/// `crop` when given, then [`combine`]d. Cropped after the clip, so the
+/// recorded frames are the clipped set's, and one clipped set cropped to two
+/// boxes unions each the same way inside both.
 ///
-/// `lazy_charted_depth` defers the `charted_depth` union to its first
-/// read ([`ArtifactConstraints::charted_depth_rings`]).
+/// `lazy_charted_depth` defers the `charted_depth` union to its first read
+/// ([`ArtifactConstraints::charted_depth_rings`]).
 pub(crate) fn combine_cropped(
     parts: &[Arc<CellConstraints>],
     crop: Option<&geo::Rect<f64>>,
@@ -1265,16 +1071,11 @@ pub(crate) fn depth_band_may_reach(parts: &[Arc<CellConstraints>], rect: &geo::R
 }
 
 /// Every cell's [`CellConstraints`], in `cells`' own order, each clipped
-/// against the coverage of every cell that precedes it in
-/// [`build_ring_clipped`]'s order (finest scale first, ties by index) and
-/// overlaps it — the same rule, applied once over a whole chart set
-/// instead of per corridor. This is the bake's per-cell cache
-/// (`mivnav::build_region`): without it the topology kept an overview
-/// cell's generalised hazards over ground a finer cell charts as water
-/// (the Danish 1:180000 overview draws the whole western Limfjord as
-/// `LNDARE` under a `RIVERS` area), so the band graph was STRICTER than
-/// the fine search it guides and found no connection the fine search
-/// could have followed.
+/// against the coverage of every overlapping cell that precedes it in
+/// [`build_ring_clipped`]'s order (finest scale first, ties by index): the
+/// same rule, applied once over a whole chart set instead of per corridor.
+/// `mivnav::build_region` uses it, so the topology is not stricter than the
+/// fine search it guides.
 pub(crate) fn build_cells_ring_clipped(
     cells: &[&Cell],
     params: &ConstraintParams,
@@ -1322,16 +1123,14 @@ pub(crate) fn build_cells_ring_clipped(
         .collect()
 }
 
-/// One cell's [`CellConstraints`] — the body of what [`build`]'s cell
-/// loop used to do inline, extracted so a caller can cache it.
+/// One cell's [`CellConstraints`], for a caller to cache.
 pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints {
     let mut hard: Vec<geo::Polygon<f64>> = Vec::new();
     let mut depth_avoid: Vec<geo::Polygon<f64>> = Vec::new();
     let mut depth_soft: Vec<geo::Polygon<f64>> = Vec::new();
     let mut depth_band: Vec<geo::Polygon<f64>> = Vec::new();
     let mut charted_depth: Vec<geo::Polygon<f64>> = Vec::new();
-    // Never filled any more (see the `UNSARE` arm) — kept for the
-    // `CellConstraints` field until nothing reads `unsurveyed`.
+    // Always empty, see the `UNSARE` arm.
     let unsurveyed: Vec<geo::Polygon<f64>> = Vec::new();
     let mut coverage: Vec<geo::Polygon<f64>> = Vec::new();
     let mut caution: Vec<geo::Polygon<f64>> = Vec::new();
@@ -1342,16 +1141,10 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
     let mut atba: Vec<geo::Polygon<f64>> = Vec::new();
     let mut check_manually: Vec<geo::Polygon<f64>> = Vec::new();
 
-    // The worst §3.4 horizontal figure ACTUALLY APPLIED in this cell —
-    // both from a declared `M_QUAL` zone's own grade (below) AND from
-    // every hard-blocking feature's own per-feature buffer (tracked
-    // inline in the feature loop, since a feature outside every zone gets
-    // the unzoned U fallback, which is coarser than any single declared
-    // zone and must not be silently dropped just because SOME zone
-    // happens to exist elsewhere in the same corridor — see the bug this
-    // replaced: it used to report only the coarsest ZONED grade, wrongly
-    // picking a fine ladder rung for a corridor whose real hard hazards
-    // sat outside every zone at the much coarser unzoned figure).
+    // The worst horizontal figure applied in this cell: from a declared
+    // `M_QUAL` zone's grade and from every hard feature's own buffer. A
+    // feature outside every zone gets the unzoned U figure, which is coarser
+    // than most declared zones.
     let mut coarsest_horizontal_m: f64 = 0.0;
     let mut finest_scale: u32 = 0;
 
@@ -1376,10 +1169,9 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
 
         for f in &cell.features {
             let acronym = f.acronym.as_str();
-            // Every HARD class shares one buffer computation: the
-            // feature's own zone's CATZOC horizontal figure plus the
-            // caller's fixed lateral margin. Computed lazily per feature
-            // rather than per class, so no class can accidentally skip it.
+            // Every hard class shares one buffer computation: the feature's
+            // own zone's CATZOC horizontal figure plus the caller's lateral
+            // margin.
             let depth_allowance = |f: &Feature| -> CatzocAllowance {
                 match catzoc_at(&zones, feature_centre(f)) {
                     Some(z) => allowance(z, params.catzoc_mode),
@@ -1402,30 +1194,19 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                         push_geometry(f, params.lateral_margin_m + da.horizontal_m, &mut hard);
                     }
                 }
-                // The class family neither `raster` nor `graph` knows
-                // about at all — v3 §3.3's "omitted class".
+                // Structures standing in the water.
                 _ if STRUCTURE_BLOCK_CLASSES.contains(&acronym) => {
                     let da = depth_allowance(f);
                     coarsest_horizontal_m = coarsest_horizontal_m.max(da.horizontal_m);
                     push_geometry(f, params.lateral_margin_m + da.horizontal_m, &mut hard);
                 }
-                // Explicitly navigable — listed so a future reader sees
-                // the omission is deliberate, not an oversight.
+                // Navigable water: listed to show it is left out on purpose.
                 "LOKBSN" => {}
 
-                // ── Unsurveyed area (UNSARE) ──────────────────────────
-                //
-                // NO LONGER a hard block. User decision: "i do not know
-                // what this low certainty is. just avoid all under 2 m"
-                // — an unsurveyed area is governed by its own charted
-                // depth (the `hard` / `depth_avoid` / `depth_soft` tiers
-                // above, from whatever DEPARE covers it), not by the
-                // survey grade. It still feeds the OPTIONAL, default-off
-                // `low_confidence_survey_avoidance_weight` and still
-                // raises `check_manually` for the human. `unsurveyed`
-                // (→ `search`'s `F_UNKNOWN` block) is deliberately NOT
-                // filled here any more — only absent `M_COVR` coverage
-                // reaches that block now.
+                // Unsurveyed area. Not a block: the charted depth under it
+                // decides, through the tiers above. It feeds the optional
+                // `low_confidence_survey_avoidance_weight` and raises
+                // `check_manually`.
                 "UNSARE" => {
                     push_areas(f, 0.0, &mut survey);
                     push_areas(f, 0.0, &mut check_manually);
@@ -1435,32 +1216,21 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                 _ if DEPTH_AREA_CLASSES.contains(&acronym) => {
                     let drval1 = f.attr("drval1").and_then(AttrValue::as_float);
                     let drval2 = f.attr("drval2").and_then(AttrValue::as_float);
-                    // "a chart states a depth here" — any depth, no buffer.
-                    // Gated on EITHER `DRVAL` being present, matching the
-                    // mivnav bake's `field::depth_columns` rule (a real
-                    // `depth_max` iff `d1` or `d2` is set; `(None, None)`
-                    // contributes nothing). Keeping this in step with the
-                    // bake is the whole point of the field: a no-coverage
-                    // cell the band topology calls navigable must be
-                    // grace-eligible in the fine search too, not an
-                    // ungraced `F_UNKNOWN` hard block — and a DRVAL2-only
-                    // DEPARE stamps a `depth_max` in the bake just the same.
+                    // "A chart states a depth here": any depth, no buffer.
+                    // Either `DRVAL` counts, matching the build's
+                    // `field::depth_columns`, so a cell the band topology
+                    // calls navigable is grace-eligible here too.
                     if params.build_charted_depth && (drval1.is_some() || drval2.is_some()) {
                         push_geometry(f, 0.0, &mut charted_depth);
                     }
                     let Some(drval1) = drval1 else {
-                        // Absent DRVAL1 is genuinely common across whole
-                        // charted areas and says nothing about danger —
-                        // treating it as unsafe would make the union
-                        // uselessly conservative. Same call
-                        // `routing::hazards` makes, and deliberately
-                        // UNLIKE the VALSOU/VERCLR rule below.
+                        // Absent DRVAL1 is common across whole charted areas
+                        // and says nothing about danger, unlike a missing
+                        // VALSOU or VERCLR.
                         continue;
                     };
-                    // One CATZOC lookup, reused for both the depth test
-                    // and the buffer — computing it twice (once per use)
-                    // was real, measured double work on busy harbour
-                    // corridors with thousands of depth-gated features.
+                    // One CATZOC lookup for both the depth test and the
+                    // buffer: busy harbours have thousands of these.
                     let da = depth_allowance(f);
                     let eff = da.effective_depth_m(drval1);
                     let buffer = params.lateral_margin_m + da.horizontal_m;
@@ -1480,10 +1250,8 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                                 push_geometry(f, buffer, &mut hard);
                             }
                         }
-                        // A soft "prefer deeper" zone must NOT coarsen the
-                        // corridor grid — only a hard hazard does (matches
-                        // pre-tier behaviour: a 3 m DEPARE at `required`
-                        // 2 m never touched `coarsest_horizontal_m`).
+                        // A soft "prefer deeper" zone must not coarsen the
+                        // corridor grid; only a hard hazard does.
                         DepthTier::Avoid => push_geometry(f, buffer, &mut depth_avoid),
                         DepthTier::Soft => push_geometry(f, buffer, &mut depth_soft),
                         DepthTier::None => {}
@@ -1523,7 +1291,7 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                     let da = depth_allowance(f);
                     let valsou = f.attr("VALSOU").and_then(AttrValue::as_float);
                     let blocked = match valsou {
-                        // Absence is not evidence of safety (§3.3).
+                        // Absence is not evidence of safety.
                         None => true,
                         Some(v) => too_shallow(da.effective_depth_m(v), params.required_depth_m),
                     } || (acronym == "OBSTRN" && is_foul_obstruction(f));
@@ -1547,12 +1315,9 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                         continue;
                     }
                     if acronym == "BRIDGE" && is_openable_bridge(f) {
-                        // Not a hard block: a real opening can be
-                        // requested, but this router cannot confirm one is
-                        // available. Same "check manually" tier
-                        // `routing::hazards::build_openable_bridge_union`
-                        // established — unbuffered, it is a flag on the
-                        // structure, not a hazard needing clearance.
+                        // Not a hard block: whether an opening is available is
+                        // unknown here. Unbuffered, because it is a flag on
+                        // the structure.
                         push_geometry(f, 0.0, &mut check_manually);
                     } else {
                         let da = depth_allowance(f);
@@ -1577,24 +1342,19 @@ pub fn build_one_cell(cell: &Cell, params: &ConstraintParams) -> CellConstraints
                     } else if codes.contains(&RESTRN_AREA_TO_BE_AVOIDED) {
                         push_soft_avoid_geometry(f, &mut atba);
                     } else if acronym != "MIPARE" && restricts_passage(f) {
-                        // Includes RESTRN-absent — see
-                        // `routing::hazards::entry_prohibited`'s own docs
-                        // for why absence resolves to soft-avoid rather
-                        // than to either extreme.
+                        // Includes RESTRN-absent, see
+                        // `routing::hazards::entry_prohibited`.
                         debug_assert!(!entry_prohibited(f));
                         push_soft_avoid_geometry(f, &mut caution);
                     }
-                    // Else only non-passage restrictions (no anchoring,
-                    // no fishing, …), or a military practice / firing
-                    // area with no entry rule — routed straight through
-                    // (user decision 2026-11-22: "just dont check firing
-                    // areas at all"). Nothing for a transit to avoid.
+                    // Else only restrictions that do not touch passage (no
+                    // anchoring, no fishing, …), or a military practice /
+                    // firing area with no entry rule: routed straight through.
                 }
                 _ if RESTRICTED_ENTRY_CLASSES.contains(&acronym) => {
-                    // AREAS are soft (user 2026-11-23): Danish charts lay a
-                    // ~5 km `FSHFAC` pound-net belt along the coast that
-                    // closes the Hals Barre fairway; nets charted as
-                    // points/lines stay hard.
+                    // Areas are soft: some charts lay a kilometres-wide
+                    // `FSHFAC` belt of pound nets along the coast, across
+                    // fairways. Nets charted as points/lines stay hard.
                     let is_area = matches!(f.geometry, Some(Geometry::Areas(_)));
                     if params.allow_restricted_entry || is_area {
                         push_soft_avoid_geometry(f, &mut caution);
@@ -1671,12 +1431,9 @@ fn depth_tier(eff: f64, p: &ConstraintParams) -> DepthTier {
     }
 }
 
-/// Union each [`CellConstraints`] ring type across `parts` and assemble
-/// the finished [`ArtifactConstraints`] — the tail [`build`]'s cell loop
-/// used to do inline. `catzoc_horizontal_m` is the `max` of every part's
-/// own (folded over both its M_QUAL zones and its hard features,
-/// including the unzoned U fallback); `compilation_scale` is the
-/// numerically smallest nonzero.
+/// Union each [`CellConstraints`] ring type across `parts` and assemble the
+/// finished [`ArtifactConstraints`]. `catzoc_horizontal_m` is the `max` of the
+/// parts' own; `compilation_scale` is the numerically smallest nonzero.
 pub fn combine<'a>(parts: impl IntoIterator<Item = &'a CellConstraints>) -> ArtifactConstraints {
     combine_with(parts, false)
 }
@@ -1724,9 +1481,8 @@ fn combine_with<'a>(
         })
     });
 
-    // The 14 unions are independent; run them side by side (nested
-    // inside the bake's own `rayon` frontier, too — work-stealing keeps
-    // that from oversubscribing).
+    // The unions are independent; run them side by side. Nesting inside the
+    // build's own `rayon` work is fine.
     use rayon::prelude::*;
     let rings: Vec<Vec<Vec<WorldXy>>> = Vec::from(classes)
         .into_par_iter()
@@ -1758,10 +1514,8 @@ fn combine_with<'a>(
     }
 }
 
-/// Union `polys` and flatten to [`ArtifactConstraints`]' ring convention —
-/// reusing `routing::hazards::finish_union` (the round-then-reunion pass
-/// whose own docs record the real non-monotonic-connectivity bug it
-/// exists to prevent) rather than a second, subtly different flattener.
+/// Union `polys` and flatten to [`ArtifactConstraints`]' ring convention, with
+/// `routing::hazards::finish_union`.
 ///
 /// `frame`: union on that grid instead of the input's own (see
 /// `finish_union_framed`) — set when `polys` was cropped.
@@ -1800,12 +1554,9 @@ impl ArtifactConstraints {
     }
 }
 
-/// Every `M_COVR` `CATCOV=1` area of `cell`, minus its `CATCOV=2` areas —
-/// via `coverage::cell_coverage`, the SAME function the tile-serving path
-/// already resolves coverage with, so "where does this chart actually
-/// chart" cannot mean two different things in two subsystems. A cell that
-/// declares no positive coverage at all falls back to its own declared
-/// extent rectangle, which is exactly what `read_header`'s own callers do.
+/// Every `M_COVR` `CATCOV=1` area of `cell`, minus its `CATCOV=2` areas, via
+/// the same `coverage::cell_coverage` the tiles use. A cell that declares no
+/// positive coverage falls back to its own extent rectangle.
 fn push_cell_coverage(cell: &Cell, out: &mut Vec<geo::Polygon<f64>>) {
     if let Some(cov) = crate::coverage::cell_coverage(cell) {
         for ring in &cov.rings {
@@ -1857,14 +1608,11 @@ fn quality_zones(cell: &Cell) -> Vec<QualityZone> {
 }
 
 /// The `CATZOC` of the first zone containing `p`, in cell/feature order.
-/// `None` when `p` is in no zone at all — which [`super::catzoc`] treats
-/// as `U`, NOT as "no allowance".
+/// `None` when `p` is in no zone at all, which [`super::catzoc`] treats as
+/// `U`, not as "no allowance".
 ///
-/// Deliberately first-match rather than worst-match: `M_QUAL` zones
-/// tile a cell without overlapping in practice, feature order is stable
-/// across runs (it is the decode order), and a worst-of-all-overlapping
-/// rule would silently make one stray zone's grade infect its neighbours.
-/// Each zone's own bbox pre-filters the ring test.
+/// First match, not worst match: zones do not overlap in practice, and one
+/// stray zone's grade should not infect its neighbours.
 fn catzoc_at(zones: &[QualityZone], p: WorldXy) -> Option<Option<i64>> {
     for z in zones {
         if !z.extent.contains(p.x, p.y) {
@@ -1897,15 +1645,9 @@ pub(crate) fn slcons_blocks(f: &Feature) -> bool {
     }
 }
 
-// `is_openable_bridge` is `routing::hazards::is_openable_bridge`, imported
-// above — the exact CATBRG-list-attribute logic commit `28dda296` fixed
-// live, shared rather than re-forked so a future S-57 quirk fix in one
-// algorithm can't silently miss the other.
-
-/// Is `f` (assumed `OBSTRN`) a foul area/ground — blocked regardless of
-/// depth? `CATOBS` is catalogued single-valued, but a producer that
-/// encodes it as a one-element list must not silently read as absent, so
-/// both accessors are tried (the exact shape of the `CATBRG` bug).
+/// Is `f` (assumed `OBSTRN`) a foul area/ground, blocked regardless of depth?
+/// `CATOBS` is catalogued single-valued, but a producer may encode it as a
+/// one-element list, so both accessors are tried.
 pub(crate) fn is_foul_obstruction(f: &Feature) -> bool {
     let Some(v) = f.attr("CATOBS") else {
         return false;
@@ -1918,16 +1660,8 @@ pub(crate) fn is_foul_obstruction(f: &Feature) -> bool {
 }
 
 /// Every sounding of `f` (a `SOUNDG` 3D multipoint) whose CATZOC-adjusted
-/// depth fails `required_depth_m`, as its own buffered point hazard.
-///
-/// v3 §3.3 lists `SOUNDG` as a depth CONTRIBUTOR ("often the only depth
-/// data between contours inside a channel") feeding a per-cell
-/// `depth_min` — which needs the artifact's raster. Without it, the
-/// honest MVP reading is the one that survives into the same ring union
-/// everything else uses: a sounding shallower than the boat needs is a
-/// point hazard, buffered by [`SOUNDING_HAZARD_RADIUS_M`] plus whatever
-/// CATZOC/margin buffer its neighbourhood already carries. No existing
-/// algorithm in this crate reads `SOUNDG` for hazard purposes at all.
+/// depth fails `required_depth_m`, as its own point hazard, buffered by
+/// [`SOUNDING_HAZARD_RADIUS_M`] plus the CATZOC/margin buffer.
 fn push_shallow_soundings(
     f: &Feature,
     allow: CatzocAllowance,
@@ -1951,9 +1685,9 @@ fn push_shallow_soundings(
     }
 }
 
-/// [`push_shallow_soundings`] for a depth-tier BAND: soundings whose
-/// CATZOC-adjusted depth is in `[lo_m, hi_m)` (`hi_m` exclusive so a
-/// sounding is only ever in one tier).
+/// [`push_shallow_soundings`] for a depth-tier band: soundings whose
+/// CATZOC-adjusted depth is in `[lo_m, hi_m)` (`hi_m` exclusive so a sounding
+/// is only ever in one tier).
 fn push_soundings_between(
     f: &Feature,
     allow: CatzocAllowance,
@@ -1979,16 +1713,12 @@ fn push_soundings_between(
     }
 }
 
-/// Push `f`'s geometry — point, line, multipoint or area — buffered
-/// outward by `buffer_m` real ground metres at its own latitude.
+/// Push `f`'s geometry (point, line, multipoint or area) buffered outward by
+/// `buffer_m` ground metres at its own latitude.
 ///
-/// Copy-adapted from `routing::hazards::push_hazard_geometry` (private
-/// there) rather than shared, because the buffer distance here is a
-/// PER-FEATURE quantity (its own CATZOC zone's) rather than one
-/// request-wide `margin_m`, and because that function has no
-/// `MultiPoint` arm. Same `MIN_HAZARD_RADIUS_WORLD` floor for
-/// point/line geometry, same reason: a bare point must become a real
-/// polygon or it silently vanishes from the union.
+/// Like `routing::hazards::push_hazard_geometry`, but the buffer differs per
+/// feature and there is a `MultiPoint` arm. Points and lines get at least
+/// [`MIN_HAZARD_RADIUS_WORLD`], or they would vanish from the union.
 pub(crate) fn push_geometry(f: &Feature, buffer_m: f64, out: &mut Vec<geo::Polygon<f64>>) {
     let centre = feature_centre(f);
     let r = radius_world_units(centre, buffer_m);
@@ -2060,10 +1790,7 @@ pub(crate) mod fixtures {
         }
     }
 
-    /// A square ring `half_side_m` from centre to edge, NOT repeat-closed
-    /// (`Polygon::outer`'s own convention here) — mirrors `hazards.rs`'s
-    /// own test helper, deliberately duplicated rather than shared, the
-    /// same call every other per-module test helper in this crate makes.
+    /// A square ring `half_side_m` from centre to edge, not repeat-closed.
     pub(crate) fn square(lat: f64, lon: f64, half_side_m: f64) -> Vec<WorldXy> {
         let dlat = half_side_m / 111_320.0;
         let dlon = half_side_m / (111_320.0 * lat.to_radians().cos());
@@ -2148,8 +1875,8 @@ pub(crate) mod fixtures {
         )
     }
 
-    /// A full-cell `M_COVR` `CATCOV=1` square, so a synthetic cell makes
-    /// a real coverage statement instead of falling back to its extent.
+    /// A full-cell `M_COVR` `CATCOV=1` square, so a synthetic cell makes a
+    /// coverage statement instead of falling back to its extent.
     pub(crate) fn coverage(lat: f64, lon: f64, half_side_m: f64) -> Feature {
         attributed_area(
             "M_COVR",
@@ -2179,8 +1906,7 @@ pub(crate) mod fixtures {
             lateral_margin_m: 0.0,
             catzoc_mode: CatzocMode::Off,
             allow_restricted_entry: false,
-            // On by default for the routing-artifact fixtures — this is
-            // the fine-search path, and several tests assert on it.
+            // The fine-search path, and several tests assert on it.
             build_charted_depth: true,
             split_depth_band: false,
         }
@@ -2308,9 +2034,9 @@ mod tests {
         ]
     }
 
-    /// `build_ring_clipped` as it was before it went parallel: one cell
-    /// at a time in scale order, each clipped by the regions before it,
-    /// then one class union after another.
+    /// A serial reference for `build_ring_clipped`: one cell at a time in
+    /// scale order, each clipped by the regions before it, then one class
+    /// union after another.
     fn serial_ring_clipped(cells: &[&Cell], p: &ConstraintParams) -> ArtifactConstraints {
         let mut order: Vec<usize> = (0..cells.len()).collect();
         order.sort_by_key(|&i| match cells[i].meta.compilation_scale {
@@ -2484,9 +2210,9 @@ mod tests {
 
     #[test]
     fn clipping_drops_the_seam_strip_two_abutting_finer_regions_leave() {
-        // Aggersund: two 1:22000 cells meet on lat 57.0, and the
-        // overview's land clipped by each in turn left a strip along the
-        // seam that rasterized as a wall across the channel.
+        // Two finer cells that meet on one latitude: the overview's land,
+        // clipped by each in turn, leaves a strip along the seam that must not
+        // become a wall across the channel.
         let mut polys = vec![rect(0.0, 0.0, 1000.0, 1000.0)];
         let below = geo::MultiPolygon::new(vec![rect(-10.0, -10.0, 1010.0, 500.0)]);
         let above = geo::MultiPolygon::new(vec![rect(-10.0, 500.5, 1010.0, 1010.0)]);
@@ -2513,16 +2239,15 @@ mod tests {
         build(&[&c], &p)
     }
 
-    /// The invariant `mivnav::build_region`'s per-cell constraint cache
-    /// relies on: `build(cells)` == `combine(cells.map(build_one_cell))`,
-    /// byte for byte, over a scenario that touches every accumulator and
-    /// both scalars (a hard structure, an M_QUAL grade that buffers it,
-    /// a soft TSS area, and cells of differing scale).
+    /// What `mivnav::build_region`'s per-cell cache relies on: `build(cells)`
+    /// == `combine(cells.map(build_one_cell))`, byte for byte, over a scenario
+    /// that touches every accumulator and both scalars (a hard structure, an
+    /// M_QUAL grade that buffers it, a soft TSS area, and cells of differing
+    /// scale).
     #[test]
     fn build_equals_the_combine_of_its_per_cell_parts() {
-        // `Full` so the CATZOC horizontal buffer is actually applied and
-        // the `catzoc_horizontal_m` scalar is a real, non-zero value the
-        // equality has to reproduce.
+        // `Full`, so the CATZOC buffer is applied and `catzoc_horizontal_m` is
+        // non-zero.
         let p = ConstraintParams {
             catzoc_mode: CatzocMode::Full,
             ..params(2.0)
@@ -2568,7 +2293,7 @@ mod tests {
         rings_contain(&c.charted_depth, lat_lon_to_world(lat, lon))
     }
 
-    /// [`params`] with the §6 soft-depth tiers switched on.
+    /// [`params`] with the soft-depth tiers switched on.
     fn tiered_params(required: f64, avoid: f64, soft: f64) -> ConstraintParams {
         ConstraintParams {
             avoid_depth_m: avoid,
@@ -2598,16 +2323,13 @@ mod tests {
         assert_eq!(tiers(&at_limit(6.0)), (false, false, false));
     }
 
-    // ── the construction family (§3.3's "omitted class") ──────────────
+    // ── the construction family ───────────────────────────────────────
 
     #[test]
     fn every_construction_class_v3_lists_is_a_hard_block() {
         for class in STRUCTURE_BLOCK_CLASSES {
             let c = built(vec![area(class, LAT, LON, 200.0)], params(2.0));
-            assert!(
-                hard_at(&c, LAT, LON),
-                "{class} must hard-block — none of the existing algorithms handle it"
-            );
+            assert!(hard_at(&c, LAT, LON), "{class} must hard-block");
         }
     }
 
@@ -2624,7 +2346,7 @@ mod tests {
         let c = built(vec![area("LOKBSN", LAT, LON, 200.0)], params(2.0));
         assert!(
             c.hard.is_empty(),
-            "LOKBSN is explicitly NOT blocking (§3.3): {:?}",
+            "LOKBSN is not blocking: {:?}",
             c.hard.len()
         );
     }
@@ -2632,7 +2354,7 @@ mod tests {
     #[test]
     fn a_gate_is_a_plain_block_in_this_mvp() {
         let c = built(vec![area("GATCON", LAT, LON, 200.0)], params(2.0));
-        assert!(hard_at(&c, LAT, LON), "no transition modelling (§11) yet");
+        assert!(hard_at(&c, LAT, LON), "a gate blocks");
     }
 
     #[test]
@@ -2670,9 +2392,7 @@ mod tests {
 
     #[test]
     fn a_wide_band_is_gated_by_drval1_not_drval2() {
-        // The exact bug commit fa6fbb3e fixed in the other algorithm: a
-        // real 0-10m Danish band, sailed through by a 2.3m-draft route
-        // when only the DEEP edge was consulted.
+        // The shallow edge gates: a 0-10 m band is unsafe for a 2.3 m draft.
         let wide = attributed_area(
             "DEPARE",
             LAT,
@@ -2705,7 +2425,6 @@ mod tests {
 
     #[test]
     fn a_shallow_sounding_becomes_its_own_point_hazard() {
-        // No existing algorithm reads SOUNDG for hazard purposes at all.
         let c = built(vec![soundg(LAT, LON, &[1.2])], params(2.0));
         assert!(
             hard_at(&c, LAT, LON),
@@ -2731,7 +2450,7 @@ mod tests {
         );
     }
 
-    // ── §6 charted-depth soft tiers ───────────────────────────────────
+    // ── charted-depth soft tiers ──────────────────────────────────────
 
     fn depare(lat: f64, lon: f64, half: f64, drval1: f64) -> Feature {
         attributed_area(
@@ -2748,14 +2467,10 @@ mod tests {
 
     #[test]
     fn a_drval2_only_depare_still_lands_in_charted_depth() {
-        // The mivnav bake's `field::depth_columns` stamps a real
-        // `depth_max` for a DEPARE carrying only DRVAL2 (its `(None,
-        // Some(b))` arm), so the band topology can call an
-        // outside-`M_COVR` cell over it navigable. `build_one_cell` must
-        // add the same polygon to `charted_depth` — gated on EITHER
-        // DRVAL, not DRVAL1 alone — or the fine search leaves that cell an
-        // ungraced `F_UNKNOWN` block and the coarse route it accelerates
-        // has no fine counterpart.
+        // The build's `field::depth_columns` stamps a `depth_max` for a DEPARE
+        // carrying only DRVAL2, so the band topology can call a cell outside
+        // `M_COVR` navigable. `charted_depth` must hold the same polygon, or
+        // the coarse route has no fine counterpart.
         let deep_edge_only = attributed_area(
             "DEPARE",
             LAT,
@@ -2775,9 +2490,8 @@ mod tests {
 
     #[test]
     fn a_depare_with_no_drval_at_all_contributes_no_charted_depth() {
-        // `(None, None)` — the bake's `depth_columns` `continue`s on it,
-        // so `charted_depth` must skip it too: no false "a depth is
-        // charted here" for a cell the band topology also leaves blocked.
+        // Neither DRVAL: `depth_columns` skips it, so `charted_depth` must
+        // too.
         let bare = attributed_area("DEPARE", LAT, LON, 200.0, &[]);
         let c = built(vec![bare], tiered_params(2.0, 4.0, 6.0));
         assert!(!charted_at(&c, LAT, LON));
@@ -2836,7 +2550,7 @@ mod tests {
 
     #[test]
     fn the_tiers_are_off_when_the_thresholds_are_zero() {
-        // Every pre-existing caller passes 0.0 — the exact old behaviour.
+        // `0.0` thresholds: no tiers.
         let c = built(vec![depare(LAT, LON, 200.0, 3.0)], params(2.0));
         assert!(c.hard.is_empty() && c.depth_avoid.is_empty() && c.depth_soft.is_empty());
     }
@@ -2956,8 +2670,7 @@ mod tests {
     fn an_openable_bridge_is_check_manually_not_a_hard_block() {
         let mut p = params(2.0);
         p.required_air_draft_m = 18.0;
-        // `StrList`, exactly the shape the real Danish chart carries and
-        // the shape the `as_int` bug (commit 28dda296) silently missed.
+        // `StrList` is how a chart encodes it, even for a single value.
         let c = built(
             vec![point(
                 "BRIDGE",
@@ -3015,7 +2728,7 @@ mod tests {
         p.allow_restricted_entry = true;
         assert!(
             hard_at(&built(vec![f()], p), LAT, LON),
-            "entry PROHIBITED has no override (§3.3)"
+            "entry prohibited has no override"
         );
     }
 
@@ -3032,7 +2745,7 @@ mod tests {
         };
         assert!(
             hard_at(&built(vec![f()], params(2.0)), LAT, LON),
-            "neither existing algorithm implements RESTRN=8 at all"
+            "RESTRN=8 must block by default"
         );
         let mut p = params(2.0);
         p.allow_restricted_entry = true;
@@ -3157,16 +2870,13 @@ mod tests {
 
     #[test]
     fn unsare_no_longer_blocks_it_is_governed_by_charted_depth() {
-        // User decision — "i do not know what this low certainty is, just
-        // avoid all under 2 m". A bare UNSARE area (no depth stated) is
-        // NOT a constraint any more: not `hard`, and no longer in
-        // `unsurveyed` (→ `search`'s `F_UNKNOWN` block). It still feeds
-        // the optional `survey` weight and the `check_manually` flag.
+        // A bare UNSARE (no depth stated) is no hard constraint. It feeds the
+        // optional `survey` weight and the `check_manually` flag.
         let c = built(vec![area("UNSARE", LAT, LON, 200.0)], params(2.0));
         assert!(c.hard.is_empty(), "UNSARE is not a hard block");
         assert!(
             c.unsurveyed.is_empty(),
-            "UNSARE no longer reaches the F_UNKNOWN block — depth governs it now"
+            "UNSARE must not reach the F_UNKNOWN block: depth governs it"
         );
         assert!(rings_contain(&c.check_manually, lat_lon_to_world(LAT, LON)));
         assert!(rings_contain(&c.survey, lat_lon_to_world(LAT, LON)));
@@ -3226,7 +2936,7 @@ mod tests {
             width(&half),
             width(&full)
         );
-        // 100m half-side + 50m buffer: a point 130m out is now unsafe.
+        // 100 m half-side + 50 m buffer: a point 130 m out is now unsafe.
         assert!(!hard_at(&off, LAT, LON + 0.00204));
         assert!(hard_at(&full, LAT, LON + 0.00204));
     }
@@ -3287,7 +2997,7 @@ mod tests {
             !hard_at(&c, LAT, LON + 0.0016), // ~100m east
             "an A1-zone wreck must not carry C's 500m buffer"
         );
-        // The reported ladder input is still the COARSEST zone present.
+        // The reported ladder input is still the coarsest zone present.
         assert_eq!(c.catzoc_horizontal_m, 500.0);
     }
 
@@ -3299,16 +3009,10 @@ mod tests {
         assert_eq!(c.catzoc_horizontal_m, 1000.0);
     }
 
-    /// The bug this guards against: a corridor with ONE small declared
-    /// M_QUAL zone (A1, 5m) plus a hard hazard sitting OUTSIDE that zone
-    /// (so it gets the much larger unzoned D/U fallback, 1000m at
-    /// `Full`) must report the LARGER figure — not just the coarsest
-    /// grade among the zones that happen to exist. Reporting only 5m
-    /// here would size the resolution ladder for a 5m buffer while a
-    /// real hazard is actually buffered by 1000m: exactly the
-    /// "incoherent" case this module's own docs warn about, and it used
-    /// to happen for any corridor with partial M_QUAL coverage — the
-    /// normal case, not an edge case.
+    /// A corridor with one small declared M_QUAL zone (A1, 5 m) plus a hard
+    /// hazard outside that zone (which gets the unzoned figure, 1000 m at
+    /// `Full`) must report the larger one. 5 m would pick a fine ladder rung
+    /// for a hazard that is really buffered by 1000 m.
     #[test]
     fn an_unzoned_hazard_outside_a_small_zone_still_widens_the_reported_figure() {
         let mut p = params(2.0);
@@ -3317,9 +3021,8 @@ mod tests {
             vec![
                 // A tiny A1 zone (5m) nowhere near the hazard below.
                 m_qual(LAT, LON, 50.0, 1),
-                // A wreck far outside that zone: falls back to unzoned
-                // U (1000m at Full), which is coarser than the zone's
-                // own 5m grade.
+                // A wreck far outside that zone: falls back to unzoned U (1000
+                // m at Full).
                 point(
                     "UWTROC",
                     LAT,

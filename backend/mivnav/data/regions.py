@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The built-in "All charts" region: the area of every installed, enabled
-chart set. Computed from the live stores each time it is asked for and never
-stored, so a chart installed today is covered by the next dataset update.
-See docs/architecture/config-model.md ("All charts")."""
+"""The built-in "All charts" region: the area of every installed, enabled chart set.
+Computed from the live stores each time it is asked for and never stored, so a chart
+installed today is covered by the next dataset update.
+"""
 
 from __future__ import annotations
 
@@ -49,5 +49,5 @@ def all_charts_region(bounds: Iterable[Sequence[float]]) -> Region | None:
             BBox(min_lon=w, min_lat=s, max_lon=e, max_lat=n) for w, s, e, n in boxes
         ),
     )
-    # The reserved id is deliberately one `Region` validation rejects.
+    # A reserved id that `Region` validation rejects for ordinary regions.
     return region.model_copy(update={"id": ALL_CHARTS_REGION_ID})

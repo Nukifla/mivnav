@@ -1,10 +1,10 @@
 /**
- * The route info provider (#RT-INFO): it answers a plain tap on the DRAWN route
- * line from its OWN layer only (via the C5 `scopedQuery` guard, scoped to
- * `ROUTE_LINE_LAYER`), builds a card with the route's name/length
- * (+ what is left of it while following) and its stops, and its "Edit"
- * action opens the route planner's editor on the route (when one is registered). Driven against a
- * `queryRenderedFeatures`-shaped double, like poi/provider.test.ts.
+ * The route info provider: it answers a plain tap on the drawn route line from
+ * its own layer only (via the `scopedQuery` guard), builds a card with the
+ * route's name/length (and what is left of it while following) and its stops,
+ * and its "Edit" action opens the route planner's editor on the route (when
+ * one is registered). Driven against a `queryRenderedFeatures`-shaped double,
+ * like poi/provider.test.ts.
  */
 
 import { describe, expect, test } from "bun:test";

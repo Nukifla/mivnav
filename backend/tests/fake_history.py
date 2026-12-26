@@ -1,37 +1,26 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """A SignalK History API, faked, on a real loopback port.
 
-Real HTTP, for the same reason :mod:`tests.fake_autopilot` and
-:mod:`tests.fake_signalk` use real sockets: what can actually be wrong here
-is the *request* — the path, the query parameters, the bearer header — and
-a mock at the client's seam would assert our own beliefs back at us. This
-serves the route over TCP and records exactly what arrived.
+Real HTTP, for the same reason :mod:`tests.fake_autopilot` and :mod:`tests.fake_signalk`
+use real sockets: what can be wrong is the *request* — the path, the query parameters,
+the bearer header — so this serves the route over TCP and records what arrived.
 
-**How faithful, and to what.** Transcribed from signalk-server's own
-published sources rather than a live box (see
-:mod:`mivnav.features.track.client` for why there was none, and for the
-file references). Specifically it reproduces:
+Transcribed from signalk-server's published sources (file references in
+:mod:`mivnav.features.track.client`). It reproduces:
 
 - the mount path ``/signalk/v2/api/history`` and the ``/values`` route;
-- the ``ValuesResponse`` envelope ``{context, range: {from, to}, values:
-  [{path, method}], data: [[timestamp, …]]}``, with ``null`` for a bucket
-  with no data;
-- **501** ``{"error": "No history api provider configured"}`` when no
-  provider is registered — the plain-box case, and the one this fake
-  exists to make testable;
+- the ``ValuesResponse`` envelope ``{context, range: {from, to}, values: [{path,
+  method}], data: [[timestamp, …]]}``, with ``null`` for a bucket with no data;
+- **501** ``{"error": "No history api provider configured"}`` when no provider is
+  registered;
 - **400** ``{"error": "Validation errors: …"}`` for a bad query;
-- ``GET …/_providers`` → ``{id: {isDefault}}``, and a ``provider`` query
-  parameter answered from that provider — **400** ``Requested provider not
-  found! (id)`` for an unregistered one (all measured on signalk-server
-  2.34, 2026-10-28).
+- ``GET …/_providers`` → ``{id: {isDefault}}``, and a ``provider`` query parameter
+  answered from that provider — **400** ``Requested provider not found! (id)`` for an
+  unregistered one (as signalk-server 2.34 answers).
 
-Where it is not faithful: it does not aggregate, so ``resolution`` is
-recorded rather than applied, it ignores ``from``/``to`` (the client
-filters to its window itself, so every row is in play), and it stores
-whatever fixes a test hands it.
-It is a conversational double for our client — the wire is the only thing
-it is authoritative about, which is the only thing the client knows.
-"""
+It does not aggregate, so ``resolution`` is recorded rather than applied; it ignores
+``from``/``to`` (the client filters to its window itself); and it stores whatever fixes
+a test hands it. """
 
 from __future__ import annotations
 
@@ -52,8 +41,7 @@ class FakeHistory:
     def __init__(self, token: str | None = TOKEN) -> None:
         #: None = the server has security off entirely (reads need no token).
         self.token = token
-        #: True = a history plugin is registered. False reproduces the plain
-        #: box: every query answers 501.
+        #: True = a history plugin is registered. False: every query answers 501.
         self.has_provider = True
         #: The rows this fake returns, verbatim, as `data`. Rows are
         #: ``[timestamp, value]`` and a test may put anything in `value` —

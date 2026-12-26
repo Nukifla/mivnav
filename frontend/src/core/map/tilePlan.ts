@@ -1,6 +1,5 @@
 // Which tiles to load before anyone asks for them. Pure: camera in, tile list
 // out, most wanted first. tileAhead.ts feeds it and does the loading.
-// See docs/architecture/smooth-map.md.
 
 /** World coordinates: 0..1 across the map, x west→east, y north→south. */
 export interface View {
@@ -26,7 +25,9 @@ export interface TileRef {
 
 /** How far ahead a moving chart is loaded: a cold tile takes about this long. */
 export const LEAD_S = 0.6;
-/** Slower than this many CSS px/s (following the boat) counts as standing still. */
+/**
+ * Slower than this many CSS px/s (following own ship) counts as standing still.
+ */
 export const STILL_PX_S = 60;
 const STILL_ZOOM_S = 0.15;
 /** MapLibre draws a vector tile this many CSS px wide at its own zoom. */

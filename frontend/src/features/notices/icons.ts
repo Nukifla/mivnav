@@ -1,20 +1,15 @@
-// Notice map icons (efs.md §2.4): one glyph per subject class `cls`, drawn
-// inside a round badge whose RING and glyph take the family colour (NW
-// red-orange, T/P magenta, permanent violet, firing red, quiet firing area
-// grey), plus a small sub-type badge (`sub`: missing / established / unlit …)
-// at the top-right — the sub changes the badge, never the colour.
+// Notice map icons: one glyph per subject class `cls`, drawn inside a round
+// badge whose ring and glyph take the family colour (NW red-orange, T/P
+// magenta, permanent violet, firing red, quiet firing area grey), plus a small
+// sub-type badge (`sub`: missing / established / unlit …) at the top-right.
 //
-// Same pipeline as `features/poi/icons.ts`: Lucide `iconNode`s rebuilt as a
-// Path2D and stroked onto a canvas at `RATIO` 2, registered as palette-named
-// images so a palette switch is an `icon-image` expression swap. UNLIKE POI,
-// images are registered per palette ON DEMAND (`ensureNoticeImages(map,
-// palette)` from the overlay's ensure AND paint), not for all palettes up
-// front: classes × colours × palettes is ~2300 images here (POI is ~500),
-// ~18 MB of sprite for 15 palettes nobody is looking at. One palette is 144
-// small images, drawn in a few ms on the switch.
+// Same pipeline as `features/poi/icons.ts`, except that images are registered
+// per palette on demand (`ensureNoticeImages(map, palette)` from the overlay's
+// ensure and paint): classes × colours × palettes is ~2300 images, ~18 MB of
+// sprite; one palette is 144 small ones.
 //
 // GLYPH SOURCE: path data inlined from Lucide (`lucide-solid` 1.24, ISC,
-// https://lucide.dev) — lightbulb, arrow-down-to-line, construction, radar,
+// https://lucide.dev): lightbulb, arrow-down-to-line, construction, radar,
 // shovel, cable, fish, crosshair (circle shrunk to fit the badge),
 // shield-alert, waves-horizontal, radio-off; buoy, beacon, wreck, bridge and
 // drifting are composed here from Lucide-style strokes (Lucide has no buoy).

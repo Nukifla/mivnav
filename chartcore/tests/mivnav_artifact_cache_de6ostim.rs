@@ -1,29 +1,18 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! `chartcore::mivnav::artifact_cache` against a real published `.mivnav`.
+//! `chartcore::mivnav::artifact_cache` against a real published `.mivnav`, on the
+//! DE6OSTIM cell:
 //!
-//! The served `"mivnav"` path opened the artifact with a full owned
-//! `std::fs::read` + `load_region` + `load_band` on **every**
-//! `/routing/plan` request — ~2 s and ~6 GB resident per request at
-//! national scale (`MIVNAV_ARTIFACT_TODO.md`). `artifact_cache::get`
-//! keys one opened artifact on `(path, identity)` so the read and the
-//! decode happen once per `(path, sequence)`, not once per request.
-//!
-//! What this file proves on the real DE6OSTIM cell:
-//!
-//! 1. a second `get` of the same key is a HIT — same `Arc`, no file read;
+//! 1. a second `get` of the same key is a hit: same `Arc`, no file read;
 //! 2. the band decode inside `OpenArtifact` is cached the same way;
-//! 3. the topology route computed off the CACHED region + band is
-//!    byte-identical (every hop, every millimetre) to one computed off a
-//!    fresh `load_region`/`load_band` of the same file — the cache is a
-//!    pure accelerator, it changes no answer;
+//! 3. a topology route off the cached region and band is identical to one off a fresh
+//!    `load_region`/`load_band`;
 //! 4. a bumped chart-set sequence is a fresh read, never the stale entry;
-//! 5. a stale identity is refused with the same wording the direct path
-//!    used, and is never cached.
+//! 5. a stale identity is refused and never cached.
 //!
-//! The process-global cache is shared by every test in this binary, so
-//! each test takes [`SERIAL`] and calls `clear()` first.
+//! The process-global cache is shared by every test in this binary, so each test takes
+//! [`SERIAL`] and calls `clear()` first.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -152,7 +141,7 @@ fn the_band_cache_evicts_the_oldest_one_at_a_time_never_wholesale() {
         kept.push((bi, art.band(bi).expect("band decodes")));
     }
 
-    // The still-resident bands come back as the SAME Arc (no re-decode).
+    // The still-resident bands come back as the same Arc (no re-decode).
     for (bi, arc) in &kept {
         let again = art.band(*bi).expect("still cached");
         assert!(
@@ -267,7 +256,7 @@ fn a_stale_identity_is_refused_with_the_direct_paths_wording_and_not_cached() {
     let err = artifact_cache::get(&path, newer, None).expect_err("a newer sequence is stale");
     assert!(
         err.contains("stale") || err.contains("sequence"),
-        "expected §19 staleness wording, got: {err}"
+        "expected staleness wording, got: {err}"
     );
 
     let (_, m0) = artifact_cache::cache_stats();

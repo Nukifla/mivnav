@@ -15,7 +15,7 @@ import { formatThemeColour, isColourValue, parseThemeColour } from "../style/col
 interface ColorPickerProps {
   /** What is being coloured, for the trigger's accessible name. */
   label: string;
-  /** The row's CURRENT value, in any notation `isColourValue` accepts. */
+  /** The row's current value, in any notation `isColourValue` accepts. */
   value: string;
   /** Emits the theme files' own notation: `#rrggbb`, or `#rrggbbaa` when the
    * alpha byte is not `ff` (see `formatThemeColour`). */
@@ -62,8 +62,8 @@ export const ColorPicker: Component<ColorPickerProps> = (props) => {
 
   return (
     <Show
-      // A boolean, deliberately: keying on the parsed Color gets a new
-      // identity every tick and tears the popover down mid-drag.
+      // A boolean: keying on the parsed Color gets a new identity every tick
+      // and tears the popover down mid-drag.
       when={isColourValue(props.value)}
       fallback={
         <span
@@ -86,7 +86,7 @@ export const ColorPicker: Component<ColorPickerProps> = (props) => {
             // `begin`), so an area/slider drag is the picker's, not the sheet's.
             data-no-drag
             // z-[70]: above the sheet (z-40…z-60, chrome/Sheet.tsx). Padding is
-            // load-bearing: each thumb centres on its edge (translate(-50%,-50%)).
+            // needed: each thumb centres on its edge (translate(-50%,-50%)).
             class="z-[70] w-60 rounded-[7px] border border-line bg-chrome p-3.5"
             // Solid ground + shadow halo, never backdrop blur (project UI rule).
             style={{ "box-shadow": "0 8px 26px var(--color-shadow)" }}

@@ -38,7 +38,7 @@ SCREEN_OPEN_S = 150.0
 #: The thread's own wake-up. SignalK is folded in on it and on every read; that
 #: is the boat's own network, so it goes on with no screen open.
 TICK_S = 180.0
-#: Disk writes are capped separately: the Pi's SD card has finite writes.
+#: Disk writes are capped separately: an SD card has finite writes.
 SAVE_INTERVAL_S = 600.0
 
 Poll = Callable[[Sequence[str]], list[Report]]
@@ -277,8 +277,8 @@ class BuddiesRuntime:
                 "lng": best.lng,
                 "source": best.source,
                 "fixAtIso": format_instant(best.fix_at),
-                # Worked out HERE, against one clock, and sent as an age: the
-                # browser's clock is not comparable (no NTP at sea).
+                # Worked out here, against one clock, and sent as an age: the
+                # browser's clock may differ.
                 "ageS": max(0.0, now - best.fix_at),
             }
             for key, value in (

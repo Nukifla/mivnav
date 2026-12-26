@@ -1,28 +1,22 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Restricted / cautionary area group (specs-12.md §1.4): RESARE, ACHARE,
-//! CTNARE, MIPARE, DMPGRD, CBLARE, PIPARE, TSSCRS, TSSRON, TSSLPT, ISTZNE,
-//! PRCARE, FAIRWY, MARCUL, CTSARE, FERYRT, PILBOP (area half), FSHFAC. All
-//! settings-independent — the per-class LUP rows and the RESARE02/RESTRN01
-//! conditional trees (`S52CondRules.cpp:1353-1533, 1535-1611`) resolve
-//! entirely from chart attributes, baking to a shared `Group` schema: `sym`
-//! (centred point symbol), `sym_cs` (second symbol RESTRN01 stacks on top),
-//! `lc` (S-52 complex linestyle — Phase 5 degrades to a plain dash
-//! client-side), `bcol`/`bwid` (boundary), `dpri` (display priority,
-//! honouring RESARE02's `OP(6---)` escalation the reference parser drops —
-//! divergence D4).
+//! Restricted / cautionary area group: RESARE, ACHARE, CTNARE, MIPARE, DMPGRD,
+//! CBLARE, PIPARE, TSSCRS, TSSRON, TSSLPT, ISTZNE, PRCARE, FAIRWY, MARCUL,
+//! CTSARE, FERYRT, PILBOP (area half), FSHFAC. The per-class LUP rows and the
+//! RESARE02/RESTRN01 conditional trees (`S52CondRules.cpp:1353-1611` in
+//! ochartsng, GPLv2) resolve entirely from chart attributes.
 //!
-//! `sym`/`sym_cs` and `lc` are two DIFFERENT namespaces that happen to share
-//! spellings (`CTYARE51` names both a centred symbol and a dashed
-//! boundary) — every `sym`/`sym_cs` is a icon name
-//! (`icons::resolve`, `port-map.json`); every `lc` is still the old
-//! chartsymbols.xml token (patterns have no pivot, a separate migration).
+//! All bake a shared `Group` schema: `sym` (centred symbol), `sym_cs` (second
+//! symbol RESTRN01 stacks on top), `lc` (S-52 complex linestyle, drawn as a
+//! dash by the client), `bcol`/`bwid` (boundary), `dpri` (display priority).
+//! `sym`/`sym_cs` are icon names ([`crate::icons::resolve`]); `lc` is a
+//! chartsymbols.xml line-style token, which can share a symbol's spelling
+//! (`CTYARE51`).
 //!
-//! Divergences: D5 anchoring-restricted areas get `lc=ACHRES51` (reference:
-//! RESARE51); D8 CATREA 27/28 emit no `sym`. Full per-class RCID provenance,
-//! the FAIRWY/MARCUL/CTSARE/FERYRT/PILBOP reasoning, and why each
-//! icon was (or wasn't) chosen: docs/architecture/restricted-areas-derive.md.
+//! Differences from the reference: RESARE02's `OP(6---)` priority is honoured,
+//! anchoring-restricted areas get `lc=ACHRES51` (reference: RESARE51), and
+//! CATREA 27/28 emit no `sym`.
 
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 
@@ -52,7 +46,7 @@ pub fn apply(cell: &mut Cell) {
                 let catrea = int_list("CATREA");
                 if catrea == [27] || catrea == [28] {
                     // ecological/particularly-sensitive sea area rows: pure
-                    // LC(ESSARE01) boundaries, no centred symbol (D8)
+                    // LC(ESSARE01) boundaries, no centred symbol
                     Group {
                         sym: None,
                         sym_cs: None,
@@ -147,9 +141,8 @@ pub fn apply(cell: &mut Cell) {
                 }
             }
             ("PIPARE", _, true) => point_sym("notice-board", 4),
-            // PILBOP (module doc above): Area half only — the genuine Point
-            // half lives in derive::stations, not touched here. No CS()
-            // call at all, same flat-pick shape as CTSARE.
+            // PILBOP: area half only; the point half lives in derive::stations.
+            // No CS() call, same flat pick as CTSARE.
             ("PILBOP", true, _) => Group {
                 sym: Some("pilot-boarding"),
                 sym_cs: None, // no CS() call at all
@@ -159,9 +152,8 @@ pub fn apply(cell: &mut Cell) {
                 dpri: 3,
             },
             // Traffic routes group (polygon classes): all CS(RESTRN01), none
-            // branches on a chart attribute (see module doc). TSSCRS/TSSRON
-            // have no boundary row at all (AP(TSSJCT02) pattern fill
-            // deferred, no LC/LS) — sym/sym_cs only.
+            // branches on a chart attribute. TSSCRS/TSSRON have no boundary row
+            // (AP(TSSJCT02) pattern fill not drawn, no LC/LS): sym/sym_cs only.
             ("TSSCRS", true, _) => Group {
                 sym: Some("TSSCRS51"),
                 sym_cs: restrn01(restrn.as_deref()),
@@ -178,13 +170,12 @@ pub fn apply(cell: &mut Cell) {
                 bwid: None,
                 dpri: 3,
             },
-            // TSSLPT: two-way ORIENT branch (module doc) — the `txt` half
-            // (INFORM, no-ORIENT branch only) is set below, after this match,
-            // since Group carries no `txt` field for any other class.
+            // TSSLPT: with ORIENT the arrow, without it a caution symbol. The
+            // no-ORIENT branch's `txt` (INFORM) is set after this match, since
+            // Group carries no `txt` field.
             ("TSSLPT", true, _) => Group {
                 sym: Some(if f.attr("ORIENT").is_some() {
-                    // Real icon (module doc above), not the old
-                    // chartsymbols.xml TSSLPT51 token.
+                    // chartsymbols.xml's TSSLPT51
                     "TSS-arrow"
                 } else {
                     "caution"
@@ -198,7 +189,7 @@ pub fn apply(cell: &mut Cell) {
             ("ISTZNE", true, _) => Group {
                 sym: Some("ITZARE51"),
                 sym_cs: restrn01(restrn.as_deref()),
-                lc: Some("RESARE51"), // Symbolized row's named token (D5-style pick)
+                lc: Some("RESARE51"), // Symbolized row's named token
                 bcol: Some("TRFCD"),
                 bwid: Some(1),
                 dpri: 3,
@@ -212,8 +203,7 @@ pub fn apply(cell: &mut Cell) {
                 dpri: 3,
             },
             ("PRCARE", _, true) => point_sym("caution", 4),
-            // FAIRWY/MARCUL/CTSARE/FERYRT: this task's own slice (module doc
-            // above has the full RCID/attribute reasoning).
+            // FAIRWY/MARCUL/CTSARE/FERYRT
             ("FAIRWY", true, _) => Group {
                 sym: fairway_sym(f),
                 sym_cs: restrn01(restrn.as_deref()),
@@ -223,22 +213,21 @@ pub fn apply(cell: &mut Cell) {
                 dpri: 3,
             },
             ("MARCUL", true, _) => Group {
-                sym: None, // AP(MARCUL02) pattern fill deferred, no separate SY()
+                sym: None, // AP(MARCUL02) pattern fill not drawn, no separate SY()
                 sym_cs: restrn01(restrn.as_deref()),
                 lc: Some("NAVARE51"),
                 bcol: Some("CHGRD"),
                 bwid: Some(1),
                 dpri: 3,
             },
-            // Real icon (module doc above), not the old sheet's
-            // MARCUL02 token.
+            // chartsymbols.xml's MARCUL02
             ("MARCUL", _, true) => point_sym("marine-farm", 4),
             // FSHFAC: chartsymbols.xml's Symbolized area rows
-            // (SY(FSHFAC02|03);LC(NAVARE51)) with the Plain rows' grey
-            // boundary (LS(DASH,1,CHGRD)); the AP() pattern fill is skipped
-            // like MARCUL's. CATFIF=1 is fish stakes (FSHFAC03), the rest
-            // traps/weirs/tunny nets (FSHFAC02). art: `stake`,
-            // `fish`. Area-only Line rows (LC(FSHFAC02)) are not drawn.
+            // (SY(FSHFAC02|03);LC(NAVARE51)) with the Plain rows' grey boundary
+            // (LS(DASH,1,CHGRD)); the AP() pattern fill is skipped like
+            // MARCUL's. CATFIF=1 is fish stakes (FSHFAC03, here `stake`), the
+            // rest traps/weirs/tunny nets (FSHFAC02, here `fish`). Line rows
+            // (LC(FSHFAC02)) are not drawn.
             ("FSHFAC", true, _) => Group {
                 sym: Some(fshfac_sym(f)),
                 sym_cs: None, // no CS() call at all
@@ -260,9 +249,8 @@ pub fn apply(cell: &mut Cell) {
             ("FERYRT", true, _) => {
                 let catfry2 = f.attr("CATFRY").and_then(AttrValue::as_int) == Some(2);
                 Group {
-                    // Real icon (module doc above), constant
-                    // regardless of branch — FRYARE51/52 differ only by
-                    // colour in the old sheet, which the boundary carries.
+                    // Constant regardless of branch: FRYARE51/52 differ only by
+                    // colour, which the boundary carries.
                     sym: Some("ferry"),
                     sym_cs: None, // no CS() call at all
                     lc: Some("NAVARE51"),
@@ -305,8 +293,8 @@ pub fn apply(cell: &mut Cell) {
     }
 }
 
-/// FAIRWY's `sym` pick (module doc has the full RCID/attrib-code reasoning):
-/// needs `ORIENT` present AND a recognised `TRAFIC` value, else `None`.
+/// FAIRWY's `sym` pick: needs `ORIENT` present and a recognised `TRAFIC` value,
+/// else `None`.
 fn fairway_sym(f: &Feature) -> Option<&'static str> {
     if f.attr("ORIENT").is_none() {
         return None;
@@ -338,11 +326,11 @@ fn point_sym(sym: &'static str, dpri: i64) -> Group {
     }
 }
 
-/// RESARE02 (S52CondRules.cpp:1382-1532) → (sym, lc, dpri). `restrn`: `None`
-/// = attribute absent (Continuation D), `Some` = the exploded list (possibly
-/// empty, behaving like "only unknown values"). `sym` is a icon
-/// name, `lc` still a chartsymbols.xml token — see the module doc and
-/// docs/architecture/restricted-areas-derive.md for the icon-merging rationale.
+/// RESARE02 (S52CondRules.cpp:1382-1532) → (sym, lc, dpri). `restrn`: `None` =
+/// attribute absent (Continuation D), `Some` = the exploded list (possibly
+/// empty, behaving like "only unknown values"). `sym` is an icon name, `lc` a
+/// chartsymbols.xml token. Tokens that differ only in small details share one
+/// icon.
 fn resare02(restrn: Option<&[i64]>, catrea: &[i64]) -> (&'static str, &'static str, i64) {
     let crea_c = catrea
         .iter()
@@ -360,15 +348,15 @@ fn resare02(restrn: Option<&[i64]>, catrea: &[i64]) -> (&'static str, &'static s
     let fish = has(&[3, 4, 5, 6]);
     let other = has(&[9, 10, 11, 12, 13]);
     if entry {
-        // ENTRES61 / ENTRES71 / ENTRES51 — all `no-entry`
-        ("no-entry", "RESARE51", 6) // OP(6---) honoured (D4)
+        // ENTRES61 / ENTRES71 / ENTRES51, all `no-entry`
+        ("no-entry", "RESARE51", 6) // OP(6---) honoured
     } else if anchor {
-        // ACHRES61/71 and the bare RESTRN51 arm are all `no-anchor` now —
-        // matches restrn01's arm (lppokvtq). See restricted-areas-derive.md.
-        ("no-anchor", "ACHRES51", 6) // D5: ACHRES51, not the reference's RESARE51
+        // ACHRES61/71 and the bare RESTRN51 arm, all `no-anchor`, as in
+        // restrn01
+        ("no-anchor", "ACHRES51", 6) // the reference has RESARE51
     } else if fish {
-        // FSHRES51 (creaC and default arms, reference verbatim) / FSHRES71
-        // — all `no-fishing`
+        // FSHRES51 (creaC and default arms, as in the reference) / FSHRES71,
+        // all `no-fishing`
         ("no-fishing", "FSHRES51", 6)
     } else if other {
         ("notice-board", "CTYARE51", 5) // INFARE51
@@ -378,9 +366,9 @@ fn resare02(restrn: Option<&[i64]>, catrea: &[i64]) -> (&'static str, &'static s
     }
 }
 
-/// RESTRN01 (S52CondRules.cpp:1535-1611) → the stacked `sym_cs`, `None`
-/// when RESTRN is absent. icon names, with the same arm merging
-/// (and the same reasoning) as [`resare02`] above.
+/// RESTRN01 (S52CondRules.cpp:1535-1611) → the stacked `sym_cs`, `None` when
+/// RESTRN is absent. Icon names, with the same arm merging as [`resare02`]
+/// above.
 pub(super) fn restrn01(restrn: Option<&[i64]>) -> Option<&'static str> {
     let restrn = restrn?;
     let has = |vals: &[i64]| restrn.iter().any(|r| vals.contains(r));
@@ -389,8 +377,7 @@ pub(super) fn restrn01(restrn: Option<&[i64]>) -> Option<&'static str> {
     Some(if entry {
         "no-entry" // ENTRES61 / ENTRES71 / ENTRES51
     } else if anchor {
-        // ACHRES61 / ACHRES71 / ACHRES51 — every arm, bare one included, and
-        // since lppokvtq RESARE02's matching arm agrees
+        // ACHRES61 / ACHRES71 / ACHRES51: every arm, bare one included
         "no-anchor"
     } else if fish {
         "no-fishing" // FSHRES71 / FSHRES51
@@ -525,7 +512,7 @@ mod tests {
         assert_eq!(s(&f, "bcol").as_deref(), Some("CHMGD"));
         assert_eq!(f.attr("bwid"), Some(&AttrValue::Int(2)));
         assert_eq!(f.attr("dpri"), Some(&AttrValue::Int(6)));
-        // CATREA 27/28: LC-only rows, no centred symbol (D8)
+        // CATREA 27/28: LC-only rows, no centred symbol
         for c in [27, 28] {
             let f = derive(area("RESARE", &[catrea(&[c])]));
             assert!(f.attr("sym").is_none(), "CATREA {c}");
@@ -626,7 +613,7 @@ mod tests {
 
     #[test]
     fn traffic_routes_rows() {
-        // TSSCRS/TSSRON: sym + sym_cs only, no boundary (AP() fill deferred)
+        // TSSCRS/TSSRON: sym + sym_cs only, no boundary (AP() fill not drawn)
         let f = derive(area("TSSCRS", &[]));
         assert_eq!(s(&f, "sym").as_deref(), Some("TSSCRS51"));
         assert!(f.attr("lc").is_none());
@@ -636,8 +623,7 @@ mod tests {
         assert_eq!(s(&f, "sym").as_deref(), Some("TSSRON51"));
         assert_eq!(s(&f, "sym_cs").as_deref(), Some("no-entry"));
 
-        // TSSLPT: ORIENT present -> oriented arrow (real icon), no
-        // INFORM caption
+        // TSSLPT: ORIENT present -> oriented arrow, no INFORM caption
         let f = derive(area("TSSLPT", &[("ORIENT", AttrValue::Float(90.0))]));
         assert_eq!(s(&f, "sym").as_deref(), Some("TSS-arrow"));
         assert!(f.attr("txt").is_none());
@@ -721,7 +707,8 @@ mod tests {
         let f = derive(area("FAIRWY", &[restrn(&[3])]));
         assert_eq!(s(&f, "sym_cs").as_deref(), Some("no-fishing"));
 
-        // MARCUL: AP() pattern fill deferred -> sym always None on the area row
+        // MARCUL: AP() pattern fill not drawn -> sym always None on the area
+        // row
         let f = derive(area("MARCUL", &[]));
         assert!(f.attr("sym").is_none());
         assert_eq!(s(&f, "lc").as_deref(), Some("NAVARE51"));
@@ -752,7 +739,7 @@ mod tests {
         );
         assert_eq!(s(&derive(point("FSHFAC")), "sym").as_deref(), Some("fish"));
 
-        // CTSARE: flat pick, no CS() call at all
+        // CTSARE: flat pick, no CS() call
         let f = derive(area("CTSARE", &[]));
         assert_eq!(s(&f, "sym").as_deref(), Some("notice-board"));
         assert!(f.attr("sym_cs").is_none());
@@ -767,9 +754,8 @@ mod tests {
             Some("notice-board")
         );
 
-        // FERYRT: CATFRY branch, no CS() call, no Point row. `sym` is the
-        // constant "ferry" regardless of branch (module doc); only
-        // the boundary colour tracks CATFRY.
+        // FERYRT: CATFRY branch, no CS() call, no Point row. `sym` is "ferry"
+        // regardless of branch; only the boundary colour tracks CATFRY.
         let f = derive(area("FERYRT", &[]));
         assert_eq!(
             s(&f, "sym").as_deref(),
@@ -790,7 +776,7 @@ mod tests {
 
     #[test]
     fn pilbop_area_row() {
-        // Area half only — no CS() call, unconditional pick.
+        // Area half only: no CS() call, unconditional pick.
         let f = derive(area("PILBOP", &[]));
         assert_eq!(s(&f, "sym").as_deref(), Some("pilot-boarding"));
         assert!(f.attr("sym_cs").is_none());
@@ -801,7 +787,7 @@ mod tests {
         // RESTRN present is irrelevant: no CS() call reads it (same as CTSARE)
         let f = derive(area("PILBOP", &[restrn(&[1])]));
         assert!(f.attr("sym_cs").is_none());
-        // Point geometry is untouched here — derive::stations owns it.
+        // Point geometry is untouched here: derive::stations owns it.
         assert!(derive(point("PILBOP")).attr("dpri").is_none());
     }
 

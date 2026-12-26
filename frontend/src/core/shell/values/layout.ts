@@ -1,5 +1,5 @@
 // Where everything on a card goes, in px, from its size and form. Pure: worked
-// out once when a card is built, from the prototype's measurements.
+// out once when a card is built.
 
 import type { UnitRule } from "./fit";
 import type { Form, Size } from "./types";

@@ -1,22 +1,12 @@
 /**
- * An open panel must not lie (#52).
- *
- * The defect: `InfoPanel` resolved the record once, when the panel opened, and
- * `detail` is one-shot by the seam's design — so an AIS panel was frozen at the
- * instant of the tap. It kept saying "Range 2.1 nm, we pass ahead" while the
- * two boats moved, and a stale CPA that looks live is worse than no CPA. This
- * is the test that says it is fixed, so it is driven through the *real* vessel
- * provider against a *real* SignalK-shaped tick rather than a stub that
- * re-resolves on demand — a stub would only prove that `createResource` can be
- * made to refetch.
- *
- * The other half of the fix is what does *not* happen: a chart object's detail
- * is derived from the tap's own payload and cannot change, so it declares no
- * revision and is resolved exactly once, however hard the vessels tick.
- *
- * NB: needs `--conditions=browser` (the `test` script). Bare `bun test`
- * resolves solid-js's `node` export, whose createEffect never runs, so the
- * resource would never load and every assertion here would be undefined.
+ * An open panel stays current: `detail` is one-shot, so the panel must
+ * re-resolve when its source changes, or it shows a stale CPA that looks live.
+ * Driven through the real vessel provider against a SignalK-shaped tick; a stub
+ * would only prove that `createResource` can refetch.
+ * A chart object's detail comes from the tap's own payload and cannot change,
+ * so it declares no revision and is resolved exactly once.
+ * Needs `--conditions=browser` (the `test` script): solid-js's `node` export
+ * never runs createEffect, so the resource would never load.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -45,8 +35,10 @@ function self(): AisVessel {
   return { id: OWN_SHIP_ID, self: true, lat: OWN_LAT, lng: OWN_LNG, sogMs: 0 };
 }
 
-/** A target due east, closing from the east at 10 kn on a westerly course —
- * i.e. straight at us. `atLng` is how far east it has got. */
+/**
+ * A target due east on a westerly course at 10 kn, straight at us. `atLng` is
+ * how far east it has got.
+ */
 function target(atLng: number): AisVessel {
   return { id: "mmsi:1", lat: OWN_LAT, lng: atLng, cogDeg: 270, sogMs: KN_10_MS, name: "Nordkap" };
 }
@@ -88,15 +80,15 @@ describe("createHitDetail — the panel is a claim about now", () => {
 
     expect(row(detail(), "Range")).toBeDefined();
     expect(row(detail(), "Range")).not.toBe(rangeAtTap);
-    // Guard against a vacuous pass: it must have got *closer*, not merely
-    // different, or this would pass on any re-render at all.
+    // It must have got closer, not merely different, or this would pass on any
+    // re-render.
     expect(parseFloat(row(detail(), "Range")!)).toBeLessThan(parseFloat(rangeAtTap!));
     expect(cpaAtTap).toBeDefined();
     dispose();
   });
 
   test("own ship moving re-answers the CPA, even with the target sitting still", async () => {
-    // The reason `revision` reads the whole live list rather than one vessel.
+    // The reason `revision` reads the whole live list and not one vessel.
     const moored: AisVessel = { id: "mmsi:2", lat: OWN_LAT + 0.05, lng: OWN_LNG, sogMs: 0, cogDeg: 0 };
     const [vessels, setVessels] = createSignal<AisVessel[]>([self(), moored]);
     const provider = createVesselInfoProvider({
@@ -138,7 +130,7 @@ describe("createHitDetail — the panel is a claim about now", () => {
 
     setVessels([self(), target(12.65)]);
     // Synchronously after the tick, mid-refetch: the last record is still on
-    // screen. A "Loading…" flash every second would be its own defect.
+    // screen, so there is no "Loading…" flash every second.
     expect(detail()).toBeDefined();
     await settled();
     expect(detail()).toBeDefined();
@@ -192,9 +184,8 @@ describe("createHitDetail — a provider that declares no revision", () => {
     expect(row(detail(), "Depth")).toBe("5.2 m");
     expect(calls()).toBe(1);
 
-    // The world ticks on around it — a chart object cannot hear it, and paying
-    // to re-derive a static record on every SignalK delta is the waste that
-    // makes a reactive `detail` at the seam the wrong shape.
+    // The world ticks on around it: a static record must not be re-derived on
+    // every SignalK delta.
     for (let i = 0; i < 5; i++) setTick(i + 1);
     await settled();
     expect(tick()).toBe(5);
@@ -223,9 +214,9 @@ describe("createHitDetail — a provider that declares no revision", () => {
 });
 
 describe("createHitDetail — a record belongs to its hit", () => {
-  // The desktop panel keeps ONE HitSlide and swaps its hit in place (tap B
-  // with A still open). A record still resolving for B must not leave A's on
-  // screen under B's title — that was the "title changes, details stay" bug.
+  // The desktop panel keeps one HitSlide and swaps its hit in place (tap B with
+  // A still open). A record still resolving for B must not leave A's on screen
+  // under B's title.
   function deferredProvider() {
     const pending = new Map<string, (d: InfoDetail) => void>();
     const provider: InfoProvider = {

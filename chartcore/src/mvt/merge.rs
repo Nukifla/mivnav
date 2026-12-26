@@ -4,7 +4,7 @@
 //! Merging per-cell tile cuts into one multi-cell tile.
 //!
 //! Layers concatenate in cut order (coarse-to-detailed); adjacent cells'
-//! LineStrings are NOT stitched (see docs/architecture/mvt-merge-notes.md).
+//! LineStrings are not stitched.
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
@@ -33,8 +33,8 @@ pub fn merge_tiles(tiles: &[Vec<u8>]) -> Result<Vec<u8>, String> {
 }
 
 /// Like [`merge_tiles`], but stamp each `tiles[i]` with a `"set"` tag
-/// (`set_ids[i]`) for `/tiles/all` per-set provenance (#qwxtvtwo; see
-/// docs/architecture/mvt-merge-notes.md). `set_ids.len()` must equal `tiles.len()`.
+/// (`set_ids[i]`), the per-set provenance of `/tiles/all`. `set_ids.len()` must
+/// equal `tiles.len()`.
 pub fn merge_tiles_tagged(
     tiles: &[Vec<u8>],
     set_ids: &[Option<String>],
@@ -68,8 +68,8 @@ fn merge_tiles_impl(
 }
 
 /// Merge like [`merge_tiles`], but reconcile each point's `scamin` gate to the
-/// most-permissive value across cells that chart it — fixes multi-cell SCAMIN
-/// "winking" (see docs/architecture/mvt-merge-notes.md).
+/// most permissive value across cells that chart it. Otherwise an object
+/// charted by several cells appears, vanishes and reappears while zooming.
 pub fn merge_tiles_reconciled(
     masked: &[Vec<u8>],
     donors: &[Vec<u8>],
@@ -79,8 +79,8 @@ pub fn merge_tiles_reconciled(
 }
 
 /// Like [`merge_tiles_reconciled`], tagging each `masked[i]` with `"set"` (see
-/// [`merge_tiles_tagged`]). Tag is appended AFTER [`reconcile_feature`] —
-/// earlier would diverge a survivor's [`mvt_signature`] from its donor's.
+/// [`merge_tiles_tagged`]). The tag is appended after [`reconcile_feature`]:
+/// earlier, a survivor's [`mvt_signature`] would differ from its donor's.
 pub fn merge_tiles_reconciled_tagged(
     masked: &[Vec<u8>],
     set_ids: &[Option<String>],
@@ -90,9 +90,9 @@ pub fn merge_tiles_reconciled_tagged(
     merge_tiles_reconciled_impl(masked, Some(set_ids), donors, z, RECONCILE_BUDGET)
 }
 
-/// Wall-clock budget for one reconciled merge's feature pass, checked once
-/// per feature (never mid geometry-op, #urlwssln). Exhausting it degrades
-/// the tile rather than failing it (#wzqvxxyk) — see mvt-merge-notes.md.
+/// Wall-clock budget for one reconciled merge's feature pass, checked once per
+/// feature (never mid geometry-op). Exhausting it leaves the remaining features
+/// unreconciled rather than failing the tile.
 pub(super) const RECONCILE_BUDGET: Duration = Duration::from_secs(8);
 
 fn merge_tiles_reconciled_impl(
@@ -147,8 +147,8 @@ struct PointDonor {
 }
 
 /// A donor area. Matches on layer + geometry type + equal style-attribute
-/// signature + strong spatial overlap — see [`reconcile_area`] for why that
-/// cannot fuse two distinct areas.
+/// signature + strong spatial overlap, which together cannot fuse two distinct
+/// areas (see [`reconcile_area`]).
 struct AreaDonor {
     rings: Vec<Vec<(i32, i32)>>,
     bbox: (i32, i32, i32, i32),
@@ -159,8 +159,9 @@ struct AreaDonor {
 }
 
 /// One layer's donors, bucketed by what the match predicate requires so a
-/// survivor visits only donors that could match (#wzqvxxyk) — needed because
-/// SOUNDG makes a flat scan O(survivors × donors); see mvt-merge-notes.md.
+/// survivor visits only donors that could match. A flat scan would be
+/// O(survivors × donors), too slow for the tens of thousands of soundings in a
+/// SOUNDG layer.
 struct LayerDonors {
     points: Vec<PointDonor>,
     /// Grid cell (see [`DonorIndex::cell_of`]) → indices into `points`.
@@ -194,8 +195,8 @@ impl DonorIndex {
     pub(super) fn new(z: u8) -> DonorIndex {
         DonorIndex {
             layers: BTreeMap::new(),
-            // ≥ 1 so `div_euclid` is well-defined; the reach is floored at 8 units
-            // anyway (`TOL_UNNAMED_FLOOR`), this is belt and braces.
+            // ≥ 1 so `div_euclid` is well-defined; the reach is floored at 8
+            // units anyway (`TOL_UNNAMED_FLOOR`).
             cell: (tol_unnamed(z).ceil() as i32).max(1),
         }
     }
@@ -270,7 +271,7 @@ impl DonorIndex {
 
 /// Fold a chart name to a comparison key ignoring case and the Danish digraph
 /// spellings (Å = Aa, Ø = Oe, Æ = Ae) the same object carries across cells.
-/// Secondary signal only — identity is decided by colour + position, not name.
+/// Secondary signal only: identity is decided by colour + position, not name.
 fn normalize_name(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.to_lowercase().chars() {
@@ -289,20 +290,19 @@ fn normalize_name(s: &str) -> String {
     out.trim().to_string()
 }
 
-/// Tolerance for fusing the same buoy's copies when a name pins identity.
-/// Named marks don't need zoom-scaling (OBJNAM pins identity); see
-/// mvt-merge-notes.md for why the unnamed tolerance below must scale with zoom.
+/// Tolerance for fusing the same buoy's copies when a name pins identity. Needs
+/// no zoom scaling, unlike the unnamed tolerance below.
 const TOL2_NAMED: i64 = 96 * 96;
 
 /// Zoom at which the unnamed tolerance below is calibrated (8 units ≈ 11 m of
-/// ground on the Danish set — the reach that lifts multi-cell buoys correctly).
+/// ground, enough for the copies of one buoy in Danish cells).
 const Z_REF: i32 = 12;
 /// Unnamed fuse reach at [`Z_REF`], in tile-local units. Kept tight so two
 /// distinct same-colour marks are never fused.
 const TOL_UNNAMED_Z_REF: f64 = 8.0;
-/// Floor on the (post-scaling) linear reach: below z12 the scaling would
-/// shrink it past the calibrated 8 units and drop a real lift (`wnopqtyk`
-/// regression); nearest distinct same-colour mark measured 482 units away.
+/// Floor on the (post-scaling) linear reach: below z12 the scaling would shrink
+/// it under the calibrated 8 units and miss real copies. The nearest distinct
+/// same-colour mark measured is 482 units away.
 const TOL_UNNAMED_FLOOR: f64 = 8.0;
 /// Ceiling on the (post-scaling) linear reach: only bites past ~z17 overzoom,
 /// so the fuse can never span a large fraction of the 4096-unit tile.
@@ -363,8 +363,8 @@ fn build_donor_index(donors: &[Vec<u8>], z: u8) -> Result<DonorIndex, String> {
                     GeomType::Polygon => {
                         index.add_area(&layer.name, dec_signature(&f), f.parts, scamin);
                     }
-                    // Lines are deferred (see `reconcile_feature`): no line
-                    // donors are indexed, so line survivors pay nothing.
+                    // Lines are deferred (see `reconcile_feature`), so no line
+                    // donors are indexed.
                     GeomType::Line | GeomType::Unknown => continue,
                 }
             }
@@ -398,8 +398,8 @@ fn own_scamin(f: &MvtFeature) -> Option<i64> {
 }
 
 /// Write the survivor's `scamin` only when donors loosen it toward a bounded,
-/// higher gate — never to always-show (would be un-filterable server-side;
-/// see mvt-merge-notes.md).
+/// higher gate, never to always-show: the server-side SCAMIN filter could then
+/// never drop the object.
 fn apply_lift(f: &mut MvtFeature, own: Option<i64>, donors: Option<i64>) {
     if let (Some(o), Some(d)) = (own, donors) {
         if d > o {
@@ -414,9 +414,8 @@ fn reconcile_feature(layer: &str, f: &mut MvtFeature, index: &DonorIndex, z: u8)
     match &f.geom {
         MvtGeometry::Points(_) => reconcile_point(layer, f, index, z),
         MvtGeometry::Polygons(_) => reconcile_area(layer, f, index),
-        // TODO(lines): not yet reconciled — needs a scale-invariant match that
-        // survives mask.rs's endpoint truncation; RESARE (polygons) was the
-        // driving case, lines are a follow-up rather than a shaky predicate.
+        // TODO(lines): not yet reconciled. It needs a scale-invariant match
+        // that survives mask.rs's endpoint truncation.
         MvtGeometry::Lines(_) => {}
     }
 }
@@ -424,7 +423,7 @@ fn reconcile_feature(layer: &str, f: &mut MvtFeature, index: &DonorIndex, z: u8)
 fn reconcile_point(layer: &str, f: &mut MvtFeature, index: &DonorIndex, z: u8) {
     let own = own_scamin(f);
     // No own SCAMIN = already shown at every scale, so a lift is a no-op
-    // (`apply_lift`'s `(None, _)` arm) — skip the donor scan (#urlwssln).
+    // (`apply_lift`'s `(None, _)` arm): skip the donor scan.
     if own.is_none() {
         return;
     }
@@ -452,9 +451,9 @@ impl DonorIndex {
         let l = self.layers.get(layer)?;
         let name_key = name.map(normalize_name);
         let mut max: Option<i64> = None;
-        // Identity is COLOUR + tile-local proximity, NOT OBJNAM (spelling
-        // splits across cells, e.g. "Aarhus"/"Århus") — see mvt-merge-notes.md.
-        // Two lookups partition donors: name-agreeing via `by_name`, else grid.
+        // Identity is COLOUR + tile-local proximity, not OBJNAM, whose spelling
+        // differs across cells ("Aarhus"/"Århus"). Two lookups partition
+        // donors: name-agreeing via `by_name`, else grid.
         let tol2_id = tol2_unnamed(z);
         let (cx, cy) = self.cell_of(pos);
         for gy in cy - 1..=cy + 1 {
@@ -515,16 +514,16 @@ fn dist2(a: (i32, i32), b: (i32, i32)) -> i64 {
 
 /// Minimum bbox IoU for the fallback area-overlap test. 0.5 is conservative:
 /// combined with equal style signature, a wrong match can only show an area a
-/// stricter cell would have hidden — never a hidden hazard.
+/// stricter cell would have hidden, never hide a hazard.
 const AREA_BBOX_IOU_MIN: f64 = 0.5;
 
 /// Reconcile a surviving polygon's SCAMIN gate against area donors. Matches
-/// require same layer + geometry + style signature + strong spatial overlap
-/// — see mvt-merge-notes.md for why that combination cannot fuse two areas.
+/// require same layer + geometry + style signature + strong spatial overlap, so
+/// two distinct areas are not fused.
 fn reconcile_area(layer: &str, f: &mut MvtFeature, index: &DonorIndex) {
     let own = own_scamin(f);
     // A survivor with no own SCAMIN can never be loosened further
-    // (`apply_lift`'s `(None, _)` arm), so skip the donor scan (#urlwssln).
+    // (`apply_lift`'s `(None, _)` arm), so skip the donor scan.
     if own.is_none() {
         return;
     }
@@ -654,9 +653,9 @@ fn mvt_signature(f: &MvtFeature) -> Vec<(String, String)> {
     sig
 }
 
-/// Collapse the tile's no-data claims into one non-overlapping feature.
-/// Nothing paints `_nodata` today, but repealing this re-arms a double-blend
-/// bug the moment rendering returns; fails toward the claim — mvt-merge-notes.md.
+/// Collapse the tile's no-data claims into one non-overlapping feature. Nothing
+/// paints `_nodata` today; if it is painted again, overlapping claims would
+/// blend twice. On failure the original claims are kept.
 pub(super) fn dissolve_claims(features: &mut Vec<MvtFeature>) {
     if features.len() < 2 {
         return; // the overwhelming majority of tiles: nothing to dissolve
@@ -671,9 +670,8 @@ pub(super) fn dissolve_claims(features: &mut Vec<MvtFeature>) {
     if sets.len() != features.len() {
         return; // something here is not a polygon: leave it alone
     }
-    // Disjoint bounding boxes cannot double-composite, so the boolean is
-    // skipped: claims from different cells are usually nowhere near each
-    // other, and this keeps the cost on the tiles that actually stack.
+    // Disjoint bounding boxes cannot blend twice, so the boolean is skipped:
+    // claims from different cells are usually nowhere near each other.
     if !any_bbox_overlap(&sets) {
         return;
     }
@@ -820,10 +818,9 @@ mod tests {
     }
 
     /// A DEPARE-like polygon feature, tagged identically across every call
-    /// (same style signature: `drval1`, plus `scamin` when `scamin` is
-    /// `Some`) so `reconcile_area`'s `dsig != sig` identity guard never
-    /// rejects it — the low-zoom case #urlwssln root-caused: thousands of
-    /// depth areas across a whole-country chart set share one `drval1` band.
+    /// (same style signature: `drval1`, plus `scamin` when `Some`) so
+    /// `reconcile_area`'s signature check never rejects it. At low zoom
+    /// thousands of depth areas share one `drval1` band.
     fn same_signature_square(
         cx: i32,
         cy: i32,
@@ -844,11 +841,9 @@ mod tests {
     }
 
     /// An encoded tile with `k` same-signature, mutually bbox-overlapping
-    /// DEPARE polygons — every one of them a candidate match for every one
-    /// of another such tile's, the low-zoom-union shape that defeats both of
-    /// `reconcile_area`'s cheap pre-filters (bbox-disjoint and style
-    /// signature) at once. `scamin` is `Some` to exercise the full O(K×D)
-    /// scan, or `None` to exercise the early-exit skip (#urlwssln) instead.
+    /// DEPARE polygons, so neither of `reconcile_area`'s cheap pre-filters
+    /// rejects anything. `scamin` is `Some` to exercise the full O(K×D) scan,
+    /// or `None` to exercise the early exit.
     fn pathological_depare_tile(
         k: usize,
         verts: usize,
@@ -871,41 +866,16 @@ mod tests {
         encode_tile(&layers)
     }
 
-    /// Regression test for #urlwssln: a live-incident hang, 3 threads pinned
-    /// at 190–265% CPU for 30+ minutes on a low-zoom (z5/z6) `/tiles/all`
-    /// union of three whole-country chart sets. `reconcile_area` (SCAMIN
-    /// reconciliation against the donor index) is a linear scan of one
-    /// layer's donor list per surviving feature — O(survivors × donors) —
-    /// gated only by a bbox-disjoint test and an exact style-signature
-    /// match, both assumed to reject almost everything. At z5/z6 they don't:
-    /// a whole country compresses into one 4096-unit tile (nothing is
-    /// bbox-disjoint), and thousands of DEPARE polygons across the set share
-    /// one `drval1` band (nothing is signature-distinct). Scaling
-    /// measurements on exactly this shape (dev machine, release build,
-    /// before this fix): K=50 → ~0.8ms, K=100 → ~2ms, K=200 → ~6.7ms,
-    /// K=400 → ~25ms, K=800 → ~96ms, K=1600 → ~380ms, K=3200 → ~1.5s —
-    /// wall time roughly quadruples every doubling, textbook O(K²), which
-    /// extrapolates to a multi-*minute* hang somewhere past ~10^5
-    /// same-signature overlapping polygons — well within reach of three
-    /// whole-country sets unioned at low zoom. Not a non-terminating loop;
-    /// an uncapped quadratic a big enough low-zoom union makes
-    /// indistinguishable from one.
+    /// `reconcile_area` scans one layer's donors per surviving feature,
+    /// O(survivors × donors), after a bbox and a style-signature test. In a
+    /// low-zoom union of whole countries neither rejects much: everything
+    /// shares one 4096-unit tile and thousands of DEPARE polygons share one
+    /// `drval1` band. Uncapped, that takes minutes at about 10^5 polygons.
     ///
-    /// This proves the fix bounds it rather than waiting out a real hang: a
-    /// zero budget on the same pathological shape must stop reconciling on the
-    /// very first feature, deterministically — not "eventually, if this
-    /// machine is slow enough": a small-but-nonzero budget would make whether
-    /// it trips mid-loop depend on this host's speed relative to the K chosen,
-    /// which is exactly the flakiness this test must not have. The
-    /// pathological construction above (same signature, mutually
-    /// bbox-overlapping, K in the thousands) still documents the real shape;
-    /// zero just makes the assertion itself hardware-independent.
-    ///
-    /// The budget used to return `Err` here, and #wzqvxxyk is what that cost:
-    /// the serve path turns the error into a failed tile, i.e. one square of
-    /// bare basemap in the middle of the chart. So the assertion is now
-    /// "bounded **and** still a complete tile" — every feature present,
-    /// carrying its own SCAMIN, which is what the merge did before
+    /// A zero budget must stop reconciling at the first feature and still
+    /// return a complete tile, every feature with its own SCAMIN (see
+    /// `RECONCILE_BUDGET`). Zero, not merely small, keeps the test independent
+    /// of the host's speed.
     /// reconciliation existed (see `RECONCILE_BUDGET`).
     #[test]
     fn reconciled_merge_bounds_a_pathological_same_signature_union() {
@@ -926,8 +896,8 @@ mod tests {
         assert_eq!(
             feats.len(),
             k,
-            "the chart must survive the bound — a dropped feature here is a \
-             hole in the tile, which is the failure #wzqvxxyk reported"
+            "the chart must survive the bound: a dropped feature here is a \
+             hole in the tile"
         );
         assert!(
             feats
@@ -937,9 +907,7 @@ mod tests {
         );
     }
 
-    /// The same shape with a budget that is not exhausted: the lift DOES
-    /// happen, so the degraded path above is a degradation and not the
-    /// behaviour everywhere.
+    /// The same shape with a budget that is not exhausted: the lift happens.
     #[test]
     fn a_budget_that_holds_still_lifts_the_gate() {
         let masked = pathological_depare_tile(20, 8, 0, Some(1000));
@@ -956,22 +924,13 @@ mod tests {
         );
     }
 
-    /// Regression test for the complementary #urlwssln fix: `reconcile_area`/
-    /// `reconcile_point` skip the whole donor scan when a surviving feature
-    /// has no own SCAMIN, because `apply_lift` can never loosen it further
-    /// (its `(None, _) => false` arm) — the scan's result would be computed
-    /// and discarded either way. This is a real complexity reduction (O(1)
-    /// per such survivor instead of O(donors)), not a bound: same output,
-    /// less work.
+    /// `reconcile_area`/`reconcile_point` skip the donor scan when a surviving
+    /// feature has no own SCAMIN, because `apply_lift` can never loosen it
+    /// further.
     ///
-    /// Proof: the SAME pathological same-signature, same-bbox shape as
-    /// `reconciled_merge_bounds_a_pathological_same_signature_union` above,
-    /// but with every feature's `scamin` tag omitted, reconciled with a huge
-    /// donor list and a **generous** budget. If the skip is in place, this
-    /// finishes in a few milliseconds regardless of K; if it regressed back
-    /// to scanning, K=4000 survivors against 8000 donors would reproduce the
-    /// multi-second cost measured in the sibling test (and likely blow the
-    /// generous budget below, turning this into a bound-triggered `Err`
+    /// Same shape as the test above but with every `scamin` tag omitted and a
+    /// budget the skip stays well inside; a full scan of 4000 survivors against
+    /// 8000 donors would take seconds.
     /// instead of the `Ok` this test requires).
     #[test]
     fn reconcile_skips_the_donor_scan_when_a_survivor_has_no_own_scamin() {
@@ -998,10 +957,9 @@ mod tests {
         );
     }
 
-    /// The point donor scan exactly as it was before the buckets went in
-    /// (#wzqvxxyk): one flat pass over the layer's donors, `names_agree`
-    /// choosing the tolerance per candidate. The reference the bucketed
-    /// lookup is proved equal to.
+    /// The point donor scan without buckets: one flat pass over the layer's
+    /// donors, `names_agree` choosing the tolerance per candidate. The
+    /// reference the bucketed lookup is compared to.
     fn reconcile_point_flat(layer: &str, f: &mut MvtFeature, index: &DonorIndex, z: u8) {
         let own = own_scamin(f);
         if own.is_none() {
@@ -1031,8 +989,8 @@ mod tests {
         apply_lift(f, own, max_some);
     }
 
-    /// Deterministic xorshift — a seeded generator so the randomized
-    /// equivalence check below is reproducible.
+    /// Deterministic xorshift, so the randomized equivalence check below is
+    /// reproducible.
     struct Rng(u64);
     impl Rng {
         fn next(&mut self) -> u64 {
@@ -1070,11 +1028,11 @@ mod tests {
     }
 
     fn random_points(rng: &mut Rng, n: usize, spread: u32) -> Vec<MvtFeature> {
-        // A deliberately awkward mix: the same handful of names spelled two
-        // ways (so `normalize_name` folding matters), colours that mostly
-        // agree (so the cheap COLOUR reject does NOT do the work), and
-        // positions clustered tightly enough that many pairs land inside the
-        // reach — including right on the tolerance boundary.
+        // An awkward mix: the same handful of names spelled two ways (so
+        // `normalize_name` folding matters), colours that mostly agree (so the
+        // COLOUR test does not do the work), and positions clustered so that
+        // many pairs land inside the reach, including right on the tolerance
+        // boundary.
         const COLOURS: [Option<&str>; 3] = [None, Some("1"), Some("3")];
         const NAMES: [Option<&str>; 4] = [None, Some("Århus Fyr"), Some("Aarhus fyr"), Some("Møn")];
         const SCAMINS: [Option<i64>; 4] = [None, Some(1_000), Some(60_000), Some(1_500_000)];
@@ -1100,13 +1058,10 @@ mod tests {
         encode_tile(&layers)
     }
 
-    /// #wzqvxxyk: the bucketed donor lookup (position grid + name bucket) must
-    /// be an exact reimplementation of the flat scan it replaced, not an
-    /// approximation of it — the whole argument for not bumping anything about
-    /// the SCAMIN contract is that the *same* gate comes out. Randomized
-    /// input at three zooms (the reach is 8 units at z8/z12 and 128 at z16, so
-    /// the grid cell size changes under it), compared feature by feature
-    /// against `reconcile_point_flat`.
+    /// The bucketed donor lookup (position grid + name bucket) must give
+    /// exactly the gate the flat scan gives. Randomized input at three zooms
+    /// (the reach is 8 units at z8/z12 and 128 at z16, so the grid cell size
+    /// changes), compared feature by feature against `reconcile_point_flat`.
     #[test]
     fn bucketed_point_lookup_matches_the_flat_scan() {
         for z in [8u8, 12, 16] {
@@ -1134,23 +1089,14 @@ mod tests {
         }
     }
 
-    /// #wzqvxxyk, the measured production shape: SOUNDG. Soundings are
-    /// nameless, colourless and carry a SCAMIN, so every cheap pre-filter the
-    /// flat scan relied on passes and it degenerates into a true square —
-    /// 77076 soundings on the real union tile 8/131/82 meant 5.9×10⁹ pair
-    /// tests, 8s+ of CPU, the reconciliation budget spent, and (before the
-    /// budget learned to degrade) one completely blank tile.
+    /// Soundings are nameless, colourless and carry a SCAMIN, so none of the
+    /// cheap pre-filters rejects them and a flat scan is quadratic: 77076
+    /// soundings in one real tile are 5.9×10⁹ pair tests.
     ///
-    /// The assertion is semantic rather than a wall-clock threshold, so it
-    /// cannot go flaky on a slow host: with a budget that a bucketed lookup
-    /// finishes inside easily, every survivor must come out LIFTED. A
-    /// regression to the flat scan spends the budget instead, and the
-    /// features come back carrying their own gate.
-    ///
-    /// K is calibrated to keep both margins wide (measured, debug build):
-    /// bucketed lookup 40ms at K=12000 and linear in K, so ~80ms here against
-    /// a 3s budget; the flat scan is quadratic — 1.8s at K=12000, so ~7s here,
-    /// well past it.
+    /// The assertion is not a wall-clock threshold: the bucketed lookup
+    /// finishes well inside the budget (~80 ms of 3 s in a debug build) and
+    /// every survivor comes out lifted. A flat scan (~7 s) would spend the
+    /// budget and leave features with their own gate.
     #[test]
     fn dense_unnamed_points_reconcile_without_spending_the_budget() {
         const K: usize = 24_000;
@@ -1203,12 +1149,8 @@ mod tests {
         sum
     }
 
-    /// Regression: a cell whose coverage leaves part of a tile blank used to
-    /// declare that remainder `_nodata` — the buffered tile rect minus its
-    /// own coverage. The style renders the layer as a set-wide AC(NODTA), so
-    /// a neighbouring cell's charted water turned grey, and merging had to
-    /// subtract every cell's coverage back out to undo it. The cell never
-    /// had grounds for the claim: outside its coverage it knows nothing.
+    /// A cell makes no `_nodata` claim outside its own coverage: it knows
+    /// nothing about that ground, and a neighbouring cell may chart it.
     #[test]
     fn a_cells_own_gap_is_not_a_no_data_claim() {
         let (x, y) = tile_xy();
@@ -1225,9 +1167,8 @@ mod tests {
         );
         assert!(names.contains(&"DEPARE".to_string()), "{names:?}");
 
-        // and nothing appears when several such cells merge, however much
-        // of the tile their gaps overlap — no claim plus no claim is no
-        // claim (this used to compose into one full-tile grey wash)
+        // and nothing appears when several such cells merge, however much of
+        // the tile their gaps overlap
         let b = cell(vec![
             m_covr(1, 38.0645, 38.0640, -121.6875, -121.6865),
             depare(38.0645, 38.0640, -121.6875, -121.6865),
@@ -1238,10 +1179,9 @@ mod tests {
         assert!(names.contains(&"DEPARE".to_string()), "{names:?}");
     }
 
-    /// The half that must survive (PLAN.md "Coverage"): where the ENC
-    /// *declares* an area uncovered — an M_COVR CATCOV=2 area — that is a
-    /// real, safety-relevant statement, and it still reaches the client as
-    /// an AC(NODTA) island, merged or not.
+    /// An area the ENC declares uncovered (M_COVR CATCOV=2) is a
+    /// safety-relevant statement and still reaches the client as an AC(NODTA)
+    /// island, merged or not.
     #[test]
     fn declared_no_coverage_survives_merge() {
         let (x, y) = tile_xy();
@@ -1264,8 +1204,8 @@ mod tests {
             .layer(NODATA_LAYER)
             .expect("the declared area survives");
         assert_eq!(nd.features.len(), 1);
-        // one solid island: the CATCOV=2 square, MVT-exterior wound. No
-        // tile rect, so the grey is exactly what was declared and no more.
+        // one solid island: the CATCOV=2 square, MVT-exterior wound. No tile
+        // rect, so the claim is exactly what was declared.
         let signs: Vec<bool> = nd.features[0]
             .parts
             .iter()
@@ -1280,11 +1220,9 @@ mod tests {
         );
     }
 
-    /// REPRO: a tile inside a cell's coverage *bounding box* but touching
-    /// none of its coverage rings. The cell is not authoritative there and
-    /// emits no content — it has no information about the area at all — yet
-    /// it used to claim the whole tile as `_nodata`, which the style paints
-    /// as a set-wide AC(NODTA). Wanted: no claim, hence no tile.
+    /// A tile inside a cell's coverage bounding box but touching none of its
+    /// coverage rings: the cell has no information about it, so it makes no
+    /// claim and there is no tile.
     #[test]
     fn tile_with_no_coverage_evidence_makes_no_claim() {
         let (x, y) = tile_xy();
@@ -1303,10 +1241,8 @@ mod tests {
         );
     }
 
-    /// How many `_nodata` features cover a tile point — the question
-    /// `queryRenderedFeatures` answers, and the one that matters: MapLibre
-    /// `fill` layers blend **per feature**, so two features over the same
-    /// ground composite twice and the wash goes from alpha 0.5 to 0.75.
+    /// How many `_nodata` features cover a tile point. MapLibre `fill` layers
+    /// blend per feature, so two features over the same ground composite twice.
     fn nodata_stack_at(tile: &[u8], px: i32, py: i32) -> usize {
         let decoded = decode_tile(tile).unwrap();
         let Some(l) = decoded.layer(NODATA_LAYER) else {
@@ -1344,17 +1280,9 @@ mod tests {
         inside
     }
 
-    /// REPRO: two cells whose *declared* no-coverage areas overlap put two
-    /// `_nodata` features over the same ground. Since the NODATA03 wash
-    /// renders at fill-opacity 0.5 and MapLibre blends per feature, the
-    /// overlap composites to 0.75 — so the grey's darkness encodes *how
-    /// many cells happened to declare*, which is an implementation artifact
-    /// a mariner must not be able to read. Worse, it inverts the wash's
-    /// purpose: only ~25% of the basemap survives where the grey is
-    /// heaviest. Measured on the real Danish set before this fix: 33 tiles
-    /// with overlapping `_nodata`, up to 4 features deep.
-    ///
-    /// The union is the claim; the count is not part of it.
+    /// Two cells whose declared no-coverage areas overlap must give one
+    /// `_nodata` feature over the shared ground. MapLibre blends per feature,
+    /// so with two the shade would show how many cells made the claim.
     #[test]
     fn overlapping_no_data_claims_dissolve_into_one() {
         let (x, y) = tile_xy();
@@ -1430,11 +1358,11 @@ mod tests {
         None
     }
 
-    /// The fix: a buoy charted by both a coarse and a fine cell carries a
-    /// different SCAMIN in each; the fine copy is what survives masking, and
-    /// it must inherit the coarse cell's more-permissive (higher) gate so its
-    /// visibility stays monotonic in zoom instead of winking off across the
-    /// seam. The donor is the coarse cell cut WITHOUT masking.
+    /// A buoy charted by both a coarse and a fine cell carries a different
+    /// SCAMIN in each. The fine copy survives masking and must inherit the
+    /// coarse cell's more permissive (higher) gate, so that its visibility
+    /// stays monotonic in zoom. The donor is the coarse cell cut without
+    /// masking.
     #[test]
     fn reconcile_lifts_scamin_to_most_permissive() {
         let (x, y) = tile_xy();
@@ -1450,14 +1378,10 @@ mod tests {
         assert_eq!(aton_scamin(&merged, "No 25"), Some(Some(9000)));
     }
 
-    /// Task 2 (the anti-wink hoist cap): a survivor that carries its OWN real
-    /// SCAMIN must NOT be promoted to always-show just because a donor cell
-    /// lacks a gate — that would strip the gate to `None` and make the object
-    /// un-droppable by the server-side SCAMIN filter forever. With no *bounded*
-    /// donor to loosen toward, the survivor keeps its own 1000 and stays
-    /// droppable. (Before the cap this asserted `Some(None)`; a hidden buoy is
-    /// the hazard SCAMIN reconciliation guards against, and keeping a real gate
-    /// never hides one — it only lets the overview declutter reach the object.)
+    /// A survivor with its own SCAMIN must not be promoted to always-show
+    /// because a donor cell lacks a gate: the server-side SCAMIN filter could
+    /// then never drop it. With no bounded donor to loosen toward, the survivor
+    /// keeps its own 1000.
     #[test]
     fn no_scamin_donor_does_not_strip_a_real_gate() {
         let (x, y) = tile_xy();
@@ -1477,9 +1401,9 @@ mod tests {
         );
     }
 
-    /// The cap does not break the legitimate loosening: a no-scamin donor
-    /// present ALONGSIDE a higher bounded donor still lifts the survivor to the
-    /// higher bounded gate (1000 → 9000), just never past it to always-show.
+    /// A no-scamin donor alongside a higher bounded donor still lifts the
+    /// survivor to the bounded gate (1000 → 9000), never past it to
+    /// always-show.
     #[test]
     fn bounded_donor_still_lifts_past_a_no_scamin_donor() {
         let (x, y) = tile_xy();
@@ -1496,10 +1420,10 @@ mod tests {
         assert_eq!(aton_scamin(&merged, "No 25"), Some(Some(9000)));
     }
 
-    /// The safety guard: reconciliation must never tighten a gate, and never
-    /// fuse two *distinct* marks. Identity is COLOUR + a tight, floored
-    /// position tolerance (no longer OBJNAM), so a different COLOUR at the same
-    /// spot, or the same colour beyond tolerance, is not a match.
+    /// Reconciliation must never tighten a gate, and never fuse two distinct
+    /// marks. Identity is COLOUR + a tight, floored position tolerance, so a
+    /// different COLOUR at the same spot, or the same colour beyond tolerance,
+    /// is not a match.
     #[test]
     fn reconcile_never_tightens_or_fuses_distinct() {
         let (x, y) = tile_xy();
@@ -1516,9 +1440,8 @@ mod tests {
         .unwrap();
         assert_eq!(aton_scamin(&m1, "No 25"), Some(Some(9000)), "never tighten");
 
-        // a different COLOUR at the same spot is a different mark: no fuse.
-        // (Colour is now the discriminator — the name is not; two spellings of
-        // one object must still fuse, see the Aa/Å test below.)
+        // a different COLOUR at the same spot is a different mark: no fuse. The
+        // name does not discriminate, see the Aa/Å test below.
         let other_colour = cell(vec![aton("No 25", "6", None, lat, lon)]);
         let m2 = merge_tiles_reconciled(
             &[cut(&fine, x, y).unwrap()],
@@ -1540,13 +1463,10 @@ mod tests {
         assert_eq!(aton_scamin(&m3, "No 25"), Some(Some(9000)), "too far");
     }
 
-    /// The primary fix (fail→pass): the SAME physical light is spelled two ways
-    /// across cells — "Århus Havn Forfyr" in the fine cell, "Aarhus Havn Forfyr"
-    /// in the coarse one — with the same colour at the same spot. The old exact-
-    /// OBJNAM gate split it and never lifted the strict fine gate to the coarse
-    /// cell's permissive one, so the frontend winked it off mid-zoom. Matching
-    /// on colour + position (with the normalized name only widening the reach)
-    /// lifts it. This is the real Aarhus Forfyr case in miniature.
+    /// One physical light spelled two ways across cells, "Århus Havn Forfyr" in
+    /// the fine cell and "Aarhus Havn Forfyr" in the coarse one, with the same
+    /// colour at the same spot. Matching on colour + position (the normalized
+    /// name only widens the reach) lifts the fine gate to the coarse cell's.
     #[test]
     fn reconcile_lifts_across_aa_aring_name_split() {
         let (x, y) = tile_xy();
@@ -1580,7 +1500,7 @@ mod tests {
     }
 
     /// [`normalize_name`] folds the case + Danish digraph differences that make
-    /// one object read as two names across cells, and keeps genuinely different
+    /// one object read as two names across cells, and keeps different
     /// names apart.
     #[test]
     fn normalize_name_folds_danish_digraphs_and_case() {
@@ -1636,15 +1556,12 @@ mod tests {
         dec_point(l.features.first().expect("one aton")).expect("point")
     }
 
-    /// REPRO of the buoy WINK (the primary fix). An unnamed buoy is charted by
-    /// a coarse cell (permissive SCAMIN) and a fine cell (strict SCAMIN); the
-    /// two generalized copies sit a fixed *ground* distance apart. The fine
-    /// copy survives masking and must inherit the coarse copy's permissive gate
-    /// — but that lift only happens if the position match reaches across the
-    /// copies' offset. In tile-local units that offset DOUBLES per zoom, so the
-    /// OLD fixed 8-unit (64 squared) tolerance spans it at z12 yet fails by z14,
-    /// dropping the lift and winking the buoy off mid-zoom. The z-scaled
-    /// tolerance keeps the reach constant in metres, so the lift holds.
+    /// An unnamed buoy is charted by a coarse cell (permissive SCAMIN) and a
+    /// fine cell (strict SCAMIN); the two generalized copies sit a fixed ground
+    /// distance apart. The fine copy survives masking and must inherit the
+    /// permissive gate. In tile-local units the offset doubles per zoom, so a
+    /// fixed 8-unit tolerance would match at z12 and miss at z14; the
+    /// zoom-scaled tolerance keeps the reach constant in metres.
     #[test]
     fn reconcile_unnamed_lift_survives_higher_zoom() {
         // ~96 world units ≈ 7 m: a realistic gap between a buoy's coarse- and
@@ -1652,14 +1569,14 @@ mod tests {
         // world-units-per-tile-local-unit at z12 (32) and z14 (8), so the
         // decoded offset is exactly 3 units at z12 and 12 at z14.
         const DX_WORLD: i32 = 96;
-        const TOL2_UNNAMED_OLD: i64 = 8 * 8; // the fixed constant this replaces
+        const TOL2_UNNAMED_OLD: i64 = 8 * 8; // a fixed, unscaled tolerance
         let base = lat_lon_to_world(38.063, -121.687);
         let off = WorldXy::new(base.x + DX_WORLD, base.y);
         let fine = cell(vec![aton_unnamed_at("3,1", Some(1000), base)]);
         let coarse = cell(vec![aton_unnamed_at("3,1", Some(9000), off)]);
 
-        // z12: the copies are 3 units apart — within BOTH the old and the new
-        // tolerance, so the lift succeeds (this is the zoom the fix preserves).
+        // z12: the copies are 3 units apart, within both the fixed and the
+        // scaled tolerance.
         {
             let (x, y) = tile_at(base, 12);
             let fc = cut_z(&fine, 12, x, y).unwrap();
@@ -1678,9 +1595,8 @@ mod tests {
             );
         }
 
-        // z14: the SAME ground offset is now 12 units — BEYOND the old fixed
-        // tolerance (would have failed → wink), but within the z-scaled reach,
-        // so the lift now succeeds.
+        // z14: the same ground offset is now 12 units, beyond the fixed
+        // tolerance but within the zoom-scaled reach.
         {
             let (x, y) = tile_at(base, 14);
             let fc = cut_z(&fine, 14, x, y).unwrap();
@@ -1693,8 +1609,8 @@ mod tests {
             let d2 = dx * dx + dy * dy;
             assert!(
                 d2 > TOL2_UNNAMED_OLD,
-                "z14 offset {d2} must exceed the old fixed tol {TOL2_UNNAMED_OLD} \
-                 (else this would not reproduce the wink)"
+                "z14 offset {d2} must exceed the fixed tol {TOL2_UNNAMED_OLD}, \
+                 or this test shows nothing"
             );
             assert!(d2 <= tol2_unnamed(14), "z14 within the z-scaled tol");
             let merged = merge_tiles_reconciled(&[fc], &[cc], 14).unwrap();
@@ -1714,8 +1630,8 @@ mod tests {
         assert_eq!(tol2_unnamed(13), 256, "linear doubles: 16 units");
         assert_eq!(tol2_unnamed(14), 1024, "32 units");
         assert_eq!(tol2_unnamed(16), 16384, "128 units");
-        // low zoom is FLOORED, not shrunk: the down-scaling would give ~4 units
-        // at z11 (the wnopqtyk wink), so it is clamped to the calibrated 8.
+        // low zoom is floored, not shrunk: the down-scaling would give ~4 units
+        // at z11, so it is clamped to the calibrated 8.
         let floor2 = (TOL_UNNAMED_FLOOR * TOL_UNNAMED_FLOOR) as i64;
         assert_eq!(tol2_unnamed(11), floor2, "z11 floored to 8 units, not ~4");
         assert_eq!(tol2_unnamed(10), floor2, "z10 floored to 8 units");
@@ -1726,10 +1642,9 @@ mod tests {
         assert!(tol2_unnamed(20) <= cap, "cap holds");
     }
 
-    /// Safety: two same-colour UNNAMED marks a real-world distance apart (well
-    /// beyond the 8-unit floor — the scout measured the nearest distinct mark at
-    /// 482 tile-local units) must NOT fuse, at any zoom including the floored low
-    /// ones. The permissive donor gate must stay off the distinct survivor.
+    /// Two same-colour unnamed marks a real distance apart (beyond the 8-unit
+    /// floor; the nearest distinct pair measured is 482 tile-local units) must
+    /// not fuse at any zoom, including the floored low ones.
     #[test]
     fn reconcile_does_not_fuse_distinct_unnamed_marks() {
         // 768 world units: past the 8-unit floor at every zoom tested (12
@@ -1766,8 +1681,8 @@ mod tests {
     /// A RESARE-style restricted area with an explicit `scamin` gate and its
     /// S-52 style signature tags, set directly (like `aton`) to exercise the
     /// merge without a full derive+S52 pass. `sym`/`lc`/`bcol`/`bwid`/`dpri`
-    /// are exactly what `crate::derive::restricted` bakes; equal on both copies
-    /// means an equal reconciliation signature.
+    /// are what `crate::derive::restricted` bakes; equal on both copies means
+    /// an equal reconciliation signature.
     fn resare(sym: &str, scamin: Option<i64>, n: f64, s: f64, w: f64, e: f64) -> Feature {
         let mut attrs = BTreeMap::new();
         attrs.insert("sym".to_string(), AttrValue::Str(sym.to_string()));
@@ -1789,9 +1704,9 @@ mod tests {
         )
     }
 
-    /// SCAMIN of the RESARE *polygon* in a tile. A RESARE with a `sym` also
-    /// emits a §1.5 label point into the same layer, so the polygon is selected
-    /// by geometry type, not by position.
+    /// SCAMIN of the RESARE polygon in a tile. A RESARE with a `sym` also emits
+    /// a label point into the same layer, so the polygon is selected by
+    /// geometry type, not by position.
     fn resare_area_scamin(tile: &[u8]) -> Option<Option<i64>> {
         let decoded = decode_tile(tile).unwrap();
         let l = decoded.layer("RESARE")?;
@@ -1805,11 +1720,10 @@ mod tests {
         })
     }
 
-    /// The RESARE wink (the driving case): the same restricted area is charted
-    /// by a coarse and a fine cell with a *different* per-cell SCAMIN. The fine
-    /// copy survives, and — same signature, overlapping — must inherit the
-    /// coarse cell's more-permissive gate so it stays visible across the seam
-    /// instead of winking off, exactly as points already do.
+    /// The same restricted area is charted by a coarse and a fine cell with a
+    /// different per-cell SCAMIN. The fine copy survives and, with the same
+    /// signature and overlapping, must inherit the coarse cell's more
+    /// permissive gate, as points do.
     #[test]
     fn reconcile_lifts_area_scamin_to_most_permissive() {
         let (x, y) = tile_xy();
@@ -1838,11 +1752,10 @@ mod tests {
         assert_eq!(resare_area_scamin(&merged), Some(Some(1_499_999)));
     }
 
-    /// Task 2 (the anti-wink hoist cap), area path: an overlapping
-    /// same-signature donor with NO SCAMIN must NOT strip the survivor's real
-    /// gate to always-show — that would make the restricted area un-droppable
-    /// server-side. With no bounded donor to loosen toward, the survivor keeps
-    /// its own 179999. (Before the cap this asserted `Some(None)`.)
+    /// An overlapping same-signature donor without SCAMIN must not strip the
+    /// survivor's gate to always-show: the server-side filter could then never
+    /// drop the area. With no bounded donor to loosen toward, the survivor
+    /// keeps its own 179999.
     #[test]
     fn area_no_scamin_donor_does_not_strip_a_real_gate() {
         let (x, y) = tile_xy();
@@ -1866,11 +1779,9 @@ mod tests {
         assert_eq!(resare_area_scamin(&merged), Some(Some(179_999)));
     }
 
-    /// The safety guard: two areas of the SAME class overlapping the SAME
-    /// ground but with a DIFFERENT style signature (a different restriction
-    /// symbol) are distinct objects and must NOT be fused — the survivor's gate
-    /// is untouched. The equal-signature requirement, not the overlap, is what
-    /// keeps distinct restricted areas apart.
+    /// Two areas of the same class overlapping the same ground but with a
+    /// different style signature (a different restriction symbol) are distinct
+    /// objects and must not be fused: the survivor's gate is untouched.
     #[test]
     fn reconcile_does_not_fuse_areas_of_different_signature() {
         let (x, y) = tile_xy();
@@ -1933,7 +1844,7 @@ mod tests {
     }
 
     /// Loosen-only for areas: an overlapping same-signature donor whose gate is
-    /// STRICTER (lower) than the survivor's must not lower it.
+    /// stricter (lower) than the survivor's must not lower it.
     #[test]
     fn reconcile_area_never_tightens() {
         let (x, y) = tile_xy();
@@ -1995,15 +1906,12 @@ mod tests {
         );
     }
 
-    /// Namespacing the feature id makes a chart object addressable across the
-    /// cells a tile merges. RCID is unique only per cell, and up to
-    /// `MAX_CELLS_PER_TILE` cells concatenate into one served tile, so on the
-    /// bare RCID two *unrelated* objects from different cells collide in one
-    /// tile — a `["==",["id"],rcid]` highlight would light the wrong polygon
-    /// elsewhere on screen. The id is now `(cell_namespace(name) << 32) | rcid`
-    /// ([`crate::mvt::cell_namespace`]), so within one merged tile the SAME
-    /// rcid from DIFFERENT cells reads as DISTINCT ids, while two objects of the
-    /// SAME cell keep that cell's namespace and differ only in their rcid.
+    /// RCID is unique only per cell, and up to `MAX_CELLS_PER_TILE` cells
+    /// concatenate into one served tile, so on the bare RCID two unrelated
+    /// objects could collide and a `["==",["id"],rcid]` highlight would light
+    /// the wrong one. The id is `(cell_namespace(name) << 32) | rcid`
+    /// ([`crate::mvt::cell_namespace`]): the same rcid from different cells
+    /// gives distinct ids, and objects of one cell share its namespace.
     #[test]
     fn namespacing_disambiguates_rcid_across_cells() {
         use crate::mvt::{cell_namespace, namespaced_id};
@@ -2025,7 +1933,7 @@ mod tests {
         ]);
         a.meta.name = "US5OAKIQ.000".into();
 
-        // cell B: a DEPARE reusing rcid 7 — an unrelated object, another cell
+        // cell B: a DEPARE reusing rcid 7, an unrelated object in another cell
         let mut b = cell(vec![m_covr(1, 38.0665, 38.0652, -121.6880, -121.6860), {
             let mut d = depare(38.0662, 38.0654, -121.6875, -121.6865);
             d.rcid = Some(7);
@@ -2054,7 +1962,7 @@ mod tests {
             .into_iter()
             .collect()
         );
-        // the same rcid from two cells is now two ids (the whole point)
+        // the same rcid from two cells is two ids
         assert_ne!(namespaced_id(ns_a, 7), namespaced_id(ns_b, 7));
         // every id carries its rcid in the low 32 bits
         for id in &ids {
@@ -2067,11 +1975,10 @@ mod tests {
         assert!(*ids.iter().max().unwrap() <= (1u64 << 53) - 1);
     }
 
-    // ---- #qwxtvtwo: the "set" provenance tag (/tiles/all union serving) ----
+    // ---- the "set" provenance tag (/tiles/all union serving) ----
 
-    /// `merge_tiles` is untouched: with no `set_ids`, output is unaffected by
-    /// the tagging machinery — nothing gets a `"set"` tag. Pins "additive, not
-    /// a replacement" for the existing `/tiles/{set}` path.
+    /// With no `set_ids`, nothing gets a `"set"` tag: the `/tiles/{set}` path
+    /// is unaffected.
     #[test]
     fn merge_tiles_without_tags_adds_no_set_property() {
         let (x, y) = tile_xy();
@@ -2085,9 +1992,8 @@ mod tests {
         );
     }
 
-    /// `merge_tiles_tagged`: each input cut's features carry the `"set"` tag
-    /// of that cut's own entry in `set_ids` — the mechanism two overlapping
-    /// chart sets' cells rely on for per-feature provenance in `/tiles/all`.
+    /// Each input cut's features carry the `"set"` tag of that cut's own entry
+    /// in `set_ids`, which gives per-feature provenance in `/tiles/all`.
     #[test]
     fn merge_tiles_tagged_stamps_each_cuts_own_set() {
         let (x, y) = tile_xy();
@@ -2138,15 +2044,12 @@ mod tests {
         );
     }
 
-    /// The `mvt_signature`/`dec_signature` hazard this change had to avoid:
-    /// area SCAMIN reconciliation ([`reconcile_area`]) matches a survivor
-    /// against its donor on "every tag except scamin". If the `"set"` tag were
-    /// added *before* that match, a tagged survivor would carry a key its
-    /// (always untagged) donor lacks and the signatures would never agree —
-    /// silently breaking the RESARE-wink fix for every union-served area.
-    /// Reusing `reconcile_lifts_area_scamin_to_most_permissive`'s fixture
-    /// through `merge_tiles_reconciled_tagged` pins that the lift still fires
-    /// AND the survivor still ends up tagged.
+    /// Area SCAMIN reconciliation ([`reconcile_area`]) matches a survivor
+    /// against its donor on every tag except scamin. A `"set"` tag added before
+    /// that match would make the signatures differ from the untagged donor's.
+    /// Reuses `reconcile_lifts_area_scamin_to_most_permissive`'s fixture
+    /// through `merge_tiles_reconciled_tagged`: the lift still fires and the
+    /// survivor ends up tagged.
     #[test]
     fn reconcile_tagged_still_lifts_area_scamin_and_still_tags() {
         let (x, y) = tile_xy();
@@ -2193,10 +2096,8 @@ mod tests {
         );
     }
 
-    // ---- REPRO (task kkkqkumv): a declared no-data hole in one chart must
-    // let a genuinely DIFFERENT chart's real data show through, through the
-    // FULL select→cut→merge pipeline (not just the raw-cut merge above,
-    // which never runs selection or masking at all). --------------------
+    // ---- a declared no-data hole in one chart lets a different chart's data
+    // show through, through the full select→cut→merge pipeline ----
 
     fn depare_marked(n: f64, s: f64, w: f64, e: f64, drval1: f64) -> Feature {
         let mut attrs = BTreeMap::new();
@@ -2229,11 +2130,10 @@ mod tests {
             .collect()
     }
 
-    /// Runs the real serve shape (`python.rs::serve_tile`, ported here without
-    /// pyo3): `select::select` over real [`crate::coverage::Coverage`], then
-    /// cut each kept cell coarse→fine with `kept[pos+1..]` as its finer mask
-    /// (exactly `serve_tile`'s loop), then [`merge_tiles`]. Returns `None`
-    /// when nothing kept anything.
+    /// Runs the serve path (as `python.rs::serve_tile`, without pyo3):
+    /// `select::select` over real [`crate::coverage::Coverage`], then cut each
+    /// kept cell coarse→fine with `kept[pos+1..]` as its finer mask, then
+    /// [`merge_tiles`]. Returns `None` when nothing kept anything.
     fn serve(cells: &[(&'static str, u32, u8, Cell)], z: u8, x: u32, y: u32) -> Option<Vec<u8>> {
         use crate::mvt::select::{select, CellDesc, Knobs};
 
@@ -2276,17 +2176,11 @@ mod tests {
         (!cuts.is_empty()).then(|| merge_tiles(&cuts).unwrap())
     }
 
-    /// REPRO (task kkkqkumv): cell A (a chart product) declares a CATCOV=2
-    /// hole in the middle of its coverage — a documented survey gap. Cell B
-    /// is a DIFFERENT chart product (same compilation scale — a "border
-    /// cells duplicated across regional packs" peer, `union_version`'s own
-    /// example, not a nested finer/coarser relation) whose coverage reaches
-    /// exactly that hole with real DEPARE content. Nothing in A's own data
-    /// says B doesn't exist there, and `Coverage` already excludes the hole
-    /// from A's claimed ground (`cell_coverage`'s CATCOV=2 handling) — so B
-    /// must survive both selection (kept, not dropped as redundant) and
-    /// cutting (its DEPARE must not be masked away), and the merged tile
-    /// must carry B's marked DEPARE, not just A's.
+    /// Cell A declares a CATCOV=2 hole in the middle of its coverage, a
+    /// documented survey gap. Cell B, another chart of the same compilation
+    /// scale, covers exactly that hole with real DEPARE content. `Coverage`
+    /// excludes the hole from A's ground, so B must survive both selection and
+    /// cutting, and the merged tile must carry B's DEPARE.
     #[test]
     fn a_declared_hole_lets_a_different_same_scale_chart_show_through() {
         let (x, y) = tile_xy();
@@ -2312,9 +2206,7 @@ mod tests {
     }
 
     /// Tile coordinates for `lat`/`lon` at an arbitrary zoom (unlike
-    /// [`tile_xy`], which is pinned to `Z`) — needed to reproduce the
-    /// low-zoom vanishing-hole bug at a zoom coarser than this file's usual
-    /// z16 fixtures.
+    /// [`tile_xy`], which is pinned to `Z`).
     fn tile_xy_at(z: u8, lat: f64, lon: f64) -> (u32, u32) {
         let w = lat_lon_to_world(lat, lon);
         let wpt = super::super::world_per_tile(z);
@@ -2325,26 +2217,15 @@ mod tests {
         )
     }
 
-    /// REPRO (task kkkqkumv, low-zoom shape): cell A is a detailed chart with
-    /// a real-world TINY declared hole (~11m x 6m — a genuine surveyed
-    /// obstruction gap). Cell B is a coarser, broader UNDERLYING chart (an
-    /// overview regional cell, extending well past A on every side) with one
-    /// real point object (a beacon) sitting exactly at the hole's
-    /// coordinates. A point, not an area, so the repro cannot be confused
-    /// with "the object is itself too small to render at this zoom" — a
-    /// point has no area to simplify away.
+    /// Cell A is a detailed chart with a tiny declared hole (~11 m x 6 m). Cell
+    /// B is a coarser chart extending past A on every side, with a beacon at
+    /// the hole's coordinates. A point, because an area could itself be too
+    /// small to render at this zoom.
     ///
-    /// At the requested overview zoom, A's hole ring simplifies below the
-    /// renderable point count (measured via `cov_rings_at_zoom`: this exact
-    /// hole survives at z10, gone by z8) and — before the fix — A's
-    /// `Coverage` reads as gap-free there. B is coarser, so at cut time A
-    /// (finer) is B's mask (`TileMask`, built from A's `Coverage`): a
-    /// gap-free A wrongly covers the beacon's spot, and
-    /// `TileMask::subtract`'s point branch removes any point the mask
-    /// contains — deleting the underlying chart's real beacon under a hole
-    /// that was supposed to let it show through. This is the "opaque NODATA
-    /// area hides valid data from a different, underlying chart" bug,
-    /// zoom-dependent because the hole's vanishing is.
+    /// At an overview zoom A's hole ring simplifies below the renderable point
+    /// count (it survives at z10 and is gone by z8). A is B's mask at cut time,
+    /// so if the hole vanished A would wrongly cover the beacon's spot and
+    /// [`TileMask::subtract`] would delete the beacon.
     #[test]
     fn a_tiny_declared_hole_does_not_erase_the_underlying_chart_at_overview_zoom() {
         let z = 8;

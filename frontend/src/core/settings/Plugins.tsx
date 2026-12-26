@@ -1,7 +1,7 @@
-// Settings → Plugins: every plugin installed on the boat's server, each with
-// an on/off switch. Boat-wide (see core/pluginSwitch.ts): the server stops
-// serving a switched-off plugin at once; this screen reloads to drop (or
-// load) its frontend half, and other screens pick it up on their next load.
+// Settings → Plugins: every plugin installed on the server, each with an on/off
+// switch (see core/pluginSwitch.ts): the server stops serving a switched-off
+// plugin at once; this screen reloads to drop (or load) its frontend half, and
+// other screens pick it up on their next load.
 
 import { createSignal, For, onMount, Show, type Component } from "solid-js";
 import Puzzle from "lucide-solid/icons/puzzle";

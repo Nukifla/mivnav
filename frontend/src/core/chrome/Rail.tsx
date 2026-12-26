@@ -26,7 +26,7 @@ import {
 } from "./registry";
 
 // band.rail — a flex sibling of the map (App.tsx), not an overlay, so
-// opening the board RESIZES the chart rather than covering it. This file is
+// opening the board resizes the chart rather than covering it. This file is
 // a thin renderer; band decisions live in chrome/{registry,bands,config}.ts.
 
 /** A bare width — the edge inset is carried by the region container, not here. */
@@ -44,8 +44,8 @@ export interface RailProps {
   /** Tap an instrument tile → open its dashboard tab (App's
    * `openInstrumentTab`). Absent → tiles are display-only readouts. */
   onInstrument?: (id: string) => void;
-  /** A REQUEST to open the board — a counter, not a boolean, since the rail
-   * OWNS open/closed state: each bump opens it, a manual close still closes. */
+  /** A request to open the board — a counter, not a boolean, since the rail
+   * owns open/closed state: each bump opens it, a manual close still closes. */
   openBoard?: Accessor<number>;
   onSettings: () => void;
   onCommandPalette?: () => void;
@@ -65,7 +65,7 @@ export interface RailProps {
   onCpaMode?: (mode: CpaMode) => void;
   theme?: Accessor<ThemeId | "">;
   onTheme?: (theme: ThemeId) => void;
-  /** In EDIT mode the strip renders its widgets through the SAME
+  /** In edit mode the strip renders its widgets through the same
    * {@link WidgetDropZone} the board's tab grids use, so reorder/drop-in/
    * drag-out/remove all flow through one unified drag path. */
   drag?: Accessor<DashboardDrag | undefined>;
@@ -74,9 +74,11 @@ export interface RailProps {
   widgetReg?: WidgetRegistry;
 }
 
-/** Invariant #10: no screen-width query here. Invariant #4: urgency
- * recolours a tile IN PLACE, never moves it. Invariant #6 (enforced in
- * `urgencyOf`, not here): a stale tile never carries an alarm background. */
+/**
+ * No screen-width query here. Urgency recolours a tile in place, never moves
+ * it. A stale tile never carries an alarm background (enforced in `urgencyOf`,
+ * not here).
+ */
 const Tile: Component<{
   inst: Instrument;
   density: Density;
@@ -101,9 +103,8 @@ const Tile: Component<{
           props.onClick?.();
         }
       }}
-      // `overflow-hidden`: an unusually wide reading used to bleed off the
-      // desktop rail's right-edge viewport and force horizontal page scroll
-      // (same failure as band.top's, sideways instead of centred).
+      // `overflow-hidden`: an unusually wide reading would bleed off the
+      // desktop rail's right edge and force horizontal page scroll.
       class={`relative select-none overflow-hidden text-center font-mono ${props.class}`}
       classList={{
         "bg-alarm/15": view().urgency === "alarm" && !view().stale,
@@ -214,7 +215,7 @@ const Rail: Component<RailProps> = (props) => {
     () => setBoard(false),
   );
 
-  // A WIDTH animation (0 ⇄ 408px), not a transform slide, so the chart RESIZES
+  // A width animation (0 ⇄ 408px), not a transform slide, so the chart resizes
   // smoothly beside it and is never covered — the hard layout rule. `mounted`
   // keeps the board content built while open or closing; `expanded` drives
   // the animated width.
@@ -241,14 +242,14 @@ const Rail: Component<RailProps> = (props) => {
   );
 
   const density = (): Density => props.chrome().density;
-  // A SEPARATE device fact from `density` since #DENS-SLIDER — see
-  // `registry.ts`'s `Density` doc and `ChromeConfig.pointerCoarse`.
+  // A separate device fact from `density`: see `registry.ts`'s `Density` doc
+  // and `ChromeConfig.pointerCoarse`.
   const pointerCoarse = (): boolean => props.chrome().pointerCoarse;
   const railEditing = (): boolean => !!props.editing?.() && !!props.drag?.() && !!props.onChrome;
-  // `targetCards` (board room) so the strip's editable list AGREES with the
+  // `targetCards` (board room) so the strip's editable list agrees with the
   // drag's `visibleIds` and with the board's Rail tab.
   const railCards = (): Instrument[] => targetCards(props.reg, props.chrome(), RAIL_TARGET);
-  // Light the whole strip while a card FROM ELSEWHERE is dragged over it — not
+  // Light the whole strip while a card from elsewhere is dragged over it — not
   // during a within-rail reorder, where the insertion line already reads.
   const railDropActive = (): boolean => {
     const dnd = props.drag?.();
@@ -256,7 +257,7 @@ const Rail: Component<RailProps> = (props) => {
     if (!id || dnd!.overGrid() !== RAIL_TARGET) return false;
     return !railCards().some((i) => i.id === id);
   };
-  // A SOLO chart mode (the route tool) suppresses the helm widgets — the one
+  // A solo chart mode (the route tool) suppresses the helm widgets — the one
   // authority a mode has over `band.rail`, read here rather than pushed from
   // the mode (the kernel filters, the mode only declares `solo`).
   const soloActive = () => {
@@ -264,32 +265,31 @@ const Rail: Component<RailProps> = (props) => {
     return !!(id && props.reg.modes.get(id)?.solo);
   };
   const tiles = () => (soloActive() ? [] : bandList(props.reg, props.chrome(), "rail"));
-  // PHONE ONLY, gated on the mode's `ownsBottomBar`, NOT `soloActive()`: a
-  // mode with its own bottom bar (the route editor's `RouteBar`) suppresses
-  // the widget strip entirely rather than doubling up with it underneath.
-  // Weather is also solo but has no replacement bar, so it keeps this strip.
+  // Phone only, gated on the mode's `ownsBottomBar`, not `soloActive()`: a mode
+  // with its own bottom bar (the route editor's `RouteBar`) suppresses the
+  // widget strip entirely rather than doubling up with it underneath. A solo
+  // mode without a bar of its own keeps this strip.
   const routeBarActive = () => {
     const id = props.activeMode?.();
     return !!(id && props.reg.modes.get(id)?.ownsBottomBar);
   };
-  // Driven by the registry, NOT the config: the alarm band is reserved chrome,
+  // Driven by the registry, not the config: the alarm band is reserved chrome,
   // so a depth alarm counts whether or not you kept its tile on the rail.
   const alarms = () => alerts(props.reg).length;
 
-  // Presence test WITHOUT reading the prop: `dashboard={<Dashboard/>}` compiles
-  // to a getter that CONSTRUCTS a new Dashboard on every read, so a
-  // `<Show when={props.dashboard}>` built a hidden extra board per read —
-  // each one running its effects (registering a Back handler, publishing its
-  // drag controller upward via `onDnd`). Only the slot that renders it reads it.
+  // Presence test without reading the prop: `dashboard={<Dashboard/>}` compiles
+  // to a getter that constructs a new Dashboard on every read, so a `<Show
+  // when={props.dashboard}>` would build a hidden extra board per read, each
+  // running its effects. Only the slot that renders it reads it.
   const hasBoard = (): boolean => "dashboard" in props;
   const gripLabel = () => (board() ? "Close the dashboard" : "Open the dashboard");
 
   const barSwipe = createSwipeUp({ enabled: () => !board(), onOpen: () => setBoard(true) });
 
   /**
-   * The hover card: desktop-only by the POINTER (invariant #10), not a media
-   * query — `pointerCoarse` means gloves, and gloves don't hover. Never the
-   * ONLY path to anything: everything it shows is one grip away on the board.
+   * The hover card: gated on the pointer, not a media query. `pointerCoarse`
+   * means gloves, and gloves don't hover. Everything it shows is also on the
+   * board.
    */
   let asideEl: HTMLElement | undefined;
   const [hover, setHover] = createSignal<{ inst: Instrument; top: number } | null>(null);
@@ -377,7 +377,7 @@ const Rail: Component<RailProps> = (props) => {
           </Show>
           {/* Fixed height (85dvh), not content-sized, so it doesn't grow/shrink
               with widget count; `[1]` (fully open) since the board has no
-              purpose-built compact peek to rest at, unlike route/weather. */}
+              purpose-built compact peek to rest at. */}
           <Sheet open={board()} onOpenChange={setBoard} title="Dashboard" modal detents={[1]}>
             {props.dashboard}
           </Sheet>
@@ -437,9 +437,9 @@ const Rail: Component<RailProps> = (props) => {
             {alarms()}
           </div>
 
-          {/* Overflow is TOLD, not solved (invariant #5): enable more than fits
-              and this scrolls; nothing is demoted or dropped, since order is
-              the user's. Scrollbar hidden — a gloved thumb doesn't use one. */}
+          {/* Overflow is told, not solved: enable more than fits and this
+              scrolls; nothing is demoted or dropped, since order is the user's.
+              Scrollbar hidden — a gloved thumb doesn't use one. */}
           <div class="min-h-0 flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <Show
               when={railEditing() ? props.drag?.() : undefined}

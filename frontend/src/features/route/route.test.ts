@@ -166,7 +166,7 @@ describe("nearestWaypointIndex", () => {
   });
 });
 
-describe("nearestLegTargetIndex (the closest-next join point, #RT-GONAV)", () => {
+describe("nearestLegTargetIndex (the closest-next join point)", () => {
   // An L again: leg 0 runs east (lat 0), leg 1 runs north up 2°E. wpPoint flips
   // lon→lng, so `lon` is the easting here.
   const wps: Waypoint[] = [
@@ -243,7 +243,7 @@ describe("directRoute", () => {
     // `lon`, not `lng` — the wire shape (routes.ts).
     expect(route.waypoints[0]).toMatchObject({ id: "a", name: "Boat", lon: 10, lat: 55 });
     expect(route.waypoints[1]).toMatchObject({ id: "b", name: "Buoy", lon: 11, lat: 56 });
-    // The destination is the leg (invariant #8).
+    // The destination is the leg.
     expect(activeWaypointId).toBe("b");
   });
 
@@ -263,16 +263,11 @@ describe("Go to (straight line) and the overlay's data", () => {
       dispose();
     }));
 
-  test("an approximate leg still renders as a warning with NO ephemeral signal at all — reload/reopen survival (#owqqcdqe)", () => {
-    // The regression this exists to catch: the OLD ephemeral
-    // `approximateLegs` signal only ever held the truth for the session
-    // that planned the route — gone on reload, on reopening a saved
-    // route, or just coming back later. `updateRouteData` must draw the
-    // warning from each WAYPOINT's own persisted `approximate` field
-    // instead, so this fake model deliberately supplies NO
-    // `approximateLegs` method at all (not even one returning `[]`) —
-    // if the overlay still secretly depended on it, this would throw
-    // rather than silently pass.
+  test("an approximate leg still renders as a warning with NO ephemeral signal at all (survives a reload)", () => {
+    // `updateRouteData` must draw the warning from each waypoint's own
+    // persisted `approximate` field, so it survives a reload. This fake model
+    // deliberately supplies no `approximateLegs` method: depending on it would
+    // throw.
     const route: Route = {
       id: "r",
       name: "Reef",
@@ -305,25 +300,15 @@ describe("Go to (straight line) and the overlay's data", () => {
     expect(kinds).toContain("line");
   });
 
-  test("updateRouteData keeps tracking route() (and every other model accessor) even on a run where the map source isn't ready yet — the frozen-map bug", async () => {
-    // Live-caught, not hypothetical: a route editor whose SIDE PANEL kept
-    // updating instantly (plain signal→DOM binding, unrelated to this
-    // effect) while its own MAP never moved again after one run where
-    // `map.getSource(...)` happened to return undefined (a style reload
-    // that removes the source before `ensureRouteLayers` re-adds it) — a
-    // full page reload was the only way to get it moving again. Root cause:
-    // `updateRouteData` used to `return` on a missing source BEFORE reading
-    // `model.route()` at all, so Solid never subscribed the caller's effect
-    // to it on that run — and nothing else in the effect changes again to
-    // re-trigger it. This test wraps the real function in a real
-    // `createEffect` (a plain call wouldn't exercise Solid's dependency
-    // tracking at all) and proves a LATER route change still reaches the
-    // source once one exists, even though the FIRST run had none.
+  test("updateRouteData keeps tracking route() (and every other model accessor) even on a run where the map source isn't ready yet", async () => {
+    // `updateRouteData` must read `model.route()` even when the source is
+    // missing (a style reload removes it before `ensureRouteLayers` re-adds
+    // it); returning first would leave the caller's effect unsubscribed and
+    // the map frozen. Wrapped in a real `createEffect` so Solid's dependency
+    // tracking is exercised: a later route change must reach the source once
+    // one exists.
     //
-    // Solid runs user effects DEFERRED, not synchronously on the signal
-    // write (`core/chrome/useEnterExit.test.ts`'s own doc on this same
-    // point) — each step below awaits a tick to let the effect queue drain
-    // before asserting, the same pattern that file uses.
+    // Solid defers user effects, so each step awaits a tick before asserting.
     return createRoot(async (dispose) => {
       const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
       const [route, setRoute] = createSignal<Route | null>(null);
@@ -356,15 +341,13 @@ describe("Go to (straight line) and the overlay's data", () => {
       expect(runs).toBe(1);
       expect(pushed).toBeNull();
 
-      // The source becomes ready sometime later (the style finished
-      // loading) — a separate concern (`wireOverlays`'s own `loaded()`
-      // effect) triggers the re-run for that in the real app; this test
-      // isolates the part that broke, below.
+      // The source becomes ready later. In the app `wireOverlays`'s own
+      // `loaded()` effect re-runs for that; this test isolates the
+      // subscription.
       sourceReady = true;
 
-      // The route itself changes. If the old early return had starved this
-      // effect of its subscription to `route()`, THIS would never fire and
-      // `pushed` would stay null forever — exactly the frozen map.
+      // The route itself changes. Without the subscription to `route()` this
+      // would never fire and `pushed` would stay null.
       setRoute({
         id: "r",
         name: "Reef",
@@ -406,9 +389,9 @@ describe("Go to (straight line) and the overlay's data", () => {
   });
 });
 
-// `course` defaults to `null` — no SignalK course reported — so every
-// existing caller keeps the old "purely local" behaviour; the target-mode
-// tests below pass one explicitly to drive the yellow cue.
+// `course` defaults to `null` (no SignalK course reported), the purely local
+// behaviour; the target-mode tests below pass one explicitly to drive the
+// yellow cue.
 const fakeSignalK = (
   self: { lng: number; lat: number; sogMs?: number } | null,
   course: { nextLat: number; nextLng: number; prevLat?: number; prevLng?: number } | null = null,
@@ -946,19 +929,14 @@ describe("the steer-to (rejoin) line", () => {
   });
 });
 
-// ── THE YELLOW STEERING CUE, from SignalK truth (#RF-NAVMODE / qmrnxuns) ────
+// ── The yellow steering cue, from SignalK ───────────────────────────────────
 //
-// `targetLine` used to come from mivnav's own local active-leg `mode`: "line"
-// showed the dashed rejoin `steerLine`, "target" showed a yellow boat→
-// waypoint line instead. That showed mivnav's INTENT, not the boat's ACTUAL
-// course — wrong the moment another client (a second cockpit screen, or
-// pypilot itself) set the course. Now `targetLine` reads `signalk.course()`
-// directly (the v2 Course API's `nextPoint`, mirrored server-side): it draws
-// whenever SignalK reports a course and there is a fix, independent of the
-// local leg's `mode` — indeed independent of there being a local followed leg
-// at all — and `steerLine` (the local rejoin cue) is suppressed exactly when
-// it does. These pin which geometry each SOURCE produces — the pixels are
-// browser-verified, the decision is here.
+// `targetLine` reads `signalk.course()` directly (the v2 Course API's
+// `nextPoint`, mirrored server-side): it draws whenever SignalK reports a
+// course and there is a fix, independent of any local followed leg, because
+// another client may have set the course. `steerLine` (the local rejoin cue)
+// is suppressed exactly when it does. These pin which geometry each source
+// produces.
 
 /** Like `followingHarnessAt`, but SignalK also reports an active course
  * (`courseNext`), independent of the local leg's `mode`. Same straight-north
@@ -982,7 +960,7 @@ async function followingHarnessCourse(
   return built;
 }
 
-describe("the yellow steering cue reads SignalK's course, not local state (#RF-NAVMODE)", () => {
+describe("the yellow steering cue reads SignalK's course, not local state", () => {
   test("targetLine is null when not following and SignalK reports no course", () =>
     createRoot((dispose) => {
       const h = harness();
@@ -1041,8 +1019,8 @@ describe("the yellow steering cue reads SignalK's course, not local state (#RF-N
   test("SignalK's course draws even with no local followed leg at all", async () => {
     await createRoot(async (dispose) => {
       // No client.setActive at all: mivnav is following nothing locally, but
-      // some other client set a course on the boat's SignalK box — the "no
-      // matter who set it" requirement means the yellow line must still show.
+      // some other client set a course in SignalK, so the yellow line must
+      // still show.
       const client = fakeClient();
       const built = createRoutes({
         signalk: fakeSignalK({ lng: 0.5, lat: 0.5, sogMs: 3 }, { nextLat: 1, nextLng: 0 }),
@@ -1102,11 +1080,11 @@ describe("the yellow steering cue reads SignalK's course, not local state (#RF-N
   });
 });
 
-// Regression: the boat runs over plain HTTP off localhost, a NON-secure context
-// where `crypto.randomUUID` is undefined. The default id-minter must not depend
-// on it, or entering the editor throws and the sheet never opens (#RT-CRYPTO).
+// Over plain HTTP off localhost, a non-secure context, `crypto.randomUUID` is
+// undefined. The default id-minter must not depend on it, or entering the
+// editor throws and the sheet never opens.
 describe("id-minting works in a non-secure context (no crypto.randomUUID)", () => {
-  // Simulate the boat's plain-HTTP origin: randomUUID gone, getRandomValues kept.
+  // Simulate a plain-HTTP origin: randomUUID gone, getRandomValues kept.
   function withoutRandomUUID<T>(fn: () => T): T {
     const orig = globalThis.crypto.randomUUID;
     (globalThis.crypto as { randomUUID?: unknown }).randomUUID = undefined;

@@ -1,14 +1,16 @@
 // TSEZNE/TSSBND/TSSLPT: the "traffic routes" IHO classes that don't fit
 // aidsHazards.ts's restricted-group loops, so they get their own layers here.
-// See docs/architecture/traffic-routes-style.md.
+// S57Object.cpp is an ochartsng (GPLv2) file.
 
 import { noIcon } from "./aidsHazards";
 import { haloPaint, paletteColors, s52ColourToHex } from "./colors";
 import { line, point, poly, PRIO, TEXT_FONT, type AddLayer } from "./expr";
 import type { ChartSettings } from "./settings";
 
-/** The TSS-arrow icon's literal name — the one `sym` value here
- * needing a per-palette colour override (see docs/architecture/traffic-routes-style.md). */
+/**
+ * The TSS-arrow icon's literal name: the one `sym` value here needing a
+ * per-palette colour override.
+ */
 const TSS_ARROW_SYM = "TSS-arrow";
 
 export function trafficRoutesAreaLayers(
@@ -50,8 +52,8 @@ export function trafficRoutesSymbolLayers(
   settings: ChartSettings,
 ): void {
   const C = paletteColors(settings.palette);
-  // Per-palette CHMGD override for TSS-arrow.svg's fixed colour;
-  // wins over role substitution. See docs/architecture/traffic-routes-style.md.
+  // The palette's CHMGD in place of TSS-arrow.svg's fixed colour; wins over
+  // role substitution.
   const tssArrowKey = `${TSS_ARROW_SYM},${s52ColourToHex(C.CHMGD)}`;
   add(PRIO.SYM_RESTRICTED, "TSSLPT", {
     id: `${source}-tsslpt-sym`,
@@ -64,13 +66,12 @@ export function trafficRoutesSymbolLayers(
         tssArrowKey,
         ["get", "sym"],
       ],
-      // Only the ORIENT branch (sym=TSS-arrow, the icon) wants a
-      // rotation; the no-ORIENT fallback (sym=caution) reads ORIENT as
-      // absent and coalesces to 0, a no-op rotate on a symmetric icon.
+      // Only the ORIENT branch (sym=TSS-arrow) wants a rotation; in the
+      // no-ORIENT fallback (sym=caution) ORIENT is absent and coalesces to 0.
       "icon-rotate": ["coalesce", ["get", "ORIENT"], 0],
       "icon-rotation-alignment": "map",
-      // INFORM caption, no-ORIENT branch only (chartcore only bakes `txt`
-      // there — module doc, derive/restricted.rs).
+      // INFORM caption, no-ORIENT branch only (chartcore bakes `txt` only
+      // there; derive/restricted.rs).
       "text-field": ["coalesce", ["get", "txt"], ""],
       "text-size": 11,
       "text-font": TEXT_FONT,

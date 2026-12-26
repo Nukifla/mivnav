@@ -1,21 +1,18 @@
-// GPX 1.1 in and out for saved routes — pure (no fetch, no download, no
-// signals), so every rule here is unit-tested (./gpx.test.ts).
+// GPX 1.1 in and out for saved routes. Pure (no fetch, no download, no
+// signals).
 //
 // Export: one route → one `<rte>` with an `<rtept lat lon><name>` per
-// waypoint. Import: each `<rte>` becomes a route as-is (waypoints exactly
-// where they were placed); each `<trk>` becomes a route by simplification
-// (`core/simplify.ts`, the same one "Make route from track" uses). Loose
-// `<wpt>` lists are counted and skipped — they are marks, not an ordered
-// passage.
+// waypoint. Import: each `<rte>` becomes a route as-is; each `<trk>` becomes a
+// route by simplification (`core/simplify.ts`). Loose `<wpt>` lists are
+// counted and skipped: they are marks, not an ordered passage.
 //
-// Parsing goes through `DOMParser` in the app. The parse step is injected
-// (`XmlParse`) because bun's test runtime has no DOM; tests drive the same
-// code through ./testXml.ts.
+// Parsing goes through `DOMParser` in the app, injected (`XmlParse`) because
+// bun's test runtime has no DOM; tests use ./testXml.ts.
 //
-// The store's limits (backend `features/route/store.py`) are enforced HERE,
-// so an import never fails half-way through a save: ≤ 500 waypoints, names
-// ≤ 64 chars, fresh uuid ids (GPX carries no ids we could trust to match
-// `[A-Za-z0-9_:-]{1,64}` or to be unique).
+// The store's limits (backend `features/route/store.py`) are enforced here, so
+// an import never fails half-way through a save: ≤ 500 waypoints, names ≤ 64
+// chars, fresh uuid ids (a GPX file's ids can't be trusted to be valid or
+// unique).
 
 import { DEFAULT_PLAN_SPEED_KN, type Route, type Waypoint } from "../../core/routes";
 import { simplifyTrack, TRACK_ROUTE_MAX_POINTS, type LatLon } from "../../core/simplify";

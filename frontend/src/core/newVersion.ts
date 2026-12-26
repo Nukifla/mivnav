@@ -1,7 +1,7 @@
 // Is the server serving a newer app than the one running here? Then a notice
 // offers to reload. Works by comparing the hashed file names in the server's
-// index.html with this page's own, because the boat's plain-HTTP LAN has no
-// Service Worker to tell us.
+// index.html with this page's own, because a plain-HTTP LAN has no Service
+// Worker to tell us.
 
 import { onCleanup } from "solid-js";
 import type { NoticesModel } from "./chrome/notices";

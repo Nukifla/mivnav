@@ -11,7 +11,10 @@ import type {
 import { createCoreFeature, createGpsStatus, type CoreDeps } from "./core";
 import { DEFAULT_COLLISION_SETTINGS, type CollisionSettings } from "../collisionSettings";
 
-/** The boat's collision settings with `patch` applied, as `CoreDeps.collision`. */
+/**
+ * The server's collision settings with `patch` applied, as
+ * `CoreDeps.collision`.
+ */
 const boat = (patch: Partial<CollisionSettings>) => (): CollisionSettings => ({
   ...DEFAULT_COLLISION_SETTINGS,
   mode: "tell",
@@ -25,7 +28,7 @@ import { createRegistry, readInstrument, urgencyOf, alerts, type Instrument, typ
 import { fitsRoom } from "./bands";
 
 // `0`/`1` rather than importing registry.ts's `DESK`/`HELM` numeric constants
-// under these same names — these are `ReadCtx` FIXTURES, not the scale
+// under these same names — these are `ReadCtx` fixtures, not the scale
 // endpoints themselves, and the two would collide.
 const DESK: ReadCtx = { density: 0, band: "rail" };
 const HELM: ReadCtx = { density: 1, band: "rail" };
@@ -84,9 +87,8 @@ const OWN: Vessel = { lat: 55.7, lng: 12.6, cogDeg: 45, sogMs: 6 * KN_TO_MS };
 /** Own ship running due north — the geometry a head-on collision needs. */
 const OWN_N: Vessel = { lat: 55.7, lng: 12.6, cogDeg: 0, sogMs: 6 * KN_TO_MS };
 
-// `createCoreFeature` now returns an app-layer `AppFeature` (C-CURSOR/CORE); the
-// pure kernel feature these tests read (`.instruments`, and what `createRegistry`
-// consumes) is its `.core`, so unwrap it here once.
+// `createCoreFeature` returns an app-layer `AppFeature`; these tests read its
+// pure kernel feature, `.core`.
 function core(deps: Partial<CoreDeps> & { signalk: SignalKState }) {
   return createCoreFeature({ now: () => 0, ...deps }).core;
 }
@@ -173,12 +175,9 @@ describe("the core feature", () => {
     }));
 
   /**
-   * ⚠️ Load-bearing. Depth and wind are in the plan for this chunk and are
-   * deliberately absent, because `environment.*` is not subscribed, not parsed,
-   * not on the wire and not typed — see the header of `core.ts`. A depth tile is
-   * a GUARD in a mariner's eyes; shipping one with nothing behind it buys that
-   * belief with nothing. If a later chunk lands the backend, DELETE this test in
-   * the same change that adds the instrument — do not "fix" it by faking data.
+   * No instrument without a data source: a depth tile is a guard in a mariner's
+   * eyes, so one with nothing behind it is worse than none. Depth and wind come
+   * from features/instruments.
    */
   test("ships no instrument that has no data source: no depth, no wind, no autopilot", () =>
     createRoot((dispose) => {
@@ -189,8 +188,8 @@ describe("the core feature", () => {
       expect(ids).not.toContain("wind.apparent");
       expect(ids).not.toContain("wind.true");
       expect(ids).not.toContain("autopilot");
-      // nav.pos is NOT in this list any more: it has data AND, now, a surface
-      // (the board). It ships board-only — see its own describe block below.
+      // nav.pos is board-only, so it is not in this list; see its own describe
+      // block below.
       dispose();
     }));
 
@@ -289,7 +288,7 @@ describe("nav.pos — position, board-only, finally has a surface", () => {
       dispose();
     }));
 
-  test("no fix reads the em dash — a null STATE, not an error", () =>
+  test("no fix reads the em dash — a null state, not an error", () =>
     createRoot((dispose) => {
       const { state } = fakeSignalK();
       const f = core({ signalk: state });
@@ -359,10 +358,8 @@ describe("ais.cpa", () => {
     }));
 
   /**
-   * Invariant #2 from the requesting side. The grant is `alarm` and the request
-   * never exceeds it, so `urgencyOf` passes it through — that is what a
-   * well-behaved feature looks like. The clamp's own test (a widget asking for
-   * more than it is granted) is `registry.test.ts`'s.
+   * The grant is `alarm` and the request never exceeds it, so `urgencyOf`
+   * passes it through. The clamp itself is tested in `registry.test.ts`.
    */
   test("is granted `alarm`, and asks for exactly what classifyRisk decided", () =>
     createRoot((dispose) => {
@@ -396,9 +393,8 @@ describe("ais.cpa", () => {
     }));
 
   describe("the boat's mode gates the alarm, not the geometry", () => {
-    // The same red collision at three loudness settings. Only the mode moves —
-    // the geometry that makes it red is identical, which is the whole point: the
-    // mariner is silencing the alarm, not pretending the ship is not there.
+    // The same red collision at three loudness settings. Only the mode moves,
+    // not the geometry.
     test("tell fires the strip; show and off silence it", () =>
       createRoot((dispose) => {
         const { state } = fakeSignalK({ self: OWN_N, targets: [RED] });
@@ -435,10 +431,10 @@ describe("ais.cpa", () => {
   });
 
   /**
-   * The alarm is the SERVER's (`mivnav.collision`): one assessment on the boat,
-   * raised on SignalK, the same on every screen, with boat-wide thresholds. The
-   * tile must render that verdict and never second-guess it with geometry of
-   * its own — two screens disagreeing about a collision is the failure mode.
+   * The alarm is the server's (`mivnav.collision`): one assessment, raised on
+   * SignalK, with the same thresholds on every screen. The tile must render
+   * that verdict and never compute its own, or two screens could disagree about
+   * a collision.
    */
   test("reads the server's threat, not its own geometry", () =>
     createRoot((dispose) => {
@@ -466,8 +462,8 @@ describe("ais.cpa", () => {
 
   /**
    * The alarm is on SignalK too (our own notification, echoed back as
-   * `collisionNotices`), and SignalK is what makes it LOUD and what makes an
-   * ACK count everywhere — exactly the anchor alarm's contract.
+   * `collisionNotices`), and SignalK is what makes it loud and what makes an
+   * ACK count everywhere, as for the anchor alarm.
    */
   describe("SignalK's copy of the alarm", () => {
     const raised = (over: Partial<CollisionNotice> = {}): CollisionNotice => ({
@@ -495,7 +491,7 @@ describe("ais.cpa", () => {
         dispose();
       }));
 
-    test("acknowledged ANYWHERE (the MFD, another screen) goes quiet here too", () =>
+    test("acknowledged anywhere (the MFD, another screen) goes quiet here too", () =>
       createRoot((dispose) => {
         const { state, setNotices } = fakeSignalK({ self: OWN_N, targets: [RED] });
         const reg = createRegistry([core({ signalk: state, collision: TELL })]);
@@ -544,7 +540,7 @@ describe("ais.cpa", () => {
         dispose();
       }));
 
-    test("silenced ANYWHERE stays on the strip, quiet", () =>
+    test("silenced anywhere stays on the strip, quiet", () =>
       createRoot((dispose) => {
         const { state, setNotices } = fakeSignalK({ self: OWN_N, targets: [RED] });
         const reg = createRegistry([core({ signalk: state, collision: TELL })]);
@@ -566,14 +562,9 @@ describe("ais.cpa", () => {
     }));
 
   /**
-   * ⚠️ A dead GPS must not produce a confident collision alarm.
-   *
-   * A CPA is computed from BOTH vessels, and our half comes off the same fix as
-   * SOG and COG. When that fix dies the targets keep reporting, so the number
-   * stays plausible while going quietly wrong — a red alarm computed from a
-   * track the boat stopped following a minute ago. This is invariant #6 at its
-   * sharpest: the alarm-grade instrument is the one that most needs disarming
-   * when its inputs die.
+   * A dead GPS must not produce a confident collision alarm. A CPA is computed
+   * from both vessels; when our fix dies the targets keep reporting, so the
+   * number stays plausible while going wrong.
    */
   test("cannot alarm on a dead GPS, however red the geometry was", () =>
     createRoot((dispose) => {
@@ -602,7 +593,7 @@ describe("ais.cpa", () => {
     }));
 });
 
-// ── invariant #6: stale data looks stale, and cannot alarm ────────────────
+// ── stale data looks stale, and cannot alarm ─────────────────────────────────
 
 describe("staleness — a dead sensor is silent, not screaming", () => {
   /** Drives the clock and the fix timestamp the way a real GPS would. */
@@ -642,10 +633,9 @@ describe("staleness — a dead sensor is silent, not screaming", () => {
     }));
 
   /**
-   * Measured by the CLIENT'S clock against itself, never against the GPS's. A
-   * tablet whose clock is an hour off must not strike a live fix through — and
-   * per invariant #6 a stale instrument cannot alarm, so a wrong clock striking
-   * everything through would silently DISARM the guards.
+   * Measured by the client's clock against itself, never against the GPS's: a
+   * stale instrument cannot alarm, so a tablet clock an hour off would
+   * otherwise silently disarm the guards.
    */
   test("a browser clock that disagrees with the GPS by an hour changes nothing", () =>
     createRoot((dispose) => {
@@ -659,10 +649,8 @@ describe("staleness — a dead sensor is silent, not screaming", () => {
     }));
 
   /**
-   * A boat at anchor has a genuinely constant position. Calling a working sensor
-   * dead because its reading is steady is the same bug as calling a dead one
-   * live — which is why the change detector is the fix's own TIMESTAMP and not
-   * its value.
+   * A boat at anchor has a constant position, so the change detector is the
+   * fix's own timestamp, not its value.
    */
   test("a boat at anchor is not a dead GPS", () =>
     createRoot((dispose) => {
@@ -708,14 +696,12 @@ describe("staleness — a dead sensor is silent, not screaming", () => {
     }));
 });
 
-// ── the GPS dot: a fix and the SignalK LINK fail independently ─────────────
-//
-// The one rule the mockup's single dot could not express and this signal exists
-// for: never render "cannot tell" as good. A live link with a dead GPS must read
+// ── the GPS dot: a fix and the SignalK link fail independently ─────────────
+// Never render "cannot tell" as good. A live link with a dead GPS must read
 // red, and a frozen snapshot behind a dropped link must not read green.
 
 describe("createGpsStatus", () => {
-  /** A stub whose status AND self are both settable, unlike `fakeSignalK`. */
+  /** A stub whose status and self are both settable, unlike `fakeSignalK`. */
   function gpsStub(init: { self?: Vessel | null; status?: SignalKStatus }) {
     const [self, setSelf] = createSignal<Vessel | null>(init.self ?? null);
     const [status, setStatus] = createSignal<SignalKStatus>(init.status ?? "connected");

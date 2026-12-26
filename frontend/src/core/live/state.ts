@@ -157,7 +157,7 @@ export function changed(a: unknown, c: Change): unknown {
 const PARTS = Object.keys(EMPTY.parts) as (keyof Parts)[];
 
 /** The next picture. `now` stamps what is new or different: the server sends
- * everything whenever ANYTHING changes, so stamping it all would make every
+ * everything whenever anything changes, so stamping it all would make every
  * silent ship look fresh each time another one moved. */
 export function advance(prev: LiveState, s: Snapshot, now: number): LiveState {
   const p = prev.parts;

@@ -32,8 +32,8 @@ const TEXT: [&str; 10] = [
 const MARKS: [&str; 2] = ["M_COVR", "M_NSYS"];
 
 /// `cell` without what the mesh has no use for and what stops no boat needing
-/// up to [`DEEPEST_M`]. Found out
-/// by asking the rules about the neediest boat there is, feature by feature.
+/// up to [`DEEPEST_M`]. Found by asking the rules about the neediest boat
+/// there is, feature by feature.
 pub fn slim(cell: &Cell) -> Cell {
     let neediest = ConstraintParams {
         required_depth_m: DEEPEST_M,

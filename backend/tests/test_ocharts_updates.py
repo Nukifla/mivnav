@@ -171,7 +171,7 @@ def test_other_charts_and_newer_editions_are_left_alone(
         ("oeuSENC-DK-2026-1-38", "2026-38"),
         ("oeuSENC-UK-2026-1-2", "2026-2"),  # another chart
         ("oeuRNC-DK-2026-1-1", "2026-1"),  # the raster DK is not the vector DK
-        ("oeuSENC-DK-2026-1-31", "2026-31"),  # an OLDER zip, installed by hand
+        ("oeuSENC-DK-2026-1-31", "2026-31"),  # an older zip, installed by hand
     ):
         assert install(installer, chart_zip(tmp_path, directory, edition))["state"] == "done"
     assert sorted(service.sets()) == [
@@ -286,7 +286,7 @@ def test_an_unreachable_shop_is_recorded_not_raised(service: OchartsService) -> 
     updater = Updater(shop=shop)
     installer, fetched = downloading(service, b"")
 
-    updater.run(service, installer, CREDS)  # at sea: must not raise
+    updater.run(service, installer, CREDS)  # offline: must not raise
 
     st = updater.status()
     assert "connect failed" in st["error"]

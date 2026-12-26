@@ -5,9 +5,8 @@
 // (`buildLineGeometries`, `S57Object::LineIndex`; GPLv2, Andreas Vogel).
 
 //! Geometry assembly from OSENC edge-node topology: line/area records carry
-//! only index tuples into cell-global edge/node tables, chained into
-//! polylines and (for areas) rings classified into outer/hole by
-//! containment. See docs/architecture/osenc-record-format.md.
+//! only index tuples into cell-global edge/node tables, chained into polylines
+//! and (for areas) rings classified into outer/hole by containment.
 
 use std::collections::HashMap;
 

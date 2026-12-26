@@ -1,27 +1,13 @@
-// BRIDGE — until now decoded (and consulted by the routing hazard engine
-// for air-draft blocking) but never drawn: no style layer anywhere in this
-// tree referenced the `BRIDGE` source-layer, so a charted bridge reached the
-// tile and then drew nothing at all (reported: a real bridge at 57°00.0'N
-// 009°17.6'E, present in the chart data and already known to routing,
-// invisible on the map). chartcore/src/derive/bridges.rs now bakes the
-// outline chart fact (`bcol`/`bwid`/`lsty`, Line/Area geometry only — S-52's
-// own Point-type BRIDGE lookup is blank) and the clearance marker
-// (`sym`/`txt`, any geometry — see that module's own doc for why a
-// point-charted bridge still gets one). This file is the frontend half: the
-// outline line and the clearance/name symbols, same split as
-// cablesPipelines.ts's line/symbol builder pair.
-//
-// No `BRIDGE01` icon (no artwork — chartcore/src/derive/bridges.rs's
-// doc), so no fill either: chartsymbols.xml's own BRIDGE row has no `AC(...)`
-// fill instruction, only `LS(SOLD,w,CHGRD)` — a real ENC doesn't wash the
-// bridge area, just outlines it. Disp-prio "Hazards" in chartsymbols.xml
-// matches OBSTRN/WRECKS, so this rides the same PRIO.HAZARD_LINE/SYM_HAZARD
-// bands rather than a new one.
-//
-// The name label (OBJNAM/NOBJNM) needs no chartcore work: neither attribute
-// is stripped for this class (`render_only_keep` has no BRIDGE entry), so it
-// already rides the tile untouched — read straight off the feature here,
-// same as SEAARE's own un-derived OBJNAM label (chartStyle.ts).
+// BRIDGE: the outline line and the clearance/name symbols.
+// chartcore/src/derive/bridges.rs bakes the outline (`bcol`/`bwid`/`lsty`,
+// Line/Area geometry only; S-52's Point-type BRIDGE lookup is blank) and the
+// clearance marker (`sym`/`txt`, any geometry).
+// No fill and no `BRIDGE01` icon: chartsymbols.xml's BRIDGE row has no
+// `AC(...)` instruction, only `LS(SOLD,w,CHGRD)`, and there is no artwork for
+// the icon. Its disp-prio "Hazards" matches OBSTRN/WRECKS, so this uses the
+// same PRIO.HAZARD_LINE/SYM_HAZARD bands.
+// The name (OBJNAM/NOBJNM) is not stripped for this class (`render_only_keep`
+// has no BRIDGE entry), so it is read straight off the feature.
 
 import { haloPaint, paletteColors, themeFonts } from "./colors";
 import { line, poly, PRIO, TEXT_FONT, type AddLayer } from "./expr";
@@ -30,10 +16,9 @@ import type { ChartSettings } from "./settings";
 
 export function bridgesLineLayers(add: AddLayer, source: string, settings: ChartSettings): void {
   const C = paletteColors(settings.palette);
-  // One layer for both geometries: `bwid` already differs per feature (4 for
-  // Area, 5 for Line — chartcore/src/derive/bridges.rs), so a `poly` filter
-  // (MapLibre draws a Polygon's boundary for a `line`-type layer, same trick
-  // RESTRICTED_BOUNDARY uses) unioned with `line` covers both LUP rows.
+  // One layer for both geometries: `bwid` differs per feature (4 for Area, 5
+  // for Line), so a `poly` filter (MapLibre draws a Polygon's boundary for a
+  // `line`-type layer) unioned with `line` covers both LUP rows.
   add(PRIO.HAZARD_LINE, "BRIDGE", {
     id: `${source}-bridge-line`,
     type: "line",
@@ -50,9 +35,8 @@ export function bridgesSymbolLayers(add: AddLayer, source: string, settings: Cha
   const halo = haloPaint(settings.palette);
   const nameItalic = themeFonts(settings.palette).italic ?? TEXT_FONT;
 
-  // Vertical clearance marker — the `clearance`/`clearance-safe` symbols. Any
-  // geometry: this is the ONLY thing a point-charted bridge draws, which is
-  // exactly what makes it visible as a POI, matching the report.
+  // Vertical clearance marker: the `clearance`/`clearance-safe` symbols. Any
+  // geometry: this is all a point-charted bridge draws.
   add(PRIO.SYM_HAZARD, "BRIDGE", {
     id: `${source}-bridge-clearance`,
     type: "symbol",
@@ -69,9 +53,7 @@ export function bridgesSymbolLayers(add: AddLayer, source: string, settings: Cha
     paint: { "text-color": C.CHBLK, ...halo },
   });
 
-  // Name label — OBJNAM/NOBJNM ride the tile untouched (see this file's
-  // header); NOBJNM (the national-language name) wins when both are
-  // present.
+  // Name label. NOBJNM (the national-language name) wins when both are present.
   add(PRIO.SYM_HAZARD, "BRIDGE", {
     id: `${source}-bridge-label`,
     type: "symbol",

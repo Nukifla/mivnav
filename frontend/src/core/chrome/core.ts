@@ -1,7 +1,6 @@
-// The core feature: the instruments the boat always has. A FACTORY over the
+// The core feature: the instruments the boat always has. A factory over the
 // accessors it reads, not a module singleton, so it can't leak between tests.
-// Depth and wind (and the shallow alarm) live in features/instruments, now
-// that the data exists — see docs/architecture/core-instruments-omissions.md.
+// Depth and wind (and the shallow alarm) live in features/instruments.
 
 import { createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import { acknowledgeCollision, COLLISION_MUTE_S, silenceCollision, type SignalKState } from "../signalk";
@@ -9,9 +8,8 @@ import { DEFAULT_COLLISION_SETTINGS, type CollisionSettings } from "../collision
 import { formatCpaNm, formatSpeedKn, formatTcpa, padDeg } from "../format";
 import { formatAxis } from "../coordinate";
 import { isHelmish, type Reading, type Urgency } from "./registry";
-// The APP-LAYER `defineFeature` (not the kernel one in ./registry): returns
-// the same `AppFeature` shape every other feature does, so App can list it
-// without hand-wrapping (C-CURSOR/CORE).
+// The app-layer `defineFeature` (not the kernel one in ./registry): returns the
+// same `AppFeature` shape every other feature does.
 import { defineFeature, type AppFeature } from "./feature";
 import { coreGraphics } from "./coreGraphics";
 
@@ -22,13 +20,14 @@ const MS_TO_KN = 1.943844;
  * dead while it still matters. */
 export const FIX_STALE_AFTER_S = 10;
 
-// Density-aware readouts live in `../format.ts`: the rail buys about three
-// glyphs at helm, so a widget must shed a character itself or clip — the
-// whole reason `read` takes a ctx (invariant #7).
+// Density-aware readouts live in `../format.ts`: the rail has room for about
+// three glyphs at helm, so a widget must shed a character itself or clip.
 
-/** Ticks so staleness — the one reading that changes when nothing changes —
- * can be re-rendered; without it a dead sensor's tile shows its last good
- * number forever (invariant #6). 1 Hz: age is rendered in whole seconds. */
+/**
+ * Ticks so staleness — the one reading that changes when nothing changes — can
+ * be re-rendered; without it a dead sensor's tile shows its last good number
+ * forever. 1 Hz: age is rendered in whole seconds.
+ */
 export function createClock(intervalMs = 1_000): Accessor<number> {
   const [now, setNow] = createSignal(Date.now());
   const timer = setInterval(() => setNow(Date.now()), intervalMs);
@@ -40,9 +39,11 @@ export interface CoreDeps {
   signalk: SignalKState;
   /** Injected by tests. Defaults to a 1 Hz `createClock`. */
   now?: Accessor<number>;
-  /** The boat's collision settings (`signalk.collisionSettings`) — `ais.cpa`
+  /**
+   * The server's collision settings (`signalk.collisionSettings`): `ais.cpa`
    * fires the alarm only in `tell`, and sounds it here only with `sound` on.
-   * Absent → `DEFAULT_COLLISION_SETTINGS` (show: drawn, silent). */
+   * Absent → `DEFAULT_COLLISION_SETTINGS` (show: drawn, silent).
+   */
   collision?: Accessor<CollisionSettings>;
   /** Server-side ACK of the collision alarm. Injected by tests; defaults to
    * `acknowledgeCollision` (POST /api/signalk/collision/ack). */
@@ -51,9 +52,10 @@ export interface CoreDeps {
   silenceCollision?: (ids: string[]) => Promise<boolean>;
 }
 
-/** Seconds since a NEW fix arrived, or null if fresh. Uses the CLIENT'S OWN
- * CLOCK, never the GPS's (no NTP at sea). See
- * docs/architecture/gps-fix-staleness.md for the null-means-"cannot tell" contract. */
+/**
+ * Seconds since a new fix arrived, or null if fresh or unknowable. Uses the
+ * client's own clock, never the GPS's, since the two may disagree offline.
+ */
 export function createFixAge(signalk: SignalKState, now: Accessor<number>): () => number | null {
   const fixAt = createMemo<{ iso: string | undefined; at: number }>(
     (prev) => {
@@ -70,9 +72,10 @@ export function createFixAge(signalk: SignalKState, now: Accessor<number>): () =
   };
 }
 
-/** Honest GPS state for the rail's status dot (mockup ~line 766): a GPS fix
- * and the SignalK link fail independently, so this is its own signal, never
- * "cannot tell" rendered as good. See docs/architecture/gps-fix-staleness.md. */
+/**
+ * GPS state for the rail's status dot. A GPS fix and the SignalK link fail
+ * independently, so "cannot tell" is its own state, never rendered as good.
+ */
 export type GpsFix = "unknown" | "acquiring" | "stale" | "fix";
 
 export function createGpsStatus(deps: CoreDeps): Accessor<GpsFix> {
@@ -94,16 +97,16 @@ export function createCoreFeature(deps: CoreDeps): AppFeature {
   const collision = deps.collision ?? ((): CollisionSettings => DEFAULT_COLLISION_SETTINGS);
   const fixAge = createFixAge(signalk, now);
 
-  // The SERVER's assessment (`mivnav.collision`): computed once on the boat,
-  // published to SignalK, the same on every screen. Thresholds are boat-wide
-  // config, not this device's. See docs/architecture/cpa-backend.md.
+  // The server's assessment (`mivnav.collision`): computed once, published to
+  // SignalK, the same on every screen. Thresholds are server config, not this
+  // device's.
   const threat = () => signalk.collision()?.threat ?? null;
   const ackCollision = deps.ackCollision ?? acknowledgeCollision;
   const muteCollision = deps.silenceCollision ?? silenceCollision;
-  // SignalK's copy of the alarm (our own notifications, echoed back): what
-  // makes an ACK on ANY display — the MFD, KIP, another screen — quiet this
-  // one too, and what tells this one to sound. Absent when nothing reached
-  // SignalK (publish off, no write access): then the alarm is ours alone.
+  // SignalK's copy of the alarm (its own notifications, echoed back): what
+  // makes an ACK on any display — the MFD, KIP, another screen — quiet this one
+  // too, and what tells this one to sound. Absent when nothing reached SignalK
+  // (publish off, no write access): then the alarm is ours alone.
   const notices = () => Object.values(signalk.collisionNotices() ?? {});
   const threatNotice = () => {
     const t = threat();
@@ -161,8 +164,8 @@ export function createCoreFeature(deps: CoreDeps): AppFeature {
         },
       },
       {
-        // BOARD-ONLY (`needsRoom: "board"` below): the rail has no room for a
-        // position that isn't scenery. See docs/architecture/core-instruments-omissions.md §2.
+        // Board-only (`needsRoom: "board"` below): the rail has no room for a
+        // position.
         id: "nav.pos",
         graphics: graphics.pos,
         short: "POS",
@@ -181,9 +184,8 @@ export function createCoreFeature(deps: CoreDeps): AppFeature {
         },
       },
       {
-        // The only alarm-grade instrument this build has. See
-        // docs/architecture/cpa-risk-ranking.md for the urgency clamp and why
-        // `staleAge` covers the OWN-SHIP half too (safety-critical, not obvious).
+        // Alarm-grade. `staleAge` covers the own-ship half too: a CPA computed
+        // from a dead own fix must not alarm.
         id: "ais.cpa",
         graphics: graphics.cpa,
         short: "CPA",
@@ -257,8 +259,8 @@ export function createCoreFeature(deps: CoreDeps): AppFeature {
         },
       },
     ],
-    // The board's "Nav" tab (mockup ~line 803). Depth & wind are their own
-    // tab, from features/instruments.
+    // The board's "Nav" tab. Depth and wind are their own tab, from
+    // features/instruments.
     dashboard: [{ id: "nav", label: "Nav", instruments: ["nav.sog", "nav.cog", "nav.pos", "ais.cpa"] }],
   });
 }

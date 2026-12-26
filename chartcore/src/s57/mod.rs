@@ -5,11 +5,9 @@
 //! record ingest and the S-57 update mechanism (`.001`, `.002`… applied in
 //! sequence), and feature assembly into the normalized [`crate::model`].
 //!
-//! A port of GDAL's S-57 driver (MIT) with the open options mivnav uses, so
-//! the [`Cell`] matches the GDAL-backed reader it replaces — that reader
-//! survives as [`gdal`] (feature `s57-ingest`) purely as a test oracle
-//! (`tests/s57_oracle.rs`). No C library is linked: this is in the default
-//! build and the Pi wheel.
+//! A port of GDAL's S-57 driver (MIT) with the open options mivnav uses. The
+//! GDAL-backed reader [`gdal`] (feature `s57-ingest`) is only a test oracle
+//! (`tests/s57_oracle.rs`); the default build links no C library.
 
 mod catalog;
 #[cfg(feature = "s57-ingest")]

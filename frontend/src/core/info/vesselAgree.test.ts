@@ -1,17 +1,9 @@
-// The C2 guarantee, as a test: the info panel and the chart derive their
-// vessels from the ONE shared `SignalKState.vessels` memo, so the panel
-// provably describes the vessels the chart draws.
-//
-// Before C2 there were two parallel derivations of the vessel set: the AIS
-// overlay read `signalk.self()`/`signalk.targets()` RAW and built its scene
-// from them, while the info provider read a `vesselsFromSignalK` memo built
-// separately in `info/attach.tsx`. Two derivations of the same thing can drift
-// — a target the panel describes differently from the one on the chart. This
-// test pins the fix: both consumers now read `state.vessels`, and this asserts
-// they see the identical records and place every vessel at the same position.
-//
-// Needs `--conditions=browser` for the same reason `signalk.test.ts` does — the
-// reactive memo is vacuous under solid's SSR build.
+// The info panel and the chart derive their vessels from the one shared
+// `SignalKState.vessels` memo, so the panel describes the vessels the chart
+// draws. This asserts that both see the identical records and place every
+// vessel at the same position.
+// Needs `--conditions=browser`, as `signalk.test.ts` does: the reactive memo is
+// vacuous under solid's SSR build.
 
 import { describe, expect, test } from "bun:test";
 import { createRoot } from "solid-js";
@@ -26,7 +18,7 @@ import {
   DEFAULT_CPA_THRESHOLDS,
 } from "./vesselProvider";
 
-// A stand-in for the backend's socket — the same seam `signalk.test.ts` drives.
+// A stand-in for the backend's socket, as in `signalk.test.ts`.
 class FakeSocket {
   onopen: (() => void) | null = null;
   onmessage: ((e: { data: string }) => void) | null = null;
@@ -73,19 +65,19 @@ const vesselCoords = (scene: ReturnType<typeof buildAisScene>): [number, number]
     .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 
 describe("panel and chart derive vessels from the one shared memo (C2)", () => {
-  test("both consumers read the SAME memo — identical array reference", () => {
+  test("both consumers read the same memo — identical array reference", () => {
     const { state, socket, dispose } = harness();
     socket.deliver({ status: "connected", self: BOAT, targets: [TARGET_A, TARGET_B] });
 
-    // The overlay (layers/overlay.ts) partitions `state.vessels()`; the provider
-    // (info/attach.tsx) is built over the `state.vessels` accessor. Both invoke
-    // the one memo, which caches, so they get the very same array back.
+    // The overlay (layers/overlay.ts) partitions `state.vessels()`; the
+    // provider (info/attach.tsx) is built over the `state.vessels` accessor.
+    // The memo caches, so they get the same array.
     const overlaySees = state.vessels();
     const providerSees = state.vessels();
     expect(providerSees).toBe(overlaySees);
 
-    // And `ownAndTargets` (the overlay's partition) hands back the SAME element
-    // objects — no re-derivation, no copy that could drift.
+    // And `ownAndTargets` (the overlay's partition) hands back the same element
+    // objects, not copies.
     const { self, targets } = ownAndTargets(overlaySees);
     expect(self).toBe(overlaySees[0]);
     expect(targets[0]).toBe(overlaySees[1]);
@@ -124,8 +116,8 @@ describe("panel and chart derive vessels from the one shared memo (C2)", () => {
     const { self, targets } = ownAndTargets(state.vessels());
     const drawn = vesselCoords(buildAisScene(self, targets, { ...DEFAULT_SETTINGS, collision: DEFAULT_COLLISION_SETTINGS }));
 
-    // For every vessel in the ONE list, the panel resolves its position (the
-    // record it would describe) to exactly where the chart drew its symbol.
+    // For every vessel in the list, the panel resolves its position to exactly
+    // where the chart drew its symbol.
     for (const v of state.vessels()) {
       const at = provider.locate(vesselInfoHit(v.id));
       expect(at).toEqual({ lng: v.lng, lat: v.lat });

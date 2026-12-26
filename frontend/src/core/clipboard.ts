@@ -1,6 +1,6 @@
-// `navigator.clipboard` is a SECURE-CONTEXT API: `undefined` on the boat's
-// plain-HTTP LAN but present on a dev's `localhost`, so a bare `writeText`
-// passes every dev test and silently does nothing on the real deploy. Falls back to `execCommandCopy`.
+// `navigator.clipboard` needs a secure context: it is `undefined` on a
+// plain-HTTP LAN but present on `localhost`, so a bare `writeText` works in
+// development and does nothing when deployed. Falls back to `execCommandCopy`.
 
 /** The two ways out, injectable so the policy above is testable without a DOM
  * (and without a secure context we cannot fabricate in the test runner). */
@@ -12,7 +12,7 @@ export interface ClipboardEnv {
 }
 
 /**
- * Falls through to the legacy path on absence OR rejection — a `writeText`
+ * Falls through to the legacy path on absence or rejection — a `writeText`
  * that exists can still reject (a denied permission).
  */
 export async function copyText(text: string, env: ClipboardEnv = browserEnv()): Promise<boolean> {
@@ -41,7 +41,7 @@ export function browserEnv(): ClipboardEnv {
 }
 
 /**
- * The element must be RENDERED — `display:none`/`visibility:hidden` gives the
+ * The element must be rendered — `display:none`/`visibility:hidden` gives the
  * selection nothing to take, so it's moved off-screen instead. `readOnly` keeps
  * iOS from raising the keyboard; `fixed` keeps `.focus()` from scrolling the map.
  */

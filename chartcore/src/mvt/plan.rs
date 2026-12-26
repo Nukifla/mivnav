@@ -3,14 +3,11 @@
 
 //! The disk pre-render plan: every tile some cell charts, over a zoom range.
 //!
-//! A port of the backend's `CellWarmer._pretile_tiles` (mivnav.features.
-//! ocharts.warm), which stays as the reference the backend tests pin and this
-//! must match tile for tile. Moved here because it was slow on the boat's Pi:
-//! 98% of the Python version's time was inside [`coverage_tile_state`], and
-//! almost all of that was re-simplifying the cell's coverage rings for every
-//! tile, when they depend only on the cell and the zoom. This does that once
-//! per cell and zoom, and runs without the GIL, so the backend no longer has
-//! to throttle planning to keep requests flowing.
+//! Must match the backend's `CellWarmer._pretile_tiles`
+//! (mivnav.features.ocharts.warm) tile for tile; the backend tests check one
+//! against the other. It is in Rust for speed: the cell's coverage rings are
+//! simplified once per cell and zoom instead of once per tile, and it runs
+//! without the GIL.
 
 use std::collections::HashSet;
 
@@ -74,7 +71,7 @@ pub fn charted_tiles(
 /// The same answer as asking [`coverage_tile_state`] (or, without a coverage,
 /// the extent), but a cell whose coverage is nowhere near the tile is turned
 /// away before its rings are simplified. Every tile asks every installed cell
-/// (1,289 on the boat) and only a handful are near it.
+/// and only a handful are near it.
 pub fn cell_tile_state(ext: &Extent, cov: Option<&Coverage>, z: u8, x: u32, y: u32) -> TileState {
     match cov {
         None if intersects(ext, &tile_bounds_deg(z, x, y)) => TileState::Partial,
@@ -211,7 +208,7 @@ mod tests {
             want.extend(cand.into_iter().map(|(x, y)| (z, x, y)));
         }
         assert_eq!(got, want);
-        // the star really does exercise every state at the finest zoom
+        // the star exercises every state at the finest zoom
         let states: Vec<_> = got
             .iter()
             .filter(|t| t.0 == 12)

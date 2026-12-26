@@ -2,9 +2,8 @@
 """Which installed set is which shop chart, and which edition is newer.
 
 Ported from ochartsng: the chart code out of the directory name is
-``ChartSetInfo::ParseChartInfo`` (provider/src/ChartSetInfo.cpp), the
-edition ordering is ``NameAndVersion::IsBetter`` (provider/src/ChartManager.cpp).
-See docs/architecture/ocharts-updates.md.
+``ChartSetInfo::ParseChartInfo`` (provider/src/ChartSetInfo.cpp), the edition
+ordering is ``NameAndVersion::IsBetter`` (provider/src/ChartManager.cpp).
 """
 
 from __future__ import annotations
@@ -120,13 +119,10 @@ def is_newer(candidate: str, installed: str) -> bool:
 def retire_superseded(sets_dir: Path, target: Path) -> list[str]:
     """Delete the older editions of the chart just installed at ``target``.
 
-    Shop updates arrive under a new directory name, so without this every
-    update leaves the previous edition installed beside it — every cell
-    doubled over the same water, both editions bidding for the per-tile cell
-    budget. Called only after the new set has passed its header scan, so a
-    failed update never costs the boat its working charts; and it only ever
-    removes a set the new one is at least as new as, so installing an *older*
-    zip by hand removes nothing.
+    Shop updates arrive under a new directory name; leaving the old edition beside
+    it would double every cell over the same water. Called only after the new set
+    has passed its header scan, so a failed update never costs the working charts,
+    and it only removes sets the new one is at least as new as.
     """
     family = set_family(target.name)
     edition = parse_edition(parse_set_info(target).edition)
@@ -142,8 +138,8 @@ def retire_superseded(sets_dir: Path, target: Path) -> list[str]:
         try:
             shutil.rmtree(other)
         except OSError as e:
-            # Not fatal — the new set is installed and serving — but the
-            # duplicate coverage will not fix itself.
+            # Not fatal: the new set is installed and serving. But the duplicate
+            # coverage will not fix itself.
             log.error(
                 "could not retire superseded chart set %s: %s; "
                 "delete it via DELETE /ocharts/sets/{id}",

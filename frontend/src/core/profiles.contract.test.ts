@@ -3,24 +3,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { settingsFromProfile } from "./profiles";
 
-// Drift guard for the PROFILE COERCER — the profile analogue of
-// serverConfig.contract.test.ts.
+// Drift guard for the profile coercer. `settingsFromProfile` (profiles.ts)
+// turns an opaque, hand-editable blob into `ChartSettings`, for profiles and
+// for the per-device `settings` store (persist.ts `deviceSetting`).
+// `ChartSettings` (style/settings.ts) is the source of truth for what that
+// object contains.
 //
-// `settingsFromProfile` (profiles.ts) is the one gate an opaque, hand-editable,
-// outlives-its-writer blob passes through to become `ChartSettings` — and, since
-// Track B, it is ALSO the coercer for the per-device `settings` store
-// (persist.ts `deviceSetting`). `ChartSettings` (style/settings.ts) is the single
-// source of truth for what that settings object contains; the same interface both
-// the FE type and this coercer are held to.
-//
-// A field added to `ChartSettings` that the coercer forgets is invisible: on a
-// well-formed blob it would ride through, but on a partial or hand-edited one it
-// would simply be absent — a `symbolStyle` that silently reverts, a `windUnit` that
-// vanishes. (The literal `merged: ChartSettings = {…}` in profiles.ts makes tsc
-// catch a *missing* mapping too, but this test states the contract independently:
-// every key is not only present but individually PRODUCED by the coercer, so a
-// future refactor to a spread-the-defaults shape cannot pass a field through
-// uncoerced.) A new key lands as a red test here until it is mapped.
+// A field added to `ChartSettings` that the coercer forgets would vanish only
+// on a partial or hand-edited blob. So every key must be individually produced
+// by the coercer; a new key fails here until it is mapped.
 
 const SETTINGS_TS = join(import.meta.dir, "style/settings.ts");
 

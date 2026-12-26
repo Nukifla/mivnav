@@ -1,8 +1,8 @@
 /**
- * The photo sizing and EXIF reading (./photo.ts, ported from the
- * poi-testclient's photo.js): the two JPEG sizes mivport takes, and the time
- * and position read from a real-shaped EXIF block before re-encoding drops
- * it. The canvas half needs a browser and is not driven here.
+ * The photo sizing and EXIF reading (./photo.ts): the two JPEG sizes mivport
+ * takes, and the time and position read from a real-shaped EXIF block before
+ * re-encoding drops it. The canvas half needs a browser and is not driven
+ * here.
  */
 
 import { describe, expect, test } from "bun:test";

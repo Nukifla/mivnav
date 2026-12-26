@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The SignalK REST writes the MOB needs: its waypoint resource and the
-course destination (v2 Resources and Course APIs). Its own small client
-rather than the route feature's — features don't reach into each other —
-with the same one-attempt posture and the same "the body's verdict
-outranks the status" reading. Kept to MOB on purpose: not a marks client.
+"""The SignalK REST writes the MOB needs: its waypoint resource and the course
+destination (v2 Resources and Course APIs). Its own small client because features
+don't import each other. One attempt, and the body's verdict outranks the HTTP
+status.
 """
 
 from __future__ import annotations

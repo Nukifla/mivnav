@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""CPA / TCPA for one target against own ship — a line-for-line port of
-``frontend/src/core/cpa.ts`` (itself after OpenCPN's
-``AisDecoder::UpdateOneCPA``, ais_decoder.cpp, GPLv2), so the server's alarm
-and the browser's chart colouring can never disagree about the geometry.
-Derivation and unit rationale: docs/architecture/cpa-math.md. Change one,
-change both — ``tests/test_collision_cpa.py`` pins the same cases as
-``cpa.test.ts``.
+"""CPA / TCPA for one target against own ship: a line-for-line port of
+``frontend/src/core/cpa.ts`` (itself after OpenCPN's ``AisDecoder::UpdateOneCPA``,
+ais_decoder.cpp, GPLv2), so the server's alarm and the browser's chart colouring
+agree. Change one, change both: ``tests/test_collision_cpa.py`` pins the same cases
+as ``cpa.test.ts``.
 """
 
 from __future__ import annotations
@@ -53,8 +51,9 @@ class Thresholds:
 
 @dataclass(frozen=True)
 class Motion:
-    """A vessel as CPA needs it. ``cog_deg``/``sog_kn`` are optional because
-    real AIS targets genuinely lack them; absence is an input, not an error."""
+    """A vessel as CPA needs it. ``cog_deg``/``sog_kn`` are optional because real
+    AIS targets can lack them.
+    """
 
     lat: float | None
     lng: float | None
@@ -145,8 +144,9 @@ def _resolve(v: Motion, at_rest_kn: float) -> tuple[float, float, bool] | None:
 def _aspect(
     d_cpa: tuple[float, float], own_v: tuple[float, float], cpa_nm: float, at_rest_kn: float
 ) -> Aspect:
-    """Do WE pass ahead of or astern of the target. NOT a typo: target forward
-    of our beam at CPA → we pass ASTERN. See docs/architecture/cpa-math.md."""
+    """Do we pass ahead of or astern of the target. A target forward of our beam at
+    CPA crosses ahead of us, so we pass astern.
+    """
     own_speed = math.hypot(*own_v)
     if own_speed <= at_rest_kn or cpa_nm <= _CPA_EPS_NM:
         return "unknown"
@@ -187,9 +187,9 @@ def compute_cpa(
     v_sq = v[0] * v[0] + v[1] * v[1]
     if v_sq <= _SPEED_EPS_KN * _SPEED_EPS_KN:
         if not own_v[2]:
-            # Both at rest: no closing motion, never a threat (#CPA-MOORED-REST).
+            # Both at rest: no closing motion, never a threat.
             return Computed(rng, 0.0, rng, "unknown", "unknown", "green")
-        # Under way, matching the target: "closest" has no moment (#AIS-GRAY).
+        # Under way, matching the target: "closest" has no moment.
         return Unknown("no-relative-motion", rng)
 
     tcpa_h = -(r[0] * v[0] + r[1] * v[1]) / v_sq

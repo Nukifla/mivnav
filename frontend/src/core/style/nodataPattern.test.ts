@@ -1,12 +1,7 @@
 /**
- * The AP(NODATA03) fill pattern, once it stopped coming off the sprite sheet
- * (jt task sustkllt).
- *
- * The claim under test is NOT "some ticks get drawn" — it is that this tile is
- * the same tile the presentation library specifies, at the same density and
- * the same on-screen size, because getting that wrong is invisible in review
- * and obvious on a chart: too dense reads as a solid wash over unsurveyed
- * water, too sparse reads as nothing.
+ * The AP(NODATA03) fill pattern: the same tile the presentation library
+ * specifies, at the same density and on-screen size. Too dense reads as a solid
+ * wash over unsurveyed water, too sparse reads as nothing.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -29,10 +24,10 @@ function ink(img: { width: number; height: number; data: Uint8Array }): Set<stri
 describe("nodataPatternImage", () => {
   test("the declared geometry, not a recomputed tight box", () => {
     // (602 + 100) x (396 + 100) 0.01mm units at 32/810 px per unit, doubled in
-    // y because `filltype S`'s staggered lattice has a period of TWO rows and
-    // MapLibre can only tile a rectangle. ochartsng instead fits a tight box
-    // to the strokes and packs the ticks ~2.5x denser; it can, because it lays
-    // the pattern over an opaque fill. Here the sparseness is the feature.
+    // y because `filltype S`'s staggered lattice has a period of two rows and
+    // MapLibre can only tile a rectangle. ochartsng (GPLv2) instead fits a
+    // tight box to the strokes and packs the ticks ~2.5x denser over an opaque
+    // fill. Here the sparseness is wanted.
     const img = nodataPatternImage(DAY);
     expect(img.width).toBe(28);
     expect(img.height).toBe(40);
@@ -42,9 +37,8 @@ describe("nodataPatternImage", () => {
   test("two staggered ticks, sparse enough to read the chart through", () => {
     const cells = ink(nodataPatternImage(DAY));
     const coverage = cells.size / (28 * 40);
-    // Fully transparent would be a broken build; anything approaching a solid
-    // fill would be the wash the user explicitly rejected, dressed as a
-    // pattern.
+    // Fully transparent would be a broken build; close to solid would be a
+    // wash.
     expect(coverage).toBeGreaterThan(0.01);
     expect(coverage).toBeLessThan(0.1);
 
@@ -58,8 +52,8 @@ describe("nodataPatternImage", () => {
     const bottom = cols(20, 40);
     expect(top.length).toBeGreaterThan(0);
     expect(bottom.length).toBeGreaterThan(0);
-    // Half a cell apart (DrawingContext.cpp:1363) — aligned rows would be a
-    // different pattern, and a visibly stripier one.
+    // Half a cell apart (DrawingContext.cpp:1363): aligned rows would be a
+    // different, stripier pattern.
     expect(top).not.toEqual(bottom);
   });
 
@@ -72,12 +66,11 @@ describe("nodataPatternImage", () => {
   });
 
   test("the ink is the palette's CHGRD, not a baked day grey", () => {
-    // What the sheet could not do: it carried three fixed crops and the style
-    // stopped naming the prefixed ones, so the pattern was stuck at day.
+    // The ticks take the palette's own colour.
     for (const palette of ["day", "night"] as const) {
       const colour = S52_PALETTES[palette].CHGRD;
-      // Channels via the production parser — the tables are `#rrggbb` since
-      // task zrtxyypv, and `nodataPatternImage` reads them the same way.
+      // Channels via the production parser, which `nodataPatternImage` uses
+      // too.
       const [r, g, b] = s52ColourToRgb(colour)!;
       const img = nodataPatternImage(colour);
       const i = [...ink(img)].map((c) => c.split(",").map(Number))[0];
@@ -110,8 +103,8 @@ describe("ensureNodataPattern", () => {
 
   test("registers once at pixelRatio 1, then re-inks in place", () => {
     // MapView calls this from every `style.load`, and a diffing setStyle keeps
-    // the images it already holds — so the second call must not throw the way
-    // a bare `addImage` would.
+    // the images it already holds, so the second call must not throw the way a
+    // bare `addImage` would.
     const map = fakeMap();
     ensureNodataPattern(map, DAY);
     expect((map.images.get(NODATA_PATTERN_ID) as { options: unknown }).options).toEqual({ pixelRatio: 1 });

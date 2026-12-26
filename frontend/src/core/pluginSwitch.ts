@@ -1,8 +1,8 @@
-// The plugins installed on the boat's server and their on/off switch
-// (`/plugins`, Settings → Plugins). Boat-wide, on the server
-// (`Config.plugins_disabled`): a plugin's backend half is shared by every
-// screen. Read at boot (index.tsx, before plugins are registered); a screen
-// that can't reach the server boots with the list it last saw.
+// The plugins installed on the server and their on/off switch (`/plugins`,
+// Settings → Plugins). Kept on the server (`Config.plugins_disabled`): a
+// plugin's backend half is shared by every screen. Read at boot (index.tsx,
+// before plugins are registered); a screen that can't reach the server boots
+// with the list it last saw.
 
 export interface InstalledPlugin {
   id: string;

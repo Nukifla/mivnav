@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Rendering the chrome half of a theme back into real CSS.
 
-Day is deliberately absent: it stays in index.css's `@theme static` block
-(Tailwind's declaration site) and is the unattributed default. See
-docs/architecture/palette-runtime.md for the full rationale.
+Day is absent: it stays in index.css's `@theme static` block (where Tailwind needs
+real CSS) and is the unattributed default.
 """
 
 from __future__ import annotations
 
-# Contract with gen/dump_themes.mjs, which extracts this list. Listed
-# explicitly (not derived from the JSON) so a stray key can't inject an
+# Listed explicitly (not derived from the JSON) so a stray key can't inject an
 # arbitrary CSS property and a missing token shows up as a missing line.
 CHROME_TOKENS: tuple[str, ...] = (
     "chrome",

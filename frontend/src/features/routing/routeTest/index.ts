@@ -1,21 +1,14 @@
-// ROUTE TEST — a click-and-see probe for POST /api/routing/plan
-// (mivnav/features/routing), so the backend's live hazard-avoiding search
-// has a surface to test against before the real route editor shows the
-// same thing. See ROUTING_TODO.md at the repo root for where that work
-// stands: the endpoint now returns a real path that bends around charted
-// danger (chartcore's visibility-graph search), not a placeholder straight
-// line — this mode draws whatever it comes back with. This mode is the
-// click-and-see version of the curl/Swagger-UI check, nothing more.
+// Route test: a click-and-see probe for POST /api/routing/plan
+// (mivnav/features/routing), switched on in Settings → Diagnostics. It draws
+// whatever the router comes back with, plus its debug layer.
 //
-// Deliberately NOT the route editor's "Go here": that commits to an actual
-// followed leg (SignalK publish, autopilot engagement) and this is a
-// throwaway probe — nothing here is boat state, and leaving the mode drops
-// it (same `enter`/`leave` = `clear` shape as Measure).
+// Deliberately not the route editor's "Go here": that commits to an actual
+// followed leg (SignalK publish, autopilot engagement). Nothing here is boat
+// state, and leaving the mode drops it (same `enter`/`leave` = `clear` shape
+// as Measure).
 //
-// Two taps: the first places `from`, the second places `to` AND fires the
-// request. A third tap starts a new probe. `defineFeature({ modes: [...] })`
-// — one feature, no shell edit — same shape as
-// measure/index.ts.
+// Two taps: the first places `from`, the second places `to` and fires the
+// request. A third tap starts a new probe.
 
 import { createSignal, type Accessor } from "solid-js";
 import { coerceBoolean, deviceSetting } from "../../../core/persist";
@@ -31,14 +24,12 @@ import { planIsUnreachable, planRoute, type PlanFetch, type PlanResult } from ".
 /** The probe's chart-mode id. */
 export const ROUTE_TEST_MODE_ID = "routeTest";
 
-/** The pill's one-line status for a completed plan. The backend always
- * appends the standing "no rules stage yet" caveat LAST (see the
- * backend's `PlanResponse` docstring) — any approximate-end reason(s)
- * come before it, so `warnings.slice(0, -1)` is exactly those, 0-2 of
- * them. Shown verbatim when the route is approximate; a fully-exact
- * route is summarised instead — nobody testing this needs the rules-
- * stage caveat re-read on every tap, and `waypoints.length > 2` is
- * itself the proof a detour happened. */
+/**
+ * The pill's one-line status for a completed plan. The backend always appends
+ * its standing caveat last (see the backend's `PlanResponse` docstring), so
+ * `warnings.slice(0, -1)` is the approximate-end reason(s). Shown verbatim
+ * when the route is approximate; a fully-exact route is summarised instead.
+ */
 function describeResult(r: PlanResult): string {
   if (planIsUnreachable(r)) {
     const base = r.warnings.slice(0, -1).join(" ") || r.warnings[0]!;
@@ -92,42 +83,13 @@ export function createRouteTest(opts: { fetch?: PlanFetch } = {}): {
     setStatus("loading");
     setErrorMessage(null);
     try {
-      // `debug: true` always — this mode IS the debugging layer
-      // (#owqqcdqe, 2026-08-10): "add a debugging layer... to check why
-      // it puts points where they are". Every other caller of
-      // `planRoute` (the editor's real "Go here") stays plain — the
-      // extra hazard-ring/corridor payload is a real, sometimes-large
-      // cost (a single coastline ring can run to tens of thousands of
-      // points) that only belongs on a deliberate, one-off test click,
-      // not the boat's own live navigation path.
+      // `debug: true` always: this mode is the debugging layer. Every other
+      // caller of `planRoute` leaves it off, since the extra
+      // hazard-ring/corridor payload can be large (a single coastline ring can
+      // run to tens of thousands of points).
       const r = await planRoute(a, b, undefined, opts.fetch, true);
       setResult(r);
       setStatus("idle");
-      // The overlay reads pixels off a translucent stack (constraint rings
-      // over the field raster) that's genuinely hard to eyeball precisely —
-      // this is the exact numbers behind it, for whoever is actually
-      // chasing a rejected leg down. `reason: "ok"` legs are omitted; a
-      // clean plan logs nothing.
-      const rejected = (r.debugLegs ?? []).filter((leg) => leg.reason && leg.reason !== "ok");
-      if (rejected.length) {
-        // A plain object/array argument prints as a collapsed, per-property
-        // LAZY preview in both Firefox's and Chromium's console (each
-        // nested object needing its own click to expand) — copy-paste
-        // unfriendly for handing numbers back verbatim. Log the fully
-        // expanded JSON string too, so one copy gets everything.
-        const summary = rejected.map((leg) => ({
-          reason: leg.reason,
-          from: leg.from,
-          to: leg.to,
-          startSnapM: leg.startSnapM,
-          goalSnapM: leg.goalSnapM,
-          field: leg.field
-            ? { cols: leg.field.cols, rows: leg.field.rows, cellSizeM: leg.field.cellSizeM }
-            : null,
-        }));
-        console.debug("routeTest: rejected fine-search leg(s)", summary);
-        console.debug("routeTest: rejected fine-search leg(s) (JSON)", JSON.stringify(summary, null, 2));
-      }
     } catch (e) {
       setStatus("error");
       setErrorMessage(e instanceof Error ? e.message : String(e));

@@ -428,7 +428,6 @@ test("a drag of 300 moves against a router taking 60 ms: one request at a time, 
   const w = world({ latency: 60 });
   await w.plan(boatStart, at(11.2), at(11.4));
   const h = w.p.beginDrag({ stop: w.p.stops()[1]!.id });
-  const asked = w.plans.length;
   let spent = 0;
   for (let i = 0; i < 300; i++) {
     const t = performance.now();
@@ -437,7 +436,6 @@ test("a drag of 300 moves against a router taking 60 ms: one request at a time, 
     await tick(4);
   }
   h.end();
-  console.log(`drag: ${(spent / 300).toFixed(3)} ms a move, ${w.plans.length - asked} requests, at most ${w.most()} at once`);
   expect(w.most()).toBe(1);
   expect(spent / 300).toBeLessThan(1);
   await w.ready();

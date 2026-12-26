@@ -1,11 +1,9 @@
 /**
- * The Sheet's PURE parts — the only thing this harness can reach: rendering the
- * component needs a DOM (see MapView.test.ts for the seam that trick costs), so
- * the rendered feel — the drag-vs-scroll handoff, the detent snap, the modal
- * overlay dim — is browser-verified, not here. What IS here: the shape/modality
- * map, the MEASURED chart-coverage arithmetic (`obscuredFromRects`, the pure core
- * of `measureObscured`), and the detent-offset resolution (which declaration
- * turns into which snap offsets, and where the sheet opens).
+ * The Sheet's pure parts; rendering the component needs a DOM. Covered here:
+ * the shape/modality map, the measured chart-coverage arithmetic
+ * (`obscuredFromRects`, the core of `measureObscured`), and the detent-offset
+ * resolution (which declaration turns into which snap offsets, and where the
+ * sheet opens).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -66,7 +64,7 @@ describe("phoneModalShape — phone modal: bottom drawer vs full-screen", () => 
     expect(shape).not.toContain("inset-0");
   });
 
-  test("a detent'd modal sheet (dashboard) is a HARD height, not the content cap", () => {
+  test("a detent'd modal sheet (dashboard) is a hard height, not the content cap", () => {
     // Fixed-height swaps the content-driven `max-h-[85dvh]` cap for `h-[85dvh]`
     // so the board's declared detent is a fraction of a stable height and it
     // stops sizing to its widget count.
@@ -82,7 +80,7 @@ describe("phoneModalShape — phone modal: bottom drawer vs full-screen", () => 
 
   test("fullscreen fills the viewport: every edge pinned, no cap, no rounded floor", () => {
     const shape = phoneModalShape(true);
-    // inset-0 is full width AND full height — no chart peek, so no tap-outside.
+    // inset-0 is full width and full height — no chart peek, so no tap-outside.
     expect(shape).toContain("inset-0");
     // Not a capped bottom drawer.
     expect(shape).not.toContain("max-h-");
@@ -92,7 +90,7 @@ describe("phoneModalShape — phone modal: bottom drawer vs full-screen", () => 
   });
 });
 
-describe("obscuredFromRects — the MEASURED coverage", () => {
+describe("obscuredFromRects — the measured coverage", () => {
   // A phone container filling the viewport top-to-bottom, upright.
   const container = { top: 0, bottom: 844, clientHeight: 844 };
 
@@ -106,10 +104,9 @@ describe("obscuredFromRects — the MEASURED coverage", () => {
     expect(obscuredFromRects({ compact: true, container })).toEqual({ bottom: 0, top: 0 });
   });
 
-  test("the sheet's bottom is its REAL box: container bottom minus sheet top", () => {
-    // The whole point of measuring: a sheet resting at 500 covers 344px, whatever
-    // fraction of the viewport that happens to be — not a guessed 85dvh (717) nor
-    // a guessed 0.5 peek (422).
+  test("the sheet's bottom is its real box: container bottom minus sheet top", () => {
+    // A sheet resting at 500 covers 344px, whatever fraction of the viewport
+    // that is: not a guessed 85dvh (717) nor a guessed 0.5 peek (422).
     const o = obscuredFromRects({ compact: true, container, sheet: { top: 500 } });
     expect(o.bottom).toBe(344);
     expect(o.top).toBe(0);
@@ -148,7 +145,7 @@ describe("obscuredFromRects — the MEASURED coverage", () => {
     const size = { clientWidth: 390, clientHeight: 844 };
     const c = visibleCentre(size, o);
     expect(isPointShown({ x: c.x, y: c.y }, size, o)).toBe(true);
-    // And it is genuinely between the band and the sheet, not under either.
+    // And it is between the band and the sheet, not under either.
     expect(c.y).toBeGreaterThan(o.top!);
     expect(c.y).toBeLessThan(size.clientHeight - o.bottom);
   });
@@ -179,7 +176,7 @@ describe("sheetSnaps — the detent declaration → offsets", () => {
   });
 
   test("a peek slot with no explicit detents derives a measured [full, peek]", () => {
-    // Weather: the peek offset is how much sheet sits BELOW the peek region.
+    // Measured peek: the offset is how much sheet sits below the peek region.
     expect(sheetSnaps({ sheetHeight: 500, peekHeight: 120, hasPeek: true })).toEqual([0, 380]);
   });
 
@@ -190,17 +187,15 @@ describe("sheetSnaps — the detent declaration → offsets", () => {
   });
 });
 
-describe("hasPeek — presence WITHOUT realizing the peek (#RT-PEEK)", () => {
+describe("hasPeek — presence without realizing the peek", () => {
   test("no peek thunk is no peek", () => {
     expect(hasPeek(undefined)).toBe(false);
   });
 
-  test("detects a peek by REFERENCE — it never invokes the thunk", () => {
-    // The whole point of the `() => JSX.Element` thunk: deciding a peek exists
-    // (measured-detent branch, ResizeObserver wiring) must NOT run the render
-    // body, or it would instantiate the peek's reactive computations — the leak
-    // that, during enter-measurement, landed them outside any createRoot. A
-    // thunk that throws when called proves presence detection realizes nothing.
+  test("detects a peek by reference — it never invokes the thunk", () => {
+    // Deciding that a peek exists must not run the render thunk: that would
+    // instantiate the peek's reactive computations outside any createRoot. A
+    // thunk that throws when called proves presence detection never calls it.
     let invoked = false;
     const peek = (): never => {
       invoked = true;
@@ -226,16 +221,14 @@ describe("lowestSnap — where the sheet opens / floors", () => {
   });
 });
 
-describe("popover stacking vs the modal sheet (#BOARD-PHONE)", () => {
+describe("popover stacking vs the modal sheet", () => {
   test("the popover rung sits above the modal sheet", () => {
     expect(SHEET_Z.popover).toBeGreaterThan(SHEET_Z.modal);
     expect(SHEET_Z.popover).toBeLessThan(SHEET_Z.lightbox);
   });
 
-  // The dashboard's add/edit popovers once carried `z-30` and painted BEHIND
-  // the z-45 phone board sheet — so tapping one closed it and adding a widget
-  // on a phone was impossible. Any Kobalte overlay content, anywhere, must
-  // clear the modal rung.
+  // Any Kobalte overlay content must clear the modal rung: a popover painted
+  // behind the phone board sheet (z-45) can't be tapped.
   test("no overlay Content in src carries a z-index below the modal sheet", () => {
     const root = join(import.meta.dir, "..", "..");
     const files: string[] = [];
@@ -252,7 +245,7 @@ describe("popover stacking vs the modal sheet (#BOARD-PHONE)", () => {
     for (const f of files) {
       const src = readFileSync(f, "utf8");
       for (const m of src.matchAll(re)) {
-        // Comments inside the tag may NAME z values (ColorPicker's does).
+        // Comments inside the tag may name z values (ColorPicker's does).
         const tag = m[0].replace(/\/\/.*$/gm, "");
         for (const z of tag.matchAll(/\bz-(\d+)\b|\bz-\[(\d+)\]/g)) {
           const n = Number(z[1] ?? z[2]);

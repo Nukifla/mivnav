@@ -299,7 +299,7 @@ def test_an_end_on_land_gets_a_route_to_the_nearest_water(
     assert legs >= 2 and len(plan["approximate_legs"]) == len(plan["check_manually_legs"]) == legs
     assert plan["warnings"][0].startswith("the destination is ")
     assert "not checked" in plan["warnings"][0]
-    # The part at sea is as legal as any.
+    # The part at sea must be legal too.
     sea = {"waypoints": plan["waypoints"][:-1], "draft_m": 0.5}
     verdict = client.post("/routing/verify", json=sea)
     assert verdict.status_code == 200, verdict.text
@@ -361,7 +361,7 @@ def test_preparing_opens_the_mesh_for_the_plan_that_follows(
     chartcore.mesh_cache_clear()
     assert prepare(at=_NORTH) is True and prepare() is True
     assert prepare(at={"lat": 10.0, "lon": 10.0}) is False  # no chart there
-    # The same boat and settings as the plan's own, or it was for nothing.
+    # The same boat and settings as the plan's own.
     asked = []
     real = chartcore.mesh_route
     not_the_boats = ("max_ways", "avoid", "sketch", "reach_m", "bare_depth_m")
@@ -429,7 +429,7 @@ def test_the_map_is_made_ready_for_the_boat_ahead_of_any_route(
     kept = _ready_files(client)
     assert kept and all(f.read_bytes()[:8] == b"MIVNAVS1" for f in kept), "sealed"
     assert chartcore.mesh_has_home()
-    # Routes use what is open round the boat, and are the same ones.
+    # Routes use what is open round the own position, and are the same ones.
     chartcore.mesh_cache_clear(home=False)
     assert _plan(client)["waypoints"] == way
     assert chartcore.mesh_cache_clear(home=False) is False, "no other map was opened for it"

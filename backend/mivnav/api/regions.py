@@ -18,8 +18,9 @@ __all__ = ["router"]
 
 @router.get("")
 def list_regions(runtime: Runtime = Depends(get_runtime)) -> dict:
-    """``builtin`` marks "All charts", which is always listed — with no
-    ``bboxes`` while no chart is installed."""
+    """Every region a dataset can pick. ``builtin`` marks "All charts", which is
+    always listed, with no ``bboxes`` while no chart is installed.
+    """
     charts = runtime.all_charts_region()
     builtin = {
         "id": ALL_CHARTS_REGION_ID,

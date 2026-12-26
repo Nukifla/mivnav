@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``Config.poi.osm_imports``: OpenStreetMap POI bakes are off unless the
-boat switched them on (Settings → Advanced); other sources are unaffected."""
+"""``Config.poi.osm_imports``: OpenStreetMap POI bakes are off unless switched on
+(Settings → Advanced); other sources are unaffected."""
 
 from __future__ import annotations
 
 import pytest
 
-import mivnav.config  # noqa: F401 — import order, as in the host tests
+import mivnav.config  # noqa: F401 — imported first to avoid an import cycle
 from mivnav.features.poi.config import PoiConfig
 from mivnav.features.poi.ingest import OSM_IMPORTS_OFF, PoiIngestError, PoiIngestRunner
 from mivnav.features.poi.store import PoiStore

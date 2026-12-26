@@ -1,8 +1,7 @@
-// The chrome registry: what a feature may contribute, and the rules the
-// kernel enforces rather than trusting an author to remember. Pure and
-// DOM-free — the kernel never learns what a knot or a metre is, only how
-// urgent something claims to be, and how urgent it is ALLOWED to be.
-// See docs/architecture/chrome-registry.md.
+// The chrome registry: what a feature may contribute, and the rules the kernel
+// enforces. Pure and DOM-free — the kernel never learns what a knot or a metre
+// is, only how urgent something claims to be, and how urgent it is allowed to
+// be.
 
 import { BANDS, type BandId, type Room } from "./bands";
 // Type-only import: erases at runtime, breaking the cycle with ./modes.ts
@@ -13,25 +12,27 @@ import type { InstrumentGraphics } from "../shell/values/types";
 export type Urgency = "none" | "notice" | "alarm";
 
 /**
- * Continuous UI scale, `0..1`. `0` is the old "desk" baseline; `1` is bigger
- * than the old "helm" size, which now sits at the midpoint `0.5`
- * (`DEFAULT_DENSITY`). Still the SETTING invariant #10 talks about — only its
- * shape changed. Pointer capability lives separately in `ChromeConfig.pointerCoarse`.
+ * Continuous UI scale, `0..1`; `DEFAULT_DENSITY` is the midpoint. A setting,
+ * never derived from the screen. Pointer capability lives separately in
+ * `ChromeConfig.pointerCoarse`.
  */
 export type Density = number;
 
-/** The old "desk" endpoint — smallest/most-precise. */
+/** The smallest, most precise end of the scale. */
 export const DESK: Density = 0;
-/** The top of the slider's range — bigger than the old "helm" size, which now
- * sits at `DEFAULT_DENSITY`, the midpoint. */
+/** The top of the slider's range; `DEFAULT_DENSITY` is the midpoint. */
 export const HELM: Density = 1;
-/** The old "helm" pixel size, and the new DEFAULT (`config.ts` `DEFAULT_CHROME`)
- * — the midpoint of the `[DESK, HELM]` range, per `lerpDensity`'s doc. */
+/**
+ * The default size (`config.ts` `DEFAULT_CHROME`): the midpoint of the `[DESK,
+ * HELM]` range, per `lerpDensity`'s doc.
+ */
 export const DEFAULT_DENSITY: Density = 0.5;
 
-/** Answers the once-binary formatting/room decisions (a dropped decimal, a
+/**
+ * Answers the yes/no formatting and room decisions (a dropped decimal, a
  * dropped sub-line) that have no continuous equivalent — see `core/format.ts`,
- * `chrome/core.ts`, `features/route`, `features/measure`. */
+ * `chrome/core.ts`, `features/route`, `features/measure`.
+ */
 export const isHelmish = (density: Density): boolean => density >= DEFAULT_DENSITY;
 
 /** Clamp a slider read (or a stored value) into the valid `[DESK, HELM]` range. */
@@ -39,9 +40,9 @@ export const clampDensity = (n: number): Density =>
   Number.isFinite(n) ? Math.min(HELM, Math.max(DESK, n)) : HELM;
 
 /**
- * Interpolate a size table's two old `{desk, helm}` endpoints at the current
- * scale. `density * 2` reparametrizes the old `[0,1]` lerp onto the new
- * `[0, DEFAULT_DENSITY]` half of the extended range.
+ * Interpolate a size table's `{desk, helm}` endpoints at the current scale.
+ * `helm` is the size at `DEFAULT_DENSITY`, so `density * 2` runs `desk`→`helm`
+ * over the lower half of the range and extrapolates above it.
  */
 export const lerpDensity = (desk: number, helm: number, density: Density): number =>
   desk + (helm - desk) * (density * 2);
@@ -49,19 +50,16 @@ export const lerpDensity = (desk: number, helm: number, density: Density): numbe
 const RANK: Record<Urgency, number> = { none: 0, notice: 1, alarm: 2 };
 
 /**
- * RESERVED CHROME: the one thing the chart may never lose. Not in the band
- * graph at all, which makes invariant #1 enforceable by construction: no
- * widget CAN cover the alarm band, because it is not a band a feature can
- * seat a widget on. See docs/architecture/chrome-registry.md.
+ * Reserved chrome: the one thing the chart may never lose. It is not a band, so
+ * no widget can cover the alarm band by construction.
  */
 export const RESERVED = Object.freeze(["alarm-band"] as const);
 
 const isReserved = (id: string): boolean => (RESERVED as readonly string[]).includes(id);
 
 /**
- * The space a widget is being rendered into. `density` is a SETTING
- * (invariant #10, not a breakpoint), `band` is WHERE, `room` is HOW MUCH —
- * the widget decides what to drop for it (invariant #7).
+ * The space a widget is being rendered into. `density` is a setting, `band` is
+ * where, `room` is how much; the widget decides what to drop for it.
  */
 export interface ReadCtx {
   density: Density;
@@ -81,22 +79,22 @@ export interface Reading {
 /** An instrument as the kernel sees it, plus whatever the shell needs to draw it. */
 export interface Instrument {
   id: string;
-  /** The cell label. Must be unique among the cells on screen TOGETHER — see bands.collisions. */
+  /** The cell label. Must be unique among the cells on screen together — see bands.collisions. */
   short: string;
   label: string;
   /** Its default home; where `adoptDefaults` seats it the first time. Defaults to `rail`. */
   band?: BandId;
-  /** Every band it is ALLOWED in. Defaults to `[band]`. The config picks from these. */
+  /** Every band it is allowed in. Defaults to `[band]`. The config picks from these. */
   bands?: readonly BandId[];
   /**
-   * The ceiling this instrument's feature was GRANTED, not what it asks for
-   * (invariant #2, see `urgencyOf`).
+   * The ceiling this instrument's feature was granted, not what it asks for
+   * (see `urgencyOf`).
    */
   maxUrgency: Urgency;
   /** Needs a pointer. Filtered out when `pointerCoarse`: gloves do not hover. */
   desktopOnly?: boolean;
   /**
-   * The room this reading needs in order to be TRUE (defaults to `strip`);
+   * The room this reading needs in order to be true (defaults to `strip`);
    * the kernel drops it where that space doesn't exist. `nav.pos` needs
    * `board` because `55°42` (±1' = 1.8km) is not a position.
    */
@@ -104,18 +102,20 @@ export interface Instrument {
   /** Conditional presence — `() => !!activeRoute()`. Absent, not disabled. */
   when?: () => boolean;
   /**
-   * Age of the sample in seconds if the data is STALE, else null. The kernel
-   * forces a stale instrument to `none` (invariant #6) rather than let it alarm.
+   * Age of the sample in seconds if the data is stale, else null. The kernel
+   * forces a stale instrument to `none` rather than let it alarm.
    */
   staleAge?: () => number | null;
-  /** What it REQUESTS this tick. The kernel clamps it. Absent = never urgent. */
+  /** What it requests this tick. The kernel clamps it. Absent = never urgent. */
   urgency?: () => Urgency;
   read: (ctx: ReadCtx) => Reading;
   /** `[title, detail]` for the reserved alarm band. Only reached at `alarm`. */
   alertText?: () => readonly [string, string];
-  /** Side effect of the strip's ACK, beyond this device's own ack — the
-   * anchor alarm acknowledges on the SignalK server so every display goes
-   * quiet (anchor.md Q5). Fire-and-forget; the local ack applies regardless. */
+  /**
+   * Side effect of the strip's ACK, beyond this device's own ack — the anchor
+   * alarm acknowledges on the SignalK server so every display goes quiet.
+   * Fire-and-forget; the local ack applies regardless.
+   */
   onAck?: () => void;
   /** Present = the strip offers MUTE beside ACK: silence for `muteS` seconds,
    * alarm still shown. Side effect like `onAck` (the collision alarm silences
@@ -127,9 +127,11 @@ export interface Instrument {
   /** Silenced at the source (SignalK, by anyone): no sound from this alarm,
    * whatever else asks it to. Still shown. */
   alertSilenced?: () => boolean;
-  /** This alarm itself asks to SOUND, independent of the strip's generic
-   * `alarmSound` opt-in. The anchor alarm: its SignalK notification's
-   * `method` includes `sound`. The collision alarm: the boat's `sound`. */
+  /**
+   * This alarm itself asks to SOUND, independent of the strip's generic
+   * `alarmSound` opt-in. The anchor alarm: its SignalK notification's `method`
+   * includes `sound`. The collision alarm: the server's `sound` setting.
+   */
   alertSound?: () => boolean;
   /** A life-or-boat alarm (MOB, collision, anchor drag): when it sounds it
    * uses the harsh siren, not the plain beep (`alarmSound.ts`). Depth and
@@ -152,7 +154,7 @@ export interface Mode {
    * helm widgets so only the map, the mode's own surface, and reserved chrome
    * (the alarm band) remain. Reserved chrome is never suppressed. */
   solo?: boolean;
-  /** Brings its own PHONE bottom bar, which takes the Rail's widget-strip
+  /** Brings its own phone bottom bar, which takes the Rail's widget-strip
    * slot while the mode is active (Rail.tsx) — the route editor's
    * `RouteBar`. A solo mode without one keeps the strip. */
   ownsBottomBar?: boolean;
@@ -169,10 +171,10 @@ export interface Mode {
   leave?: () => void;
   /**
    * The click, before `info/` probes it. Return **true** to consume it; false
-   * or undefined lets it fall through to "what is here?" (invariant #9).
+   * or undefined lets it fall through to "what is here?".
    */
   onClick?: (click: ModeClick) => boolean | void;
-  /** Veto on leaving, consulted BEFORE `leave` runs. Return `false` to keep
+  /** Veto on leaving, consulted before `leave` runs. Return `false` to keep
    * the mode open (e.g. arming a "Discard route?" confirm rather than
    * silently dropping a draft) — the mode must eventually let a leave
    * through itself. */
@@ -182,16 +184,15 @@ export interface Mode {
   command?: string;
   /** What to do next, in one line, floating over the pill. Reactive. */
   hint?: () => string;
-  /** The pill's status and options — NOT a panel (see ./modes.ts header,
-   * README §7). */
+  /** The pill's status and options. Not a panel: see ./modes.ts. */
   pill?: (ctx: ModePillCtx) => ModePillView;
 }
 
 /**
- * A dashboard page: one tab on the board (`chrome/Dashboard.tsx`). DATA,
- * never markup. Two features may share a page id (a shared tab like "nav");
+ * A dashboard page: one tab on the board (`chrome/Dashboard.tsx`). Data, never
+ * markup. Two features may share a page id (a shared tab like "nav");
  * `createRegistry` merges their instrument lists, first label winning. A page
- * id may not be reserved chrome (invariant #1).
+ * id may not be reserved chrome.
  */
 export interface DashboardPage {
   id: string;
@@ -215,11 +216,10 @@ export const homesOf = (i: Instrument): readonly BandId[] => i.bands ?? [i.band 
 export const homeOf = (i: Instrument): BandId => i.band ?? i.bands?.[0] ?? "rail";
 
 /**
- * Validate a feature and freeze it. Throws rather than trusting review:
- * reserved chrome isn't registrable/a band (#1); a band must exist; nothing
- * alarm-grade may live in a band that can go dark (#3); an instrument must be
- * able to render SOMEWHERE. Called at import time, so a violation is a
- * module-load crash in dev, not a fog surprise.
+ * Validate a feature and freeze it. Throws when it claims reserved chrome or an
+ * unknown band, seats an alarm-grade instrument in a band that can go dark, or
+ * has an instrument that can't render anywhere. Called at import time, so a
+ * violation crashes at load in dev.
  */
 export function defineFeature(f: Feature): Feature {
   if (isReserved(f.id)) throw new Error(`reserved chrome is not registrable: "${f.id}"`);
@@ -267,7 +267,7 @@ function firstDuplicate(ids: readonly string[]): string | null {
 
 export interface Registry {
   features: readonly Feature[];
-  /** Flattened, in feature order. That order is the DEFAULT rail order — see adoptDefaults. */
+  /** Flattened, in feature order. That order is the default rail order — see adoptDefaults. */
   instruments: readonly Instrument[];
   modes: ReadonlyMap<string, Mode>;
   /**
@@ -313,10 +313,9 @@ export function createRegistry(features: readonly Feature[]): Registry {
 }
 
 /**
- * THE CLAMP. `maxUrgency` is GRANTED, not claimed (invariant #2): the kernel
- * lowers a widget's requested urgency to its feature's ceiling — `route.xte`
- * asks for `alarm` every tick and is granted `notice`, forever. A stale
- * instrument is forced to `none` first (invariant #6).
+ * The clamp. `maxUrgency` is granted, not claimed: the kernel lowers a widget's
+ * requested urgency to its feature's ceiling. A stale instrument is forced to
+ * `none` first.
  */
 export function urgencyOf(inst: Instrument): Urgency {
   if (isStale(inst)) return "none";
@@ -336,9 +335,9 @@ export interface InstrumentView {
 }
 
 /**
- * Read one instrument against the space it is given. The kernel decides
- * urgency and staleness; the widget decides what to drop at `helm` density
- * (invariant #6: stale cannot alarm, AND stale is reported so it can LOOK stale).
+ * Read one instrument against the space it is given. The kernel decides urgency
+ * and staleness; the widget decides what to drop at `helm` density (stale
+ * cannot alarm, and stale is reported so it can look stale).
  */
 export function readInstrument(inst: Instrument, ctx: ReadCtx): InstrumentView {
   const staleSeconds = inst.staleAge?.() ?? null;
@@ -351,9 +350,9 @@ export function readInstrument(inst: Instrument, ctx: ReadCtx): InstrumentView {
 }
 
 /**
- * How a reading's VALUE is coloured. A live value wears its urgency
+ * How a reading's value is coloured. A live value wears its urgency
  * (`notice`/`alarm`), a plain reading wears `fg`, and a stale or absent one
- * drops to `fg-3` and strikes through — a dead sensor must LOOK dead (invariant #6).
+ * drops to `fg-3` and strikes through — a dead sensor must look dead.
  */
 export function readingValueClasses(view: InstrumentView): Record<string, boolean> {
   return {
@@ -384,7 +383,7 @@ export interface Alert {
 /**
  * What the reserved alarm band shows. Scans every instrument, ignoring bands
  * and enablement entirely: a depth alarm fires whether or not you kept the
- * DBK tile on your rail — turning off a tile turns off a READOUT, never a guard.
+ * DBK tile on your rail — turning off a tile turns off a readout, never a guard.
  */
 export function alerts(reg: Registry): Alert[] {
   return reg.instruments

@@ -1,61 +1,23 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Real-chart evidence for the corridor-SCOPING decision — the reason
-//! `chartcore::mivnav`'s `corridor_scope_extent` /
-//! `filter_cells_to_corridor` exist, are public and tested, and are
-//! deliberately wired into NOTHING.
+//! What `corridor_scope_extent` / `filter_cells_to_corridor` do on real chart data. They
+//! are not used by the query path, because dropping a cell can change the route: see
+//! `chartcore::mivnav::corridor_scope_extent` and the unit test
+//! `dropping_a_distant_cell_can_change_the_route_via_the_catzoc_scalar`.
 //!
-//! Read `chartcore::mivnav::corridor_scope_extent`'s own docs first: they
-//! carry the bar (**scoping may change what a route COSTS to compute,
-//! never what it IS**) and the measured counterexample showing that bar
-//! cannot be met from outside `routing::artifact` today, because
-//! `routing::artifact::constraints::build` derives two region-global
-//! scalars over whatever cell slice it is handed. That counterexample
-//! lives as a unit test beside the code it indicts
-//! (`dropping_a_distant_cell_can_change_the_route_via_the_catzoc_scalar`,
-//! in `mivnav/query.rs`); this file is the other half — what the filter
-//! does on REAL chart data, which is the half that made the mechanism
-//! look safe in the first place.
+//! Every assertion compares whole `ArtifactRoute`s, so waypoints, distances, flags and
+//! all diagnostics must match.
 //!
-//! Every assertion here compares WHOLE `ArtifactRoute`s. They are
-//! `PartialEq`, so that covers every waypoint, the summed distance, both
-//! snap distances, the per-leg approximate/check-manually flags, and all
-//! eleven `ArtifactDiagnostics` fields — grid dims, ladder rung, CATZOC
-//! figure, compilation scale, blocked/unknown cell counts, nodes
-//! expanded, widen attempts, cost. A resolution-rung change of the kind
-//! the counterexample produces could not hide from that.
+//! 1. On a candidate set selected like the backend's `hazards.py::_bbox_around`, the
+//!    filter drops nothing: both use the same corridor box.
+//! 2. Handed both fixture cells (~110 km apart), it does drop one, and the route stays
+//!    the same only because the two cells happen to share a compilation scale and
+//!    neither charts an `M_QUAL` zone.
 //!
-//! Ground truth is reused, never re-derived: `CHANNEL_NORTH`/
-//! `CHANNEL_SOUTH`/`BASIN` on `backend/data/fnc/DE6OSTIM.S57` are
-//! `routing_artifact_de6ostim.rs`'s own constants, and `FAIRWAY_NORTH`/
-//! `FAIRWAY_SOUTH` on `backend/data/fnc/DE6OSBRH.S57` are
-//! `mivnav_fairway_de6osbrh.rs`'s — so a difference in outcome between
-//! files means something real changed, not that two files picked
-//! different landmarks. Both fixtures are real CC0 freenauticalchart.net
-//! cells; see `backend/data/fnc/SOURCE.txt`.
-//!
-//! # What each case is actually evidence FOR
-//!
-//! 1. **On a backend-shaped candidate set the filter is inert.**
-//!    `hazards.py::_bbox_around` selects candidates against
-//!    `chartcore.routing_corridor_bbox`, which resolves to the same box
-//!    `corridor_scope_extent` unions in, so nothing is droppable.
-//!    Measured, not assumed. Caveat worth knowing: the backend tests each
-//!    cell's DECLARED header extent in degrees while the filter tests
-//!    `Cell::extent`, the union of feature extents in World units — on
-//!    both fixtures the union is 1-2 World units larger on every edge
-//!    (the safe direction), but that is an observation about these charts,
-//!    not a property of the two quantities.
-//! 2. **Where the filter DOES bite, these particular fixtures happen to
-//!    survive it.** A DE6OSTIM query handed both cells (DE6OSBRH is
-//!    ~110 km away) really does drop one, and the route really is
-//!    identical — because both share a compilation scale and neither
-//!    charts an `M_QUAL` zone, so both contribute the same unzoned CATZOC
-//!    figure and neither global scalar moves. That is luck about this
-//!    data, which is exactly why the synthetic counterexample had to be
-//!    constructed, and why this pair alone was not enough to justify
-//!    wiring anything.
+//! The points are those of `routing_artifact_de6ostim.rs` and
+//! `mivnav_fairway_de6osbrh.rs`. Both fixtures are CC0 freenauticalchart.net cells; see
+//! `backend/data/fnc/SOURCE.txt`.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -91,9 +53,7 @@ fn de6osbrh() -> &'static Cell {
     CELL.get_or_init(|| decode("DE6OSBRH.S57"))
 }
 
-/// The union of every cell's extent, padded a quarter of its own width —
-/// the same region-sizing every other `mivnav_*` integration test in this
-/// directory uses, generalised to more than one cell.
+/// The union of every cell's extent, padded a quarter of its own width.
 fn region_extent(cells: &[&Cell]) -> Extent {
     let mut e = Extent::invalid();
     for c in cells {
@@ -113,11 +73,9 @@ const FAIRWAY_SOUTH: (f64, f64) = (13.03667, 54.43316);
 
 const REQUIRED_DEPTH_M: f64 = 1.0;
 
-/// `CatzocMode::Off` throughout: DE6OSTIM charts ZERO `M_QUAL` zones, so
-/// the default `"full"` mode buffers every hazard by a kilometre and
-/// closes the whole 400 m harbour — v3 §25 open decision #1 working as
-/// specified, and the same reason every other test file here sets it
-/// explicitly (see `MIVNAV_ARTIFACT_TODO.md`'s known-good points).
+/// `CatzocMode::Off` throughout: DE6OSTIM charts no `M_QUAL` zones, so the default
+/// `"full"` mode would buffer every hazard by a kilometre and close the whole 400 m
+/// harbour.
 fn params(endpoint_grace_radius_m: f64) -> ArtifactParams {
     ArtifactParams {
         required_depth_m: REQUIRED_DEPTH_M,
@@ -132,16 +90,12 @@ fn params(endpoint_grace_radius_m: f64) -> ArtifactParams {
     }
 }
 
-/// What a corridor-scoping caller WOULD do: build the region, run the
-/// topology search, derive the scope, filter, then run the fine search
-/// over what survived. Returns `(route, kept, total)` so a caller can
-/// assert on how much the filter actually removed as well as on what came
-/// back.
+/// What a corridor-scoping caller would do: build the region, run the topology search,
+/// derive the scope, filter, then run the fine search over what survived. Returns
+/// `(route, kept, total)`.
 ///
-/// Nothing in production does this — `chartcore.mivnav_route` hands the
-/// fine search the caller's whole slice, and `corridor_scope_extent`'s
-/// docs say why. This is the hypothetical, run against real charts, so
-/// the decision rests on measurement rather than on argument.
+/// The query path does not do this; `chartcore.mivnav_route` hands the fine search the
+/// caller's whole slice.
 fn scoped_route(
     from: (f64, f64),
     to: (f64, f64),
@@ -190,8 +144,7 @@ fn scoped_route(
     (route, n_kept, cells.len())
 }
 
-/// The same fine search with NO scoping at all — exactly what
-/// `mivnav_route` actually does today.
+/// The same fine search without scoping, as `mivnav_route` does it.
 fn unscoped_route(
     from: (f64, f64),
     to: (f64, f64),
@@ -209,10 +162,7 @@ fn unscoped_route(
     )
 }
 
-/// Every DE6OSTIM query pair this crate already treats as known-good,
-/// each way round — reversal included because §13.2's own
-/// `route(A,B) == route(B,A).reverse()` assertion is exactly the kind of
-/// property a cell-set change could break asymmetrically.
+/// DE6OSTIM query pairs known to route, each way round.
 fn de6ostim_pairs() -> Vec<((f64, f64), (f64, f64))> {
     vec![
         (CHANNEL_NORTH, CHANNEL_SOUTH),
@@ -237,9 +187,8 @@ fn every_known_good_de6ostim_pair_routes_identically_with_and_without_scoping() 
              distance, flag, snap and diagnostic must be identical, not merely close"
         );
     }
-    // Guard against the whole file passing vacuously on a fixture that
-    // stopped routing at all: at least the west-channel pair must be a
-    // real found route with real waypoints.
+    // Guard against the file passing vacuously: at least the west-channel pair must be a
+    // found route.
     let (r, _, _) = scoped_route(CHANNEL_NORTH, CHANNEL_SOUTH, &cells, 150.0);
     let r = r.expect("the real west channel must still route");
     assert!(r.waypoints.len() >= 2 && r.distance_m > 0.0);
@@ -247,11 +196,8 @@ fn every_known_good_de6ostim_pair_routes_identically_with_and_without_scoping() 
 
 #[test]
 fn the_real_de6osbrh_fairway_pair_routes_identically_too() {
-    // 500 m of grace, not the 150 m default: this fixture's own `NAVLNE`
-    // endpoints do not sit over charted soundings, measured and
-    // documented when `test_fairway_preference_weight_reaches_the_
-    // topology_diagnostics_over_http` was written (see
-    // `MIVNAV_ARTIFACT_TODO.md`'s "Next up" item 2).
+    // 500 m of grace, not the 150 m default: this fixture's `NAVLNE` endpoints do not
+    // sit over charted soundings.
     let cells = [de6osbrh()];
     for (from, to) in [
         (FAIRWAY_NORTH, FAIRWAY_SOUTH),
@@ -269,11 +215,8 @@ fn the_real_de6osbrh_fairway_pair_routes_identically_too() {
 
 #[test]
 fn the_scope_drops_nothing_from_a_backend_shaped_candidate_set_on_these_charts() {
-    // Reproduce `hazards.py::_bbox_around`'s own selection rule — every
-    // cell whose extent overlaps `chartcore.routing_corridor_bbox` — and
-    // prove the scope keeps all of it. This is the measurement behind
-    // `corridor_scope_extent`'s claim that the filter is a no-op for
-    // every caller in this repo, not an assumption about it.
+    // Select cells as `hazards.py::_bbox_around` does (every cell whose extent overlaps
+    // `chartcore.routing_corridor_bbox`): the scope must keep them all.
     let all = [de6ostim(), de6osbrh()];
     for (from, to) in de6ostim_pairs() {
         let from_w = lat_lon_to_world(from.1, from.0);
@@ -309,11 +252,9 @@ fn the_scope_drops_nothing_from_a_backend_shaped_candidate_set_on_these_charts()
 
 #[test]
 fn an_over_selecting_caller_gets_a_real_drop_that_these_two_fixtures_survive() {
-    // The one shape where the filter does real work: a caller that hands
-    // over a cell no corridor for this query could contain. DE6OSBRH is
-    // ~110 km north-east of DE6OSTIM's harbour, far outside even the
-    // fine search's widest widen-retry corridor (2 km pad floor for a
-    // hop this short).
+    // A caller that hands over a cell no corridor for this query could contain. DE6OSBRH
+    // is ~110 km north-east of DE6OSTIM's harbour, far outside the fine search's widest
+    // corridor.
     let both = [de6ostim(), de6osbrh()];
     let only = [de6ostim()];
 
@@ -325,9 +266,8 @@ fn an_over_selecting_caller_gets_a_real_drop_that_these_two_fixtures_survive() {
             "{from:?}→{to:?}: the far cell must actually be dropped, or this test proves \
              nothing about the drop path"
         );
-        // Identical to the fine search over the caller's WHOLE slice —
-        // the property that matters — and identical to the fine search
-        // over the correctly-scoped slice as well.
+        // Identical to the fine search over the caller's whole slice, and over the
+        // correctly scoped one.
         assert_eq!(
             scoped,
             unscoped_route(from, to, &both, 150.0),
@@ -339,12 +279,9 @@ fn an_over_selecting_caller_gets_a_real_drop_that_these_two_fixtures_survive() {
 
 #[test]
 fn a_topology_layer_that_finds_nothing_leaves_the_cell_set_alone() {
-    // A draft no portal on this cell can carry: the topology layer
-    // reports `None`, which must never narrow what the exact search
-    // looks at (`mivnav::select_band`'s quantised-feasibility argument —
-    // this layer returning `None` is never the final word on
-    // routability). Asserted directly on the filter, since a `None`
-    // topology route yields `Extent::invalid()` by construction.
+    // A draft no portal on this cell can carry. A `None` topology route does not prove
+    // that no route exists and yields `Extent::invalid()`, so it must not narrow the
+    // candidate cells.
     let both: [&Cell; 2] = [de6ostim(), de6osbrh()];
     let kept = filter_cells_to_corridor(&both, Extent::invalid());
     assert_eq!(kept.len(), 2);

@@ -1,11 +1,10 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! One `sym_s`/`sym_topmark` key -> one pivot-centred SVG, rendered ON
-//! DEMAND ([`render`]) rather than pre-baked into a spritesheet (jt task
-//! qkmvmwps). See docs/architecture/on-demand-icon-rendering.md for the full
-//! design rationale: why on-demand, what the enumeration test covers and why
-//! not more, and the Base/Overlay/Light role split.
+//! One `sym_s`/`sym_topmark` key -> one pivot-centred SVG, rendered on demand
+//! ([`render`]): the key space has thousands of combinations and a real chart
+//! uses a few dozen. The tests enumerate it, because a key that fails to render
+//! is a missing symbol on the chart.
 
 use super::composite::{self, Layer, Role};
 #[cfg(test)]
@@ -27,9 +26,9 @@ fn base_stack_with(key: &str, mode: ColourMode) -> Result<String, IconError> {
     )
 }
 
-/// The stand-in base [`composite::stack_overlay`] measures `mast_top`
-/// against when a topmark carries no reference of its own — a genuinely
-/// stand-alone TOPMAR has no better answer. See [`render`].
+/// The stand-in base [`composite::stack_overlay`] measures `mast_top` against
+/// when a topmark carries no reference of its own, i.e. a stand-alone TOPMAR.
+/// See [`render`].
 const REFERENCE_BASE_FOR_OVERLAY: &str = "pillar";
 
 #[cfg(test)]
@@ -53,9 +52,9 @@ fn light_stack_with(key: &str, mode: ColourMode) -> Result<String, IconError> {
     composite::light_stack_with(key, mode)
 }
 
-/// Body (`Role::Base`) or topmark/daymark (`Role::Overlay`)? NOT derivable
-/// from the key's grammar alone — a wrong answer is a silently MISPLACED
-/// icon, not a missing one. See docs/architecture/on-demand-icon-rendering.md.
+/// Body (`Role::Base`) or topmark/daymark (`Role::Overlay`)? Not derivable from
+/// the key's grammar alone (`light_float/white` is a body, `sphere/red` a
+/// topmark), and a wrong answer misplaces the icon.
 fn role_for_key(key: &str) -> Role {
     if key.starts_with("TOPSHP/") {
         return Role::Overlay;
@@ -73,37 +72,35 @@ fn role_for_key(key: &str) -> Role {
     }
 }
 
-/// Literal base-icon names that are TILEABLE LINE-PATTERN images
-/// (cable/pipeline), never pivot-padded like point symbols — padding would
-/// break their repeating period. See docs/architecture/on-demand-icon-rendering.md.
+/// Literal base-icon names that are tileable line-pattern images
+/// (cable/pipeline), never pivot-padded like point symbols: padding would break
+/// their repeating period.
 const PATTERN_LITERAL_KEYS: &[&str] = &["cable", "pipeline"];
 
-/// The 16 symbols TRACED from chartsymbols.xml's own HPGL, served on their
-/// hand-placed canvas verbatim — `composite::stack`'s padding would silently
-/// shift them. See docs/architecture/on-demand-icon-rendering.md.
+/// The 16 symbols traced from chartsymbols.xml's HPGL, served on their own
+/// canvas verbatim. Each canvas is sized to centre the presentation library's
+/// pivot, so `composite::stack`'s padding would shift them.
 const TRACED_LITERAL_KEYS: &[&str] = &[
     "DANGER01", "FAIRWY51", "FAIRWY52", "ITZARE51", "LIGHTS81", "POSGEN01", "POSGEN03", "PRDINS02",
     "QUAPOS01", "QUARRY01", "QUESMRK1", "RACNSP01", "RCLDEF01", "TMBYRD01", "TSSCRS51", "TSSRON51",
 ];
 
-/// Render one `sym_s`/`sym_topmark` key to a standalone, pivot-centred SVG
-/// with an explicit `viewBox` (usvg's writer otherwise drops it as redundant
-/// — every consumer needs it, see docs/architecture/on-demand-icon-rendering.md).
-/// A key may name the base body it rides via [`super::OVERLAY_REF_SEP`]; an
-/// unresolvable reference degrades to the `pillar` stand-in rather than 404ing.
+/// Render one `sym_s`/`sym_topmark` key to a standalone, pivot-centred SVG with
+/// an explicit `viewBox`, which every consumer needs and usvg's writer drops. A
+/// key may name the base body it rides via [`super::OVERLAY_REF_SEP`]; an
+/// unresolvable reference degrades to the `pillar` stand-in rather than an
+/// error.
 pub fn render(key: &str) -> Result<String, IconError> {
     render_with(key, ColourMode::Day)
 }
 
-/// [`render`], on a chosen colour surface — see [`ColourMode`]. The only
-/// entry point exposing the mode (pyo3 bridge / `/icons` route). Every key
-/// now honours [`ColourMode::Roles`]; [`TRACED_LITERAL_KEYS`] is the last
-/// holdout, and only for its CANVAS, not its colour.
+/// [`render`], on a chosen colour surface, see [`ColourMode`]. The only entry
+/// point exposing the mode (pyo3 bridge / `/icons` route).
 pub fn render_with(key: &str, mode: ColourMode) -> Result<String, IconError> {
     let (key, reference) = split_overlay_ref(key);
-    // A placeholder is an opaque document exempt from recolouring (usvg
-    // drops the `<image>` a PNG crop needs). Empty list today, kept as a
-    // guard for a future gap. See `catalog::is_placeholder`.
+    // A placeholder is an opaque document exempt from recolouring (usvg drops
+    // the `<image>` a PNG crop needs). There are none today. See
+    // `catalog::is_placeholder`.
     if super::catalog::is_placeholder(super::literal_base_name(key)) {
         return Ok(with_viewbox(&super::catalog::load_icon(
             super::literal_base_name(key),
@@ -111,12 +108,12 @@ pub fn render_with(key: &str, mode: ColourMode) -> Result<String, IconError> {
     }
     if TRACED_LITERAL_KEYS.contains(&super::literal_base_name(key)) {
         // Recoloured like any other literal art, but served on its own
-        // pivot-centred canvas — see TRACED_LITERAL_KEYS' own doc.
+        // pivot-centred canvas, see TRACED_LITERAL_KEYS.
         return Ok(with_viewbox(&super::resolve_with(key, mode)?));
     }
     if PATTERN_LITERAL_KEYS.contains(&super::literal_base_name(key)) {
-        // No compositing at all — see PATTERN_LITERAL_KEYS' own doc. `resolve`
-        // (not `composite`) already gives the exact, unpadded native canvas.
+        // No compositing, see PATTERN_LITERAL_KEYS: `resolve` gives the exact,
+        // unpadded native canvas.
         return Ok(with_viewbox(&super::resolve_with(key, mode)?));
     }
     let svg = match role_for_key(key) {
@@ -131,9 +128,8 @@ pub fn render_with(key: &str, mode: ColourMode) -> Result<String, IconError> {
     Ok(with_viewbox(&svg))
 }
 
-/// Insert `viewBox="0 0 w h"` right after the opening `<svg` tag, unless one
-/// is already present. Moved here from the deleted `pack-icons` bin, which
-/// needed the identical fix for its on-disk copies.
+/// Insert `viewBox="0 0 w h"` right after the opening `<svg` tag, unless one is
+/// already present.
 fn with_viewbox(svg: &str) -> String {
     if svg.contains("viewBox=") {
         return svg.to_string();
@@ -149,13 +145,11 @@ fn with_viewbox(svg: &str) -> String {
     )
 }
 
-// The full-catalogue enumeration — TEST-ONLY since jt qkmvmwps. `render` is
-// reached from a network endpoint now, so a bad key is a blank icon on the
-// water, not a build warning; this enumeration is what catches that.
+// The full-catalogue enumeration, for the tests only.
 
-/// The S-57 attribute domain for each numeric prefix — the FULL legal id
-/// range, not just ids with drawn artwork ([`catalog::shape_icon`] falls
-/// back to the class default). Erring low would silently drop real coverage.
+/// The S-57 attribute domain for each numeric prefix: the full legal id range,
+/// not just ids with drawn artwork ([`catalog::shape_icon`] falls back to the
+/// class default).
 #[cfg(test)]
 fn shape_domain(prefix: &str) -> std::ops::RangeInclusive<u32> {
     match prefix {
@@ -261,9 +255,9 @@ fn push_numeric_key(
     }
 }
 
-/// Literal/word-form keys `aton.rs` emits outside the numeric scheme — a
-/// fixed, exhaustively-checked list (test-only; drives catalogue coverage).
-/// All bodies (`Role::Base`): the glyph IS the whole aid, not something mounted on another shape.
+/// Literal/word-form keys `aton.rs` emits outside the numeric scheme. All
+/// bodies (`Role::Base`): the glyph is the whole aid, not something mounted on
+/// another shape.
 #[cfg(test)]
 const BASE_LITERAL_KEYS: &[&str] = &[
     // bcnshp_symbol's withy special case
@@ -285,9 +279,8 @@ const BASE_LITERAL_KEYS: &[&str] = &[
     "light_float/x",
 ];
 
-/// `topmark_overlay_*`'s literal keys — all topmarks (`Role::Overlay`),
-/// mounted above a buoy/beacon body. Packed via `overlay_stack`: a
-/// `Role::Base`-style pack would centre the canvas on the mast-stub end instead.
+/// `topmark_overlay_*`'s literal keys: all topmarks (`Role::Overlay`), mounted
+/// above a buoy/beacon body and packed via `overlay_stack`.
 const OVERLAY_LITERAL_KEYS: &[&str] = &[
     "sphere/red",
     "2_spheres/black",
@@ -334,9 +327,8 @@ fn day_catalog() -> (Vec<IconEntry>, Vec<String>) {
     catalog_on(ColourMode::Day)
 }
 
-/// [`day_catalog`]'s enumeration on a chosen colour surface — the same key
-/// space either way, which is what makes the two runs comparable key for
-/// key in `roles_mode_round_trips_to_byte_identical_day_output`.
+/// [`day_catalog`]'s enumeration on a chosen colour surface. The key space is
+/// the same either way, so the two runs are comparable key for key.
 #[cfg(test)]
 fn catalog_on(mode: ColourMode) -> (Vec<IconEntry>, Vec<String>) {
     let mut out = Vec::new();
@@ -361,13 +353,9 @@ mod tests {
     use super::*;
     use crate::icons::OVERLAY_REF_SEP;
 
-    /// `render` must reproduce, byte for byte, the exact constructor the
-    /// key's ROLE calls for — the one thing the key's own grammar cannot
-    /// tell you (see `role_for_key`). Both ambiguous literal forms are
-    /// pinned here in both directions, because getting one wrong is a
-    /// silently misplaced icon rather than a missing one, and that is
-    /// precisely the regression jt task yxrmtltk had just finished fixing
-    /// when this task moved rendering to the serve path.
+    /// `render` must reproduce, byte for byte, the constructor the key's role
+    /// calls for (see `role_for_key`). Both ambiguous literal forms are checked
+    /// in both directions: a wrong one is a misplaced icon, not a missing one.
     #[test]
     fn render_picks_the_same_role_the_artwork_needs_for_the_ambiguous_forms() {
         // <icon>/<colourword>: light_float is a body, sphere/flag are topmarks.
@@ -402,38 +390,13 @@ mod tests {
         );
     }
 
-    /// prlrlyuy: `light/*`/`floodlight/*` keys must route through
-    /// `light_stack` (`Role::Light`), not fall through to the `Role::Base`
-    /// default `role_for_key` used to give them — the exact bug that task
-    /// fixed (neither `light.svg` nor `floodlight.svg` has a
-    /// `.waterline`/`.stem`, so a `Role::Base` render silently fell back
-    /// to `(w/2, h)`, bottom-centre).
+    /// `light/*`/`floodlight/*` keys must route through `light_stack`
+    /// (`Role::Light`), not the `Role::Base` default: neither drawing has a
+    /// `.waterline`/`.stem`, so as a base it would anchor at bottom-centre.
+    /// Goes through `render`/`role_for_key`, not a hand-built layer.
     ///
-    /// This exercises the REAL production path (`render`/`role_for_key`),
-    /// not a hand-built `Role::Light` layer like
-    /// `composite::tests::three_way_stack_base_topmark_light_is_well_formed`
-    /// does — that test passed throughout prlrlyuy's own bug because it
-    /// never went through `role_for_key` at all.
-    ///
-    /// Both `floodlight/*` (the flood/spot adjunct, a short wide fan) and
-    /// `light/*` (the flare, a tall comet/teardrop) anchor on their own ray
-    /// tip — prlrlyuy's original choice. Task tqmympsq briefly flipped
-    /// `light/*` to the glow end, reasoning from an isolated chartcore
-    /// render's vertical-overlap measurement against a buoy body (see git
-    /// history for those numbers) — but a direct visual check of the actual
-    /// deployed chart (not just an isolated render) confirmed that was
-    /// wrong and reverted it. The two families share one assertion again:
-    /// ink hangs below the canvas centre (`min_y` near zero, `max_y` well
-    /// below) — `floodlight/red` measures centred ink
-    /// `(-6.14, 0.46, 6.15, 7.01)`.
-    ///
-    /// Lesson: the isolated-render overlap measurement that justified
-    /// tqmympsq's flip does not reliably predict what the real composited
-    /// map/info-panel render looks like — a real visual check on the
-    /// deployed app is the authoritative signal for this class of bug, not
-    /// a synthetic geometry comparison. See `light_flare_may_not_overlap_
-    /// the_body_it_rides_in_isolated_measurement` below for why this test
-    /// suite deliberately no longer asserts a vertical-overlap threshold.
+    /// Both families anchor on their ray tip, so the ink hangs below the canvas
+    /// centre (`min_y` near zero, `max_y` well below).
     #[test]
     fn light_and_floodlight_keys_anchor_on_their_tip_not_their_bottom_margin() {
         for (prefix, _) in [("light", ()), ("floodlight", ())] {
@@ -458,28 +421,13 @@ mod tests {
         }
     }
 
-    /// NOT a regression guard — a documented CAUTION. jt task tqmympsq
-    /// measured this exact overlap (body ink vs. an isolated `light/red`
-    /// render, both independently centred, mimicking how
-    /// `aidsHazards.ts`/`ChartSpriteIcon.tsx` composite them today) and used
-    /// a LARGER number here as justification for flipping the flare's
-    /// anchor to the glow end. A direct visual check of the real deployed
-    /// chart then confirmed the tip anchor (the smaller-overlap case) is
-    /// actually correct — so this specific measurement does not reliably
-    /// predict "looks attached" for this icon pair, and asserting a
-    /// threshold on it again would just re-encode the same mistake with a
-    /// passing test. Kept only as a comment recording the numbers for
-    /// whoever revisits this: at the tip anchor, `BOYSHP/5/0/4` centred ink
-    /// `(-3.0, -11.04, 3.85, 1.0)` vs. `light/red` `(-2.27, 0.81, 2.27,
-    /// 13.57)` overlap by 0.19 units — and yet this is the visually correct
-    /// pairing. Do not resurrect a `overlap > threshold` assertion here
-    /// without a real rendered/visual check backing it, per
-    /// `[[visually-verify-icon-anchor-fixes]]`.
+    /// Only checks that a flare and the bodies it rides render. At the tip
+    /// anchor the ink of `BOYSHP/5/0/4` and `light/red` overlaps by just 0.19
+    /// units, and that is the correct look, so an overlap threshold would be
+    /// the wrong test here: judge a change of anchor on a rendered chart.
     #[test]
     fn light_flare_may_not_overlap_the_body_it_rides_in_isolated_measurement() {
-        // Deliberately no assertion beyond "these both render" — see the
-        // doc comment above for why a vertical-overlap threshold here is a
-        // trap, not a safety net.
+        // No assertion beyond "these both render", see above.
         for base in [
             "BOYSHP/1/0/4",
             "BOYSHP/4/0/2",
@@ -492,8 +440,8 @@ mod tests {
     }
 
     /// Every consumer of the endpoint (`<img>`/`createImageBitmap` at a
-    /// non-native size, `ChartSpriteIcon.tsx`'s `tightenViewBox` regex)
-    /// needs the `viewBox` usvg's writer drops — see [`render`].
+    /// non-native size, the frontend's `tightenViewBox`) needs the `viewBox`
+    /// usvg's writer drops, see [`render`].
     #[test]
     fn rendered_svgs_carry_an_explicit_viewbox() {
         for key in ["BOYSHP/4/1/3,1", "TOPSHP/3/0/0", "pilpnt", "sphere/red"] {
@@ -505,16 +453,9 @@ mod tests {
 
     #[test]
     fn pattern_keys_render_at_their_native_unpadded_canvas_size() {
-        // nsplrzus: cable/pipeline are repeating line-pattern tiles, not point
-        // symbols — `render` (the on-demand icon endpoint's own function) must
-        // NOT run them through `composite::stack`'s pivot-centred padding, or
-        // the returned canvas would no longer repeat seamlessly at its own
-        // declared width. Pin the exact drawn dimensions (cable.svg
-        // 12x4, pipeline.svg 12x4 — lssxoxyr's own measurements) so a
-        // future accidental re-routing through `base_stack` fails loudly
-        // (padding a canvas out to make its pivot the centre always changes
-        // its size unless the pivot already IS the centre, which neither of
-        // these happens to be).
+        // cable/pipeline are repeating line-pattern tiles, not point symbols:
+        // `composite::stack`'s pivot-centred padding would stop them repeating
+        // seamlessly at their own width. Both are drawn 12x4.
         for (key, width, height) in [("cable", "12", "4"), ("pipeline", "12", "4")] {
             let svg = render(key).unwrap();
             assert!(
@@ -527,11 +468,9 @@ mod tests {
 
     #[test]
     fn pattern_keys_accept_the_same_colour_override_literal_names_do() {
-        // The mechanism `resolve_literal` added for TSS-arrow (yxnrrtwk) is
-        // generic, not name-specific — cable/pipeline reuse it unchanged
-        // (through `render`, not just bare `resolve`), so CBLSUB/PIPSOL's
-        // pattern can match their own per-feature/per-palette `bcol` exactly
-        // like the line layers' own `line-color` already does.
+        // The `,RRGGBB` override works for cable/pipeline too, so the
+        // CBLSUB/PIPSOL pattern can match its feature's `bcol` as the line
+        // layers' `line-color` does.
         let day = render("pipeline").unwrap();
         let recoloured = render("pipeline,808080").unwrap();
         assert!(recoloured.contains("#808080"), "{recoloured}");
@@ -547,13 +486,9 @@ mod tests {
 
     #[test]
     fn render_applies_a_literal_colour_override_through_the_full_serve_path() {
-        // yxnrrtwk: this is the exact call the backend's /api/icons/ route
-        // makes (`render`, not the lower-level `resolve` the other test in
-        // this file already covers) — proving the `,RRGGBB` suffix survives
-        // `base_stack`'s composite/pivot-centring pass, not just bare
-        // `resolve`. Also proves `raw_asset_for_key` (geometry lookup) copes
-        // with the suffixed key: a wrong role or a failed geometry lookup
-        // here would error before colour ever entered into it.
+        // The call the backend's /api/icons/ route makes: the `,RRGGBB` suffix
+        // must survive `base_stack`'s composite pass, and `raw_asset_for_key`
+        // (geometry lookup) must cope with the suffixed key.
         let day = render("TSS-arrow").unwrap();
         let recoloured = render("TSS-arrow,c545c3").unwrap();
         assert!(recoloured.contains("#c545c3"), "{recoloured}");
@@ -561,29 +496,25 @@ mod tests {
             !recoloured.contains(crate::icons::palette::WARNING_MAGENTA),
             "{recoloured}"
         );
-        // Same canvas/pivot/silhouette — only the colour differs.
+        // Same canvas/pivot/silhouette, only the colour differs.
         assert_eq!(
             day.replace(crate::icons::palette::WARNING_MAGENTA, "#c545c3"),
             recoloured,
         );
     }
 
-    /// The union ink of the two sprites MapLibre actually draws — the base
-    /// on the ATON layer, the topmark on the TOPMAR/DAYMAR layer, both
-    /// `icon-anchor: center` on the same feature point — must equal the ink
-    /// of the one true merge. That equality is the contract the two-layer
-    /// map render rests on, and it holds only once the topmark's sprite is
-    /// padded against the body it actually caps (jt task vplwqzmr): mast
-    /// height AND lean are per-shape.
+    /// The union ink of the two sprites MapLibre draws (the base on the ATON
+    /// layer, the topmark on the TOPMAR/DAYMAR layer, both `icon-anchor:
+    /// center` on the same point) must equal the ink of the true merge. That
+    /// holds only if the topmark's sprite is padded against the body it caps:
+    /// mast height and lean are per-shape.
     ///
-    /// A union bbox is a NECESSARY, not sufficient, condition — where one
-    /// layer's ink contains the other's on an axis it cannot see a small
-    /// shift (a pillar's own ink already spans its topmark's, so that pair
-    /// contributes nothing here). `composite`'s
+    /// A union bbox is necessary, not sufficient: where one layer's ink
+    /// contains the other's it cannot see a small shift. `composite`'s
     /// `every_bodys_mast_tip_lies_along_its_own_declared_lean` and
-    /// `hand_derived_mast_tips_for_the_leaning_artwork` are the exact,
-    /// per-icon checks; this one catches canvas-sizing and pivot drift
-    /// between the two independently padded sprites, which those cannot.
+    /// `hand_derived_mast_tips_for_the_leaning_artwork` check each icon
+    /// exactly; this one catches canvas-sizing and pivot drift between the two
+    /// sprites.
     #[test]
     fn the_two_sprites_the_map_draws_union_to_the_one_true_merge() {
         for (base, overlay) in REAL_PAIRS {
@@ -617,11 +548,8 @@ mod tests {
         }
     }
 
-    /// …and the fixed `pillar` stand-in this replaced does NOT satisfy it:
-    /// on a body shorter or straighter than a pillar the topmark hangs in
-    /// mid-air, off to one side. Pinned with a real magnitude so a future
-    /// "simplify" back to a constant reference fails loudly rather than
-    /// quietly re-opening the P0.
+    /// A fixed `pillar` stand-in does not satisfy it: on a body shorter or
+    /// straighter than a pillar the topmark hangs in mid-air, off to one side.
     #[test]
     fn the_fixed_stand_in_reference_misplaces_a_topmark_by_units_not_noise() {
         for (base, overlay, least) in [
@@ -639,15 +567,15 @@ mod tests {
                 .max((unmounted.3 - want.3).abs());
             assert!(
                 err > least,
-                "{base} + {overlay}: stand-in error {err:.2} < {least} — \
-                 has the stand-in stopped being wrong, or the measurement?"
+                "{base} + {overlay}: stand-in error {err:.2} < {least}, \
+                 expected the stand-in to be wrong here"
             );
         }
     }
 
     #[test]
     fn an_unresolvable_mount_reference_degrades_to_the_stand_in_not_a_404() {
-        // A blank icon on the water is worse than a misplaced one.
+        // A misplaced icon is better than a blank one.
         for key in ["TOPSHP/3/0/0", "sphere/red"] {
             assert_eq!(
                 render(&format!("{key}{OVERLAY_REF_SEP}no-such-icon")).unwrap(),
@@ -656,15 +584,13 @@ mod tests {
             );
         }
         // A malformed reference is not half-parsed into an asset lookup: it
-        // comes back whole and fails as the unrecognised key it is. Nothing
-        // `derive::aton` emits can look like this — only a hand-typed URL.
+        // comes back whole and fails as an unrecognised key.
         assert!(render("TOPSHP/3/0/0@").is_err());
         assert!(render("TOPSHP/3/0/0@a@b").is_err());
         assert!(render("@BOYSHP/2/0/4").is_err());
     }
 
-    /// A body key's own rendering never depends on a mount reference — it is
-    /// the thing being mounted ON.
+    /// A body key's own rendering never depends on a mount reference.
     #[test]
     fn a_mount_reference_on_a_body_key_changes_nothing() {
         assert_eq!(
@@ -673,9 +599,8 @@ mod tests {
         );
     }
 
-    /// The base/overlay pairs `derive::aton` emits for real charted aids,
-    /// one per distinct body shape the drawn artwork draws differently
-    /// (leaning vs upright, tall vs short).
+    /// The base/overlay pairs `derive::aton` emits for real charted aids, one
+    /// per body shape drawn differently (leaning vs upright, tall vs short).
     const REAL_PAIRS: &[(&str, &str)] = &[
         ("BOYSHP/1/0/4", "TOPSHP/1/0/0"),     // conical, leans
         ("BOYSHP/2/0/4", "TOPSHP/2/0/0"),     // can, leans
@@ -702,9 +627,8 @@ mod tests {
         .unwrap()
     }
 
-    /// An SVG's ink bounding box relative to its own canvas CENTRE — the
-    /// pivot every sprite here is padded around, and the point MapLibre puts
-    /// on the feature. `(min_x, min_y, max_x, max_y)`.
+    /// An SVG's ink bounding box relative to its own canvas centre, the point
+    /// MapLibre puts on the feature. `(min_x, min_y, max_x, max_y)`.
     fn centred_ink(svg: &str) -> (f64, f64, f64, f64) {
         let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).unwrap();
         let bb = tree.root().abs_bounding_box();
@@ -734,11 +658,10 @@ mod tests {
 
     #[test]
     fn day_catalog_covers_every_real_fixture_shape_with_no_errors() {
-        // The exact keys aton.rs's own tests assert (derive/aton.rs), PLUS
-        // the real US5OAKIQ-fixture-derived ones chartcore/tests/
-        // derive_phase5.rs pins (TOPSHP/19/6/4,4 and TOPSHP/24/6/3,3 — a
-        // real chart repeating the SAME colour across a 2-segment `border`
-        // pattern) must all be present.
+        // The keys aton.rs's own tests assert, plus those from the real
+        // US5OAKIQ fixture that chartcore/tests/derive_phase5.rs checks
+        // (TOPSHP/19/6/4,4 and TOPSHP/24/6/3,3 repeat the same colour across a
+        // 2-segment `border` pattern).
         let (entries, errors) = day_catalog();
         assert!(errors.is_empty(), "unexpected pack errors: {errors:?}");
         let keys: std::collections::BTreeSet<&str> =
@@ -804,28 +727,13 @@ mod tests {
         }
     }
 
-    /// The traced-HPGL placeholders must be drawn at the SAME scale as the
-    /// drawn artwork they sit beside on the chart (jt task qqqxqskl).
+    /// The traced symbols must be drawn at the same scale as the drawings they
+    /// sit beside on the chart. `DANGER01` is the one with an exact sibling: it
+    /// and `DANGER51`/`DANGER52` are the same dotted danger ellipse.
     ///
-    /// They were generated at ~1/25 of a chartsymbols.xml HPGL unit, which is
-    /// ~1.27x the presentation library's OWN bitmap px for the same symbol and
-    /// about TWICE the size of the other symbols — so every one of them drew
-    /// roughly double the size of its neighbours (user report). The whole set
-    /// was scaled x0.5; `DANGER01` is the one placeholder with an exact sibling
-    /// to pin that against — it and `DANGER51`/`DANGER52` are the SAME dotted
-    /// danger ellipse, and the latter two are drawn from `wreck-dangerous.svg`'s
-    /// own geometry, so their widths must agree.
-    ///
-    /// Guarding the WIDTH only is deliberate: chartsymbols draws DANGER01
-    /// rounder than DANGER51 (bitmaps 24x19 vs 29x21), so the heights
-    /// legitimately differ. Width is the dimension the eye compares.
-    ///
-    /// The band is deliberately WIDE (0.75-1.33x, i.e. "same scale family",
-    /// not "same number"). Today the two land on the same 16 units exactly,
-    /// but that is a coincidence of the x0.5 factor: chartsymbols' own bitmaps
-    /// make the proportionally-correct DANGER01 about 13 units, and redrawing
-    /// it that way is a REFINEMENT, not a regression. What must never come
-    /// back is the 2x it had.
+    /// Width only: chartsymbols draws DANGER01 rounder than DANGER51, so the
+    /// heights differ. The band is wide (0.75-1.33x) because "same scale
+    /// family" is what matters; twice the size must fail.
     #[test]
     fn placeholder_scale_matches_the_drawn_set_danger01_vs_danger51() {
         fn view_width(key: &str) -> f64 {
@@ -840,41 +748,30 @@ mod tests {
         assert!(
             (0.75..=1.33).contains(&ratio),
             "DANGER01 is {placeholder} units wide against {drawn} for the same \
-             danger ellipse drawn as real artwork (DANGER51) — ratio {ratio:.2}, \
-             outside the 0.75-1.33 same-scale-family band. The placeholder set \
-             is out of scale with the drawn artwork again"
+             danger ellipse in the drawn set (DANGER51): ratio {ratio:.2}, \
+             outside the 0.75-1.33 band"
         );
     }
 }
 
-// ---------------------------------------------------------------------------
-// The ColourMode::Roles acceptance suite (jt task: palette-neutral icons).
+// The ColourMode::Roles acceptance suite.
 //
-// One test carries the weight: substitute every sentinel in a roles-mode
-// render back to its `day` value and the bytes must equal the day render,
-// for every key in the enumerated space. That proves the plumbing is
-// colour-neutral AND that no colour was missed, double-mapped, or given the
-// wrong role — a far stronger signal than "the icons still render".
-// ---------------------------------------------------------------------------
+// Substitute every sentinel in a roles-mode render back to its `day` value and
+// the bytes must equal the day render, for every key in the enumerated space.
+// That shows that no colour was missed, double-mapped, or given the wrong role.
 
 #[cfg(test)]
 mod roles_tests {
     use super::*;
     use crate::icons::roles;
 
-    /// Every key `render` serves that is NOT in `day_catalog`'s numeric/
-    /// literal-overlay space: the 136 non-parametric drawn icons (the
-    /// whole literal-art surface — `arc-*` light sectors, the compass rose,
-    /// the landmark glyphs, the `cable`/`pipeline` line patterns), plus the
-    /// `light`/`floodlight` colour words, which are the only keys that reach
-    /// `palette::LIGHT_COLOURS` at all.
+    /// Every key `render` serves that is not in `day_catalog`'s
+    /// numeric/literal-overlay space: the non-parametric drawn icons, plus the
+    /// `light`/`floodlight` colour words, the only keys that reach
+    /// `palette::LIGHT_COLOURS`.
     ///
-    /// Placeholders are excluded, and so are the 36 parametric icons
-    /// addressed by BARE name: `resolve("pillar")` leaves `COLORING{}`
-    /// unsubstituted and lets the file's own Inkscape PREVIEW stylesheet
-    /// survive (`#ff0000`, bare `grey`/`red`). No production key reaches
-    /// that path — see `icon-roles.json`'s `$measurement` block, which
-    /// deliberately gave those colours no role.
+    /// Placeholders are excluded, and so are the coloured shapes addressed by
+    /// bare name, which would render unpainted; `derive` never emits those.
     fn extra_keys() -> Vec<String> {
         let mut keys = Vec::new();
         for name in catalog::icon_names() {
@@ -897,14 +794,14 @@ mod roles_tests {
         keys
     }
 
-    /// THE acceptance test. `render_with(key, Roles)`, with every sentinel
-    /// substituted back to its `day` hex, must be byte-identical to
-    /// `render_with(key, Day)` — across the entire enumerated key space.
+    /// `render_with(key, Roles)`, with every sentinel substituted back to its
+    /// `day` hex, must be byte-identical to `render_with(key, Day)` across the
+    /// enumerated key space.
     ///
     /// The `day` values come from `roles::ROLES`, which
-    /// `roles::tests::the_rust_table_matches_icon_roles_json` pins against
-    /// `assets/s52-icons/icon-roles.json` field by field — so this is not
-    /// circular: a wrong `day` fails there, a wrong ROLE fails here.
+    /// `roles::tests::the_rust_table_matches_icon_roles_json` checks against
+    /// `assets/s52-icons/icon-roles.json`: a wrong `day` fails there, a wrong
+    /// role fails here.
     #[test]
     fn roles_mode_round_trips_to_byte_identical_day_output() {
         let (day, day_errors) = catalog_on(ColourMode::Day);
@@ -945,7 +842,7 @@ mod roles_tests {
             checked += 1;
         }
 
-        // A floor, not an exact count — the enumeration is allowed to grow.
+        // A floor, not an exact count: the enumeration may grow.
         assert!(
             checked > 4500,
             "only round-tripped {checked} keys, expected the whole catalogue"
@@ -953,14 +850,10 @@ mod roles_tests {
         println!("round-tripped {checked} keys byte-identically");
     }
 
-    /// The other half of the proof: a colour with NO role would survive
-    /// roles mode as a raw day hex and silently stay day-coloured on a dark
-    /// chart. Nothing outside the `#fe00XX` block may remain.
-    ///
-    /// Placeholders are exempt by design — `render` short-circuits them
-    /// before any recolouring (usvg destroys a raster placeholder's
-    /// `<image>`), so they bake day `rgb()` in both modes. That is the whole
-    /// reason `placeholders.json` is a worklist.
+    /// A colour with no role would survive roles mode as a raw day hex and stay
+    /// day-coloured on a dark chart, so nothing outside the `#fe00XX` block may
+    /// remain. Placeholders are exempt: `render` returns them before any
+    /// recolouring.
     #[test]
     fn roles_mode_emits_no_hex_outside_the_sentinel_block() {
         let (entries, _) = catalog_on(ColourMode::Roles);
@@ -986,16 +879,10 @@ mod roles_tests {
         );
     }
 
-    /// Every hex in an attribute of an element that actually PAINTS —
-    /// i.e. every element not inside a `<clipPath>`.
-    ///
-    /// The exclusion is not a convenience: usvg's writer emits
-    /// `fill="#000000"` on every clip-path child unconditionally (it is
-    /// clip GEOMETRY, and its fill is meaningless), overwriting whatever
-    /// the input said — measured on `dish_aerial`, whose clip path comes
-    /// out of `resolve` carrying the `ink` sentinel and out of `compose`'s
-    /// second usvg pass carrying `#000000` again, in BOTH modes. It is not
-    /// a colour with no role; it is not a colour at all.
+    /// Every hex in an attribute of an element that paints, i.e. every element
+    /// not inside a `<clipPath>`. usvg's writer emits `fill="#000000"` on every
+    /// clip-path child whatever the input said; that is clip geometry, not a
+    /// colour.
     fn painted_hexes(svg: &str) -> Vec<String> {
         let doc = roxmltree::Document::parse(svg).expect("rendered SVG is valid XML");
         let mut out = Vec::new();
@@ -1010,10 +897,9 @@ mod roles_tests {
         out
     }
 
-    /// Every `#rrggbb` literal in `s`, lowercased. Rendered output carries
-    /// no `rgb()` and no named colours except `none` (verified — see
-    /// `icon-roles.json`'s `$comment`), so scanning for `#` + 6 hex digits
-    /// finds every painted value.
+    /// Every `#rrggbb` literal in `s`, lowercased. Rendered output carries no
+    /// `rgb()` and no named colours except `none`, so scanning for `#` + 6 hex
+    /// digits finds every painted value.
     fn hexes(svg: &str) -> Vec<String> {
         let b = svg.as_bytes();
         let mut out = Vec::new();
@@ -1029,9 +915,8 @@ mod roles_tests {
         out
     }
 
-    /// Roles mode is OPT-IN: the no-argument entry points must keep serving
-    /// day paint, byte for byte, or every icon on the chart would render in
-    /// sentinel colours the moment this landed.
+    /// Roles mode is opt-in: the no-argument entry points serve day paint, byte
+    /// for byte.
     #[test]
     fn the_default_entry_points_are_unchanged_day_output() {
         for key in [
@@ -1052,11 +937,9 @@ mod roles_tests {
         }
     }
 
-    /// `ink` is the outline of every parametric buoy — the role a dark
-    /// palette lives or dies on, and the one that is hardcoded in
-    /// `recolor.rs` rather than sitting in a table. Pin that it actually
-    /// comes out, alongside `paper` (the position ring) and a real S-57
-    /// COLOUR role.
+    /// `ink` is the outline of every coloured shape and is written by
+    /// `recolor.rs` rather than listed in a colour table. Check that it comes
+    /// out, alongside `paper` (the position ring) and a real S-57 COLOUR role.
     #[test]
     fn a_parametric_buoy_carries_ink_paper_and_its_colour_roles() {
         let svg = render_with("BOYSHP/4/1/3,1", ColourMode::Roles).unwrap();
@@ -1076,12 +959,10 @@ mod roles_tests {
         }
     }
 
-    /// `lit-generic` is the ONLY `palette::LIGHT_COLOURS` role that is
+    /// `lit-generic` is the only `palette::LIGHT_COLOURS` role that is
     /// reachable: every other word in that table also exists in
-    /// `OBJECT_COLOURS`, which `recolor_variant` consults first. Pinned so
-    /// the day-parity fix (making lights read `light_colors` first, which
-    /// CHANGES day bytes) shows up here as a deliberate change rather than
-    /// as a surprise.
+    /// `OBJECT_COLOURS`, which `recolor_variant` consults first. Reading the
+    /// light table first would change day bytes.
     #[test]
     fn only_lit_generic_is_reachable_through_the_light_colour_table() {
         let generic = render_with("light/generic", ColourMode::Roles).unwrap();
@@ -1102,12 +983,11 @@ mod roles_tests {
         }
     }
 
-    /// The per-feature `,RRGGBB` override is NOT a palette mechanism — it
-    /// carries the tile's own `bcol`, which varies feature to feature within
-    /// one palette — so it must survive roles mode untouched. Order matters:
-    /// the art is role-substituted first and the override then replaces the
-    /// warn-magenta SENTINEL, because a real `bcol` can be `#808080`, which
-    /// is `obj-grey`'s day hex and would otherwise be captured as a role.
+    /// The per-feature `,RRGGBB` override carries the tile's own `bcol`, which
+    /// varies from feature to feature within one palette, so it must survive
+    /// roles mode untouched. The art is role-substituted first and the override
+    /// then replaces the warn-magenta sentinel, because a `bcol` of `#808080`
+    /// (`obj-grey`'s day hex) would otherwise be taken for a role.
     #[test]
     fn the_per_feature_colour_override_still_applies_in_roles_mode() {
         for (key, hex) in [
@@ -1127,20 +1007,14 @@ mod roles_tests {
         assert!(!plain.contains(palette::WARNING_MAGENTA), "{plain}");
     }
 
-    /// The placeholder worklist is CLOSED (xytoltso). Nothing is exempt from
-    /// role substitution any more, and this pins the inverse of the test that
-    /// used to live here: every one of the 16 traced symbols now emits
-    /// sentinels rather than coming back byte-identical in both modes.
-    ///
-    /// If a future gap ever re-populates `assets/s52-icons/placeholder/`,
-    /// `render_with`'s guard still short-circuits it — but that is a
-    /// regression to file, not a state to assert.
+    /// No placeholders exist, so nothing is exempt from role substitution: each
+    /// of the 16 traced symbols emits sentinels.
     #[test]
     fn the_placeholder_worklist_is_closed_and_the_traced_symbols_carry_roles() {
         assert_eq!(
             catalog::placeholder_names().count(),
             0,
-            "a placeholder is back — it will render day-fixed under every theme"
+            "a placeholder renders in day colours under every theme"
         );
         for name in TRACED_LITERAL_KEYS {
             let day = render_with(name, ColourMode::Day).unwrap();

@@ -1,20 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Obtaining the autopilot write token via SignalK's access-request flow.
 
-The claims worth proving:
-
-- the base URL is derived from the ws:// connection URL correctly, because a
-  wrong scheme/host/port means asking the wrong box (or nothing) for access;
-- an APPROVED request lands its token in ``credentials.json`` (0600), through
-  the config store — never in the primary ``config.json`` and never in a log;
-- a DENIED request stores nothing;
+- the base URL is derived correctly from the ws:// connection URL;
+- an approved request lands its token in ``credentials.json`` (0600), never in
+  ``config.json`` and never in a log;
+- a denied request stores nothing;
 - the ``clientId`` is stable across requests, so SignalK's re-approval works;
 - the granted token is picked up by the autopilot client with no restart.
 
-The handshake half runs against the real fake HTTP server
-(tests/fake_access.py); the token-storage half through the real config store,
-so the split (config vs credentials) is exercised, not stubbed past.
-"""
+The handshake runs against a fake HTTP server (tests/fake_access.py), the token storage
+against the real config store. """
 
 from __future__ import annotations
 
@@ -95,8 +90,8 @@ def test_pending_then_denied_yields_no_token(fake: FakeAccess) -> None:
 def test_an_approval_with_no_token_is_reported_as_not_approved(
     fake: FakeAccess,
 ) -> None:
-    # A COMPLETED+APPROVED with an empty token is not usable, so it must not
-    # present as success and cause an empty token to be stored.
+    # COMPLETED+APPROVED with an empty token is not usable, so it must not count as
+    # success.
     client = AccessRequestClient(f"http://127.0.0.1:{fake.port}")
     request_id = client.request_access("d", permissions="readwrite")["requestId"]
     fake.approve(request_id, "")
@@ -125,11 +120,9 @@ def api(tmp_path: Path) -> Iterator[Any]:
     from mivnav.api.app import app
     from mivnav.api.deps import get_runtime
 
-    # Restore whatever override was there before (the session `client`
-    # fixture's own, set by conftest.py's autouse `isolated_runtime`) rather
-    # than popping unconditionally — an unconditional pop strands every
-    # later test with no get_runtime override at all (same bug class as
-    # vyvqpxmn; see test_datasets_api.py's `dc` fixture).
+    # Restore the override that was there before (the session's, set by conftest.py's
+    # autouse `isolated_runtime`); a plain pop would leave later tests with no
+    # get_runtime override.
     previous = app.dependency_overrides.get(get_runtime)
     runtimes = []
 
@@ -185,7 +178,7 @@ def test_the_granted_token_lands_in_credentials_0600_not_the_config(
     client.get(f"/signalk/access-request/{request_id}")
 
     runtime = api.runtime()
-    # In credentials.json, 0600 — the same posture as the o-charts password.
+    # In credentials.json, 0600, like the o-charts password.
     assert TOKEN in runtime.config.credentials_path.read_text()
     assert stat.S_IMODE(runtime.config.credentials_path.stat().st_mode) == 0o600
     # Never in the primary config.
@@ -207,8 +200,7 @@ def test_the_client_id_is_stable_across_requests(api: Any, fake: FakeAccess) -> 
     client.post("/signalk/access-request")
     client.post("/signalk/access-request")
     assert fake.requests[0]["clientId"] == fake.requests[1]["clientId"]
-    # And it is a real, persisted, non-empty id living in the config (not
-    # credentials — it is not a secret).
+    # It is a persisted, non-empty id in the config (it is not a secret).
     persisted = api.runtime().config.get().signalk_client_id
     assert persisted and fake.requests[0]["clientId"] == persisted
     # Admin: plugin config and plugin routes are admin-gated in
@@ -221,7 +213,7 @@ def test_the_client_id_is_never_in_credentials(api: Any, fake: FakeAccess) -> No
     client.post("/signalk/access-request")
     runtime = api.runtime()
     client_id = runtime.config.get().signalk_client_id
-    # It is in config.json, and categorically not in credentials.json.
+    # It is in config.json, not in credentials.json.
     assert client_id in runtime.config.path.read_text()
     if runtime.config.credentials_path.exists():
         assert client_id not in runtime.config.credentials_path.read_text()

@@ -4,9 +4,9 @@
 // Needs GDAL: the oracle is the GDAL-backed reader (`s57::gdal`).
 #![cfg(feature = "s57-ingest")]
 
-//! Oracle equivalence: the pure-Rust S-57 reader must produce the same
-//! `Cell` as the GDAL-backed reader it replaced — same features in the same
-//! order, same attributes, same geometry, same metadata and extent.
+//! Oracle equivalence: the pure-Rust S-57 reader must produce the same `Cell`
+//! as the GDAL-backed reader: same features in the same order, same attributes,
+//! geometry, metadata and extent.
 //!
 //! Runs on the checked-in fixtures always. Set `S57_ORACLE_DIR` to a
 //! directory tree of real ENCs (base `.000` with sibling `.001`… updates)

@@ -39,7 +39,7 @@ describe("clampIndex", () => {
 });
 
 describe("swipeStep", () => {
-  test("a leftward drag past the threshold goes NEXT, rightward goes PREVIOUS", () => {
+  test("a leftward drag past the threshold goes next, rightward goes previous", () => {
     expect(swipeStep(-80, 5)).toBe(1);
     expect(swipeStep(80, -5)).toBe(-1);
   });
@@ -55,7 +55,7 @@ describe("swipeStep", () => {
     expect(swipeStep(100, -100)).toBe(0); // a perfect diagonal isn't horizontal
   });
 
-  test("the threshold is the SMALLER of the floor and a fifth of the stage", () => {
+  test("the threshold is the smaller of the floor and a fifth of the stage", () => {
     expect(swipeThreshold(0)).toBe(LIGHTBOX_SWIPE_PX);
     expect(swipeThreshold(1000)).toBe(LIGHTBOX_SWIPE_PX);
     expect(swipeThreshold(200)).toBe(40);

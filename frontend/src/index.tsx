@@ -22,8 +22,8 @@ import "./index.css";
 
 // Built-in POI sources besides OpenStreetMap, before any plugin's.
 registerPoiSource(mivportPoiSource());
-// The boat's own mivport changes (features/poi/mivport/localLayer.ts) answer
-// taps like the baked POIs, and so does the live layer (liveLayer.ts).
+// The local mivport changes (features/poi/mivport/localLayer.ts) answer taps
+// like the baked POIs, and so does the live layer (liveLayer.ts).
 registerPoiQueryLayers([MIVPORT_LOCAL_LAYER_ID, MIVPORT_LIVE_LAYER_ID]);
 
 // Every plugin present under <repo>/plugins (none: an empty object) but the
@@ -65,10 +65,10 @@ if (knownOff) {
 // and the splash status is ours from here (core/splash.ts).
 (window as { __mivnavBooted?: boolean }).__mivnavBooted = true;
 
-// A boat plotter PWA stays OPEN for days, and vite-plugin-pwa only checks for
-// a new SW on page load, so without an explicit poll it never updates. Poll
-// hourly and on focus. The new one installs by itself; the reload is the user's
-// to press (core/newVersion.ts), unless the app is still behind the splash.
+// A plotter PWA stays open for days, and vite-plugin-pwa only checks for a new
+// SW on page load, so poll hourly and on focus. The new one installs by
+// itself; the reload is the user's to press (core/newVersion.ts), unless the
+// app is still behind the splash.
 registerSW({
   immediate: true,
   onNeedReload: () => (splashShowing() ? location.reload() : checkForNewVersion()),
@@ -121,13 +121,13 @@ function withTimeout(p: Promise<unknown>): Promise<unknown> {
 }
 
 // Every input of the map's style that comes from the server rides the same
-// gate: diffing them in after the map is built froze the main thread (see
+// gate: diffing them in after the map is built freezes the main thread (see
 // MapView's onMount). A screen that has been here before passes it at once on
-// last time's answers (core/bootMemory.ts); the same requests still go out, and
-// whatever comes back different is applied then. Only a first-ever open waits,
-// with the timeout above.
-// The catalog is the server probe the splash reports on: it's the one fetch
-// every boot needs, and its failure says whether the server answered at all.
+// last time's answers (core/bootMemory.ts); the same requests still go out,
+// and whatever comes back different is applied then. Only a first-ever open
+// waits, with the timeout above. The catalog is the server probe the splash
+// reports on: every boot needs it, and its failure says whether the server
+// answered at all.
 setSplashStatus("Connecting to server…");
 const slowServer = setTimeout(() => setSplashStatus("Connecting to server…", "Still waiting for an answer."), 1500);
 const catalogProbe = prefetchCatalog().then((err) => {

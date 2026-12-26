@@ -1,10 +1,9 @@
 /**
- * The POI info provider (#xnlxroux): it answers taps from its OWN layers only
- * (via the C5 `scopedQuery` guard, scoped to the union's two FIXED layer ids —
- * no longer a function of the catalog), collapses a POI's duplicate hits
- * (repeated across adjacent tiles' buffered edges) to one, and maps
- * `{name, kind, kind_detail}` to a detail record. Driven against a
- * `queryRenderedFeatures`-shaped double, like chartProvider.test.ts.
+ * The POI info provider: it answers taps from its own layers only (via the
+ * `scopedQuery` guard), collapses a POI's duplicate hits (repeated across
+ * adjacent tiles' buffered edges) to one, and maps `{name, kind, kind_detail}`
+ * to a detail record. Driven against a `queryRenderedFeatures`-shaped double,
+ * like chartProvider.test.ts.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -81,12 +80,10 @@ describe("queryAt", () => {
   });
 
   test("two DIFFERENT nameless POIs from DIFFERENT sets both resolve (properties.set keeps the dedup fallback set-scoped)", () => {
-    // Neither carries `name` or an MVT `id` (#wuvqsnxy: POI bakes never
-    // thread one through) — before the union, each set's OWN marker layer id
-    // disambiguated them for free; under the union's single shared layer id,
-    // the dedup fallback must fold in `properties.set` instead, or one of
-    // these would silently vanish from the tap list (#xnlxroux open question
-    // 2's one genuinely new, narrow finding).
+    // Neither carries `name` or an MVT `id` (POI bakes never thread one
+    // through). All sets share the union's single layer id, so the dedup
+    // fallback must fold in `properties.set`, or one of these would silently
+    // vanish from the tap list.
     const p = providerOver([
       feat(POI_MARKER_LAYER_ID, { kind: "toilets", set: "denmark" }, undefined),
       feat(POI_MARKER_LAYER_ID, { kind: "toilets", set: "uk" }, undefined),
@@ -94,7 +91,7 @@ describe("queryAt", () => {
     expect(p.queryAt(QUERY).length).toBe(2);
   });
 
-  test("two nameless POIs from the SAME set still collapse to one — unchanged from before the union", () => {
+  test("two nameless POIs from the SAME set still collapse to one", () => {
     const p = providerOver([
       feat(POI_MARKER_LAYER_ID, { kind: "toilets", set: "denmark" }, undefined),
       feat(POI_MARKER_LAYER_ID, { kind: "toilets", set: "denmark" }, undefined),

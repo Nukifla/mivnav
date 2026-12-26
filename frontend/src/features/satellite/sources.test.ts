@@ -1,11 +1,7 @@
-// `resolveSatelliteSource` — the pure pick over the ONE unified source list
+// `resolveSatelliteSource`: the pure pick over the one unified source list
 // (`GET /api/satellite/sources`), plus the AUTO / stale-id fallback and the
 // server-relative-vs-absolute tile-template rule. No map, no network.
-//
-// Note what is NOT tested here any more, because it is not here any more: the
-// baked-vs-online branch, and borrowing a baked set's credit from its origin
-// source. Both moved into the backend when the two discovery endpoints became
-// one (jt zsukvvxq) — see tests/test_satellite.py's unified-sources test.
+// Baked-vs-online and credits are the backend's (tests/test_satellite.py).
 
 import { describe, expect, test } from "bun:test";
 import {

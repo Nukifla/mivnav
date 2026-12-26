@@ -1,19 +1,16 @@
 /**
- * The BOAT scope adapter (B4) — a `scope: "boat"` setting routes its read/write
- * to the ONE `ServerConfigController`, and the round trip the boat depends on is
- * preserved: a write issues a merge-`PATCH /config` with only the changed field,
- * the panel refills from the response (server truth), and a refusal is addressed
- * by scope and surfaced — never a silent no-op.
+ * The server scope adapter: a `scope: "server"` setting routes its read/write
+ * to the one `ServerConfigController`. A write issues a merge-`PATCH /config`
+ * with only the changed field, the panel refills from the response, and a
+ * refusal is surfaced under its scope.
  *
  * The fetch double is a small model of the backend's ConfigStore + /config
- * router (mivnav/config/store.py), holding nav state, deep-merging patches and
- * echoing the merged whole back — so "only the changed field was sent" and "what
- * is on screen is what the server stored" are proved against a real merge, not a
- * stub of what the client happened to send.
+ * router (mivnav/config/store.py), so "only the changed field was sent" and
+ * "the screen shows what the server stored" are tested against a real merge.
  *
  * NB: needs `--conditions=browser` (see the `test` script). Bare `bun test`
- * resolves solid-js's `node` (SSR) export, whose createEffect never runs, so
- * every reactive assertion here would pass vacuously.
+ * resolves solid-js's SSR build, whose createEffect never runs, so every
+ * reactive assertion here would pass vacuously.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -131,7 +128,7 @@ describe("boat scope adapter — read reads the config slice, write PATCHes it",
       expect(ok).toBe(true);
       // merge-PATCH: only the field that changed, nothing else
       expect(backend.patches).toEqual([{ nav: { course_sync: false } }]);
-      // refilled from the RESPONSE — what the server stored, not what we hoped
+      // refilled from the response — what the server stored, not what we hoped
       expect(cfg.config()!.nav.course_sync).toBe(false);
       expect(sync.read!(ctx)).toBe(false);
       // addressed feedback: the nav section, and a success line
@@ -156,7 +153,7 @@ describe("boat scope adapter — read reads the config slice, write PATCHes it",
       expect(cfg.error()).toBe("Not saved: nav.course_match_tolerance_m: Input should be greater than 0");
       expect(cfg.status()).toBe("");
       expect(cfg.scope()).toBe("nav");
-      // the boat's truth is untouched, and that is what the control shows
+      // the server's value is untouched, and that is what the control shows
       expect(backend.stored.course_match_tolerance_m).toBe(10);
       expect(cfg.config()!.nav.course_match_tolerance_m).toBe(10);
       expect(tolerance.read!(ctx)).toBe(10);
@@ -176,7 +173,7 @@ describe("boat scope adapter — read reads the config slice, write PATCHes it",
       expect(cfg.config()!.nav).toEqual({ course_sync: true, course_match_tolerance_m: 20 });
       expect(sync.read!(ctx)).toBe(true);
       expect(tolerance.read!(ctx)).toBe(20);
-      // the boat actually holds it, and each patch was a slice
+      // the server holds it, and each patch was a slice
       expect(backend.stored).toEqual({ course_sync: true, course_match_tolerance_m: 20 });
       expect(backend.patches).toEqual([
         { nav: { course_sync: false } },
@@ -211,7 +208,7 @@ describe("the generated nav section", () => {
     expect(isSettingEnabled(reg, tolerance, ctx(true, false))).toBe(true);
     expect(isSettingEnabled(reg, tolerance, ctx(false, false))).toBe(false); // course-sync off
     expect(isSettingEnabled(reg, tolerance, ctx(true, true))).toBe(false); // a write in flight
-    // the toggle itself is never busy-disabled (as the hand-authored one was not)
+    // the toggle itself is never busy-disabled
     expect(isSettingEnabled(reg, byId("nav.course_sync"), ctx(true, true))).toBe(true);
   });
 

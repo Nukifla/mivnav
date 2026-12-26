@@ -1,20 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The server-side configuration object — the single source of truth.
+"""The server-side configuration object: the single source of truth.
 
-One validated object persisted as JSON; **no configuration environment
-variables**. Two files on disk: ``credentials`` goes to
-``credentials.json``, everything else to ``config.json`` (see
-:mod:`mivnav.config.store`). Full rationale: docs/architecture/config-model.md.
+One validated object persisted as JSON; no configuration environment variables. Two
+files on disk: ``credentials`` goes to ``credentials.json``, everything else to
+``config.json`` (see :mod:`mivnav.config.store`).
 
 Shape::
 
     version: 1
-    data_root:    # root of every provider's own dataset directory (M-DATA-3)
-    ocharts:      # o-charts service tunables (budgets, rescan; no more sets_dir)
+    data_root:    # root of every provider's own dataset directory
+    ocharts:      # o-charts service tunables (budgets, rescan)
     signalk:      # SignalK connection (host/port/enabled)
     datasets:     # declared offline datasets (id, provider, region, ...)
     updates:      # software-update checks against GitHub releases
-    credentials:  # EVERY secret lives under this key, and only here
+    credentials:  # every secret lives under this key, and only here
 """
 
 from __future__ import annotations
@@ -51,10 +50,9 @@ from mivnav.features.track.config import TrackConfig
 from mivnav.geo import countries
 from mivnav.plugins import plugin_dataset_providers
 
-#: The built-in provider ids a :class:`DatasetConfig` may name. Hardcoded
-#: (kernel may not import the feature registry, see ``backend/.importlinter``),
-#: plus ``"charts"``. ``"osm"`` was retired; see docs/architecture/config-model.md.
-#: A plugin adds its own (``Plugin.dataset_providers``): see
+#: The built-in provider ids a :class:`DatasetConfig` may name. Hardcoded because
+#: the kernel may not import the feature registry (see ``backend/.importlinter``). A
+#: plugin adds its own (``Plugin.dataset_providers``): see
 #: :func:`dataset_providers`.
 CORE_DATASET_PROVIDERS: tuple[str, ...] = (
     "charts", "poi", "satellite", "ocharts", "osm_world", "notices"
@@ -74,9 +72,9 @@ def dataset_providers() -> tuple[str, ...]:
         p for p in plugin_dataset_providers() if p not in CORE_DATASET_PROVIDERS
     )
 
-# Each per-feature config SLICE class lives in its own feature directory
-# (allow-listed kernel->feature edges in backend/.importlinter); Config
-# below only ASSEMBLES them — it is kernel, not itself a feature.
+# Each per-feature config slice class lives in its own feature directory
+# (allow-listed kernel->feature edges in backend/.importlinter); Config below only
+# assembles them.
 
 CONFIG_VERSION = 1
 
@@ -101,22 +99,17 @@ def default_data_root() -> Path:
 
 
 def default_search_db_path() -> Path:
-    # A derived, rebuildable index — XDG cache, like the weather proxy's
-    # disk mirror, not `_REPO_DATA` or config_home() (hand-editable config).
+    # A derived, rebuildable index: XDG cache, not config_home() (hand-editable
+    # config).
     cache_home = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     return cache_home / "mivnav" / "search" / "index.sqlite3"
 
 
 def default_log_dir() -> Path:
-    """Where a feature's own persisted diagnostic log lives, if it wants
-    one — same XDG cache anchor as :func:`default_search_db_path`, not
-    `config_home()` (reserved for hand-editable config/credentials;
-    CLAUDE.md ## Config) and not `_REPO_DATA` (installed chart/dataset
-    bakes, not diagnostics). A plain function, not (yet) a config field:
-    unlike `default_search_db_path` (the real, load-bearing location of an
-    operational database), this backs a debugging aid nothing else reads —
-    promote it to a config field if a caller ever needs the settings UI to
-    move it."""
+    """Where a feature's own diagnostic log lives, if it wants one: the XDG cache,
+    like :func:`default_search_db_path`. Not a config field: only a debugging aid is
+    stored there.
+    """
     cache_home = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     return cache_home / "mivnav" / "logs"
 
@@ -188,31 +181,27 @@ class BBox(Frozen):
 
 
 class Region(Frozen):
-    """One named, boat-wide area of interest — EITHER a whole country (ISO
-    3166-1 alpha-2) OR one or more explicit bounding boxes (``bboxes``).
+    """One named, boat-wide area of interest: either a whole country (ISO 3166-1
+    alpha-2) or one or more explicit bounding boxes (``bboxes``).
 
-    Top-level (``Config.regions``): both POI and satellite bake pickers read
-    this list. ``id`` is the stable reference; ``name`` is just a label. Full
-    design notes: docs/architecture/config-model.md.
+    ``id`` is the stable reference; ``name`` is just a label.
     """
 
-    # Deliberately NO default (same posture as `DatasetConfig.id`): a static
-    # default would be silently WRONG for any region other than the one it
-    # names. Every caller supplies one explicitly.
+    # No default: it would be wrong for any region other than the one it names.
     id: str = Field(min_length=1)
     name: str = Field(default="Solent", min_length=1)
     # ISO 3166-1 alpha-2 country code. Set → country variant; None → bbox
     # variant. Normalised to uppercase; validated against the bundled data.
     country: str | None = None
-    # The pre-kolmnrsk single-box representation. Meaningless leftovers once
-    # `bboxes` holds more than one entry; kept for old-config compatibility.
+    # The old single-box representation, kept so old configs load. Meaningless once
+    # `bboxes` holds more than one entry.
     min_lon: float = Field(default=-1.65, ge=-180, le=180)
     min_lat: float = Field(default=50.68, ge=-90, le=90)
     max_lon: float = Field(default=-1.05, ge=-180, le=180)
     max_lat: float = Field(default=50.82, ge=-90, le=90)
     # The current representation. Populated from the flat fields above by
-    # `_country_xor_bbox` when left empty, so this is NEVER empty for a
-    # non-country region once validation has run.
+    # `_country_xor_bbox` when left empty, so it is never empty for a non-country
+    # region once validation has run.
     bboxes: tuple[BBox, ...] = Field(default_factory=tuple)
 
     @field_validator("id")
@@ -232,10 +221,10 @@ class Region(Frozen):
 
     @model_validator(mode="after")
     def _country_xor_bbox(self) -> "Region":
-        """Arbitrate the three representations **by VALUE, never by which
-        fields the caller set** (a `model_fields_set`-gated version broke
-        round-tripping — see docs/architecture/config-model.md). Precedence:
-        country wins, else non-empty `bboxes`, else the flat fields.
+        """Arbitrate the three representations by value, never by which fields the
+        caller set: a stored region always carries all of them, so
+        `model_fields_set` does not survive a round trip. Country wins, else
+        non-empty `bboxes`, else the flat fields.
         """
         if self.country is not None:
             if not countries.is_country(self.country):
@@ -243,8 +232,8 @@ class Region(Frozen):
             return self
         if self.bboxes:
             return self
-        # Pre-kolmnrsk single-box shape: validate the flat fields, then
-        # normalise into `bboxes` so readers never see two representations.
+        # The old single-box shape: validate the flat fields, then normalise into
+        # `bboxes` so readers never see two representations.
         if not self.min_lon < self.max_lon:
             raise ValueError("need min_lon < max_lon")
         if not self.min_lat < self.max_lat:
@@ -267,10 +256,8 @@ class Region(Frozen):
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
-        """The ONE ``(min_lon, min_lat, max_lon, max_lat)`` tuple a bake still
-        consumes: country's enclosing box, else the box ENCLOSING every entry
-        in ``bboxes``. A consumer wanting the boxes individually reads
-        ``.bboxes`` instead.
+        """One ``(min_lon, min_lat, max_lon, max_lat)`` box: the country's enclosing
+        box, else the box enclosing every entry in ``bboxes``.
         """
         if self.country is not None:
             return countries.country_bbox(self.country)
@@ -281,8 +268,8 @@ class Region(Frozen):
 
 def fold_legacy_dataset_schedule(data: object) -> object:
     """Fold the retired ``schedule: "on-demand"`` spelling into the
-    ``mode``/``schedule`` pair that replaced it. PERMANENT read-compat (not
-    a :mod:`mivnav.config.migrate` entry) — see docs/architecture/config-model.md.
+    ``mode``/``schedule`` pair that replaced it. Permanent, because an old client
+    may still send it; so not a :mod:`mivnav.config.migrate` entry.
     """
     if not isinstance(data, dict) or data.get("schedule") != "on-demand":
         return data
@@ -293,10 +280,8 @@ def fold_legacy_dataset_schedule(data: object) -> object:
 
 
 class DatasetConfig(Frozen):
-    """One declared offline dataset — a name for a folder
+    """One declared offline dataset: a name for a folder
     (``data_root/<provider>/<id>``) plus what should be baked into it.
-    ``Config.datasets`` starts empty; nothing backfills it from disk.
-    Full field-by-field rationale: docs/architecture/config-model.md.
     """
 
     id: str = Field(min_length=1)
@@ -336,14 +321,13 @@ class DatasetConfig(Frozen):
 
 
 def first_start_datasets() -> tuple[DatasetConfig, ...]:
-    """The datasets a brand-new config starts with (``ConfigStore._seed``),
-    not ``Config.datasets``' default — a ``Config()`` built in code stays
-    empty. Notices to mariners: safety data that should work out of the box
-    (on a ttl schedule); a config that predates notices datasets gets the
-    same one by migration (:func:`mivnav.config.migrate.migrate_notices_datasets`).
-    And the basemap: the live whole-world cache plus an unbaked "All charts"
-    bake, one press from offline (:func:`default_osm_world_datasets`). Only
-    new boats — an existing one keeps the basemap datasets it chose."""
+    """The datasets a brand-new config starts with (``ConfigStore._seed``), not
+    ``Config.datasets``' default: a ``Config()`` built in code stays empty.
+
+    Notices to mariners, because safety data should work out of the box, and the
+    basemap: the live whole-world cache plus an unbaked "All charts" bake
+    (:func:`default_osm_world_datasets`).
+    """
     return tuple(
         DatasetConfig.model_validate(d)
         for d in (default_notices_dataset(), *default_osm_world_datasets())
@@ -362,11 +346,9 @@ class SearchConfig(Frozen):
 class UpdatesConfig(Frozen):
     """How this server looks for new mivnav releases (``/system/update``).
 
-    Kernel, not a feature slice: the updater is the server itself, not a
-    data provider. ``check`` gates only the *automatic* lookup a plain
-    ``GET /system/update`` would make — an explicit "Check now"
-    (``?refresh=1``) still asks GitHub, because the user asked. The boat is
-    usually offline, so turning this off just stops pointless attempts.
+    Kernel, not a feature slice: the updater is the server itself, not a data
+    provider. ``check`` gates only the automatic lookup of a plain ``GET
+    /system/update``; "Check now" (``?refresh=1``) always asks GitHub.
     """
 
     #: Look up the latest release on GitHub when the Software panel opens
@@ -377,8 +359,7 @@ class UpdatesConfig(Frozen):
 
 
 class NetworkConfig(Frozen):
-    """How freely this server uses the internet. The uplink is often
-    cellular; see docs/architecture/data-use.md for what costs what."""
+    """How freely this server uses the internet. The uplink is often cellular."""
 
     #: Boat-wide "Save data": no unattended downloads and no live layers.
     #: Anything a person asks for explicitly still downloads.
@@ -397,9 +378,9 @@ class SignalKConfig(Frozen):
     host: str = "localhost"
     port: int = Field(default=3000, ge=1, le=65535)
     tls: bool = False
-    #: BOAT-WIDE list of extra SignalK paths to subscribe to and pass through
-    #: raw. Never ``*`` (Pi CPU grounds — hard validation error). See
-    #: docs/architecture/config-model.md.
+    #: Boat-wide list of extra SignalK paths to subscribe to and pass through raw.
+    #: Never ``*``: the whole bus would load a Raspberry Pi's CPU (a validation
+    #: error).
     extra_paths: list[str] = Field(default_factory=list)
 
     @field_validator("extra_paths")
@@ -412,8 +393,8 @@ class SignalKConfig(Frozen):
             if not path:
                 continue  # an empty path is not a subscription; drop it
             if "*" in path:
-                # Enforced structurally, not trusted: a wildcard would pull
-                # the whole bus. Extra paths are named, chosen leaves only.
+                # A wildcard would pull the whole bus; extra paths are named leaves
+                # only.
                 raise ValueError(
                     f"extra SignalK path {path!r} may not contain a wildcard; "
                     "subscribe to chosen paths by name, never '*'"
@@ -478,8 +459,9 @@ class SignalKConfig(Frozen):
 
     @property
     def notifications_url(self) -> str:
-        """Base of the v2 Notifications API — acknowledging an alarm here
-        acknowledges it for every display on the boat (anchor.md Q5)."""
+        """Base of the v2 Notifications API: acknowledging an alarm here
+        acknowledges it for every display.
+        """
         return f"{self._v2_api_base}/notifications"
 
     @property
@@ -492,10 +474,10 @@ class SignalKConfig(Frozen):
 
     @property
     def history_url(self) -> str:
-        """Base of the v2 History API. Sibling of :attr:`resources_url`, not
-        a child — History is boat-wide and takes the vessel as a ``context``
-        param. Deliberately not the short-lived ``/signalk/v2/history`` of
-        releases ~2.20-2.24 (see mivnav.features.track.client).
+        """Base of the v2 History API. Sibling of :attr:`resources_url`, not a child —
+        History is boat-wide and takes the vessel as a ``context`` param. Not the
+        short-lived ``/signalk/v2/history`` of releases ~2.20-2.24 (see
+        mivnav.features.track.client).
         """
         return f"{self._v2_api_base}/history"
 
@@ -509,10 +491,7 @@ def _reveal_or_mask(value: SecretStr, info: SerializationInfo) -> str:
 
 
 class OchartsCredentials(Frozen):
-    """o-charts.org account login (*account* password only — buys a shop
-    session key, doesn't decrypt anything). Stored plaintext in its own
-    0600 file (private-network deployment).
-    """
+    """o-charts.org account login. Stored in a 0600 file."""
 
     user: str = ""
     password: SecretStr = SecretStr("")
@@ -537,15 +516,14 @@ class SignalKCredentials(Frozen):
 
 
 class MivportCredentials(Frozen):
-    """The boat-wide mivport login (``features/poi/mivport/account.py``): a
-    bearer token from ``POST /v1/auth/token`` or the device flow, never a
-    password. ``server`` is the ``Config.mivport.base_url`` the token was
-    issued by — a token is only ever sent back there, so pointing the
-    config at another server logs out instead of leaking it. ``role`` is
-    cached for the UI (who may delete what), not a secret.
+    """The boat-wide mivport login (``features/poi/mivport/account.py``): a bearer
+    token from ``POST /v1/auth/token`` or the device flow, never a password.
+    ``server`` is the ``Config.mivport.base_url`` the token was issued by: a token
+    is only ever sent back there, so pointing the config at another server logs out
+    instead of leaking it. ``role`` is cached for the UI (who may delete what), not
+    a secret.
 
-    Stored in plaintext in its own 0600 file, same posture as the other
-    credentials beside it.
+    Stored in a 0600 file.
     """
 
     username: str = ""
@@ -579,9 +557,8 @@ SECRET_FIELDS: tuple[tuple[str, ...], ...] = (
 class Config(Frozen):
     version: int = CONFIG_VERSION
     ocharts: OchartsConfig = Field(default_factory=OchartsConfig)
-    # The one boat-wide root every dataset-owning provider's directory sits
-    # under (M-DATA-3). A fetch-through cache (osm_world's live cache, a
-    # plugin's) is not folded in — not a dataset.
+    # The one root every dataset-owning provider's directory sits under. A
+    # fetch-through cache is not a dataset and lives elsewhere.
     data_root: Path = Field(default_factory=default_data_root)
     poi: PoiConfig = Field(default_factory=PoiConfig)
     #: The mivport server a ``mivport`` POI dataset bakes from.
@@ -591,8 +568,7 @@ class Config(Frozen):
     search: SearchConfig = Field(default_factory=SearchConfig)
     signalk: SignalKConfig = Field(default_factory=SignalKConfig)
     nav: NavConfig = Field(default_factory=NavConfig)
-    #: The collision alarm's thresholds (boat-wide since the alarm moved
-    #: server-side) — see :mod:`mivnav.collision`.
+    #: The collision alarm's thresholds, see :mod:`mivnav.collision`.
     collision: CollisionConfig = Field(default_factory=CollisionConfig)
     #: The GNSS-lost and connection alarms (delay, off/show/tell, sound) —
     #: see :mod:`mivnav.gnss`.
@@ -611,15 +587,13 @@ class Config(Frozen):
     # Top-level, not inside `signalk`: not a connection setting, so minting
     # it doesn't tear down and re-dial the boat's SignalKService.
     signalk_client_id: str = ""
-    # Boat-wide named areas of interest (see :class:`Region`), shared by
-    # every bake picker. A bare `POST /ingest/poi` bakes the FIRST region.
-    # Non-empty so there is always a default (Solent).
+    # Boat-wide named areas of interest (see :class:`Region`), shared by every bake
+    # picker. Non-empty so there is always a default.
     regions: tuple[Region, ...] = Field(
         default_factory=lambda: (Region(id=DEFAULT_REGION_ID),), min_length=1
     )
-    # Declared offline datasets (see :class:`DatasetConfig`). Empty by
-    # default — a boat's existing baked sets keep serving disk-scan
-    # -discovered regardless of whether any is ever declared here.
+    # Declared offline datasets (see :class:`DatasetConfig`). Empty by default:
+    # baked sets on disk are served whether or not they are declared.
     datasets: tuple[DatasetConfig, ...] = Field(default_factory=tuple)
     credentials: CredentialsConfig = Field(default_factory=CredentialsConfig)
     #: Each out-of-tree plugin's own settings (``mivnav.plugins``), keyed by
@@ -637,9 +611,7 @@ class Config(Frozen):
         ids = [d.id for d in self.datasets]
         if len(ids) != len(set(ids)):
             raise ValueError("dataset ids must be unique")
-        # Blanket boat-wide uniqueness (unlike the old by-name check): `id`
-        # is the one thing a `region_id` can mean, so two regions sharing
-        # one would make every reference to it inherently ambiguous.
+        # Unique across the config: a `region_id` can only mean one region.
         region_ids = [r.id for r in self.regions]
         if len(region_ids) != len(set(region_ids)):
             raise ValueError("region ids must be unique")
@@ -648,7 +620,7 @@ class Config(Frozen):
         for region_id in referenced:
             if region_id not in region_id_set:
                 raise ValueError(f"dataset references unknown region {region_id!r}")
-        # A "live-cache" dataset names a provider's ONE live fetch-through
+        # A "live-cache" dataset names a provider's one live fetch-through
         # cache; a second would double-count the same bytes under a second
         # id in any per-provider size total.
         live_providers = [d.provider for d in self.datasets if d.mode == "live-cache"]

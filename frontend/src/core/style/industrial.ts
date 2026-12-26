@@ -1,6 +1,6 @@
-// `sym`/`bcol`/`bwid` come from chartcore's derive::industrial; PRDARE's `sym`
-// also rides a synthetic Point MVT feature (wants_label_point, mvt/mod.rs).
-// see docs/architecture/industrial-derive.md
+// SILTNK/PRDARE. `sym`/`bcol`/`bwid` come from chartcore's derive::industrial;
+// PRDARE's `sym` also comes on a synthetic Point MVT feature
+// (wants_label_point, mvt/mod.rs). S57Object.cpp is an ochartsng (GPLv2) file.
 
 import { LAND_FEATURE_WASH_OPACITY, point, poly, PRIO, type AddLayer } from "./expr";
 import { noIcon } from "./aidsHazards";
@@ -40,9 +40,10 @@ export function industrialAreaLayers(
   }
 }
 
-/** `settings` is unused now that symbol ids are palette-neutral (there is no
- * per-palette sprite prefix left to apply), but stays in the signature so this
- * matches every other `…SymbolLayers` in `chartStyle.ts`'s one call block. */
+/**
+ * `settings` is unused, but stays in the signature so this matches every other
+ * `…SymbolLayers` in `chartStyle.ts`'s call block.
+ */
 export function industrialSymbolLayers(
   add: AddLayer,
   source: string,

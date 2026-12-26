@@ -1,25 +1,18 @@
 /**
- * The SignalK client, now that the connection is the server's.
+ * The SignalK client; the upstream connection is the server's.
  *
- * Two things are worth pinning here. The first is the regression: the old
- * `targets()` deleted stale vessels from its own map *while being read* —
- * a side-effecting, non-idempotent accessor, which under Solid's
- * re-evaluation is a bug waiting for a second reader. Staleness is the
- * server's business now (backend/mivnav/signalk/model.py), and these
- * accessors decide nothing.
+ * Reading must have no side effects: staleness is decided on the server
+ * (backend/mivnav/signalk/model.py), and these accessors decide nothing. The
+ * two "not connected" states must not be conflated: SignalK being off is a fact
+ * only the backend can report, and our own socket dropping is not evidence of
+ * it.
  *
- * The second is that the two "not connected" states are different things
- * and must not be conflated: SignalK being off is a fact about the boat
- * that only the backend can report, and our own socket dropping is not
- * evidence of it.
- *
- * The socket is injected, so nothing here mocks a module — bun shares one
- * registry across the whole run and a mock.module would leak into every
- * other test file.
+ * The socket is injected, so nothing here mocks a module: bun shares one
+ * registry across the whole run and a mock.module would leak into every other
+ * test file.
  *
  * NB: needs `--conditions=browser` (see the `test` script). Bare `bun test`
- * resolves solid-js's `node` export — the SSR build — and the reactive
- * assertions would be vacuous.
+ * resolves solid-js's SSR build and the reactive assertions would be vacuous.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -88,9 +81,8 @@ describe("createSignalK", () => {
   });
 
   test("reading targets() decides nothing and drops nothing", () => {
-    // The regression. The old accessor expired stale vessels as a side
-    // effect of being read; reads are now plain signal reads, and the only
-    // thing that can change what is on the chart is the server saying so.
+    // Reads are plain signal reads: only the server can change what is on the
+    // chart, and reading must not expire a vessel.
     const { state, socket, dispose } = harness();
     socket.deliver({ status: "connected", self: BOAT, targets: [TARGET] });
 
@@ -117,8 +109,7 @@ describe("createSignalK", () => {
 
     socket.onclose?.(); // the backend restarted, or the wifi dropped
 
-    // "connecting" — claiming "off" would assert something about the boat
-    // that we have precisely no information about.
+    // Claiming "off" would assert something we have no information about.
     expect(state.status()).toBe("connecting");
     dispose();
   });

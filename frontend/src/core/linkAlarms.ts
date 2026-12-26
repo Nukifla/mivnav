@@ -1,21 +1,21 @@
 // The GNSS-lost and connection alarms, on this screen. Three losses, each
-// raised only after `gnssSettings.delay_s` (default 5 s) of CONTINUOUS loss,
-// so a brief dropout never alarms:
+// raised only after `gnssSettings.delay_s` (default 5 s) of continuous loss, so
+// a brief dropout never alarms:
 //
-// - GNSS lost: decided on the SERVER (`mivnav.gnss`) — it also raises it on
+// - GNSS lost: decided on the server (`mivnav.gnss`) — it also raises it on
 //   SignalK, so it works with every screen closed. Shown here from the
 //   snapshot's `fixLost`, already debounced there.
-// - SignalK lost: the server's link to the boat's SignalK box, as the server
-//   reports it (`status`). Nothing can raise it ON SignalK, so screens only.
+// - SignalK lost: the server's link to SignalK, as the server reports it
+//   (`status`). Nothing can raise it on SignalK, so screens only.
 // - Server unreachable: this screen's link to the mivnav server
 //   (`linkDownSince`: socket closed or a liveness ping unanswered). Only a
-//   browser can see it, and with the server gone nothing reaches SignalK —
-//   this alarm is this screen's alone.
+//   browser can see it, and with the server gone nothing reaches SignalK — this
+//   alarm is this screen's alone.
 //
-// Only the outermost loss alarms: with the server gone, SignalK's and the
-// fix's state are unknown, not lost; with SignalK gone, so is the fix.
-// None has a `staleAge`: the kernel forces a stale instrument quiet
-// (invariant #6), and these ARE the staleness alarms.
+// Only the outermost loss alarms: with the server gone, SignalK's and the fix's
+// state are unknown, not lost; with SignalK gone, so is the fix. None has a
+// `staleAge`: the kernel forces a stale instrument quiet, and these are the
+// staleness alarms.
 
 import { createMemo, untrack, type Accessor } from "solid-js";
 import { createClock } from "./chrome/core";
@@ -38,7 +38,7 @@ export interface LinkInputs {
   settings: GnssSettings;
 }
 
-/** The ONE loss to alarm on right now, or null. Pure. */
+/** The one loss to alarm on right now, or null. Pure. */
 export function activeLoss(i: LinkInputs): LinkLoss | null {
   if (i.settings.mode === "off") return null;
   const delayMs = i.settings.delay_s * 1000;

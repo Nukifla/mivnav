@@ -1,5 +1,5 @@
-// Two points in the visible part of the chart. Zooms out for that, never in:
-// the crew keeps the scale they work at.
+// Two points in the visible part of the chart. Zooms out for that, never in, to
+// keep the scale the user picked.
 
 import type maplibregl from "maplibre-gl";
 import type { GeoPoint } from "../chrome/geo";

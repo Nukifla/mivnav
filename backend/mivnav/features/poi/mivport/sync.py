@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Uploading the outbox (docs/architecture/mivport-editing.md, "Sync").
+"""Uploading the outbox.
 
 One pass, in this order: place edits (one ``POST /v1/edits`` batch of at
 most 500), reviews, review deletes, photo uploads, photo deletes, removal

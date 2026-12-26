@@ -1,9 +1,8 @@
 // The mivport place editor: kind, name, position (a pin on the chart), and
 // every attribute mivport's registry has for the kind, grouped in sections
-// that open for the kinds they matter to (the rest wait behind "Add …"),
-// with fields that only apply when another says so (a price only with that
-// fuel). Ported from the poi-testclient's place form (form.js); ./form.ts
-// holds every rule, this only lays it out with the chrome tokens.
+// that open for the kinds they matter to (the rest wait behind "Add …"), with
+// fields that only apply when another says so (a price only with that fuel).
+// ./form.ts holds every rule, this only lays it out.
 
 import Check from "lucide-solid/icons/check";
 import MapPin from "lucide-solid/icons/map-pin";

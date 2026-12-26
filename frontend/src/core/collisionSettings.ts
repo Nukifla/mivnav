@@ -1,9 +1,8 @@
-// The collision settings the boat's server runs its alarm with
-// (`mivnav.collision.config.CollisionConfig`). Boat-wide, not per device:
-// the server sends them in every SignalK snapshot (`collisionSettings`), so
-// every screen colours targets, draws the CPA line and sounds with the same
-// numbers — and sees an edit made on another screen at once. Edited under
-// Settings → Alarms (`settings/collision.tsx`).
+// The collision settings the server runs its alarm with
+// (`mivnav.collision.config.CollisionConfig`). The server sends them in every
+// SignalK snapshot (`collisionSettings`), so every screen colours targets,
+// draws the CPA line and sounds with the same numbers. Edited under Settings →
+// Alarms (`settings/collision.tsx`).
 
 import { createEffect, createSignal, on } from "solid-js";
 import type { RiskThresholds } from "./cpa";
@@ -47,8 +46,10 @@ export const DEFAULT_COLLISION_SETTINGS: CollisionSettings = {
   at_rest_kn: 0.2,
 };
 
-/** The boat's two tiers as the engine's four numbers — the same ones the
- * server alarms with, so red on the chart means "the alarm fires". */
+/**
+ * The two tiers as the engine's four numbers, the same ones the server alarms
+ * with, so red on the chart means "the alarm fires".
+ */
 export function riskThresholds(c: CollisionSettings): RiskThresholds {
   return {
     redCpaNm: c.danger_nm,
@@ -58,17 +59,18 @@ export function riskThresholds(c: CollisionSettings): RiskThresholds {
   };
 }
 
-/** The boat's off/show/tell, read live and set for the whole boat (a PATCH of
- * the server config) — what the rail's segment and the palette commands
- * drive. The new mode shows at once on this screen; the next snapshot
- * confirms it (and is how every other screen hears of it). A failed write
- * drops the pending pick, so the control never shows what the boat lacks. */
+/**
+ * Off/show/tell, read live and set for every screen (a PATCH of the server
+ * config): what the rail's segment and the palette commands drive. The new mode
+ * shows at once on this screen; the next snapshot confirms it. A failed write
+ * drops the pending pick, so the control never shows what the server lacks.
+ */
 export function createCpaModeControl(
   current: () => CpaMode,
   patch: (mode: CpaMode) => Promise<unknown>,
 ): { mode: () => CpaMode; setMode: (mode: CpaMode) => void } {
   const [pending, setPending] = createSignal<CpaMode | null>(null);
-  // Whatever the boat says next wins — including another screen's edit.
+  // Whatever the server says next wins, including another screen's edit.
   createEffect(on(current, () => setPending(null), { defer: true }));
   return {
     mode: () => pending() ?? current(),

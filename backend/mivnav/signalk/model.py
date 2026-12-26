@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The normalized vessel picture, and the delta rules that maintain it.
 
-Pure (no sockets/threads/clock — every time-aware method takes ``now``); the
-snapshot IS the wire format; absent fields stay absent (AIS is partial by
-design). Full rationale: docs/architecture/signalk-model.md.
+Pure (no sockets/threads/clock; every time-aware method takes ``now``). The snapshot
+is the wire format. Absent fields stay absent: AIS is partial by design.
 """
 
 from __future__ import annotations
@@ -37,10 +36,9 @@ _AGE_BUCKETS = (10, 20, 30, 45, 60, 90, 120, 300, 600, 1800, 3600)
 #: "recently".
 STALE_AFTER = float(_AGE_BUCKETS[0])
 
-#: The ``$source`` prefix of positions that came over the internet rather
-#: than from the boat's own receiver: the signalk-aiscast plugin, measured as
-#: ``signalk-aiscast.net`` (own receiver: ``can0.1``). Everything else counts
-#: as local, so an unknown new input never claims to be online.
+#: The ``$source`` prefix of positions that came over the internet, not from the
+#: boat's own receiver: the signalk-aiscast plugin. Everything else counts as local,
+#: so an unknown new input never claims to be online.
 ONLINE_SOURCE = "signalk-aiscast"
 #: How recently a source must have given a position to count in ``origin``.
 #: SignalK's ``values`` keeps a source's last report forever, so "ever heard
@@ -127,7 +125,7 @@ class Vessel:
     #: Only the guarded ``environment.*`` fields are stamped. Keyed by the
     #: *wire* name so :meth:`wire`'s ``stale`` map needs no translation.
     seen_at: dict[str, float] = field(default_factory=dict)
-    #: The same for speed and heading, kept apart because ``seen_at`` IS the
+    #: The same for speed and heading, kept apart because ``seen_at`` is the
     #: wire's ``stale`` map. Read by the last-hour history only.
     motion_at: dict[str, float] = field(default_factory=dict, repr=False)
 
@@ -151,9 +149,8 @@ class Vessel:
     beam_m: float | None = None
     air_height_m: float | None = None
     #: Held as both halves: n2k-signalk writes AIS msg 5's draft to
-    #: ``design.draft.maximum``, nmea0183-signalk to ``design.draft.current``.
-    #: Reading only one drops the draft of half the fleet; :meth:`wire`
-    #: collapses the two into one ``draftM``.
+    #: ``design.draft.maximum``, nmea0183-signalk to ``design.draft.current``. Both
+    #: are read; :meth:`wire` collapses the two into one ``draftM``.
     draft_current_m: float | None = None
     draft_max_m: float | None = None
 
@@ -187,9 +184,10 @@ class Vessel:
         return self.lng is not None and self.lat is not None
 
     def origin(self, now: float) -> str | None:
-        """``"local"``, ``"online"``, ``"both"``, or ``None`` with no named
-        source inside :data:`ORIGIN_WINDOW_S`. A word, not two ages: ages
-        would republish the snapshot for every target at every rung."""
+        """``"local"``, ``"online"``, ``"both"``, or ``None`` with no named source
+        inside :data:`ORIGIN_WINDOW_S`. A word, not two ages, which would republish
+        the snapshot at every rung.
+        """
         fresh = lambda at: at is not None and now - at <= ORIGIN_WINDOW_S  # noqa: E731
         local, online = fresh(self.local_position_at), fresh(self.online_position_at)
         if local and online:
@@ -210,9 +208,8 @@ class Vessel:
             ("stwMs", self.stw_ms),
             ("rotDegPerMin", self.rot_deg_per_min),
             ("positionAtIso", self.position_at_iso),
-            # Both depths go out as reported, not collapsed like draft —
-            # different questions, and the offset between them is the
-            # boat's, not ours to guess.
+            # Both depths go out as reported: they answer different questions, and
+            # only the boat's own configuration knows the offset between them.
             ("depthBelowTransducerM", self.depth_below_transducer_m),
             ("depthBelowSurfaceM", self.depth_below_surface_m),
             ("depthBelowKeelM", self.depth_below_keel_m),
@@ -236,9 +233,7 @@ class Vessel:
             # transport reports it. maximum is the same AIS field arriving
             # by the other road — see the field comments.
             ("draftM", self.draft_current_m if self.draft_current_m is not None else self.draft_max_m),
-            # `navigation.state`, under the AIS term of art. Briefly went out
-            # under two names because the symbol renderer and the details
-            # panel had each picked one; the frontend settled on navStatus.
+            # `navigation.state`, under the AIS term of art.
             ("navStatus", self.nav_status),
             ("destination", self.destination),
             ("etaIso", self.eta_iso),
@@ -248,9 +243,9 @@ class Vessel:
             if value is not None:
                 out[key] = value
 
-        # THE STALENESS SIGNAL: `{wireField: ageSeconds}`, stale fields only.
-        # Invariant #6: a field in `stale` shows struck through and must not
-        # alarm. See docs/architecture/signalk-model.md.
+        # `{wireField: ageSeconds}`, stale fields only. A stale field shows struck
+        # through and must not alarm. Decided here because a browser's clock can
+        # differ from the server's.
         stale = {}
         for key in sorted(self.seen_at):
             age = stale_age(now - self.seen_at[key])
@@ -265,10 +260,10 @@ class Vessel:
 class Course:
     """The boat's active steering target, as SignalK reports it right now.
 
-    Own-ship, read-side only, the wire mirror of the v2 Course API's
-    ``nextPoint``/``previousPoint`` — the SAME object
-    :mod:`mivnav.features.route.client` WRITES to. See
-    docs/architecture/signalk-model.md ("Course wire mirror").
+    Own-ship, read-side: the wire mirror of the v2 Course API's
+    ``nextPoint``/``previousPoint``, the same object
+    :mod:`mivnav.features.route.client` writes to. Read back because another client
+    can change the course.
     """
 
     next_lat: float | None = None
@@ -276,10 +271,8 @@ class Course:
     prev_lat: float | None = None
     prev_lng: float | None = None
 
-    #: True once ANY course path has arrived — the same "seen" trick
-    #: :class:`~mivnav.autopilot.model.Autopilot` uses, for the same reason:
-    #: it is what tells "no course right now" (cleared, or never set) apart
-    #: from "nothing has ever told us".
+    #: True once any course path has arrived: tells "no course right now" apart from
+    #: "nothing heard".
     seen: bool = field(default=False, repr=False)
 
     def wire(self) -> dict[str, Any] | None:
@@ -421,9 +414,8 @@ class VesselTracker:
     def expire(self, now: float, ttl: float) -> None:
         """Drop AIS targets silent for longer than ``ttl``.
 
-        Reclamation, not presentation — :meth:`snapshot` already hides them;
-        without this the vessel map grows forever. Own vessel is never
-        dropped. See docs/architecture/signalk-model.md ("Reads never mutate").
+        Reclamation, not presentation — :meth:`snapshot` already hides them; without
+        this the vessel map grows forever. Own vessel is never dropped.
         """
         stale = [
             key
@@ -436,9 +428,9 @@ class VesselTracker:
     def _capture_extra(self, path: str, value: Any, now: float) -> None:
         """Record one user-chosen path's raw value for the dashboard.
 
-        Kept RAW — no unit conversion, no shape rules: the backend has no
-        opinion about extra paths. ``null`` is skipped, not stored, so a
-        silent box ages via ``age`` instead of being blanked.
+        Kept raw: no unit conversion, no shape rules: the backend has no opinion
+        about extra paths. ``null`` is skipped, not stored, so a silent box ages via
+        ``age`` instead of being blanked.
         """
         if value is None:
             return
@@ -573,8 +565,7 @@ class VesselTracker:
             "autopilot": self._autopilot.snapshot(),
             "course": self._course.snapshot(),
         }
-        # Backend-internal only, never sent to the browser; present only
-        # once SignalK has reported an arrival notification (see `Arrival`).
+        # Backend-internal only, never sent to the browser (see `Arrival`).
         arrival = self._arrival.snapshot()
         if arrival is not None:
             result["arrival"] = arrival
@@ -589,8 +580,8 @@ class VesselTracker:
             age = stale_age(now - own.position_seen_at)
             if age is not None:
                 result["fixAge"] = age
-        # Omitted while none of OUR closestApproach notifications is active
-        # on SignalK (see `mivnav.collision.notices`).
+        # Omitted while none of our closestApproach notifications is active on
+        # SignalK (see `mivnav.collision.notices`).
         notices = self._notices.snapshot()
         if notices is not None:
             result["collisionNotices"] = notices
@@ -601,8 +592,8 @@ class VesselTracker:
         mob = self._mob.snapshot()
         if mob is not None:
             result["mobNotice"] = mob
-        # Omitted when empty so a boat with no extra paths is byte-for-byte
-        # the old snapshot, preserving the publish-on-change guard.
+        # Omitted when empty, so the publish-on-change guard sees no difference on a
+        # boat with no extra paths.
         raw = self._raw_wire(now)
         if raw:
             result["paths"] = raw
@@ -645,17 +636,16 @@ class CourseState:
 
 @dataclass
 class Arrival:
-    """Has SignalK's course-provider plugin told us the vessel reached the
-    active course's next point? Own-ship, read-only, **never sent to the
-    browser**. See docs/architecture/signalk-model.md ("Arrival").
+    """Has SignalK's course-provider plugin told us the vessel reached the active
+    course's next point? Own-ship, read-only, never sent to the browser: the reader
+    is the route watcher. Each field is a level, not an edge.
     """
 
     arrival_circle_entered: bool = False
     perpendicular_passed: bool = False
 
-    #: True once ANY arrival path has ever reported — the same "seen" trick
-    #: `Course` uses, so a boat that has never reported either notification
-    #: produces no `"arrival"` snapshot key at all.
+    #: True once any arrival path has ever reported; until then there is no
+    #: `"arrival"` snapshot key.
     seen: bool = field(default=False, repr=False)
 
     def wire(self) -> dict[str, Any] | None:
@@ -696,10 +686,9 @@ class ArrivalState:
         return self._arrival.wire()
 
 
-# -- the path table --------------------------------------------------------
-# One entry per SignalK path, not an if/elif ladder (see
-# docs/architecture/signalk-model.md). `now` reaches the setter, not the
-# caller, because only the setter knows whether the value was *accepted*.
+# -- the path table -------------------------------------------------------- One
+# entry per SignalK path. `now` reaches the setter, not the caller, because only the
+# setter knows whether the value was accepted.
 
 _Setter = Callable[[Vessel, Any, float], None]
 
@@ -775,9 +764,10 @@ _HANDLERS: dict[str, _Setter] = {
     "navigation.rateOfTurn": _number("rot_deg_per_min", _DEG_PER_MIN),
     "navigation.datetime": _text("position_at_iso"),
     # -- the boat's own sensors --------------------------------------------
-    # DEPTH/WIND field choices: see docs/architecture/signalk-model.md
-    # ("Depth pair", "Wind quartet"). Angles keep SignalK's sign convention:
-    # -180..180, - to port.
+    # belowTransducer is what a sounder measures; belowSurface has the boat's
+    # configured offset added by SignalK. Neither is computed from the other.
+    # Apparent and true wind can fail independently, so each has its own age. Angles
+    # keep SignalK's sign convention: -180..180, - to port.
     "environment.depth.belowTransducer": _number(
         "depth_below_transducer_m", stamp="depthBelowTransducerM"
     ),
@@ -809,20 +799,20 @@ _HANDLERS: dict[str, _Setter] = {
     "navigation.state": _text("nav_status"),
     "navigation.destination.commonName": _text("destination"),
     "navigation.destination.eta": _text("eta_iso"),
-    # OFF-SPEC ON PURPOSE: schema says `navigation.maneuver`, both real
-    # transports emit `navigation.specialManeuver`. Do not "fix" this.
+    # Off-spec on purpose: the schema says `navigation.maneuver`, but both
+    # n2k-signalk and nmea0183-signalk emit `navigation.specialManeuver`.
     "navigation.specialManeuver": _text("special_maneuver"),
     "navigation.maneuver": _text("special_maneuver"),
 }
 
 
 def _apply_course_position(course: Course, which: str, value: Any) -> None:
-    """Accept one ``{"latitude", "longitude"}`` object as the course's
-    ``next`` or ``previous`` point. Both or neither, like `_set_position`.
+    """Accept one ``{"latitude", "longitude"}`` object as the course's ``next`` or
+    ``previous`` point. Both or neither, like `_set_position`.
 
-    ``None`` CLEARS that point: it is how SignalK reports a cleared course
-    (Stop following, or a new course with no previous point) — dropping it
-    left the old yellow line drawn after the course was gone."""
+    ``None`` clears that point: it is how SignalK reports a cleared course. Dropping
+    it would leave the old steering line drawn.
+    """
     if value is None:
         if which == "next":
             course.next_lat = course.next_lng = None
@@ -841,9 +831,9 @@ def _apply_course_position(course: Course, which: str, value: Any) -> None:
         course.seen = True
 
 
-#: Two dialects mapped onto the same fields; see docs/architecture/
-#: signalk-model.md ("Course dialects") for why `courseRhumbline.*` is
-#: deliberately not read.
+#: Two dialects mapped onto the same fields: the v2 Course API and the legacy
+#: `courseGreatCircle.*`. `courseRhumbline.*` is not read: no server is known to
+#: fill it.
 _COURSE_HANDLERS: dict[str, Callable[[Course, Any], None]] = {
     "navigation.course.nextPoint.position": lambda c, v: _apply_course_position(c, "next", v),
     "navigation.course.previousPoint.position": lambda c, v: _apply_course_position(c, "previous", v),
@@ -863,25 +853,22 @@ _COURSE_POINT_CLEARS: dict[str, str] = {
     "navigation.courseGreatCircle.previousPoint": "previous",
 }
 
-#: SignalK ALARM_STATE values that mean "not actually active" — a defensive
-#: extra to the normal ``value is None`` clear: the verified plugin only
-#: ever sends `null`, but treating either as inactive costs nothing.
+#: SignalK ALARM_STATE values that mean "not active". The course-provider plugin
+#: only sends `null`; these are accepted as a precaution.
 _INACTIVE_ALARM_STATES = frozenset({"normal", "nominal"})
 
 
 def _apply_arrival(arrival: Arrival, attr: str, value: Any) -> None:
-    """Accept one arrival notification's value: a dict with a ``state`` while
-    active, or ``None`` once cleared. Sets ``arrival.seen`` on either — a
-    clear is still something SignalK told us, not nothing."""
+    """Accept one arrival notification's value: a dict with a ``state`` while active,
+    or ``None`` once cleared. Sets ``arrival.seen`` on either.
+    """
     active = isinstance(value, dict) and value.get("state") not in _INACTIVE_ALARM_STATES
     setattr(arrival, attr, active)
     arrival.seen = True
 
 
-#: Full paths (``notifications.`` prefix is part of the delta path, not a
-#: namespace this table strips) — verified against
-#: ``SignalK/course-provider-plugin`` source (GPLv2, see
-#: docs/architecture/signalk-model.md).
+#: Full paths: the ``notifications.`` prefix is part of the delta path. From the
+#: ``SignalK/course-provider-plugin`` source (GPLv2).
 _ARRIVAL_HANDLERS: dict[str, Callable[[Arrival, Any], None]] = {
     "notifications.navigation.course.arrivalCircleEntered": lambda a, v: _apply_arrival(
         a, "arrival_circle_entered", v
@@ -900,11 +887,10 @@ _MAX_DEPTH = 6
 def _apply_value(vessel: Vessel, path: str, value: Any, now: float, depth: int = 0) -> None:
     """Fold one path/value into ``vessel``, recursing into objects.
 
-    A known path is handled; an unknown one holding an object is *walked* so
-    a leaf delta and a nested delta resolve the same way. ``now`` is *our*
-    clock at receipt, not the update's own ``timestamp`` — see
-    docs/architecture/signalk-model.md (a dead sensor RTC must not
-    permanently disarm the depth guard).
+    A known path is handled; an unknown one holding an object is walked, so a leaf
+    delta and a nested delta resolve the same way. ``now`` is our clock at receipt,
+    not the update's own ``timestamp``: a sensor with a wrong clock would look stale
+    forever and disarm the depth alarm.
     """
     handler = _HANDLERS.get(path)
     if handler is not None:

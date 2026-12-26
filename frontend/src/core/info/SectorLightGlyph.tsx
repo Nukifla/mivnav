@@ -1,13 +1,14 @@
-// Info-panel icon for a LIGHT (sectored or not) — a miniature of what the
-// chart's own sector-lights overlay draws, built from the same data.
-// See docs/architecture/sector-light-glyph.md.
+// Info-panel icon for a light (sectored or not): a miniature of the chart's own
+// sector-lights overlay, built from the same data.
 
 import { For, type Component } from "solid-js";
 import type { InfoIconProps } from "./types";
 
-/** One LIGHTS object's contribution to the glyph — mirrors overlay.ts's
- * `Sector`. `a1`/`a2` are seaward-flipped, 0/360-wrapped compass degrees;
- * `hasSector` false means no charted SECTR1/SECTR2 (drawn as a full circle). */
+/**
+ * One LIGHTS object's contribution to the glyph; mirrors overlay.ts's `Sector`.
+ * `a1`/`a2` are seaward-flipped, 0/360-wrapped compass degrees; `hasSector`
+ * false means no charted SECTR1/SECTR2 (drawn as a full circle).
+ */
 export interface LightSegment {
   a1: number;
   a2: number;
@@ -18,7 +19,7 @@ export interface LightSegment {
 
 const CX = 12;
 const CY = 12;
-/** Fixed miniature radius — no room for overlay.ts's range-scaled screen radius. */
+/** Fixed miniature radius: no room for overlay.ts's range-scaled one. */
 const R = 8;
 
 /** Mirrors overlay.ts's `dir`: 0deg = up, clockwise; SVG's y-down axis needs no flip. */
@@ -32,8 +33,10 @@ function point(deg: number, r: number): string {
   return `${CX + x * r},${CY + y * r}`;
 }
 
-/** Arc path from a1 to a2 at radius r, or undefined for a >= 360 span — SVG's
- * `A` command can't draw a full circle, so it falls back to `<circle>`. */
+/**
+ * Arc path from a1 to a2 at radius r, or undefined for a >= 360 span: SVG's `A`
+ * command can't draw a full circle, so the caller falls back to `<circle>`.
+ */
 function arcPath(a1: number, a2: number, r: number): string | undefined {
   if (a2 - a1 >= 360) return undefined;
   const large = a2 - a1 > 180 ? 1 : 0;

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Sailing routes and the active leg: boat data, stored **on SignalK**, not
-``routes.json`` (#vozswkrl). Offline, a write raises 503 rather than
-queuing; the ACTIVE route stays in memory. See docs/architecture/route-storage-signalk.md."""
+"""Sailing routes and the active leg. Routes are stored on SignalK, not in a file:
+with SignalK offline a write raises instead of queuing. The active leg is only in
+memory.
+"""
 
 from __future__ import annotations
 
@@ -28,9 +29,9 @@ MAX_STAY_MIN = 7 * 24 * 60
 DEFAULT_PLAN_SPEED_KN = 5.0
 MAX_PLAN_SPEED_KN = 100.0
 
-# URL-safe, bounded path segment (this API's and SignalK's). ``:`` is
-# allowed so mivnav can READ SignalK ids like ``urn:mrn:signalk:uuid:<uuid>``
-# (#vozswkrl); ``.`` stays refused so ``..`` can never reach a URL.
+# URL-safe, bounded path segment (this API's and SignalK's). ``:`` is allowed for
+# SignalK ids like ``urn:mrn:signalk:uuid:<uuid>``; ``.`` is refused so ``..`` can
+# never reach a URL.
 _ID_RE = re.compile(r"^[A-Za-z0-9_:-]{1,%d}$" % MAX_ID_LENGTH)
 
 # ``PUT /routes/active`` would collide with a route literally named
@@ -78,31 +79,14 @@ class Waypoint(Frozen):
     name: str = Field(default="", max_length=MAX_NAME_LENGTH)
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
-    #: Was the LEG ARRIVING at this waypoint (the previous waypoint to
-    #: this one) a straight-line stand-in `POST /routing/plan` could not
-    #: actually verify — `PlanResponse.approximate_legs[i-1]` for this
-    #: waypoint's own index `i` (the routing feature's `routes.py`)?
-    #: Always `False` for a route's first waypoint (no incoming leg) and
-    #: for any waypoint a person placed by hand (the route editor never
-    #: sets this — only `features/route/index.ts`'s `routeFromPlan`
-    #: does). #owqqcdqe, 2026-08-10: this used to be a frontend-only,
-    #: in-memory signal — real, but gone the moment the page reloaded or
-    #: the route was reopened later, so a genuinely-flagged "this is a
-    #: guess, verify manually" stretch silently started rendering as an
-    #: ordinary, fully-trusted route leg with nothing left to tell a
-    #: sailor it was ever a guess. Persisting it here is what keeps the
-    #: warning honest for the life of the route, not just the one
-    #: session that planned it.
+    #: The leg arriving at this waypoint is a straight-line stand-in that `POST
+    #: /routing/plan` could not check (`PlanResponse.approximate_legs[i-1]`). Always
+    #: `False` for a route's first waypoint and for one placed by hand. Stored so a
+    #: reopened route still shows the warning.
     approximate: bool = False
-    #: Was this point a stop the mariner actually chose — From/a stop/To,
-    #: set via search, "use boat position", or "choose on map" — as
-    #: opposed to a bend the router inserted while routing between two
-    #: stops? Persisted so a reopened route can rebuild its From/Stop.../To
-    #: list (`frontend/src/features/route/index.ts`'s `draftStops`)
-    #: without guessing which points were ever deliberately chosen.
-    #: Defaults `False` so a route saved before this field existed (or one
-    #: whose every waypoint really was a router bend) reads as having no
-    #: stops rather than raising or silently mis-tagging one.
+    #: This point is a stop the user chose (From/a stop/To), not a bend the router
+    #: inserted. Stored so a reopened route can rebuild its stop list. `False` on
+    #: routes saved before the field existed.
     stop: bool = False
     #: Minutes the boat stays here before it sails on.
     stay_min: int = Field(default=0, ge=0, le=MAX_STAY_MIN)
@@ -167,9 +151,7 @@ class Route(Frozen):
 
 
 class ActiveLeg(Frozen):
-    """What the boat is following: a route, and the waypoint ``GO`` selected.
-    No ``mode`` field (#yprzuqtt) — SignalK derives the target/line
-    distinction from the waypoint's index alone; see docs/architecture/route-storage-signalk.md."""
+    """What the boat is following: a route, and the waypoint ``GO`` selected."""
 
     route_id: str
     waypoint_id: str
@@ -238,15 +220,14 @@ def _first_error(e: ValidationError) -> str:
 
 
 class RouteStore:
-    """Routes on SignalK, mirrored in memory, plus the active leg. Deliberately
-    **not** a :class:`~mivnav.config.derived.Derived`: it holds state that
-    must survive a config change, which a Derived would throw away."""
+    """Routes on SignalK, mirrored in memory, plus the active leg. Not a
+    :class:`~mivnav.config.derived.Derived`: its state must survive a config change.
+    """
 
     def __init__(self, resources: Callable[[], RouteResources | None] | None = None) -> None:
         self._resources = resources or (lambda: None)
-        # In-memory only — NEVER held across an HTTP round trip: `list()`
-        # runs on the SignalK delta-listener thread and a publish timeout
-        # must not be able to stall it.
+        # In-memory only, never held across an HTTP round trip: `list()` runs on the
+        # SignalK listener thread, which a publish timeout must not stall.
         self._lock = threading.Lock()
         # Serialises writers against each other (read-modify-write of `rev`)
         # and against `refresh`; plain readers never touch it.
@@ -286,9 +267,9 @@ class RouteStore:
         from mivnav.features.route.wire import from_resource
 
         resources = self._require()
-        # Held across the read, like a save: a listing taken before a save
-        # and applied after it would put the OLD route back and drop the
-        # leg just followed on the new one ("Go here" vanishing).
+        # Held across the read, like a save: a listing taken before a save and
+        # applied after it would put the old route back and drop the leg just
+        # followed on the new one.
         with self._write_lock:
             try:
                 listing = resources.list_route_resources()
@@ -307,9 +288,10 @@ class RouteStore:
                 return self._sorted()
 
     def save(self, route_id: str, body: Any, if_match: int | None = None) -> Route:
-        """Create or replace a route on SignalK; the mirror updates only
-        after the box has taken it. ``if_match`` opts into optimistic
-        locking against the MIRROR's rev — see docs/architecture/route-storage-signalk.md."""
+        """Create or replace a route on SignalK; the mirror updates only after the
+        box has taken it. ``if_match`` opts into optimistic locking against the
+        mirror's rev.
+        """
         from mivnav.features.route.wire import to_resource
 
         route = parse_route(route_id, body)
@@ -394,9 +376,9 @@ class RouteStore:
             return True
 
     def _settle_active(self) -> None:
-        """Drop an active leg that no longer addresses a real waypoint
-        (caller holds the lock) — invariant #8: never silently pick a
-        replacement waypoint for a gone one."""
+        """Drop an active leg that no longer addresses a real waypoint (caller holds
+        the lock). Never silently pick a replacement for a gone one.
+        """
         if self._active is None:
             return
         route = self._routes.get(self._active.route_id)

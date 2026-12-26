@@ -78,7 +78,7 @@ class UpdateInfo(BaseModel):
     status: UpdateStatus
     #: When GitHub was last asked (ISO-8601), ``null`` = not yet.
     checked_at: str | None
-    #: Why the last lookup failed (offline is normal on a boat), else ``null``.
+    #: Why the last lookup failed (e.g. offline), else ``null``.
     error: str | None
 
 
@@ -113,10 +113,9 @@ async def get_update(
     paths: SystemPaths = Depends(get_system_paths),
     checker: UpdateChecker = Depends(get_update_checker),
 ) -> UpdateInfo:
-    """The newest release and the updater's status — what the Software
-    panel polls (every 2 s while an update runs; the lookup is cached, so
-    polling never re-asks GitHub). Offline is an ``error`` string, never a
-    failed request."""
+    """The newest release and the updater's status, for polling. The GitHub lookup
+    is cached. Offline is an ``error`` string, never a failed request.
+    """
     current = install_info(paths).version
     check = await checker.check(refresh=refresh)
     latest = check.latest

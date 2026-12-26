@@ -1,7 +1,6 @@
-// The info surface's vessel glyph — the SAME picture the chart draws, in SVG,
-// reusing layers/aisSymbols.ts + layers/signalkShips.ts's pure geometry rather
-// than re-deriving any symbology. See docs/architecture/boat-glyph.md for why
-// (this replaced a bare currentColor dart) and the exact composition rules.
+// The info surface's vessel glyph: the picture the chart draws, in SVG. It
+// reuses the geometry in layers/aisSymbols.ts and layers/signalkShips.ts, so
+// the panel and the chart cannot show different symbols.
 
 import { createMemo, For, Show, type Component, type JSX } from "solid-js";
 import { prefersReducedMotion } from "../media";
@@ -51,9 +50,9 @@ export interface VesselIconModel {
 }
 
 /**
- * The vessel → icon model, mirroring the map's `targetFeatures` exactly.
- * `risk` is passed in from the provider's own CPA result, never recomputed
- * here, so the icon's colour and the hit's danger ranking can never disagree.
+ * The vessel → icon model, mirroring the map's `targetFeatures`. `risk` comes
+ * from the provider's own CPA result and is not recomputed here, so the icon's
+ * colour and the hit's danger ranking cannot disagree.
  */
 export function vesselIconModel(
   v: AisVessel,
@@ -62,13 +61,13 @@ export function vesselIconModel(
 ): VesselIconModel {
   const { ui, uiHalo } = symbolColors(settings.palette);
   const rotation = v.headingDeg ?? v.cogDeg;
-  // Own ship: never risk-coloured. A dart in `AIS_COLORS.own` is a deliberate
-  // simplification vs. the chart's bespoke own-ship hull outline.
+  // Own ship is never risk-coloured. A dart in `AIS_COLORS.own` is a deliberate
+  // simplification of the chart's own-ship hull outline.
   if (v.self) {
     return { ui, uiHalo, rotation, hull: { body: "dart", fill: vesselColors(settings.palette).own, shape: null } };
   }
-  // Peeled off before the risk/body path, as the scene builder does — must
-  // never render as a risk-coloured hull.
+  // Handled before the risk/body path, as the scene builder does: a station
+  // must never render as a risk-coloured hull.
   const station = stationSymbol(v);
   if (station) return { ui, uiHalo, station };
   const body = bodyShape(v);
@@ -92,9 +91,11 @@ const PrimEl: Component<{ prim: ShapePrim }> = (props) => {
   return <path d={p.path} />;
 };
 
-/** The day-shape overlay: a halo pass under a fill pass (as `shapeImage` strokes
- * then fills), UPRIGHT and centred on the fix. Two passes rather than per-glyph
- * so one ball's halo never paints over the ball above it. */
+/**
+ * The day-shape overlay: a halo pass under a fill pass (as `shapeImage` strokes
+ * then fills), upright and centred on the fix. Two passes rather than per-glyph
+ * so one ball's halo never paints over the ball above it.
+ */
 const DayShapeOverlay: Component<{ shape: Exclude<DayShape, "none">; ui: string; uiHalo: string }> = (
   props,
 ) => {
@@ -158,7 +159,7 @@ const StationGlyph: Component<{ symbol: StationSymbol; ui: string; uiHalo: strin
           <circle cx={d().cx} cy={d().cy} r={d().r} fill={fill()} stroke={props.ui} stroke-width="1.5" />
         )}
       </Show>
-      {/* The antenna IS the body — fixed colour, halo first. */}
+      {/* The antenna is the body: fixed colour, halo first. */}
       <SegPass segs={g().fixedMarks} color={props.uiHalo} width={3} />
       <SegPass segs={g().fixedMarks} color={fill()} width={1.6} />
       {/* The `+` / `X` over the body — halo first, then the ui token. */}
@@ -169,9 +170,9 @@ const StationGlyph: Component<{ symbol: StationSymbol; ui: string; uiHalo: strin
 };
 
 /**
- * `model` is read live in the render, so a target under an open panel turns
- * and recolours as it updates. `undefined` (stopped resolving) draws a plain
- * upright dart in `currentColor` — "we no longer know what this is".
+ * `model` is read live in the render, so a target under an open panel turns and
+ * recolours as it updates. `undefined` (stopped resolving) draws a plain
+ * upright dart in `currentColor`, meaning "no longer known".
  */
 export const VesselIcon: Component<{
   model: () => VesselIconModel | undefined;

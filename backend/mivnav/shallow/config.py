@@ -21,10 +21,9 @@ class ShallowConfig(Frozen):
     takes effect on the next tick with nothing to rebuild. Also sent to every
     browser in the snapshot (``shallowSettings``).
 
-    The threshold is a plain depth BELOW THE SURFACE, ``depth_m`` — set in
-    the settings, not derived from the boat's draft (user, 2026-11-06: one
-    number you can see beats a draft + margin you can't). See :mod:`.watch`
-    for which sounder reading it is compared with.
+    The threshold is a plain depth below the surface, ``depth_m``, set in the
+    settings and not derived from the boat's draft. See :mod:`.watch` for which
+    sounder reading it is compared with.
     """
 
     #: ``off`` / ``show`` / ``tell`` — see :data:`ShallowMode`.

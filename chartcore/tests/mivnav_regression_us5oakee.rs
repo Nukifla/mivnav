@@ -1,21 +1,14 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! §23's Traffic Separation Scheme case, on the real NOAA ENC cell
-//! `US5OAKEE.000` (San Francisco Bay approach — a real charted `TSSLPT`
-//! lane with a real `ORIENT`, plus real `BOYLAT` marks). The gdal-free
-//! `mivnav_regression.rs` cannot reach this — the only compact real TSS
-//! cell is genuine ISO 8211 S-57.
+//! The traffic separation scheme regression case, on the NOAA ENC cell `US5OAKEE.000`
+//! (San Francisco Bay approach: a charted `TSSLPT` lane with an `ORIENT`, plus `BOYLAT`
+//! marks). Between Buoy 7 and Buoy 8:
 //!
-//! Checks, on the real Buoy 7 ↔ Buoy 8 passage:
-//!
-//!  * the `mivnav` topology route with directional semantics ON never
-//!    crosses a portal against the charted flow (the §11 gate, re-asserted
-//!    in the §14 regression frame);
-//!  * the FINE route between the two buoys is legal, and its
-//!    `RouteResult::optimality_gap` versus the finest-everywhere reference
-//!    is small (the §14 gate);
-//!  * the ALT landmark bound does not exceed the topology cost.
+//! * the topology route with directional semantics never crosses a portal against the
+//!   charted flow;
+//! * the fine route is legal, and its `RouteResult::optimality_gap` is small;
+//! * the landmark bound does not exceed the topology cost.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -53,7 +46,7 @@ fn region_extent() -> Extent {
     Extent::new(e.xmin - pad, e.xmax + pad, e.ymin - pad, e.ymax + pad)
 }
 
-// The same two real charted aids `mivnav_directional_us5oakee.rs` uses.
+// The two charted aids of `mivnav_directional_us5oakee.rs`.
 const BUOY_7: (f64, f64) = (-122.589910, 37.781869);
 const BUOY_8: (f64, f64) = (-122.587354, 37.775345);
 const REQUIRED_DEPTH_M: f64 = 1.0;
@@ -91,8 +84,8 @@ fn the_tss_passage_is_legal_near_optimal_and_never_against_flow() {
     let s = snap_point(&built, b7).expect("Buoy 7 snaps").tile;
     let g = snap_point(&built, b8).expect("Buoy 8 snaps").tile;
 
-    // --- §11: the topology route with semantics ON crosses no portal
-    // against the charted flow, in EITHER travel direction. ---
+    // The topology route with semantics on crosses no portal against the charted flow, in
+    // either direction.
     for (name, from, to) in [("7->8", b7, b8), ("8->7", b8, b7)] {
         let (route, _s, _g) = topology_route_graced_demoting(
             &built,
@@ -120,7 +113,7 @@ fn the_tss_passage_is_legal_near_optimal_and_never_against_flow() {
         }
     }
 
-    // --- §14: the FINE route is legal and provably near-optimal. ---
+    // --- the fine route is legal and provably near-optimal ---
     let cells = [cell()];
     let fine = artifact_route_lonlat(
         BUOY_7.0,
@@ -171,7 +164,7 @@ fn the_tss_passage_is_legal_near_optimal_and_never_against_flow() {
         result.optimality_gap
     );
 
-    // --- the ALT landmark bound, where a topology route exists. ---
+    // --- the landmark bound, where a topology route exists ---
     if let Some(topo) = topology_route(&built, &portals, s, g, draft) {
         assert!(
             landmarks.lower_bound_mm(s, g) <= topo.cost_mm,

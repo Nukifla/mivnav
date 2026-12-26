@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``/themes`` and ``/themes.css`` — the palettes, and the chrome CSS built
-from them. See docs/architecture/theme-runtime-source.md for why ``/themes``
-returns an array and why both routes are no-cache with a strong ETag."""
+"""``/themes`` and ``/themes.css``: the palettes, and the chrome CSS built from
+them. Both are no-cache with a strong ETag, so an edited theme shows on the next
+load.
+"""
 
 from __future__ import annotations
 
@@ -27,8 +28,7 @@ def _snapshot(runtime: Runtime) -> ThemeSnapshot:
 
 @router.get("/themes")
 def themes(request: Request, runtime: Runtime = Depends(get_runtime)) -> Response:
-    """Every theme, in display order. See the module docstring for why this
-    is an array."""
+    """Every theme, as an array in display order."""
     snapshot = _snapshot(runtime)
     headers = {"ETag": snapshot.json_etag, "Cache-Control": CACHE_CONTROL}
     if _if_none_match(request, snapshot.json_etag):
@@ -38,8 +38,7 @@ def themes(request: Request, runtime: Runtime = Depends(get_runtime)) -> Respons
 
 @router.get("/themes.css")
 def themes_css(request: Request, runtime: Runtime = Depends(get_runtime)) -> Response:
-    """The chrome half, as real CSS — see :mod:`mivnav.features.themes.css`
-    for why that half cannot be JSON the client interprets."""
+    """The interface colours of every theme, as CSS."""
     snapshot = _snapshot(runtime)
     headers = {"ETag": snapshot.css_etag, "Cache-Control": CACHE_CONTROL}
     if _if_none_match(request, snapshot.css_etag):

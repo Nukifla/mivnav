@@ -1,11 +1,10 @@
-// Settings → mivport: the mivport server, the boat's one account (log in,
-// register, or log in on a phone with a device code; log out), and the
-// outbox — what waits for upload, what mivport refused (with Discard), and
-// what was uploaded recently — with "Sync now" and the last sync.
+// Settings → mivport: the mivport server, the one account (log in, register,
+// or log in on a phone with a device code; log out), and the outbox: what
+// waits for upload, what mivport refused (with Discard), and what was uploaded
+// recently, with "Sync now" and the last sync.
 //
-// The account is boat-wide: the boat's server holds the token, so every
-// screen is logged in as the same user, and uploads happen with no screen
-// open (docs/architecture/mivport-editing.md).
+// The account is boat-wide: the mivnav server holds the token, so every screen
+// is logged in as the same user, and uploads happen with no screen open.
 
 import ChevronRight from "lucide-solid/icons/chevron-right";
 import Download from "lucide-solid/icons/download";
@@ -28,7 +27,7 @@ const LINK = "break-all text-accent underline decoration-dotted underline-offset
 
 const message = (e: unknown) => (e instanceof Error && e.message ? e.message : "The boat’s server didn’t answer.");
 
-/** The mivport server URLs, written to the boat's config. */
+/** The mivport server URLs, written to the server config. */
 const ServerFields: Component<{ ctx: SettingsCtx; onSaved?: () => void }> = (props) => {
   const cfg = () => props.ctx.cfg;
   const mv = () => cfg()?.config()?.mivport;
@@ -122,7 +121,7 @@ const LoginForm: Component<{ editing: MivportEditing }> = (props) => {
     }
   };
   const device = () => props.editing.account()?.device;
-  // While a device login waits, ask the boat every few seconds whether the
+  // While a device login waits, ask the server every few seconds whether the
   // phone approved it.
   const poll = setInterval(() => {
     if (device()) void props.editing.refreshAccount();
@@ -294,7 +293,7 @@ const Outbox: Component<{ editing: MivportEditing }> = (props) => {
   const [error, setError] = createSignal("");
   const groups = () => outboxGroups(props.editing.outbox());
   void props.editing.refreshOutbox();
-  // The list moves on its own (the boat uploads in the background).
+  // The list moves on its own (the server uploads in the background).
   const tick = setInterval(() => void props.editing.refreshOutbox(), 10_000);
   onCleanup(() => clearInterval(tick));
   const act = async (fn: () => Promise<void>) => {
@@ -389,7 +388,7 @@ export const MivportSettingsSection: Component<{ ctx: SettingsCtx; editing: Mivp
                 try {
                   await props.editing.logout();
                 } catch {
-                  // The account line says what the boat knows.
+                  // The account line says what the server knows.
                 } finally {
                   setBusy(false);
                 }

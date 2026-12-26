@@ -56,7 +56,7 @@ def test_a_store_starts_locked_and_touches_nothing(tmp_path: Path) -> None:
 
 
 def test_a_cache_from_before_encryption_is_sealed_in_place(tmp_path: Path) -> None:
-    """Not wiped: on the boat that would be ~17 h of Pi re-rendering."""
+    """Not wiped: rendering all the tiles again takes hours on a Pi."""
     v = tmp_path / "0123456789abcdef"
     plain = v / "5" / "1" / "2.mvt.gz"
     plain.parent.mkdir(parents=True)
@@ -115,9 +115,7 @@ def test_a_tile_sealed_under_another_key_is_a_miss(tmp_path: Path) -> None:
 
 
 def _fpr(stamp: int, nets: list[tuple[str, str]], uuid: str = "0b1c2d3e-aaaa-bbbb-cccc-0123456789ab") -> tuple[str, str]:
-    """An ``oexserverd -g`` fingerprint as the vendor binary writes it: the
-    XML XOR-ed with the decimal stamp in its file name, which ``<DATE>``
-    repeats (shape measured on the boat's Pi, values made up)."""
+    """A made-up system fingerprint file: its name and content."""
     lines = [f'<NET  Name="{n}" MAC="{m}"/>' for n, m in nets] + [
         '<USR  U1="pi"/>',
         f'<DATE  D1="{stamp}"/>',
@@ -134,9 +132,8 @@ _HW = [("eth0", "D8:3A:DD:00:00:01"), ("wlan0", "d8:3a:dd:00:00:02")]
 
 
 def test_the_key_survives_a_new_stamp_and_container_churn() -> None:
-    # The raw fingerprint changes every second, and docker/veth/AP entries
-    # (locally administered MACs) with every container restart; the key
-    # must not — a new key wipes the whole pre-rendered cache.
+    # Parts of the fingerprint change over time and with the network interfaces present.
+    # The key must not: a new key wipes the whole pre-rendered cache.
     a = licence.disk_key(*_fpr(1793938736, _HW + [("docker0", "02:42:ac:11:00:01")]))
     b = licence.disk_key(
         *_fpr(1793938799, [("veth9a8b7c6@if2", "6e:01:02:03:04:05")] + _HW[::-1] + [("wlan9", "da:3a:dd:00:00:03")])
@@ -156,8 +153,8 @@ def test_each_purpose_has_its_own_key_and_the_tile_cache_keeps_its_own() -> None
     from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
     fpr = _fpr(1793938736, _HW)
-    # The tile cache's key, as it was derived before purposes existed —
-    # a change here would wipe every boat's pre-rendered tiles.
+    # The tile cache's key derivation must stay as it is: a change would wipe every
+    # install's pre-rendered tiles.
     legacy = HKDF(
         algorithm=hashes.SHA256(),
         length=32,
@@ -174,7 +171,7 @@ def test_each_purpose_has_its_own_key_and_the_tile_cache_keeps_its_own() -> None
 @pytest.mark.parametrize(
     "name, value",
     [
-        ("fingerprint.fpr", _fpr(1793938736, _HW)[1]),  # no stamp to undo the XOR with
+        ("fingerprint.fpr", _fpr(1793938736, _HW)[1]),  # not a valid file name
         ("oc03L_1793938736.fpr", "ff" * 64),  # not text
         ("oc03L_1793938736.fpr", _fpr(1793938736, _HW)[1][:20]),  # no UUID
     ],

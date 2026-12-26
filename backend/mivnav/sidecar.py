@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Generic per-set sidecar-JSON mechanics, shared by POI and satellite.
-
-See docs/architecture/sidecar-shared-plumbing.md for why this is a shared
-kernel module rather than living in either feature's own package.
-"""
+"""Per-set sidecar JSON mechanics, shared by POI and satellite."""
 
 from __future__ import annotations
 

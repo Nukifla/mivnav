@@ -1,9 +1,9 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Embedded S-57 object/attribute catalogue, ported from ochartsng's S-57
-//! catalogue CSVs (GPLv2, Andreas Vogel / OpenCPN). See
-//! docs/architecture/osenc-record-format.md for why and what it covers.
+//! Embedded S-57 object/attribute catalogue, from ochartsng's S-57 catalogue
+//! CSVs (GPLv2, Andreas Vogel / OpenCPN). OSENC records carry numeric codes
+//! only; this gives the acronyms and value types.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

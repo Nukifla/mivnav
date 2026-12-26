@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: Cells decoded at once. Each costs a decode's CPU and memory on a Pi that may
+#: Cells decoded at once. Each costs a decode's CPU and memory on a machine that may
 #: be serving a request at the same time.
 DIGEST_WORKERS = 2
 

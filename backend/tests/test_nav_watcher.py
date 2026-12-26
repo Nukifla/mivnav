@@ -1,34 +1,25 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The nav watcher: adopt SignalK's course, and react to its arrival
-notifications by advancing the followed route (#yprzuqtt).
+"""The nav watcher: adopt SignalK's course, and react to its arrival notifications by
+advancing the followed route.
 
-This drives a real :class:`~mivnav.features.route.watcher.NavWatcher` against a fake
-SignalK service (a sequence of pushed snapshots) and the *real* route store,
-asserting the behaviour that steers an autopilot:
+Drives a real :class:`~mivnav.features.route.watcher.NavWatcher` against a fake SignalK
+service (a sequence of pushed snapshots) and the real route store:
 
-- it reacts to an arrival notification by issuing ONE lightweight advance,
-  never a re-publish, and stops following (a full publish-``None``) at the
-  route's last waypoint;
-- it never acts on an arrival notification whose reported course does not
-  match mivnav's own stored leg (the notification may be about a course
-  some other app set);
-- it adopts an externally-set SignalK course as the active leg, and this
-  is also how the store's active waypoint catches up AFTER mivnav's own
-  advance — there is no separate "our own advance" store write;
+- it reacts to an arrival with one lightweight advance, never a re-publish, and stops
+  following (a full publish-``None``) at the last waypoint;
+- it never acts on an arrival whose reported course does not match mivnav's own stored
+  leg (another app may have set that course);
+- it adopts an externally set SignalK course as the active leg;
 - ``course_sync: false`` disables both;
-- it re-subscribes when the connection is rebuilt (the ``None`` push), and
-  forgets what it last observed when it does;
-- the blocking work (the store write and any publish) happens on the
-  watcher's worker thread, never on the SignalK listener thread — the
-  non-blocking-listener rule the whole design rests on.
+- it re-subscribes when the connection is rebuilt (the ``None`` push), and forgets what
+  it last observed;
+- the store write and any publish happen on the watcher's worker thread, never on the
+  SignalK listener thread.
 
-Both the full publish (:func:`~mivnav.features.route.publish.publish_active_leg`)
-and the lightweight advance (:func:`~mivnav.features.route.publish.advance_active_route`)
-are spied rather than driven over a socket: what matters here is *that* and
-*when* the watcher calls each, and on which thread. The wire itself (URLs,
-bodies, the never-break-GO rule, and the load-bearing "previousPoint comes
-from route data, not the vessel" claim) is tested in ``tests/test_course.py``.
-"""
+:func:`~mivnav.features.route.publish.publish_active_leg` and
+:func:`~mivnav.features.route.publish.advance_active_route` are spied: what matters here
+is when the watcher calls each, and on which thread. The wire is tested in
+``tests/test_course.py``. """
 
 from __future__ import annotations
 
@@ -67,12 +58,8 @@ def snap(
     perpendicular: bool = False,
 ) -> dict[str, Any]:
     """A snapshot carrying a SignalK course report
-    (:class:`mivnav.signalk.model.Course`'s wire shape) and/or an arrival
-    notification state (:class:`mivnav.signalk.model.Arrival`'s). The
-    watcher reads neither the vessel's own position nor its fix status any
-    more (#yprzuqtt) — only ``course``/``arrival`` — so this is the whole of
-    what a test needs to drive it.
-    """
+    (:class:`mivnav.signalk.model.Course`'s wire shape) and/or an arrival notification
+    state (:class:`mivnav.signalk.model.Arrival`'s), which is all the watcher reads. """
     msg: dict[str, Any] = {"status": "connected"}
     course: dict[str, Any] = {}
     if next is not None:
@@ -109,9 +96,9 @@ class FakeService:
         return unsubscribe
 
     def push(self, snapshot: dict[str, Any] | None) -> None:
-        """Deliver a snapshot (or the ``None`` close signal) as the service
-        thread would. Runs on the caller's thread — the point being that the
-        watcher must not do its blocking work here."""
+        """Deliver a snapshot (or the ``None`` close signal) as the service thread
+        would: on the caller's thread, where the watcher must not do its blocking
+        work."""
         listener = self._listener
         if listener is not None:
             listener(snapshot)
@@ -129,11 +116,8 @@ def wait_until(predicate: Callable[[], bool], timeout: float = 5.0) -> None:
 class PublishSpy:
     """Records every `publish_active_leg` call and the thread it ran on.
 
-    Returns a real :class:`PublishResult` because the watcher now reads one
-    (#zsswlmpz) — a spy that returned ``None`` would make this double lie
-    about the very thing that changed. Set :attr:`result` to a failed one to
-    drive the watcher's could-not-publish branch.
-    """
+    Returns a real :class:`PublishResult`, which the watcher reads. Set :attr:`result`
+    to a failed one to drive its could-not-publish branch. """
 
     def __init__(self) -> None:
         self.calls: list[ActiveLeg | None] = []
@@ -147,9 +131,8 @@ class PublishSpy:
 
 
 class AdvanceSpy:
-    """Records every `advance_active_route` call and the thread it ran on —
-    the lightweight arrival step, never a re-publish. Returns a real
-    :class:`PublishResult` for the same reason :class:`PublishSpy` does."""
+    """Records every `advance_active_route` call and the thread it ran on. Returns a
+    real :class:`PublishResult`, like :class:`PublishSpy`."""
 
     def __init__(self) -> None:
         self.count = 0
@@ -171,12 +154,9 @@ def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callabl
 
     def build(course_sync: bool = True, match_tolerance_m: float = 10.0):
         runtime = isolated_runtime_at(tmp_path)  # SignalK disabled
-        # Routes live on SignalK (#vozswkrl), and this file is about
-        # THREADING, not the wire: give the store a dict box so a route can
-        # exist here at all without a second HTTP server in the picture.
-        # `_nearest_waypoint` still reads the store's in-memory mirror, which
-        # is the property that actually matters below (nothing on the
-        # listener thread may block).
+        # This file is about threading, not the wire, so the store gets a dict instead
+        # of an HTTP server. `_nearest_waypoint` reads the store's in-memory mirror
+        # either way.
         runtime.routes = memory_route_store()[0]
         runtime.config.patch(
             {
@@ -209,7 +189,7 @@ def active_of(runtime: Any) -> tuple[str, str] | None:
     return (leg.route_id, leg.waypoint_id) if leg else None
 
 
-# -- reacting to arrival (#yprzuqtt) -----------------------------------------
+# -- reacting to arrival -----------------------------------------------------
 
 
 def test_an_arrival_notification_triggers_the_lightweight_advance(harness: Callable) -> None:
@@ -223,9 +203,8 @@ def test_an_arrival_notification_triggers_the_lightweight_advance(harness: Calla
     service.push(snap(next=(0.0, 0.000), arrival_circle=True))
     wait_until(lambda: advance_spy.count >= 1)
 
-    # The lightweight step, not a re-publish — no full publish call. The
-    # store moves to the next waypoint right away (not only on the echo), so
-    # Next/Previous never step from a stale index.
+    # The lightweight step, no full publish. The store moves to the next waypoint right
+    # away (not only on the echo), so Next/Previous never step from a stale index.
     wait_until(lambda: active_of(runtime) == ("r1", "w2"))
     assert publish_spy.calls == []
 
@@ -248,11 +227,8 @@ def test_an_arrival_never_steers_on_to_a_point_on_land(harness: Callable) -> Non
 def test_an_advance_that_never_reached_signalk_is_logged_as_a_failure(
     harness: Callable, caplog
 ) -> None:
-    # #zsswlmpz. An arrival has no HTTP caller behind it, so this log line is
-    # the ONLY place a failed advance can show up — and it used to announce
-    # "advancing w1 toward w2" whether or not the PUT reached the box, which
-    # is how publishing could have been dead since #yprzuqtt with the log
-    # still reading like a healthy boat.
+    # An arrival has no HTTP caller, so the log is the only place a failed advance
+    # shows. It must not claim success when the PUT failed.
     runtime, service, watcher, publish_spy, advance_spy = harness()
     advance_spy.result = PublishResult("failed", "the SignalK server did not answer PUT")
     runtime.routes.set_active(ActiveLeg(route_id="r1", waypoint_id="w1"))
@@ -270,8 +246,8 @@ def test_an_advance_that_never_reached_signalk_is_logged_as_a_failure(
 
 
 def test_perpendicular_passed_triggers_the_advance_too(harness: Callable) -> None:
-    # Either notification is the arrival signal (module docstring) — the
-    # circle-OR-passing-line rule, now computed by SignalK.
+    # Either notification counts as an arrival (circle or passing line); SignalK
+    # computes both.
     runtime, service, watcher, publish_spy, advance_spy = harness()
     runtime.routes.set_active(ActiveLeg(route_id="r1", waypoint_id="w1"))
     watcher.start()
@@ -360,9 +336,8 @@ def test_advances_all_the_way_through_and_completes(harness: Callable) -> None:
 
 
 def test_ignores_an_arrival_notification_whose_course_disagrees(harness: Callable) -> None:
-    # A human GO'd to w1, but SignalK's actual course points somewhere else
-    # entirely (a second app took over). An arrival notification about THAT
-    # course must not advance (or clear) mivnav's leg.
+    # mivnav follows w1, but SignalK's course points somewhere else (a second app took
+    # over). An arrival about that course must not advance or clear mivnav's leg.
     runtime, service, watcher, publish_spy, advance_spy = harness()
     runtime.routes.set_active(ActiveLeg(route_id="r1", waypoint_id="w1"))
     watcher.start()
@@ -380,9 +355,8 @@ def test_arrival_with_nothing_followed_is_inert(harness: Callable) -> None:
     watcher.start()
     wait_until(lambda: service.subscribes >= 1)
 
-    # A course matching no known waypoint, so the (independent) adoption
-    # mechanism has nothing to adopt either — isolating this test to the
-    # arrival-reaction path's own "nothing followed" guard.
+    # A course matching no known waypoint, so there is nothing to adopt either; this
+    # isolates the arrival path's "nothing followed" guard.
     service.push(snap(next=(5.0, 5.0), arrival_circle=True))
     time.sleep(0.1)
     assert runtime.routes.active() is None
@@ -391,8 +365,8 @@ def test_arrival_with_nothing_followed_is_inert(harness: Callable) -> None:
 
 
 def test_arrival_fires_exactly_once_despite_a_burst(harness: Callable) -> None:
-    # The 5 Hz reality: many frames report the notification still active.
-    # Exactly one advance must result, not one per frame.
+    # At 5 Hz many frames report the notification still active; exactly one advance must
+    # result.
     runtime, service, watcher, publish_spy, advance_spy = harness()
     runtime.routes.set_active(ActiveLeg(route_id="r1", waypoint_id="w1"))
     watcher.start()
@@ -433,9 +407,8 @@ def test_course_sync_off_disables_both_adoption_and_arrival_reaction(harness: Ca
 
 
 def test_resubscribe_forgets_the_last_observed_arrival(harness: Callable) -> None:
-    # A rebuilt connection owes nothing to what the old one last reported —
-    # the same (still-active) notification, first seen again on the fresh
-    # subscription, must be treated as new, not silently ignored.
+    # After a rebuilt connection, the same still-active notification must be treated as
+    # new.
     runtime, service, watcher, publish_spy, advance_spy = harness()
     runtime.routes.set_active(ActiveLeg(route_id="r1", waypoint_id="w1"))
     watcher.start()
@@ -449,19 +422,17 @@ def test_resubscribe_forgets_the_last_observed_arrival(harness: Callable) -> Non
     wait_until(lambda: service.subscribes >= 2)
 
     # The still-active arrival, first seen on the fresh subscription (now
-    # reported against the leg the boat advanced to, as SignalK would).
+    # reported against the leg mivnav advanced to, as SignalK would).
     service.push(snap(next=(0.0, 0.010), prev=(0.0, 0.000), arrival_circle=True))
     wait_until(lambda: advance_spy.count == 2)
 
 
-# -- read side: the active leg follows SignalK too (#svotsyyy) --------------
+# -- read side: the active leg follows SignalK too --------------------------
 
 
 def test_adopts_an_externally_set_course_that_matches_a_known_waypoint(harness: Callable) -> None:
-    # Nothing followed locally, but SignalK already reports a course pointing
-    # at w2 — as if a second app (or pypilot itself) set it. mivnav adopts it
-    # as the active leg (a store write), and never publishes: SignalK already
-    # has this course.
+    # Nothing followed locally, but SignalK reports a course to w2, set by another app.
+    # mivnav adopts it as the active leg (a store write) and never publishes it.
     runtime, service, watcher, publish_spy, advance_spy = harness()
     watcher.start()
     wait_until(lambda: service.subscribes >= 1)
@@ -485,9 +456,8 @@ def test_a_course_matching_no_known_waypoint_adopts_nothing(harness: Callable) -
 
 
 def test_repeating_the_same_course_report_does_not_re_adopt(harness: Callable) -> None:
-    # Edge-triggered: a human then presses GO elsewhere; the SAME (unchanged)
-    # external report must not be re-applied over that decision on the next
-    # frame — it is not a new fact, so it must not act again.
+    # Edge-triggered: after a GO elsewhere, the same unchanged external report must not
+    # be applied over it on the next frame.
     runtime, service, watcher, publish_spy, advance_spy = harness()
     watcher.start()
     wait_until(lambda: service.subscribes >= 1)
@@ -508,16 +478,14 @@ def test_course_sync_off_restores_fully_manual_operation(harness: Callable) -> N
     watcher.start()
     wait_until(lambda: service.subscribes >= 1)
 
-    # An external course matching w2 must NOT be adopted with the override off.
+    # An external course matching w2 must not be adopted with the override off.
     service.push(snap(next=(0.0, 0.010)))
     time.sleep(0.1)
     assert runtime.routes.active() is None
 
 
 def test_resubscribe_forgets_the_last_observed_course(harness: Callable) -> None:
-    # A rebuilt connection owes nothing to what the old one last reported —
-    # the same report, first seen again on the fresh subscription, must be
-    # treated as a change (not silently ignored as "no update").
+    # After a rebuilt connection, the same report must be treated as a change.
     runtime, service, watcher, publish_spy, advance_spy = harness()
     watcher.start()
     wait_until(lambda: service.subscribes >= 1)
@@ -566,7 +534,7 @@ def test_the_advance_happens_off_the_listener_thread(harness: Callable) -> None:
     wait_until(lambda: service.subscribes >= 1)
 
     caller = threading.current_thread().name
-    service.push(snap(next=(0.0, 0.000), arrival_circle=True))  # the "listener" runs on THIS thread
+    service.push(snap(next=(0.0, 0.000), arrival_circle=True))  # the "listener" runs on this thread
     wait_until(lambda: advance_spy.count >= 1)
 
     assert advance_spy.threads == ["nav-watcher"]
@@ -610,42 +578,22 @@ def test_start_and_stop_are_clean_and_idempotent(harness: Callable) -> None:
     assert service.unsubscribes >= 1
 
 
-# -- runtime-isolation hole (ylotntqx) ---------------------------------------
+# -- runtime isolation -------------------------------------------------------
 #
-# Not a NavWatcher bug at all: mivnav.api.app._lifespan starts a NavWatcher
-# against `get_runtime()` directly whenever `app.dependency_overrides` has no
-# entry for it — which happens for real, under full-suite load, because
-# several fixtures' teardown does an unconditional
-# `app.dependency_overrides.pop(get_runtime, None)` (test_autopilot.py,
-# test_course.py, test_signalk_access.py, test_signalk_paths.py,
-# test_weather_render_routes.py) instead of restoring whatever was there
-# before (the pattern test_datasets_api.py's `dc` fixture already had to
-# adopt for the same reason — see its docstring, vyvqpxmn). That silently
-# strips the session's isolated `get_runtime` override for every later test,
-# and the next `with TestClient(app) as c:` anywhere falls back to a Runtime
-# built from the real $XDG_CONFIG_HOME — the developer's real
-# config/live SignalK connection. A NavWatcher started against
-# that real Runtime is a real background thread, named "nav-watcher" like
-# any other, that keeps calling whatever `watcher_module.publish_active_leg`
-# currently is — including a later, unrelated test's `monkeypatch`-installed
-# Spy — until its own `stop()` runs, which under load can itself time out
-# the 10s join and abandon the thread rather than kill it. That is the
-# leaked `ActiveLeg` this file's flake actually was.
+# mivnav.api.app._lifespan starts a NavWatcher on `get_runtime()` directly when
+# `app.dependency_overrides` has no entry for it, which happens if a fixture's teardown
+# pops the override instead of restoring it. A Runtime built from the real
+# $XDG_CONFIG_HOME would then run a real watcher thread that calls into later tests'
+# spies.
 
 
 def test_get_runtime_fallback_is_the_isolated_runtime_not_a_fresh_one(
     isolated_runtime, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The exact fallback app.py's lifespan uses (`get_runtime()`, called
-    directly, not through `app.dependency_overrides`) must return the
-    session's isolated Runtime, never build a fresh one from
-    `$XDG_CONFIG_HOME` — regardless of what any test's own override
-    bookkeeping did. Never points this at the developer's real
-    ~/.config/mivnav, even to prove the hole: XDG_CONFIG_HOME is
-    monkeypatched to an empty decoy directory first, so a failing run here
-    (if conftest's `_runtime` seeding is ever removed) is safe — it would
-    build a throwaway Runtime rooted at the decoy, not the real one.
-    """
+    """`get_runtime()`, called directly as app.py's lifespan does, must return the
+    session's isolated Runtime and never build one from `$XDG_CONFIG_HOME`. That
+    variable points at an empty decoy directory here, so a failing run can't touch the
+    developer's config. """
     decoy_home = tmp_path / "decoy-config-home"
     decoy_home.mkdir()
     monkeypatch.setenv("XDG_CONFIG_HOME", str(decoy_home))

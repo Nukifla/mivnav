@@ -1,19 +1,12 @@
-// A runnable demo of the mivnav routing artifact pipeline built up over
-// this session's Phase 0-4 work: decode a real chart cell, build the
-// persisted-artifact-shaped topology (region field -> bands -> components
-// -> portals -> shortcuts), run the topology search between two real
-// points, extract a corridor around it, then hand that corridor's cells
-// to the EXISTING routing::artifact fine search (reused unmodified) for
-// an actual, exact-verified route.
+// Demo of the routing artifact pipeline: decode a chart cell, build its topology (region
+// field, bands, components, portals, shortcuts), search it between two points, extract a
+// corridor, then run the `routing::artifact` fine search for a verified route.
 //
 //   cargo run --example mivnav_route --features pyo3
 //   cargo run --example mivnav_route --features pyo3 -- <lon1> <lat1> <lon2> <lat2> [required_depth_m]
 //
-// With no arguments, routes CHANNEL_NORTH -> CHANNEL_SOUTH on the real
-// DE6OSTIM.S57 fixture cell (see backend/data/fnc/SOURCE.txt) at 1.0m
-// required depth — the same real channel
-// chartcore/tests/routing_artifact_de6ostim.rs and
-// chartcore/tests/mivnav_query_de6ostim.rs already prove is navigable.
+// With no arguments it routes CHANNEL_NORTH -> CHANNEL_SOUTH on the DE6OSTIM.S57 fixture
+// (see backend/data/fnc/SOURCE.txt) at 1.0 m required depth.
 
 use std::path::PathBuf;
 
@@ -120,10 +113,8 @@ fn main() {
         }
     }
 
-    // ---- Fine search: the EXISTING routing::artifact algorithm, reused
-    // unmodified, over the one decoded cell this demo has on hand (a
-    // real deployment would fetch only cells intersecting the corridor
-    // above from its own chart-set store).
+    // ---- Fine search: `routing::artifact` over the one decoded cell. A real caller
+    // would run it on its own chart-set store.
     println!();
     let params = ArtifactParams {
         required_depth_m,

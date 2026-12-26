@@ -1,19 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Commanding SignalK's anchoralarm plugin. The plugin is the anchor watcher
-(anchor.md Q1); this is only the write half — the read half rides the delta
-stream (:mod:`mivnav.signalk.anchor`).
+"""Commanding SignalK's anchoralarm plugin. The plugin is the anchor watcher; this
+is only the write half, the read half rides the delta stream
+(:mod:`mivnav.signalk.anchor`).
 
-Everything goes through the SignalK anchor PATHS — the plugin's PUT handlers
-on ``navigation.anchor.position`` / ``maxRadius``, which take a read/write
-device token. NOT the plugin's own REST (``dropAnchor``, ``setRadius``,
-``getTrack``): signalk-server makes every plugin route admin-only unless the
-plugin opts it down (``router.access(...)``), anchoralarm 2.0.1 does not,
-and mivnav's device token is (rightly) not an admin. Measured on the boat:
-``getTrack`` with our token is refused. So the two things that REST did for
-us are done here instead, with the plugin's own arithmetic
-(``computeBowLocation``, ``setRadius``): :func:`bow_point` and
-:func:`radius_from_here`. Sibling of :mod:`mivnav.features.route.client`,
-same one-attempt posture.
+Everything goes through the plugin's PUT handlers on ``navigation.anchor.position``
+/ ``maxRadius``, which take a read/write token. Its own REST routes (``dropAnchor``,
+``setRadius``, ``getTrack``) need an admin token, so what they compute is done here,
+with the plugin's own arithmetic (``computeBowLocation``, ``setRadius``):
+:func:`bow_point` and :func:`radius_from_here`.
 """
 
 from __future__ import annotations
@@ -30,9 +24,9 @@ log = logging.getLogger(__name__)
 #: human is holding the button.
 REQUEST_TIMEOUT = 4.0
 
-#: Swing room "radius from here" adds on top of the measured distance (and
-#: the plugin's fudge factor, 0 on the boat): set right after backing down,
-#: the distance alone would alarm on the first gust.
+#: Swing room "radius from here" adds on top of the measured distance and the
+#: plugin's fudge factor: set right after backing down, the distance alone would
+#: alarm on the first gust.
 FROM_HERE_MARGIN_M = 10.0
 
 _EARTH_R = 6_371_000.0
@@ -123,15 +117,14 @@ class AnchorClient:
         self, lat: float, lng: float, radius_m: float | None, depth_m: float | None = None
     ) -> None:
         """Put the anchor down (or move it) at ``lat``/``lng``, watching at
-        ``radius_m``. Radius FIRST: a position PUT starts watching with
-        whatever radius the plugin last persisted (``putPosition``) —
-        measured on the boat as a 49.79 m leftover from an earlier session.
-        ``None`` marks the anchor WITHOUT watching (Freeboard's "let out
-        rode"): the plugin's ``putRadius`` takes ``null``, and
-        ``putPosition`` only starts watching ``if (state.radius)``; a later
-        :meth:`set_radius` arms it.
-        ``depth_m`` rides as a negative ``altitude``, as the plugin's own
-        drop records it."""
+        ``radius_m``. Radius first: a position PUT starts watching with whatever
+        radius the plugin last persisted.
+
+        ``None`` marks the anchor without watching: ``putRadius`` takes ``null``,
+        and ``putPosition`` only starts watching ``if (state.radius)``; a later
+        :meth:`set_radius` arms it. ``depth_m`` rides as a negative ``altitude``, as
+        the plugin's own drop records it.
+        """
         self._put("navigation/anchor/maxRadius", radius_m)
         position: dict[str, float] = {"latitude": lat, "longitude": lng}
         if depth_m is not None:
@@ -144,9 +137,9 @@ class AnchorClient:
         self._put("navigation/anchor/position", None)
 
     def acknowledge(self, notification_id: str) -> None:
-        """Acknowledge on the SERVER, for every display at once (anchor.md
-        Q5): SignalK drops ``sound`` from the alarm's method, so each client
-        that follows it goes quiet; a later state change re-arms it."""
+        """Acknowledge on the server, for every display at once: SignalK drops
+        ``sound`` from the alarm's method; a later state change re-arms it.
+        """
         if not self._notifications_url:
             raise AnchorUnavailable(_DISABLED)
         self._send("POST", f"{self._notifications_url}/{notification_id}/acknowledge", {})
@@ -166,9 +159,9 @@ class AnchorClient:
         except httpx.HTTPError as e:
             raise AnchorUnreachable(f"the SignalK server at {url} did not answer: {e}") from e
 
-        # The body's verdict first: a SignalK PUT answers a handler's
-        # refusal with `state: FAILED`, sometimes under a 200 or a 403.
-        # Passed on as 409 so no client reads it as "your token is wrong".
+        # The body's verdict first: a SignalK PUT answers a handler's refusal with
+        # `state: FAILED`, sometimes under a 200 or a 403. Passed on as 409 so no
+        # client reads it as "your token is wrong".
         payload = _json(response)
         message = payload.get("message") if payload else None
         if payload and payload.get("state") == "FAILED":

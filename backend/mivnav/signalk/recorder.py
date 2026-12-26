@@ -7,8 +7,8 @@ Lives on the ``Runtime``, not on the service: adding a dashboard value edits
 the SignalK config, which rebuilds the service, and must not cost the hour.
 Hence its own lock — for a moment the old and the new service both feed it.
 
-A value counts once per REPORT (its arrival stamp changed), never because it
-is still the latest one: that is what keeps a dead sensor out.
+A value counts once per report (its arrival stamp changed), never because it is
+still the latest one: that is what keeps a dead sensor out.
 """
 
 from __future__ import annotations

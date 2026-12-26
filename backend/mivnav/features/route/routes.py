@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""/routes — the boat's sailing routes and the leg it is following, and the
-``FEATURE`` registration. See docs/architecture/routes-api-design.md for
-the naming, SignalK-storage, PUT-vs-PATCH and concurrency rationale.
+"""/routes — the boat's sailing routes and the leg it is following, and the ``FEATURE``
+registration.
 
 ::
 
@@ -62,10 +61,8 @@ def _etag(route: Route) -> str:
 
 @router.get("")
 def list_routes(runtime: Runtime = Depends(get_runtime)) -> dict:
-    """Every route and the active leg, from one consistent snapshot — a
-    client must never be handed an active leg pointing into a route list it
-    was not shown alongside. Unlike a save, a read does not refuse when
-    SignalK is unreachable: it serves the in-memory mirror, stale: true.
+    """Every route and the active leg, from one consistent snapshot. When SignalK is
+    unreachable this serves the last known routes, with ``stale: true``.
     """
     stale = False
     before = runtime.routes.active()
@@ -91,14 +88,12 @@ def put_active(
     active: ActiveLeg | None = Body(default=None),
     runtime: Runtime = Depends(get_runtime),
 ) -> dict:
-    """Press GO on a waypoint, or send ``null`` to stop following.
+    """Press GO on a waypoint, or send ``null`` to stop following. The new leg is
+    published to SignalK, which the autopilot follows; ``publish`` in the answer
+    says whether that worked.
 
-    Nothing here advances the leg, and nothing else may on its own say-so
-    (invariant #8). See docs/architecture/routes-api-design.md for the
-    single-publish-to-SignalK rationale (autopilot hands-off steering).
-
-    A waypoint the boat cannot be steered to (:meth:`Route.steerable`) is
-    answered with the nearest one along the route that it can.
+    A waypoint the boat cannot be steered to (on land) is answered with the nearest
+    one along the route that it can.
     """
     route = runtime.routes.get(active.route_id) if active else None
     if active and route:
@@ -109,9 +104,9 @@ def put_active(
     except RouteError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     published = publish_active_leg(runtime, settled)
-    # `publish` is additive: the store write above stands either way, but a
-    # client must be able to tell the helm that SignalK (so the autopilot)
-    # was NOT told — outcome "failed".
+    # `publish` is additive: the store write above stands either way, but a client
+    # must be able to say that SignalK, and so the autopilot, was not told (outcome
+    # "failed").
     return {
         "active": settled.model_dump(mode="json") if settled else None,
         "publish": {"outcome": published.outcome, "detail": published.detail},
@@ -160,10 +155,9 @@ def put_route(
 ) -> dict:
     """Save a route under ``route_id``, creating or replacing it.
 
-    The id is the client's to mint (a uuid); PUT is idempotent so a retry on
-    the boat's flaky wifi cannot leave two copies behind. ``rev``/``updated``
-    in the body are ignored. If the boat is following this route, the edit
-    is re-published to SignalK — see docs/architecture/routes-api-design.md.
+    The client makes the id (a uuid), so a retry cannot leave two copies.
+    ``rev``/``updated`` in the body are ignored. If the boat is following this
+    route, the edit is published to SignalK too.
     """
     before = runtime.routes.active()
     try:
@@ -180,9 +174,8 @@ def put_route(
         target = ActiveLeg(route_id=route.id, waypoint_id=route.steer_target(active.waypoint_id))
         if target != active and runtime.routes.replace_active(active, target):
             active = target
-        # Belt-and-braces over publish_active_leg's own swallowing (now total
-        # as of #zsswlmpz) — kept as the guard that caught the
-        # non-CourseError escape #zsswlmpz found.
+        # publish_active_leg already swallows its failures; this also covers an
+        # unexpected one.
         try:
             publish_active_leg(runtime, active)
         except Exception:  # noqa: BLE001 — a save must never fail on its side effect
@@ -199,8 +192,9 @@ def delete_route(
     if_match: str | None = Header(default=None, alias="If-Match"),
     runtime: Runtime = Depends(get_runtime),
 ) -> Response:
-    """Delete a route. If the boat was following it, it stops following
-    it — see RouteStore._settle_active — and SignalK's course is cleared."""
+    """Delete a route. If the boat was following it, following stops and SignalK's
+    course is cleared.
+    """
     before = runtime.routes.active()
     try:
         deleted = runtime.routes.delete(route_id, if_match=_parse_if_match(if_match))

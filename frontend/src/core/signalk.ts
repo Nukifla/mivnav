@@ -1,10 +1,9 @@
-// Live boat data, from the backend's SignalK proxy. The browser no longer
-// speaks to SignalK directly — the boat's server holds the one upstream
-// connection and every device subscribes to that, so this is a client of
-// *our* backend. The wire is a whole normalized snapshot, sent only when
+// Live boat data, from the backend's SignalK proxy. The server holds the one
+// upstream connection and every device subscribes to that, so this is a client
+// of our own backend. The wire is a whole normalized snapshot, sent only when
 // something changed; delta/staleness rules are settled server-side. The socket
 // and all the parsing and comparing run in a worker (live/); this file turns
-// what it says has changed into signals. See docs/architecture/signalk-client.md.
+// what it says has changed into signals.
 
 import { batch, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
 import { markBuddy, vesselsFromSignalK, type AisVessel } from "./info/vessel";
@@ -26,46 +25,46 @@ export interface Vessel {
   cogDeg?: number;
   /** Speed over ground, m/s. */
   sogMs?: number;
-  /** Depth below the transducer, metres — the RAW echo, the only depth every
-   * install has. NOT the water under the keel, NOT a charted sounding — it
-   * OVERSTATES by the transducer's own depth. See
-   * docs/architecture/signalk-client.md before comparing to `safetyContour`. */
+  /**
+   * Depth below the transducer, metres — the raw echo, the only depth every
+   * install has. Not the water under the keel, not a charted sounding — it
+   * overstates by the transducer's own depth.
+   */
   depthBelowTransducerM?: number;
   /** Depth below the surface, metres — same echo with the boat's configured
    * transducer offset added by its own SignalK server, so this is the one
    * comparable to a charted sounding. Absent when no offset is configured;
    * the backend never synthesizes it from `depthBelowTransducerM`. */
   depthBelowSurfaceM?: number;
-  /** Water under the KEEL, metres — a clearance, not a depth, as the boat's
+  /** Water under the keel, metres — a clearance, not a depth, as the boat's
    * own SignalK computes it from its configured offsets. Absent unless set up. */
   depthBelowKeelM?: number;
   /** Apparent wind speed, m/s — SignalK `environment.wind.speedApparent`. */
   awsMs?: number;
-  /** Apparent wind angle, degrees, −180…+180, NEGATIVE TO PORT (SignalK's sign). */
+  /** Apparent wind angle, degrees, −180…+180, negative to port (SignalK's sign). */
   awaDeg?: number;
-  /** True wind speed, m/s, through the WATER — pairs with `twaDeg`. Often
+  /** True wind speed, m/s, through the water — pairs with `twaDeg`. Often
    * plugin-derived from the apparent pair, so it can go stale while `awsMs`
    * stays live — see `stale`. */
   twsMs?: number;
   /** True wind angle, degrees, −180…+180, negative to port. Through the water. */
   twaDeg?: number;
   /**
-   * ⚠️ HOW OLD THE GUARDED SENSORS ARE. `{wireField: ageSeconds}`, only the
-   * fields stale RIGHT NOW. Computed by the backend against its own clock —
-   * do NOT recompute here or use `Date.parse` (no shared clock at sea; a
-   * fast tablet's clock would silently DISARM the depth guard, invariant
-   * #6). Meaningful ONLY while `status() === "connected"`. See
-   * docs/architecture/signalk-client.md.
+   * How old the guarded sensors are: `{wireField: ageSeconds}`, only the fields
+   * stale right now. Computed by the backend against its own clock; do not
+   * recompute here or use `Date.parse` (no shared clock at sea; a fast tablet's
+   * clock would silently disarm the depth guard). Meaningful only while
+   * `status() === "connected"`.
    */
   stale?: Record<string, number>;
   name?: string;
-  /** The station's MMSI, as a STRING because the leading digits carry the
+  /** The station's MMSI, as a string because the leading digits carry the
    * grammar (a coast station's `00…`, an AtoN's `99…`; see `mmsi.ts`), used by
    * the MMSI-kind detection in `layers/aisSymbols.ts`. Absent on a
    * position-only report, an ordinary AIS state. */
   mmsi?: string;
   /** The fix's own timestamp, ISO 8601 (SignalK `navigation.datetime`). Use
-   * as a CHANGE DETECTOR, never a clock — comparing to `Date.now()` compares
+   * as a change detector, never a clock — comparing to `Date.now()` compares
    * the GPS's clock to the browser's (no NTP at sea). `chrome/core.ts`'s
    * `fixAge` is the one consumer. Absent on plenty of vessels. */
   positionAtIso?: string;
@@ -99,14 +98,13 @@ export interface BuddyMark {
 
 /**
  * The boat's autopilot, folded server-side from `steering.*` deltas. Read-only
- * here — a DISPLAY surface, not where commands go (see `core/autopilot.ts`).
+ * here; commands go through `core/autopilot.ts`.
  *
- * ⚠️ OMIT-WHEN-ABSENT, NEVER DEFAULTED: every field stays `undefined` until
- * the pilot has said so — `engaged` absent is UNKNOWN, not `false`.
+ * Omitted when absent, never defaulted: every field stays `undefined` until the
+ * pilot has said so, so an absent `engaged` is unknown, not `false`.
  *
- * ⚠️ NO TTL: the only liveness signal is `status`; when it's not
- * `"connected"` this must render UNKNOWN/link-lost, never a live engaged
- * pilot — enforced by consumers. See docs/architecture/signalk-client.md.
+ * No TTL: the only liveness signal is `status`; when it's not `"connected"`
+ * consumers must render unknown/link-lost, never a live engaged pilot.
  */
 export interface Autopilot {
   /** The pilot's own state vocabulary ("enabled"/"auto"/"standby"/"wind"…). Never remapped. */
@@ -116,7 +114,7 @@ export interface Autopilot {
   /** Is it actually steering. Absent = unknown; do not read absence as `false`. */
   engaged?: boolean;
   /**
-   * The commanded target, DEGREES. Not necessarily a heading: its meaning
+   * The commanded target, degrees. Not necessarily a heading: its meaning
    * depends on `mode` (a compass bearing in compass/gps/nav, a wind angle in
    * wind). See the backend module docstring.
    */
@@ -130,16 +128,14 @@ export interface Autopilot {
 }
 
 /**
- * The boat's active steering target, folded server-side from the v2 Course
- * API's delta mirror. Makes the yellow steering cue trustworthy: it's the
- * SAME object `mivnav.features.route.client` writes to, so it reads back
- * "what SignalK reports as active" — set by mivnav, another cockpit screen,
- * or pypilot — rather than mivnav's own local active-leg state.
+ * The active steering target, folded server-side from the v2 Course API's delta
+ * mirror. It's the same object `mivnav.features.route.client` writes to, so it
+ * reads back what SignalK reports as active, whether set by mivnav or another
+ * cockpit screen.
  *
- * ⚠️ OMIT-WHEN-ABSENT, like `Autopilot`. `nextLat`/`nextLng` are required to
+ * Omitted when absent, like `Autopilot`. `nextLat`/`nextLng` are required to
  * draw; `prevLat`/`prevLng` are preferred as the line's start when present,
- * with `signalk.self()` as fallback (`route/index.ts`'s `targetLine`). See
- * docs/architecture/signalk-client.md.
+ * with `signalk.self()` as fallback (`route/index.ts`'s `targetLine`).
  */
 export interface Course {
   /** The active course's destination waypoint, degrees. Absent until heard. */
@@ -151,14 +147,14 @@ export interface Course {
 }
 
 /**
- * The anchor watch as SignalK's anchoralarm plugin reports it — the plugin is
- * the watcher, mivnav only shows and commands it (anchor.md). Folded
- * server-side from the PLUGIN'S OWN updates only (`mivnav.signalk.anchor`:
- * the N2K emitter writes a stale echo of the alarm onto the same path).
+ * The anchor watch as SignalK's anchoralarm plugin reports it: the plugin is
+ * the watcher, mivnav only shows and commands it. Folded server-side from the
+ * plugin's own updates only (`mivnav.signalk.anchor`: the N2K emitter writes a
+ * stale echo of the alarm onto the same path).
  *
- * `null` from `SignalKState.anchor` = no plugin (not installed, switched
- * off, or SignalK off). Present without `lat`/`lng` = anchor up.
- * OMIT-WHEN-ABSENT, like `Course`.
+ * `null` from `SignalKState.anchor` = no plugin (not installed, switched off,
+ * or SignalK off). Present without `lat`/`lng` = anchor up. Omitted when
+ * absent, like `Course`.
  */
 export interface Anchor {
   lat?: number;
@@ -182,7 +178,7 @@ export interface AnchorAlarm {
   message?: string;
   /** Notifications-API id — what a server-side ACK names. */
   id?: string;
-  /** Does SignalK want this to make noise NOW. The server drops it on ACK
+  /** Does SignalK want this to make noise now. The server drops it on ACK
    * (an acknowledged emergency stays visible, goes quiet everywhere). */
   sound: boolean;
   acknowledged?: boolean;
@@ -190,16 +186,16 @@ export interface AnchorAlarm {
 }
 
 /**
- * The server's collision assessment (`mivnav.collision.assess`), recomputed
- * on every snapshot from the same vessels this client sees — THE alarm's
- * source: the server also raises it on SignalK, so a screen, the MFD and KIP
- * agree (docs/architecture/cpa-backend.md). The chart's per-target colouring
- * runs `cpa.ts` locally with the same boat-wide thresholds (`collisionSettings`).
+ * The server's collision assessment (`mivnav.collision.assess`), recomputed on
+ * every snapshot from the same vessels this client sees — the alarm's source:
+ * the server also raises it on SignalK, so a screen, the MFD and KIP agree. The
+ * chart's per-target colouring runs `cpa.ts` locally with the same thresholds
+ * (`collisionSettings`).
  *
  * `null` from `SignalKState.collision` = no own fix, or nothing computable.
  */
 export interface Collision {
-  /** The ONE target the CPA tile is about: the worst computable — green
+  /** The one target the CPA tile is about: the worst computable — green
    * included, so the tile shows the closest pass even when it is safe. */
   threat: CollisionThreat;
   /** Every red/yellow target, by id — what is raised on SignalK. */
@@ -220,7 +216,7 @@ export interface CollisionThreat {
 }
 
 /**
- * One of OUR collision notifications as SignalK holds it right now — the
+ * One of our collision notifications as SignalK holds it right now — the
  * echo of what `mivnav.collision.publisher` raised, with the
  * Notifications-API `id` the server added (`mivnav.collision.notices`).
  * Same shape and meaning as `AnchorAlarm`, plus SignalK's silence: muted
@@ -260,7 +256,7 @@ export type MobNotice = AnchorAlarm & {
  * own immediate silence before the server's echo lands. */
 export const COLLISION_MUTE_S = 120;
 
-/** Acknowledge the collision alarm on the SignalK SERVER (backend
+/** Acknowledge the collision alarm on the SignalK server (backend
  * `POST /signalk/collision/ack`), so every display and the MFD go quiet. Takes
  * the ids the user saw. Resolves `false` on any failure, never rejects — the
  * local ack has already hidden the strip on this screen. */
@@ -268,7 +264,7 @@ export function acknowledgeCollision(ids: string[]): Promise<boolean> {
   return collisionAction("ack", ids);
 }
 
-/** Silence the collision alarm on the SignalK SERVER for `COLLISION_MUTE_S`
+/** Silence the collision alarm on the SignalK server for `COLLISION_MUTE_S`
  * (backend `POST /signalk/collision/silence`): the sound stops on every
  * display, the alarm stays up. Same contract as `acknowledgeCollision`. */
 export function silenceCollision(ids: string[]): Promise<boolean> {
@@ -290,11 +286,11 @@ async function collisionAction(action: "ack" | "silence", ids: string[]): Promis
 }
 
 /**
- * One user-chosen SignalK path, passed through RAW for a dashboard widget —
- * beyond the curated set (a battery voltage, a tank level). `value` is
- * whatever the bus reported, NOT converted to plotter units; `units` is
- * SignalK's own meta string when sent; `age` (seconds) is present ONLY when
- * stale, bucketed like `Vessel.stale` — see docs/architecture/signalk-client.md.
+ * One user-chosen SignalK path, passed through raw for a dashboard widget —
+ * beyond the curated set (a battery voltage, a tank level). `value` is whatever
+ * the bus reported, not converted to plotter units; `units` is SignalK's own
+ * meta string when sent; `age` (seconds) is present only when stale, bucketed
+ * like `Vessel.stale`.
  */
 export interface PathValue {
   value: unknown;
@@ -303,11 +299,11 @@ export interface PathValue {
 }
 
 /**
- * One enumerable SignalK path, for the dashboard's add-widget combo box
- * (`GET /api/signalk/paths`). The backend flattens the boat's SignalK REST
- * tree to these — every leaf that carries a value, with its `meta.units` when
- * the box published one. Distinct from the LIVE `paths` snapshot above, which
- * only carries the already-subscribed user paths.
+ * One enumerable SignalK path, for the dashboard's add-widget combo box (`GET
+ * /api/signalk/paths`). The backend flattens the boat's SignalK REST tree to
+ * these — every leaf that carries a value, with its `meta.units` when SignalK
+ * published one. Distinct from the live `paths` snapshot above, which only
+ * carries the already-subscribed user paths.
  */
 export interface SkPath {
   path: string;
@@ -315,9 +311,9 @@ export interface SkPath {
 }
 
 /**
- * Enumerate the boat's SignalK paths for the widget picker. Resolves to `[]`
- * — never rejects — when SignalK is off, unreachable, or the request fails:
- * the picker still works (freeform typing), it just has nothing to suggest.
+ * List the SignalK paths for the widget picker. Resolves to `[]` — never
+ * rejects — when SignalK is off, unreachable, or the request fails: the picker
+ * still works (freeform typing), it just has nothing to suggest.
  */
 export async function fetchSignalKPaths(): Promise<SkPath[]> {
   try {
@@ -345,7 +341,7 @@ export function enumerateSignalKPaths(): Promise<SkPath[]> {
 const [listedUnits, setListedUnits] = createSignal<Record<string, string>>({});
 
 /**
- * A path's `meta.units` from the path LIST, reactively (undefined until it
+ * A path's `meta.units` from the path list, reactively (undefined until it
  * loads). The live `paths` snapshot only has units when SignalK sent the
  * path's meta delta after the backend subscribed to it — meta goes out about
  * once, at connect, so a widget added later typically never gets one and
@@ -356,7 +352,7 @@ export function listedUnitsFor(path: string): string | undefined {
   return listedUnits()[path];
 }
 
-/** The backend's view of the boat's SignalK box: absent, dialling, live. */
+/** The backend's view of SignalK: absent, dialling, live. */
 export type SignalKStatus = "off" | "connecting" | "connected";
 
 export interface SignalKState {
@@ -368,7 +364,7 @@ export interface SignalKState {
   /** `null` until any `steering.*` path has arrived — see `Autopilot`. */
   autopilot: Accessor<Autopilot | null>;
   /** `null` until any `navigation.course*` path has arrived — see `Course`,
-   * the TRUTH the yellow steering cue renders from. */
+   * the truth the yellow steering cue renders from. */
   course: Accessor<Course | null>;
   /** Raw values of the user-chosen dashboard paths, keyed by path. `{}` when
    * none is configured/reported yet. See `PathValue`. */
@@ -380,18 +376,22 @@ export interface SignalKState {
   /** Our collision notifications on SignalK, by target id — `{}` while none
    * is active (or nothing is published). See `CollisionNotice`. */
   collisionNotices: Accessor<Record<string, CollisionNotice>>;
-  /** The boat's collision settings (thresholds, off/show/tell, sound) as the
-   * server runs them — `DEFAULT_COLLISION_SETTINGS` until a snapshot says. */
+  /**
+   * The collision settings (thresholds, off/show/tell, sound) as the server
+   * runs them: `DEFAULT_COLLISION_SETTINGS` until a snapshot says.
+   */
   collisionSettings: Accessor<CollisionSettings>;
-  /** The server says the own ship has sent no position for the boat's
-   * `gnssSettings.delay_s` while SignalK is connected (`mivnav.gnss`) —
-   * the GNSS-lost alarm, already debounced on the server. */
+  /**
+   * The server says the own ship has sent no position for
+   * `gnssSettings.delay_s` while SignalK is connected (`mivnav.gnss`) — the
+   * GNSS-lost alarm, already debounced on the server.
+   */
   fixLost: Accessor<boolean>;
   /** The server's own-fix age (bucketed, ≥ 10 s), absent while fresh. */
   fixAge: Accessor<number | null>;
-  /** The boat's GNSS/connection alarm settings — the last ones heard. */
+  /** The GNSS/connection alarm settings, the last ones heard. */
   gnssSettings: Accessor<GnssSettings>;
-  /** Since when (`Date.now()` ms) this screen has NOT been hearing the
+  /** Since when (`Date.now()` ms) this screen has not been hearing the
    * mivnav server — socket closed, or a liveness ping unanswered; `null`
    * while it is. The server-unreachable alarm's input; it can only be
    * detected here, and can only be raised here. */
@@ -400,18 +400,16 @@ export interface SignalKState {
   shallow: Accessor<Shallow | null>;
   /** Our shallow-water notification on SignalK, or null while none is active. */
   shallowNotice: Accessor<ShallowNotice | null>;
-  /** The boat's shallow-alarm settings as the server runs them. */
+  /** The shallow-alarm settings as the server runs them. */
   shallowSettings: Accessor<ShallowSettings>;
   /** The active MOB mark — `null` while none is up. See `MobMark`. */
   mob: Accessor<MobMark | null>;
   /** `notifications.mob` on SignalK — `null` while none is active. */
   mobNotice: Accessor<MobNotice | null>;
   /**
-   * The ONE derived vessel list — own ship first, then every AIS target
-   * (`vesselsFromSignalK`). Derived once here as a memo over `self`/`targets`
-   * so the chart overlay and the info panel read the SAME list rather than
-   * each re-deriving it — which is what let the panel and the chart disagree
-   * (bug C2). See docs/architecture/signalk-client.md.
+   * The one derived vessel list: own ship first, then every AIS target
+   * (`vesselsFromSignalK`). A memo over `self`/`targets`, so the chart overlay
+   * and the info panel read the same list and can't disagree.
    */
   vessels: Accessor<AisVessel[]>;
   /** Which MMSIs are buddies, with what the skipper wrote about each: stamps
@@ -449,7 +447,7 @@ const fine = new WeakMap<Accessor<unknown>, Fine>();
 
 /**
  * One field of the own vessel. `signalk.self()?.sogMs` runs its reader again
- * whenever ANYTHING about the boat changes, up to 5 times a second; this only
+ * whenever anything about the boat changes, up to 5 times a second; this only
  * when `sogMs` does. Prefer it in anything that draws. With a hand-made state
  * (tests) it simply reads `self()`.
  */
@@ -498,7 +496,7 @@ export function createSignalK(options: SignalKOptions = {}): SignalKState {
   const clock = options.now ?? (() => Date.now());
 
   // The picture as this thread has it. Unchanged parts and vessels stay the
-  // SAME objects from one message to the next, so plain identity is the only
+  // same objects from one message to the next, so plain identity is the only
   // comparison any signal below needs.
   let live = EMPTY;
   const p = live.parts;
@@ -537,7 +535,7 @@ export function createSignalK(options: SignalKOptions = {}): SignalKState {
   const showLink = () => setLinkDownSince(engineDown ?? workerSilent);
 
   // The single derivation of the vessel set (see `SignalKState.vessels`), so
-  // every reader gets the SAME records. One per target, made only when that
+  // every reader gets the same records. One per target, made only when that
   // target changed. `receivedAtMs` is local browser time on both ends, never
   // the fix's own `positionAtIso` — same reasoning as `createFixAge`.
   const records = new WeakMap<Row, AisVessel>();
@@ -627,7 +625,7 @@ export function createSignalK(options: SignalKOptions = {}): SignalKState {
     lost: (at) => {
       engineDown ??= at;
       workerSilent = null;
-      // As for a closed socket: the boat's status is unknown now.
+      // As for a closed socket: SignalK's status is unknown now.
       show({ ...live, parts: { ...live.parts, status: "connecting" } });
     },
   });

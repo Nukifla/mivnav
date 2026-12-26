@@ -1,12 +1,9 @@
 // Label placement a few ms at a time while the chart moves.
-//
-// `fadeDuration: 0` (MapView: no symbol crossfade) also makes MapLibre redo
-// ALL label placement in EVERY frame, in one go: it was 38 % of the render
-// time of a flick. With any other duration it works in 2 ms slices and rests
-// between rounds. So placement is told of a fade too short to see.
-//
-// Not public API; if it moves, nothing is changed. See
-// docs/architecture/smooth-map.md.
+// `fadeDuration: 0` (MapView: no symbol crossfade) also makes MapLibre redo all
+// label placement in every frame, in one go: 38 % of the render time of a
+// flick. With any other duration it works in 2 ms slices and rests between
+// rounds, so placement is told of a fade too short to see.
+// Uses MapLibre internals; without them nothing is changed.
 
 import type { Map as MLMap } from "maplibre-gl";
 

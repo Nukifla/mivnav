@@ -1,10 +1,11 @@
-// Shared id-derivation for client-side synthetic ids (DatasetList.tsx dataset
-// ids, and Region ids per settings task uxzqvqpv). One slug rule so both agree
-// with the backend's identical `[A-Za-z0-9._-]+` regex (config/model.py's
-// `_DATASET_ID_OK`/`_REGION_ID_OK`).
+// Shared id-derivation for client-side synthetic ids (dataset ids and region
+// ids). One slug rule so both agree with the backend's identical
+// `[A-Za-z0-9._-]+` regex (config/model.py's `_DATASET_ID_OK`/`_REGION_ID_OK`).
 
-/** A safe id candidate from a sailor-typed Name. Create-time derivation only —
- * the backend's own regex validator is still the real safety net. */
+/**
+ * A safe id candidate from a sailor-typed Name. Create-time derivation only —
+ * the backend's own regex validates it.
+ */
 // Combining diacritical marks (U+0300-U+036F) left behind by NFKD folding.
 const COMBINING_MARKS = /[̀-ͯ]/g;
 

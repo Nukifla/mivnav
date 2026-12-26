@@ -1,6 +1,5 @@
-// The one line MapView needs: bind info-at-point to a live map. Glue only —
-// see docs/architecture/info-attach.md for why it lives outside `wireMap`
-// and how it hosts its own DOM subtree.
+// Binds info-at-point to a live map: the click probe, the panel, the marker and
+// the highlight.
 
 import { createEffect, onCleanup, type Accessor } from "solid-js";
 import { rideCover } from "../shell/geometry";
@@ -27,61 +26,73 @@ import type { InfoAction, InfoPoint, InfoProvider, InfoQuery } from "./types";
 import { createVesselInfoProvider } from "./vesselProvider";
 
 /**
- * Default tap tolerance, screen pixels — a depth contour is a 1px line and a
- * bare point object a 3px circle, so a finger needs slack a mouse won't
- * notice. `opts.tapRadius` overrides it as a plain number — this module
- * deliberately does not learn what a "density" is, only a radius.
+ * Default tap tolerance in screen pixels: a depth contour is a 1px line and a
+ * bare point object a 3px circle, so a finger needs slack. `opts.tapRadius`
+ * overrides it.
  */
 const TAP_RADIUS = 8;
 
 export interface InfoAttachOptions {
   settings: Accessor<ChartSettings>;
-  /** The installed chart sets, so the panel can name the one a feature is from. */
+  /**
+   * The installed chart sets, so the panel can name the one a feature is from.
+   */
   sets?: Accessor<readonly ChartSet[]>;
-  /** Live vessels. Given one, AIS targets and own ship answer taps alongside
-   * the chart; omitted, they simply are not a source. */
+  /**
+   * Live vessels. Given one, AIS targets and own ship answer taps alongside the
+   * chart.
+   */
   signalk?: SignalKState;
   /** Sources beyond the chart and the vessels, in ask order (e.g. POIs). */
   providers?: readonly InfoProvider[];
-  /** Tap tolerance in screen pixels, read live. Defaults to `TAP_RADIUS`; the
-   * growth at `helm` is `chrome/modes.ts`'s decision, not this module's. */
+  /**
+   * Tap tolerance in screen pixels, read live. Defaults to `TAP_RADIUS`;
+   * `chrome/modes.ts` decides when it grows.
+   */
   tapRadius?: Accessor<number>;
   /**
-   * **A mode owns the chart click** (invariant #9). Called first; returning
-   * true consumes the click and skips the probe. Absent → always a probe.
-   * App.tsx passes `modes.handleClick` (`ModeClick` is structurally this).
+   * A mode owns the chart click. Called first; returning true consumes the
+   * click and skips the probe. Absent → always a probe. App.tsx passes
+   * `modes.handleClick` (`ModeClick` is structurally this).
    */
   onClick?: (query: InfoQuery) => boolean;
   /**
-   * Is a chart mode active? (invariant #9: the subject surface and a mode
-   * share one place.) A mode entered from the rail skips `onClick`, so an
-   * already-open panel is dismissed here instead. Does not reopen on exit.
+   * Is a chart mode active? The panel and a mode share one place on screen. A
+   * mode entered from the rail skips `onClick`, so an already-open panel is
+   * dismissed here instead. Does not reopen on exit.
    */
   modeActive?: Accessor<boolean>;
-  /** "Go here" — a route from the boat to a point (App: the route planner, or a
+  /**
+   * "Go here": a route from own ship to a point (App: the route planner, or a
    * straight line). Given one, the panel shows a primary button on any placed
-   * hit. */
+   * hit.
+   */
   goHere?: (to: InfoPoint, label?: string) => void;
-  /** Is there a boat fix to route FROM? Gates the Go here button — a route
-   * from an unknown start is a lie. */
+  /** Is there a fix to route from? Gates the Go here button. */
   canGoHere?: Accessor<boolean>;
-  /** Is a route currently FOLLOWED? When true and there is no route planner, Go
-   * to arms a two-tap confirm before replacing the followed passage. */
+  /**
+   * Is a route currently followed? When true and there is no route planner, Go
+   * to arms a two-tap confirm before replacing the followed passage.
+   */
   isFollowing?: Accessor<boolean>;
-  /** "Measure" — enter the measure tool anchored at a point. Given one, the
-   * panel shows a Measure button beside Go here on any placed hit. */
+  /**
+   * "Measure": enter the measure tool anchored at a point. Given one, the panel
+   * shows a Measure button beside Go here on any placed hit.
+   */
   measureFrom?: (from: InfoPoint) => void;
-  /** "Add mark" — drop a new mark at a point. Given one, the panel shows an
-   * Add mark button on any placed hit except a mark itself. */
+  /**
+   * "Add mark": drop a new mark at a point. Given one, the panel shows an Add
+   * mark button on any placed hit except a mark itself.
+   */
   addMark?: (at: InfoPoint) => void;
   /** Extra buttons on a vessel's panel: `VesselProviderOptions.actions`. */
   vesselActions?: (v: AisVessel) => readonly InfoAction[];
 }
 
 /**
- * Run `run` once the phone info sheet has SETTLED its open slide (the info
- * marker's warp decision defers to this — ./marker.ts `afterSettle`).
- * See docs/architecture/info-attach.md for the rationale.
+ * Run `run` once the phone info sheet has settled its open slide. The marker
+ * decides whether to pan from the sheet's measured box (./marker.ts
+ * `afterSettle`), which is wrong while it is still sliding.
  */
 function afterSheetSettled(run: () => void): void {
   if (typeof document === "undefined" || typeof requestAnimationFrame === "undefined" || !isCompact()) {
@@ -114,22 +125,23 @@ function afterSheetSettled(run: () => void): void {
 
 /**
  * Wire tap-for-info to `map` and mount the panel. Returns the state, so a
- * future caller can open the panel on a hit it built itself — `InfoState.show`
- * takes hits, not clicks. Must be called under a reactive owner.
+ * caller can open the panel on a hit it built itself (`InfoState.show` takes
+ * hits, not clicks). Must be called under a reactive owner.
  */
 export function attachInfoPanel(map: maplibregl.Map, opts: InfoAttachOptions): InfoState {
   const signalk = opts.signalk;
-  // Read from `SignalKState.vessels` rather than re-derived, so the panel
-  // provably describes the same vessels the chart overlay draws (same memo).
+  // The same memo the chart overlay draws from, so the panel describes the same
+  // vessels.
   const vessels = signalk?.vessels;
   const providers: InfoProvider[] = [
     // Vessels before the chart only as a tiebreak: `queryInfoAt` ranks by
-    // priority, so a vessel outranks a wreck only when it IS a danger.
+    // priority, so a vessel outranks a wreck only when it is a danger.
     ...(vessels
       ? [
           createVesselInfoProvider({
             vessels,
-            // The boat's thresholds, as the chart colours by and the alarm fires on.
+            // The collision thresholds the chart colours by and the alarm fires
+            // on.
             thresholds: () => riskThresholds(signalk!.collisionSettings()),
             atRestKn: () => signalk!.collisionSettings().at_rest_kn,
             settings: opts.settings,
@@ -151,8 +163,8 @@ export function attachInfoPanel(map: maplibregl.Map, opts: InfoAttachOptions): I
   // than leaving the app. See ../chrome/backStack.ts.
   useBackDismiss(state.open, () => state.close());
 
-  // Cardinality 1: entering a mode from the rail doesn't pass through
-  // `onClick`, so an open panel is dismissed here instead.
+  // Entering a mode from the rail doesn't pass through `onClick`, so an open
+  // panel is dismissed here.
   if (opts.modeActive) {
     const modeActive = opts.modeActive;
     createEffect(() => {
@@ -168,11 +180,11 @@ export function attachInfoPanel(map: maplibregl.Map, opts: InfoAttachOptions): I
       lngLat: { lng: e.lngLat.lng, lat: e.lngLat.lat },
       radius: opts.tapRadius?.() ?? TAP_RADIUS,
     };
-    // THE SEAM: a mode is asked before the probe runs, so measuring a leg
-    // never also throws up a card about a depth contour under the line.
+    // A mode is asked before the probe runs, so measuring a leg never also
+    // opens a card about a depth contour under the line.
     if (opts.onClick?.(query)) return;
-    // An unanswered tap still has one true subject — the point itself — so
-    // open water always opens the panel (coordinates, measure, Go here if on).
+    // An unanswered tap still has a subject, the point itself, so open water
+    // always opens the panel (coordinates, measure, Go here if on).
     const hits = queryInfoAt(providers, query);
     // `probe`, not `show`: a repeat click on the same spot advances the
     // selection instead of snapping back to the top hit. See ./state.ts.
@@ -185,8 +197,7 @@ export function attachInfoPanel(map: maplibregl.Map, opts: InfoAttachOptions): I
   // 'click' not 'touchend': MapLibre already suppresses it after a pan/pinch.
   map.on("click", onClick);
 
-  // See docs/architecture/info-attach.md for why the marker lives here (not a
-  // maplibregl.Marker) and how `obscured`/`afterSettle` work.
+  // Mounted in the map's own container, so it moves with the chart.
   const marker = createInfoMarker({
     state,
     providers,
@@ -202,8 +213,8 @@ export function attachInfoPanel(map: maplibregl.Map, opts: InfoAttachOptions): I
     for (const p of providers) p.selected?.(hit && hit.providerId === p.id ? hit : undefined);
   });
 
-  // ./highlight.ts draws the selected chart object's own geometry — style
-  // layers over the chart source, not DOM — for objects a point doesn't answer.
+  // ./highlight.ts draws the selected chart object's own geometry as style
+  // layers over the chart source, for objects a single point doesn't describe.
   createInfoHighlight({ state, map, palette: () => opts.settings().palette });
 
   const host = document.createElement("div");

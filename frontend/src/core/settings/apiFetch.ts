@@ -1,6 +1,6 @@
-// The ONE fetch/parse/throw helper for boat-side list/CRUD settings sections
-// (qrorqztt: consolidated four copy-pasted copies). Keep in sync with
-// `mivnav`'s FastAPI error shape (`{"detail": "..."}`).
+// The one fetch/parse/throw helper for the settings sections that list and edit
+// server data. Keep in sync with `mivnav`'s FastAPI error shape (`{"detail":
+// "..."}`).
 
 /** The JSON fetch seam every settings section takes as an optional dependency,
  * so a test can stub the network without touching `global.fetch`. */

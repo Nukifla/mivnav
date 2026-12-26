@@ -17,16 +17,15 @@ type InstallBody = components["schemas"]["InstallBody"];
 type FncInstallBody = components["schemas"]["FncInstallBody"];
 type InstallAcceptBody = components["schemas"]["InstallAcceptBody"];
 
-// The boat's chart library: the o-charts sets installed on the server, the
-// shop account that supplies them, chart install with progress, and delete.
-// Talks to the backend's /api/ocharts/* endpoints; the login lives server-side
-// and never reaches the browser.
+// The chart library: the o-charts sets installed on the server, the shop
+// account that supplies them, chart install with progress, and delete. Talks to
+// the backend's /api/ocharts/* endpoints; the login lives server-side and never
+// reaches the browser.
 //
-// A *boat* section deliberately (every button here changes what the whole
-// boat has) — which charts this screen draws is a separate device setting
-// (ChartSetsSection). This section is also the ONLY path to the irreversible
-// half of the o-charts relationship: registering this machine's fingerprint
-// to the account, which cannot be undone at o-charts.org (see `canRegister`).
+// Every button here changes what every screen has; which charts this screen
+// draws is a separate device setting (ChartSetsSection). Registering this
+// machine with the o-charts account also lives here, and can't be undone at
+// o-charts.org (see `canRegister`).
 
 /** Where charts are bought; purchases then show up under "Your charts". */
 const SHOP_PAGE = "https://o-charts.org/shop/";
@@ -67,13 +66,17 @@ export interface UpdatesStatus {
   error: string;
   updates: ChartUpdate[];
   installed: { chart_id: string; name: string; edition: string; at: number }[];
-  /** The freenauticalchart.net half of the last run: asked only about the
-   * regions installed here, so `checked_at` stays null on a boat with none. */
+  /**
+   * The freenauticalchart.net half of the last run: asked only about the
+   * regions installed here, so `checked_at` stays null with none installed.
+   */
   fnc: {
     checked_at: number | null;
     error: string;
-    /** Regions with a newer edition not downloaded, because the boat is saving
-     * data. Absent from an older server. */
+    /**
+     * Regions with a newer edition not downloaded, because data saving is on.
+     * Absent from an older server.
+     */
     available?: string[];
   };
   /** The ENC catalogue charts' half (`enc_install`); absent from an older server. */
@@ -165,9 +168,11 @@ export function canRegister(shop: ShopState | null, systemName: string, busy: bo
   return shop != null && !shop.registered && !busy && systemName.trim() !== "";
 }
 
-/** Where a purchased chart stands on this boat. The set directory carries the
+/**
+ * Where a purchased chart stands on this server. The set directory carries the
  * shop's chart code (`oeuSENC-DK-2026-1-49-base` → `DK`), the same match the
- * server's updater makes (`editions.py`'s `chart_code`). */
+ * server's updater makes (`editions.py`'s `chart_code`).
+ */
 export function shopChartState(
   chart: { chart_id: string; edition: string },
   sets: readonly { id: string; edition: string }[],
@@ -179,7 +184,7 @@ export function shopChartState(
   return mine.some((s) => s.edition === chart.edition) ? "installed" : "other-edition";
 }
 
-/** Licence slots used, as the sailor reads it before spending one. */
+/** Licence slots used, shown before one is assigned. */
 export function licenceUse(used: number, max: number): { label: string; full: boolean } {
   if (max <= 0) return { label: `${used} licences used`, full: false };
   return { label: `${used}/${max} licences used`, full: used >= max };
@@ -401,7 +406,7 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
     });
 
   // With a slot already assigned to this system, install directly; else the
-  // backend assigns one first (binds a license slot to this system).
+  // backend assigns one first.
   const installChart = (chart: ShopChart, slot: ShopSlot | null) =>
     act(async () => {
       const st = await getJson<InstallStatus>("/api/ocharts/shop/install", {
@@ -441,10 +446,11 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
       setInstall(st);
     });
 
-  /** Deliberately NOT a `createResource` on mount: this walks the regions
-   * server-side with a HEAD each to freenauticalchart.net, and the boat is
-   * normally at sea with no internet — a timeout, not a refusal. Opening the
-   * Charts panel must not stall on a source nobody asked about. */
+  /**
+   * Not a `createResource` on mount: this walks the regions server-side with a
+   * HEAD each to freenauticalchart.net, and with no internet that is a timeout,
+   * not a refusal. Opening the Charts panel must not stall on it.
+   */
   const loadFnc = () =>
     act(async () => {
       setFncNote("");

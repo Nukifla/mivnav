@@ -1,13 +1,15 @@
-// Puts the live map's layers in the fixed order (`layerOrder`, ../style/look.ts).
-// See docs/architecture/mapview-layer-reorder.md.
+// Puts the live map's layers in the fixed order (`layerOrder`,
+// ../style/look.ts).
 
 import type { Map as MLMap } from "maplibre-gl";
 import { styleLayers } from "../map/styleRead";
 import { ENC_GROUP_META, type EncGroupId } from "../style/encGroups";
 
-/** The live layer ids of one ENC group, in stack order — every chart layer the
- * style stamped with this group (`ENC_GROUP_META`). `styleLayers` is in
- * render order, so the result is already bottom → top within the group. */
+/**
+ * The live layer ids of one ENC group, in stack order: every chart layer the
+ * style stamped with this group (`ENC_GROUP_META`). `styleLayers` is in render
+ * order, so the result is already bottom → top within the group.
+ */
 export function encGroupLayerIds(map: MLMap, group: EncGroupId): string[] {
   return styleLayers(map)
     .filter((l) => l.metadata?.[ENC_GROUP_META] === group)
@@ -15,10 +17,10 @@ export function encGroupLayerIds(map: MLMap, group: EncGroupId): string[] {
 }
 
 /**
- * Move each band layer into `ordered`'s stack order, all of them BELOW
- * `anchor` (the lowest fixed safety overlay). `resolve` maps an id to
- * its live layer ids (ENC groups via metadata, washes via the overlay's own
- * ids); absent/empty resolutions are skipped, so an off wash doesn't move.
+ * Move each band layer into `ordered`'s stack order, all of them below `anchor`
+ * (the lowest fixed safety overlay). `resolve` maps an id to its live layer ids
+ * (ENC groups via metadata, washes via the overlay's own ids); absent or empty
+ * resolutions are skipped, so an off wash doesn't move.
  */
 export function applyMapLayerOrder(
   map: MLMap,

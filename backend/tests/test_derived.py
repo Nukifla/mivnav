@@ -1,12 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The single-flight cold build of :class:`mivnav.config.derived.Derived`.
 
-``get`` runs the build under a lock precisely so that a viewport-worth of
-concurrent tile requests against a cold Derived collapses to ONE build — N
-threads must not each start an ``oexserverd``. This pins that: many cold
-callers released together see exactly one build and all receive the same
-object.
-"""
+``get`` builds under a lock, so many concurrent tile requests against a cold Derived
+cause one build and not one ``oexserverd`` each. """
 
 from __future__ import annotations
 

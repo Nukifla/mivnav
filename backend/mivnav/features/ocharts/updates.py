@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Chart updates: find the installed sets the o-charts shop has a newer
-edition of, install those, do the same for the installed freenauticalchart.net
-regions and ENC catalogue charts, and do it all unattended on a clock.
+"""Chart updates: find the installed sets the o-charts shop has a newer edition of,
+install those, do the same for the installed freenauticalchart.net regions and ENC
+catalogue charts, unattended on a clock.
 
 The comparison is ochartsng's (gui/src/ShopView.js ``findLocalChart`` +
-``compareEdition``: a shop chart is the installed set with the same chart id,
-and it is an update when its edition is newer); the unattended loop is ours.
-See docs/architecture/ocharts-updates.md.
+``compareEdition``): a shop chart is the installed set with the same chart id, and
+it is an update when its edition is newer.
 """
 
 from __future__ import annotations
@@ -37,13 +36,11 @@ ST_IDLE = "idle"
 ST_CHECKING = "checking"
 ST_INSTALLING = "installing"
 
-#: Hardcoded, not config: plumbing, like the dataset scheduler's poll interval.
-#: The shop publishes roughly weekly, so a day is prompt; the wake-up is short
-#: so that switching auto-update on (or saving a login) acts within minutes
-#: rather than at the next daily slot.
+#: Not config. The shop publishes roughly weekly, so a day is prompt; the wake-up is
+#: short so that switching auto-update on (or saving a login) acts within minutes.
 CHECK_INTERVAL_S = 24 * 3600.0
-#: After a check that failed — at sea there is no internet at all, so this is
-#: the normal case, and one login attempt an hour is what it costs.
+#: After a check that failed. At sea there is no internet, so this is the normal
+#: case.
 RETRY_INTERVAL_S = 3600.0
 POLL_INTERVAL_S = 300.0
 
@@ -81,12 +78,9 @@ def find_updates(
     """The shop charts that are a newer edition of something installed.
 
     ``installed`` maps chart id -> (set id, edition). Only a chart with a slot
-    *already assigned to this system* counts: an update re-downloads through
-    that slot, where a chart without one would have to be assigned first —
-    which spends a licence slot, and is never done unattended. Neither is a
-    chart that is not installed at all: that is a purchase decision, not an
-    update. Expired entries are skipped as the reference does (an account
-    lists last year's ``DK`` beside this year's, under the same id).
+    already assigned to this system counts: assigning one is never done unattended.
+    Expired entries are skipped as the reference does (an account lists last year's
+    ``DK`` beside this year's, under the same id).
     """
     found: dict[str, ChartUpdate] = {}
     for chart in charts:

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``/osm_world/catalog``, ``/osm_world/tiles`` and ``/osm_world/tiles/all``
-— the osm_world feature's whole HTTP surface, and its ``FEATURE``
-registration. See docs/architecture/osm-world-routes.md."""
+"""``/osm_world/catalog``, ``/osm_world/tiles`` and ``/osm_world/tiles/all`` — the
+osm_world feature's whole HTTP surface, and its ``FEATURE`` registration.
+"""
 
 from __future__ import annotations
 
@@ -91,9 +91,10 @@ def _baked_max_zoom(sets: dict[str, OsmWorldSet]) -> int:
 
 
 def _live_zoom_range(runtime: OsmWorldRuntime, baked_max_zoom: int) -> tuple[int, int] | None:
-    """The ``(min_zoom, max_zoom)`` the live fallback ADVERTISES in the
-    catalog, or ``None`` if OFF/no range. Deliberately NOT the per-request
-    gate — see :func:`_live_serves` / docs/architecture/osm-world-routes.md."""
+    """The ``(min_zoom, max_zoom)`` the live fallback advertises in the catalog, or
+    ``None`` if off/no range. Starts past the deepest baked set. Not the per-request
+    gate, see :func:`_live_serves`.
+    """
     if runtime.live_dataset() is None:
         return None
     live_max = runtime.live_max_zoom()
@@ -104,9 +105,10 @@ def _live_zoom_range(runtime: OsmWorldRuntime, baked_max_zoom: int) -> tuple[int
 
 
 def _live_serves(runtime: OsmWorldRuntime, z: int) -> bool:
-    """Whether the live fallback may serve THIS tile: just "is it on, is
-    ``z`` within its cap" — NOT past-deepest-baked-zoom like
-    :func:`_live_zoom_range` advertises; see docs/architecture/osm-world-routes.md."""
+    """Whether the live fallback may serve this tile: is it on, and is ``z`` within
+    its cap. Not limited to zooms past the deepest baked set: with a world set at z8
+    and one region at z12, z9-12 is missing everywhere else.
+    """
     if runtime.live_dataset() is None:
         return False
     return 0 <= z <= runtime.live_max_zoom()
@@ -138,9 +140,9 @@ def _live_catalog_entry(runtime: OsmWorldRuntime, baked_max_zoom: int) -> dict |
 
 
 def _live_tile_response(tile: LiveTile, request: Request) -> Response:
-    """A live-fetched tile's HTTP response. Deliberately carries NO ETag: the
-    shared baked-union etag tracks BAKED sets only and would make a client
-    cache incorrectly 304 against stale live content."""
+    """A live-fetched tile's HTTP response. No ETag: the shared baked-union etag
+    tracks baked sets only and would give a 304 for stale live content.
+    """
     data = tile.data
     headers = {"Cache-Control": "public, max-age=3600", "Vary": "Accept-Encoding"}
     if tile.tile_compression == COMPRESSION_GZIP:
@@ -201,12 +203,9 @@ def _baked_tile_all(store: OsmWorldStore, request: Request, z: int, x: int, y: i
         return _BakedMiss(baked_max_zoom=_baked_max_zoom(sets), headers=headers)
 
     if len(tiles) == 1:
-        # One set has this tile (every tile on a one-set boat, and anywhere
-        # outside a regional extract): nothing to merge, so the archive's
-        # stored bytes go out untouched, as `/tiles/{set_id}/...` serves
-        # them. Merging a single tile is a decode + re-encode + gzip that
-        # only adds a `set` tag nothing reads — measured ~17 ms per tile on
-        # the Pi, ~0.5 s per viewport. See docs/architecture/osm-world-routes.md.
+        # Only one set has this tile: nothing to merge, so the archive's stored
+        # bytes go out untouched. A merge would cost ~17 ms per tile on a Raspberry
+        # Pi for a `set` tag nothing reads.
         data, compression = tiles[0]
         if compression == COMPRESSION_GZIP:
             if _accepts_gzip(request):
@@ -237,9 +236,9 @@ async def tile_all(
     store: OsmWorldStore = Depends(get_osm_world_store),
     runtime: OsmWorldRuntime = Depends(get_osm_world_runtime),
 ) -> Response:
-    """Every known world-basemap set, composited server-side into one tile,
-    falling through to the live cache past the baked union's max zoom.
-    Registered BEFORE ``/tiles/{set_id}/...`` below for route-order reasons."""
+    """One tile composited from every world-basemap set, or from the live cache
+    where nothing is baked. 503 when the live source can't be reached.
+    """
     outcome = await run_in_threadpool(_baked_tile_all, store, request, z, x, y)
     if isinstance(outcome, Response):
         return outcome
@@ -263,9 +262,9 @@ def catalog(
     store: OsmWorldStore = Depends(get_osm_world_store),
     runtime: OsmWorldRuntime = Depends(get_osm_world_runtime),
 ) -> Response:
-    """``GET /osm_world/catalog`` — every baked set, plus a synthetic entry
-    for the live fallback, and the trigger for the place-name index.
-    Overrides ``build_pmtiles_router``'s generic ``/catalog`` by registration order."""
+    """Every baked set, plus an entry for the live fallback when it is on. Reading
+    it also brings the place-name search index up to date.
+    """
     runtime.sync_place_index()
     sets = store.sets()
     entries = [_catalog_entry(s) for s in sets.values()]
@@ -281,8 +280,8 @@ def catalog(
 
 
 # GET .../tiles/{set_id}/... and DELETE .../sets/{set_id}, shared via
-# build_pmtiles_router. include_catalog=False: this feature registers its
-# own /catalog above; leaving the factory's mounted too caused an OpenAPI operationId collision.
+# build_pmtiles_router. include_catalog=False: this feature has its own /catalog
+# above, and two would collide in OpenAPI's operationIds.
 router.include_router(
     build_pmtiles_router(
         prefix="",

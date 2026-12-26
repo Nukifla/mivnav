@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The SignalK v1 device access-request flow — obtaining the write token the
-autopilot handshake needs. Fails fast (no retry: a human is waiting) and
-never logs the returned token. See
-docs/architecture/signalk-access-request-flow.md for the full protocol.
+"""The SignalK v1 device access-request flow: obtaining a write token.
+
+A device posts a request, an admin approves it in SignalK, and polling the request
+then returns the token. No retry (a person is waiting), and the token is never
+logged.
 """
 
 from __future__ import annotations
@@ -57,9 +58,9 @@ def ws_to_http_base(ws_url: str) -> str:
 
 
 class AccessRequestClient:
-    """The v1 access-request handshake, client side. Pure of config and
-    environment — takes an HTTP base URL; the composition root
-    (:mod:`mivnav.api.signalk`) derives it via :func:`ws_to_http_base`."""
+    """The v1 access-request handshake, client side. Takes an HTTP base URL;
+    :mod:`mivnav.api.signalk` derives it via :func:`ws_to_http_base`.
+    """
 
     def __init__(
         self, base_url: str | None, *, timeout: float = REQUEST_TIMEOUT
@@ -73,13 +74,11 @@ class AccessRequestClient:
         """Initiate a request for ``permissions`` (:data:`READWRITE` or
         :data:`ADMIN`). Returns ``{"state", "requestId"}``.
 
-        ``permissions`` is required, not defaulted: every caller states the
-        level it actually needs, and SignalK grants exactly that — the human
-        approving it no longer has to know which level to pick.
+        ``permissions`` has no default: every caller states the level it needs, and
+        SignalK grants exactly that.
 
-        ``requestId`` is the last segment of the ``href`` SignalK returns —
-        the only thing a later :meth:`poll` needs, so the caller can hand it
-        to a UI that polls without any server-side state.
+        ``requestId`` is the last segment of the ``href`` SignalK returns, and all a
+        later :meth:`poll` needs.
         """
         body = self._post(
             _ACCESS_PATH,
@@ -154,7 +153,7 @@ class AccessRequestClient:
             with httpx.Client(timeout=self._timeout) as http:
                 return http.request(method, url, json=body)
         except httpx.HTTPError as e:
-            # No retry, on purpose — a human is waiting. See the module docstring.
+            # No retry on purpose: a person is waiting.
             raise SignalKUnreachable(
                 f"the SignalK server at {url} did not answer: {e}"
             ) from e

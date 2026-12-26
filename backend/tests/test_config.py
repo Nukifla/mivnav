@@ -35,9 +35,8 @@ def test_first_start_seeds_and_writes_both_files(tmp_path: Path) -> None:
 
 
 def test_the_primary_config_never_contains_secrets(tmp_path: Path) -> None:
-    """config.json must be safe to read, copy, back up, or paste into a
-    bug report. That is only true if a password categorically cannot be in
-    it — so the key is absent entirely, not merely empty."""
+    """config.json must be safe to read, copy, back up, or paste into a bug report, so
+    the password key is absent entirely, not merely empty."""
     store = store_at(tmp_path)
     store.patch({"credentials": {"ocharts": {"user": "sailor", "password": PASSWORD}}})
 
@@ -59,8 +58,7 @@ def test_the_credentials_file_is_not_readable_by_others(tmp_path: Path) -> None:
 
 
 def test_credentials_in_the_primary_config_are_refused(tmp_path: Path) -> None:
-    # a hand-edit that puts a password back into the copyable file must
-    # not be silently honoured
+    # a password hand-edited into the copyable file must be refused
     store = store_at(tmp_path)
     raw = json.loads(store.path.read_text())
     raw["credentials"] = {"ocharts": {"user": "x", "password": "y"}}
@@ -72,11 +70,8 @@ def test_credentials_in_the_primary_config_are_refused(tmp_path: Path) -> None:
 def test_credentials_hand_edited_in_while_running_are_refused_on_reload(
     tmp_path: Path,
 ) -> None:
-    # the same refusal must hold on the *reload* path (POST /config/reload),
-    # not just at startup: an operator who pastes a password into the
-    # copyable file on a running server is the exact case the split exists
-    # for. Pinned separately because a check that lived in __init__ alone
-    # would pass every other test here and still honour this.
+    # the same refusal must hold on the *reload* path (POST /config/reload), not just at
+    # startup
     store = store_at(tmp_path)
     raw = json.loads(store.path.read_text())
     raw["credentials"] = {"ocharts": {"user": "x", "password": "y"}}
@@ -108,8 +103,8 @@ def test_a_missing_credentials_file_is_simply_no_credentials(tmp_path: Path) -> 
 
 
 def test_an_unsupported_config_version_is_refused(tmp_path: Path) -> None:
-    # a document written by a version that knew things we do not must not
-    # be validated against today's schema and acted on
+    # a document written by a newer version must not be validated against this schema
+    # and acted on
     store = store_at(tmp_path)
     raw = json.loads(store.path.read_text())
     raw["version"] = 99
@@ -162,7 +157,7 @@ def test_chart_detail_serving_knobs_round_trip(tmp_path: Path) -> None:
 
 def test_poi_ingest_knobs_round_trip(tmp_path: Path) -> None:
     """The POI ingest tunables (Overpass URL, zoom range) persist and reload
-    verbatim — the round trip a config UI performs."""
+    verbatim."""
     store = store_at(tmp_path)
     store.patch(
         {
@@ -180,9 +175,8 @@ def test_poi_ingest_knobs_round_trip(tmp_path: Path) -> None:
 
 
 def test_regions_round_trip(tmp_path: Path) -> None:
-    """The boat-wide named regions (top-level `Config.regions`) persist and
-    reload verbatim — shared by the POI and satellite bake pickers, unlike
-    the ingest tunables above which stay under `poi`."""
+    """The shared named regions (top-level `Config.regions`) persist and reload
+    verbatim; the POI and satellite bake pickers share them."""
     store = store_at(tmp_path)
     store.patch(
         {
@@ -206,9 +200,8 @@ def test_regions_round_trip(tmp_path: Path) -> None:
 
 
 def test_region_multi_bbox_round_trip(tmp_path: Path) -> None:
-    """kolmnrsk: a region is a LIST of boxes now, not exactly one. `bboxes`
-    persists and reloads verbatim, and `.bbox` is the box ENCLOSING every
-    entry (the single rectangle POI/satellite still bake, unchanged)."""
+    """A region is a list of boxes. `bboxes` persists and reloads verbatim, and `.bbox`
+    is the box enclosing every entry (the single rectangle POI/satellite bake)."""
     store = store_at(tmp_path)
     store.patch(
         {
@@ -233,10 +226,9 @@ def test_region_multi_bbox_round_trip(tmp_path: Path) -> None:
 
 
 def test_region_flat_fields_normalise_into_bboxes(tmp_path: Path) -> None:
-    """The pre-kolmnrsk single-box shape (flat min_lon/…) is still accepted
-    on the wire — an old `config.json`, or a client that has not been
-    updated — and normalises into a one-entry `bboxes` in memory, with no
-    `migrate.py` step: `Region._country_xor_bbox` does it on every load."""
+    """A flat single box (min_lon/…), from an old `config.json` or client, normalises
+    into a one-entry `bboxes` in memory: `Region._country_xor_bbox` does it on every
+    load."""
     from mivnav.config.model import Region
 
     region = Region(id="x", min_lon=1.0, min_lat=2.0, max_lon=3.0, max_lat=4.0)
@@ -259,13 +251,10 @@ def test_region_flat_fields_normalise_into_bboxes(tmp_path: Path) -> None:
     ],
 )
 def test_region_full_dump_round_trips_for_every_variant(region_kwargs: dict) -> None:
-    """The regression `_country_xor_bbox`'s docstring calls out: a region
-    dumped in full (`model_dump`, which `ConfigStore.patch` deep-merges back
-    through validation on EVERY PATCH — see `store.py`) must re-validate to
-    an equal region, for all three variants. The old `model_fields_set`-gated
-    version broke this for a country region (every field looks "set" once
-    it has round-tripped through a full dump) — this is the case that would
-    have caught it."""
+    """`ConfigStore.patch` deep-merges a full `model_dump` of every region back through
+    validation on every PATCH, so a dumped region must re-validate to an equal one, for
+    all three variants. After such a dump every field counts as set, so the check can't
+    rely on `model_fields_set`."""
     from mivnav.config.model import Region
 
     region = Region(id="x", **region_kwargs)
@@ -275,24 +264,19 @@ def test_region_full_dump_round_trips_for_every_variant(region_kwargs: dict) -> 
 
 
 def test_config_patch_survives_an_existing_country_region(tmp_path: Path) -> None:
-    """The store-facing shape of the same bug: `ConfigStore.patch` deep-merges
-    the CURRENT config (which includes every stored region, in full) with the
-    patch and re-validates the whole thing — on every PATCH, not only one
-    that touches `regions`. A boat with a country region configured must be
-    able to patch anything else without that region's own round-trip
-    tripping validation."""
+    """`ConfigStore.patch` re-validates the whole config on every PATCH, so a stored
+    country region must not make an unrelated patch fail."""
     store = store_at(tmp_path)
     store.patch({"regions": [{"id": "denmark", "name": "Denmark", "country": "DK"}]})
-    # An unrelated patch — data_root — still round-trips the stored country
-    # region through `to_storage()` + `model_validate` underneath.
+    # An unrelated patch still round-trips the stored country region.
     store.patch({"data_root": str(tmp_path / "data2")})
     region = ConfigStore(store.path).get().regions[0]
     assert region.iso == "DK"
 
 
 def test_poi_config_defaults_are_the_ingest_module_defaults(tmp_path: Path) -> None:
-    """A config written before the ingest fields existed loads fine — they
-    default in from the single source of truth in mivnav.features.poi.config."""
+    """A config without the ingest fields loads with the defaults from
+    mivnav.features.poi.config."""
     from mivnav.features.poi.config import (
         DEFAULT_OVERPASS_URL,
         DEFAULT_POI_MAX_ZOOM,
@@ -307,8 +291,8 @@ def test_poi_config_defaults_are_the_ingest_module_defaults(tmp_path: Path) -> N
 
 
 def test_config_regions_default_is_solent() -> None:
-    """The top-level `Config.regions` default — a single built-in Solent
-    entry, so a bare `POST /ingest/poi` still bakes something sensible."""
+    """The default is a single built-in Solent entry, so a bare `POST /ingest/poi` bakes
+    something sensible."""
     from mivnav.config.model import Config
 
     regions = Config().regions
@@ -318,7 +302,7 @@ def test_config_regions_default_is_solent() -> None:
 
 
 def test_poi_config_rejects_unknown_key(tmp_path: Path) -> None:
-    """extra="forbid" must not be relaxed by the region model move."""
+    """Unknown keys are refused (extra="forbid")."""
     from pydantic import ValidationError
 
     from mivnav.config.model import Region
@@ -341,9 +325,8 @@ def test_poi_config_rejects_bad_zoom(tmp_path: Path) -> None:
 
 
 def test_config_rejects_degenerate_or_empty_regions(tmp_path: Path) -> None:
-    """A degenerate region is rejected (min < max), and the top-level list
-    must stay non-empty — same rule as before the move, just at the new
-    location."""
+    """A degenerate region is rejected (min < max), and the top-level list must stay
+    non-empty."""
     from pydantic import ValidationError
 
     from mivnav.config.model import Config, Region
@@ -355,8 +338,7 @@ def test_config_rejects_degenerate_or_empty_regions(tmp_path: Path) -> None:
 
 
 def test_a_config_lacking_the_serving_knobs_loads_with_defaults(tmp_path: Path) -> None:
-    """An existing config.json written before these fields existed loads
-    fine — they default in, no migration needed."""
+    """An existing config.json without these fields loads with their defaults."""
     from mivnav.features.ocharts.service import (
         DEFAULT_DETAIL_GAP,
         DEFAULT_MAX_CELLS_PER_TILE,
@@ -378,14 +360,12 @@ def test_a_config_lacking_the_serving_knobs_loads_with_defaults(tmp_path: Path) 
 
 
 def test_a_config_with_retired_finest_fill_keys_migrates_cleanly(tmp_path: Path) -> None:
-    """A config.json written before the finest-fill knobs were retired must
-    still load: the model is extra="forbid", so the migration drops the stale
-    keys before validation (mivnav.config.migrate.DROPS)."""
+    """A config.json with retired keys must still load: the model is extra="forbid", so
+    the migration drops them before validation (mivnav.config.migrate.DROPS)."""
     store = store_at(tmp_path)
     raw = json.loads(store.path.read_text())
-    # simulate a genuinely-old config: no new-vocabulary knobs, the retired
-    # finest-fill keys present, and the old serving_headroom that renames to
-    # over_zoom.
+    # an old config: no new-vocabulary knobs, the retired finest-fill keys present, and
+    # the old serving_headroom that renames to over_zoom.
     for key in ("over_zoom", "under_zoom", "detail_gap"):
         raw["ocharts"].pop(key, None)
     raw["ocharts"].update(
@@ -421,10 +401,8 @@ def test_a_failed_patch_leaves_config_and_files_untouched(tmp_path: Path) -> Non
 
 
 def test_unknown_keys_are_rejected_not_ignored(tmp_path: Path) -> None:
-    # a hand-edited typo that silently does nothing is a config file's
-    # worst failure mode — but that's about a live PATCH request, which gets
-    # immediate feedback; see test_a_stale_key_on_disk_does_not_crash_the_boot
-    # for why *loading* an old file on disk is a different call.
+    # a typo in a live PATCH is reported at once; loading an old file from disk is more
+    # tolerant (test_a_stale_key_on_disk_does_not_crash_the_boot)
     store = store_at(tmp_path)
     with pytest.raises(ConfigError):
         store.patch({"signalk": {"hsot": "typo"}})
@@ -433,9 +411,8 @@ def test_unknown_keys_are_rejected_not_ignored(tmp_path: Path) -> None:
 
 
 def test_a_stale_key_on_disk_does_not_crash_the_boot(tmp_path: Path) -> None:
-    """rlnkntlm: a config.json with a field renamed/removed since it was
-    written must not brick the boat's always-on server — it loads with
-    defaults for the dropped section, not a hard crash."""
+    """A config.json with a field that has since been renamed or removed must not stop
+    the server; the dropped section loads with defaults."""
     store = store_at(tmp_path)
     raw = json.loads(store.path.read_text())
     raw["ocharts"]["cell_budget_bytes_typo_or_retired"] = 12345
@@ -447,8 +424,7 @@ def test_a_stale_key_on_disk_does_not_crash_the_boot(tmp_path: Path) -> None:
 
 
 def test_a_stale_key_next_to_a_real_error_still_fails(tmp_path: Path) -> None:
-    """Dropping unknown keys must not paper over a genuinely bad value
-    alongside one."""
+    """Dropping unknown keys must not hide a bad value next to one."""
     store = store_at(tmp_path)
     raw = json.loads(store.path.read_text())
     raw["ocharts"]["this_key_does_not_exist"] = True
@@ -496,8 +472,8 @@ def test_patch_leaves_omitted_fields_alone(tmp_path: Path) -> None:
 
 
 def test_null_s52_path_is_a_real_setting_not_unchanged(tmp_path: Path) -> None:
-    # the "null means leave alone" rule is scoped to the secret leaves
-    # alone, precisely so this field keeps its meaning ("auto-detect")
+    # "null means leave alone" applies to the secret leaves only, so this field keeps
+    # its meaning ("auto-detect")
     store = store_at(tmp_path)
     store.patch({"ocharts": {"s52_path": "/data/s52"}})
     assert store.get().ocharts.s52_path == Path("/data/s52")
@@ -518,7 +494,7 @@ def test_patch_without_password_keeps_the_stored_one(tmp_path: Path) -> None:
 
 
 def test_a_redacted_config_patches_back_without_wiping_the_password(tmp_path: Path) -> None:
-    # the round trip a config UI actually performs: GET, edit, PATCH back
+    # the round trip a config UI performs: GET, edit, PATCH back
     store = store_at(tmp_path)
     store.patch({"credentials": {"ocharts": {"user": "sailor", "password": PASSWORD}}})
     document = redacted(store.get())
@@ -536,9 +512,7 @@ def test_an_empty_password_clears_it(tmp_path: Path) -> None:
 
 
 def test_the_password_is_never_revealed_by_accident(tmp_path: Path) -> None:
-    """Every serialisation *except* the explicit persistence path must
-    mask it. This is the property that makes leaking it an opt-in
-    mistake rather than an omission."""
+    """Every serialisation except the explicit persistence path must mask it."""
     store = store_at(tmp_path)
     store.patch({"credentials": {"ocharts": {"user": "sailor", "password": PASSWORD}}})
     config = store.get()
@@ -557,14 +531,10 @@ def test_the_password_is_never_revealed_by_accident(tmp_path: Path) -> None:
     assert PASSWORD in store.credentials_path.read_text()
 
 
-# -- the SignalK token: the same rules, because they are a table now -------
+# -- the SignalK token: the same rules ---------------------------------------
 #
-# These are not duplicates of the password tests above. The password's
-# rules used to be hardcoded to its own path; a second secret is exactly
-# the thing that would have broken silently, in both directions — leaked by
-# a redaction that did not know about it, or wiped by a PATCH rule that did
-# not either. So each rule is asserted again for the field that proves it
-# generalised.
+# The rules come from a table of secret fields, so each is asserted again for a second
+# one.
 
 
 def test_the_signalk_token_is_never_revealed_by_accident(tmp_path: Path) -> None:
@@ -584,8 +554,7 @@ def test_the_signalk_token_is_never_revealed_by_accident(tmp_path: Path) -> None
 
 
 def test_the_signalk_token_never_touches_config_json(tmp_path: Path) -> None:
-    # The one rule the whole two-file split exists for: config.json stays
-    # safe to copy, back up, or paste into an issue.
+    # config.json stays safe to copy, back up, or paste into an issue.
     store = store_at(tmp_path)
     store.patch({"credentials": {"signalk": {"token": TOKEN}}})
     body = store.path.read_text()
@@ -594,8 +563,7 @@ def test_the_signalk_token_never_touches_config_json(tmp_path: Path) -> None:
 
 
 def test_a_redacted_config_patches_back_without_wiping_the_token(tmp_path: Path) -> None:
-    # The GET/edit/PATCH round trip a config UI performs. Before the secret
-    # table this would have sent `token: null` and silently erased it.
+    # The GET/edit/PATCH round trip sends `token: null`, which must not erase it.
     store = store_at(tmp_path)
     store.patch({"credentials": {"signalk": {"token": TOKEN}}})
     document = redacted(store.get())
@@ -634,8 +602,8 @@ def test_an_empty_token_clears_it(tmp_path: Path) -> None:
 
 
 def test_legacy_credentials_are_imported_once_at_first_start(tmp_path: Path) -> None:
-    # removing env-var config must not log an existing deployment out of
-    # the shop: the hand-placed ocharts.env is read once, into the config
+    # an existing deployment stays logged in to the shop: a hand-placed ocharts.env is
+    # read once, into the config
     calls = []
 
     def legacy():
@@ -661,7 +629,7 @@ def test_no_legacy_file_seeds_empty_credentials(tmp_path: Path) -> None:
     assert store.get() == Config(datasets=first_start_datasets())
 
 
-# -- M-DATA-3: data_root + Config.datasets ----------------------------------
+# -- data_root + Config.datasets --------------------------------------------
 
 
 def test_datasets_empty_by_default() -> None:
@@ -714,9 +682,7 @@ def test_a_dataset_referencing_an_unknown_region_is_rejected() -> None:
 
 
 def test_duplicate_region_ids_are_rejected() -> None:
-    # Unlike names (see the test below), `id` is the ONE thing a dataset's
-    # `region_id` can mean, so a collision here is a blanket boat-wide rule,
-    # not a "only if referenced" carve-out.
+    # A dataset's `region_id` means exactly one `id`, so ids must always be unique.
     with pytest.raises(ValueError, match="region ids must be unique"):
         Config.model_validate(
             {"regions": [{"id": "dup", "name": "A"}, {"id": "dup", "name": "B", "min_lon": -1.5}]}
@@ -724,10 +690,7 @@ def test_duplicate_region_ids_are_rejected() -> None:
 
 
 def test_two_identically_named_regions_with_different_ids_are_both_referenceable() -> None:
-    # The whole point of splitting `id` off `name` (uxzqvqpv): a naming
-    # collision is now completely harmless, even when BOTH regions are
-    # actively referenced — matching is by id, never by the (possibly
-    # duplicated) label a sailor sees.
+    # Two regions may share a name, even when both are referenced: matching is by id.
     config = Config.model_validate(
         {
             "regions": [

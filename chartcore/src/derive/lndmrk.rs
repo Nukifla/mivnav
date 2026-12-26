@@ -1,11 +1,10 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! LNDMRK (landmark) point/area/line symbol derivation — a deliberately
-//! partial port of `CS(LNDMRK01)`, sourced from chartsymbols.xml's
-//! Simplified point table (RCID 31188-31225) plus Area/Line boundary rows.
-//! Full per-CATLMK/FUNCTN rationale, rejected mappings, and provenance: see
-//! docs/architecture/lndmrk-symbols.md.
+//! LNDMRK (landmark) point/area/line symbol derivation: a partial port of
+//! `CS(LNDMRK01)`, from chartsymbols.xml's Simplified point table (RCID
+//! 31188-31225) plus the Area/Line boundary rows. A CATLMK/FUNCTN pair without
+//! its own row falls through to the best remaining match.
 
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 
@@ -59,9 +58,9 @@ pub fn apply(cell: &mut Cell) {
     }
 }
 
-/// The genuine Point primitive's symbol pick. Never `None`: RCID 31224/31225
-/// are unconditional catch-alls in the Simplified Point table, so every
-/// LNDMRK point gets at least `POSGEN03`/`POSGEN01`.
+/// The Point primitive's symbol pick. Never `None`: RCID 31224/31225 are
+/// unconditional catch-alls in the Simplified Point table, so every LNDMRK
+/// point gets at least `POSGEN03`/`POSGEN01`.
 fn point_sym(f: &Feature) -> &'static str {
     let convis1 = f.attr("CONVIS").and_then(AttrValue::as_int) == Some(1);
     let catlmk = f
@@ -75,15 +74,15 @@ fn point_sym(f: &Feature) -> &'static str {
     let has_catlmk = |v: i64| catlmk.contains(&v);
     let has_functn = |v: i64| functn.contains(&v);
 
-    // RCID 31188-31200 family: church requires CATLMK in {15,17,20};
-    // chapel (FUNCTN=21) exists ONLY with CONVIS=1 in this table, church
-    // (FUNCTN=20) with or without. See docs/architecture/lndmrk-symbols.md.
+    // RCID 31188-31200 family: church requires CATLMK in {15,17,20}; chapel
+    // (FUNCTN=21) exists only with CONVIS=1 in this table, church (FUNCTN=20)
+    // with or without.
     let church_catlmk = has_catlmk(15) || has_catlmk(17) || has_catlmk(20);
     if church_catlmk && (has_functn(20) || (has_functn(21) && convis1)) {
         return "church";
     }
-    // RCID 31195/31196: the ONLY row either FUNCTN value has — stricter
-    // than the church check above (CATLMK=20 AND CONVIS=1 both required).
+    // RCID 31195/31196: the only row either FUNCTN value has, stricter than the
+    // church check above (CATLMK=20 and CONVIS=1 both required).
     if has_catlmk(20) && convis1 && (has_functn(26) || has_functn(27)) {
         return "building"; // mosque/marabout; chartsymbols.xml BUIREL15
     }
@@ -132,8 +131,7 @@ fn point_sym(f: &Feature) -> &'static str {
     if has_catlmk(19) && convis1 {
         return "windmotor";
     }
-    // RCID 31224/31225: the unconditional catch-alls — every LNDMRK point
-    // gets a symbol, never nothing.
+    // RCID 31224/31225: the unconditional catch-alls.
     if convis1 {
         "POSGEN03"
     } else {
@@ -224,12 +222,9 @@ mod tests {
 
     #[test]
     fn rejected_catlmk_values_fall_back_to_posgen() {
-        // CATLMK=8 (windsock), 14 (cross), 20 (spire alone) — chartsymbols.xml
-        // gives these no distinct pictograph (see module doc "Rejected"), but
-        // all three still land on the unconditional CONVIS=1 catch-all
-        // (RCID 31224 -> POSGEN03), whether via their own explicit row
-        // (8, 20) or by falling through to the catch-all (14, which has no
-        // row of its own at all).
+        // CATLMK=8 (windsock), 14 (cross), 20 (spire alone): chartsymbols.xml
+        // gives these no pictograph of their own; all three land on the
+        // CONVIS=1 catch-all (RCID 31224 -> POSGEN03).
         for catlmk in [8, 14, 20] {
             let f = derive(feature(
                 "LNDMRK",
@@ -244,8 +239,8 @@ mod tests {
 
     #[test]
     fn functn_church_requires_catlmk_15_17_or_20() {
-        // FUNCTN=20 (church) draws regardless of CONVIS, for each of the
-        // three CATLMK values chartsymbols.xml actually has a row for.
+        // FUNCTN=20 (church) draws regardless of CONVIS, for each of the three
+        // CATLMK values chartsymbols.xml has a row for.
         for catlmk in [15, 17, 20] {
             for convis1 in [true, false] {
                 let mut attrs = vec![
@@ -263,8 +258,8 @@ mod tests {
                 );
             }
         }
-        // FUNCTN=21 (chapel) draws ONLY with CONVIS=1 — no non-CONVIS
-        // chapel row exists in the Simplified table at all.
+        // FUNCTN=21 (chapel) draws only with CONVIS=1: the Simplified table has
+        // no non-CONVIS chapel row.
         for catlmk in [15, 17, 20] {
             let f = derive(feature(
                 "LNDMRK",
@@ -280,8 +275,8 @@ mod tests {
 
     #[test]
     fn functn_chapel_without_convis_does_not_match() {
-        // No FUNCTN=21-without-CONVIS row exists anywhere in the table —
-        // falls through to whatever CATLMK draws on its own.
+        // FUNCTN=21 without CONVIS has no row: falls through to whatever CATLMK
+        // draws on its own.
         let f = derive(feature(
             "LNDMRK",
             &[
@@ -294,9 +289,8 @@ mod tests {
 
     #[test]
     fn functn_church_requires_matching_catlmk_not_just_any_shape() {
-        // The bug this slice fixes: CATLMK=3 (chimney) + FUNCTN=20 has no
-        // combined row in chartsymbols.xml — chimney is the actual best
-        // match, not church.
+        // CATLMK=3 (chimney) + FUNCTN=20 has no combined row in
+        // chartsymbols.xml: chimney is the best match, not church.
         let f = derive(feature(
             "LNDMRK",
             &[
@@ -321,10 +315,8 @@ mod tests {
 
     #[test]
     fn functn_mosque_marabout_requires_catlmk20_and_convis() {
-        // RCID 31195/31196: CATLMK=20 AND CONVIS=1 both required — the only
-        // row either FUNCTN value has, unlike the church check above (which
-        // ignores CATLMK; see module doc for why mosque/marabout stays
-        // strict).
+        // RCID 31195/31196: CATLMK=20 and CONVIS=1 both required, the only row
+        // either FUNCTN value has.
         for functn in [26, 27] {
             let f = derive(feature(
                 "LNDMRK",
@@ -337,8 +329,8 @@ mod tests {
             assert_eq!(s(&f, "sym").as_deref(), Some("building"), "FUNCTN={functn}");
         }
 
-        // Without CATLMK=20 the row never matches — falls through to
-        // whatever CATLMK draws on its own (chimney here), not mosque.
+        // Without CATLMK=20 the row never matches: falls through to whatever
+        // CATLMK draws on its own (chimney here), not mosque.
         let f = derive(feature(
             "LNDMRK",
             &[
@@ -362,8 +354,8 @@ mod tests {
 
     #[test]
     fn multi_valued_catlmk_matches_any_member() {
-        // CATLMK is list-valued (S-57 code 35, "L") — a feature carrying
-        // both a non-matching and a matching value must still match.
+        // CATLMK is list-valued (S-57 code 35, "L"): a feature carrying both a
+        // non-matching and a matching value must still match.
         let f = derive(feature(
             "LNDMRK",
             &[
@@ -411,9 +403,9 @@ mod tests {
 
     #[test]
     fn area_and_line_bake_boundary_never_sym() {
-        // RCID 32121-32124/32460-32463 (Area) and 31838-31839 (Line): a
-        // plain CONVIS-driven CHBLK/LANDF boundary, identical fact for both
-        // geometries. Neither ever carries `SY()`.
+        // RCID 32121-32124/32460-32463 (Area) and 31838-31839 (Line): a plain
+        // CONVIS-driven CHBLK/LANDF boundary, the same for both geometries.
+        // Neither carries `SY()`.
         let f = derive(area(&[("CONVIS", AttrValue::Int(1))]));
         assert_eq!(s(&f, "bcol").as_deref(), Some("CHBLK"));
         assert_eq!(f.attr("bwid"), Some(&AttrValue::Int(1)));
@@ -432,9 +424,9 @@ mod tests {
 
     #[test]
     fn catlmk17_functn33_objnam_label_on_point_and_area_not_line() {
-        // RCID 32121/32122 (Area) and 31192/31199 (genuine Point) both carry
-        // `TX(OBJNAM,…)` under this exact condition; 31838/31839 (Line)
-        // carry no `TX` at all.
+        // RCID 32121/32122 (Area) and 31192/31199 (Point) both carry
+        // `TX(OBJNAM,…)` under this exact condition; 31838/31839 (Line) carry
+        // no `TX`.
         let attrs: &[(&str, AttrValue)] = &[
             ("CATLMK", AttrValue::IntList(vec![17])),
             ("FUNCTN", AttrValue::IntList(vec![33])),
@@ -465,8 +457,7 @@ mod tests {
         ));
         assert!(f.attr("txt").is_none());
 
-        // Right combination but no OBJNAM on the feature at all: nothing to
-        // format, nothing baked.
+        // Right combination but no OBJNAM on the feature: no label.
         let f = derive(feature(
             "LNDMRK",
             &[

@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Per-set sidecar metadata for baked POI sets.
-
-See docs/architecture/poi-sidecar.md for the on-disk JSON shape and why
-this wraps mivnav.sidecar's shared mechanics instead of satellite's.
+"""Per-set sidecar metadata for baked POI sets, on the shared helpers in
+:mod:`mivnav.sidecar`.
 """
 
 from __future__ import annotations
@@ -47,15 +45,13 @@ def write_sidecar(
     implementation: str | None = None,
     content_hash: str | None = None,
 ) -> None:
-    """Write ``<root>/<set_id>.json`` atomically, stamping ``updated_at``
-    with the current UTC time. Re-baking a set overwrites its sidecar in
-    place.
+    """Write ``<root>/<set_id>.json`` atomically, stamping ``updated_at`` with the
+    current UTC time.
 
-    ``implementation`` (``"overpass"`` or a plugin source's id) records which
-    source baked the set; ``content_hash`` is a plugin bake's skip key (see
-    ``PoiBakeJob.unchanged``). Both are written only when given, so a
-    sidecar from before either existed and one written now read the same;
-    every reader ignores keys it doesn't know."""
+    ``implementation`` (``"overpass"`` or another source's id) records which source
+    baked the set; ``content_hash`` is a bake's skip key (see
+    ``PoiBakeJob.unchanged``). Both are written only when given.
+    """
     fields: dict = {
         "name": name,
         "country": country,

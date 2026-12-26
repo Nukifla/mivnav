@@ -24,12 +24,9 @@ import { fetchJsonDefault } from "./apiFetch";
 import { DatasetGroupCard, DatasetGroupEditForm, type DatasetActions } from "./DatasetGroupCard";
 import { groupDatasets, isGroupedProvider, startSchedule, type DatasetGroup } from "./datasetGroups";
 
-// The generic, provider-agnostic dataset list + create/edit form — the
-// frontend half of `mivnav.api.datasets`. Supersedes the RETIRED
-// PoiData.tsx/SatelliteData.tsx, including their orphan-set list/delete and
-// an "adopt" path via Edit for a pre-DatasetConfig set. See
-// docs/architecture/dataset-list.md for the full provenance and the
-// onCatalogChanged/params-prefill contracts.
+// The generic, provider-agnostic dataset list + create/edit form: the frontend
+// half of `mivnav.api.datasets`. An orphan set (baked data without a config
+// entry) can be listed, deleted, or adopted via Edit.
 
 /** The live progress blob a bakeable dataset's `IngestRunner` reports
  * (`mivnav.ingest.runner.BaseJobStatus`). `total === 0` means indeterminate —
@@ -51,40 +48,46 @@ export interface DatasetEntry {
   provider: string;
   name: string;
   region_id: string | null;
-  /** What this declaration IS, orthogonal to when it bakes: a `"bake"` with
-   * its own directory, or `"live-cache"` naming a provider's ONE ongoing
-   * fetch-through cache (weather's proxy, osm_world's live tile fallback).
-   * A live-cache dataset is never automatically due and never
-   * bake-triggerable (`POST .../ingest` 409s it) — see `hasGenericBakePath`. */
+  /**
+   * What this declaration is, orthogonal to when it bakes: a `"bake"` with its
+   * own directory, or `"live-cache"` naming a provider's one ongoing
+   * fetch-through cache (e.g. osm_world's live tile fallback). A live-cache
+   * dataset is never automatically due and never bake-triggerable (`POST
+   * .../ingest` 409s it) — see `hasGenericBakePath`.
+   */
   mode: "bake" | "live-cache";
-  /** WHICH backing produces this dataset, for a provider with more than one
-   * behind its single id (weather: "om" | "grib"); `null` otherwise. */
+  /**
+   * Which backing produces this dataset, for a provider with more than one
+   * behind its single id; `null` otherwise.
+   */
   implementation: string | null;
-  /** WHEN we bake, and nothing else. */
+  /** When we bake, and nothing else. */
   schedule: "manual" | "ttl";
   /** Seconds between automatic re-bakes when `schedule === "ttl"`; `null`
    * means "ttl" has no actionable cadence yet. */
   ttl_s: number | null;
   params: Record<string, unknown>;
-  /** `false` pauses a dataset without deleting it (jt lvpkxtsr): kept out of
-   * serving and periodic rebake, but config entry AND baked files survive —
-   * toggled via `POST /datasets/{id}/enable`/`disable`, never this `PUT`. */
+  /**
+   * `false` pauses a dataset without deleting it: kept out of serving and
+   * periodic rebake, but config entry and baked files survive — toggled via
+   * `POST /datasets/{id}/enable`/`disable`, never this `PUT`.
+   */
   enabled: boolean;
   size: number;
   last_bake_at: string | null;
   status: "unbaked" | "baking" | "error" | "baked";
   progress?: DatasetProgress | null;
-  /** `false` for an ORPHAN poi/satellite set — real baked data with no
-   * `DatasetConfig` entry (predates declared datasets, or lost its entry).
-   * Gates Bake but not Edit/Delete — Edit doubles as "adopt" for these
-   * (see docs/architecture/dataset-list.md). */
+  /**
+   * `false` for an orphan poi/satellite set: baked data with no `DatasetConfig`
+   * entry. Gates Bake but not Edit/Delete — Edit doubles as "adopt" for these.
+   */
   declared: boolean;
 }
 
-/** One entry of `GET /datasets`'s `providers` catalog — every provider this
- * form can show, with the live registry's own `label`/`creatable`. Replaces
- * this module's former hand-copied `PROVIDER_LABEL`/`CREATABLE_PROVIDERS`
- * literals (#pxxukylq), which could silently go stale against the backend. */
+/**
+ * One entry of `GET /datasets`'s `providers` catalog: every provider this form
+ * can show, with the live registry's own `label`/`creatable`.
+ */
 export interface ProviderCatalogEntry {
   id: string;
   label: string;
@@ -116,27 +119,26 @@ interface DatasetsResponse {
   providers: ProviderCatalogEntry[];
 }
 
-/** What `PUT /datasets/{id}` takes as a body (`mivnav.api.datasets
- * .DatasetPutBody`) — off the OpenAPI schema rather than hand-mirrored.
- * `provider` is consequently the backend's closed `DatasetProvider` literal,
- * not `string`: the draft's own `provider` signal stays a plain string on
- * purpose (#pxxukylq — the frontend doesn't hardcode the provider list, it's
- * read off `GET /datasets`'s own catalog), so `DatasetEditForm.save` below
- * casts across that seam and leaves validation to the backend, same as
- * `regions.tsx`'s "let the backend say it" posture. */
+/**
+ * What `PUT /datasets/{id}` takes as a body
+ * (`mivnav.api.datasets.DatasetPutBody`), off the OpenAPI schema. `provider`
+ * there is a closed literal, but the draft's own `provider` signal is a plain
+ * string (the list is read off `GET /datasets`), so `DatasetEditForm.save`
+ * below casts across that seam and leaves validation to the backend.
+ */
 export type DatasetPutBody = components["schemas"]["DatasetPutBody"];
 
-/** Providers a sailor can DECLARE a NEW dataset for — every `creatable`
+/** Providers a sailor can declare a new dataset for — every `creatable`
  * entry. o-charts (own install UI) and the pre-baked chart store (no bake
  * path) 409 on both `PUT`/`POST .../ingest`, so neither is offered here,
- * though both still LIST and can be DELETED normally. */
+ * though both still list and can be deleted normally. */
 function creatableProviders(providers: readonly ProviderCatalogEntry[]): ProviderCatalogEntry[] {
   return providers.filter((p) => p.creatable);
 }
 
 /** Whether `PUT`/`POST .../ingest` would accept an action on this dataset —
  * never offer an action that can only ever 409. Gates Edit always, and Bake
- * for a DECLARED dataset; an orphan additionally needs `canBakeDataset`. */
+ * for a declared dataset; an orphan additionally needs `canBakeDataset`. */
 function hasGenericBakePath(providers: readonly ProviderCatalogEntry[], provider: string): boolean {
   return providers.find((p) => p.id === provider)?.creatable ?? false;
 }
@@ -152,21 +154,21 @@ function hasRegion(providers: readonly ProviderCatalogEntry[], provider: string)
 function supportsLiveCache(providers: readonly ProviderCatalogEntry[], provider: string): boolean {
   return providers.find((p) => p.id === provider)?.live_cache === true;
 }
-/** Whether to offer Bake/Re-bake: a generic bake path AND the dataset must
- * be DECLARED — an orphan has no region/schedule to bake from, and
+/** Whether to offer Bake/Re-bake: a generic bake path and the dataset must
+ * be declared — an orphan has no region/schedule to bake from, and
  * `POST .../ingest` 404s for an id `Config.datasets` doesn't have. */
 function canBakeDataset(providers: readonly ProviderCatalogEntry[], ds: DatasetEntry): boolean {
   return ds.declared && hasGenericBakePath(providers, ds.provider);
 }
 
 /** A provider's display label off the fetched catalog, `id` as fallback.
- * Exported so `Storage.tsx`'s breakdown reads the SAME server-reported
+ * Exported so `Storage.tsx`'s breakdown reads the same server-reported
  * labels rather than a second hand-copied literal drifting out of sync. */
 export function providerLabel(providers: readonly ProviderCatalogEntry[], id: string): string {
   return providers.find((p) => p.id === id)?.label ?? id;
 }
 
-/** A DATASET's display label: its provider's per-implementation label when
+/** A dataset's display label: its provider's per-implementation label when
  * the provider declares one for `implementation` (null → the provider's
  * default implementation), else the plain provider label. So a POI row reads
  * "POI (OSM)" or a plugin source's label rather than one "POI (points of interest)" for
@@ -240,10 +242,11 @@ export const STATUS_TONE: Record<DatasetEntry["status"], string> = {
   baked: "text-ok",
 };
 
-/** A live-cache dataset's backend `status` is still the generic disk-derived
- * "baked"/"unbaked" pair (#xkpmrvxw), but "Baked" reads as a lie on a row
- * that never bakes anything. Row-display-only label override, not a backend
- * vocabulary change. */
+/**
+ * A live-cache dataset's backend `status` is still the generic
+ * "baked"/"unbaked" pair, but it never bakes anything, so its row shows another
+ * label.
+ */
 function statusLabel(ds: DatasetEntry): string {
   if (ds.mode === "live-cache") return ds.size > 0 ? "Live cache" : "Not cached yet";
   return STATUS_LABEL[ds.status];
@@ -269,15 +272,15 @@ export const BakeLog: Component<{ log: readonly string[] }> = (props) => (
   </pre>
 );
 
-/** How a row shows its last job's `progress`:
- * - `live` — a bake is running: the full panel, bar and log.
- * - `failed` — the last bake failed or was cancelled: the panel without a
- *   bar, so the log saying WHY stays in view until the next bake.
- * - `done` — the last bake succeeded: only a collapsed "Last bake log"
- *   toggle. An open panel on a finished row reads as still running (user,
- *   2026-11-05: "looks like it is not done and adds clutter") — worse when
- *   the final stage had nothing to do and its 0/0 bar sat there pulsing.
- * - `none` — no progress blob (nothing ran since the server started). */
+/**
+ * How a row shows its last job's `progress`:
+ * - `live`: a bake is running, so the full panel, bar and log.
+ * - `failed`: the last bake failed or was cancelled, so the panel without a
+ *   bar; the log saying why stays in view until the next bake.
+ * - `done`: the last bake succeeded, so only a collapsed "Last bake log"
+ *   toggle. An open panel would read as still running.
+ * - `none`: no progress blob (nothing ran since the server started).
+ */
 export type ProgressView = "live" | "failed" | "done" | "none";
 
 export function progressView(
@@ -300,9 +303,9 @@ export const DatasetProgressPanel: Component<{ progress: DatasetProgress; live: 
   return (
     <div class="space-y-1 rounded border border-line-2 bg-chrome-2/60 p-1.5">
       <div class="flex items-center justify-between gap-2 text-[11px] text-fg-2">
-        {/* "cancelled" (jt lvpkxtsr) reads as a deliberate stop, not a
-            failure — worth its own label rather than the raw last task
-            (e.g. a stale "extracting z8-12") or the bare state "error". */}
+        {/* "cancelled" is a stop, not a failure, so it gets its own label rather
+            than the raw last task (e.g. a stale "extracting z8-12") or the bare
+            state "error". */}
         <span class="truncate">
           {props.progress.error === "cancelled"
             ? "Cancelled"
@@ -329,10 +332,8 @@ export const DatasetProgressPanel: Component<{ progress: DatasetProgress; live: 
       </Show>
       <Show when={props.progress.log.length > 0}>
         {/* Newest first: `log` (BaseJobStatus's ring buffer) is oldest-first,
-            but a fixed-height, no-scroll-management box showing the log in
-            that order would pin a live bake's OLDEST lines in view and bury
-            the current activity below the fold — the opposite of what a
-            sailor watching a long bake needs to see. */}
+            but in a fixed-height box that would hide a live bake's current
+            activity below the fold. */}
         <BakeLog log={props.progress.log} />
       </Show>
     </div>
@@ -367,7 +368,7 @@ interface DatasetEditFormProps {
 
 /**
  * Create-or-edit one dataset. Provider is fixed once a dataset exists — a PUT
- * changing it would orphan whatever baked under the OLD provider's directory.
+ * changing it would orphan whatever baked under the old provider's directory.
  * A fresh draft's id is derived from Name on Save, deduped against `existingIds`.
  */
 const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
@@ -382,9 +383,9 @@ const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
   const [nameDirty, setNameDirty] = createSignal(false);
   const [regionId, setRegionId] = createSignal(props.dataset?.region_id ?? "");
   const [mode, setMode] = createSignal<"bake" | "live-cache">(props.dataset?.mode ?? "bake");
-  // Edited by the provider's own params sub-form (weather's om/grib picker),
-  // not a generic control here: WHICH backings exist is feature knowledge,
-  // but the VALUE is core's (jt rsmpwtmw), so the signal lives here.
+  // Edited by the provider's own params sub-form, not a generic control here:
+  // which backings exist is feature knowledge, but the value is core's, so the
+  // signal lives here.
   const [implementation, setImplementation] = createSignal<string | null>(
     props.dataset?.implementation ?? null,
   );
@@ -558,9 +559,8 @@ const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
           </label>
         </Show>
 
-        {/* Kind is its OWN control, not a third Schedule option (jt rsmpwtmw):
-            a live cache has no cadence, so putting it in Schedule conflated
-            "when do we re-bake" with "does this bake at all". */}
+        {/* Kind is its own control, not a third Schedule option: a live cache
+            has no cadence, so it doesn't belong in "when do we re-bake". */}
         <Show when={supportsLiveCache(props.providers, provider())}>
           <label class="block space-y-1">
             <span class="text-xs text-fg-2">Kind</span>
@@ -575,8 +575,8 @@ const DatasetEditForm: Component<DatasetEditFormProps> = (props) => {
             </select>
           </label>
         </Show>
-        {/* Schedule is about a BAKE, so it is hidden entirely when there is no
-            bake to schedule — an offered-but-inert control reads as a bug. */}
+        {/* Schedule is about a bake, so it is hidden entirely when there is no
+            bake to schedule. */}
         <Show when={mode() === "bake"}>
           <label class="block space-y-1">
             <span class="text-xs text-fg-2">Schedule</span>
@@ -671,7 +671,7 @@ interface DatasetListProps {
   /** Per-provider params sub-form registry, assembled by
    * `featureDatasetParams` and threaded down via Sidebar.tsx. */
   paramsComponents: DatasetParamsRegistry;
-  /** Fired after a successful Delete, the SAME callback `ChartLibrarySection`
+  /** Fired after a successful Delete, the same callback `ChartLibrarySection`
    * drives. Not fired after Bake: that's async, and this list's own poll
    * shows it finish. */
   onCatalogChanged: () => void;
@@ -679,18 +679,17 @@ interface DatasetListProps {
 
 const POLL_MS = 1000;
 
-/** Rows are keyed `provider:id`, not id alone — see
- * docs/architecture/dataset-list.md for why an orphan set's id can collide. */
+/** Rows are keyed `provider:id`, not id alone. */
 function rowKey(ds: DatasetEntry): string {
   return `${ds.provider}:${ds.id}`;
 }
 
 /**
- * Every declared dataset (any provider), with create/edit/bake/delete —
- * mounted with the sidebar, like `ChartLibrarySection`: the list fetch and
- * the baking-poll start when a sailor opens this surface and stop when they
- * leave it. A bake outlives that — it runs on the server, and its status
- * comes back in the next `GET /datasets`.
+ * Every declared dataset (any provider), with create/edit/bake/delete — mounted
+ * with the sidebar, like `ChartLibrarySection`: the list fetch and the
+ * baking-poll start when this surface opens and stop when it closes. A bake
+ * outlives that — it runs on the server, and its status comes back in the next
+ * `GET /datasets`.
  */
 const DatasetListSection: Component<DatasetListProps> = (props) => {
   const [datasets, setDatasets] = createSignal<DatasetEntry[]>([]);
@@ -779,10 +778,11 @@ const DatasetListSection: Component<DatasetListProps> = (props) => {
     }
   };
 
-  /** `POST /datasets/{id}/enable`/`/disable` (jt lvpkxtsr) — pause a
-   * dataset without deleting it: the config entry and baked files both
-   * survive, only serving/scheduled rebakes stop. Re-enabling never bakes
-   * anything on its own. */
+  /**
+   * `POST /datasets/{id}/enable`/`/disable` — pause a dataset without deleting
+   * it: the config entry and baked files both survive, only serving/scheduled
+   * rebakes stop. Re-enabling never bakes anything on its own.
+   */
   const toggleEnabled = async (ds: DatasetEntry) => {
     setBusyId(ds.id);
     setActionError("");
@@ -874,7 +874,7 @@ const DatasetListSection: Component<DatasetListProps> = (props) => {
         fallback={
           <span class="flex flex-wrap gap-1">
             <Show when={canBakeDataset(providers(), ds)}>
-              {/* A "live-cache" or DISABLED dataset has no bake step
+              {/* A "live-cache" or disabled dataset has no bake step
                   (backend 409s) — hide Bake for either, keep Edit. */}
               <Show when={ds.mode === "bake" && ds.enabled}>
                 <Show

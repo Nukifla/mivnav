@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Persistence for :class:`~mivnav.config.model.Config`.
 
-Two files: ``config.json`` (never a secret) and ``credentials.json``
-(0600, rewritten only when a secret changes). See docs/architecture/config-store.md.
+Two files: ``config.json`` (never a secret) and ``credentials.json`` (0600,
+rewritten only when a secret changes).
 """
 
 from __future__ import annotations
@@ -31,9 +31,9 @@ from .model import (
     first_start_datasets,
 )
 
-#: Old per-provider dataset-dir fields M-DATA-3 retired; read out of the RAW
-#: document by :func:`_legacy_dataset_dirs` before
-#: :func:`~mivnav.config.migrate.migrate` drops/renames them.
+#: Retired per-provider dataset-dir fields, read out of the raw document by
+#: :func:`_legacy_dataset_dirs` before :func:`~mivnav.config.migrate.migrate` drops
+#: them.
 _LEGACY_DATASET_DIR_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("charts", "dir", "charts"),
     ("poi", "dir", "poi"),
@@ -195,24 +195,23 @@ class ConfigStore:
         # place their old values are still visible (physical-file relocation
         # is kept separate from the pure key-rename; see dataset_layout).
         legacy_dirs = _legacy_dataset_dirs(raw)
-        # Normalise old field names (M-DATA-2) before anything else reads the
-        # document, so an existing config.json keeps working. Idempotent.
+        # Normalise old field names before anything else reads the document.
+        # Idempotent.
         raw = migrate(raw)
         raw = run_once(raw)
         # Then each installed plugin's own key moves (mivnav.plugins).
         raw = migrate_plugin_config(raw)
         version = raw.get("version", CONFIG_VERSION)
         if version != CONFIG_VERSION:
-            # No migration path exists yet — there has only ever been one
-            # version; refuse rather than validate a document from a future
-            # version against today's schema on a guess.
+            # There is only one version so far; refuse a document from a future one
+            # rather than guess.
             raise ConfigError(
                 f"{self.path}: config version {version} is not supported "
                 f"(this server writes version {CONFIG_VERSION})"
             )
         if CREDENTIALS_KEY in raw:
-            # Refuse rather than quietly honour it: a config that could hold
-            # a secret would be one backup away from leaking.
+            # Refuse rather than honour it: config.json must stay safe to copy or
+            # share.
             raise ConfigError(
                 f"{self.path} must not contain {CREDENTIALS_KEY!r} — "
                 f"credentials belong in {self.credentials_path}"

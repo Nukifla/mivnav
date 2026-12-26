@@ -39,7 +39,7 @@ export interface AnchorController {
   /** `radiusM: null` keeps it unarmed. */
   move(lat: number, lng: number, radiusM: number | null): Promise<AnchorOutcome>;
   raise(): Promise<AnchorOutcome>;
-  /** Server-side ACK — quiet on every display (anchor.md Q5). */
+  /** Server-side ACK: quiet on every display. */
   ack(id: string): Promise<AnchorOutcome>;
   track(): Promise<TrackFix[]>;
   feedback: Accessor<AnchorFeedback | null>;

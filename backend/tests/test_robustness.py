@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Regression tests for the task #14 review findings on the serving path:
-corrupt-archive robustness (finding 3), store lifetime semantics under
-re-ingest (finding 4), graceful handling of unreadable archives (finding 5),
-and HTTP conditional/content-negotiation edge cases (findings 10, 11).
-"""
+"""The serving path under trouble: corrupt or unreadable archives, a store re-ingested
+while requests are in flight, and HTTP conditional/content-negotiation edge cases. """
 
 from __future__ import annotations
 
@@ -62,7 +59,7 @@ def header_u64(buf: bytes, index: int) -> int:
     return struct.unpack_from("<11Q", buf, 8)[index]
 
 
-# ---- finding 3: zlib.error escaping decompress() ---------------------------
+# ---- zlib.error escaping decompress() --------------------------------------
 
 
 def test_decompress_zlib_error_is_pmtiles_error():
@@ -88,14 +85,13 @@ def test_corrupt_archive_is_skipped_not_fatal(charts_dir, tmp_path):
     assert set(sets) == {"GOOD"}
 
 
-# ---- finding 4: a rescan must not close archives readers still hold --------
+# ---- a rescan must not close archives readers still hold -------------------
 
 
 def test_reingest_keeps_inflight_archive_usable(charts_dir, tmp_path):
     src = tmp_path / f"{SET_ID}.pmtiles"
     src.write_bytes(fixture_bytes(charts_dir))
-    # rescan on every access: a re-ingest is out-of-band, and the default
-    # rate-limit would otherwise defer its pickup for a few seconds (A1).
+    # rescan on every access, so the re-ingest below is picked up at once.
     store = ChartStore(tmp_path, rescan_interval=0)
     cs = store.get(SET_ID)
     assert cs is not None
@@ -106,18 +102,18 @@ def test_reingest_keeps_inflight_archive_usable(charts_dir, tmp_path):
     fresh = store.get(SET_ID)
     assert fresh is not None and fresh.sequence != cs.sequence
 
-    # the request that grabbed `cs` before the rescan is still in flight:
-    # its archive must stay readable (the rescan used to close its mmap)
+    # the request that grabbed `cs` before the rescan is still in flight: its archive
+    # must stay readable, so a rescan must not close its mmap
     assert cs.archive.metadata()["name"] == f"{SET_ID}.000"
 
 
-# ---- finding 5: unreadable archive -> 503, not 500 --------------------------
+# ---- unreadable archive -> 503, not 500 -------------------------------------
 
 
 def test_truncated_archive_tile_is_503_not_500(charts_dir, tmp_path):
     good = fixture_bytes(charts_dir)
-    # header, directories and metadata intact; tile data missing — the
-    # half-written-archive shape from the finding
+    # header, directories and metadata intact; tile data missing, as in a half-written
+    # archive
     (tmp_path / f"{SET_ID}.pmtiles").write_bytes(good[: header_u64(good, 6)])
     with client_for(tmp_path) as client:
         cat = client.get("/catalog")
@@ -128,7 +124,7 @@ def test_truncated_archive_tile_is_503_not_500(charts_dir, tmp_path):
         assert resp.status_code == 503
 
 
-# ---- finding 11: If-None-Match `*` and tag lists ----------------------------
+# ---- If-None-Match `*` and tag lists ---------------------------------------
 
 
 def test_if_none_match_star_and_list(client):
@@ -147,7 +143,7 @@ def test_if_none_match_star_and_list(client):
     assert client.get(url, headers={"If-None-Match": '"nope"'}).status_code == 200
 
 
-# ---- finding 10: Accept-Encoding q-values -----------------------------------
+# ---- Accept-Encoding q-values ----------------------------------------------
 
 
 def test_accept_encoding_gzip_q0_gets_identity(client):

@@ -1,12 +1,12 @@
-// Plugins' own per-device settings (src/plugins.ts): each plugin's slice
-// lives under `ChartSettings.pluginSettings[key]`, an opaque map to the core.
-// A plugin registers how to coerce its slice; the profile coercer
-// (profiles.ts `settingsFromProfile`) runs every registered one and keeps a
-// slice nobody registered VERBATIM — so a switched-off or removed plugin's
-// settings survive being saved by this device and come back with the plugin.
+// Plugins' own per-device settings (src/plugins.ts): each plugin's slice lives
+// under `ChartSettings.pluginSettings[key]`, an opaque map to the core. A
+// plugin registers how to coerce its slice; the profile coercer (profiles.ts
+// `settingsFromProfile`) runs every registered one and keeps an unregistered
+// slice verbatim, so a switched-off plugin's settings come back with the
+// plugin.
 //
-// Its own module (not plugins.ts) so the profile coercer can import it
-// without pulling in every feature the plugin host knows about.
+// Its own module (not plugins.ts) so the profile coercer can import it without
+// pulling in every feature the plugin host knows about.
 
 import type { ChartSettings } from "./style/settings";
 

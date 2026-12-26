@@ -1,6 +1,6 @@
-// The places changed on the boat, drawn from their own small GeoJSON layer
-// (`GET /api/poi/mivport/local`) with THE POI marker spec, so they look like
-// every other POI and the POI info provider answers taps on them
+// The locally changed places, drawn from their own small GeoJSON layer (`GET
+// /api/poi/mivport/local`) with the POI marker spec, so they look like every
+// other POI and the POI info provider answers taps on them
 // (`registerPoiQueryLayers`, src/index.tsx). The baked layers hide the same
 // refs (`PoiSourcePlugin.hiddenRefs`), so a changed place is drawn once, here.
 //

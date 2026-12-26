@@ -438,7 +438,7 @@ export const DatasetGroupEditForm: Component<
     }
     let ttl: number | null = null;
     // An existing card already on "Automatic" with no interval (a state the
-    // backend allows) saves as-is; only a NEW choice of Automatic needs one.
+    // backend allows) saves as-is; only a new choice of Automatic needs one.
     const keepsUnsetTtl =
       shared?.schedule === "ttl" && initialTtl === null && ttlHours().trim() === "";
     if (schedule() === "ttl" && !keepsUnsetTtl) {

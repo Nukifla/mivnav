@@ -1,6 +1,6 @@
 /**
- * Measure (README #6), asserted with no DOM and no map: moves and taps go in as
- * lng/lat, the model comes out. `drag.ts` and `overlay.ts` are the map's side.
+ * Measure, asserted with no DOM and no map: moves and taps go in as lng/lat,
+ * the model comes out. `drag.ts` and `overlay.ts` are the map's side.
  *
  * NB: needs `--conditions=browser` (`bun run test`): bare `bun test` resolves
  * solid-js's SSR build, where the memos here would be asserted vacuously.
@@ -161,7 +161,7 @@ describe("the pill — only what the chart cannot say", () => {
   test("the time to run it, not the range or the bearing", () => {
     const h = measuring(); // 6 nm at 3 m/s ≈ 5.83 kn ≈ 62 min
     expect(pill(h).status).toBe("1h 02 at 5.8 kn");
-    // README #7: at helm the widget drops the speed, or the shell would cut it.
+    // At helm density the widget drops the speed, or the shell would cut it.
     expect(pill(h, HELM).status).toBe("1h 02");
     h.dispose();
   });
@@ -188,9 +188,8 @@ describe("the pill — only what the chart cannot say", () => {
 });
 
 // The `M` launcher command belongs to this feature (`measureCommands`), fanned
-// into the palette by the composition root via `featureCommands`. These
-// assertions moved here from chrome/commands.test.ts so the chrome test — which
-// is core — no longer imports a feature.
+// into the palette by the composition root via `featureCommands`. Tested here
+// so the core chrome tests import no feature.
 describe("the M launcher command", () => {
   /** A minimal CommandDeps: `measureCommands` only reads/writes the mode. */
   function launcherDeps() {

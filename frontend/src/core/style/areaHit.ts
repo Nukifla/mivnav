@@ -1,32 +1,25 @@
-// Interior tap targets for drawn chart AREAS (user: "if a area is drawn then
-// clicking anywhere in that area should show it in the list, maybe not first
-// but it should be there").
-//
-// `queryRenderedFeatures` answers per style layer, so an area the style draws
-// only as a boundary line (RESARE, MIPARE, …) or only as a centred symbol on
-// its derived label point (TSSLPT, SEAARE, …) answered a tap on that line or
-// symbol and nowhere else — its interior paints nothing, so there was nothing
-// to hit. The tile DOES carry the polygon (measured on the DK set); only the
-// style had no layer over its inside.
-//
-// The fix is one invisible `fill` per such class (`fill-opacity: 0` — MapLibre
+// Interior tap targets for drawn chart areas: a tap anywhere inside one lists
+// it.
+// `queryRenderedFeatures` answers per style layer, so an area drawn only as a
+// boundary line (RESARE, MIPARE, …) or only as a centred symbol on its derived
+// label point (TSSLPT, SEAARE, …) would answer nowhere else.
+// So each such class gets one invisible `fill` (`fill-opacity: 0`: MapLibre
 // hit-tests geometry, not alpha, and skips the draw call for a constant 0;
-// `visibility: "none"` would drop it from queries). It is DERIVED from the
-// layers the generator emitted for the class, not from a hand-kept class
-// list, so a new outline-only class gets its interior for free and a hidden /
-// SCAMIN-gated / undrawn area stays un-hittable:
-//
-//   hit(polygon) = any over the class's VISIBLE layers of
-//                  "would this layer draw this polygon, or its label point?"
-//
-// See docs/architecture/chart-info-provider.md ("Area interiors").
+// `visibility: "none"` would drop it from queries). It is derived from the
+// layers the generator emitted for the class, so a new outline-only class gets
+// its interior too and a hidden, SCAMIN-gated or undrawn area stays
+// un-hittable:
+//   hit(polygon) = any over the class's visible layers of "would this layer
+//   draw this polygon, or its label point?"
 
 import type { ExpressionSpecification as Expr } from "maplibre-gl";
 import { poly } from "./expr";
 
-/** Style-layer id suffix of an area's invisible interior tap target. The info
+/**
+ * Style-layer id suffix of an area's invisible interior tap target. The info
  * provider (../info/chartProvider.ts) reads it to tell "tapped inside" from
- * "tapped the boundary / symbol" — the two rank differently. */
+ * "tapped the boundary / symbol", which rank differently.
+ */
 export const AREA_HIT_SUFFIX = "-area-hit";
 
 /** Is this style layer an area's invisible interior tap target? */
@@ -35,13 +28,13 @@ export function isAreaHitLayerId(layerId: string | undefined): boolean {
 }
 
 /**
- * Classes whose AREA features get a derived label point from chartcore
- * (`mvt/mod.rs` `wants_label_point`) — the Point their centred symbol / name
- * draws on. For these a `Point`-filtered symbol layer IS a drawing of the
- * polygon, so it counts toward "is this area drawn". Mirror of the Rust
- * match, pinned class-for-class by areaHit.test.ts; the per-class condition
- * (has `sym`, has `txt`, …) is NOT mirrored — it falls out of the symbol
- * layers' own filters, which read the same attributes off the polygon.
+ * Classes whose area features get a derived label point from chartcore
+ * (`mvt/mod.rs` `wants_label_point`), where their centred symbol or name is
+ * drawn. For these a `Point`-filtered symbol layer is a drawing of the polygon,
+ * so it counts toward "is this area drawn". Mirrors the Rust match, pinned
+ * class for class by areaHit.test.ts; the per-class condition (has `sym`, has
+ * `txt`, …) needs no mirroring, since the symbol layers' own filters read the
+ * same attributes.
  */
 export const AREA_LABEL_POINT_CLASSES: ReadonlySet<string> = new Set([
   "WRECKS", "OBSTRN",
@@ -55,14 +48,11 @@ export const AREA_LABEL_POINT_CLASSES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Source-layers that can never carry a polygon, so deriving a tap target for
- * them would only add a layer that matches nothing: the S-57 object catalogue
- * allows these classes Point or Line primitives only, and `DEPCNT`/`ATON` are
- * chartcore's own line-only / point-only routing layers (`mvt/mod.rs`
- * `layer_name`). Purely a pruning list, and safe in the direction that
- * matters: a class MISSING here costs one empty style layer, never a dead
- * interior. Only add a class whose areas cannot exist. (Checked against the
- * real DK + DE sets, 105 tiles z8–z14: none of these had a Polygon feature.)
+ * Source-layers that can never carry a polygon, so a tap target for them would
+ * match nothing: the S-57 object catalogue allows these classes Point or Line
+ * primitives only, and `DEPCNT`/`ATON` are chartcore's own line-only /
+ * point-only routing layers (`mvt/mod.rs` `layer_name`). A class missing here
+ * costs one empty style layer; a class wrongly listed loses its interior.
  */
 export const NEVER_AREA_SOURCE_LAYERS: ReadonlySet<string> = new Set([
   "DEPCNT", "ATON",
@@ -72,7 +62,7 @@ export const NEVER_AREA_SOURCE_LAYERS: ReadonlySet<string> = new Set([
 /** One emitted style layer, as far as "does it draw a polygon?" needs it. */
 export interface DrawnLayer {
   type: string;
-  /** The layer's OWN filter — before the SCAMIN gate / set filter are ANDed in. */
+  /** The layer's own filter, before the SCAMIN gate / set filter are ANDed in. */
   filter?: Expr;
   /** `layout.visibility` after the ENC-group fold: a hidden layer draws (and
    * queries) nothing, so it cannot make an area "drawn". */
@@ -121,10 +111,9 @@ function foldInner(expr: unknown, geometry: string): Folded {
     const f = foldInner(expr[1], geometry);
     return typeof f === "boolean" ? !f : (["!", f] as Expr);
   }
-  // A geometry-type term this fold cannot resolve (inside a `match`, say): no
-  // safe answer, so the whole layer is treated as drawing nothing. No chart
-  // layer does this today — areaHit.test.ts pins that, so adding one is a red
-  // test rather than a silently un-hittable area.
+  // A geometry-type term this fold cannot resolve (inside a `match`, say): the
+  // whole layer is treated as drawing nothing. No chart layer does this, and
+  // areaHit.test.ts pins that.
   if (mentionsGeometryType(expr)) throw UNKNOWN;
   return expr as Expr;
 }
@@ -162,9 +151,9 @@ function anyOf(terms: Folded[]): Folded {
 }
 
 /**
- * Would `layer` draw a POLYGON feature of class `sourceLayer` — its fill, its
- * ring as a line, a symbol placed on it, or (label-point classes) the symbol
- * on the Point chartcore derives from it?
+ * Would `layer` draw a polygon feature of class `sourceLayer`: its fill, its
+ * ring as a line, a symbol placed on it, or (label-point classes) the symbol on
+ * the Point chartcore derives from it?
  */
 export function drawsPolygon(sourceLayer: string, layer: DrawnLayer): Folded {
   switch (layer.type) {
@@ -186,8 +175,10 @@ export function drawsPolygon(sourceLayer: string, layer: DrawnLayer): Folded {
   }
 }
 
-/** Does a visible `fill` already cover EVERY polygon of the class? Then the
- * interior is hittable through real paint and needs no stand-in. */
+/**
+ * Does a visible `fill` already cover every polygon of the class? Then the
+ * interior is hittable through real paint and needs no stand-in.
+ */
 export function hasFullFill(layers: readonly DrawnLayer[]): boolean {
   return layers.some(
     (l) => l.visible && l.type === "fill" && foldGeometryType(l.filter, "Polygon") === true,
@@ -195,15 +186,14 @@ export function hasFullFill(layers: readonly DrawnLayer[]): boolean {
 }
 
 /**
- * The filter of a class's interior tap target, WITHOUT the set filter (the
+ * The filter of a class's interior tap target, without the set filter (the
  * caller ANDs that): which polygons some visible layer draws, each under that
- * layer's own SCAMIN gate — so an area decluttered away, hidden by a toggle,
- * or never drawn (an M_NSYS with no symbol) is not a hit. `undefined` when no
- * hit layer is needed: the class has no polygons at all, nothing draws them,
- * or a real fill already answers for all of them.
- *
- * `gate` is the generator's SCAMIN gate; a layer's `scaminExempt` widens it
- * for that layer's term exactly as `add()` widens the layer's own filter.
+ * layer's own SCAMIN gate, so an area decluttered away, hidden by a toggle, or
+ * never drawn is not a hit. `undefined` when no hit layer is needed: the class
+ * has no polygons, nothing draws them, or a real fill already answers for all
+ * of them.
+ * `gate` is the generator's SCAMIN gate; a layer's `scaminExempt` widens it for
+ * that layer's term as `add()` widens the layer's own filter.
  */
 export function areaHitFilter(
   sourceLayer: string,

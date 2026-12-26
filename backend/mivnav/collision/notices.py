@@ -17,8 +17,7 @@ from typing import Any
 PREFIX = "notifications.navigation.closestApproach"
 PUBLISHER = "mivnav"
 
-#: Risk → (SignalK ALARM_STATE, ALARM_METHOD). Red sounds; yellow is visual
-#: only, exactly as the browser alarm treated them (alarm vs notice).
+#: Risk → (SignalK ALARM_STATE, ALARM_METHOD). Red sounds; yellow is visual only.
 STATES: dict[str, tuple[str, list[str]]] = {
     "red": ("alarm", ["visual", "sound"]),
     "yellow": ("warn", ["visual"]),

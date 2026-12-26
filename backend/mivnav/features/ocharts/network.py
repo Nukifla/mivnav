@@ -1,22 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Licensed o-charts content for the boat network only (o-charts policy:
-no web services for third parties; docs/ocharts-licence-compliance-plan.md,
-W11).
+"""Licensed o-charts content for the boat network only (o-charts policy: no web
+services for third parties).
 
-The backend binds :8230 on the Pi, usually behind a user-managed HTTPS
-reverse proxy on the same host (deploy/mivnav.service). An accidental port
-forward or ``tailscale funnel`` must not turn it into a public o-charts
-server, so licensed content is refused to any client address outside the
-boat LAN (loopback, RFC 1918, IPv6 ULA/link-local) and the tailnet
-(100.64.0.0/10).
+An accidental port forward or public tunnel must not turn the server into a public
+chart server, so licensed content is refused to any client address outside the LAN
+(loopback, RFC 1918, IPv6 ULA/link-local) and the tailnet (100.64.0.0/10).
 
-Who the client is: the direct TCP peer, except when that peer is loopback —
-then it is the same-host reverse proxy, and the client is the rightmost
-``X-Forwarded-For`` entry (the one that proxy appended; anything left of it
-is whatever the client chose to send). A forwarded header from any other
-peer is ignored: only the proxy on this host is trusted to set it.
-
-Framework-free on purpose: callers pass the peer host and the header.
+The client is the direct TCP peer, except when that peer is loopback: then it is a
+reverse proxy on this host, and the client is the rightmost ``X-Forwarded-For``
+entry (the one that proxy appended; anything left of it is whatever the client chose
+to send). A forwarded header from any other peer is ignored.
 """
 
 from __future__ import annotations

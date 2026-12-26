@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# install-from-source.sh — install (or update) mivnav ON THE PI, from a git
+# install-from-source.sh — install (or update) mivnav on the Pi, from a git
 # clone, building everything there. For developers and for running unreleased
 # code; most users want the prebuilt release installer, deploy/install.sh.
 #
@@ -20,7 +20,7 @@
 #
 # The first run compiles the Rust chart engine and takes a while (on the order
 # of 10+ minutes on a Pi 5); later runs are incremental. Needs sudo + network.
-# The developer path (`just deploy` from a dev box) skips step 2–3 on the Pi.
+# The developer path (`just deploy`) builds the web UI on the dev box instead.
 
 set -euo pipefail
 

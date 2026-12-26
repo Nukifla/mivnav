@@ -1,18 +1,19 @@
-// The connection to the boat's server: dialling, re-dialling, noticing a dead
-// link, and working out what each message changed. Runs in the worker
-// (live.worker.ts), or on the main thread where a worker can't (host.ts):
-// the same code either way.
+// The connection to the server: dialling, re-dialling, noticing a dead link,
+// and working out what each message changed. Runs in the worker
+// (live.worker.ts), or on the main thread where a worker can't (host.ts): the
+// same code either way.
 
 import { advance, diff, type LiveState, type Patch, type Snapshot } from "./state";
 
-// Shorter than the old SignalK backoff: this reconnects to our own backend
-// on the same host, so a failure is a restart or wifi dropout, both
-// resolving in seconds.
+// This reconnects to our own backend on the same host, so a failure is a
+// restart or wifi dropout, both resolving in seconds.
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 5_000;
-/** How often an open socket is probed ("ping" → the backend's "pong"). The
- * boat publishes only on change, so an idle boat says nothing for minutes —
- * and a half-open socket (wifi gone) fires no `close` for as long. */
+/**
+ * How often an open socket is probed ("ping" → the backend's "pong"). The
+ * server publishes only on change, so an idle one says nothing for minutes —
+ * and a half-open socket (wifi gone) fires no `close` for as long.
+ */
 export const PING_INTERVAL_MS = 2_000;
 /** An unanswered ping older than this is a dead link: dropped and re-dialled. */
 export const PING_DEAD_MS = 10_000;
@@ -46,7 +47,7 @@ export interface EngineOptions {
 
 export interface Engine {
   /** The main thread has applied the last message. Until then nothing more is
-   * sent: a busy screen gets ONE step to the latest picture afterwards, not a
+   * sent: a busy screen gets one step to the latest picture afterwards, not a
    * queue of old ones to work through. */
   ack(): void;
   /** The screen is looked at again, or the network is back (core/wake.ts):
@@ -81,14 +82,14 @@ export function createEngine(o: EngineOptions): Engine {
   let heardAt = 0; // when the server last said anything
   let deadMs = PING_DEAD_MS;
   // A ping is outstanding from here until anything arrives. Down counts from
-  // the FIRST unanswered ping, so a dead server alarms on the same delay as a
+  // the first unanswered ping, so a dead server alarms on the same delay as a
   // closed socket.
   let awaitingSince: number | null = null;
   let lastProbe = o.now();
 
   const markDown = (at: number) => void (down ??= at);
-  // The backend is gone, so the boat's SignalK status is unknown — not
-  // "off", which would claim there is no SignalK box.
+  // The backend is gone, so the SignalK status is unknown — not "off", which
+  // would claim SignalK is switched off.
   const statusUnknown = () => {
     if (state.parts.status !== "connecting") state = { ...state, parts: { ...state.parts, status: "connecting" } };
   };

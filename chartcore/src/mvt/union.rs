@@ -4,15 +4,15 @@
 //! The `/tiles/all` render: cut every selected cell, reconcile SCAMIN against
 //! the donors, drop what SCAMIN hides, encode once.
 //!
-//! The bytes are exactly those of the pipeline this replaces, which went
-//! through the wire format between steps: encode each cell's cut, then
+//! The bytes are exactly those of the step-by-step pipeline through the wire
+//! format: encode each cell's cut, then
 //! [`merge_tiles_reconciled_tagged`](super::merge::merge_tiles_reconciled_tagged),
 //! then [`drop_scamin_hidden_tile`](super::drop_scamin_hidden_tile). Tests
 //! below hold the two together. What makes it cheaper, besides encoding once:
 //!
 //! - a feature SCAMIN will hide whatever the donors say is never cut;
-//! - a donor only ever raises a survivor's `scamin`, so a donor feature is
-//!   cut only if its own is higher than some survivor's in the same layer.
+//! - a donor only ever raises a survivor's `scamin`, so a donor feature is cut
+//!   only if its own is higher than some survivor's in the same layer.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -361,9 +361,9 @@ fn remapped(slot: &mut (u32, u32), layer: u32, find: impl FnOnce() -> u32) -> u3
     slot.1
 }
 
-/// `at_max`: the tile is at the finest zoom, where the old pipeline skipped
-/// its last decode, and with it the sort that put `set` and a raised `scamin`
-/// among the other tags. They trail there.
+/// `at_max`: the tile is at the finest zoom, where the step-by-step pipeline
+/// skips its last decode, and with it the sort that puts `set` and a raised
+/// `scamin` among the other tags. They trail there.
 fn encode(layers: &BTreeMap<&str, Vec<Placed>>, kept: &[UnionCell<'_>], at_max: bool) -> Vec<u8> {
     let mut remaps: Vec<Option<Remap>> = kept.iter().map(|_| None).collect();
     let set_values: Vec<Vec<u8>> = kept

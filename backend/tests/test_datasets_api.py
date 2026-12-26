@@ -1,22 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""``GET /datasets``, ``PUT /datasets/{id}``, ``POST /datasets/{id}/ingest``,
-``DELETE /datasets/{id}`` — the generic, provider-agnostic declared-dataset
-API. ``PUT`` (create-or-replace, never touches disk) is what lets the
-frontend's DatasetListSection/DatasetEditForm declare a dataset before
-ingesting it, superseding the old ad hoc ``/ingest/poi``/``/ingest/satellite``
-trigger routes (retired alongside this).
+"""``GET /datasets``, ``PUT /datasets/{id}``, ``POST /datasets/{id}/ingest``, ``DELETE
+/datasets/{id}`` — the generic, provider-agnostic declared-dataset API. ``PUT``
+(create-or-replace, never touches disk) declares a dataset before it is ingested.
 
-Every test below builds its OWN isolated ``Runtime``/``TestClient`` (via
-``isolated_runtime_at``, the same helper the session ``isolated_runtime``
-fixture uses) rather than the shared session ``client`` fixture: these tests
-mutate ``Config.datasets``, and ``client``'s Runtime is shared across the
-whole test session — leaking a declared dataset into it would affect every
-other test module. See conftest.py's ``isolated_runtime_at``.
+Every test builds its own isolated ``Runtime``/``TestClient`` (``isolated_runtime_at``),
+because these tests change ``Config.datasets`` and the shared ``client`` fixture's
+Runtime lives for the whole test session.
 
-Also covers the hard part this task exists for:
-``DatasetRunnerManager``'s per-dataset-id diffing on top of ``Derived`` (an
-edit to one dataset must not drop another, unrelated dataset's live runner).
-"""
+Also covers ``DatasetRunnerManager``'s per-dataset-id diffing on top of ``Derived``: an
+edit to one dataset must not drop another dataset's live runner. """
 
 from __future__ import annotations
 
@@ -41,16 +33,11 @@ def runtime(tmp_path: Path):
 
 @pytest.fixture
 def dc(runtime):
-    """A TestClient wired to this test's OWN isolated Runtime.
+    """A TestClient wired to this test's own isolated Runtime.
 
-    Restores whatever override was there before (the session ``client``
-    fixture's own ``get_runtime`` override, set by conftest.py's autouse
-    ``isolated_runtime``) rather than popping it unconditionally — this
-    fixture is function-scoped, so an unconditional pop wipes the session
-    override the moment the FIRST test using ``dc`` finishes, stranding
-    every later test in the session with no ``get_runtime`` override at
-    all (vyvqpxmn).
-    """
+    Restores the session-wide ``get_runtime`` override (conftest.py's
+    ``isolated_runtime``) instead of popping it, or every later test would run without
+    one. """
     previous = app.dependency_overrides.get(get_runtime)
     app.dependency_overrides[get_runtime] = lambda: runtime
     with TestClient(app) as c:
@@ -70,18 +57,10 @@ def _poi_dataset(id_: str, **kw) -> dict:
 
 
 def _write_poi_set(runtime, set_id: str) -> Path:
-    """Write a REAL, loadable PMTiles archive straight at the path
-    ``PoiStore``'s nested-per-id scan requires: ``data_root/poi/<id>/
-    <id>.pmtiles`` (see ``mivnav.rescan.pmtiles_candidates``) — a store only
-    recognizes a nested file whose STEM matches its own parent directory
-    name, so this writes it directly rather than going through
-    ``PoiIngestRunner``/the generic ``POST /datasets/{id}/ingest`` trigger:
-    that trigger names the archive off the RESOLVED REGION's own slug/ISO
-    (``region_set_id``, ``mivnav.features.poi.ingest``), not the dataset's
-    id, so it only happens to produce this shape when a region's slug is
-    coincidentally the same string as the dataset id — not the general
-    case, and not what an ORPHAN fixture (a set whose id IS its own
-    filename, the actual legacy shape) needs to depend on."""
+    """Write a loadable PMTiles archive where ``PoiStore``'s nested scan looks:
+    ``data_root/poi/<id>/<id>.pmtiles`` (see ``mivnav.rescan.pmtiles_candidates``; the
+    stem must match the parent directory). Written directly, because a bake names the
+    archive after what it was asked to bake, and an orphan's id is its own filename."""
     import chartcore
 
     config = runtime.config.get()
@@ -99,11 +78,9 @@ def test_list_datasets_empty_by_default(dc):
     assert dc.get("/datasets").json()["datasets"] == []
 
 
-# -- GET /datasets's `providers` catalog (#pxxukylq) --------------------------
+# -- GET /datasets's `providers` catalog --------------------------------------
 #
-# The create/edit form's own data source for which providers it can offer
-# and what to call them — replaces DatasetList.tsx's own hardcoded
-# CREATABLE_PROVIDERS/PROVIDER_LABEL literals.
+# Tells the create/edit form which providers it can offer and what to call them.
 
 
 def test_providers_catalog_lists_the_built_in_dataset_providers(dc):
@@ -123,22 +100,19 @@ def test_providers_catalog_marks_only_the_generic_bake_path_providers_creatable(
     assert by_id["osm_world"]["creatable"] is True
     assert by_id["satellite"]["creatable"] is True
     assert by_id["notices"]["creatable"] is True
-    # o-charts declares an IngestSpec (bakeable, via its own standalone
-    # Installer) but no runner_factory — not creatable through this generic
-    # form (same 409 `put_dataset` gives).
+    # o-charts declares an IngestSpec (bakeable, via its own standalone Installer) but
+    # no runner_factory, so this generic form can't create it (`put_dataset` answers 409
+    # too).
     assert by_id["ocharts"]["creatable"] is False
-    # the pre-baked chart store has no IngestSpec/bake path at all, and its
-    # live registry id ("chart-store") never matches "charts" anyway.
+    # the pre-baked chart store has no IngestSpec/bake path at all
     assert by_id["charts"]["creatable"] is False
 
 
 def test_providers_catalog_reports_region_kind_off_the_live_ingest_spec(dc):
-    # The map-bake providers are region-shaped — osm_world included
-    # (task unqqplrl: a "bbox" IngestSpec whose region is OPTIONAL, None
-    # meaning the whole world; see mivnav.features.osm_world.provider's
-    # module docstring). Notices declare "none": their regions are the
-    # source's own (params.regions), not Config.regions — DatasetEditForm
-    # reads this to decide whether to show its Region <select> at all.
+    # The map-bake providers are region-shaped; osm_world's region is optional (None
+    # means the whole world). Notices declare "none": their regions are the source's own
+    # (params.regions), not Config.regions. DatasetEditForm reads this to decide whether
+    # to show its Region <select>.
     by_id = {p["id"]: p for p in dc.get("/datasets").json()["providers"]}
     assert by_id["poi"]["region_kind"] == "bbox"
     assert by_id["osm_world"]["region_kind"] == "bbox"
@@ -161,8 +135,8 @@ def test_providers_catalog_carries_per_implementation_labels(dc):
     poi = by_id["poi"]
     assert poi["implementation_labels"] == {"overpass": "POI (OSM)", "mivport": "POI (mivport)"}
     assert poi["default_implementation"] == "overpass"
-    # every legal POI implementation has a label — a new source can't
-    # silently fall back to the generic one
+    # every legal POI implementation has a label, so a new source can't fall back to the
+    # generic one
     from mivnav.features.poi.sources import implementations
 
     assert set(poi["implementation_labels"]) == set(implementations())
@@ -189,13 +163,11 @@ def test_list_datasets_reports_config_fields_and_unbaked_status(runtime, dc):
 
 # -- orphan poi/satellite sets: baked data with no DatasetConfig entry --------
 #
-# What PoiData.tsx's/SatelliteData.tsx's own GET /poi/catalog + GET
-# /satellite/catalog used to list (retired alongside those sections) — see
-# mivnav.api.datasets._orphan_entries's docstring for the full mechanism.
+# See mivnav.api.datasets._orphan_entries.
 
 
 def test_orphan_poi_set_is_listed_as_undeclared(runtime, dc):
-    _write_poi_set(runtime, "legacy")  # no config entry at all — a real legacy set
+    _write_poi_set(runtime, "legacy")  # no config entry at all
 
     entries = dc.get("/datasets").json()["datasets"]
     assert len(entries) == 1
@@ -212,8 +184,8 @@ def test_orphan_poi_set_is_listed_as_undeclared(runtime, dc):
 
 
 def test_a_declared_datasets_own_baked_set_is_not_ALSO_listed_as_an_orphan(runtime, dc):
-    """The (provider, id) match in `_orphan_entries` — not id alone — is what
-    keeps a normally-declared, baked dataset from showing up TWICE."""
+    """`_orphan_entries` matches on (provider, id), so a declared, baked dataset does
+    not show up twice."""
     _set_datasets(runtime, [_poi_dataset("a")])
     _write_poi_set(runtime, "a")
     entries = dc.get("/datasets").json()["datasets"]
@@ -237,12 +209,10 @@ def test_list_datasets_reports_baked_status_and_size_from_real_files_on_disk(run
 def test_list_datasets_size_includes_this_datasets_share_of_the_shared_search_db(
     runtime, dc
 ):
-    """qtvoomtq: POI ingest also writes into the SHARED search sqlite
-    (mivnav.search, config.search.db_path) — outside the dataset's own
-    directory, so `dataset_disk_stats` alone undercounts a real bake. `GET
-    /datasets` must add this dataset's row-proportional share of that db's
-    bytes (mivnav.config.dataset_layout.search_index_share) on top of the
-    directory walk, not just report what happens to live in poi/a/."""
+    """POI ingest also writes into the shared search sqlite (mivnav.search,
+    config.search.db_path), outside the dataset's own directory. `GET /datasets` adds
+    this dataset's row-proportional share of that db's bytes
+    (mivnav.config.dataset_layout.search_index_share) to the directory's size."""
     from mivnav.search import SearchRecord
 
     _set_datasets(runtime, [_poi_dataset("a")])
@@ -257,9 +227,8 @@ def test_list_datasets_size_includes_this_datasets_share_of_the_shared_search_db
         for i in range(5)
     ]
     index.rebake("poi", "a", records, updated_at=1.0)
-    # WAL mode (SearchIndex.__init__) defers most writes into `-wal`, not
-    # the main db file — the real on-disk footprint is main + wal + shm,
-    # same as `search_index_share` itself sums.
+    # WAL mode (SearchIndex.__init__) keeps most writes in `-wal`, so the on-disk size
+    # is main + wal + shm, as in `search_index_share`.
     db_bytes = index.path.stat().st_size
     for suffix in ("-wal", "-shm"):
         p = index.path.with_name(index.path.name + suffix)
@@ -272,10 +241,9 @@ def test_list_datasets_size_includes_this_datasets_share_of_the_shared_search_db
 
 
 def test_list_datasets_works_for_all_four_dataset_bearing_providers(runtime, dc):
-    """``charts`` (the pre-baked chart store — no ``Feature``/``IngestSpec`` at
-    all) and ``ocharts`` (a ``Feature`` with no ``runner_factory``) must show
-    up in the generic listing exactly like poi/satellite, per this task's
-    goal."""
+    """``charts`` (the pre-baked chart store, with no ``Feature``/``IngestSpec``) and
+    ``ocharts`` (a ``Feature`` with no ``runner_factory``) are listed like
+    poi/satellite."""
     _set_datasets(
         runtime,
         [
@@ -323,9 +291,8 @@ def test_put_replaces_an_existing_dataset_without_dropping_others(runtime, dc):
 
 
 def test_put_preserves_an_untouched_datasets_params(runtime, dc):
-    """The whole-list PATCH round-trips every OTHER dataset's `params`
-    verbatim — the data-loss hazard a client-side rebuild from the trimmed
-    GET /datasets listing (no `params` in it) would risk."""
+    """`GET /datasets` carries no `params`, so a client can't rebuild the whole list
+    from it; `PUT` must leave every other dataset's `params` alone."""
     _set_datasets(
         runtime,
         [
@@ -352,8 +319,8 @@ def test_put_ocharts_dataset_is_409_no_generic_bake_path(dc):
 
 
 def test_put_satellite_dataset_requires_source_id_param(dc):
-    """`SatelliteDatasetParams.source_id` is required — an empty `params` 422s
-    immediately, rather than only surfacing on the first POST .../ingest."""
+    """`SatelliteDatasetParams.source_id` is required: an empty `params` 422s at once,
+    not on the first POST .../ingest."""
     r = dc.put("/datasets/dk", json={"provider": "satellite", "name": "Denmark"})
     assert r.status_code == 422
 
@@ -373,9 +340,7 @@ def test_put_unknown_region_id_is_422_and_not_persisted(runtime, dc):
 
 
 def test_put_never_touches_disk(runtime, dc):
-    """Unlike DELETE, a PUT (create or replace) must not discard baked
-    bytes — a rename/reschedule of an already-baked dataset leaves its
-    directory untouched."""
+    """Unlike DELETE, a PUT (create or replace) must not discard baked bytes."""
     _set_datasets(runtime, [_poi_dataset("a")])
     config = runtime.config.get()
     directory = config.data_root / "poi" / "a"
@@ -396,8 +361,8 @@ def test_ingest_unknown_dataset_is_404(dc):
 
 
 def test_ingest_ocharts_dataset_is_409_no_generic_trigger(runtime, dc):
-    """o-charts' Installer stays standalone; the generic trigger must refuse
-    it with a clear pointer at the real surface, not silently no-op."""
+    """o-charts has its own Installer; the generic trigger must refuse it and point
+    there."""
     _set_datasets(runtime, [{"id": "x", "provider": "ocharts", "name": "X"}])
     r = dc.post("/datasets/x/ingest")
     assert r.status_code == 409
@@ -405,12 +370,9 @@ def test_ingest_ocharts_dataset_is_409_no_generic_trigger(runtime, dc):
 
 
 def test_a_dataset_with_an_unknown_region_id_cannot_even_be_declared(runtime):
-    """``Config`` itself cross-checks ``region_id`` against ``Config.regions``
-    at write time (see ``DatasetConfig``'s own docstring) — so
-    ``resolve_dataset_region``'s ``UnknownDatasetRegion`` (exercised directly
-    in test_providers.py) can never actually surface through ``POST
-    /datasets/{id}/ingest``: a dataset naming an unknown region is rejected
-    before it is ever persisted, not at ingest time."""
+    """``Config`` checks ``region_id`` against ``Config.regions`` when it is written, so
+    a dataset naming an unknown region is rejected before it is stored.
+    ``UnknownDatasetRegion`` itself is tested in test_providers.py."""
     from mivnav.config.store import ConfigError
 
     with pytest.raises(ConfigError, match="unknown region"):
@@ -418,10 +380,9 @@ def test_a_dataset_with_an_unknown_region_id_cannot_even_be_declared(runtime):
 
 
 def test_ingest_poi_dataset_bakes_for_real_with_overpass_stubbed(runtime, dc, monkeypatch):
-    """End to end through the generic route: a declared POI dataset's own
-    region_id drives the bake (no request body), the same way ``/ingest/poi``
-    already does for an ad hoc region — Overpass fetch stubbed, mapping/bake/
-    invalidate run for real."""
+    """End to end through the generic route: a declared POI dataset's region_id drives
+    the bake (no request body). The Overpass fetch is stubbed; mapping, bake and
+    invalidation run for real."""
     import time
 
     from mivnav.features.poi import overpass
@@ -456,22 +417,16 @@ def test_ingest_poi_dataset_bakes_for_real_with_overpass_stubbed(runtime, dc, mo
     # baked into THIS dataset's own directory, not the provider root
     assert any((config.data_root / "poi" / "a").glob("*.pmtiles"))
 
-    # The archive is named after the dataset's OWN id, not the region it
-    # resolved to (region_id="solent" bakes a bbox region with no name set,
-    # which mivnav.features.poi.ingest.region_set_id would otherwise slug to
-    # "custom") — wptyyquu: a mismatch here makes the freshly-baked archive
-    # invisible to PoiStore's nested-layout rescan even though the bake
-    # itself succeeded.
+    # The archive is named after the dataset's id, not the region it resolved to.
+    # Otherwise PoiStore's nested-layout rescan would not see it.
     assert (config.data_root / "poi" / "a" / "a.pmtiles").is_file()
 
-    # And therefore it actually SHOWS UP on the catalog the map overlay and
-    # /poi/tiles read — not just in the directory-agnostic /datasets listing.
+    # So it shows up on the catalog the map overlay and /poi/tiles read.
     catalog = dc.get("/poi/catalog").json()
     assert [s["id"] for s in catalog["sets"]] == ["a"]
 
-    # GET /datasets carries the progress blob too — the settled log-delivery
-    # design (append to this SAME polled entry, no separate endpoint): a
-    # finished bake's log/counts are still readable on the next list read.
+    # GET /datasets carries the progress blob too: a finished bake's log/counts are
+    # still readable on the next list read.
     progress = entry["progress"]
     assert progress is not None
     assert progress["state"] == "done"
@@ -480,10 +435,8 @@ def test_ingest_poi_dataset_bakes_for_real_with_overpass_stubbed(runtime, dc, mo
 
 
 def test_ingest_poi_dataset_with_stacked_duplicate_osm_nodes_bakes(runtime, dc, monkeypatch):
-    """The user-facing "OSM poi bake is broken": through the generic route
-    (whose runner feeds the shared search index), two same-kind OSM nodes on
-    one coordinate — present in every real region — failed the bake with
-    "UNIQUE constraint failed: records.id". Both must bake AND be searchable."""
+    """Two same-kind OSM nodes on one coordinate are common in real data. Both must bake
+    and be searchable; their search ids must not collide."""
     import time
 
     from mivnav.features.poi import overpass
@@ -513,11 +466,9 @@ def test_ingest_poi_dataset_with_stacked_duplicate_osm_nodes_bakes(runtime, dc, 
 
 
 def test_progress_is_none_for_ocharts_charts_and_a_never_baked_dataset(runtime, dc):
-    """`progress` is `None` for: o-charts (no per-dataset `IngestRunner` — its
-    `Installer` is a different shape, keyed on nothing dataset-specific — see
-    `_progress`'s docstring), `charts` (no `IngestSpec`/runner at all), and a
-    declared-but-never-baked poi/satellite dataset (`state == "idle"`, nothing
-    to show yet)."""
+    """`progress` is `None` for o-charts (its `Installer` is not a per-dataset
+    `IngestRunner`), `charts` (no runner at all), and a declared poi/satellite dataset
+    that was never baked."""
     _set_datasets(
         runtime,
         [
@@ -531,7 +482,7 @@ def test_progress_is_none_for_ocharts_charts_and_a_never_baked_dataset(runtime, 
         assert e["progress"] is None, e
 
 
-# -- POST /datasets/{id}/ingest/cancel (jt lvpkxtsr) ---------------------------
+# -- POST /datasets/{id}/ingest/cancel ----------------------------------------
 
 
 def test_cancel_unknown_dataset_is_404(dc):
@@ -554,13 +505,10 @@ def test_cancel_with_nothing_running_is_409(runtime, dc):
 def test_cancel_stops_a_running_bake_status_ends_up_error_not_stuck_baking(
     runtime, dc, monkeypatch
 ):
-    """The end-to-end case this task exists for: a real bake thread is
-    running (Overpass fetch stubbed to block until released, simulating a
-    slow fetch), `POST .../ingest/cancel` asks it to stop, and — even though
-    POI's own fetch has no cooperative checkpoint mid-call — the runner's
-    `_run_guarded` notices the cancel flag once the (now-released) fetch
-    call returns and reports `"error"`/`"cancelled"`, never a `"baking"`
-    that never settles."""
+    """A bake is running with its (stubbed) Overpass fetch blocked. POI's fetch has no
+    checkpoint mid-call, so the runner's `_run_guarded` sees the cancel flag once the
+    fetch returns and reports `"error"`/`"cancelled"`, not a `"baking"` that never
+    settles."""
     import threading
     import time
 
@@ -596,7 +544,7 @@ def test_cancel_stops_a_running_bake_status_ends_up_error_not_stuck_baking(
     assert entry["progress"]["error"] == "cancelled"
 
 
-# -- POST /datasets/{id}/enable, /disable (jt lvpkxtsr) ------------------------
+# -- POST /datasets/{id}/enable, /disable -------------------------------------
 
 
 def test_disable_unknown_dataset_is_404(dc):
@@ -648,9 +596,8 @@ def test_ingest_a_disabled_dataset_is_409(runtime, dc):
 
 
 def test_put_preserves_disabled_state_across_an_edit(runtime, dc):
-    """jt lvpkxtsr: `PUT` has no `enabled` field of its own (toggling is a
-    separate endpoint) — a rename/reschedule must not silently re-enable a
-    disabled dataset by omission."""
+    """`PUT` has no `enabled` field (toggling is a separate endpoint), so an edit must
+    not re-enable a disabled dataset."""
     _set_datasets(runtime, [_poi_dataset("a")])
     dc.post("/datasets/a/disable")
     r = dc.put("/datasets/a", json={"provider": "poi", "name": "Renamed", "region_id": "solent"})
@@ -662,29 +609,13 @@ def test_put_preserves_disabled_state_across_an_edit(runtime, dc):
 def test_disabling_a_baked_dataset_hides_it_from_serving_but_keeps_the_files(
     runtime, dc, monkeypatch
 ):
-    """The other half of this task's goal: disabling must exclude a dataset
-    from serving (the provider's own store scan — here osm_world's
-    `/osm_world/catalog`) while its baked bytes stay on disk, and re-enabling
-    must make it visible again WITHOUT a re-bake (no second extract).
+    """Disabling must exclude a dataset from serving (here osm_world's
+    `/osm_world/catalog`) while its baked files stay on disk, and re-enabling must show
+    it again without a second extract.
 
-    Uses the ``osm_world`` provider, not ``poi``: its runner factory pins the
-    baked filename to the dataset's own id (``_osm_world_runner_factory``'s
-    ``dataset_id=dataset_dir.name``), so the archive actually lands where the
-    serving store's nested-layout matcher (``mivnav.rescan.pmtiles_candidates``)
-    can find it. POI/satellite still have that filename-mismatch bug (tracked
-    separately as wptyyquu, out of this task's scope) — a POI dataset named
-    after a region bakes under the REGION's slug, not its own id, so it would
-    never show up in ``/poi/catalog`` keyed by id regardless of anything this
-    task changes. (This test used the retired ``osm`` provider for the same
-    reason until task unqqplrl removed it.)
-
-    The bake is faked at the ``subprocess.Popen`` seam rather than the
-    ``run_extract`` one: this goes through the GENERIC dataset route, whose
-    runner is built by ``_osm_world_runner_factory`` with ``run_extract``'s
-    import-time-bound default — see
-    ``test_run_pmtiles_extract_passes_minzoom_maxzoom_as_cli_flags`` for the
-    same reasoning.
-    """
+    The bake is faked at ``subprocess.Popen``, not at ``run_extract``: the generic
+    route's runner (``_osm_world_runner_factory``) binds ``run_extract`` at import time,
+    so patching that would not reach it. """
     import time
 
     import chartcore
@@ -694,9 +625,8 @@ def test_disabling_a_baked_dataset_hides_it_from_serving_but_keeps_the_files(
     extract_calls = []
 
     class _FakePopen:
-        """Writes an actually-valid (tiny) PMTiles archive where the real
-        ``pmtiles extract`` argv says its output goes, so the serving store's
-        rescan can open it for real."""
+        """Writes a valid (tiny) PMTiles archive where the ``pmtiles extract`` argv says
+        its output goes, so the store's rescan can open it."""
 
         def __init__(self, args, **kwargs):
             extract_calls.append(args)
@@ -735,12 +665,8 @@ def test_disabling_a_baked_dataset_hides_it_from_serving_but_keeps_the_files(
     catalog_ids = {s["id"] for s in dc.get("/osm_world/catalog").json()["sets"]}
     assert "a" in catalog_ids
 
-    # Force the osm_world store's rescan interval past so a stale scan can't
-    # hide a real bug: OsmWorldRuntime's own store is built with the default
-    # (5s) interval through the normal Runtime path (unlike the
-    # direct-construction tests elsewhere that pass rescan_interval=0), so
-    # `/disable` itself must be the thing that makes this take effect
-    # immediately (`_invalidate`).
+    # The store rescans every 5 s by default, so `/disable` itself (`_invalidate`) must
+    # make this take effect at once.
     r = dc.post("/datasets/a/disable")
     assert r.status_code == 200
 
@@ -789,9 +715,7 @@ def test_delete_dataset_that_never_baked_still_removes_config_entry(runtime, dc)
 
 
 def test_delete_falls_back_to_an_orphan_poi_set(runtime, dc):
-    """DELETE /datasets/{id} covers an UNDECLARED poi set too — the
-    DELETE /poi/sets/{id} capability PoiData.tsx used to be the only caller
-    of, now reachable through the generic list as well."""
+    """DELETE /datasets/{id} covers an undeclared poi set too."""
     directory = _write_poi_set(runtime, "legacy")
     assert directory.exists()
 
@@ -830,10 +754,8 @@ def test_delete_removes_the_sets_search_rows(runtime, dc, declared):
 
 
 def test_delete_with_provider_disambiguates_an_id_collision(runtime, dc):
-    """An orphan poi set can share an id with a DECLARED dataset under a
-    DIFFERENT provider (the id predates this project's cross-provider
-    uniqueness rule) — `provider` picks the right one instead of whichever
-    the lookup happens to hit first."""
+    """An orphan poi set can share an id with a declared dataset of a different
+    provider; `provider` picks the right one."""
     _write_poi_set(runtime, "x")
     _set_datasets(
         runtime,
@@ -864,7 +786,7 @@ def test_delete_refuses_while_ingest_is_running(runtime, dc):
     assert {e["id"] for e in dc.get("/datasets").json()["datasets"]} == {"a"}
 
 
-# -- DatasetRunnerManager: the per-id diff on top of Derived (the hard part) --
+# -- DatasetRunnerManager: the per-id diff on top of Derived ----------------
 
 
 def test_editing_one_dataset_does_not_replace_an_unrelated_datasets_runner(runtime):

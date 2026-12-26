@@ -1,14 +1,12 @@
 /**
- * The POI overlay (#xnlxroux): `ensure`/`update` install ONE vector source (an
- * absolute "/api/…/tiles/all/…" URL, with ODbL attribution) + ONE marker
- * layer, regardless of how many POI sets the catalog carries — every set
- * composites into the union tile server-side (#wuvqsnxy). Installed only while
- * `showPois` is on and at least one set is not fully disabled — off (or
- * every set disabled) makes the desired state empty, so `reconcile` removes
- * the source+layers and adds nothing (no `/poi/tiles/all` fetch). A disabled
- * set stays IN the request (its POIs still have to reach the union for
- * whichever sets ARE enabled) and is excluded by a `["get","set"]` layer
- * filter instead. Driven against a Map-shaped double — no WebGL.
+ * The POI overlay: `ensure`/`update` install one vector source (an absolute
+ * "/api/…/tiles/all/…" URL, with ODbL attribution) and one marker layer,
+ * regardless of how many POI sets the catalog carries; the server composites
+ * every set into the union tile. Installed only while `showPois` is on and at
+ * least one set is not fully disabled; otherwise `reconcile` removes the
+ * source and layers and fetches nothing. A disabled set stays in the request
+ * and is excluded by a `["get","set"]` layer filter instead. Driven against a
+ * Map-shaped double, no WebGL.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -101,9 +99,8 @@ describe("ensure", () => {
     const src = f.sources.get(POI_ALL_SOURCE_ID)!;
     // min_zoom: the LOWEST floor (never suppress a set's own zoom range).
     expect(src.minzoom).toBe(6);
-    // max_zoom: the HIGHEST ceiling (#xnlxroux open question 1 — matches the
-    // highest-detail set; lowCeiling's own features vanish above ITS OWN 11,
-    // not the union's 14, an accepted narrow gap — see overlay.ts's header).
+    // max_zoom: the highest ceiling, matching the highest-detail set;
+    // lowCeiling's own features vanish above its own 11, not the union's 14.
     expect(src.maxzoom).toBe(14);
   });
 
@@ -133,9 +130,8 @@ describe("ensure", () => {
     expect(f.layers.size).toBe(1);
   });
 
-  test("no layer draws text: this overlay is icon-only since nvpxzxxq", () => {
-    // The settlement labels it used to draw moved to the basemap's own
-    // `world-places` layer, together with the ingest that baked them.
+  test("no layer draws text: this overlay is icon-only", () => {
+    // Settlement names are the basemap's own `world-places` layer.
     const f = fakeMap();
     createPoiOverlay({ sets: () => [DENMARK, UK] }).ensure(f.map, ctxOn());
     for (const layer of f.layers.values()) {
@@ -173,7 +169,7 @@ describe("reconcile", () => {
     const wide = setFixture("wide", { max_zoom: 19 });
     sets = [DENMARK, wide];
     o.update(f.map, ctxOn());
-    // The union's own maxzoom now reflects the newly-arrived, higher-ceiling set.
+    // The union's own maxzoom reflects the newly-arrived, higher-ceiling set.
     expect(f.sources.get(POI_ALL_SOURCE_ID)!.maxzoom).toBe(19);
     expect(f.sources.size).toBe(1);
     expect(f.layers.size).toBe(1);
@@ -186,9 +182,9 @@ describe("reconcile", () => {
       disabledSets: () => [DENMARK.id, UK.id],
     });
     o.ensure(f.map, ctxOn());
-    // A layer filter hides features, it does not stop the tile FETCH — with
-    // nothing left for the union to draw, there is no point paying the Pi to
-    // cut and gzip an always-empty /tiles/all (CLAUDE.md: tiles cost Pi CPU).
+    // A layer filter hides features, it does not stop the tile fetch: with
+    // nothing left for the union to draw, there is no point paying the server
+    // CPU to cut and gzip an always-empty /tiles/all.
     expect(f.sources.size).toBe(0);
     expect(f.layers.size).toBe(0);
   });
@@ -242,8 +238,8 @@ describe("harbour-only types, a plugin source's and OSM's alike — hidden below
   };
   // An archive baked before the source ranked it: kind marina, min_zoom 7.
   const office = { set: "denmark", src: "fake", kind: "marina", kind_detail: "marina_office", min_zoom: 7 };
-  // An OSM archive baked before tags.py ranked it 14: min_zoom 10, and no
-  // `src` property at all (only plugin-source features carry one).
+  // An OSM archive that ranks it at min_zoom 10, with no `src` property at all
+  // (only plugin-source features carry one).
   const harbourmaster = { set: "denmark", kind: "harbourmaster", kind_detail: "harbour_master", min_zoom: 10 };
 
   test("the harbour zoom is an integer (MapLibre filters see the tile's integer z)", () => {
@@ -298,11 +294,10 @@ describe("disabledSets — filter, not omission", () => {
   const passes = (filter: unknown, props: Record<string, unknown>) =>
     featureFilter(filter as never).filter({ zoom: 10 } as never, { properties: props } as never);
 
-  test("a settlement from a pre-nvpxzxxq archive draws no marker", () => {
-    // The ingest stopped baking city/town/village features, but an archive
-    // already on disk still has them until its region is re-baked — and they
-    // have no glyph, so unfiltered they would draw the fallback ring under
-    // the basemap's own label for the same town.
+  test("a settlement from an older archive draws no marker", () => {
+    // An older archive can still hold city/town/village features. They have no
+    // glyph, so unfiltered they would draw the fallback ring under the
+    // basemap's own label for the same town.
     const f = fakeMap();
     createPoiOverlay({ sets: () => [DENMARK] }).ensure(f.map, ctxOn());
     const marker = f.layers.get(POI_MARKER_LAYER_ID)!.filter;
@@ -315,8 +310,8 @@ describe("disabledSets — filter, not omission", () => {
   });
 
   test("a retired tide station from an older archive draws no marker, no re-bake", () => {
-    // Tide stations are no longer baked by any source (name + position only,
-    // no tide data), but a set baked before that holds them until its next bake.
+    // No source bakes tide stations (name and position only, no tide data),
+    // but an older set can still hold them.
     const f = fakeMap();
     createPoiOverlay({ sets: () => [DENMARK] }).ensure(f.map, ctxOn());
     const marker = f.layers.get(POI_MARKER_LAYER_ID)!.filter;
@@ -327,7 +322,7 @@ describe("disabledSets — filter, not omission", () => {
     expect(passes(marker, { set: "denmark", src: "fake", kind: "marina", kind_detail: "marina" })).toBe(true);
   });
 
-  test("no disabledSets: every set's tag passes, byte-identical to before the option existed", () => {
+  test("no disabledSets: every set's tag passes", () => {
     const f = fakeMap();
     createPoiOverlay({ sets: () => [DENMARK, UK] }).ensure(f.map, ctxOn());
     const marker = f.layers.get(POI_MARKER_LAYER_ID)!.filter;
@@ -427,13 +422,10 @@ describe("z-stacking", () => {
     expect(o.z).toBeLessThan(Z.ais); // never over own-ship
   });
 
-  // The sector arcs used to be the anchor of that assertion ("an informational
-  // layer must never sit over a light sector"). USER DECISION 2026-07-29
-  // overrode it: the arcs follow the "Aids & lights" ENC group's stack position,
-  // which is in the CHART band below POI, so POI now draws over them. That is
-  // the ordering the user asked for, not a regression — sector-lights left the
-  // hoist entirely (negative `z`) and route is the lowest fixed overlay now.
-  test("POI is above the sector arcs now — they ride the chart band, not the hoist", () => {
+  // The sector arcs follow the "Aids & lights" ENC group's stack position, in
+  // the chart band below POI, so POI draws over them. They are outside the
+  // hoist (negative `z`); route is the lowest fixed overlay.
+  test("POI is above the sector arcs: they ride the chart band, not the hoist", () => {
     expect(Z.sectorLights).toBeLessThan(0);
     expect(Z.poi).toBeGreaterThan(Z.sectorLights);
   });

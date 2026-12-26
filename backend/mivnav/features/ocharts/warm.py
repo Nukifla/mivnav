@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Background warming of the overview cells: precomputes the small set of
-coarse, shared cells so a viewport's decodes are already done when it asks,
-without competing with a live request for the daemon. After the cell sweep
-the same thread pre-renders ``/tiles/all`` into the disk tile cache, once per
-disk version, on a few low-priority worker threads, each yielding after every
-render behind a longer idle grace. See
-docs/architecture/ocharts-warm.md for the measured decode-cost rationale.
+"""Background warming of the overview cells: decodes the small set of coarse, shared
+cells ahead of time, so a cold viewport does not wait for them, without competing
+with a live request for the daemon. Re-touching them every sweep keeps them from
+being evicted by harbour-zoom browsing.
+
+After the cell sweep the same thread pre-renders ``/tiles/all`` into the disk tile
+cache, once per disk version, on a few low-priority worker threads, each yielding
+after every render behind a longer idle grace.
 """
 
 from __future__ import annotations
@@ -27,12 +28,12 @@ if TYPE_CHECKING:  # only the types cycle
 
 log = logging.getLogger(__name__)
 
-# The coarsest zoom worth warming for — see docs/architecture/ocharts-warm.md.
+# The coarsest zoom worth warming for.
 OVERVIEW_ZOOM = 10
 
-# How far out of its native band a cell must reach to be worth *warming*.
-# Deliberately TIGHTER than and decoupled from the serving reach
-# (:data:`~.service.DEFAULT_OVER_ZOOM`) — see docs/architecture/ocharts-warm.md.
+# How far out of its native band a cell must reach to be worth warming. Tighter than
+# the serving reach (:data:`~.service.DEFAULT_OVER_ZOOM`): harbour cells are many,
+# and asked for one or two at a time.
 WARM_DETAIL_HEADROOM = 4
 
 # No warm decode starts within this long of a tile request. Past the gap
@@ -44,20 +45,17 @@ IDLE_GRACE = 1.0
 # how soon a newly installed set gets warmed.
 SWEEP_INTERVAL = 60.0
 
-# Extra quiet before the *first* decode: identifying a national set on cold
-# start is a header read per cell through the daemon (391, ~1.3s) before
-# anything marks itself "in flight" — see docs/architecture/ocharts-warm.md.
+# Extra quiet before the first decode: on a cold start, identifying a national set
+# is a header read per cell through the daemon (over a second) before anything marks
+# itself "in flight".
 STARTUP_GRACE = 5.0
 
-# Pre-rendering starts at this zoom (nobody browses charts coarser than
-# the whole of Denmark; the journal shows z3 requested once in 3 days).
+# Pre-rendering starts at this zoom; coarser ones are hardly ever viewed.
 PRETILE_MIN_ZOOM = 4
 
-# Planning (and carrying tiles over to a new disk version) runs in Python, and
-# planning once held the GIL for 63-85% of samples while requests stalled for
-# 8-15 s (py-spy, 2026-10-31). So both work in slices and rest between them.
-# Planning asks each cell only about the tiles in its own extent, so it is no
-# longer tiles x cells (2 h 07 min on the Pi with 1,279 cells, 2026-11-01).
+# Planning (and carrying tiles over to a new disk version) runs in Python and holds
+# the GIL, which would stall requests for seconds. So both work in slices and rest
+# between them.
 PLAN_SLICE_S = 0.01
 PLAN_REST_S = 0.01
 
@@ -66,7 +64,8 @@ PLAN_REST_S = 0.01
 # after a whole SWEEP_INTERVAL of rendering into an empty directory.
 VERSION_POLL_S = 5.0
 
-# Quiet required before each pre-render — see "Pre-rendering tiles".
+# Quiet required before each pre-render: a zoomed-out one can hold the render gate
+# for several seconds.
 PRETILE_IDLE_GRACE = 10.0
 
 # From this zoom the pre-render runs `pretile_workers()` tiles at once, one
@@ -81,14 +80,15 @@ PRETILE_BATCH = 16
 # How often a running pre-render looks for a changed disk version.
 PRETILE_VERSION_CHECK_S = 1.0
 
-# Worker threads run at this niceness, so SignalK and user requests win the
+# Worker threads run at this niceness, so other processes and user requests win the
 # CPU whenever they want it.
 PRETILE_NICE = 10
 
 
 def pretile_workers() -> int:
-    """All cores but one (3 on the boat's Pi): the spare one keeps the
-    event loop and SignalK responsive. At most 8, as memory goes with it."""
+    """All cores but one: the spare one keeps the event loop responsive. At most 8,
+    as memory goes with it.
+    """
     return min(max(1, (os.cpu_count() or 1) - 1), 8)
 
 
@@ -242,8 +242,8 @@ class CellWarmer:
                 return  # stopping
             if self._warm(cs, cell):
                 warmed_now.append(key)
-        # Did the plan evict itself while laying itself down? Then warming
-        # it is a treadmill rather than a win — see the module docs.
+        # Did the plan evict itself while laying itself down? Then warming it gains
+        # nothing.
         if any(not self._service.cells.touch(k) for k in warmed_now):
             self.state = "oversized"
             log.warning(
@@ -272,15 +272,14 @@ class CellWarmer:
     # -- tile pre-rendering ------------------------------------------------
 
     def _pretile_tiles(self) -> list[tuple[int, int, int]]:
-        """Every z/x/y in the pre-render range that some installed cell
-        charts (coverage, not just extent — see ``_charting_cells``),
-        coarsest zoom first.
+        """Every z/x/y in the pre-render range that some installed cell charts
+        (coverage, not just extent, see ``_charting_cells``), coarsest zoom first.
 
-        Real cells go to ``chartcore.charted_tiles``: one call without the
-        GIL, simplifying each cell's coverage once per zoom rather than per
-        tile — on the Pi, planning to z12 took over 30 min here in Python.
-        :meth:`_pretile_tiles_py` is the reference it matches tile for tile,
-        and still plans for coverages that are not chartcore's (tests)."""
+        Real cells go to ``chartcore.charted_tiles``: one call without the GIL,
+        simplifying each cell's coverage once per zoom rather than per tile.
+        :meth:`_pretile_tiles_py` is the reference it matches tile for tile, and
+        still plans for coverages that are not chartcore's (tests).
+        """
         cells = [c for cs in self._service.sets().values() for c in cs.cells]
         max_zoom = self._service.pretile_max_zoom
         if all(c.coverage is None or isinstance(c.coverage, chartcore.Coverage) for c in cells):
@@ -320,9 +319,10 @@ class CellWarmer:
         return out
 
     def _switch_version(self, version: str) -> None:
-        """First sight of a disk version: carry still-valid tiles over from
-        the superseded ones and record its manifest. Those stay as sources
-        until this version is complete. See .disk_tiles's "Carry-over"."""
+        """First sight of a disk version: carry still-valid tiles over from the
+        superseded ones and record its manifest. Those stay as sources until this
+        version is complete. See .disk_tiles.
+        """
         svc = self._service
         disk = svc.disk_tiles
         manifest_of = getattr(svc, "disk_manifest", None)
@@ -554,14 +554,14 @@ class _PretileRun:
 def _near_each_other(
     tiles: list[tuple[int, int, int]], pause: Callable[[], bool] = lambda: False
 ) -> list[tuple[int, int, int]]:
-    """The plan reordered, zoom by zoom, along a Z-order curve: successive
-    tiles are neighbours and share their decoded cells. Column by column, the
-    boat's plan runs from the Netherlands to Norway and back for every column,
-    and the cell cache evicts what the next one needs.
+    """The plan reordered, zoom by zoom, along a Z-order curve, so successive tiles
+    are neighbours and share their decoded cells; column by column, the cell cache
+    would evict what the next column needs.
 
-    By blocks of 32 x 32 tiles: sorting a million at once held up every request
-    for seconds on the Pi. ``pause`` is called between pieces of work, and ends
-    it when it returns true."""
+    By blocks of 32 x 32 tiles: sorting a million at once would hold up requests for
+    seconds. ``pause`` is called between pieces of work, and ends it when it returns
+    true.
+    """
     blocks: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
     for i, (z, x, y) in enumerate(tiles):
         if i % 256 == 0 and pause():

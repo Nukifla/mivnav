@@ -1,14 +1,12 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Counting degenerate geometry results into a breadcrumb the backend can
-//! show. Capture is opt-in ([`install`]); see docs/architecture/geom-log.md
-//! for why, and why the pure-Rust boolean backend still needs this at all.
+//! Counts degenerate geometry results and keeps the latest messages for the
+//! backend to show. Opt-in, see [`install`].
 
 use std::sync::Mutex;
 
-/// How many recent messages to keep. Small: this is a breadcrumb for a
-/// human, not a log, and the counts are what say whether it is routine.
+/// How many recent messages to keep.
 pub const RECENT_CAP: usize = 32;
 
 #[derive(Debug, Default, Clone)]
@@ -22,10 +20,8 @@ pub struct GeomLog {
 
 static LOG: Mutex<Option<GeomLog>> = Mutex::new(None);
 
-/// Begin capturing degenerate geometry ops into a counted breadcrumb.
-///
-/// Idempotent. Until it is called, [`note`] is a no-op and [`captured`]
-/// returns `None`, so chartcore imposes nothing on a host that never asks.
+/// Begin counting degenerate geometry ops. Idempotent. Until it is called,
+/// [`note`] is a no-op and [`captured`] returns `None`.
 pub fn install() {
     let mut guard = LOG.lock().unwrap_or_else(|e| e.into_inner());
     if guard.is_none() {
@@ -33,7 +29,7 @@ pub fn install() {
     }
 }
 
-/// Record one message into the breadcrumb. No-op until [`install`].
+/// Record one message. No-op until [`install`].
 pub fn record(msg: &str) {
     let mut guard = LOG.lock().unwrap_or_else(|e| e.into_inner());
     let Some(log) = guard.as_mut() else { return };
@@ -44,8 +40,8 @@ pub fn record(msg: &str) {
     log.recent.push(msg.to_owned());
 }
 
-/// Pass a geometry op's result through, counting a `None` as a degenerate
-/// result and keeping `msg` as its breadcrumb.
+/// Pass a geometry op's result through, counting a `None` as degenerate and
+/// keeping `msg`.
 pub fn note<T>(r: Option<T>, msg: &str) -> Option<T> {
     if r.is_none() {
         record(msg);
@@ -63,16 +59,12 @@ pub fn captured() -> Option<GeomLog> {
 mod tests {
     use super::*;
 
-    /// Installed, a degenerate op is counted and its message kept where a human
-    /// can read it — not dropped. Silencing diagnostics into a black hole would
-    /// be worse than the flood it replaces, so this is the half of the feature
-    /// that matters.
+    /// Once installed, a degenerate op is counted and its message kept.
     #[test]
     fn a_degenerate_op_is_captured_not_lost() {
         install();
         let before = captured().expect("installed").failures;
-        // the real path: an op that produced nothing usable, exactly as the
-        // mask records when a feature's clipped rings dissolve to empty
+        // as the mask records when a feature's clipped rings dissolve to empty
         let _ = note::<()>(None, "dissolve produced nothing usable");
         let after = captured().expect("installed");
         assert!(
@@ -86,8 +78,7 @@ mod tests {
         );
     }
 
-    /// The counts are what say whether it is routine; `recent` is a bounded
-    /// breadcrumb and must not grow without limit on a long-running boat
+    /// `recent` is bounded: it must not grow without limit on a long-running
     /// server.
     #[test]
     fn recent_is_bounded() {

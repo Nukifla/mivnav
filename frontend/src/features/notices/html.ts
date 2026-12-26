@@ -1,13 +1,11 @@
-// Notice text (Niord's part details / publication) arrives as HTML that the
-// backend has ALREADY sanitised with an nh3 allow-list
+// Notice text (Niord's part details / publication) arrives as HTML the backend
+// has already sanitised with an nh3 allow-list
 // (backend/mivnav/features/notices/sanitize.py). The panel still never hands
-// it to `innerHTML`: this parses it into a plain tree over the SAME allow-list
-// — anything else is dropped (its text kept), attributes other than the few
-// listed are dropped, `a[href]` only for http(s)/mailto — and ./NoticeHtml.tsx
-// builds DOM nodes from that tree with text as text nodes. Belt and braces:
-// a backend regression can at worst produce odd formatting, never script.
-//
-// Pure (no DOM), so it is unit-testable under bun.
+// it to `innerHTML`: this parses it into a plain tree over the same allow-list
+// (anything else is dropped, its text kept; only the few listed attributes
+// survive, `a[href]` only for http(s)/mailto) and ./NoticeHtml.tsx builds DOM
+// nodes from that tree. A backend regression can at worst produce odd
+// formatting, never script.
 
 import { decodeEntities } from "../../core/htmlEntities";
 

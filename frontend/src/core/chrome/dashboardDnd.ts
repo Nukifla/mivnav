@@ -1,13 +1,12 @@
-// The dashboard editor's drag-and-drop — the touch-first successor to the
-// picker + move-buttons. See docs/architecture/dashboard-drag.md for the
-// pure-decisions/DOM-wiring split, the Pointer-Events choice, and how a
-// resolved DropPlan maps onto config.ts's writers.
+// The dashboard editor's drag-and-drop. The decisions (`planDrop` and friends)
+// are pure; `createDashboardDrag` is the DOM wiring, on Pointer Events so touch
+// and mouse share one path. A resolved DropPlan maps onto config.ts's writers.
 
 import { createSignal, onCleanup, type Accessor } from "solid-js";
 
 /**
  * The final index an item at `from` lands at when dropped into insertion gap
- * `gap`. Dropping AFTER the item's own slot means one fewer item precedes it
+ * `gap`. Dropping after the item's own slot means one fewer item precedes it
  * once lifted out, so the gap is decremented; dropping before leaves it.
  */
 export function dropTargetIndex(from: number, gap: number): number {
@@ -17,8 +16,8 @@ export function dropTargetIndex(from: number, gap: number): number {
 /**
  * The adjacent-neighbour swaps (by id) that move the item at `from` to `to`
  * within `ids` — each pair a valid `moveWidgetInTab(cfg, tab, a, b)` call.
- * Bubbling swaps because the writer is a SWAP, not an insert, and every step
- * swaps two VISIBLE ids, so the move stays honest past whatever is hidden.
+ * Bubbling swaps because the writer is a swap, not an insert, and every step
+ * swaps two visible ids, so the move is right past whatever is hidden.
  */
 export function reorderSwaps(ids: readonly string[], from: number, to: number): [string, string][] {
   const swaps: [string, string][] = [];
@@ -33,9 +32,9 @@ export function reorderSwaps(ids: readonly string[], from: number, to: number): 
 }
 
 /**
- * What a released drag should DO, keyed on which drop target the pointer was
+ * What a released drag should do, keyed on which drop target the pointer was
  * over at release; the component executes it against `config.ts`'s writers.
- * A `deletable` widget (permanent, no undo) ARMS the two-step confirm rather
+ * A `deletable` widget (permanent, no undo) arms the two-step confirm rather
  * than deleting on a gesture; everything else is reversible.
  */
 export type DropPlan =
@@ -48,13 +47,13 @@ export type DropPlan =
 
 export interface DropInput {
   id: string;
-  /** The TARGET the drag started on — a tab id, or `RAIL_TARGET`. */
+  /** The target the drag started on — a tab id, or `RAIL_TARGET`. */
   originTab: string;
   overRemove: boolean;
-  /** The tab HEADER under the pointer, if any — drives append-to-another-tab. */
+  /** The tab header under the pointer, if any — drives append-to-another-tab. */
   overTab: string | null;
-  /** The TARGET whose grid/slot is under the pointer — a tab id or
-   * `RAIL_TARGET`, resolved from the slot's OWN `data-slot-tab`/`data-grid`,
+  /** The target whose grid/slot is under the pointer — a tab id or
+   * `RAIL_TARGET`, resolved from the slot's own `data-slot-tab`/`data-grid`,
    * not compared to a single "active" grid. Null when over no grid. */
   overGrid: string | null;
   /** Whether this widget's kind is a permanent delete (a user SignalK path). */
@@ -72,18 +71,18 @@ export function planDrop(a: DropInput): DropPlan {
       ? { kind: "confirmDelete", id: a.id }
       : { kind: "removeFromTab", tabId: a.originTab, id: a.id };
   }
-  // Dropped on ANOTHER tab's header → append to that tab.
+  // Dropped on another tab's header → append to that tab.
   if (a.overTab && a.overTab !== a.originTab) return { kind: "toTab", id: a.id, toTabId: a.overTab };
   // Over no grid at all → nothing to do.
   if (a.overGrid == null) return { kind: "none" };
-  // Over a DIFFERENT zone's grid (a tab reached by hover-hold, or the rail strip):
+  // Over a different zone's grid (a tab reached by hover-hold, or the rail strip):
   // move it there and, if it landed on a gap, position it; else append.
   if (a.overGrid !== a.originTab) {
     return a.gap == null
       ? { kind: "toTab", id: a.id, toTabId: a.overGrid }
       : { kind: "toTabAt", id: a.id, toTabId: a.overGrid, gap: a.gap };
   }
-  // Over its OWN zone's grid → reorder to the gap.
+  // Over its own zone's grid → reorder to the gap.
   if (a.gap == null) return { kind: "none" };
   const from = a.visibleIds.indexOf(a.id);
   if (from < 0) return { kind: "none" };
@@ -116,10 +115,10 @@ export interface DashboardDrag {
   pointer: Accessor<{ x: number; y: number } | null>;
   /** The insertion gap in the grid under the pointer, or null. */
   dropGap: Accessor<number | null>;
-  /** The tab HEADER under the pointer, or null. */
+  /** The tab header under the pointer, or null. */
   overTab: Accessor<string | null>;
   /**
-   * The TARGET (tab id or `RAIL_TARGET`) of the grid/slot currently under the
+   * The target (tab id or `RAIL_TARGET`) of the grid/slot currently under the
    * pointer — resolved from the slot's/grid's own `data-slot-tab`/`data-grid`,
    * not compared to any shown tab. Lets the rail strip register as a target
    * even when it is not the board's active tab. Null when over no grid.
@@ -128,10 +127,10 @@ export interface DashboardDrag {
   /** Whether the pointer is over the remove zone. */
   overRemove: Accessor<boolean>;
   /**
-   * Begin a drag from a `pointerdown`. The drag only LIFTS once the pointer
+   * Begin a drag from a `pointerdown`. The drag only lifts once the pointer
    * has moved past a few px (a tap never flashes the ghost). `opts.press`:
    * the press landed on a card body that must stay scrollable by touch
-   * (`touch-action: pan-y`) — a TOUCH there lifts only after a still
+   * (`touch-action: pan-y`) — a touch there lifts only after a still
    * long-press, and a swipe is left to the browser as a scroll. A mouse/pen,
    * or a touch on the dedicated grip handle (`press` unset), lifts on move.
    */
@@ -156,7 +155,7 @@ export const AUTOSCROLL_MAX_PX = 14;
 /**
  * Edge auto-scroll step for a pointer at `p` along one axis of a container
  * spanning `[lo, hi]`: negative inside the low edge band, positive inside the
- * high one, 0 elsewhere (including OUTSIDE the container — a pointer over
+ * high one, 0 elsewhere (including outside the container — a pointer over
  * chrome beyond it never scrolls it). Pure, so the feel is unit-tested.
  */
 export function autoScrollStep(p: number, lo: number, hi: number, edge = AUTOSCROLL_EDGE_PX): number {
@@ -167,11 +166,11 @@ export function autoScrollStep(p: number, lo: number, hi: number, edge = AUTOSCR
   return 0;
 }
 
-// Number of drags currently LIFTED — read by `guardDragScroll`'s listener.
+// Number of drags currently lifted — read by `guardDragScroll`'s listener.
 let liftedDrags = 0;
 
 /**
- * Bind on a drag SOURCE: a non-passive `touchmove` that cancels the native
+ * Bind on a drag source: a non-passive `touchmove` that cancels the native
  * scroll while a drag is lifted. Must be on the element at touchstart time
  * (Chrome decides whether a touch sequence's moves are cancelable when it
  * starts), which is why the source binds it rather than the drag adding a
@@ -216,7 +215,7 @@ export function createDashboardDrag(cfg: DashboardDragConfig): DashboardDrag {
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   const hoverMs = cfg.hoverSwitchMs ?? 500;
 
-  // A press that has not LIFTED yet (see `start`).
+  // A press that has not lifted yet (see `start`).
   let pending: {
     id: string;
     tabId: string;
@@ -279,7 +278,7 @@ export function createDashboardDrag(cfg: DashboardDragConfig): DashboardDrag {
       setOverTab(t);
       setOverGrid(null);
       setDropGap(null);
-      // Hover-hold over ANOTHER tab's header switches the view to it, so a card
+      // Hover-hold over another tab's header switches the view to it, so a card
       // can be dropped into position there rather than only appended.
       if (t !== cfg.activeTab()) {
         if (hoverTab !== t) {
@@ -295,7 +294,7 @@ export function createDashboardDrag(cfg: DashboardDragConfig): DashboardDrag {
     }
     setOverTab(null);
     clearHover();
-    // ANY rendered grid is a target now — read the slot's/grid's own target,
+    // Any rendered grid is a target now — read the slot's/grid's own target,
     // never a comparison to the one shown tab.
     const slot = el?.closest<HTMLElement>("[data-slot]");
     if (slot) {
@@ -303,7 +302,7 @@ export function createDashboardDrag(cfg: DashboardDragConfig): DashboardDrag {
       const idx = Number(slot.dataset.slotIndex);
       const r = slot.getBoundingClientRect();
       // Reading-order gap: past the slot's midpoint on its layout axis drops
-      // AFTER it — vertical for the rail strip (a column), horizontal for a grid.
+      // after it — vertical for the rail strip (a column), horizontal for a grid.
       const after =
         slot.dataset.slotAxis === "y" ? y - r.top > r.height / 2 : x - r.left > r.width / 2;
       setDropGap(after ? idx + 1 : idx);
@@ -432,7 +431,7 @@ export function createDashboardDrag(cfg: DashboardDragConfig): DashboardDrag {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (pending || lifted) cancel();
     const press = !!opts?.press && e.pointerType === "touch";
-    // A press on a scrollable card body must NOT preventDefault, or the
+    // A press on a scrollable card body must not preventDefault, or the
     // browser never gets to scroll it; a handle/mouse press does (no text
     // selection, no native drag).
     if (!press) e.preventDefault();

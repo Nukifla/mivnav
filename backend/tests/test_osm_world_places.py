@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Place names harvested out of the baked basemap archives into the shared
-search index (task nvpxzxxq) — ``mivnav.features.osm_world.places``, plus the
-stdlib MVT reader it stands on (``mivnav.charts.mvt``).
+"""Place names harvested out of the baked basemap archives into the shared search index
+— ``mivnav.features.osm_world.places``, plus the stdlib MVT reader it uses
+(``mivnav.charts.mvt``).
 
-Every fixture archive is written by the SAME Rust writer a real bake's
-``pmtiles extract`` output was produced by (``chartcore.build_vector_pmtiles``,
-the writer used across the osm_world tests), so the decoder here is tested
-against real encoded tiles, not hand-rolled bytes.
-"""
+Every fixture archive is written by chartcore's own writer
+(``chartcore.build_vector_pmtiles``), so the decoder is tested against real encoded
+tiles. """
 
 from __future__ import annotations
 
@@ -42,9 +40,8 @@ _UNNAMED = (0.5, 0.5, {"kind": "locality"})
 
 
 def _archive(path: Path, places=(_COWES, _COPENHAGEN), max_zoom: int = 6) -> Path:
-    """A tiny but genuine basemap-shaped archive: a ``places`` point layer
-    plus a ``roads`` line layer, so "only the named layer is decoded" is
-    exercised against a tile that really does carry another one."""
+    """A tiny basemap-shaped archive: a ``places`` point layer plus a ``roads`` line
+    layer, so that only the named layer must be decoded."""
     import chartcore
 
     chartcore.build_vector_pmtiles(
@@ -79,8 +76,7 @@ def test_point_features_reads_tags_and_coordinates(tmp_path: Path):
     assert "Cowes" in by_name or "København" in by_name
     name, (lon, lat, props) = next(iter(by_name.items()))
     expected = {"Cowes": (-1.30, 50.75), "København": (12.57, 55.68)}[name]
-    # Geometry is quantized to the tile grid, so this is "the right place",
-    # not "the exact double that went in" — tens of metres at this zoom.
+    # Geometry is quantized to the tile grid: tens of metres at this zoom.
     assert lon == pytest.approx(expected[0], abs=0.01)
     assert lat == pytest.approx(expected[1], abs=0.01)
     assert props["kind"] == "locality"
@@ -92,9 +88,8 @@ def test_scan_zoom_takes_the_deepest_zoom_inside_the_budget(tmp_path: Path):
     archive = Archive(_archive(tmp_path / "a.pmtiles", max_zoom=6))
     header = archive.header
     assert scan_zoom(header, 100_000) == header.max_zoom
-    # The contract, at every budget: the chosen zoom fits, and the next one
-    # down (deeper) would not — "deepest that fits", asserted as the property
-    # rather than as a literal zoom, which depends on this fixture's bounds.
+    # At every budget the chosen zoom fits and the next deeper one would not. Asserted
+    # as that property, because the zoom depends on this fixture's bounds.
     for budget in (1, 2, 8, 64):
         z = scan_zoom(header, budget)
         assert z is not None
@@ -159,9 +154,8 @@ def test_zero_budget_indexes_nothing(tmp_path: Path):
 
 
 def test_catalog_request_makes_basemap_places_searchable(tmp_path: Path):
-    """The end-to-end contract: an archive already on disk (never re-baked)
-    becomes searchable by name, triggered by the frontend's own catalog poll
-    — no ingest, no network."""
+    """An archive already on disk becomes searchable by name, triggered by the
+    frontend's own catalog poll, with no ingest and no network."""
     runtime = isolated_runtime_at(tmp_path)
     try:
         root = runtime.config.get().data_root / "osm_world"
@@ -172,9 +166,7 @@ def test_catalog_request_makes_basemap_places_searchable(tmp_path: Path):
         try:
             with TestClient(app) as client:
                 assert client.get("/osm_world/catalog").status_code == 200
-                # The scan runs in the background; it is milliseconds on a
-                # fixture this size, but polling keeps the test honest about
-                # that being a promise of eventual, not immediate, results.
+                # The scan runs in the background, so poll for the result.
                 for _ in range(200):
                     results = client.get("/search", params={"q": "Cowes"}).json()["results"]
                     if results:

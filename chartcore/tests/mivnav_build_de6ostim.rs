@@ -2,17 +2,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 //! End-to-end check of the `.mivnav` build pipeline
-//! ([`chartcore::mivnav::build_region`]) on a REAL chart cell: decode →
-//! derive → `build_region` → `write_artifact_atomically` →
-//! `ArtifactReader`, against `backend/data/fnc/DE6OSTIM.S57` — the same
-//! real, small, CC0 freenauticalchart.net cell the `"artifact"` routing
-//! algorithm's own end-to-end test uses (`routing_artifact_de6ostim.rs`),
-//! so a regression here is directly comparable to what that algorithm
-//! sees on the identical ground truth.
-//!
-//! This is Phase 2's own closing integration test: authority, per-tile
-//! resolution, rasterization and stitching, run together over a whole
-//! region and actually published as a file, then read back.
+//! ([`chartcore::mivnav::build_region`]) on a real chart cell: decode, derive,
+//! `build_region`, `write_artifact_atomically`, then `ArtifactReader`. The fixture is
+//! `backend/data/fnc/DE6OSTIM.S57`, a small CC0 freenauticalchart.net cell, the same as
+//! in `routing_artifact_de6ostim.rs`.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -42,9 +35,8 @@ fn cell() -> &'static Cell {
     })
 }
 
-/// A little padding around the cell's own extent — real regions are
-/// never exactly cell-sized, and this exercises the "no chart reaches
-/// here" no-coverage rule at the margins in the same build.
+/// A little padding around the cell's own extent, so the no-coverage rule is exercised
+/// at the margins.
 fn region_extent() -> Extent {
     let e = cell().extent;
     let pad = (e.xmax - e.xmin) / 4;
@@ -56,15 +48,13 @@ fn the_real_cell_builds_refines_and_rasterizes_without_losing_the_breakwater() {
     let built = build_region(&[cell().clone()], region_extent(), CatzocMode::Off);
 
     assert!(!built.tiles.is_empty());
-    // Compilation scale 1:4 000 -> §4.1's own 2 m floor; the cell carries
-    // real SLCONS/PILPNT/UWTROC, so at least part of the region must
-    // refine all the way down to see them.
+    // Compilation scale 1:4 000 allows the 2 m rung, and the cell carries
+    // SLCONS/PILPNT/UWTROC, so part of the region must refine all the way down.
     assert!(
         built.tiles.iter().any(|t| t.rung == 0),
         "must reach the 2 m floor somewhere"
     );
-    // And the padding around the cell has nothing charted at all, so it
-    // must stay coarse — refinement here is genuinely local.
+    // The padding has nothing charted, so it must stay coarse.
     assert!(
         built.tiles.iter().any(|t| t.rung > 0),
         "the uncharted padding must not also refine"
@@ -73,21 +63,16 @@ fn the_real_cell_builds_refines_and_rasterizes_without_losing_the_breakwater() {
     // The breakwater-family SLCONS lines are real hazards: some cells
     // must be blocked.
     assert!(built.report.blocked_cells > 0);
-    // And the 32 real soundings/DEPARE bands must produce real depth
-    // values, not just the no-coverage sentinel everywhere.
+    // The soundings and DEPARE bands must produce depth values, not just the no-coverage
+    // sentinel.
     assert!(built.report.charted_depth_cells > 0);
     assert!(built.depth_min.iter().any(|&d| d != DEPTH_NO_COVERAGE));
 
-    // The padding, with no chart reaching it, must be flagged
-    // no-coverage rather than silently reading as free water (§24's own
-    // rule, already pinned in field.rs — this test is the whole-pipeline
-    // version of the same claim).
+    // The padding must be flagged no-coverage rather than read as free water.
     assert!(built.report.no_coverage_cells > 0);
 
-    // The stitch table is internally consistent: every run references a
-    // real tile pair, and every tile that isn't alone in the index has
-    // at least one contact (the region is a single contiguous block, not
-    // scattered islands).
+    // The stitch table is consistent: every run references a real tile pair, and every
+    // tile has at least one contact (the region is one contiguous block).
     for run in &built.stitch {
         assert!((run.tile as usize) < built.tiles.len());
         assert!((run.neighbour_tile as usize) < built.tiles.len());
@@ -228,26 +213,20 @@ fn portals_on_the_real_cell_are_capacity_bounded_by_the_real_soundings() {
     );
 }
 
-/// (lon, lat) — the same two real points every other file in this suite
-/// uses for this cell (`mivnav_query_de6ostim.rs`,
-/// `routing_artifact_de6ostim.rs`), deliberately not re-derived: the west
-/// channel, the only substantial navigable stretch here at a small draft.
+/// (lon, lat) of two points in the west channel, the only substantial navigable stretch
+/// here at a small draft; the other test files for this cell use the same ones.
 const CHANNEL_NORTH: (f64, f64) = (11.3711, 53.9930);
 const CHANNEL_SOUTH: (f64, f64) = (11.3711, 53.9896);
 
-/// The saturation ceiling `portals.rs` imposes on one portal's measured
-/// width: twice `WIDTH_MARGIN_MAX_CELLS - 1 - sqrt(2)/2` of the FINER of
-/// the two tiles' cells (see that module's own design point 3 for where
-/// the shortfall comes from). Recomputed here from public data rather
-/// than exported, so that widening the window in `portals.rs` shows up
-/// as a real edit to this test's own expectations too.
+/// The saturation ceiling `portals.rs` imposes on one portal's measured width: twice
+/// `WIDTH_MARGIN_MAX_CELLS - 1 - sqrt(2)/2` of the finer of the two tiles' cells.
+/// Recomputed here from public data, so a change to the window shows up in this test
+/// too.
 fn width_ceiling_dm(built: &BuiltRegion, p: &chartcore::mivnav::Portal) -> f64 {
     let a = built.tiles[p.tile as usize].cell_size_m();
     let b = built.tiles[p.neighbour_tile as usize].cell_size_m();
-    // f64, not u16: on this cell's own rung-7 (256 m) tiles the ceiling
-    // is ~155 000 dm, and `as u16` would saturate it to 65535 — turning
-    // the assertion below into one that cannot fail on exactly the
-    // coarse seams where a width bug would be largest.
+    // f64, not u16: on this cell's 256 m tiles the ceiling is ~155 000 dm, which `as
+    // u16` would saturate, and the assertion below could not fail.
     2.0 * (32.0 - 1.0 - std::f64::consts::SQRT_2 / 2.0) * a.min(b) * 10.0
 }
 
@@ -272,8 +251,7 @@ fn min_horizontal_width_measures_the_real_west_channel_and_tells_it_from_a_slive
         );
     }
 
-    // The real channel: the crossing the topology layer's own route
-    // between the two charted channel points actually uses.
+    // The crossing the topology route between the two channel points uses.
     let from = chartcore::coords::lat_lon_to_world(CHANNEL_NORTH.1, CHANNEL_NORTH.0);
     let to = chartcore::coords::lat_lon_to_world(CHANNEL_SOUTH.1, CHANNEL_SOUTH.0);
     let start = snap_point(&built, from).expect("channel north is inside the built region");
@@ -287,14 +265,9 @@ fn min_horizontal_width_measures_the_real_west_channel_and_tells_it_from_a_slive
         .min()
         .expect("the two channel points are in different tiles, so the route has real hops");
 
-    // A real harbour entrance, measured on 2 m cells: as of this commit
-    // it reads 102.2 m, which is a sane figure for this cell's own west
-    // channel and — the part worth pinning — is well UNDER the ~121 m
-    // window ceiling those 2 m tiles impose, so it is a real measurement
-    // of real charted banks, not a saturated "at least this wide".
-    // Bracketed rather than pinned exactly: it is chart-derived, and a
-    // change in rasterization could legitimately move it by a cell or
-    // two without meaning anything is wrong.
+    // A harbour entrance on 2 m cells: it measures 102.2 m, well under the ~121 m window
+    // ceiling, so it is not saturated. Bracketed rather than pinned, since a change in
+    // rasterization could move it by a cell or two.
     let route_portal = &portals[route.hops[0].portal as usize];
     assert!(
         f64::from(on_route) < width_ceiling_dm(&built, route_portal),
@@ -306,13 +279,9 @@ fn min_horizontal_width_measures_the_real_west_channel_and_tells_it_from_a_slive
         "the real west channel must measure between 20 m and 200 m wide, got {on_route} dm"
     );
 
-    // And it has to DISCRIMINATE, or the number is decoration. The
-    // narrowest crossings in this same region are two real slivers where
-    // the charted water only just touches a tile seam — tile 17 is 99.8%
-    // NO-COVERAGE ground (§24: "no coverage is not free water"), so its
-    // whole contact with the harbour is a two-to-three-cell strip along
-    // its own east edge, and the width field says so: ~1.2 m and ~5.2 m
-    // against the channel's ~102 m.
+    // The narrowest crossings here are two slivers of ~1.2 m and ~5.2 m where the
+    // charted water barely touches a tile seam, against the channel's ~102 m. The width
+    // must tell them apart.
     let narrowest = portals
         .iter()
         .map(|p| p.min_horizontal_width_dm)
@@ -356,18 +325,14 @@ fn shortcuts_on_the_real_cell_partition_every_portal_exactly_once() {
             s.lower_bound_mm > 0 && s.lower_bound_mm <= s.upper_bound_mm,
             "shortcut {s:?} must have a real, ordered [lower, upper] cost bound"
         );
-        // Every constituent portal must actually carry this shortcut's
-        // own component (see shortcuts.rs's own debug_assert for the
-        // same claim — this is the release-mode, real-data version).
+        // Every constituent portal must carry this shortcut's own component.
         for &id in &s.portal_chain {
             assert_eq!(portals[id as usize].component, s.component);
         }
     }
 
-    // Chain contraction must be a real PARTITION of the portal graph:
-    // every portal — the real chart's own bidirectional crossings —
-    // belongs to EXACTLY ONE shortcut's chain, not zero (silently
-    // dropped) and not more than one (double-counted).
+    // Chain contraction must be a partition of the portal graph: every portal belongs to
+    // exactly one shortcut's chain.
     let mut used: Vec<u32> = shortcuts
         .iter()
         .flat_map(|s| s.portal_chain.iter().copied())
@@ -378,18 +343,10 @@ fn shortcuts_on_the_real_cell_partition_every_portal_exactly_once() {
         used, expected,
         "every real portal must be used in exactly one shortcut's chain"
     );
-    // NOT asserted: "every tile a portal touches is a shortcut
-    // endpoint" — false in general, not just for pure rings. An
-    // ordinary straight-chain shortcut (see
-    // `a_straight_channel_contracts_to_one_shortcut_each_way`) already
-    // elides its own interior tiles, and this real cell has at least
-    // one "lollipop" (a loop that departs and returns to the same real
-    // junction, e.g. tile 17 here) whose interior tiles are correctly
-    // elided the identical way. The regression this module actually
-    // guards against — a MULTI-EDGE tile pair silently misclassified as
-    // a junction-free pure cycle — is covered directly, on a
-    // constructed fixture where the correct answer is unambiguous, by
-    // `shortcuts.rs`'s own `a_multi_edge_seam_stays_a_junction_not_a_pure_cycle`.
+    // Not asserted: "every tile a portal touches is a shortcut endpoint". Chains and
+    // loops elide their interior tiles, and this cell has at least one loop that returns
+    // to its own junction (tile 17). The multi-edge tile pair is covered by
+    // `a_multi_edge_seam_stays_a_junction_not_a_pure_cycle` in `shortcuts.rs`.
 
     let again = build_shortcuts(&built, &portals);
     assert_eq!(
@@ -401,20 +358,15 @@ fn shortcuts_on_the_real_cell_partition_every_portal_exactly_once() {
 #[test]
 fn topology_route_finds_a_real_deterministic_path_on_the_real_cell() {
     let built = build_region(&[cell().clone()], region_extent(), CatzocMode::Off);
-    // A real vessel draft well inside what this cell's own real soundings
-    // support (`portals_on_the_real_cell_are_capacity_bounded_by_the_real_soundings`
-    // proves real portals exist here) — `select_band` is exercised as a
-    // real caller would use it, not handed a band constant directly.
+    // A draft this cell's soundings support, through `select_band` as a real caller
+    // would use it.
     let band_m = select_band(1.0);
     let comps = label_band(&built, band_m);
     let portals = detect_portals(&built, &comps);
     assert!(!portals.is_empty());
 
-    // Every portal in `comp0` is, by construction, a real edge of the
-    // tile-level portal graph within one component (`portals.rs`'s own
-    // invariant) — so the lowest- and highest-indexed tiles touched by
-    // ANY of those portals are guaranteed reachable from each other
-    // through that graph, without needing to search for a pair by hand.
+    // Every portal in `comp0` is an edge of the portal graph within one component, so
+    // the lowest- and highest-indexed tiles they touch are reachable from each other.
     let comp0 = portals[0].component;
     let mut tiles_in_comp: Vec<u32> = portals
         .iter()
@@ -456,8 +408,7 @@ fn topology_route_finds_a_real_deterministic_path_on_the_real_cell() {
 fn snap_and_corridor_agree_on_the_real_cell() {
     let built = build_region(&[cell().clone()], region_extent(), CatzocMode::Off);
 
-    // A real world point genuinely inside the built region — the cell's
-    // own extent midpoint.
+    // A point inside the built region: the cell's own extent midpoint.
     let point = cell().extent.midpoint();
     let snap = snap_point(&built, point).expect("the cell's own midpoint is inside the region");
     assert_eq!(
@@ -473,12 +424,11 @@ fn snap_and_corridor_agree_on_the_real_cell() {
         snap.global_index,
         chartcore::mivnav::global_index(tile, snap.col, snap.row)
     );
-    // Repeated snapping of the identical real point is byte-identical.
+    // Snapping the same point again gives the same result.
     assert_eq!(snap_point(&built, point), Some(snap));
 
-    // A real topology route (same technique as the topology_route test
-    // above) and its corridor: every tile the route actually crosses
-    // must be fully covered, and padding must genuinely grow the box.
+    // A topology route and its corridor: every tile the route crosses must be covered,
+    // and padding must grow the box.
     let comps = label_band(&built, select_band(1.0));
     let portals = detect_portals(&built, &comps);
     let comp0 = portals[0].component;
@@ -506,9 +456,8 @@ fn snap_and_corridor_agree_on_the_real_cell() {
     }
 }
 
-/// The global SoA index of a portal's own first member cell, for
-/// cross-checking `p.component` against `Components` independently of
-/// `detect_portals`'s own internal bookkeeping.
+/// The global SoA index of a portal's first member cell, for cross-checking
+/// `p.component` against `Components`.
 fn global_index_of(built: &BuiltRegion, p: &chartcore::mivnav::Portal) -> usize {
     let tile = &built.tiles[p.tile as usize];
     let side = built

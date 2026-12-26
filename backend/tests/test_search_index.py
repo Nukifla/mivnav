@@ -29,9 +29,9 @@ def _rec(id_, category, title, lon, lat) -> SearchRecord:
 
 
 def test_a_database_with_the_old_two_column_fts_table_is_migrated(tmp_path: Path):
-    """`CREATE VIRTUAL TABLE IF NOT EXISTS` is a no-op on a database that
-    already has the pre-category 2-column `records_fts` — an existing index
-    must be rebuilt explicitly, or `rebake`'s 4-column INSERT raises."""
+    """`CREATE VIRTUAL TABLE IF NOT EXISTS` is a no-op on a database that already has a
+    2-column `records_fts` without category, so an existing index must be rebuilt
+    explicitly, or `rebake`'s 4-column INSERT raises."""
     path = tmp_path / "old.sqlite3"
     conn = sqlite3.connect(str(path))
     conn.executescript(
@@ -56,12 +56,10 @@ def test_a_database_with_the_old_two_column_fts_table_is_migrated(tmp_path: Path
 
     idx = SearchIndex(path)
     try:
-        # Pre-existing rows are still found by title, and by category — the
-        # whole point of the migration, not just "does not crash".
+        # Pre-existing rows are found by title and by category.
         assert [r["title"] for r in idx.search("Tesco")] == ["Tesco"]
         assert [r["title"] for r in idx.search("supermarket")] == ["Tesco"]
-        # And a fresh bake (a different region, so it doesn't replace the
-        # pre-existing "solent" slice) into the migrated table still works.
+        # A fresh bake of a different region into the migrated table works.
         idx.rebake(
             "poi", "dk",
             [_rec("2", "marina", "New Marina", 0.0, 0.0)],
@@ -121,8 +119,8 @@ def test_search_by_text_matches_a_partial_prefix(index: SearchIndex):
 def test_search_never_raises_on_punctuated_or_operator_like_input(
     index: SearchIndex, query: str
 ):
-    """A raw MATCH would raise sqlite3.OperationalError on most of these —
-    the query is always data, never FTS5 syntax."""
+    """A raw MATCH would raise sqlite3.OperationalError on most of these; the query is
+    always data, never FTS5 syntax."""
     index.rebake("poi", "solent", [_rec("1", "marina", "St. John's Marina", 0.0, 0.0)], updated_at=1.0)
     index.search(query)  # must not raise
 

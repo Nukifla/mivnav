@@ -1,15 +1,11 @@
 /**
- * `deviceSetting`, the typed per-device store hook, and the field-by-field
- * robustness that is its whole reason to exist.
+ * `deviceSetting`, the typed per-device store hook. A stored blob outlives the
+ * client that wrote it, so every device key must survive malformed, partial and
+ * old-version JSON and still give a valid value. These feed each of the five
+ * device keys their worst input, through the coercer each uses in App.tsx /
+ * initialView.ts.
  *
- * A stored blob outlives the client that wrote it — an older release, another
- * device, a hand edit over ssh — so every device key must survive malformed,
- * partial and old-version JSON and still hand a consumer a VALID value, never a
- * crash and never an `undefined` where a `windUnit` was promised. These feed each
- * of the five real device keys their worst input, through the actual coercer each
- * uses in App.tsx / initialView.ts, and assert it lands somewhere sane.
- *
- * NB: needs `--conditions=browser` (see the `test` script) — bare `bun test`
+ * NB: needs `--conditions=browser` (see the `test` script): bare `bun test`
  * resolves solid-js's SSR build, whose createEffect never runs, so the
  * write-back assertions would pass vacuously.
  */
@@ -230,9 +226,8 @@ describe("device key coercion: chrome", () => {
 
   test("nothing stored: a well-formed config with every widget seated", () => {
     const c = load("chrome", chromeOpts);
-    // #DENS-SLIDER: the default is DEFAULT_DENSITY on every device now, not
-    // just a coarse-pointer one — `seedDefaults(false)` no longer varies size
-    // by the pointer guess, only `pointerCoarse`.
+    // The default is DEFAULT_DENSITY on every device; `seedDefaults` only
+    // varies `pointerCoarse`.
     expect(c.density).toBe(DEFAULT_DENSITY);
     for (const b of BAND_IDS) expect(Array.isArray(c.bands[b].order)).toBe(true);
     // adoptDefaults seats the registry's instruments on first boot.

@@ -1,14 +1,13 @@
-// On-demand ATON symbol loading (jt task qkmvmwps): the backend renders one
-// icon at a time instead of a baked sprite sheet, hooked via
-// `styleimagemissing` (not a tile scan), with palette applied client-side.
-// Full rationale, the dusk/night regression, and the placeholder-swap
-// protocol: see docs/architecture/aton-icon-loading.md.
+// On-demand ATON symbol loading: the backend renders one icon at a time,
+// requested via `styleimagemissing` (not a tile scan), and the palette is
+// applied client-side.
 
 import { substituteIconRoles, type IconRole, type IconRoleColors } from "./themes/iconRoles";
 
-/** Symbols with no artwork — must match `chartcore/tests/derive_symbol_coverage.rs`'s
- * `NO_ARTWORK` (`atonIcons.test.ts` re-reads that file so this can't drift).
- * See docs/architecture/aton-icon-loading.md. */
+/**
+ * Symbols with no artwork. Must match `NO_ARTWORK` in
+ * `chartcore/tests/derive_symbol_coverage.rs`; `atonIcons.test.ts` checks it.
+ */
 export const NO_ARTWORK_SYMBOLS: ReadonlySet<string> = new Set(["LNDARE01"]);
 
 /** What {@link NO_ARTWORK_SYMBOLS} draw instead: S-52's own question mark,
@@ -24,8 +23,10 @@ export function atonIconUrl(id: string): string {
   return `/api/icons/${id}.svg?roles=1`;
 }
 
-/** Used to reject palette-prefixed ids (`dusk_`/`dark_`) — that rejection was
- * itself the dusk/night bug (see docs/architecture/aton-icon-loading.md). */
+/**
+ * Whether to ask the server for `id`: any non-empty id. There is no key list to
+ * check against; a 404 means there is no such symbol.
+ */
 export function isAtonIconCandidate(id: string): boolean {
   return id.length > 0;
 }
@@ -51,7 +52,8 @@ export function atonIconRaster(
 ): { width: number; height: number; pixelRatio: number; svg: string } | undefined {
   const box = svgViewBoxSize(svg);
   if (!box) return undefined;
-  // 4x cap: past that, extra pixels buy nothing visible but cost 16x GPU atlas space.
+  // 4x cap: past that, extra pixels are not visible but cost 16x GPU atlas
+  // space.
   const ratio = Math.min(Math.max(dpr, 1), 4);
   const width = Math.max(1, Math.ceil(box.width * scale * ratio));
   const height = Math.max(1, Math.ceil(box.height * scale * ratio));
@@ -97,18 +99,22 @@ export interface AtonIconLoaderOptions {
 }
 
 export interface AtonIconLoader {
-  /** Re-colour every icon for a new theme, without refetch — needed because
+  /**
+   * Re-colour every icon for a new theme, without refetch. Needed because
    * `MapView.tsx`'s `setStyle(diff: true)` keeps registered images across a
-   * palette switch, and the cached document is palette-neutral. */
+   * palette switch.
+   */
   refresh(colors: Partial<IconRoleColors>): Promise<void>;
   /** Ask the server for the remembered icons in use, and redraw any that
    * changed. For when the app is open and has time. */
   confirm(): Promise<void>;
 }
 
-/** Registered synchronously so MapLibre's re-check finds an image and skips
- * its "could not be loaded" warning while the real icon fetches. Fresh
- * object per registration — MapLibre clones the ArrayBuffer. */
+/**
+ * Registered synchronously so MapLibre's re-check finds an image and skips its
+ * "could not be loaded" warning while the real icon fetches. Fresh object per
+ * registration: MapLibre clones the ArrayBuffer.
+ */
 const PLACEHOLDER_PIXEL = () => ({ width: 1, height: 1, data: new Uint8Array(4) });
 
 /** The longest a decoded icon waits for others to be shown with it. */
@@ -125,8 +131,8 @@ interface Painted {
 
 /**
  * Register the on-demand per-symbol SVG icon loader on a map. Bookkeeping
- * mirrors `features/poi/icons.ts`. Placeholder swap and failure semantics:
- * see docs/architecture/aton-icon-loading.md.
+ * mirrors `features/poi/icons.ts`. A placeholder pixel holds the id until the
+ * icon is painted, and is removed again when there is none.
  */
 export function installAtonIconLoader(
   map: AtonIconTarget,
@@ -177,7 +183,7 @@ export function installAtonIconLoader(
     if (placeholders.delete(id) && map.hasImage(id)) map.removeImage(id);
   }
 
-  /** Substitute + size + decode one cached document under the CURRENT table. */
+  /** Substitute + size + decode one cached document under the current table. */
   async function paint(id: string): Promise<Painted | undefined> {
     const doc = documents.get(id);
     if (doc === undefined) return undefined;
@@ -317,8 +323,8 @@ export function installAtonIconLoader(
             const painted = await paint(id);
             if (painted) map.updateImage(id, painted.image);
           } catch {
-            // Leave the previous palette's image in place rather than let
-            // the exception escape into a reactive effect.
+            // Leave the previous palette's image in place rather than throw
+            // into a reactive effect.
           }
         }),
       );
@@ -333,11 +339,12 @@ function sameColors(a: Partial<IconRoleColors>, b: Partial<IconRoleColors>): boo
   return ak.every((k) => a[k as IconRole] === b[k as IconRole]);
 }
 
-/** Decode a sized SVG document to an `ImageBitmap`. Size is written into the
- * document itself rather than relied on from `<img>` width/height, since
- * that behaviour differs across engines for a document with no intrinsic
- * size. `ImageBitmap` (not `HTMLImageElement`) because MapLibre uploads it
- * to the GPU directly. */
+/**
+ * Decode a sized SVG document to an `ImageBitmap`. The size is written into the
+ * document itself rather than set on the `<img>`, since engines differ for a
+ * document with no intrinsic size. `ImageBitmap` (not `HTMLImageElement`)
+ * because MapLibre uploads it to the GPU directly.
+ */
 async function decodeSvgImage(svg: string, width: number, height: number): Promise<ImageBitmap> {
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
   try {

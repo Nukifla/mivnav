@@ -1,13 +1,7 @@
 /**
- * The back-stack bookkeeping — the pure LIFO that mirrors the app's open layers
- * onto history entries, and the wiring's swallow logic that tells our own unwind
- * echoes apart from a user Back.
- *
- * DOM-free by construction (this harness has no browser and no History API): the
- * decision core is a plain structure and the wiring takes an injected fake
- * history, exactly the split ../gesture.ts uses. The real `popstate`/`pushState`
- * plumbing (startBackStack, the window singleton) is driven in a browser, not
- * here.
+ * The back-stack bookkeeping: the pure LIFO that mirrors the app's open layers
+ * onto history entries, and the swallow logic that tells our own unwind echoes
+ * apart from a user Back. DOM-free: the wiring takes an injected fake history.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -33,7 +27,7 @@ describe("createBackStackCore — the pure LIFO", () => {
     expect(core.pop()).toBeUndefined();
   });
 
-  test("the entry is removed BEFORE its dismisser runs (depth reflects it)", () => {
+  test("the entry is removed before its dismisser runs (depth reflects it)", () => {
     const core = createBackStackCore();
     let depthDuringDismiss = -1;
     core.push(() => {
@@ -51,7 +45,7 @@ describe("createBackStackCore — the pure LIFO", () => {
     expect(core.depth()).toBe(1);
   });
 
-  test("remove of a NON-top entry removes exactly it, leaving the rest ordered", () => {
+  test("remove of a non-top entry removes exactly it, leaving the rest ordered", () => {
     const core = createBackStackCore();
     const log: string[] = [];
     const a = core.push(() => log.push("a"));
@@ -110,7 +104,7 @@ describe("createBackStack — history mirroring & swallow", () => {
     expect(bs.depth()).toBe(0);
 
     // The history.back() we called echoes back as a popstate — it must be
-    // swallowed, NOT read as a user Back (no dismiss, no underflow).
+    // swallowed, not read as a user Back (no dismiss, no underflow).
     bs.handlePopState();
     expect(dismissed).toBe(false);
     expect(bs.depth()).toBe(0);
@@ -164,7 +158,7 @@ describe("createBackStack — history mirroring & swallow", () => {
     const bottom = bs.register(() => log.push("bottom"));
     bs.register(() => log.push("top"));
 
-    bottom.close(); // close the one that is NOT on top
+    bottom.close(); // close the one that is not on top
     expect(calls).toEqual(["push", "push", "back"]);
     bs.handlePopState(); // swallow the echo
     expect(bs.depth()).toBe(1);
@@ -176,7 +170,7 @@ describe("createBackStack — history mirroring & swallow", () => {
 });
 
 describe("dismissTop — the Escape key's half of the same stack", () => {
-  test("dismisses the TOPMOST layer only, one per press", () => {
+  test("dismisses the topmost layer only, one per press", () => {
     const { h } = fakeHistory();
     const bs = createBackStack(h);
     const log: string[] = [];
@@ -250,7 +244,7 @@ describe("dismissTop — the Escape key's half of the same stack", () => {
     expect(log).toEqual(["mode", "window"]);
   });
 
-  test("a window opened ABOVE a Back-only layer is still dismissed", () => {
+  test("a window opened above a Back-only layer is still dismissed", () => {
     const { h } = fakeHistory();
     const bs = createBackStack(h);
     const log: string[] = [];

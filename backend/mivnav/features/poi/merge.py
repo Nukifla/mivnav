@@ -1,26 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Plugin-source ↔ OSM POI merging: one marker for one place.
 
-When a point from a plugin POI source (:class:`~mivnav.features.poi.sources.PoiSource`
-with a ``family``) and an OpenStreetMap point describe the same place (a
-marina, a fuel dock, a harbour office…), the union tile draws only the
-plugin source's one and carries the OSM point's props on it (``osm``: a JSON
-list), so the info panel lists that hit and then the OSM hit. See
-docs/architecture/poi-merge.md for the rule, the data behind its thresholds
-and why it is computed here.
+When a point from another POI source
+(:class:`~mivnav.features.poi.sources.PoiSource` with a ``family``) and an
+OpenStreetMap point describe the same place (a marina, a fuel dock…), the union tile
+draws only the source's one and carries the OSM point's props on it (``osm``: a JSON
+list), so the info panel can list both.
 
-Three parts, all pure:
-
-- :func:`family` — which comparable family a point belongs to (``None``: it
-  never merges). Conservative: a restaurant can never swallow a marina. A
-  plugin point's family comes from its source; an OSM point's from
-  :data:`OSM_FAMILY`.
-- :func:`match` — pair source and OSM points of one family within a
-  per-family distance (a longer one when the names agree), one-to-one,
-  nearest first.
-- :class:`MergeTable` — the pairs, indexed per zoom by the tile each point
-  lands in, and :meth:`MergeTable.rewrite` — drop the merged OSM points from
-  a set's tile and annotate their partners.
+- :func:`family`: which comparable family a point belongs to (``None``: it never
+  merges). A restaurant can never swallow a marina.
+- :func:`match`: pair source and OSM points of one family within a per-family
+  distance (longer when the names agree), one-to-one, nearest first.
+- :class:`MergeTable`: the pairs, indexed per zoom by tile, and
+  :meth:`MergeTable.rewrite`: drop the merged OSM points from a set's tile and
+  annotate their partners.
 """
 
 from __future__ import annotations
@@ -99,7 +92,7 @@ class Rule:
     named_m: float
 
 
-#: Measured on the real Danish sets (docs/architecture/poi-merge.md).
+#: Distances measured on real Danish data.
 RULES: dict[str, Rule] = {
     "harbour": Rule(150, 400),
     "office": Rule(50, 150),
@@ -109,9 +102,8 @@ RULES: dict[str, Rule] = {
     "toilets": Rule(50, 50),
     "laundry": Rule(50, 150),
     "atm": Rule(30, 30),
-    # Proper-noun families: two restaurants or two supermarkets share a
-    # building often (measured: "Super Brugsen" 10 m from "Kvickly"), so a
-    # name match is required.
+    # Two restaurants or two supermarkets often share a building, so a name match is
+    # required.
     "grocery": Rule(0, 100),
     "food": Rule(0, 100),
     "hardware": Rule(0, 100),
@@ -191,15 +183,15 @@ def _covered(short: list[str], long: list[str]) -> bool:
 
 
 def names_agree(a: object, b: object) -> bool:
-    """Is one name "the same name" as the other? Every distinctive word of the
-    name with fewer of them must match a word of the other (generic words
-    such as "Havn" or "Restaurant" ignored, diacritics folded, one word a
-    prefix of the other or a ≥ 6-letter common stem). A shared town name
-    alone is not enough: "Barth, Wirtschaftshafen" does not agree with
-    "Stadthafen Barth Marina Ost". Also true when one squashed name contains
-    the other ("Coop Super Brugsen" / "SuperBrugsen", "Willys" / "Willy:s"),
-    and — for names made only of generic words — when one's words are all
-    in the other ("Café Marina" / "Café Marina Restaurant")."""
+    """Is one name "the same name" as the other? Every distinctive word of the name
+    with fewer of them must match a word of the other (generic words such as "Havn"
+    ignored, diacritics folded, one word a prefix of the other or a ≥ 6-letter
+    common stem). A shared town name alone is not enough: "Barth, Wirtschaftshafen"
+    does not agree with "Stadthafen Barth Marina Ost". Also true when one squashed
+    name contains the other ("Willys" / "Willy:s"), and, for names made only of
+    generic words, when one's words are all in the other ("Café Marina" / "Café
+    Marina Restaurant").
+    """
     ta, tb = _tokens(a), _tokens(b)
     if ta and tb:
         short, long = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
@@ -249,12 +241,12 @@ def match(
     """``(primary, osm, metres)`` pairs describing the same place.
 
     A candidate pair is one family (:func:`family`) within that family's
-    :class:`Rule`. Pairs are taken nearest first, one-to-one per OSM SET: a
-    plugin place absorbs at most one point of each OSM set, and an OSM point
-    joins at most one plugin place (keyed by ``src`` + ``ref``, so a copy in
-    a second set of the same source is the same place). What is left keeps
-    its own marker — a miss shows two markers, a false merge would hide a
-    place."""
+    :class:`Rule`. Pairs are taken nearest first, one-to-one per OSM set: a plugin
+    place absorbs at most one point of each OSM set, and an OSM point joins at most
+    one plugin place (keyed by ``src`` + ``ref``, so a copy in a second set of the
+    same source is the same place). What is left keeps its own marker — a miss shows
+    two markers, a false merge would hide a place.
+    """
     fams = source_families() if families is None else families
     reach = _max_reach_m()
     cell = reach / 111_320.0 * 2  # degrees; generous in lon at high lat
@@ -324,12 +316,13 @@ def place(lon: float, lat: float, z: int) -> tuple[int, int, int, int]:
 
 
 def unplace(z: int, tx: int, ty: int, mx: int, my: int) -> tuple[float, float]:
-    """A lon/lat that :func:`place` puts back in tile ``(tx, ty)`` at ``z``
-    at ``(mx, my)`` (±0), and in the same ancestor tile at every lower zoom
-    within ±1 unit — the inverse of the bake's quantisation, good to
-    ~0.2 m at z14 in Denmark. An edge coordinate (``EXTENT``: rounded up
-    from the last quarter unit) is pulled a quarter unit back inside, since
-    ``tx + 1`` exactly would be the NEXT tile's west edge."""
+    """A lon/lat that :func:`place` puts back in tile ``(tx, ty)`` at ``z`` at ``(mx,
+    my)`` (±0), and in the same ancestor tile at every lower zoom within ±1 unit —
+    the inverse of the bake's quantisation, good to ~0.2 m at z14 in Denmark. An
+    edge coordinate (``EXTENT``: rounded up from the last quarter unit) is pulled a
+    quarter unit back inside, since ``tx + 1`` exactly would be the next tile's west
+    edge.
+    """
     n = float(1 << z)
     fx = (tx + min(max(mx, 0), EXTENT - 0.25) / EXTENT) / n
     fy = (ty + min(max(my, 0), EXTENT - 0.25) / EXTENT) / n
@@ -339,14 +332,12 @@ def unplace(z: int, tx: int, ty: int, mx: int, my: int) -> tuple[float, float]:
 
 
 def archive_points(set_id: str, archive: Archive) -> list[Point]:
-    """Every point a baked POI archive holds, read from the archive itself:
-    its max-zoom tiles, where each point sits in exactly one tile (baked with
-    no buffer; a point above the archive's max zoom is clamped INTO it,
-    ``python.rs::feature_min_zoom``), so no dedupe is needed and stacked
-    duplicates stay two points, as in the bake's input. Props are the
-    baked MVT tags. A tile that is not a one-layer point tile is skipped.
-    Measured on the Danish OSM set (28,630 points, 5,096 z14 tiles):
-    ~0.4 s on the dev box — see docs/architecture/poi-merge.md."""
+    """Every point a baked POI archive holds, read from its max-zoom tiles, where
+    each point sits in exactly one tile (baked with no buffer; a point above the
+    archive's max zoom is clamped into it, ``python.rs::feature_min_zoom``). So no
+    dedupe is needed and stacked duplicates stay two points. A tile that is not a
+    one-layer point tile is skipped. ~0.4 s for 28,630 points on a PC.
+    """
     header = archive.header
     z = header.max_zoom
     out: list[Point] = []

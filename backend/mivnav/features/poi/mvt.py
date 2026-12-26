@@ -1,16 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""A tiny pure-Python MVT 2.1 encoder for ONE layer of POINT features — just
-enough to cut a live POI tile per request (a plugin's online POI layer),
-and to re-encode a merged union tile (:mod:`.merge`).
+"""A small pure-Python MVT 2.1 encoder for one layer of point features: cuts a live
+POI tile per request and re-encodes a merged union tile (:mod:`.merge`).
 
-chartcore's encoder (``chartcore/src/mvt/encode.rs``) only surfaces to Python
-through whole-archive bakes (``build_pmtiles``) and tile *merges*; there is no
-single-tile encode export, and points need none of its clipping/simplifying
-machinery. Hand-rolled protobuf like the Rust one, no new deps (CLAUDE.md
-#GD2). The wire shape mirrors ``encode.rs`` so the two kinds of POI tile
-decode alike: extent 4096, layer version 2, ints as ``sint_value`` (zigzag),
-strings as ``string_value``, keys/values deduplicated per layer, one
-``MoveTo(1)`` per feature, no feature id.
+chartcore's encoder (``chartcore/src/mvt/encode.rs``) reaches Python only through
+whole-archive bakes and tile merges. The wire shape mirrors it so both kinds of POI
+tile decode alike: extent 4096, layer version 2, ints as ``sint_value`` (zigzag),
+strings as ``string_value``, keys/values deduplicated per layer, one ``MoveTo(1)``
+per feature, no feature id.
 """
 
 from __future__ import annotations

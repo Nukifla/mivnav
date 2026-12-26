@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 //! Industrial land structures: SILTNK (silo/tank) and PRDARE (production /
-//! storage area) — a flat `findLUPrecord` row pick per class, same shape as
+//! storage area). A flat `findLUPrecord` row pick per class, same shape as
 //! [`crate::derive::cables`]/[`crate::derive::tss`]/[`crate::derive::waterways`].
-//! Full RCID trace, the CATSIL/CATPRA symbol tables, and the barrel-buoy
-//! regression (jt wyzqklzz) are in docs/architecture/industrial-derive.md.
+//! The names must not be bare buoy shapes such as `barrel`.
 
 use crate::model::{AttrValue, Cell, Feature, Geometry};
 
@@ -21,17 +20,17 @@ pub fn apply(cell: &mut Cell) {
             }
             ("SILTNK", _, true) => {
                 let catsil = f.attr("CATSIL").and_then(AttrValue::as_int);
-                // Old sheet's CONVIS pairs merge here (one icon each,
-                // port-map.json) except SILBUI11/01, which map to two
-                // different icons, so CATSIL=1 keeps its CONVIS branch.
+                // chartsymbols.xml's CONVIS pairs share one icon each
+                // (port-map.json), except SILBUI11/01, so CATSIL=1 keeps its
+                // CONVIS branch.
                 let sym = match catsil {
                     Some(1) if convis1 => "watertower", // SILBUI11
                     Some(1) => "building",              // SILBUI01
                     Some(2) => "building",              // TNKCON12/02
                     Some(3) => "tower-lmk",             // TOWERS03/01
                     Some(4) => "watertower",            // CATSIL=4, either CONVIS branch
-                    // no recognised CATSIL (RCID 31301) / no attribute at
-                    // all (RCID 31302) — TNKCON12/02 again
+                    // no recognised CATSIL (RCID 31301) / no attribute at all
+                    // (RCID 31302): TNKCON12/02 again
                     _ => "building",
                 };
                 bake(f, Some(sym), "");
@@ -41,8 +40,7 @@ pub fn apply(cell: &mut Cell) {
                 let (sym, bcol) = match catpra {
                     Some(5) if convis1 => (Some("flare-stack"), "CHBLK"),
                     Some(5) => (Some("flare-stack"), "LANDF"),
-                    // TNKFRM11/01 — `barrel` here drew a barrel BUOY (see the
-                    // module doc); `building` matches the TNKCON arms below.
+                    // TNKFRM11/01, same icon as the TNKCON arms below
                     Some(8) if convis1 => (Some("building"), "CHBLK"),
                     Some(8) => (Some("building"), "LANDF"),
                     Some(9) if convis1 => (Some("windmotor"), "CHBLK"),
@@ -74,8 +72,8 @@ pub fn apply(cell: &mut Cell) {
 }
 
 /// Bakes `sym` (optional) and `bcol`/`bwid` (every Area row here is a plain
-/// `LS`). `bcol=""` is a sentinel used by Point-row arms (no boundary) so
-/// they can share this helper without an `Option`; never passed for a real area row.
+/// `LS`). `bcol=""` is a sentinel used by Point-row arms (no boundary); never
+/// passed for an area row.
 fn bake(f: &mut Feature, sym: Option<&'static str>, bcol: &'static str) {
     if let Some(sym) = sym {
         f.attributes

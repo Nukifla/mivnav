@@ -1,17 +1,17 @@
-// The notices API as the frontend sees it — HAND-TYPED from the frozen
-// contract in efs.md §6 while the backend routes are built in parallel. Once
-// `/notices/*` exists, `bun run api` regenerates `api.generated.ts` and these
-// can become aliases of `components["schemas"][...]` (the usual idiom);
-// until then this file IS the contract, so keep it literal to §6.
+// The notices API as the frontend sees it. Hand-typed: the `/notices/*` routes
+// declare no response models, so `api.generated.ts` has no schemas to alias.
+// Keep in step with backend/mivnav/features/notices.
 
 import type { Feature, FeatureCollection, LineString, Point, Polygon } from "geojson";
 
-/** Message family — the colour axis (efs.md §2.1). `nm-misc`/`efs-a`/`efs-b`
- * carry no geometry and so never reach the map; they live in the list. */
+/**
+ * Message family: the colour axis. `nm-misc`/`efs-a`/`efs-b` carry no geometry
+ * and so never reach the map; they live in the list.
+ */
 export const NOTICE_FAMILIES = ["nw", "fe", "nm-t", "nm-p", "nm-perm", "nm-misc", "fa", "efs-a", "efs-b"] as const;
 export type NoticeFamily = (typeof NOTICE_FAMILIES)[number];
 
-/** Subject class — the glyph axis (efs.md §1.4 / §2.4). */
+/** Subject class: the glyph axis. */
 export const NOTICE_CLASSES = [
   "light",
   "buoy",
@@ -57,7 +57,7 @@ export type NoticeSubclass = (typeof NOTICE_SUBCLASSES)[number];
 export type NoticeWindow = readonly [number, number | null];
 export type NoticeWindows = readonly NoticeWindow[];
 
-/** What a map feature is FOR (efs.md §6). */
+/** What a map feature is for. */
 export type NoticeRole = "area" | "line" | "point" | "anchor" | "vertex";
 
 /** `GET /notices/status`. */
@@ -100,7 +100,7 @@ export type NoticeGeometry = Point | LineString | Polygon;
 export type NoticeFeature = Feature<NoticeGeometry, NoticeFeatureProps>;
 export type NoticesMap = FeatureCollection<NoticeGeometry, NoticeFeatureProps>;
 
-/** `{da, en}` — Niord's two languages, English complete (efs.md §1.2). */
+/** `{da, en}`: Niord's two languages, English not always complete. */
 export interface Bilingual<T = string> {
   da: T;
   en: T;

@@ -1,28 +1,23 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Phase 5 golden tests: the aids-&-hazards derived attributes on the real
-//! NOAA fixture cell (US5OAKIQ.000 — 20 LIGHTS, 15 BCNLAT, 4 BCNSPP,
-//! 16 DAYMAR, 6 OBSTRN, 3 WRECKS, 6 RESARE, 6 CTNARE).
+//! Golden tests: the aids-and-hazards derived attributes on the NOAA fixture
+//! cell (US5OAKIQ.000: 20 LIGHTS, 15 BCNLAT, 4 BCNSPP, 16 DAYMAR, 6 OBSTRN, 3
+//! WRECKS, 6 RESARE, 6 CTNARE).
 //!
-//! ATON `sym_s` are attribute-resolved now (jt uzosnxzs — a Rust
-//! port of the icon address rules, [`chartcore::derive::aton`]),
-//! not looked up against `chartsymbols.xml` — the fixture LUP tables below
-//! feed only `lbl_s` (still LUP-driven) and `scamin` exemption.
-//! `tests/fixtures/lups-fixture.xml` is the complete row sets of
-//! [`FIXTURE_CLASSES`], `<lookup>` records extracted verbatim (main file +
-//! LUPPatch*) from the pinned ochartsng `chartsymbols.xml` (commit
-//! [`chartcore::s52::UPSTREAM_COMMIT`]), so `cargo test` never touches the
-//! network. `full_xml_agrees` additionally cross-checks the subset against a
-//! full s57data directory when `MIVNAV_S57DATA` is set, and skips silently
-//! otherwise — its `sym_s` comparison is trivially equal on both
-//! sides now (neither depends on the LUP data anymore); `lbl_s`/
-//! `scamin` are the checks that still exercise the lookup tables.
+//! ATON `sym_s` are resolved from attributes alone
+//! ([`chartcore::derive::aton`]); the fixture LUP tables feed only `lbl_s` and
+//! the `scamin` exemption. `tests/fixtures/lups-fixture.xml` holds the complete
+//! row sets of [`FIXTURE_CLASSES`], extracted verbatim from ochartsng's (GPLv2)
+//! `chartsymbols.xml` and LUPPatch* files at commit
+//! [`chartcore::s52::UPSTREAM_COMMIT`], so the tests need no network.
+//! `full_xml_agrees` also checks the subset against a full s57data directory
+//! when `MIVNAV_S57DATA` is set.
 //!
-//! Expected symbol names were derived by hand from `chartcore::derive::aton`
-//! ; expected `litdsn` strings from the LITDSN01
-//! formatting rules; `encl_drval1` values cross-checked against the
-//! fixture's DEPARE polygons.
+//! Expected symbol names are derived by hand from the rules in
+//! `chartcore::derive::aton`, `litdsn` strings from the LITDSN01 formatting
+//! rules; `encl_drval1` values are cross-checked against the fixture's DEPARE
+//! polygons.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -70,16 +65,15 @@ fn bcnlat_symbols_and_labels() {
     for f in beacons {
         // every BCNLAT here is a stake (BCNSHP=1), green (4) or red (3)
         assert_eq!(f.attr("BCNSHP").and_then(AttrValue::as_int), Some(1));
-        // sym_s: attribute-resolved BCNSHP/COLPAT/COLOUR (jt uzosnxzs,
-        // from aton.rs's beacon rule, which
-        // has no Paper/Simplified split — hence the single key, qpznkrtr).
+        // sym_s: attribute-resolved BCNSHP/COLPAT/COLOUR, with no
+        // Paper/Simplified split
         let sym = match colour(f).as_slice() {
             [4] => "BCNSHP/1/0/4",
             [3] => "BCNSHP/1/0/3",
             other => panic!("unexpected COLOUR {other:?}"),
         };
         assert_eq!(s(f, "sym_s"), Some(sym), "rcid {:?}", f.rcid);
-        // lbl_s are still the LUP-fixture's TE('%s','OBJNAM',…), unchanged
+        // lbl_s are the LUP fixture's TE('%s','OBJNAM',…)
         let objnam = s(f, "OBJNAM").expect("fixture beacons are named");
         assert_eq!(s(f, "lbl_s"), Some(objnam));
     }
@@ -106,12 +100,10 @@ fn bcnspp_symbols() {
     }
 }
 
-/// Every daymark in this cell caps a real beacon on the beacon's OWN
-/// coordinate, so every emitted key carries that beacon's own symbol as its
-/// mount reference (`aton::body_keys`, jt task vplwqzmr) — which is what
-/// lets `icons::composite::stack_overlay` pad the daymark sprite against the
-/// mast height and lean of the shape it actually sits on, instead of a fixed
-/// `pillar` stand-in. This is the fixture-backed proof that the join fires
+/// Every daymark in this cell caps a beacon on the beacon's own coordinate, so
+/// every key carries that beacon's symbol as its mount reference
+/// (`aton::body_keys`). `icons::composite::stack_overlay` uses it to pad the
+/// daymark for the mast height and lean of the shape it sits on.
 /// on real chart data, not just on synthetic features.
 #[test]
 fn daymar_symbols() {
@@ -215,9 +207,9 @@ fn obstrn_derived() {
         let expect = (f.rcid == Some(186)).then_some("QUAPOS01");
         assert_eq!(s(f, "sym_pos"), expect, "rcid {:?}", f.rcid);
     }
-    // points: WATLEV 3 -> OBSTRN01/0.01, WATLEV 4 -> OBSTRN03/-15 — both
-    // chartsymbols tokens now emit the one `obstruction` icon
-    // (assets/s52-icons/port-map.json), so only depth_value tells them apart
+    // points: WATLEV 3 -> OBSTRN01/0.01, WATLEV 4 -> OBSTRN03/-15. Both map to
+    // the one `obstruction` icon (assets/s52-icons/port-map.json), so only
+    // depth_value tells them apart
     for (rcid, sym, depth) in [
         (184, "obstruction", 0.01),
         (185, "obstruction", 0.01), // CATOBS=1 is not a LUP-direct row
@@ -243,8 +235,8 @@ fn wrecks_derived() {
             .unwrap()
     };
 
-    // rcid 189: CATWRK=5, WATLEV=2, no VALSOU -> official WRECKS01 (D1),
-    // emitted as the `wreck-non-dangerous`
+    // rcid 189: CATWRK=5, WATLEV=2, no VALSOU -> official WRECKS01, emitted as
+    // `wreck-non-dangerous`
     let f = by_rcid(189);
     assert_eq!(fl(f, "depth_value"), Some(-15.0));
     assert_eq!(s(f, "sym"), Some("wreck-non-dangerous"));
@@ -298,9 +290,8 @@ const ENCL_OBSTRN_186: f64 = 1.8;
 #[test]
 fn restricted_areas_derived() {
     for f in cell().features_of("RESARE") {
-        // RESTRN = {8} (entry restricted), no CATREA. `sym` is a vendored
-        // icon name now; `lc` is still a chartsymbols.xml line-pattern
-        // token — two namespaces, only one of them ported.
+        // RESTRN = {8} (entry restricted), no CATREA. `sym` is an icon name,
+        // `lc` a chartsymbols.xml line-pattern token.
         assert_eq!(s(f, "sym"), Some("no-entry"));
         assert_eq!(s(f, "lc"), Some("RESARE51"));
         assert_eq!(s(f, "bcol"), Some("CHMGD"));
@@ -319,9 +310,9 @@ fn restricted_areas_derived() {
     assert_eq!(cell().features_of("CTNARE").count(), 6);
 }
 
-/// The classes the LUP fixture carries complete row sets for. Outside them
-/// the subset resolves nothing, which is visible in `scamin` (the full
-/// tables gate many more classes) but not in the ATON symbols.
+/// The classes the LUP fixture carries complete row sets for. Outside them the
+/// subset resolves nothing, which shows in `scamin` but not in the ATON
+/// symbols.
 const FIXTURE_CLASSES: [&str; 8] = [
     "BCNLAT", "BCNSPP", "DAYMAR", "LIGHTS", "TOPMAR", "CBLOHD", "DEPCNT", "SOUNDG",
 ];

@@ -2,10 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { buttonClass, iconButtonClass } from "./Button";
 import { segmentedItemLabelClass } from "./SegmentedControl";
 
-// The variant API of the shared button family (v1.0 plan, D2). The class string
-// is a pure function, so the variant/size/tone → token mapping is asserted here
-// without a DOM. These lock the exact recipes the ~70 raw buttons collapsed onto,
-// so a future edit that silently restyles a variant fails the build.
+// The variant API of the shared button family. The class string is a pure
+// function, so the variant/size/tone → token mapping is asserted here without a
+// DOM, and a restyled variant fails the build.
 
 describe("buttonClass", () => {
   test("defaults to a secondary sm button", () => {

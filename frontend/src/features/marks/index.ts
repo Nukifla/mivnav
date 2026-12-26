@@ -283,7 +283,7 @@ export function createMarks(deps: MarksDeps): Marks {
     if (map() === m) return;
     detach?.();
     setMap(m);
-    // A chart mode owns the chart (invariant #9): no drop while one is up.
+    // A chart mode owns the chart: no drop while one is up.
     detach = attachMarkDrop(m, (at) => void dropAt(at), () => activeMode() === null);
   };
 

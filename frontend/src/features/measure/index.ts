@@ -1,5 +1,5 @@
-// A line with two ends to drag, from the boat until its start is pulled off it.
-// See docs/architecture/measure.md (README #6, #5, #7).
+// A line with two ends to drag, from the boat until its start is pulled off
+// it.
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { knotsFromMs } from "../../core/cpa";

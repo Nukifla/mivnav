@@ -1,7 +1,5 @@
-// The shared board display cells — pulled out of Dashboard.tsx so it and its
-// edit surface (DashboardEditor.tsx) can BOTH render a widget cell without
-// importing each other (they used to import each other's cell, a runtime
-// import cycle of the same TDZ class the route index↔overlay crash was).
+// The shared board display cells, in their own file so Dashboard.tsx and
+// DashboardEditor.tsx can both render one without importing each other.
 
 import { Show, type Accessor, type Component } from "solid-js";
 import {
@@ -15,13 +13,15 @@ import { createWidgetRegistry, type WidgetRegistry } from "./widget";
 import { WIDGETS } from "./widgets";
 
 /** Built-in-only widget-KIND registry, for callers with no `widgetReg` prop.
- * The FULL registry (+ feature widgets like the autopilot's `ap.control`) is
+ * The full registry (+ feature widgets like the autopilot's `ap.control`) is
  * threaded from App as `widgetReg` and takes priority when present. */
 const WIDGET_REG = createWidgetRegistry(WIDGETS);
 
-/** Board reads at the device's density, same as the rail — deliberate:
- * density is a fact about the READER (gloves, motion), not the card's size.
- * `room: "board"` carries the actual space (docs/architecture/chrome-registry.md). */
+/**
+ * Board reads at the device's density, same as the rail — density is a fact
+ * about the reader (gloves, motion), not the card's size. `room: "board"`
+ * carries the actual space.
+ */
 export const Card: Component<{ inst: Instrument; density: Density }> = (props) => {
   const view = () =>
     readInstrument(props.inst, { density: props.density, band: "rail", room: "board" });
@@ -37,8 +37,7 @@ export const Card: Component<{ inst: Instrument; density: Density }> = (props) =
         <h3 class="truncate font-mono text-[8.5px] font-bold tracking-[0.07em] text-fg-3">
           {props.inst.label.toUpperCase()}
         </h3>
-        {/* A dead sensor is silent (invariant #6, `urgencyOf`), but must still
-            LOOK dead — this is the visible half of that. */}
+        {/* A dead sensor is silent (`urgencyOf`), but must still look dead. */}
         <Show when={view().staleSeconds}>
           {(age) => (
             <span class="ml-auto shrink-0 font-mono text-[8px] font-bold text-notice">
@@ -68,9 +67,9 @@ export const Card: Component<{ inst: Instrument; density: Density }> = (props) =
 };
 
 /**
- * One board cell: the widget KIND's own `render` when it declares one, else
- * the shell {@link Card}. RESERVED chrome (autopilot cards, alarm band) is
- * NOT a registry widget and never reaches this.
+ * One board cell: the widget kind's own `render` when it declares one, else
+ * the shell {@link Card}. Reserved chrome (autopilot cards, alarm band) is
+ * not a registry widget and never reaches this.
  */
 export const WidgetCell: Component<{
   inst: Instrument;

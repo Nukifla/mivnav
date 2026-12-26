@@ -1,19 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""How much memory a ``.mivnav`` build child may use: the system's
-``MemAvailable`` and, when the server runs in a memory cgroup with a
-limit, that cgroup's headroom.
+"""How much memory a ``.mivnav`` build child may use: the system's ``MemAvailable``
+and, when the server runs in a memory cgroup with a limit, that cgroup's headroom.
 
-Swap is never counted. On the boat the service runs with
-``MemorySwapMax=0`` (o-charts licence: decoded chart data must never be
-swapped) and the build child is in the same cgroup, so it cannot swap
-either.
+Swap is never counted: decoded chart data must not be swapped out, so the service is
+meant to run with ``MemorySwapMax=0``, and the child is in the same cgroup.
 
-The child inherits the server's cgroup, so ``memory.current`` there
-counts the server AND the child: headroom is what both may still grow
-by. It counts page cache too, but the kernel gives that back before
-anything runs out, so here it is free, as in ``MemAvailable``.
-``memory.high`` counts as a limit like ``memory.max``: above it the
-kernel throttles the whole service, the server included.
+``memory.current`` there counts the server and the child, and page cache too, which
+the kernel gives back before anything runs out, so here it is free. ``memory.high``
+counts as a limit like ``memory.max``: above it the kernel throttles the whole
+service.
 """
 
 from __future__ import annotations
@@ -158,10 +153,9 @@ def process_rss(pid: int, proc: Path = PROC) -> int | None:
 
 # -- the server's own share ----------------------------------------------------
 
-#: What a build leaves the server when no route has been measured yet in
-#: this process, and the bounds on a measured one. The upper bound is the
-#: old flat reserve (a route that rebuilds its topology: ~1–2 GB on the
-#: Pi, mostly freed again by the heap trim after the plan).
+#: What a build leaves the server when no route has been measured yet in this
+#: process, and the bounds on a measured one (a route that rebuilds its topology
+#: takes ~1–2 GB).
 RESERVE_DEFAULT_BYTES = 1 << 30
 RESERVE_MIN_BYTES = 512 << 20
 RESERVE_MAX_BYTES = 1536 << 20
@@ -172,15 +166,15 @@ RESERVE_WINDOW = 8
 class ServerReserve:
     """How much a build must leave for the server to grow by.
 
-    The server's current memory is already in ``memory.current`` and out
-    of ``MemAvailable``; what a build must leave is what a route planned
-    WHILE it runs may add. That is measured: ``plan_route`` reports the
-    rise of its RSS over each plan, taken before the heap trim — glibc
-    keeps what a plan freed until then, so the rise is the plan's own
-    high-water mark. The reserve is the largest rise over the last
-    :data:`RESERVE_WINDOW` plans, clamped to
-    [:data:`RESERVE_MIN_BYTES`, :data:`RESERVE_MAX_BYTES`];
-    :data:`RESERVE_DEFAULT_BYTES` until a plan has been measured."""
+    The server's current memory is already in ``memory.current`` and out of
+    ``MemAvailable``; what a build must leave is what a route planned while it runs
+    may add. That is measured: ``plan_route`` reports the rise of its RSS over each
+    plan, taken before the heap trim — glibc keeps what a plan freed until then, so
+    the rise is the plan's own high-water mark. The reserve is the largest rise over
+    the last :data:`RESERVE_WINDOW` plans, clamped to [:data:`RESERVE_MIN_BYTES`,
+    :data:`RESERVE_MAX_BYTES`]; :data:`RESERVE_DEFAULT_BYTES` until a plan has been
+    measured.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()

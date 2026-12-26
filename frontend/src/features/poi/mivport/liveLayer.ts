@@ -1,9 +1,9 @@
-// mivport LIVE: every mivport place in the world while the boat is online,
-// like the mivport web client — a vector source cut per tile by the backend
-// from mivport's bbox API (`/api/poi/live/mivport/tiles/…`, RAM only, never
-// cached on disk or by the Service Worker), drawn with THE POI marker spec so
-// it looks like the baked sets, just below them (`Z.poiLive`): a baked point,
-// with its offline details, wins. Switched on boat-wide in Settings → mivport
+// mivport live: every mivport place in the world while online. A vector source
+// cut per tile by the backend from mivport's bbox API
+// (`/api/poi/live/mivport/tiles/…`, RAM only, never cached on disk or by the
+// Service Worker), drawn with the POI marker spec so it looks like the baked
+// sets, just below them (`Z.poiLive`): a baked point, with its offline
+// details, wins. Switched on boat-wide in Settings → mivport
 // (`Config.mivport.live`).
 //
 // Inert when off: with `showPois` off, or the switch off, there is no source
@@ -44,9 +44,11 @@ export async function fetchMivportLiveStatus(fetchImpl: typeof fetch = fetch): P
   }
 }
 
-/** How soon to ask again: soon while offline (to pick the layer back up when
- * the boat gets internet), slowly otherwise (a switch flipped on another
- * screen). */
+/**
+ * How soon to ask again: soon while offline (to pick the layer back up when
+ * the internet returns), slowly otherwise (a switch flipped on another
+ * screen).
+ */
 export function nextPollMs(st: MivportLiveStatus | undefined): number {
   return st?.state === "offline" ? 15_000 : 60_000;
 }

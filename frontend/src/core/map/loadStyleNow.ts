@@ -1,8 +1,7 @@
-// Load a new map's style as soon as its listeners are in place.
-//
-// MapLibre puts that off to the next animation frame, and at boot the whole
-// app is painted (behind the splash) in between: a quarter of a second in
-// which the workers have no layers yet and no tile has been asked for.
+// Load a new map's style as soon as its listeners are in place. MapLibre puts
+// that off to the next animation frame, and at boot the whole app is painted in
+// between: a quarter of a second in which the workers have no layers yet and no
+// tile has been asked for.
 
 import type { Map as MLMap, StyleSpecification } from "maplibre-gl";
 
@@ -11,9 +10,11 @@ interface Style {
   _load?(style: StyleSpecification, options: { validate: boolean }): void;
 }
 
-/** Call right after `new Map({ style })`. The load itself runs once the caller
- * is done, so `style.load` handlers added until then hear it. If MapLibre's
- * private side has changed this does nothing and the frame it waits for comes. */
+/**
+ * Call right after `new Map({ style })`. The load itself runs once the caller
+ * is done, so `style.load` handlers added until then hear it. Uses MapLibre
+ * internals; without them this does nothing and the normal load follows.
+ */
 export function loadStyleNow(map: MLMap, style: StyleSpecification): void {
   queueMicrotask(() => {
     const pending = map.style as unknown as Style | undefined;
