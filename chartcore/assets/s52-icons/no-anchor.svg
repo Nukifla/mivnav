@@ -1,7 +1,7 @@
 <!-- Drawn for mivnav by chartcore/scripts/draw_icons.py. GPL-2.0-only. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="21" viewBox="0 0 14 21">
-  <path d="M8.17 5.17L8.16 5.323L8.13 5.473L8.081 5.618L8.013 5.755L7.928 5.882L7.827 5.997L7.712 6.098L7.585 6.183L7.448 6.251L7.303 6.3L7.153 6.33L7 6.34L6.847 6.33L6.697 6.3L6.552 6.251L6.415 6.183L6.288 6.098L6.173 5.997L6.072 5.882L5.987 5.755L5.919 5.618L5.87 5.473L5.84 5.323L5.83 5.17L5.84 5.017L5.87 4.867L5.919 4.722L5.987 4.585L6.072 4.458L6.173 4.343L6.288 4.242L6.415 4.157L6.552 4.089L6.697 4.04L6.847 4.01L7 4L7.153 4.01L7.303 4.04L7.448 4.089L7.585 4.157L7.712 4.242L7.827 4.343L7.928 4.458L8.013 4.585L8.081 4.722L8.13 4.867L8.16 5.017Z" fill="none" stroke="#ec008c" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M7 6.34V17M3.88 7.9H10.12M2.32 12.06C2.71 15.44 5.18 17 7 17C8.82 17 11.29 15.44 11.68 12.06" fill="none" stroke="#ec008c" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M2.32 11.54L1.15 13.88L3.88 13.49ZM11.68 11.54L12.85 13.88L10.12 13.49Z" fill="#ec008c"/>
-  <path d="M1.2 17.6L12.8 3.4" fill="none" stroke="#ec008c" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8.17 5.17L8.16 5.323L8.13 5.473L8.081 5.618L8.013 5.755L7.928 5.882L7.827 5.997L7.712 6.098L7.585 6.183L7.448 6.251L7.303 6.3L7.153 6.33L7 6.34L6.847 6.33L6.697 6.3L6.552 6.251L6.415 6.183L6.288 6.098L6.173 5.997L6.072 5.882L5.987 5.755L5.919 5.618L5.87 5.473L5.84 5.323L5.83 5.17L5.84 5.017L5.87 4.867L5.919 4.722L5.987 4.585L6.072 4.458L6.173 4.343L6.288 4.242L6.415 4.157L6.552 4.089L6.697 4.04L6.847 4.01L7 4L7.153 4.01L7.303 4.04L7.448 4.089L7.585 4.157L7.712 4.242L7.827 4.343L7.928 4.458L8.013 4.585L8.081 4.722L8.13 4.867L8.16 5.017Z" fill="none" stroke="#cf2a8f" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M7 6.34V17M3.88 7.9H10.12M2.32 12.06C2.71 15.44 5.18 17 7 17C8.82 17 11.29 15.44 11.68 12.06" fill="none" stroke="#cf2a8f" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M2.32 11.54L1.15 13.88L3.88 13.49ZM11.68 11.54L12.85 13.88L10.12 13.49Z" fill="#cf2a8f"/>
+  <path d="M1.2 17.6L12.8 3.4" fill="none" stroke="#cf2a8f" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

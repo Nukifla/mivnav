@@ -8,7 +8,7 @@ import type { AuthoredThemeDef, ThemeDef } from "./types";
 
 /**
  * Role → the S-52 token it is. `lit-white`→LITYW and `warn-magenta`→CHMGD
- * follow the upstream artwork, where those share one hex. `obj-*` is excluded,
+ * follow the drawings, where those share one hex. `obj-*` is excluded,
  * since it varies independently of light colour.
  */
 export const DERIVED_ICON_ROLES = {

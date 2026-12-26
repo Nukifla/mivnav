@@ -40,7 +40,7 @@ const MOVED_TOKENS = ["CHMGD", "CHMGF", "TRFCF"] as const;
  * different.
  */
 const NO_MAGENTA_TOKENS = [...MOVED_TOKENS, "TRFCD"] as const;
-/** Icon roles that must read red: the two whose day hex is `#ec008c`. */
+/** Icon roles that must read red: the two whose day hex is `#cf2a8f`. */
 const MOVED_ROLES = ["warn-magenta", "obj-magenta"] as const;
 
 /** `rgb(r, g, b)` or `#rrggbb` -> HSV hue in degrees, and saturation. */
@@ -110,7 +110,7 @@ describe("paper/paper2 use no S-52 magenta", () => {
 });
 
 describe("the artwork follows the tokens, not just the lines and fills", () => {
-  test("the two `#ec008c` icon roles substitute to red, and nothing magenta survives", () => {
+  test("the two `#cf2a8f` icon roles substitute to red, and nothing magenta survives", () => {
     for (const palette of INK_ON_PAPER) {
       const colors = iconRoleColors(palette);
       for (const role of MOVED_ROLES) {
@@ -151,7 +151,7 @@ describe("the artwork follows the tokens, not just the lines and fills", () => {
       expect(keys, `${palette} TSS arrow`).toContain(`TSS-arrow,${RED_HEX}`);
       expect(keys, `${palette} cable pattern`).toContain(`cable,${RED_HEX}`);
       // The day magenta must not survive anywhere in the addresses.
-      expect(keys).not.toContain(",ec008c");
+      expect(keys).not.toContain(",cf2a8f");
       expect(keys).not.toContain(",b43caa");
     }
   });

@@ -11,12 +11,12 @@
      xmlns="http://www.w3.org/2000/svg">
   <g transform="scale(0.5)">
     <!-- translucent disc with the saltire cut out of it -->
-    <path fill="#ec008c" fill-opacity="0.45" fill-rule="evenodd" stroke="none"
+    <path fill="#cf2a8f" fill-opacity="0.45" fill-rule="evenodd" stroke="none"
           d="M 7,0.375 A 6.625,6.625 0 1 0 7,13.625 A 6.625,6.625 0 1 0 7,0.375 Z
              M 10.871,11.967 L 7,8.096 L 3.129,11.967 L 2.033,10.871 L 5.904,7
                L 2.033,3.129 L 3.129,2.033 L 7,5.904 L 10.871,2.033
                L 11.967,3.129 L 8.096,7 L 11.967,10.871 Z" />
     <!-- solid ring; the <g> scale draws the 0.75 stroke as 0.375 -->
-    <circle cx="7" cy="7" r="6.625" fill="none" stroke="#ec008c" stroke-width="0.75" />
+    <circle cx="7" cy="7" r="6.625" fill="none" stroke="#cf2a8f" stroke-width="0.75" />
   </g>
 </svg>

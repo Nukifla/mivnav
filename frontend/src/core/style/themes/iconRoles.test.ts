@@ -66,8 +66,8 @@ describe("substituteIconRoles", () => {
   });
 
   test("roles that share a day hex stay separable", () => {
-    // `lit-white`/`lit-yellow` are both #fab20b on day, `obj-magenta` and
-    // `warn-magenta` both #ec008c, as upstream. Substituting on the day value
+    // `lit-white`/`lit-yellow` are both #f2c21a on day, `obj-magenta` and
+    // `warn-magenta` both #cf2a8f. Substituting on the day value
     // instead of the sentinel would collapse them.
     const magenta = iconRoleSentinel(ICON_ROLES.find((r) => r.role === "obj-magenta")!.index);
     const warn = iconRoleSentinel(ICON_ROLES.find((r) => r.role === "warn-magenta")!.index);

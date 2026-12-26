@@ -258,7 +258,7 @@ mod tests {
         // BOYSHP=4 (pillar), COLPAT=1 (horizontal), COLOUR=3,1 (red,white)
         let svg = resolve("BOYSHP/4/1/3,1").unwrap();
         well_formed(&svg);
-        assert!(svg.contains("#ed1c24"), "expected red: {svg}");
+        assert!(svg.contains("#d92b2b"), "expected red: {svg}");
         assert!(svg.contains("#ffffff"), "expected white: {svg}");
     }
 

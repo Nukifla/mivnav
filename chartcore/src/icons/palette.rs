@@ -2,34 +2,34 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 //! The S-57 `COLOUR` and `COLPAT` lists (IHO S-57 Appendix A) with the day
-//! colour each is drawn in.
+//! colour each is drawn in. The hexes are mivnav's own or CSS named colours.
 
 /// `COLOUR` id, name, day hex.
 pub const OBJECT_COLOURS: &[(u32, &str, &str)] = &[
     (1, "white", "#ffffff"),
     (2, "black", "#000000"),
-    (3, "red", "#ed1c24"),
-    (4, "green", "#00a650"),
-    (5, "blue", "#10508c"),
-    (6, "yellow", "#fab20b"),
+    (3, "red", "#d92b2b"),
+    (4, "green", "#128a45"),
+    (5, "blue", "#1f5fa8"),
+    (6, "yellow", "#f2c21a"),
     (7, "grey", "#808080"),
     (8, "brown", "#A52A2A"),
     (9, "amber", "#FFBF00"),
     (10, "violet", "#EE82EE"),
-    (11, "orange", "#F7A837"),
-    (12, "magenta", "#ec008c"),
+    (11, "orange", "#ef8a24"),
+    (12, "magenta", "#cf2a8f"),
     (13, "pink", "#FFC0CB"),
 ];
 
 /// Light colours, by word. A white light is drawn yellow, as on paper charts.
 pub const LIGHT_COLOURS: &[(&str, &str)] = &[
     ("generic", "#800080"),
-    ("white", "#fab20b"),
-    ("red", "#ed1c24"),
-    ("green", "#00a650"),
-    ("blue", "#10508c"),
-    ("yellow", "#fab20b"),
-    ("orange", "#fa870b"),
+    ("white", "#f2c21a"),
+    ("red", "#d92b2b"),
+    ("green", "#128a45"),
+    ("blue", "#1f5fa8"),
+    ("yellow", "#f2c21a"),
+    ("orange", "#ef8a24"),
     ("amber", "#FFBF00"),
 ];
 
@@ -38,7 +38,7 @@ pub const LIGHTS: &[&str] = &["light", "floodlight"];
 
 /// The chart magenta of the fixed symbols, and the one colour a `,RRGGBB`
 /// suffix replaces.
-pub const WARNING_MAGENTA: &str = "#ec008c";
+pub const WARNING_MAGENTA: &str = "#cf2a8f";
 
 /// A `COLPAT` value the drawings have splits for.
 pub struct Pattern {

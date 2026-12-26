@@ -954,7 +954,7 @@ mod roles_tests {
             "no obj-white role: {svg}"
         );
         // ...and none of the day hexes those replaced.
-        for hex in ["#000000", "#ffffff", "#ed1c24"] {
+        for hex in ["#000000", "#ffffff", "#d92b2b"] {
             assert!(!svg.contains(hex), "{hex} survived roles mode: {svg}");
         }
     }

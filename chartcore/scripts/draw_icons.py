@@ -30,8 +30,8 @@ import pathlib
 import sys
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "assets" / "s52-icons"
-INK, PAPER, MAG = "#000000", "#ffffff", "#ec008c"
-RED, GREEN, WILD, SHOAL, VIOLET = "#ed1c24", "#00a650", "#2ea948", "#afcce3", "#de44e8"
+INK, PAPER, MAG = "#000000", "#ffffff", "#cf2a8f"
+RED, GREEN, WILD, SHOAL, VIOLET = "#d92b2b", "#128a45", "#3c9a5f", "#a9d0ec", "#a54fd0"
 LEAN = 15  # INT 1 draws floating marks leaning
 
 icons = {}

@@ -12,6 +12,6 @@ Everything here is GPL-2.0-only, like the rest of mivnav.
 - **Traced from OpenCPN's `chartsymbols.xml`** (GPL-2.0-or-later, by way of
   ochartsng): the 16 files with `data-source="opencpn-chartsymbols"`.
 
-Don't add artwork or style rules from quantenschaum/mapping: that project is
+Don't add artwork, colours or style rules from quantenschaum/mapping: that project is
 GPLv3 (AGPLv3 since 2026-12-07), which GPL-2.0-only can't be combined with. An
 earlier symbol set came from there and was replaced for that reason.

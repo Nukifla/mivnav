@@ -787,7 +787,7 @@ mod tests {
         }])
         .unwrap();
         well_formed(&svg);
-        assert!(svg.contains("#ed1c24"));
+        assert!(svg.contains("#d92b2b"));
     }
 
     #[test]
@@ -817,7 +817,7 @@ mod tests {
         well_formed(&svg);
         // Both layers' colours must survive the merge.
         assert!(svg.contains("#808080") || svg.contains("#000000") || svg.contains("stroke"));
-        assert!(svg.contains("#ed1c24"), "expected the red topmark sphere");
+        assert!(svg.contains("#d92b2b"), "expected the red topmark sphere");
     }
 
     #[test]

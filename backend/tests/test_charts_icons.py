@@ -156,9 +156,9 @@ def test_roles_mode_serves_sentinels_instead_of_day_hexes():
     assert body.startswith("<svg")
     assert 'viewBox="' in body
     assert SENTINEL_PREFIX in body
-    # The day hexes those sentinels replaced are gone: #ed1c24 is the red
+    # The day hexes those sentinels replaced are gone: #d92b2b is the red
     # band, #000000 the outline ink, #ffffff the basepoint disc.
-    for hexcode in ("#ed1c24", "#000000", "#ffffff"):
+    for hexcode in ("#d92b2b", "#000000", "#ffffff"):
         assert hexcode not in body
 
 
@@ -166,7 +166,7 @@ def test_roles_mode_is_opt_in_and_the_default_response_is_unchanged():
     # A client that does not ask for roles gets the day palette.
     plain = client.get("/icons/BOYSHP/4/1/3,1.svg")
     assert SENTINEL_PREFIX not in plain.text
-    assert "#ed1c24" in plain.text
+    assert "#d92b2b" in plain.text
     # `?roles=0` is explicitly the same thing, not a third mode.
     assert client.get("/icons/BOYSHP/4/1/3,1.svg?roles=0").text == plain.text
 

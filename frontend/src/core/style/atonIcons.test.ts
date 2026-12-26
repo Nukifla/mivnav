@@ -174,7 +174,7 @@ const decode = async (svg: string) => ({ svg });
 /** The loader's promises are fire-and-forget; let the microtask queue drain. */
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-const DAY = { ink: "#000000", "obj-red": "#ed1c24" } as const;
+const DAY = { ink: "#000000", "obj-red": "#d92b2b" } as const;
 const NIGHT = { ink: "#8f2f2f", "obj-red": "#7a1216" } as const;
 
 describe("installAtonIconLoader", () => {

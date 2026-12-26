@@ -33,10 +33,10 @@ describe("every theme's derived icon roles are its S-52 tokens", () => {
     // These are the presentation library's artwork colours, not day's display
     // palette.
     const day = themeList().find((t) => t.id === "day")!;
-    expect(day.icons["lit-red"]).not.toBe("#ed1c24");
-    expect(day.icons["lit-green"]).not.toBe("#00a650");
-    expect(day.icons["lit-yellow"]).not.toBe("#fab20b");
-    expect(day.icons["obj-magenta"]).not.toBe("#ec008c");
+    expect(day.icons["lit-red"]).not.toBe("#d92b2b");
+    expect(day.icons["lit-green"]).not.toBe("#128a45");
+    expect(day.icons["lit-yellow"]).not.toBe("#f2c21a");
+    expect(day.icons["obj-magenta"]).not.toBe("#cf2a8f");
   });
 
   test("the two role pairs that share a token resolve to one value", () => {

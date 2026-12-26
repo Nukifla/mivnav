@@ -94,8 +94,8 @@ export interface IconRoleDef {
    * the \`day\` THEME renders: 6 roles in \`./derivedIcons.ts\` differ. */
   day: string;
   /** Whether chartcore actually emits this sentinel — 11 of 35 never do (4
-   * \`art-grey-*\` Inkscape-metadata roles, 7 \`lit-*\` roles unreachable via an
-   * upstream parity bug). Kept for stable indices; a UI must not offer these. */
+   * unused \`art-grey-*\` roles, 7 \`lit-*\` roles whose word resolves to its
+   * \`obj-*\` role first). Kept for stable indices; a UI must not offer these. */
   emitted: boolean;
 }
 
