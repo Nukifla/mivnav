@@ -71,6 +71,10 @@ between them.
 
 You install all of them from the settings.
 
+The free German charts are built mostly from BSH data from April 2026, only
+partly updated since. BSH, the German hydrographic office, does not permit its
+data to be used for navigation.
+
 ## Screenshots
 
 **On a phone:** the chart with the route bar, and the dashboard pulled up.

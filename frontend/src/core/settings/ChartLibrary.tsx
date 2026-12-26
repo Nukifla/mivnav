@@ -948,6 +948,10 @@ const ChartLibrarySection: Component<ChartLibraryProps> = (props) => {
             German and Dutch charts from freenauticalchart.net, built from BSH and Rijkswaterstaat
             open data. No account needed.
           </p>
+          <p class="text-xs text-notice">
+            The German charts are built mostly from BSH data from April 2026, only partly updated
+            since. BSH does not permit its data to be used for navigation.
+          </p>
           <Show
             when={fnc()}
             fallback={
