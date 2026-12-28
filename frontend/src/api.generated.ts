@@ -393,6 +393,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cells/names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Names At
+         * @description What the charts call (lon, lat). From the free sets only for a screen that may
+         *     not see the licensed ones. Not cached.
+         */
+        get: operations["names_at_cells_names_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config": {
         parameters: {
             query?: never;
@@ -3614,6 +3635,18 @@ export interface components {
             radiusM: number | null;
         };
         /**
+         * NamesAt
+         * @description What the charts call a spot; null where they have nothing of the kind.
+         */
+        NamesAt: {
+            /** Around */
+            around: string | null;
+            /** Close */
+            close: string | null;
+            /** Sea */
+            sea: string | null;
+        };
+        /**
          * NoWayInfo
          * @description Why the boat cannot get to an end.
          */
@@ -4616,6 +4649,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CellsAt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    names_at_cells_names_get: {
+        parameters: {
+            query: {
+                lon: number;
+                lat: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NamesAt"];
                 };
             };
             /** @description Validation Error */

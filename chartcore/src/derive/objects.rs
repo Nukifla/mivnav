@@ -337,6 +337,11 @@ fn has(f: &Feature, key: &str, any: &[i64]) -> bool {
     codes(f, key).iter().any(|v| any.contains(v))
 }
 
+/// A landmark that is a lighthouse, or a light itself.
+pub(crate) fn is_lighthouse(f: &Feature) -> bool {
+    f.acronym == "LIGHTS" || (f.acronym == "LNDMRK" && has(f, "FUNCTN", &[33]))
+}
+
 fn text(f: &Feature, key: &str) -> Option<String> {
     let s = f.attr(key)?.as_str()?.trim();
     (!s.is_empty()).then(|| s.to_string())

@@ -77,3 +77,9 @@ def test_cell_fields(env):
 
 def test_rejects_out_of_range(env):
     assert env.get("/cells/at", params={"lon": 200, "lat": 0}).status_code == 422
+
+
+def test_a_spot_without_a_charted_name_has_none(env):
+    r = env.get("/cells/names", params={"lon": 11.15, "lat": 54.15})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"close": None, "around": None, "sea": None}

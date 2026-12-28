@@ -42,6 +42,7 @@ from .disk_tiles import (
     tile_bounds_deg,
 )
 from .editions import tile_tags
+from .chart_names import REACH_M, ChartNames, names_at
 from .licence import TILE_CACHE_PURPOSE, LicenceCheck, key_for_identity, machine_identity, plugged_in_macs
 from . import timing
 from .sets import CellInfo, OchartsSet, OchartsStore
@@ -125,6 +126,10 @@ def _intersects(a: tuple[float, float, float, float], b: tuple[float, float, flo
 #: Zoom of the tile `OchartsService.cells_at` classifies a point by (~600 m
 #: at the equator, less north of it). Fine enough for an advisory badge.
 CELLS_AT_ZOOM = 16
+
+#: So many of the finest cells are asked for names, for reading one may take a
+#: second; more only while none names the sea.
+NAMED_BY = 3
 
 
 def _lonlat_tile(lon: float, lat: float, z: int) -> tuple[int, int]:
@@ -645,18 +650,34 @@ class OchartsService:
         asked at the `CELLS_AT_ZOOM` tile holding the point (an advisory
         badge, not a hazard test); a cell without coverage records falls
         back to its extent rect, as tiling does."""
+        return [
+            {"set": cs.id, "name": c.name, "scale": c.scale, "max_zoom": c.max_zoom}
+            for cs, c in self._charting(lon, lat, free_only)
+        ]
+
+    def _charting(self, lon: float, lat: float, free_only: bool) -> list[tuple[OchartsSet, CellInfo]]:
         z = CELLS_AT_ZOOM
         x, y = _lonlat_tile(lon, lat, z)
         here = (lon, lat, lon, lat)
         found = []
         for cs in self._union_sets(free_only):
             near = [c for c in cs.cells if _intersects(c.extent, here)]
-            for c, _ in _charting_cells(near, z, x, y):
-                found.append(
-                    {"set": cs.id, "name": c.name, "scale": c.scale, "max_zoom": c.max_zoom}
-                )
-        found.sort(key=lambda d: (d["scale"], d["set"], d["name"]))
+            found += [(cs, c) for c, _ in _charting_cells(near, z, x, y)]
+        found.sort(key=lambda f: (f[1].scale, f[0].id, f[1].name))
         return found
+
+    def names_at(self, lon: float, lat: float, free_only: bool = False) -> ChartNames:
+        """What the charts call the spot (lon, lat): see :mod:`.chart_names`."""
+        cells = []
+        with self.foreground():
+            for i, (cs, cell) in enumerate(self._charting(lon, lat, free_only)):
+                if i >= NAMED_BY and names_at(cells).sea:
+                    break
+                try:
+                    cells.append(self.load_cell(cs, cell).names_near(lon, lat, REACH_M))
+                except Exception:  # noqa: BLE001 — a name is not worth an error
+                    log.debug("no names from %s", cell.name, exc_info=True)
+        return names_at(cells)
 
     def tile(self, cs: OchartsSet, z: int, x: int, y: int) -> bytes | None:
         """Gzipped MVT tile, or None where the set has nothing."""

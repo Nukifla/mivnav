@@ -347,6 +347,35 @@ def cells_at(
     return CellsAt(cells=[CellAt(**c) for c in ocharts.cells_at(lon, lat, free_only=free)])
 
 
+class NamesAt(BaseModel):
+    """What the charts call a spot; null where they have nothing of the kind."""
+
+    #: What is right there: a bridge, a mark, a light, a small bay or reef.
+    close: str | None
+    #: "Off" the nearest headland, island, village or reef.
+    around: str | None
+    #: The sea, sound or fjord it is in.
+    sea: str | None
+
+
+@router.get("/cells/names", response_model=NamesAt)
+def names_at(
+    request: Request,
+    response: Response,
+    lon: float = Query(ge=-180, le=180),
+    lat: float = Query(ge=-90, le=90),
+    ocharts: OchartsService = Depends(get_ocharts),
+    gate: DeviceGate = Depends(get_device_gate),
+) -> NamesAt:
+    """What the charts call (lon, lat). From the free sets only for a screen that may
+    not see the licensed ones. Not cached.
+    """
+    free = _licensed_refusal(gate, ocharts, request) is not None
+    response.headers["Cache-Control"] = NO_STORE
+    found = ocharts.names_at(lon, lat, free_only=free)
+    return NamesAt(close=found.close, around=found.around, sea=found.sea)
+
+
 @router.get("/debug/cells")
 def debug_cells(
     request: Request,

@@ -1,6 +1,9 @@
 // Places to sail to, from the shared index (/api/search). The harbours around
 // are fetched once and searched here: the list is there at once, and a typed
 // name only has to ask the server for what lies further off.
+//
+// And what to call a spot (`nameAt`): after one's own marks, those harbours, what
+// else there is at the waterside, and what the charts have (/api/cells/names).
 
 import { deviceSetting } from "../../../../core/persist";
 import type { GeoPoint } from "../../../../core/chrome/geo";
@@ -24,11 +27,25 @@ const RECENT = 6;
 /** So near to a harbour a point is in it; a bit further, off it. */
 const HERE_NM = 0.2;
 const OFF_NM = 0.8;
+/** So near one is at a mark, a mooring or a quay. */
+const AT_NM = 0.1;
+/** One's own marks are asked for again after this. */
+const MARKS_MS = 10_000;
+/** At the waterside: where one lies, and what one goes there for. What stands
+ * first is the better name for the spot. */
+const WATERSIDE = ["anchorage", "mooring", "fuel", "slipway", "boatyard", "club", "restaurant", "cafe", "pub"];
 
 interface Found extends GeoPoint {
   name: string;
   kind: "harbour" | "place";
   words: string;
+}
+
+/** What the charts call a spot (`GET /cells/names`). */
+interface ChartNames {
+  close: string | null;
+  around: string | null;
+  sea: string | null;
 }
 
 export const fold = (t: string): string =>
@@ -147,19 +164,62 @@ export function createPlaces(deps: { fetch?: PlanFetch } = {}): Places {
   const answers = new Lru<readonly Found[]>(60);
 
   const names = new Lru<string>(300);
-  const nameIn = (found: readonly Found[], p: GeoPoint): string => {
-    let best: Found | null = null;
-    let nm = OFF_NM;
-    for (const f of found) {
-      if (Math.abs(f.lat - p.lat) > 0.02) continue;
-      const d = straightNm(f, p);
-      if (d < nm) {
-        nm = d;
-        best = f;
-      }
+  const closest = <T extends GeoPoint>(rows: readonly T[], p: GeoPoint, within: number): { row: T; nm: number } | null => {
+    let best: { row: T; nm: number } | null = null;
+    for (const row of rows) {
+      if (Math.abs(row.lat - p.lat) > 0.02) continue;
+      const nm = straightNm(row, p);
+      if (nm < (best?.nm ?? within)) best = { row, nm };
     }
-    if (!best) return "";
-    return nm <= HERE_NM ? best.name : `Off ${best.name}`;
+    return best;
+  };
+
+  const json = async <T>(url: string): Promise<T> => {
+    const res = await (deps.fetch ?? fetch)(url);
+    if (!res.ok) throw new Error(`${url}: ${res.status}`);
+    return (await res.json()) as T;
+  };
+
+  type Named = GeoPoint & { name: string };
+  let marks: { at: number; rows: Promise<readonly Named[]> } | null = null;
+  const markAt = async (p: GeoPoint): Promise<string> => {
+    if (!marks || Date.now() - marks.at > MARKS_MS) {
+      const rows = json<{ marks: { name: string; lat: number; lon: number }[] }>("/api/marks")
+        .then((r) => r.marks.filter((m) => m.name.trim()).map((m) => ({ name: m.name.trim(), lat: m.lat, lng: m.lon })))
+        .catch(() => []);
+      marks = { at: Date.now(), rows };
+    }
+    return closest(await marks.rows, p, AT_NM)?.row.name ?? "";
+  };
+
+  const watersideAt = async (p: GeoPoint): Promise<string> => {
+    const lat = AT_NM / 60;
+    const lng = lat / Math.max(0.2, Math.cos((p.lat * Math.PI) / 180));
+    const bbox = [p.lng - lng, p.lat - lat, p.lng + lng, p.lat + lat].map((v) => v.toFixed(5)).join(",");
+    const rows = (await get({ source: "poi", bbox, limit: "100" })).flatMap((r) => {
+      const name = r.title?.trim() ?? "";
+      const rank = WATERSIDE.indexOf(r.category ?? "");
+      return name.length > 2 && rank >= 0 && r.lat !== null && r.lon !== null ? [{ name, rank, lat: r.lat, lng: r.lon }] : [];
+    });
+    const rank = Math.min(...rows.map((r) => r.rank));
+    return closest(rows.filter((r) => r.rank === rank), p, AT_NM)?.row.name ?? "";
+  };
+
+  /** `sure`: everything could be asked. */
+  const lookUp = async (p: GeoPoint): Promise<{ name: string; sure: boolean }> => {
+    let sure = true;
+    const missing = <T>(instead: T) => () => ((sure = false), instead);
+    const harbours = around(p).rows.catch(missing<readonly Found[]>([]));
+    const chart = json<ChartNames>(`/api/cells/names?lon=${p.lng.toFixed(5)}&lat=${p.lat.toFixed(5)}`).catch(
+      missing<ChartNames>({ close: null, around: null, sea: null }),
+    );
+    const waterside = watersideAt(p).catch(missing(""));
+    const harbour = closest(await harbours, p, OFF_NM);
+    // Nothing says more than the harbour one is in: no need to wait for the rest.
+    if (harbour && harbour.nm <= HERE_NM) return { name: harbour.row.name, sure };
+    const { close, around: off, sea } = await chart;
+    const name = close || (await waterside) || (harbour && `Off ${harbour.row.name}`) || off || sea || "";
+    return { name, sure };
   };
 
   const nearest: Places["nearest"] = async (near, limit) => {
@@ -201,16 +261,14 @@ export function createPlaces(deps: { fetch?: PlanFetch } = {}): Places {
       setRecent((all) => [kept, ...all.filter((o) => o.name !== p.name && straightNm(o, p) > 0.05)].slice(0, RECENT));
     },
     async nameAt(p) {
+      const mark = await markAt(p);
+      if (mark) return mark;
       const key = `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`;
       const had = names.get(key);
       if (had !== undefined) return had;
-      try {
-        const name = nameIn(await around(p).rows, p);
-        names.set(key, name);
-        return name;
-      } catch {
-        return "";
-      }
+      const { name, sure } = await lookUp(p);
+      if (sure) names.set(key, name);
+      return name;
     },
   };
 }

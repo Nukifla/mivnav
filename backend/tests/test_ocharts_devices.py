@@ -11,6 +11,7 @@ from pathlib import Path
 import chartcore
 import pytest
 
+from mivnav.features.ocharts.chart_names import ChartNames
 from mivnav.features.ocharts.devices import (
     COOKIE,
     LAST_SEEN_FLUSH_S,
@@ -375,6 +376,18 @@ def test_a_registered_screen_gets_every_cell(env) -> None:
     assert _outline_sets(client) == {"set-A", "set-B"}
     # The free union (a screen that lost the server draws it) asks for free.
     assert _outline_sets(client, free="true") == {"set-B"}
+
+
+def test_only_a_registered_screen_gets_names_from_licensed_cells(env, monkeypatch) -> None:
+    client, service, *_ = env
+    asked = []
+    monkeypatch.setattr(
+        service, "names_at", lambda lon, lat, free_only: asked.append(free_only) or ChartNames(sea="Kattegat")
+    )
+    assert client.get("/cells/names", params=WEST_SPOT).json()["sea"] == "Kattegat"
+    _register(client)
+    client.get("/cells/names", params=WEST_SPOT)
+    assert asked == [True, False]
 
 
 def test_cells_without_a_licensed_set_are_unchanged(env) -> None:

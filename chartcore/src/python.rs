@@ -285,6 +285,53 @@ struct Cell {
     constraints: crate::routing::artifact::constraints::PartsCache,
 }
 
+/// A spot in world units, and how many metres one is there.
+fn probe(lon: f64, lat: f64) -> (geo::Point<f64>, f64) {
+    const PROBE_M: f64 = 1000.0;
+    let c = crate::coords::lat_lon_to_world(lat, lon);
+    let unit_m = PROBE_M / crate::routing::hazards::radius_world_units(c, PROBE_M);
+    (geo::Point::new(c.x as f64, c.y as f64), unit_m)
+}
+
+/// What a geometry is, and how far from `p` in world units: 0 inside an area.
+fn units_to(g: &crate::model::Geometry, p: &geo::Point<f64>) -> (&'static str, f64) {
+    use crate::model::Geometry;
+    use geo::{Distance, Euclidean};
+    let ring = crate::routing::hazards::geo_ring;
+    let pt = |q: &crate::coords::WorldXy| geo::Point::new(q.x as f64, q.y as f64);
+    let least = |d: &mut dyn Iterator<Item = f64>| d.fold(f64::INFINITY, f64::min);
+    match g {
+        Geometry::Point(q) => ("point", Euclidean.distance(p, &pt(q))),
+        Geometry::MultiPoint(qs) => (
+            "multipoint",
+            least(&mut qs.iter().map(|q| Euclidean.distance(p, &pt(&q.pos)))),
+        ),
+        Geometry::Lines(ls) => (
+            "line",
+            least(&mut ls.iter().map(|l| Euclidean.distance(p, &ring(l)))),
+        ),
+        Geometry::Areas(ps) => (
+            "area",
+            least(&mut ps.iter().map(|a| {
+                let holes = a.holes.iter().map(|h| ring(h)).collect();
+                Euclidean.distance(p, &geo::Polygon::new(ring(&a.outer), holes))
+            })),
+        ),
+    }
+}
+
+/// How large an area is, holes included, in square world units; else 0.
+fn area_units(g: &crate::model::Geometry) -> f64 {
+    use geo::Area;
+    let crate::model::Geometry::Areas(ps) = g else {
+        return 0.0;
+    };
+    let ring = crate::routing::hazards::geo_ring;
+    ps.iter()
+        .map(|a| geo::Polygon::new(ring(&a.outer), vec![]).unsigned_area())
+        .sum()
+}
+
 /// The routing core's view of a query's `Cell`s: each decoded cell's
 /// constraint parts come from its own cache.
 fn cached_parts<'a>(
@@ -408,41 +455,11 @@ impl Cell {
         f64,
         std::collections::BTreeMap<String, String>,
     )> {
-        use crate::model::Geometry;
-        use geo::{Distance, Euclidean};
-        let c = crate::coords::lat_lon_to_world(lat, lon);
-        let p = geo::Point::new(c.x as f64, c.y as f64);
-        let probe_m = radius_m.max(1.0);
-        let unit_m = probe_m / crate::routing::hazards::radius_world_units(c, probe_m);
-        let ring = crate::routing::hazards::geo_ring;
+        let (p, unit_m) = probe(lon, lat);
         let mut out = Vec::new();
         for f in &self.tiler.cell().features {
             let Some(g) = &f.geometry else { continue };
-            let pt = |q: &crate::coords::WorldXy| geo::Point::new(q.x as f64, q.y as f64);
-            let (kind, d) = match g {
-                Geometry::Point(q) => ("point", Euclidean.distance(&p, &pt(q))),
-                Geometry::MultiPoint(qs) => (
-                    "multipoint",
-                    qs.iter()
-                        .map(|q| Euclidean.distance(&p, &pt(&q.pos)))
-                        .fold(f64::INFINITY, f64::min),
-                ),
-                Geometry::Lines(ls) => (
-                    "line",
-                    ls.iter()
-                        .map(|l| Euclidean.distance(&p, &ring(l)))
-                        .fold(f64::INFINITY, f64::min),
-                ),
-                Geometry::Areas(ps) => (
-                    "area",
-                    ps.iter()
-                        .map(|a| {
-                            let holes = a.holes.iter().map(|h| ring(h)).collect();
-                            Euclidean.distance(&p, &geo::Polygon::new(ring(&a.outer), holes))
-                        })
-                        .fold(f64::INFINITY, f64::min),
-                ),
-            };
+            let (kind, d) = units_to(g, &p);
             let d_m = d * unit_m;
             if d_m <= radius_m {
                 let attrs = f
@@ -455,6 +472,39 @@ impl Cell {
         }
         out.sort_by(|a, b| a.2.total_cmp(&b.2));
         out
+    }
+
+    /// Everything with a name within `radius_m` of (`lon`, `lat`):
+    /// `(acronym, name, distance_m, area_km2, is_lighthouse)`, nearest first,
+    /// distance 0 inside an area. The national name where there is one. An area
+    /// is only as large as this cell shows of it.
+    fn names_near(
+        &self,
+        py: Python<'_>,
+        lon: f64,
+        lat: f64,
+        radius_m: f64,
+    ) -> Vec<(String, String, f64, f64, bool)> {
+        py.detach(|| {
+            let (p, unit_m) = probe(lon, lat);
+            let text = |f: &model::Feature, key: &str| {
+                let s = f.attr(key)?.as_str()?.trim();
+                (!s.is_empty()).then(|| s.to_string())
+            };
+            let near = |f: &model::Feature| {
+                let name = text(f, "NOBJNM").or_else(|| text(f, "OBJNAM"))?;
+                let g = f.geometry.as_ref()?;
+                let d_m = units_to(g, &p).1 * unit_m;
+                let km2 = || area_units(g) * unit_m * unit_m / 1e6;
+                (d_m <= radius_m).then(|| {
+                    let lit = crate::derive::objects::is_lighthouse(f);
+                    (f.acronym.clone(), name, d_m, km2(), lit)
+                })
+            };
+            let mut out: Vec<_> = self.tiler.cell().features.iter().filter_map(near).collect();
+            out.sort_by(|a, b| a.2.total_cmp(&b.2));
+            out
+        })
     }
 
     /// The MVT cut of tile z/x/y, or None if empty. `finer` masks this
