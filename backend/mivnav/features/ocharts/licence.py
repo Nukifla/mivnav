@@ -27,7 +27,8 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import chartcore
@@ -55,11 +56,46 @@ _FPR_MAC = re.compile(r'<NET\b[^>]*\bMAC="([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})
 _FPR_UUID = re.compile(r'<UUID\b[^>]*\bI1="([^"]+)"')
 
 
-def machine_identity(fpr_name: str, fpr_hex: str) -> str:
+def plugged_in_macs(net: Path = Path("/sys/class/net")) -> frozenset[str]:
+    """The addresses of the network adapters that can be unplugged (USB, a
+    Thunderbolt dock). An address a built-in adapter has too is not one of them:
+    some docks take over the computer's own.
+    """
+    plugged: set[str] = set()
+    built_in: set[str] = set()
+    try:
+        adapters = list(net.iterdir())
+    except OSError:
+        return frozenset()
+    for adapter in adapters:
+        try:
+            mac = (adapter / "address").read_text().strip().lower()
+            device = (adapter / "device").resolve(strict=True)
+        except OSError:
+            continue  # virtual, or gone just now
+        (plugged if _unpluggable(device) else built_in).add(mac)
+    return frozenset(plugged - built_in)
+
+
+def _unpluggable(device: Path) -> bool:
+    """Is this sysfs device on USB, or behind a port the kernel calls removable?"""
+    if any(re.fullmatch(r"usb\d+", part) for part in device.parts):
+        return True
+    for d in (device, *device.parents):
+        try:
+            if (d / "removable").read_text().strip() == "removable":
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def machine_identity(fpr_name: str, fpr_hex: str, plugged_in: Collection[str] = ()) -> str:
     """The disk key's input: only the stable hardware part of the ``oexserverd -g``
-    fingerprint, which otherwise differs per call. ValueError when it does not read
-    as expected: the caller then keeps the store locked rather than wiping it under
-    a bad key.
+    fingerprint, which otherwise differs per call. Addresses in ``plugged_in``
+    (:func:`plugged_in_macs`) are left out: unplugging an adapter must not look like
+    another machine. ValueError when it does not read as expected: the caller then
+    keeps the store locked rather than wiping it under a bad key.
     """
     stamp = _FPR_STAMP.search(fpr_name)
     if stamp is None:
@@ -78,6 +114,7 @@ def machine_identity(fpr_name: str, fpr_hex: str) -> str:
             m.lower()
             for m in _FPR_MAC.findall(text)
             if not int(m[:2], 16) & 0x02 and m.strip("0:")  # universal, not 00:…
+            and m.lower() not in plugged_in
         }
     )
     return "uuid=" + uuid.group(1).lower() + ";mac=" + ",".join(macs)

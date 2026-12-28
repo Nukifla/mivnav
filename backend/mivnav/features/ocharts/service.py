@@ -42,7 +42,7 @@ from .disk_tiles import (
     tile_bounds_deg,
 )
 from .editions import tile_tags
-from .licence import TILE_CACHE_PURPOSE, LicenceCheck, key_for_identity, machine_identity
+from .licence import TILE_CACHE_PURPOSE, LicenceCheck, key_for_identity, machine_identity, plugged_in_macs
 from . import timing
 from .sets import CellInfo, OchartsSet, OchartsStore
 from .warm import PRETILE_PARALLEL_FROM_ZOOM, CellWarmer
@@ -455,7 +455,7 @@ class OchartsService:
         """
         with self._identity_lock:
             if self._identity is None:
-                self._identity = machine_identity(*self.fingerprint())
+                self._identity = machine_identity(*self.fingerprint(), plugged_in_macs())
             identity = self._identity
         return key_for_identity(identity, purpose)
 

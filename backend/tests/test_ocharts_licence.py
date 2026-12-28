@@ -10,6 +10,7 @@ from pathlib import Path
 import chartcore
 import pytest
 
+from mivnav.features.ocharts import service as service_module
 from mivnav.features.ocharts import licence
 from mivnav.features.ocharts.disk_tiles import KEYCHECK, MISSING, DiskTileStore
 from mivnav.features.ocharts.keys import SetInfo
@@ -140,6 +141,35 @@ def test_the_key_survives_a_new_stamp_and_container_churn() -> None:
     )
     assert a == b and len(a) == 32
     assert _fpr(1793938736, _HW)[1] != _fpr(1793938737, _HW)[1]  # the raw value does move
+
+
+def _adapter(net: Path, name: str, mac: str, device: Path | None) -> None:
+    (net / name).mkdir(parents=True)
+    (net / name / "address").write_text(mac + "\n")
+    if device is not None:
+        device.mkdir(parents=True, exist_ok=True)
+        (net / name / "device").symlink_to(device)
+
+
+def test_only_adapters_that_can_be_unplugged_are_plugged_in(tmp_path: Path) -> None:
+    net, dev = tmp_path / "net", tmp_path / "devices/pci0000:00"
+    _adapter(net, "eth0", "d8:3a:dd:00:00:01", dev / "0000:00:1d.1")
+    _adapter(net, "enx1", "30:d0:42:00:00:01", dev / "0000:00:0d.0/usb2/2-1/2-1:1.0")
+    _adapter(net, "dock", "30:d0:42:00:00:02", dev / "0000:00:07.0/0000:20:00.0")
+    (dev / "0000:00:07.0/removable").write_text("removable\n")
+    _adapter(net, "br0", "30:d0:42:00:00:01", None)
+    # A dock that took over the built-in adapter's address.
+    _adapter(net, "enx2", "D8:3A:DD:00:00:01", dev / "0000:00:0d.0/usb2/2-2/2-2:1.0")
+    assert licence.plugged_in_macs(net) == {"30:d0:42:00:00:01", "30:d0:42:00:00:02"}
+    assert licence.plugged_in_macs(tmp_path / "none") == frozenset()
+
+
+def test_the_identity_is_the_same_with_and_without_a_plugged_in_adapter() -> None:
+    dongle = "30:D0:42:00:00:01"
+    with_it = _fpr(1793938736, _HW + [("enx1", dongle), ("br0", dongle)])
+    without = licence.machine_identity(*_fpr(1793938736, _HW))
+    assert licence.machine_identity(*with_it, {dongle.lower()}) == without
+    assert licence.machine_identity(*with_it) != without
 
 
 def test_the_key_is_bound_to_the_hardware_macs_and_the_uuid() -> None:
@@ -393,7 +423,9 @@ def test_no_disk_cache_no_check(tmp_path: Path) -> None:
     svc.close()
 
 
-def test_machine_key_asks_for_the_fingerprint_once_and_keys_per_purpose(tmp_path: Path) -> None:
+def test_machine_key_asks_for_the_fingerprint_once_and_keys_per_purpose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     svc = OchartsService(
         sets_dir=tmp_path / "sets",
         daemon_dir=tmp_path / "daemon",
@@ -407,9 +439,10 @@ def test_machine_key_asks_for_the_fingerprint_once_and_keys_per_purpose(tmp_path
         calls.append(1)
         if len(calls) == 1:
             raise RuntimeError("oexserverd not there yet")
-        return fpr
+        return _fpr(1793938736, _HW + [("enx1", "30:d0:42:00:00:01")])
 
     svc.fingerprint = fingerprint
+    monkeypatch.setattr(service_module, "plugged_in_macs", lambda: frozenset({"30:d0:42:00:00:01"}))
     with pytest.raises(RuntimeError):
         svc.machine_key("routing artifact")  # a failure is not remembered
     assert svc.machine_key("routing artifact") == licence.disk_key(*fpr, purpose="routing artifact")
