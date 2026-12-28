@@ -5,7 +5,7 @@
 // remembered, so the same question is not asked twice and undo is instant.
 
 import type { GeoPoint } from "../../../../core/chrome/geo";
-import { PlanError, type NoWayKind, type Pull, type RouterAnswer, type RouterQuestion, type WaySoFar } from "../../routing";
+import { PlanError, type NoWayKind, type RouterAnswer, type RouterQuestion, type WaySoFar } from "../../routing";
 import type { PlanWay } from "../types";
 import { bare, straightNm, wayIsOther, wayOf } from "./line";
 import { Lru } from "./lru";
@@ -16,7 +16,6 @@ export interface Question {
   /** Counts up when the boat's needs change in Settings: what was answered
    * before no longer holds. */
   readonly boat: number;
-  readonly around?: readonly Pull[];
 }
 
 export interface Answer {
@@ -24,12 +23,10 @@ export interface Answer {
   /** The best, and one that is clearly another. Never empty. */
   readonly ways: readonly PlanWay[];
   readonly noWay?: { readonly kind: NoWayKind; readonly at?: GeoPoint; readonly depthM?: number; readonly needM?: number };
-  readonly aroundKept?: readonly boolean[];
 }
 
 const spot = (p: GeoPoint): string => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
-export const keyOf = (q: Question): string =>
-  [`${spot(q.from)}>${spot(q.to)}|${q.boat}`, ...(q.around ?? []).map((p) => `${spot(p.from)}~${spot(p.to)}`)].join("|");
+export const keyOf = (q: Question): string => `${spot(q.from)}>${spot(q.to)}|${q.boat}`;
 
 /** So far off the water it needs a boat may start: a chart with one wide
  * depth area says that of open water. Further, there is something between. */
@@ -51,10 +48,10 @@ export function answerFrom(r: RouterAnswer): Answer {
   const [best, ...others] = r.ways.map((w) => wayOf(w.waypoints, w.approximateLegs, w.checkManuallyLegs, w.checkReasons));
   const nothing = best!.approximate.length > 0 && best!.approximate.every(Boolean);
   if (nothing || (r.noWay && !stillAWay(r.noWay.kind, best!))) {
-    return { state: "none", ways: [best!], noWay: r.noWay ?? { kind: "no_way" }, aroundKept: r.aroundKept };
+    return { state: "none", ways: [best!], noWay: r.noWay ?? { kind: "no_way" } };
   }
   const other = others.find((w) => wayIsOther(best!, w));
-  return { state: "ok", ways: other ? [best!, other] : [best!], aroundKept: r.aroundKept };
+  return { state: "ok", ways: other ? [best!, other] : [best!] };
 }
 
 /** Only a full plan looks for the water nearest to a place on land. */
@@ -267,7 +264,7 @@ export function createAsker(deps: AskerDeps): Asker {
     const abort = new AbortController();
     const job = { ...picked, abort };
     flight = job;
-    const { from, to, around } = job.q;
+    const { from, to } = job.q;
     let late: ReturnType<typeof setTimeout> | undefined;
     const tooLate = new Promise<never>((_, no) => {
       // Let go meanwhile, it is one for the plan at rest.
@@ -278,7 +275,6 @@ export function createAsker(deps: AskerDeps): Asker {
         from,
         to,
         live: job.live || undefined,
-        ...(around ? { around } : {}),
       },
       {
         signal: abort.signal,

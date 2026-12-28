@@ -12,7 +12,7 @@ import type { ServerConfig } from "../../../../core/serverConfig";
 import type { SignalKState } from "../../../../core/signalk";
 import { GO_HERE_ROUTE_ID, mintUuid, type RoutesModel } from "../../../route";
 import { AUTOROUTING_DEFAULTS, autoroutingConfig, settingsSaved } from "../../config";
-import { askRouter, depthProfile, prepareRouting, PlanError, type DepthProfile, type PlanFetch, type Pull } from "../../routing";
+import { askRouter, depthProfile, prepareRouting, PlanError, type DepthProfile, type PlanFetch } from "../../routing";
 import type {
   DragHandle,
   DragTarget,
@@ -178,14 +178,13 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       if (t.needM !== undefined) queueMicrotask(planAnew);
     },
   });
-  const question = (from: GeoPoint, to: GeoPoint, around?: readonly Pull[]): Question => ({
+  const question = (from: GeoPoint, to: GeoPoint): Question => ({
     from: bare(from),
     to: bare(to),
     boat: untrack(boatRev),
-    ...(around?.length ? { around } : {}),
   });
   const questions = (d: Doc): Question[] =>
-    d.legs.flatMap((l, i) => (l.mode === "auto" && !l.given ? [question(d.stops[i]!, d.stops[i + 1]!, l.around)] : []));
+    d.legs.flatMap((l, i) => (l.mode === "auto" && !l.given ? [question(d.stops[i]!, d.stops[i + 1]!)] : []));
 
   // ── The plan as it is shown ──────────────────────────────────────────────
   const shownStops = new WeakMap<PlanStop, PlanStop>();
@@ -230,7 +229,7 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
         const [from, to] = [at[i]!, at[i + 1]!];
         const key = pairKey(from, to);
         const asks = leg.mode === "auto" && !leg.given;
-        const q = question(from, to, leg.around);
+        const q = question(from, to);
         const answer = asks ? asker.best(q) : undefined;
         const failed = asks && !answer && asker.failed(q);
         const rough = asks && !answer ? asker.rough(q) : undefined;
@@ -323,7 +322,6 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
   // Go and Save wait here for the last leg.
   let waiting: ((ready: boolean) => void)[] = [];
   const settled = (): void => {
-    if (!drag) placePull();
     if (untrack(busy) || drag) return;
     const all = waiting;
     waiting = [];
@@ -390,45 +388,6 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
   let drag: Drag | null = null;
   let cancelDrag: (() => void) | null = null;
 
-  /** The line pulled last, until the router has said whether it goes round
-   * something there. If not, a point is what holds it. */
-  let pulledLast: { pull: Pull; id: string; into?: ShownLine; out?: ShownLine } | null = null;
-  const placePull = (): void => {
-    const was = pulledLast;
-    if (!was) return;
-    const d = untrack(doc);
-    const leg = d.legs.findIndex((l) => l.around?.includes(was.pull));
-    const around = d.legs[leg]?.around;
-    if (!around) return void (pulledLast = null); // undone
-    const q = question(d.stops[leg]!, d.stops[leg + 1]!, around);
-    const answer = asker.best(q);
-    if (!answer && !asker.failed(q)) return;
-    pulledLast = null;
-    const k = around.indexOf(was.pull);
-    if (answer?.aroundKept?.[k]) return;
-    const stop = edit.stopFrom({ ...was.pull.to, name: "" }, was.id, true);
-    if (was.into) carried.set(pairKey(d.stops[leg]!, stop), was.into);
-    if (was.out) carried.set(pairKey(stop, d.stops[leg + 1]!), was.out);
-    adjust((x) => edit.pullToStop(x, leg, k, stop));
-  };
-  /** Let go of a planned line: it goes round what it was pulled round. */
-  const pullRound = (leg: number, from: GeoPoint, to: GeoPoint, id: string, lines: ReturnType<Drag["lines"]>): void => {
-    const h = untrack(hist);
-    const line = untrack(legs)[leg]!.points;
-    const next = edit.pullLeg(h.now, leg, line, from, to);
-    const [a, b] = [next.stops[leg]!, next.stops[leg + 1]!];
-    const { into, out } = lines;
-    const pull = next.legs[leg]!.around?.find((p) => p.to.lng === to.lng && p.to.lat === to.lat);
-    pulledLast = pull ? { pull, id, ...(into ? { into } : {}), ...(out ? { out } : {}) } : null;
-    if (into && out) {
-      carried.set(pairKey(a, b), {
-        points: [...into.points.slice(0, -1), bare(to), ...out.points.slice(1)],
-        checkManually: [...into.points.slice(1).map((_, i) => into.checkManually[i] ?? false), ...out.checkManually],
-      });
-    }
-    put(edit.commit(h, next, now()));
-  };
-
   const beginDrag = (target: DragTarget): DragHandle => {
     cancelDrag?.();
     const at = untrack(stops);
@@ -442,15 +401,12 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     const shown = pulled
       ? [...at.slice(0, index), edit.stopFrom({ ...bare(target.at), name: "" }, id, true), ...at.slice(index)]
       : at;
-    const held = untrack(doc).legs;
-    /** What the legs at the stop go round while it is dragged. */
-    const roundOf = (into: boolean): readonly Pull[] | undefined => (pulled ? undefined : held[into ? index - 1 : index]?.around);
     const mine = startDrag({
       stops: shown,
       index,
       legs: pulled ? [...rest.slice(0, index), rest[target.leg]!, ...rest.slice(index)] : rest,
       pulled,
-      ask: (from, to, into) => question(from, to, roundOf(into)),
+      ask: (from, to) => question(from, to),
       emit,
       show: setDragView,
       now,
@@ -488,9 +444,6 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
         if (!to && !mine.moved) return cancel();
         const place: Place = to ?? { ...mine.at, name: "" };
         finish(() => {
-          if (pulled && rest[target.leg]!.mode === "auto" && !place.name) {
-            return pullRound(target.leg, target.at, place, id, mine.lines());
-          }
           const h = untrack(hist);
           const next = pulled
             ? edit.addStop(h.now, edit.stopFrom(place, id, !place.name), index)
@@ -868,13 +821,11 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       untrack(legs).forEach((l, i) => {
         if (l.state !== "ok" || l.mode !== "auto" || d.legs[i]!.given) return;
         const back = l.ways.map(reversedWay);
-        const around = [...(l.around ?? [])].reverse();
-        asker.remember(question(d.stops[i + 1]!, d.stops[i]!, around), { state: "ok", ways: back, aroundKept: around.map(() => true) });
+        asker.remember(question(d.stops[i + 1]!, d.stops[i]!), { state: "ok", ways: back });
       });
       change(edit.reverse);
     },
     setMode: (leg, mode) => change((d) => edit.setMode(d, leg, mode)),
-    dropAround: (leg) => change((d) => edit.dropAround(d, leg)),
     chooseWay: (leg, way) => change((d) => edit.chooseWay(d, leg, way)),
     setStay: (id, min) => change((d) => edit.setStay(d, id, min), `stay:${id}`),
     setSpeed(kn) {

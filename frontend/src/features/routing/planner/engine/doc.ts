@@ -4,9 +4,8 @@
 // is just an older document.
 
 import type { GeoPoint } from "../../../../core/chrome/geo";
-import type { Pull } from "../../routing";
 import type { LegMode, Place, PlanStop, PlanWay } from "../types";
-import { bare, distanceToLine, nearestOnLine, reversedWay, straightNm } from "./line";
+import { distanceToLine, reversedWay, straightNm } from "./line";
 
 export interface DocLeg {
   readonly mode: LegMode;
@@ -15,8 +14,6 @@ export interface DocLeg {
   /** The line it came with (a saved or followed route): holds, unasked, until
    * the leg changes. */
   readonly given?: PlanWay;
-  /** Where the line was pulled round something, in order along it. */
-  readonly around?: readonly Pull[];
 }
 
 export interface Doc {
@@ -37,15 +34,7 @@ export const emptyDoc = (speedKn: number): Doc => ({
   from: null,
 });
 
-const freshLeg = (mode: LegMode, around: readonly Pull[] = []): DocLeg => ({
-  mode,
-  chosen: 0,
-  ...(mode === "auto" && around.length ? { around } : {}),
-});
-/** What still holds when an end of the leg goes from `a` to `b`: a pull it did
- * not come past. */
-const stillRound = (around: readonly Pull[] | undefined, a: GeoPoint, b: GeoPoint): readonly Pull[] =>
-  around?.filter((p) => straightNm(a, b) < straightNm(a, p.to)) ?? [];
+const freshLeg = (mode: LegMode): DocLeg => ({ mode, chosen: 0 });
 const samePoint = (a: GeoPoint, b: GeoPoint): boolean => a.lng === b.lng && a.lat === b.lat;
 
 export function stopFrom(p: Place, id: string, quiet = false): PlanStop {
@@ -75,9 +64,9 @@ function withStops(doc: Doc, order: readonly PlanStop[], modeOf: (leg: number) =
     const mode = modeOf(i);
     const was = at.get(a.id);
     const old = was !== undefined && doc.stops[was + 1]?.id === b.id ? doc.legs[was] : undefined;
-    if (!old || old.mode !== mode) return freshLeg(mode);
-    const [p, q] = [doc.stops[was!]!, doc.stops[was! + 1]!];
-    return samePoint(p, a) && samePoint(q, b) ? old : freshLeg(mode, stillRound(stillRound(old.around, p, a), q, b));
+    return old && old.mode === mode && samePoint(doc.stops[was!]!, a) && samePoint(doc.stops[was! + 1]!, b)
+      ? old
+      : freshLeg(mode);
   });
   return { ...doc, stops, legs };
 }
@@ -98,53 +87,7 @@ export function addStop(doc: Doc, stop: PlanStop, index = doc.stops.length, mode
   if (i === 0) modes.unshift(mode ?? "auto");
   else if (i === doc.stops.length) modes.push(mode ?? "auto");
   else modes.splice(i - 1, 1, mode ?? split, mode ?? split);
-  const next = withStops(doc, stops, (k) => modes[k] ?? "auto");
-  const around = i > 0 && i < doc.stops.length ? doc.legs[i - 1]!.around : undefined;
-  if (!around) return next;
-  const [a, b] = [doc.stops[i - 1]!, doc.stops[i]!];
-  const by = (p: GeoPoint, from: GeoPoint, to: GeoPoint): number => straightNm(from, p) + straightNm(p, to) - straightNm(from, to);
-  const before = (p: Pull): boolean => by(p.to, a, stop) <= by(p.to, stop, b);
-  return splitAround(next, i, around.filter(before), around.filter((p) => !before(p)));
-}
-
-/** The legs into and out of stop `i` go round these. */
-const splitAround = (doc: Doc, i: number, into: readonly Pull[], out: readonly Pull[]): Doc => ({
-  ...doc,
-  legs: doc.legs.map((l, k) => (k === i - 1 ? freshLeg(l.mode, into) : k === i ? freshLeg(l.mode, out) : l)),
-});
-
-/** Pulled back to within this much of where it was pulled from: as it was. */
-const PULLED_BACK = 0.15;
-
-/** The line of a leg pulled round something. What was pulled out before is
- * only taken farther, or back. `line`: the leg as shown. */
-export function pullLeg(doc: Doc, leg: number, line: readonly GeoPoint[], from: GeoPoint, to: GeoPoint): Doc {
-  const l = doc.legs[leg];
-  if (!l) return doc;
-  const old = l.around ?? [];
-  const same = (p: Pull): boolean => straightNm(from, p.to) <= straightNm(p.from, p.to);
-  const again = old.filter(same);
-  const pull: Pull = { from: bare(again[0]?.from ?? from), to: bare(to) };
-  const back = again.some((p) => straightNm(p.from, to) < straightNm(p.from, p.to) * PULLED_BACK);
-  const along = (p: GeoPoint): number => {
-    const { piece, t } = nearestOnLine(line, p);
-    return piece + t;
-  };
-  const all = [...old.filter((p) => !same(p)).map((p) => [along(p.to), p] as const), ...(back ? [] : [[along(from), pull] as const])];
-  const around = all.sort((a, b) => a[0] - b[0]).map(([, p]) => p);
-  // Which way it was pulled from stays known, for when it is let go again.
-  return withLeg(doc, leg, { ...freshLeg("auto", around), chosen: l.chosen });
-}
-
-/** There was nothing to go round: pull `k` of a leg is a point of the line. */
-export function pullToStop(doc: Doc, leg: number, k: number, stop: PlanStop): Doc {
-  const around = doc.legs[leg]?.around ?? [];
-  return splitAround(addStop(doc, stop, leg + 1), leg + 1, around.slice(0, k), around.slice(k + 1));
-}
-
-export function dropAround(doc: Doc, leg: number): Doc {
-  const l = doc.legs[leg];
-  return l?.around ? withLeg(doc, leg, { ...freshLeg("auto"), chosen: l.chosen }) : doc;
+  return withStops(doc, stops, (k) => modes[k] ?? "auto");
 }
 
 export function updateStop(doc: Doc, id: string, p: Place): Doc {
@@ -176,12 +119,7 @@ export function moveStop(doc: Doc, from: number, to: number): Doc {
 
 export function reverse(doc: Doc): Doc {
   if (doc.stops.length < 2) return doc;
-  const back = (l: DocLeg): DocLeg => ({
-    ...l,
-    ...(l.given ? { given: reversedWay(l.given) } : {}),
-    ...(l.around ? { around: [...l.around].reverse() } : {}),
-  });
-  const legs = doc.legs.map((l) => (l.given || l.around ? back(l) : l)).reverse();
+  const legs = doc.legs.map((l) => (l.given ? { ...l, given: reversedWay(l.given) } : l)).reverse();
   return { ...doc, stops: boatFirst([...doc.stops].reverse()), legs };
 }
 
@@ -219,7 +157,7 @@ export const setDepart = (doc: Doc, departMs: number | null): Doc =>
 /** What was planned for a boat with other needs no longer holds. */
 export const otherBoat = (doc: Doc): Doc => ({
   ...doc,
-  legs: doc.legs.map((l) => (l.mode === "auto" ? freshLeg("auto", l.around) : l)),
+  legs: doc.legs.map((l) => (l.mode === "auto" ? freshLeg("auto") : l)),
 });
 
 /** The start moved with the boat. `given`: the rest of its line, still good. */
@@ -228,10 +166,7 @@ export function moveStart(doc: Doc, to: GeoPoint, given?: PlanWay): Doc {
   if (!first) return doc;
   const stops = [{ ...first, lng: to.lng, lat: to.lat }, ...doc.stops.slice(1)];
   const leg = doc.legs[0];
-  const around = given ? [] : stillRound(leg?.around, first, to);
-  const legs = leg
-    ? [{ ...freshLeg(leg.mode, around), chosen: leg.chosen, ...(given ? { given } : {}) }, ...doc.legs.slice(1)]
-    : [];
+  const legs = leg ? [{ mode: leg.mode, chosen: leg.chosen, ...(given ? { given } : {}) }, ...doc.legs.slice(1)] : [];
   return { ...doc, stops, legs };
 }
 

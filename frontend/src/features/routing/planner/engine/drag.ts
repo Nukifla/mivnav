@@ -21,8 +21,7 @@ export interface DragDeps {
   /** The legs at rest; for a pulled leg it stands in `legs` twice. */
   legs: readonly PlanLeg[];
   pulled: boolean;
-  /** `into`: for the leg that arrives at the stop. */
-  ask(from: GeoPoint, to: GeoPoint, into: boolean): Question;
+  ask(from: GeoPoint, to: GeoPoint): Question;
   emit(f: LiveFrame): void;
   /** At the pace of the answers. */
   show(v: DragView): void;
@@ -135,7 +134,7 @@ export function startDrag(d: DragDeps): Drag {
         }
         if (!s) return null;
         pending = { side: s, move: moves };
-        return s.into ? d.ask(s.other, at, true) : d.ask(at, s.other, false);
+        return s.into ? d.ask(s.other, at) : d.ask(at, s.other);
       },
       answer(_, a) {
         if (!pending) return;

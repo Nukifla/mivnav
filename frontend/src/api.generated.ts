@@ -3652,8 +3652,6 @@ export interface components {
         };
         /** PlanRequest */
         PlanRequest: {
-            /** Around */
-            around?: components["schemas"]["PullRequest"][];
             /**
              * Debug
              * @default false
@@ -3677,8 +3675,6 @@ export interface components {
             alternatives?: components["schemas"]["PlanAlternative"][];
             /** Approximate Legs */
             approximate_legs?: boolean[];
-            /** Around Kept */
-            around_kept?: boolean[];
             /** Check Manually Legs */
             check_manually_legs?: boolean[];
             /** Check Reasons */
@@ -3769,15 +3765,6 @@ export interface components {
              * @default true
              */
             unknown: boolean;
-        };
-        /**
-         * PullRequest
-         * @description The line was taken hold of at ``from`` and let go at ``to``: go round what is
-         *     between, on that side.
-         */
-        PullRequest: {
-            from: components["schemas"]["LatLon"];
-            to: components["schemas"]["LatLon"];
         };
         /** RadiusBody */
         RadiusBody: {

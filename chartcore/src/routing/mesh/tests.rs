@@ -795,56 +795,6 @@ fn an_island_can_be_passed_on_either_side() {
     assert_eq!(ways(&sea, &[], 3).expect("a way").len(), 1);
 }
 
-/// A bank of 3 m, 2 km across: the boat may cross it and does.
-fn bank() -> OpenMesh {
-    meshed(&sea(vec![depth(0.0, 1000.0, 3.0, 5.0)]))
-}
-
-fn pulled(mesh: &OpenMesh, p: &LayerParams, from: P, to: P) -> MeshRoute {
-    let reach = Reach {
-        snap_m: 100.0,
-        far_m: [0.0; 2],
-    };
-    let ends = [at(-2500.0, 0.0), at(2500.0, 0.0)];
-    let found = go_round(mesh, p, ends, reach, &[], &[Pull { from, to }]);
-    found.expect("a way").swap_remove(0)
-}
-
-/// Least depth along a route, metres.
-fn least(mesh: &OpenMesh, r: &MeshRoute) -> f64 {
-    mesh.profile(&r.points, 0.0).least.expect("charted").0
-}
-
-#[test]
-fn a_way_pulled_off_a_shoal_goes_round_it_on_that_side() {
-    let (mesh, mut p) = (bank(), params());
-    (p.avoid_dm, p.prefer_dm) = (40, 60);
-    (p.weights.avoid_depth, p.weights.prefer_depth) = (0.02, 0.0);
-    let plain = west_to_east(&mesh, &p).expect("a way");
-    assert!(least(&mesh, &plain) < 4.0, "over the bank: {plain:?}");
-    for side in [-1.0, 1.0] {
-        // Let go beyond the bank, and still on it.
-        for north in [1500.0, 600.0] {
-            let r = pulled(&mesh, &p, at(0.0, 0.0), at(0.0, side * north));
-            assert!(least(&mesh, &r) >= 10.0, "{side} {north}: {r:?}");
-            let y = |q: &P| (at(0.0, 0.0)[1] - q[1]) * side;
-            assert!(
-                r.points.iter().all(|q| y(q) > -1.0),
-                "{side} {north}: {r:?}"
-            );
-            // Tight: no farther out than the bank, wherever it was let go.
-            assert!(length(&r) < 5800.0, "{side} {north}: {}", length(&r));
-        }
-    }
-}
-
-#[test]
-fn a_way_pulled_over_open_water_springs_back() {
-    let mesh = meshed(&sea(vec![]));
-    let r = pulled(&mesh, &params(), at(0.0, 0.0), at(0.0, 1200.0));
-    assert_eq!(r.points.len(), 2, "{r:?}");
-}
-
 #[test]
 fn an_end_on_land_moves_to_the_nearest_water_that_leads_there() {
     // Land with a deep lake in it, nearer to the end than the sea is.

@@ -29,27 +29,6 @@ describe("editing the plan", () => {
     expect(modes(d.addStop(three, d.stopFrom(at(3), "n"), undefined, "straight"))).toBe("ass");
   });
 
-  test("a pull is taken farther or back, not made twice, and stays with its part of the leg", () => {
-    const line = [at(0), at(10)];
-    const p = (x: number, y: number) => ({ lng: x, lat: y });
-    const once = d.pullLeg(route(boat, at(10)), 0, line, p(7, 0), p(7, 1));
-    expect(once.legs[0]!.around).toEqual([{ from: p(7, 0), to: p(7, 1) }]);
-    const other = d.pullLeg(d.chooseWay(route(boat, at(10)), 0, 1), 0, line, p(7, 0), p(7, 1));
-    expect(d.dropAround(other, 0).legs[0]).toEqual({ mode: "auto", chosen: 1 });
-    const bulge = [at(0), at(7, 1), at(10)];
-    const farther = d.pullLeg(once, 0, bulge, p(7, 1), p(7, 2));
-    expect(farther.legs[0]!.around).toEqual([{ from: p(7, 0), to: p(7, 2) }]);
-    expect(d.pullLeg(once, 0, bulge, p(7, 1), p(7, 0.1)).legs[0]!.around).toBeUndefined();
-    const two = d.pullLeg(once, 0, bulge, p(2, 0.3), p(2, -1));
-    expect(two.legs[0]!.around!.map((x) => x.to.lng)).toEqual([2, 7]);
-    const split = d.addStop(two, d.stopFrom(at(5), "n"), 1);
-    expect(split.legs.map((l) => l.around!.map((x) => x.to.lng))).toEqual([[2], [7]]);
-    // Its end a little elsewhere it still holds; past it, it does not.
-    expect(d.updateStop(once, "s1", at(9)).legs[0]!.around).toHaveLength(1);
-    expect(d.updateStop(once, "s1", at(4)).legs[0]!.around).toBeUndefined();
-    expect(d.setMode(once, 0, "straight").legs[0]!.around).toBeUndefined();
-  });
-
   test("by hand from nothing: the first tap is the start", () => {
     const one = d.addStop(d.emptyDoc(5), d.stopFrom(at(1), "a", true), undefined, "straight");
     expect(modes(one)).toBe("");

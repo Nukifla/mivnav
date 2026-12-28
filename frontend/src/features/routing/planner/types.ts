@@ -4,7 +4,7 @@
 import type { Accessor } from "solid-js";
 import type { GeoPoint } from "../../../core/chrome/geo";
 import type { Route } from "../../../core/routes";
-import type { CheckReason, Pull } from "../routing";
+import type { CheckReason } from "../routing";
 
 /** A place as picked from the list, the chart or a saved route. */
 export interface Place extends GeoPoint {
@@ -68,8 +68,6 @@ export interface PlanLeg {
   /** As in `PlanWay` (drawn solid, in the warning colour). */
   readonly checkManually: readonly boolean[];
   readonly reasons?: readonly CheckReason[];
-  /** Where it was pulled round something. */
-  readonly around?: readonly Pull[];
   readonly noWay?: NoWay;
   /** Least charted depth at sea on this leg, once known. */
   readonly least?: { readonly m: number; readonly at: GeoPoint };
@@ -133,7 +131,7 @@ export interface LiveLeg {
 
 export type DragTarget =
   | { readonly stop: string }
-  /** Pull the line round something; where there is nothing, a new quiet stop. */
+  /** Pull the line: makes a new quiet stop on that leg. */
   | { readonly leg: number; readonly at: GeoPoint };
 
 export interface DragHandle {
@@ -212,8 +210,6 @@ export interface Planner {
   reverse(): void;
   setMode(leg: number, mode: LegMode): void;
   chooseWay(leg: number, way: number): void;
-  /** Forget what the leg was pulled round. */
-  dropAround(leg: number): void;
   /** Same `tag` shortly after each other = one undo step. */
   setStay(id: string, minutes: number): void;
   setSpeed(kn: number): void;

@@ -240,13 +240,6 @@ export async function planRoute(
   );
 }
 
-/** The line was taken hold of at `from` and let go at `to`: go round what is
- * between, on that side. */
-export interface Pull {
-  readonly from: GeoPoint;
-  readonly to: GeoPoint;
-}
-
 /** One leg asked of the router by the planner. */
 export interface RouterQuestion {
   from: GeoPoint;
@@ -256,8 +249,6 @@ export interface RouterQuestion {
   mastM?: number;
   /** Quick: one way, no fallback, no second-best. */
   live?: boolean;
-  /** In order along the way. */
-  around?: readonly Pull[];
 }
 
 export type NoWayKind = "end_shallow" | "start_shallow" | "no_way" | "land";
@@ -269,8 +260,6 @@ export interface RouterAnswer {
   noWay?: { kind: NoWayKind; at?: GeoPoint; depthM?: number; needM?: number };
   /** `live` was asked where only a full plan can answer. */
   liveUnavailable: boolean;
-  /** Per pull asked for: does the way go round something there now? */
-  aroundKept?: readonly boolean[];
   /** What the router planned for, metres. */
   needM?: number;
   mastM?: number;
@@ -281,7 +270,6 @@ export async function askRouter(
   q: RouterQuestion,
   opts: { fetch?: PlanFetch; signal?: AbortSignal; onRough?: (way: WaySoFar) => void } = {},
 ): Promise<RouterAnswer> {
-  const wire = (p: GeoPoint): WirePoint => ({ lat: p.lat, lon: p.lng });
   const res = await (opts.fetch ?? fetch)(`${BASE}/plan`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: EVENT_STREAM },
@@ -291,7 +279,6 @@ export async function askRouter(
       ...(q.draftM !== undefined ? { draft_m: q.draftM } : {}),
       ...(q.mastM !== undefined ? { mast_m: q.mastM } : {}),
       ...(q.live ? { live: true } : {}),
-      ...(q.around?.length ? { around: q.around.map((p) => ({ from: wire(p.from), to: wire(p.to) })) } : {}),
     }),
     signal: opts.signal,
   });
@@ -319,7 +306,6 @@ export async function askRouter(
         }
       : undefined,
     liveUnavailable: body.live_unavailable ?? false,
-    aroundKept: body.around_kept ?? [],
     needM: body.need_m ?? undefined,
     mastM: body.mast_m ?? undefined,
   };
@@ -386,7 +372,6 @@ interface WirePlan {
   check_reasons?: WireReason[];
   no_way?: { title_kind: NoWayKind; at?: WirePoint | null; depth_m?: number | null; need_m?: number | null } | null;
   live_unavailable?: boolean | null;
-  around_kept?: boolean[];
   need_m?: number | null;
   mast_m?: number | null;
   alternatives?: {
