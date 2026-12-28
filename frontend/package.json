@@ -18,7 +18,6 @@
   },
   "dependencies": {
     "@kobalte/core": "^0.13.10",
-    "@openmeteo/weather-map-layer": "^0.0.19",
     "lucide-solid": "^1.24.0",
     "maplibre-gl": "^5.6.0",
     "solid-js": "^1.9.7",

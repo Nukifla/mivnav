@@ -190,21 +190,6 @@ export default defineConfig({
       },
     }),
   ],
-  // The @openmeteo packages (used by a plugin) ship an Emscripten `.om` reader
-  // that locates its WASM at runtime with `fetch(new
-  // URL("om_reader_wasm.web.wasm", import.meta.url))`. esbuild's dep
-  // pre-bundling rewrites `import.meta.url` to point inside `.vite/deps/`,
-  // where the `.wasm` was never copied, so the fetch falls through to the SPA
-  // `index.html`. Excluding the three packages keeps them as real ESM served
-  // from node_modules. The production build handles the same `new URL(...,
-  // import.meta.url)` natively.
-  optimizeDeps: {
-    exclude: [
-      "@openmeteo/weather-map-layer",
-      "@openmeteo/file-reader",
-      "@openmeteo/file-format-wasm",
-    ],
-  },
   server: {
     // Listen on all interfaces so other devices on the network can reach it.
     host: true,

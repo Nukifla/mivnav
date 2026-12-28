@@ -41,9 +41,3 @@ packages = ["mivnav"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# `crosscheck` marks tests that need the live network; excluded by default. Run
-# them with `just check-crosscheck`.
-addopts = "-m 'not crosscheck'"
-markers = [
-    "crosscheck: live cross-check against Open-Meteo + a Node subprocess (excluded by default, see `just check-crosscheck`)",
-]

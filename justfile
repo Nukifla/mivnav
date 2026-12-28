@@ -128,18 +128,9 @@ test-chartcore:
     cd {{ chartcore }} && cargo test
     cd {{ chartcore }} && cargo test --features s57-ingest
 
-# Leaves out tests marked `crosscheck` (addopts in backend/pyproject.toml).
-
 # backend: uv run pytest.
 test-backend: sync-chartcore-if-stale
     cd {{ backend }} && uv run pytest
-
-# Not part of `just check`: it needs the network, `node` on PATH and
-# frontend/node_modules (skips itself without them), and takes about 3 minutes.
-
-# Plugin test: check the .om decoder against the original JS on live Open-Meteo data.
-check-crosscheck: sync-chartcore-if-stale
-    cd {{ backend }} && uv run pytest -c pyproject.toml -m crosscheck ../plugins/*/backend/tests
 
 # The chart symbols are what draw_icons.py draws.
 check-icons:
