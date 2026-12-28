@@ -57,6 +57,7 @@ export function menuContent(ctx: PlannerCtx, m: ChartMenu): MenuContent {
         straight
           ? { label: "Make it automatic", icon: icon(Route), run: () => planner.setMode(hit.leg, "auto") }
           : { label: "Make it straight", icon: icon(Slash), run: () => planner.setMode(hit.leg, "straight") },
+        leg.around && { label: "Don’t go round", icon: icon(Route), run: () => planner.dropAround(hit.leg) },
         leg.ways.length > 1 && { label: "Other way", icon: icon(ArrowUpDown), run: () => planner.chooseWay(hit.leg, 1 - leg.chosen) },
         { label: "Add stop here", icon: icon(Plus), run: () => void planner.addStop({ ...hit.at, name: "" }, hit.leg + 1) },
       ],

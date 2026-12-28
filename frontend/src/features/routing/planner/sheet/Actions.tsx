@@ -49,7 +49,7 @@ export function LegActions(p: { m: SheetModel; leg: number }): JSX.Element {
   return (
     <>
     <Reasons m={m} leg={p.leg} />
-    <div class="ps-acts" classList={{ wrap: !!at() && choice() }}>
+    <div class="ps-acts" classList={{ wrap: !!at() && (choice() || !!leg()?.around) }}>
       <div class="ps-seg" role="group" aria-label="This leg">
         <button type="button" aria-pressed={leg()?.mode === "auto"} onClick={() => leg()?.mode !== "auto" && planner.setMode(p.leg, "auto")}>
           Automatic
@@ -74,6 +74,11 @@ export function LegActions(p: { m: SheetModel; leg: number }): JSX.Element {
             Add stop here
           </button>
         )}
+      </Show>
+      <Show when={leg()?.around}>
+        <button type="button" class="ps-btn" onClick={() => planner.dropAround(p.leg)}>
+          Don’t go round
+        </button>
       </Show>
       <Show when={choice()}>
         <button

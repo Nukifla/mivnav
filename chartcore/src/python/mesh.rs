@@ -23,8 +23,8 @@ use crate::routing::mesh::harbour::{approach, gates};
 use crate::routing::mesh::profile::Ground;
 use crate::routing::mesh::store::Source;
 use crate::routing::mesh::{
-    self, passage, squares, store, LayerParams, NoRoute, Reach, Reason, RouteCheck, Weights, What,
-    P,
+    self, passage, squares, store, LayerParams, NoRoute, Pull, Reach, Reason, RouteCheck, Weights,
+    What, P,
 };
 use crate::routing::{CatzocMode, ConstraintParams};
 
@@ -385,6 +385,10 @@ fn mesh_make_ready(
 /// then finds that last stretch, from a spot near `end` that is deep enough,
 /// into `end`, deep enough for `bare_depth_m` only.
 ///
+/// `pulls`: where a line was taken hold of and where it was let go, in order
+/// along the way. There is one way then, past all of them ([`mesh::round`]),
+/// and no sketch.
+///
 /// The answer is NOT checked against the charts: that is [`MeshCheck`]'s,
 /// whose blocked points go back in as `avoid`.
 #[pyfunction]
@@ -395,7 +399,7 @@ fn mesh_make_ready(
     shallow_avoidance_radius_m, shallow_avoidance_weight, buoyage_avoidance_radius_m,
     buoyage_avoidance_weight, tss_avoidance_weight, caution_area_avoidance_weight,
     low_confidence_survey_avoidance_weight, turn_m, max_ways=1, sketch=None, reach_m=(0.0, 0.0),
-    bare_depth_m=None, approaching=false,
+    bare_depth_m=None, approaching=false, pulls=Vec::new(),
 ))]
 #[allow(clippy::too_many_arguments)]
 fn mesh_route<'py>(
@@ -428,6 +432,7 @@ fn mesh_route<'py>(
     reach_m: (f64, f64),
     bare_depth_m: Option<f64>,
     approaching: bool,
+    pulls: Vec<((f64, f64), (f64, f64))>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let key = artifact_key_arg(key)?;
     let squares = sources(squares);
@@ -451,6 +456,11 @@ fn mesh_route<'py>(
         turn_m,
     );
     let avoid: Vec<P> = avoid.into_iter().map(world).collect();
+    let pull = |(from, to)| Pull {
+        from: world(from),
+        to: world(to),
+    };
+    let pulls: Vec<Pull> = pulls.into_iter().map(pull).collect();
     let (found, gates, elsewhere) = py.detach(|| {
         let open = store::open(&squares, Some(&params), key.as_ref());
         let open = open.map_err(PyValueError::new_err)?;
@@ -476,6 +486,11 @@ fn mesh_route<'py>(
         let out = |found: &Result<Vec<_>, NoRoute>| {
             found.is_err() && mesh::may_lead_out(&open, &params, [from, to], reach)
         };
+        if !pulls.is_empty() {
+            let found = mesh::go_round(&open, &params, [from, to], reach, &avoid, &pulls);
+            let elsewhere = out(&found);
+            return Ok((found, gates, elsewhere));
+        }
         let Some(sketch) = sketch else {
             let found = find(&|_| ());
             let elsewhere = out(&found);

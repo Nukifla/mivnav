@@ -109,7 +109,9 @@ from mivnav.features.routing.mesh_plan import (
     NoWay,
     NoWayThere,
     Progress,
+    Pull,
     depth_profile,
+    goes_round,
     plan_on_mesh,
     prepare_mesh,
 )
@@ -219,6 +221,15 @@ class LatLon(BaseModel):
     lon: float = Field(ge=-180, le=180)
 
 
+class PullRequest(BaseModel):
+    """The line was taken hold of at ``from`` and let go at ``to``: go round what is
+    between, on that side."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    from_: LatLon = Field(alias="from")
+    to: LatLon
+
+
 class PlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     #: ``from`` is a Python keyword, hence the alias — the wire shape stays
@@ -237,6 +248,9 @@ class PlanRequest(BaseModel):
     #: router. Ask for it as an event stream: only there is it noticed that
     #: the client hung up.
     live: bool = False
+    #: Where the way was pulled round something, in order along it. Only the mesh
+    #: router can do that; see ``PlanResponse.around_kept``.
+    around: list[PullRequest] = Field(default_factory=list, max_length=20)
     #: Include ``PlanResponse.timings`` on the wire. The breakdown is logged either
     #: way (see ``hazards.Timings``).
     debug: bool = False
@@ -353,6 +367,9 @@ class PlanResponse(BaseModel):
     #: A ``live`` request the mesh router has no answer to: no mesh here, or
     #: it takes a full request to tell. The line is straight and unchecked.
     live_unavailable: bool = False
+    #: Per ``PlanRequest.around`` whether the way now goes round there. ``False``:
+    #: there was nothing to go round, or no way found that does.
+    around_kept: list[bool] = Field(default_factory=list)
     #: The chart set `(id, sequence)` whose mesh this came from. Not sent.
 
 
@@ -1555,6 +1572,7 @@ def _plan_via_mesh(
     timings: Timings,
     progress: Progress | None = None,
     live: bool = False,
+    around: Sequence[Pull] = (),
 ) -> PlanResponse:
     """The mesh router's answer, or :class:`MeshUnavailable`."""
     best, *others = plan_on_mesh(
@@ -1568,12 +1586,14 @@ def _plan_via_mesh(
         timings,
         progress,
         live=live,
+        around=around,
     )
     return PlanResponse(
         **_mesh_answer(a, b, best),
         alternatives=[PlanAlternative(**_mesh_answer(a, b, r)) for r in others],
         engine=ENGINE_MESH,
         no_way=_no_way_info(best.no_way, draft_m, cfg),
+        around_kept=[goes_round(best.waypoints, p) for p in around],
     )
 
 
@@ -1617,6 +1637,35 @@ def _plan_live(
     except MeshUnavailable as e:
         text = str(e)
     return _straight(a, b, why, text, draft_m, cfg)
+
+
+def _plan_around(
+    ocharts: OchartsService,
+    a: Point,
+    b: Point,
+    draft_m: float,
+    cfg: RoutingConfig,
+    data_root: Path,
+    timings: Timings,
+    around: Sequence[Pull],
+    progress: Progress,
+    live: bool,
+) -> PlanResponse:
+    """The way pulled round something. Only the mesh router knows how; without it
+    nothing is kept, and the client asks again some other way."""
+    why = None
+    try:
+        if cfg.engine != ENGINE_MESH:
+            raise MeshUnavailable("the mesh router is switched off")
+        return _plan_via_mesh(
+            ocharts, a, b, draft_m, cfg, data_root, timings, progress, live, around
+        )
+    except MeshUnavailable as e:
+        why = e.why if isinstance(e, NoWayThere) else None
+        answer = _straight(a, b, why, str(e), draft_m, cfg)
+        answer.live_unavailable = False
+        answer.around_kept = [False] * len(around)
+        return answer
 
 
 def _straight(
@@ -2010,7 +2059,15 @@ def _answer(
         try:
             data_root = runtime.config.get().data_root
             trip = (ocharts, a, b, draft_m, cfg, data_root, timings)
-            if body.live:
+            if body.around:
+                around = [
+                    Pull(Point(p.from_.lat, p.from_.lon), Point(p.to.lat, p.to.lon))
+                    for p in body.around
+                ]
+                with _turn(_PLAN_GATE, timings, progress.gone, live=body.live):
+                    t_plan = time.monotonic()
+                    response = _plan_around(*trip, around, progress, body.live)
+            elif body.live:
                 with _turn(_PLAN_GATE, timings, progress.gone, live=True):
                     t_plan = time.monotonic()
                     response = _plan_live(*trip, progress)

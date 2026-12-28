@@ -772,6 +772,39 @@ def test_a_live_route_says_at_once_that_it_cannot(
     assert straight(_plan(client, live=True))["live_unavailable"] is True
 
 
+def test_a_way_is_pulled_round(client: TestClient, monkeypatch) -> None:
+    _build(client)
+    monkeypatch.setattr(routes, "_plan_via_mivnav", _never)
+    plain = _plan(client)
+    assert plain["around_kept"] == []
+    p, q = plain["waypoints"][:2]
+    middle = {"lat": (p["lat"] + q["lat"]) / 2, "lon": (p["lon"] + q["lon"]) / 2}
+    # A few metres along the line itself: there is nothing to go round.
+    beside = {"lat": middle["lat"] + (q["lat"] - p["lat"]) / 50, "lon": middle["lon"]}
+    for live in (False, True):
+        plan = _plan(client, around=[{"from": middle, "to": beside}], live=live)
+        assert plan["engine"] == "mesh"
+        assert not any(plan["approximate_legs"])
+        assert plan["around_kept"] == [False]
+        assert plan["alternatives"] == []
+
+
+def test_only_the_mesh_router_pulls_a_way_round(
+    client: TestClient, settings, monkeypatch
+) -> None:
+    settings(engine="mivnav")
+    monkeypatch.setattr(routes, "_plan_via_mivnav", _never)
+    plan = _plan(client, around=[{"from": _NORTH, "to": _BASIN}])
+    assert plan["around_kept"] == [False]
+    assert plan["approximate_legs"] == [True]
+
+
+def test_a_way_goes_round_when_it_stays_off_where_it_was_pulled_from() -> None:
+    pull = mesh_plan.Pull(mesh_plan.Point(56.0, 10.0), mesh_plan.Point(56.1, 10.0))
+    assert mesh_plan.goes_round([(9.9, 56.0), (10.0, 56.05), (10.1, 56.0)], pull)
+    assert not mesh_plan.goes_round([(9.9, 56.0), (10.1, 56.0)], pull)
+
+
 def test_no_way_names_the_end_on_land(client: TestClient, settings) -> None:
     _build(client)
     settings(artifact_endpoint_grace_radius_m=5.0)

@@ -96,7 +96,8 @@ pub fn find_ways(
     sketch: Sketch,
 ) -> Result<Vec<MeshRoute>, NoRoute> {
     solve_near(mesh, params, [from, to], reach, avoid, |search, ends| {
-        solve(search, ends, max, sketch)
+        let ways = solve(search, ends, max, sketch);
+        ways.iter().map(|l| (l.points(), l.worth)).collect()
     })
 }
 
@@ -133,12 +134,12 @@ fn roughly_worth(long: f64, cost: f64) -> f64 {
     long + GENTLE * (cost - long).max(0.0)
 }
 
-struct Laid {
-    line: Vec<Bend>,
+pub(super) struct Laid {
+    pub(super) line: Vec<Bend>,
     cost: f64,
     long: f64,
     /// What it is compared with other ways by, metres.
-    worth: f64,
+    pub(super) worth: f64,
 }
 
 impl Laid {
@@ -147,7 +148,12 @@ impl Laid {
         Laid::of(search, band::pull_tight(search, rough))
     }
 
-    fn of(search: &Search, line: Vec<Bend>) -> Option<Laid> {
+    /// The best way there is.
+    pub(super) fn best(search: &Search, ends: &(End, End)) -> Option<Laid> {
+        solve(search, ends, 1, &|_| ()).into_iter().next()
+    }
+
+    pub(super) fn of(search: &Search, line: Vec<Bend>) -> Option<Laid> {
         let cost = band::cost(search, &line);
         let long: f64 = line.windows(2).map(|l| dist(l[0].at, l[1].at)).sum();
         (cost < band::BROKEN).then(|| Laid {
@@ -158,7 +164,7 @@ impl Laid {
         })
     }
 
-    fn points(&self) -> Vec<P> {
+    pub(super) fn points(&self) -> Vec<P> {
         self.line.iter().map(|b| b.at).collect()
     }
 
@@ -168,7 +174,7 @@ impl Laid {
     }
 }
 
-fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<(Vec<P>, f64)> {
+fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<Laid> {
     let trip = Trip::new(search);
     let board = Board {
         ways: Mutex::new(vec![]),
@@ -245,8 +251,7 @@ fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<
         .filter_map(|l| Laid::of(search, look_closer(&trip, l.line, &seen)))
         .collect();
     out.sort_by(|a, b| a.worth.total_cmp(&b.worth));
-    let way = |l: &Laid| (l.points(), l.worth);
-    out.iter().map(way).collect()
+    out
 }
 
 /// Ends too close together for the network to say much: look at the water.

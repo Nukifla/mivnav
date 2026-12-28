@@ -249,11 +249,16 @@ pub(super) struct Search<'a> {
     pub(super) banned: &'a Ids,
     /// Only these patches of water ([`super::net`]), when set.
     within: Option<(&'a [u32], &'a Ids)>,
+    /// To go round, dear as [`SHOAL_COST`] says, when set.
+    round: Option<&'a Ids>,
     /// Longest pace between looks at shoals and marks, metres, where they are
     /// near. Longer is quicker and good enough to compare ways.
     pace: f64,
 }
 
+/// Extra cost per metre in water this trip is to go round ([`super::round`]):
+/// a wall, but for an end that lies behind it.
+const SHOAL_COST: f64 = 60.0;
 /// The pace a finished route is priced at.
 const PACE_M: f64 = 12.0;
 
@@ -263,6 +268,7 @@ impl<'a> Search<'a> {
             layer,
             banned,
             within: None,
+            round: None,
             pace: PACE_M,
         }
     }
@@ -275,6 +281,20 @@ impl<'a> Search<'a> {
         }
     }
 
+    /// The same search, but it goes round these triangles.
+    pub(super) fn round(self, shoals: &'a Ids) -> Search<'a> {
+        Search {
+            round: (!shoals.is_empty()).then_some(shoals),
+            ..self
+        }
+    }
+
+    /// Cost per metre inside a triangle.
+    fn tri_cost(&self, t: u32) -> f64 {
+        let dear = self.round.is_some_and(|s| s.contains(&t));
+        self.layer.tri_cost(t) + if dear { SHOAL_COST } else { 0.0 }
+    }
+
     /// What a bend must save to be worth it, metres.
     pub(super) fn turn_m(&self) -> f64 {
         self.layer.params.weights.turn_m
@@ -284,7 +304,7 @@ impl<'a> Search<'a> {
         Search { pace, ..self }
     }
 
-    fn open(&self, t: u32) -> bool {
+    pub(super) fn open(&self, t: u32) -> bool {
         t != NONE
             && self.layer.open[t as usize] != 0
             && (self.banned.is_empty() || !self.banned.contains(&t))
@@ -399,7 +419,7 @@ impl<'a> Search<'a> {
 
         let layer = self.layer;
         if s.tri == g.tri {
-            let cost = dist(s.at, g.at) * layer.tri_cost(s.tri);
+            let cost = dist(s.at, g.at) * self.tri_cost(s.tri);
             return Some((cost, vec![(s.at, s.tri), (g.at, g.tri)]));
         }
         let mut best: HashMap<u64, Node, BuildHasherDefault<IdHasher>> = HashMap::default();
@@ -445,7 +465,7 @@ impl<'a> Search<'a> {
                 if !self.open(t) || (t == via && k != START) {
                     continue;
                 }
-                let per_m = layer.tri_cost(t);
+                let per_m = self.tri_cost(t);
                 let mut relax = |key: u64, p: P| {
                     let len = dist(at, p);
                     let known = best.get(&key);
@@ -510,7 +530,7 @@ impl<'a> Search<'a> {
 
     /// [`Self::walk`] but for the cost of being near shoals and marks.
     pub(super) fn glide(&self, a: P, t: u32, b: P, cap: f64) -> Option<(f64, u32)> {
-        self.glide_by(a, t, b, cap, |t| self.layer.tri_cost(t))
+        self.glide_by(a, t, b, cap, |t| self.tri_cost(t))
     }
 
     /// [`Self::glide`] at other prices: `price` per metre in a triangle, never below 1.

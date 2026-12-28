@@ -59,6 +59,7 @@ pub mod passage;
 pub mod profile;
 mod ready;
 mod rivals;
+pub mod round;
 pub mod search;
 pub mod squares;
 pub mod store;
@@ -70,6 +71,7 @@ pub use build::{build_mesh, MeshStats};
 pub use check::{LegCheck, Reason, RouteCheck, What};
 pub use extract::{extract, extract_square, MeshInput};
 pub use layer::{Layer, LayerParams, Weights};
+pub use round::{go_round, Pull};
 pub use search::{may_lead_out, MeshRoute, NoRoute, Reach};
 pub use ways::{find_ways, Sketch};
 

@@ -23,14 +23,16 @@ charted outlines only), or legs that cannot be made legal.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import NamedTuple
 
 import chartcore
 
@@ -76,6 +78,14 @@ PATCH_ATTEMPTS = 3
 #: a part of the whole: far less than the network is wrong by.
 PATCH_WORTH_M = 100.0
 PATCH_WORTH = 0.002
+
+
+class Pull(NamedTuple):
+    """The line was taken hold of at ``from_`` and let go at ``to``: go round what
+    is between."""
+
+    from_: Point
+    to: Point
 
 
 class MeshUnavailable(Exception):
@@ -295,13 +305,17 @@ def plan_on_mesh(
     timings: Timings,
     progress: Progress | None = None,
     live: bool = False,
+    around: Sequence[Pull] = (),
 ) -> list[MeshRoute]:
     """Legal routes from ``a`` to ``b``, else :class:`MeshUnavailable`. The best
     comes first, then other ways worth choosing from, if any. Where the charts
     say a boat cannot go to an end, the route keeps to the nearest water that
     leads to the other (``start_far``, ``end_far``).
 
-    ``live``: the route is being dragged about. Only the best way, and soon."""
+    ``live``: the route is being dragged about. Only the best way, and soon.
+
+    ``around``: the way was pulled round something, in this order along it. There
+    is only one then."""
     if cfg.artifact_catzoc_allowance_mode != "off":
         raise MeshUnavailable("it does not support a survey-quality (CATZOC) allowance")
     progress = progress or Progress()
@@ -313,7 +327,8 @@ def plan_on_mesh(
         floats = {**boat, "required_depth_m": draft_m}
         afloat = _RouteChecker(ocharts, floats, data_root, timings)
     whose = boat_and_taste(cfg, required_depth_m)
-    squares = _squares(ocharts, data_root, [a, b], whose)
+    stops = [a, *(p.to for p in around), b]
+    squares = _squares(ocharts, data_root, stops, whose)
 
     def plan(squares: Squares) -> list[MeshRoute]:
         look = _depths(squares)
@@ -324,7 +339,7 @@ def plan_on_mesh(
             for p in (a, b)
         )
         _opened(squares, whose)
-        search = _searcher(boat, cfg, squares, far_m, draft_m)
+        search = _searcher(boat, cfg, squares, far_m, draft_m, around)
 
         def why(route: MeshRoute | None, refused: bool) -> NoWay | None:
             try:
@@ -332,7 +347,7 @@ def plan_on_mesh(
             except ValueError:  # a file was replaced meanwhile
                 return None
 
-        return _on_the_map(a, b, cfg, search, checker, afloat, timings, progress, why, live)
+        return _on_the_map(a, b, cfg, search, checker, afloat, timings, progress, why, live, around)
 
     routes, none = [], None
     try:
@@ -347,11 +362,13 @@ def plan_on_mesh(
     # there one farther out, or a shorter one than was found?
     if none is not None:
         elsewhere = none.elsewhere
+    elif around:  # Longer because it was asked to be.
+        elsewhere = False
     else:
         here = chart_map.current(ocharts, data_root, squares[1])
         elsewhere = here.shorter_outside([a, b], _long(routes[0]), _searched(squares, whose))
     if elsewhere:
-        wide = _squares(ocharts, data_root, [a, b], whose, wide=True)
+        wide = _squares(ocharts, data_root, stops, whose, wide=True)
         if not frozenset(wide[0]) <= _searched(squares, whose):
             t0 = time.monotonic()
             try:
@@ -364,6 +381,30 @@ def plan_on_mesh(
     if none is not None:
         raise none
     return routes
+
+
+#: A way this much of the pull off the place it was pulled from goes round something.
+_KEPT = 0.1
+
+
+def goes_round(waypoints: list[tuple[float, float]], pull: Pull) -> bool:
+    """Whether the way stays off the place it was pulled away from. Pulled tight, it
+    comes back there when there was nothing to go round."""
+    lon, lat = pull.from_.lon, pull.from_.lat
+    east = math.cos(math.radians(lat))
+
+    def flat(x: float, y: float) -> tuple[float, float]:
+        return (x - lon) * east, y - lat
+
+    def off(p: tuple[float, float], q: tuple[float, float]) -> float:
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        t = -(p[0] * dx + p[1] * dy) / ((dx * dx + dy * dy) or 1.0)
+        t = min(max(t, 0.0), 1.0)
+        return math.hypot(p[0] + t * dx, p[1] + t * dy)
+
+    line = [flat(*p) for p in waypoints]
+    pulled = math.hypot(*flat(pull.to.lon, pull.to.lat))
+    return min(map(off, line, line[1:])) > _KEPT * pulled
 
 
 def _long(route: MeshRoute) -> float:
@@ -713,11 +754,13 @@ def _searcher(
     squares: Squares,
     far_m: tuple[float, float] = (0.0, 0.0),
     draft_m: float | None = None,
+    around: Sequence[Pull] = (),
 ):
     """``search(start, end, avoid, max_ways, sketch, approaching)`` on these
     squares, points as ``(lon, lat)``: ``chartcore.mesh_route`` for this boat and
     settings."""
     files, key = squares
+    pulls = [((p.lon, p.lat), (q.lon, q.lat)) for p, q in around]
 
     def search(start, end, avoid, max_ways, sketch=None, approaching=None) -> dict:
         # An approach is always searched towards its end, 0 the route's start.
@@ -736,6 +779,7 @@ def _searcher(
             **_taste(cfg),
             max_ways=max_ways,
             sketch=sketch,
+            pulls=pulls if approaching is None else [],
         )
 
     return search
@@ -942,7 +986,7 @@ def _eased(line: _Checked, asked, gates, search, checker, afloat) -> _Checked:
 
 
 def _on_the_map(
-    a, b, cfg, search, checker, afloat, timings, progress, why, live
+    a, b, cfg, search, checker, afloat, timings, progress, why, live, around=()
 ) -> list[MeshRoute]:
     """``checker``: for all the depth asked for; ``afloat``: for the bare
     draught, if that is less. ``why(route, refused)``: :func:`_why_not`."""
@@ -967,7 +1011,8 @@ def _on_the_map(
         """The route, how many of its legs fail, and where."""
         line = _look_at(checker, way["waypoints"])
         start_m, end_m = way["start_snap_m"], way["end_snap_m"]
-        if line.failing and not any(gates):
+        # A stretch of a way that was pulled round something is not to be had alone.
+        if line.failing and not any(gates) and not around:
             t0 = time.monotonic()
             was = line
             line = _patched(line, asked, search, checker)

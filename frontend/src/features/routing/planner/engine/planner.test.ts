@@ -375,10 +375,58 @@ describe("editing", () => {
     expect(frames.at(-1)!.into!.checked).toBe(true);
     h.end();
     expect(frames.at(-1)).toBeNull();
-    expect(w.p.stops()[1]).toMatchObject({ id: h.stopId, quiet: true, lat: 54.02 });
+    // The router found nothing to go round: a point holds it.
     await w.ready();
+    expect(w.p.stops()[1]).toMatchObject({ id: h.stopId, quiet: true, lat: 54.02 });
     w.p.undo();
     expect(w.p.stops()).toHaveLength(3);
+  });
+
+  test("pulled round something the leg goes round it, without a point", async () => {
+    const w = world({ route: (b) => (b.around ? { around_kept: (b.around as unknown[]).map(() => true) } : {}) });
+    await w.plan(boatStart, at(11.4));
+    const pull = (lng: number, lat: number): void => {
+      const h = w.p.beginDrag({ leg: 0, at: { lng, lat: 54 } });
+      h.move({ lng, lat });
+      h.end();
+    };
+    pull(11.3, 54.02);
+    expect(w.p.legs()[0]!.points).toContainEqual({ lng: 11.3, lat: 54.02 });
+    await w.ready();
+    pull(11.1, 53.99);
+    await w.ready();
+    expect(w.p.stops()).toHaveLength(2);
+    const asked = (): unknown => w.plans.filter((p) => !p.live).at(-1)!.around;
+    const [first, second] = [
+      { from: { lng: 11.3, lat: 54 }, to: { lng: 11.3, lat: 54.02 } },
+      { from: { lng: 11.1, lat: 54 }, to: { lng: 11.1, lat: 53.99 } },
+    ];
+    const wire = (p: typeof first) => ({ from: { lat: p.from.lat, lon: p.from.lng }, to: { lat: p.to.lat, lon: p.to.lng } });
+    expect(asked()).toEqual([wire(second), wire(first)]);
+    expect(w.p.legs()[0]!.around).toEqual([second, first]);
+    w.p.reverse();
+    expect(w.p.legs()[0]).toMatchObject({ state: "ok", around: [first, second] });
+    w.p.undo();
+    w.p.dropAround(0);
+    await w.ready();
+    expect(w.p.legs()[0]!.around).toBeUndefined();
+    w.p.undo();
+    w.p.undo();
+    expect(w.p.legs()[0]!.around).toEqual([first]);
+    w.p.undo();
+    expect(w.p.legs()[0]!.around).toBeUndefined();
+  });
+
+  test("pulled out while the router is away: a point, as good as it gets", async () => {
+    const w = world({ route: (b) => (b.around ? new Error("away") : {}) });
+    const quiet = spyOn(console, "error").mockImplementation(() => {});
+    await w.plan(boatStart, at(11.4));
+    const h = w.p.beginDrag({ leg: 0, at: { lng: 11.2, lat: 54 } });
+    h.move({ lng: 11.2, lat: 54.05 });
+    h.end();
+    await w.ready();
+    expect(w.p.stops().map((s) => s.lat)).toEqual([54, 54.05, 54]);
+    quiet.mockRestore();
   });
 
   test("the unchecked part of a line is known during a drag too", async () => {

@@ -52,6 +52,7 @@ export function buildLeg(f: LegFacts): PlanLeg {
       approximate: way.approximate,
       checkManually: way.checkManually,
       ...(way.reasons ? { reasons: way.reasons } : {}),
+      ...(leg.around ? { around: leg.around } : {}),
       ...extra,
     };
   };
