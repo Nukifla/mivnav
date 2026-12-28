@@ -67,6 +67,19 @@ def meminfo(proc: Path = PROC) -> dict[str, int]:
     return out
 
 
+def own_swap(proc: Path = PROC) -> int:
+    """Bytes of this process that are swapped out: not in memory, so letting go
+    of them frees none."""
+    try:
+        text = (proc / "self" / "status").read_text()
+    except OSError:
+        return 0
+    for line in text.splitlines():
+        if line.startswith("VmSwap:"):
+            return int(line.split()[1]) * 1024
+    return 0
+
+
 def own_cgroup(proc: Path = PROC, root: Path = CGROUP_ROOT) -> Path | None:
     """This process's cgroup v2 directory, if the memory controller is
     visible there (``memory.current`` exists)."""

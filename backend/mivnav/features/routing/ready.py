@@ -47,6 +47,9 @@ TICK_S = 5.0
 BLOCK_BYTES = 160 << 20
 MEMORY_PER_BYTE = 6
 MEMORY_LEAST = 200 << 20
+#: And no farther apart than so many squares: work is done for the box round
+#: them all, empty or not.
+BLOCK_WIDE = 48
 #: A child that takes longer than this hangs.
 BLOCK_TIMEOUT_S = 900.0
 #: SignalK is given so long to say how deep the boat is before the default counts.
@@ -78,7 +81,7 @@ def next_block(here: ChartMap, missing: set[Square], home: Square) -> tuple[set,
         round_ = {(s[0] + dx, s[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
         new = (round_ & here.squares.keys()) - opened
         more = sum(here.squares[n][1] for n in new)
-        if wanted and size + more > BLOCK_BYTES:
+        if wanted and (size + more > BLOCK_BYTES or apart(s, first) > BLOCK_WIDE):
             break
         wanted.add(s)
         opened |= new
@@ -239,8 +242,8 @@ class ReadyMaker:
         taken = sum(size.get(file, 0) for file in self._open_files) if is_open else 0
         most = MAX_HOME_BYTES
         if free is not None:
-            # What the one now open takes is free then.
-            free += int(taken * HOME_MEMORY_PER_BYTE)
+            # What the one now open takes is free then, if it is in memory.
+            free += max(0, int(taken * HOME_MEMORY_PER_BYTE) - memguard.own_swap())
             room = (free - SERVER_RESERVE.bytes()) * HOME_SHARE
             most = min(most, int(room / HOME_MEMORY_PER_BYTE))
         files = here.round_boat(at, most)

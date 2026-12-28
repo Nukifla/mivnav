@@ -57,6 +57,7 @@ static CODE: LazyLock<u64> = LazyLock::new(|| {
         include_str!("net.rs"),
         include_str!("ready.rs"),
         include_str!("search.rs"),
+        include_str!("sparse.rs"),
         include_str!("squares.rs"),
     ];
     digest(&sources.concat())

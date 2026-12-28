@@ -60,6 +60,7 @@ pub mod profile;
 mod ready;
 mod rivals;
 pub mod search;
+mod sparse;
 pub mod squares;
 pub mod store;
 mod straighten;

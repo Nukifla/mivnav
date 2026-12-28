@@ -216,3 +216,19 @@ def test_more_of_the_map_is_opened_once_there_is_room(monkeypatch) -> None:
     free[0] = int(whole / room)
     assert not look() or opened[-1] == whole
     assert not look() and len(opened) <= count + 1, "and no more often than it helps"
+
+
+def test_squares_far_apart_are_not_made_ready_together() -> None:
+    big = _map(1 << 10)
+    first = min(big.squares)
+    away = (first[0] + ready.BLOCK_WIDE + 1, first[1])
+    file, size = big.squares[first]
+    two = SimpleNamespace(squares={first: (file, size), away: (file, size)})
+    assert ready.next_block(two, set(two.squares), first)[0] == {first}
+
+
+def test_a_map_that_is_swapped_out_counts_for_no_memory(tmp_path) -> None:
+    (tmp_path / "self").mkdir()
+    (tmp_path / "self/status").write_text("VmRSS:\t  10 kB\nVmSwap:\t  2048 kB\n")
+    assert ready.memguard.own_swap(tmp_path) == 2 << 20
+    assert ready.memguard.own_swap(tmp_path / "none") == 0

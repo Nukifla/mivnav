@@ -15,6 +15,7 @@ use rayon::prelude::*;
 use rstar::primitives::GeomWithData;
 use rstar::RTree;
 
+use super::sparse::{Sparse, RUN};
 use super::{
     crosses, length, lerp, metres_per_unit, Mark, Mesh, DEPTH_ANY, FLAG_ATBA, FLAG_CAUTION,
     FLAG_CHARTED, FLAG_RESTRICTED, FLAG_SURVEY, FLAG_TSS, NONE, P,
@@ -162,9 +163,11 @@ pub struct Layer {
     pub(super) origin: P,
     pub(super) nx: usize,
     pub(super) ny: usize,
+    /// Cells from one row to the next: `nx` and some that are never used.
+    row: usize,
     /// Edges between open and closed water, listed per grid cell
     /// (`shore[start[c]..start[c + 1]]`).
-    pub(super) start: Vec<u32>,
+    start: Sparse<u32>,
     pub(super) shore: Vec<[i32; 4]>,
     /// The box round every `BUNDLE` of them in a row: low corner, high corner.
     shore_box: Vec<[i32; 4]>,
@@ -172,10 +175,10 @@ pub struct Layer {
     pub(super) fences: Vec<Fence>,
     /// Per grid cell, which of `near_marks` it uses (0: none). Empty when
     /// marks cost nothing.
-    marks_at: Vec<u32>,
+    marks_at: Option<Sparse<u32>>,
     near_marks: Vec<NearMarks>,
     /// Per grid cell: no shoal or mark near enough to cost anything.
-    quiet: Vec<bool>,
+    quiet: Sparse<bool>,
     /// The network of ways through this water, made when first asked for.
     net: OnceLock<super::net::Net>,
     /// It is on disk as well ([`super::ready`]).
@@ -283,7 +286,8 @@ impl Layer {
         let (lo, hi) = mesh.bounds();
         let nx = ((hi[0] - lo[0]) / CELL) as usize + 1;
         let ny = ((hi[1] - lo[1]) / CELL) as usize + 1;
-        let (start, shore) = shoreline(&mesh, &open, lo, nx, ny);
+        let row = nx.next_multiple_of(RUN);
+        let (start, shore) = shoreline(&mesh, &open, lo, row, ny);
         Layer {
             mesh,
             params,
@@ -291,14 +295,15 @@ impl Layer {
             origin: lo,
             nx,
             ny,
+            row,
             start,
             shore_box: shore.par_chunks(BUNDLE).map(around).collect(),
             shore,
             zones: vec![],
             fences: vec![],
-            marks_at: vec![],
+            marks_at: None,
             near_marks: vec![NearMarks::default()],
-            quiet: vec![],
+            quiet: Sparse::of_nothing(),
             net: OnceLock::new(),
             on_disk: AtomicBool::new(false),
         }
@@ -323,9 +328,9 @@ impl Layer {
     /// Grid cells of the box `lo..hi`, clamped to the grid.
     fn cells(&self, lo: P, hi: P) -> impl Iterator<Item = usize> + use<> {
         let (a, b) = (self.cell(lo), self.cell(hi));
-        let (nx, ny) = (self.nx as i64, self.ny as i64);
+        let (nx, ny, row) = (self.nx as i64, self.ny as i64, self.row as i64);
         (a.1.max(0)..=b.1.min(ny - 1))
-            .flat_map(move |y| (a.0.max(0)..=b.0.min(nx - 1)).map(move |x| (y * nx + x) as usize))
+            .flat_map(move |y| (a.0.max(0)..=b.0.min(nx - 1)).map(move |x| (y * row + x) as usize))
     }
 
     /// Metres to the nearest water this boat cannot use, at most `max`.
@@ -333,7 +338,7 @@ impl Layer {
         let m = metres_per_unit(p[1]);
         let u = max / m;
         let mut best = u * u;
-        let (nx, ny) = (self.nx as i64, self.ny as i64);
+        let (nx, ny, row) = (self.nx as i64, self.ny as i64, self.row as i64);
         let (a, b) = (
             self.cell(offset(p, [-1.0, -1.0], u)),
             self.cell(offset(p, [1.0, 1.0], u)),
@@ -344,8 +349,8 @@ impl Layer {
                 break;
             }
             // Cells of a row lie side by side in `shore`.
-            let from = self.start[(y * nx + x0) as usize] as usize;
-            let to = self.start[(y * nx + x1) as usize + 1] as usize;
+            let from = self.start.get((y * row + x0) as usize) as usize;
+            let to = self.start.get((y * row + x1) as usize + 1) as usize;
             for k in from / BUNDLE..to.div_ceil(BUNDLE) {
                 let b = &self.shore_box[k];
                 let off = |i: usize| {
@@ -388,10 +393,11 @@ impl Layer {
     fn marks_near(&self, cell: (i64, i64)) -> &NearMarks {
         let (x, y) = cell;
         let inside = x >= 0 && y >= 0 && x < self.nx as i64 && y < self.ny as i64;
-        if self.marks_at.is_empty() || !inside {
-            return &self.near_marks[0];
-        }
-        &self.near_marks[self.marks_at[y as usize * self.nx + x as usize] as usize]
+        let which = match &self.marks_at {
+            Some(at) if inside => at.get(y as usize * self.row + x as usize),
+            _ => 0,
+        };
+        &self.near_marks[which as usize]
     }
 
     /// `(extra cost per metre, clearance in metres)` at a point: nearness
@@ -434,32 +440,34 @@ impl Layer {
     fn quiet_at(&self, p: P) -> bool {
         let (x, y) = self.cell(p);
         let inside = x >= 0 && y >= 0 && x < self.nx as i64 && y < self.ny as i64;
-        inside && self.quiet[y as usize * self.nx + x as usize]
+        inside && self.quiet.get(y as usize * self.row + x as usize)
     }
 
-    fn quiet_cells(&self) -> Vec<bool> {
+    fn quiet_cells(&self) -> Sparse<bool> {
         let w = &self.params.weights;
         let far = w.shoal_radius_m.max(self.params.lateral_margin_m).max(20.0);
-        (0..self.ny)
-            .into_par_iter()
-            .flat_map_iter(|y| {
-                // World units per metre vary with latitude: take the most.
-                let top = self.origin[1] + y as f64 * CELL;
-                let m = metres_per_unit(top).min(metres_per_unit(top + CELL));
-                let k = (far / m / CELL).ceil() as usize;
-                (0..self.nx).map(move |x| {
-                    let (x0, x1) = (x.saturating_sub(k), (x + k).min(self.nx - 1));
-                    let rows = y.saturating_sub(k)..=(y + k).min(self.ny - 1);
-                    let mut near = rows
-                        .map(|y| self.start[y * self.nx + x0] == self.start[y * self.nx + x1 + 1]);
-                    near.all(|empty| empty)
-                        && (self.marks_at.is_empty()
-                            || self.near_marks[self.marks_at[y * self.nx + x] as usize]
-                                .zones
-                                .is_empty())
-                })
-            })
-            .collect()
+        Sparse::new(self.ny * self.row, false, |first, out| {
+            let (y, from) = (first / self.row, first % self.row);
+            // World units per metre vary with latitude: take the most.
+            let top = self.origin[1] + y as f64 * CELL;
+            let m = metres_per_unit(top).min(metres_per_unit(top + CELL));
+            let k = (far / m / CELL).ceil() as usize;
+            let rows = y.saturating_sub(k)..=(y + k).min(self.ny - 1);
+            let no_shore = |x0: usize, x1: usize| {
+                let (x0, x1) = (x0.saturating_sub(k), (x1 + k).min(self.nx - 1));
+                let at = |y: usize, x: usize| self.start.get(y * self.row + x);
+                rows.clone().all(|y| at(y, x0) == at(y, x1 + 1))
+            };
+            let marks = self.marks_at.as_ref();
+            if marks.is_none_or(|m| m.same(first) == Some(0)) && no_shore(from, from + RUN - 1) {
+                return Some(true);
+            }
+            for (x, quiet) in (from..self.nx).zip(out) {
+                let which = marks.map_or(0, |m| m.get(y * self.row + x));
+                *quiet = no_shore(x, x) && self.near_marks[which as usize].zones.is_empty();
+            }
+            None
+        })
     }
 
     pub(super) fn has_marks(&self, p: P) -> bool {
@@ -468,7 +476,7 @@ impl Layer {
 
     /// Cost of every fence the segment `a b` crosses.
     pub(super) fn fence_cost(&self, a: P, b: P) -> f64 {
-        if self.marks_at.is_empty() {
+        if self.marks_at.is_none() {
             return 0.0;
         }
         let l = self.cell([a[0].min(b[0]), a[1].min(b[1])]);
@@ -595,13 +603,19 @@ impl Layer {
         Locator(m)
     }
 
-    fn add_marks(&mut self, lo: P, hi: P, add: impl Fn(&mut NearMarks)) {
+    fn add_marks(
+        &mut self,
+        at: &mut HashMap<usize, u32>,
+        (lo, hi): (P, P),
+        add: impl Fn(&mut NearMarks),
+    ) {
         for i in self.cells(lo, hi) {
-            if self.marks_at[i] == 0 {
-                self.near_marks.push(NearMarks::default());
-                self.marks_at[i] = self.near_marks.len() as u32 - 1;
-            }
-            add(&mut self.near_marks[self.marks_at[i] as usize]);
+            let near = &mut self.near_marks;
+            let which = *at.entry(i).or_insert_with(|| {
+                near.push(NearMarks::default());
+                near.len() as u32 - 1
+            });
+            add(&mut near[which as usize]);
         }
     }
 
@@ -661,17 +675,20 @@ impl Layer {
         };
         zones.par_sort_unstable_by(|a, b| order(&a.numbers(), &b.numbers()));
         fences.par_sort_unstable_by(|a, b| order(&a.numbers(), &b.numbers()));
-        self.marks_at = vec![0; self.nx * self.ny];
+        let mut at = HashMap::new();
         for (i, z) in zones.iter().enumerate() {
             let (lo, hi) = ([-1.0, -1.0], [1.0, 1.0]);
             let (lo, hi) = (offset(z.at, lo, z.radius), offset(z.at, hi, z.radius));
-            self.add_marks(lo, hi, |m| m.zones.push(i as u32));
+            self.add_marks(&mut at, (lo, hi), |m| m.zones.push(i as u32));
         }
         for (i, f) in fences.iter().enumerate() {
             let lo = [f.a[0].min(f.b[0]), f.a[1].min(f.b[1])];
             let hi = [f.a[0].max(f.b[0]), f.a[1].max(f.b[1])];
-            self.add_marks(lo, hi, |m| m.fences.push(i as u32));
+            self.add_marks(&mut at, (lo, hi), |m| m.fences.push(i as u32));
         }
+        let mut at: Vec<(usize, u32)> = at.into_iter().collect();
+        at.par_sort_unstable();
+        self.marks_at = Some(Sparse::of(self.ny * self.row, &at));
         (self.zones, self.fences) = (zones, fences);
     }
 
@@ -992,9 +1009,9 @@ fn shoreline(
     mesh: &Mesh,
     open: &[u8],
     origin: P,
-    nx: usize,
+    row: usize,
     ny: usize,
-) -> (Vec<u32>, Vec<[i32; 4]>) {
+) -> (Sparse<u32>, Vec<[i32; 4]>) {
     let edges: Vec<[i32; 4]> = mesh
         .tris
         .par_iter()
@@ -1019,29 +1036,25 @@ fn shoreline(
     let cells = |s: &[i32; 4]| {
         let (x0, x1) = (cell(s[0].min(s[2]), 0), cell(s[0].max(s[2]), 0));
         let (y0, y1) = (cell(s[1].min(s[3]), 1), cell(s[1].max(s[3]), 1));
-        (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| y * nx + x))
+        (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| y * row + x))
     };
-    let mut start = vec![0u32; nx * ny + 1];
-    for s in &edges {
-        cells(s).for_each(|i| start[i + 1] += 1);
-    }
-    for i in 0..nx * ny {
-        start[i + 1] += start[i];
-    }
-    let mut next = start.clone();
-    let mut sorted = vec![[0; 4]; start[nx * ny] as usize];
-    for s in &edges {
-        for i in cells(s) {
-            sorted[next[i] as usize] = *s;
-            next[i] += 1;
-        }
-    }
+    // By cell, within one as they come.
+    let mut listed: Vec<(u32, u32)> = edges
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(e, s)| cells(s).map(move |i| (i as u32, e as u32)))
+        .collect();
+    listed.par_sort_unstable();
+    let keys: Vec<u32> = listed.par_iter().map(|l| l.0).collect();
+    let mut sorted: Vec<[i32; 4]> = listed.par_iter().map(|l| edges[l.1 as usize]).collect();
+    drop((listed, edges));
+    let start = Sparse::starts(ny * row, &keys);
     // Within a cell what lies together comes together (Z-order), for the
     // bundles' boxes to be small.
     let mut rest = &mut sorted[..];
     let mut cells = vec![];
-    for i in 0..nx * ny {
-        let (cell, after) = rest.split_at_mut((start[i + 1] - start[i]) as usize);
+    for same in keys.chunk_by(|a, b| a == b) {
+        let (cell, after) = rest.split_at_mut(same.len());
         if cell.len() > BUNDLE {
             cells.push(cell);
         }
