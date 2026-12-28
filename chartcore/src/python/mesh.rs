@@ -363,7 +363,9 @@ fn mesh_make_ready(
 ///
 /// Returns a dict: `ways`, each a dict of `waypoints`, `worth_m` (its
 /// length and some of what makes the water unpleasant: what the ways are
-/// ranked by),
+/// ranked by), `better` and `worse` (what it is better at than the first, and
+/// the first than it: `less_shallow`, `less_traffic`, `less_caution`,
+/// `better_surveyed`, `shorter`),
 /// `relaxed` (it had to consider water that only may be deep enough),
 /// `start_snap_m`, `end_snap_m` — or, without a route, `no_route`: `"not_connected"` or `"blocked"`, and
 /// `elsewhere`: there may be one by squares that are not open. `ValueError` with
@@ -504,10 +506,14 @@ fn mesh_route<'py>(
     d.set_item("gates", (gates[0].map(lonlat), gates[1].map(lonlat)))?;
     match found {
         Ok(found) => {
+            // None were asked for when the mesh is only made ready.
+            let best = found.first().map(|r| r.water).unwrap_or_default();
             let ways = found
                 .into_iter()
                 .map(|r| {
                     let way = PyDict::new(py);
+                    way.set_item("better", mesh::better_at(&r.water, &best))?;
+                    way.set_item("worse", mesh::better_at(&best, &r.water))?;
                     let waypoints: Vec<_> = r.points.into_iter().map(lonlat).collect();
                     way.set_item("waypoints", waypoints)?;
                     way.set_item("worth_m", r.worth_m)?;

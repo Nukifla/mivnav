@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import chartcore
@@ -132,6 +132,10 @@ class MeshRoute:
     end_far: bool = False
     #: Why, when one is.
     no_way: NoWay | None = None
+    #: What it is better at than the best way, and the best than it:
+    #: ``chartcore.mesh_route``.
+    better: list[str] = field(default_factory=list)
+    worse: list[str] = field(default_factory=list)
 
 
 class Progress:
@@ -989,6 +993,8 @@ def _on_the_map(
             end_snap_m=end_m,
             start_far=start_m > snap_m,
             end_far=end_m > snap_m,
+            better=way["better"],
+            worse=way["worse"],
         )
         return route, line.failing, line.hits
 

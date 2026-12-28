@@ -23,6 +23,9 @@ export interface CheckReason {
   at: GeoPoint;
 }
 
+/** What one way is better at than another. */
+export type WayGain = "less_shallow" | "less_traffic" | "less_caution" | "better_surveyed" | "shorter";
+
 export interface PlannedWay {
   waypoints: GeoPoint[];
   distanceNm: number;
@@ -32,6 +35,10 @@ export interface PlannedWay {
   checkManuallyLegs: boolean[];
   /** Why, of each kind the worst per leg. Not in a `live` answer. */
   checkReasons: CheckReason[];
+  /** What it is better at than the best way, the most telling first, and what
+   * the best way is better at than it. Not on the best way itself. */
+  better?: WayGain[];
+  worse?: WayGain[];
 }
 
 export interface PlanResult {
@@ -289,13 +296,16 @@ export async function askRouter(
   const plan = planFromWire(body);
   const no = body.no_way;
   return {
-    ways: [plan, ...plan.alternatives].map(({ waypoints, distanceNm, approximateLegs, checkManuallyLegs, checkReasons }) => ({
-      waypoints,
-      distanceNm,
-      approximateLegs,
-      checkManuallyLegs,
-      checkReasons,
-    })),
+    ways: [
+      {
+        waypoints: plan.waypoints,
+        distanceNm: plan.distanceNm,
+        approximateLegs: plan.approximateLegs,
+        checkManuallyLegs: plan.checkManuallyLegs,
+        checkReasons: plan.checkReasons,
+      },
+      ...plan.alternatives,
+    ],
     warnings: plan.warnings,
     noWay: no
       ? {
@@ -380,6 +390,8 @@ interface WirePlan {
     approximate_legs: boolean[];
     check_manually_legs?: boolean[];
     check_reasons?: WireReason[];
+    better?: WayGain[];
+    worse?: WayGain[];
   }[];
   debug_legs:
     | {
@@ -465,6 +477,8 @@ function planFromWire(body: WirePlan): PlanResult {
       approximateLegs: way.approximate_legs,
       checkManuallyLegs: way.check_manually_legs ?? [],
       checkReasons: toReasons(way.check_reasons),
+      better: way.better ?? [],
+      worse: way.worse ?? [],
     })),
     debugLegs: body.debug_legs?.map((leg) => ({
       bbox: leg.bbox,

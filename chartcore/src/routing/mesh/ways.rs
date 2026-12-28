@@ -16,9 +16,11 @@ use rayon::prelude::*;
 
 use super::band::{self, Bend};
 use super::closer::{legs, look_closer};
-use super::layer::{LayerParams, GENTLE};
+use super::layer::{Kind, LayerParams, GENTLE};
 use super::rivals::{beat_rivals, branch};
-use super::search::{nearest_on, solve_near, End, IdHasher, MeshRoute, NoRoute, Reach, Search};
+use super::search::{
+    nearest_on, solve_near, End, Found, IdHasher, MeshRoute, NoRoute, Reach, Search,
+};
 use super::store::OpenMesh;
 use super::trip::{leaving, Tree, Trip, Trunk};
 use super::{dist, length, lerp, metres_per_unit, NONE, P};
@@ -29,6 +31,18 @@ const DEARER: f64 = 2.0;
 /// and shorter.
 const CLOSE: f64 = 1.1;
 const CLOSE_SHORTER: f64 = 1.25;
+/// … or this close when it is better at something ([`better_at`]).
+const FAIR: f64 = 1.35;
+const FAIR_SHORTER: f64 = 1.5;
+/// To be better at something a way has at least so many metres less of it,
+/// and this part less.
+const LESS_M: f64 = 300.0;
+const LESS: f64 = 0.25;
+/// Shorter: by this part.
+const SHORTER: f64 = 0.03;
+/// What a metre of water shallower than is preferred counts, where one of
+/// water to be avoided counts 1.
+const SHALLOWISH: f64 = 0.3;
 /// It must run farther from the other than `APART` of the other's length for
 /// at least `OWN` of that length, and over `DIVIDED` of that stretch have
 /// something in between one cannot sail through.
@@ -100,18 +114,58 @@ pub fn find_ways(
     })
 }
 
+/// How much of a way runs through what kind of water, metres.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Water {
+    pub long: f64,
+    pub shallow: f64,
+    pub lanes: f64,
+    pub caution: f64,
+    pub survey: f64,
+}
+
+/// What `a` is better at than `b`, the most telling first: `less_shallow`,
+/// `less_traffic`, `less_caution`, `better_surveyed`, `shorter`.
+pub fn better_at(a: &Water, b: &Water) -> Vec<&'static str> {
+    let less = |a: f64, b: f64| b - a >= LESS_M && a <= b * (1.0 - LESS);
+    [
+        ("less_shallow", less(a.shallow, b.shallow)),
+        ("less_traffic", less(a.lanes, b.lanes)),
+        ("less_caution", less(a.caution, b.caution)),
+        ("better_surveyed", less(a.survey, b.survey)),
+        ("shorter", a.long <= b.long * (1.0 - SHORTER)),
+    ]
+    .into_iter()
+    .filter_map(|(what, is)| is.then_some(what))
+    .collect()
+}
+
 /// Of `ways`, best first, keep the best and up to `max` in all that are close
 /// to it. With more than that the shorter ones go first: they say more.
-/// `size`: length and worth. `slack`: how rough the worth is.
-fn keep_useful<T>(ways: &mut Vec<T>, size: impl Fn(&T) -> (f64, f64), slack: f64, max: usize) {
-    let Some((long, best)) = ways.first().map(&size) else {
+/// `size`: length and worth. `slack`: how rough the worth is. `better`: is a
+/// way better than the best at something?
+fn keep_useful<T>(
+    ways: &mut Vec<T>,
+    size: impl Fn(&T) -> (f64, f64),
+    better: impl Fn(&T, &T) -> bool,
+    slack: f64,
+    max: usize,
+) {
+    if ways.is_empty() {
         return;
-    };
+    }
+    let first = ways.remove(0);
+    let (long, best) = size(&first);
     ways.retain(|w| {
         let (l, worth) = size(w);
-        let close = if l < long { CLOSE_SHORTER } else { CLOSE };
-        worth <= best * close * slack
+        let (close, fair) = match l < long {
+            true => (CLOSE_SHORTER, FAIR_SHORTER),
+            false => (CLOSE, FAIR),
+        };
+        let within = |times: f64| worth <= best * times * slack;
+        within(close) || within(fair) && better(w, &first)
     });
+    ways.insert(0, first);
     // Stable: each kind stays best first.
     ways[1..].sort_by_key(|w| size(w).0 >= long);
     ways.truncate(max);
@@ -128,7 +182,32 @@ pub(super) fn worth(search: &Search, line: &[Bend]) -> f64 {
         .sum()
 }
 
-/// The same for a way the network prices at `cost`, shoals and marks included.
+fn water(search: &Search, line: &[Bend]) -> Water {
+    // A walk's prices start at 1 a metre.
+    let metres = |of: &dyn Fn(&Kind) -> f64| -> f64 {
+        let price = |t| 1.0 + of(&search.layer.kind(t));
+        line.windows(2)
+            .filter_map(|l| {
+                let walk = search.glide_by(l[0].at, l[0].tri, l[1].at, f64::MAX, price)?;
+                Some(walk.0 - dist(l[0].at, l[1].at))
+            })
+            .sum::<f64>()
+            .max(0.0)
+    };
+    let part = |is: bool| f64::from(u8::from(is));
+    Water {
+        long: line.windows(2).map(|l| dist(l[0].at, l[1].at)).sum(),
+        shallow: metres(&|k| match k.shallow {
+            true => 1.0,
+            false => SHALLOWISH * part(k.shallowish),
+        }),
+        lanes: metres(&|k| part(k.lane)),
+        caution: metres(&|k| part(k.caution)),
+        survey: metres(&|k| part(k.poor_survey)),
+    }
+}
+
+/// The same as [`worth`] for a way the network prices at `cost`, shoals and marks included.
 fn roughly_worth(long: f64, cost: f64) -> f64 {
     long + GENTLE * (cost - long).max(0.0)
 }
@@ -139,6 +218,7 @@ struct Laid {
     long: f64,
     /// What it is compared with other ways by, metres.
     worth: f64,
+    water: Water,
 }
 
 impl Laid {
@@ -152,6 +232,7 @@ impl Laid {
         let long: f64 = line.windows(2).map(|l| dist(l[0].at, l[1].at)).sum();
         (cost < band::BROKEN).then(|| Laid {
             worth: worth(search, &line),
+            water: water(search, &line),
             line,
             cost,
             long,
@@ -168,7 +249,7 @@ impl Laid {
     }
 }
 
-fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<(Vec<P>, f64)> {
+fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<Found> {
     let trip = Trip::new(search);
     let board = Board {
         ways: Mutex::new(vec![]),
@@ -238,14 +319,15 @@ fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<
     }
     let mut out: Vec<Laid> = out.into_iter().map(|o| o.0).collect();
     out.sort_by(|a, b| a.worth.total_cmp(&b.worth));
-    keep_useful(&mut out, |l| (l.long, l.worth), 1.0, max);
+    let better = |a: &Laid, b: &Laid| !better_at(&a.water, &b.water).is_empty();
+    keep_useful(&mut out, |l| (l.long, l.worth), better, 1.0, max);
     board.change(|ways| *ways = out.iter().map(Laid::points).collect());
     let mut out: Vec<Laid> = out
         .into_par_iter()
         .filter_map(|l| Laid::of(search, look_closer(&trip, l.line, &seen)))
         .collect();
     out.sort_by(|a, b| a.worth.total_cmp(&b.worth));
-    let way = |l: &Laid| (l.points(), l.worth);
+    let way = |l: &Laid| (l.points(), l.worth, l.water);
     out.iter().map(way).collect()
 }
 
@@ -322,7 +404,8 @@ fn others(trip: &Trip, out: &Tree, back: &Tree, trunk: &Trunk) -> Vec<Vec<u32>> 
         }
     }
     ways.sort_by(|a, b| a.0 .1.total_cmp(&b.0 .1));
-    keep_useful(&mut ways, |w| w.0, ROUGH, LAID_OUT + 1);
+    // What it is better at shows once it is laid out.
+    keep_useful(&mut ways, |w| w.0, |_, _| true, ROUGH, LAID_OUT + 1);
     ways.retain(|w| w.1 != path);
     ways.into_iter().map(|w| w.1).collect()
 }

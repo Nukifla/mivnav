@@ -563,6 +563,7 @@ def test_another_way_that_is_close_comes_along(client: TestClient, monkeypatch) 
     assert legs == len(plan["waypoints"])  # one bend more than the best
     assert len(other["approximate_legs"]) == len(other["check_manually_legs"]) == legs
     assert other["distance_nm"] > plan["distance_nm"]
+    assert "shorter" not in other["better"] and "worse" in other
     assert asked == [[]]
 
 

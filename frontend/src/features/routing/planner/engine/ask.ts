@@ -45,13 +45,18 @@ function stillAWay(kind: NoWayKind, { points, approximate }: PlanWay): boolean {
 }
 
 export function answerFrom(r: RouterAnswer): Answer {
-  const [best, ...others] = r.ways.map((w) => wayOf(w.waypoints, w.approximateLegs, w.checkManuallyLegs, w.checkReasons));
+  const [best, ...others] = r.ways.map((w) => ({
+    ...wayOf(w.waypoints, w.approximateLegs, w.checkManuallyLegs, w.checkReasons),
+    ...(w.better?.length ? { gains: w.better } : {}),
+  }));
   const nothing = best!.approximate.length > 0 && best!.approximate.every(Boolean);
   if (nothing || (r.noWay && !stillAWay(r.noWay.kind, best!))) {
     return { state: "none", ways: [best!], noWay: r.noWay ?? { kind: "no_way" } };
   }
-  const other = others.find((w) => wayIsOther(best!, w));
-  return { state: "ok", ways: other ? [best!, other] : [best!] };
+  const i = others.findIndex((w) => wayIsOther(best!, w));
+  if (i < 0) return { state: "ok", ways: [best!] };
+  const gains = r.ways[i + 1]!.worse;
+  return { state: "ok", ways: [gains?.length ? { ...best!, gains } : best!, others[i]!] };
 }
 
 /** Only a full plan looks for the water nearest to a place on land. */

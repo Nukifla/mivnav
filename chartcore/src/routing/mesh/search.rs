@@ -14,11 +14,15 @@ use rayon::prelude::*;
 
 use super::layer::{Layer, LayerParams};
 use super::store::OpenMesh;
+use super::ways::Water;
 use super::{cross, dist, lerp, metres_per_unit, Exit, FLAG_CHARTED, NONE, P};
 
 /// Edge points are at most this far apart, up to [`MAX_EDGE_POINTS`].
 const EDGE_POINT_M: f64 = 120.0;
 const MAX_EDGE_POINTS: f64 = 5.0;
+/// A way as it is found: its points, its worth, the water it runs through.
+pub(super) type Found = (Vec<P>, f64, Water);
+
 /// A route in world units. Not yet checked against the charts.
 #[derive(Clone, Debug)]
 pub struct MeshRoute {
@@ -26,6 +30,7 @@ pub struct MeshRoute {
     /// Its length and some of what makes the water unpleasant, in metres:
     /// what ways are compared by ([`Layer::tri_worth`]).
     pub worth_m: f64,
+    pub water: Water,
     /// Goes through water that only MAY be deep enough (or tried to).
     pub relaxed: bool,
     /// Metres each end was moved to usable water.
@@ -101,7 +106,7 @@ pub(super) fn solve_near(
     [from, to]: [P; 2],
     reach: Reach,
     avoid: &[P],
-    solve: impl Fn(&Search, &(End, End)) -> Vec<(Vec<P>, f64)>,
+    solve: impl Fn(&Search, &(End, End)) -> Vec<Found>,
 ) -> Result<Vec<MeshRoute>, NoRoute> {
     let banned = |layer: &Layer| {
         let at = |p: &P| {
@@ -190,13 +195,14 @@ fn strict_first(
     to: P,
     moves: Moves,
     banned: impl Fn(&Layer) -> Ids,
-    solve: impl Fn(&Search, &(End, End)) -> Vec<(Vec<P>, f64)>,
+    solve: impl Fn(&Search, &(End, End)) -> Vec<Found>,
 ) -> Result<Vec<MeshRoute>, NoRoute> {
     let layer = |relaxed| mesh.layer(&LayerParams { relaxed, ..*params });
-    let done = |lines: Vec<(Vec<P>, f64)>, relaxed, ends: &(End, End)| {
-        let route = |(points, worth_m)| MeshRoute {
+    let done = |lines: Vec<Found>, relaxed, ends: &(End, End)| {
+        let route = |(points, worth_m, water)| MeshRoute {
             points,
             worth_m,
+            water,
             relaxed,
             start_moved_m: ends.0.moved_m,
             end_moved_m: ends.1.moved_m,

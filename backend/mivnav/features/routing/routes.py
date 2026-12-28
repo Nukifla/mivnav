@@ -268,6 +268,10 @@ class CheckReasonInfo(BaseModel):
     at: LatLon
 
 
+#: What one way is better at than another.
+WayGain = Literal["less_shallow", "less_traffic", "less_caution", "better_surveyed", "shorter"]
+
+
 class PlanAlternative(BaseModel):
     """Another way there, different in kind and close to the best. Its
     fields mean what :class:`PlanResponse`'s do."""
@@ -278,6 +282,10 @@ class PlanAlternative(BaseModel):
     approximate_legs: list[bool]
     check_manually_legs: list[bool]
     check_reasons: list[CheckReasonInfo] = Field(default_factory=list)
+    #: What it is better at than the best way, the most telling first …
+    better: list[WayGain] = Field(default_factory=list)
+    #: … and what the best way is better at than it.
+    worse: list[WayGain] = Field(default_factory=list)
 
 
 class NoWayInfo(BaseModel):
@@ -1571,7 +1579,7 @@ def _plan_via_mesh(
     )
     return PlanResponse(
         **_mesh_answer(a, b, best),
-        alternatives=[PlanAlternative(**_mesh_answer(a, b, r)) for r in others],
+        alternatives=[PlanAlternative(**_mesh_answer(a, b, r), better=r.better, worse=r.worse) for r in others],
         engine=ENGINE_MESH,
         no_way=_no_way_info(best.no_way, draft_m, cfg),
     )

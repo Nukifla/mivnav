@@ -4,7 +4,7 @@
 import type { Accessor } from "solid-js";
 import type { GeoPoint } from "../../../core/chrome/geo";
 import type { Route } from "../../../core/routes";
-import type { CheckReason } from "../routing";
+import type { CheckReason, WayGain } from "../routing";
 
 /** A place as picked from the list, the chart or a saved route. */
 export interface Place extends GeoPoint {
@@ -39,6 +39,8 @@ export interface PlanWay {
   /** What the chart says there; `leg` is the piece. Comes a moment after
    * `checkManually`, and may stay away. */
   readonly reasons?: readonly CheckReason[];
+  /** What it is better at than the leg's other way, the most telling first. */
+  readonly gains?: readonly WayGain[];
 }
 
 /** Why there is no way, in words, with the numbers and the spot when known. */

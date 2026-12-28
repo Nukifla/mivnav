@@ -796,6 +796,31 @@ fn an_island_can_be_passed_on_either_side() {
 }
 
 #[test]
+fn a_fairly_longer_way_is_given_when_it_is_better_at_something() {
+    // Round the north is a sixth longer.
+    let land = || area("LNDARE", 0.0, 400.0, 1000.0, &[]);
+    let found = ways(&meshed(&sea(vec![land()])), &[], 3).expect("ways");
+    assert_eq!(found.len(), 1, "longer, and nothing for it");
+
+    let shallow = [
+        ("drval1", AttrValue::Float(3.5)),
+        ("drval2", AttrValue::Float(4.0)),
+    ];
+    // All the water south of it.
+    let south = [-1100.0, -2200.0, -2600.0].map(|n| area("DEPARE", 0.0, n, 550.0, &shallow));
+    let all = [land()].into_iter().chain(south).collect();
+    let found = ways(&meshed(&sea(all)), &[], 3).expect("ways");
+    assert_eq!(found.len(), 2);
+    let shallow = found.iter().position(|w| w.water.shallow > 1000.0);
+    let (over, round) = match shallow.expect("one crosses the shallows") {
+        0 => (&found[0], &found[1]),
+        _ => (&found[1], &found[0]),
+    };
+    assert_eq!(better_at(&round.water, &over.water), ["less_shallow"]);
+    assert_eq!(better_at(&over.water, &round.water), ["shorter"]);
+}
+
+#[test]
 fn an_end_on_land_moves_to_the_nearest_water_that_leads_there() {
     // Land with a deep lake in it, nearer to the end than the sea is.
     let cell = sea(vec![

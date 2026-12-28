@@ -33,6 +33,7 @@ export const reversedWay = (w: PlanWay): PlanWay => ({
   nm: w.nm,
   approximate: [...w.approximate].reverse(),
   checkManually: [...w.checkManually].reverse(),
+  ...(w.gains ? { gains: w.gains } : {}),
   ...(w.reasons ? { reasons: w.reasons.map((r) => ({ ...r, leg: w.points.length - 2 - r.leg })) } : {}),
 });
 

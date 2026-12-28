@@ -3639,6 +3639,8 @@ export interface components {
         PlanAlternative: {
             /** Approximate Legs */
             approximate_legs: boolean[];
+            /** Better */
+            better?: ("less_shallow" | "less_traffic" | "less_caution" | "better_surveyed" | "shorter")[];
             /** Check Manually Legs */
             check_manually_legs: boolean[];
             /** Check Reasons */
@@ -3649,6 +3651,8 @@ export interface components {
             warnings: string[];
             /** Waypoints */
             waypoints: components["schemas"]["LatLon"][];
+            /** Worse */
+            worse?: ("less_shallow" | "less_traffic" | "less_caution" | "better_surveyed" | "shorter")[];
         };
         /** PlanRequest */
         PlanRequest: {

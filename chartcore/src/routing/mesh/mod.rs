@@ -71,7 +71,7 @@ pub use check::{LegCheck, Reason, RouteCheck, What};
 pub use extract::{extract, extract_square, MeshInput};
 pub use layer::{Layer, LayerParams, Weights};
 pub use search::{may_lead_out, MeshRoute, NoRoute, Reach};
-pub use ways::{find_ways, Sketch};
+pub use ways::{better_at, find_ways, Sketch, Water};
 
 /// A point in world units.
 pub type P = [f64; 2];

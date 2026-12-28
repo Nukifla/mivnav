@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { GeoPoint } from "../../../../core/chrome/geo";
 import { PlanError, type NoWayKind, type RouterAnswer, type RouterQuestion, type WaySoFar } from "../../routing";
+import { otherWayText } from "../parts/format";
 import { answerFrom, createAsker, type Answer, type AskerDeps, type DragSource, type Question } from "./ask";
 
 const q = (n: number): Question => ({ from: { lng: 0, lat: 0 }, to: { lng: n, lat: 0 }, boat: 0 });
@@ -11,6 +12,25 @@ const answer = (to: GeoPoint, extra: Partial<RouterAnswer> = {}): RouterAnswer =
   ...extra,
 });
 const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+test("both ways say what they are better at than the one shown beside them", () => {
+  const way = (north: number, more = {}) => ({
+    waypoints: [{ lng: 0, lat: 0 }, { lng: 0.5, lat: north }, { lng: 1, lat: 0 }],
+    distanceNm: 1,
+    approximateLegs: [false, false],
+    checkManuallyLegs: [],
+    checkReasons: [],
+    ...more,
+  });
+  const ways = [
+    way(0),
+    way(0.001, { better: ["less_caution"], worse: ["less_traffic"] }), // hardly another way
+    way(0.5, { better: ["less_shallow"], worse: ["shorter"] }),
+  ];
+  const a = answerFrom(answer({ lng: 1, lat: 0 }, { ways }));
+  expect(a.ways.map((w) => w.gains)).toEqual([["shorter"], ["less_shallow"]]);
+  expect(a.ways.map(otherWayText)).toEqual(["60.0 nm\nshorter", expect.stringMatching(/ nm\nless shallow$/)]);
+});
 
 /** A router that answers when told to. */
 function router(deps: Partial<AskerDeps> = {}) {

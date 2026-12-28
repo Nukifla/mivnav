@@ -11,7 +11,7 @@ import { lazyImage } from "../../../../core/map/lazyImages";
 import { TEXT_FONT } from "../../../../core/style/expr";
 import type { GeoPoint } from "../../../../core/chrome/geo";
 import type { PlannerCtx } from "../ctx";
-import { clock, nm1 } from "../parts/format";
+import { clock, otherWayText } from "../parts/format";
 import { isDark } from "../parts/sun";
 import {
   collection,
@@ -164,7 +164,7 @@ function layers(c: Colors): Spec[] {
       type: "symbol",
       source: NOTES,
       filter: is("kind", "way-nm"),
-      layout: { ...label, "text-field": ["get", "text"], "text-size": 13, "text-variable-anchor": ["left", "right"], "text-radial-offset": 0.8 },
+      layout: { ...label, "text-field": ["get", "text"], "text-size": 13, "text-max-width": 16, "text-justify": "auto", "text-variable-anchor": ["left", "right"], "text-radial-offset": 0.8 },
       paint: text,
     },
     {
@@ -371,7 +371,7 @@ export function createPlanOverlay(ctx: PlannerCtx, over: Accessor<number | null>
       const way = l.ways[1 - l.chosen]!;
       const spots = spotsOf(way, l.ways[l.chosen]!);
       const best = spots.find((s) => seen(s.at));
-      return best && best.d * v.k > 30 ? [{ at: best.at, nm: way.nm }] : [];
+      return best && best.d * v.k > 30 ? [{ at: best.at, way }] : [];
     });
     // Stops the hours keep clear of: about their own size on screen.
     const clear = 11 / pxPerNm;
@@ -389,7 +389,7 @@ export function createPlanOverlay(ctx: PlannerCtx, over: Accessor<number | null>
               });
             })
           : []),
-        ...ways.map((w) => point(w.at, { kind: "way-nm", text: nm1(w.nm) })),
+        ...ways.map((w) => point(w.at, { kind: "way-nm", text: otherWayText(w.way) })),
       ]),
     );
   };

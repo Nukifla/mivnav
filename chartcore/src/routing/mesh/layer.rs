@@ -210,6 +210,15 @@ fn offset(a: P, dir: P, k: f64) -> P {
     [a[0] + dir[0] * k, a[1] + dir[1] * k]
 }
 
+/// What sort of water a triangle is.
+pub(super) struct Kind {
+    pub shallow: bool,
+    pub shallowish: bool,
+    pub lane: bool,
+    pub caution: bool,
+    pub poor_survey: bool,
+}
+
 impl Layer {
     pub fn new(mesh: Arc<Mesh>, params: LayerParams) -> Layer {
         let mut layer = Layer::bare(mesh, params);
@@ -502,6 +511,20 @@ impl Layer {
     pub(super) fn tri_worth(&self, t: u32) -> f64 {
         let (dull, against) = self.dislikes(t);
         1.0 + GENTLE * dull + against
+    }
+
+    /// What sort of water it is, as [`Self::dislikes`] sees it but whatever
+    /// the weights.
+    pub(super) fn kind(&self, t: u32) -> Kind {
+        let tr = &self.mesh.tris[t as usize];
+        let sure = self.params.required_dm + SURVEY_SPARE_DM..UNKNOWN_DM;
+        Kind {
+            shallow: tr.lo < self.params.avoid_dm,
+            shallowish: tr.lo < self.params.prefer_dm,
+            lane: tr.flags & FLAG_TSS != 0,
+            caution: tr.flags & (FLAG_CAUTION | FLAG_RESTRICTED | FLAG_ATBA) != 0,
+            poor_survey: tr.flags & FLAG_SURVEY != 0 && !sure.contains(&tr.lo),
+        }
     }
 
     /// What speaks against a metre inside a triangle: that it is less pleasant

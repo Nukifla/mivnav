@@ -17,7 +17,11 @@ import { Menu, Popup, type MenuEntry } from "../../../../core/shell/pc/Popup";
 import "../../../../core/shell/pc/pc.css";
 import type { PlannerCtx } from "../ctx";
 import type { ChartMenu } from "../ui";
+import type { PlanWay } from "../types";
+import { gainsText } from "./format";
 import { openSearch, takePoint } from "./pick";
+
+const otherWay = (way: PlanWay): string => ["Other way", gainsText(way)].filter(Boolean).join(": ");
 import "./parts.css";
 
 export interface MenuContent {
@@ -57,7 +61,7 @@ export function menuContent(ctx: PlannerCtx, m: ChartMenu): MenuContent {
         straight
           ? { label: "Make it automatic", icon: icon(Route), run: () => planner.setMode(hit.leg, "auto") }
           : { label: "Make it straight", icon: icon(Slash), run: () => planner.setMode(hit.leg, "straight") },
-        leg.ways.length > 1 && { label: "Other way", icon: icon(ArrowUpDown), run: () => planner.chooseWay(hit.leg, 1 - leg.chosen) },
+        leg.ways.length > 1 && { label: otherWay(leg.ways[1 - leg.chosen]!), icon: icon(ArrowUpDown), run: () => planner.chooseWay(hit.leg, 1 - leg.chosen) },
         { label: "Add stop here", icon: icon(Plus), run: () => void planner.addStop({ ...hit.at, name: "" }, hit.leg + 1) },
       ],
     };
