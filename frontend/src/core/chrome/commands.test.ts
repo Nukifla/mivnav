@@ -199,7 +199,7 @@ describe("buildCommands", () => {
   }
 
   test("a theme command sets the colours, and Satellite the imagery", () => {
-    const h = harness({ palette: "day" });
+    const h = harness({ palette: "modern-paper-2" });
     invoke(buildCommands(h.deps), "palette-night");
     expect(h.settings().palette).toBe("modern-paper-2-night-red");
     invoke(buildCommands(h.deps), "palette-dusk");

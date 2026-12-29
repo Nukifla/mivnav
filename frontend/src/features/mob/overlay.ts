@@ -9,7 +9,7 @@ import type { Accessor } from "solid-js";
 import type { GeoPoint } from "../../core/chrome/geo";
 import { addLayer } from "../../core/layers/addLayer";
 import { Z, type Overlay } from "../../core/layers/overlay";
-import { ANCHOR_ALARM, overlayColors, type Palette } from "../../core/style/colors";
+import { ANCHOR_ALARM, DAY, overlayColors, type Palette } from "../../core/style/colors";
 import { TEXT_FONT } from "../../core/style/expr";
 
 const SOURCE = "mob";
@@ -97,7 +97,7 @@ function ensureMobLayers(map: MLMap): void {
     paint: {
       "circle-radius": 6,
       "circle-color": RED,
-      "circle-stroke-color": overlayColors("day").markerHalo,
+      "circle-stroke-color": overlayColors(DAY).markerHalo,
       "circle-stroke-width": 2,
     },
   });
@@ -115,7 +115,7 @@ function ensureMobLayers(map: MLMap): void {
       "text-allow-overlap": true,
       "text-ignore-placement": true,
     },
-    paint: { "text-color": RED, "text-halo-color": overlayColors("day").markerHalo, "text-halo-width": 2 },
+    paint: { "text-color": RED, "text-halo-color": overlayColors(DAY).markerHalo, "text-halo-width": 2 },
   });
 }
 

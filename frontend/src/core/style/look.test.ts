@@ -40,7 +40,7 @@ describe("withFixedLayers", () => {
       const s = withFixedLayers({ ...DEFAULT_SETTINGS, palette: t.palette, showSatellite: true });
       expect(s.showSatellite).toBe(t.palette === "modern-paper-2");
     }
-    expect(withFixedLayers({ ...DEFAULT_SETTINGS, palette: "vintage", showSatellite: true }).showSatellite).toBe(false);
+    expect(withFixedLayers({ ...DEFAULT_SETTINGS, palette: "mine" as never, showSatellite: true }).showSatellite).toBe(false);
   });
 });
 
@@ -53,8 +53,8 @@ describe("themes", () => {
     expect(themePatch("day")).toEqual({ palette: "modern-paper-2", showSatellite: false });
   });
 
-  test("another theme from Settings is none of them", () => {
-    expect(themeOf({ palette: "vintage", showSatellite: false })).toBe("");
+  test("a theme the user added is none of them", () => {
+    expect(themeOf({ palette: "mine" as never, showSatellite: false })).toBe("");
   });
 });
 

@@ -95,8 +95,8 @@ const PREPARED = prepareNotices(MAP as unknown as NoticesMap, noticesFilterOf(DE
 describe("install", () => {
   test("ensure is idempotent: one source, each layer once, bottom → top", () => {
     const f = fakeMap();
-    ensureNoticesLayers(f.map, "day");
-    ensureNoticesLayers(f.map, "day");
+    ensureNoticesLayers(f.map, "modern-paper-2");
+    ensureNoticesLayers(f.map, "modern-paper-2");
     expect(f.calls.addSource).toBe(1);
     expect(f.calls.addLayer).toBe(NOTICES_LAYER_IDS.length);
     expect(f.order.map((l) => l.id)).toEqual([...NOTICES_LAYER_IDS]);
@@ -104,7 +104,7 @@ describe("install", () => {
 
   test("every layer is a valid MapLibre layer", () => {
     const f = fakeMap();
-    ensureNoticesLayers(f.map, "night");
+    ensureNoticesLayers(f.map, "modern-paper-2-night-red");
     const errors = validateStyleMin({
       version: 8,
       glyphs: "https://example.invalid/{fontstack}/{range}.pbf",
@@ -116,7 +116,7 @@ describe("install", () => {
 
   test("zoom bands: no point marker below z10, icons from z10, ids z11, vertex labels z13", () => {
     const f = fakeMap();
-    ensureNoticesLayers(f.map, "day");
+    ensureNoticesLayers(f.map, "modern-paper-2");
     const byId = (id: string) => f.order.find((l) => l.id === id)!;
     // Nothing draws a point feature below the icon zoom: no stand-in dots, the
     // outlines carry the zoomed-out view.
@@ -193,18 +193,18 @@ describe("inert when off", () => {
 describe("palette", () => {
   test("a palette switch is a paint/layout swap — no layer added or removed", () => {
     const f = fakeMap();
-    ensureNoticesLayers(f.map, "day");
+    ensureNoticesLayers(f.map, "modern-paper-2");
     const before = { add: f.calls.addLayer, remove: f.calls.removeLayer };
-    applyNoticesPaint(f.map, "night");
+    applyNoticesPaint(f.map, "modern-paper-2-night-red");
     expect(f.calls.addLayer).toBe(before.add);
     expect(f.calls.removeLayer).toBe(before.remove);
-    const night = noticesColors("night");
-    expect(f.calls.paint).toContainEqual([NOTICES_HATCH_LAYER_ID, "fill-pattern", noticeHatch("night")]);
-    expect(f.calls.layout).toContainEqual([NOTICES_ICON_LAYER_ID, "icon-image", noticeIconExpr("night")]);
+    const night = noticesColors("modern-paper-2-night-red");
+    expect(f.calls.paint).toContainEqual([NOTICES_HATCH_LAYER_ID, "fill-pattern", noticeHatch("modern-paper-2-night-red")]);
+    expect(f.calls.layout).toContainEqual([NOTICES_ICON_LAYER_ID, "icon-image", noticeIconExpr("modern-paper-2-night-red")]);
     // The chart-styled lines follow the CHART palette, exactly as the chart does.
-    const chartNight = restrictedBoundaryPaint(paletteColors("night"), NOTICE_BCOL);
+    const chartNight = restrictedBoundaryPaint(paletteColors("modern-paper-2-night-red"), NOTICE_BCOL);
     expect(f.calls.paint).toContainEqual([NOTICES_OUTLINE_LAYER_ID, "line-color", chartNight["line-color"]]);
-    expect(f.calls.paint).toContainEqual([NOTICES_CABLE_LAYER_ID, "line-pattern", linePatternImage("cable", paletteColors("night"), ["literal", "CHMGD"])]);
+    expect(f.calls.paint).toContainEqual([NOTICES_CABLE_LAYER_ID, "line-pattern", linePatternImage("cable", paletteColors("modern-paper-2-night-red"), ["literal", "CHMGD"])]);
   });
 
   test("night is dim: no notices colour is brighter than day's", () => {
@@ -213,8 +213,8 @@ describe("palette", () => {
       const n = parseInt(hex.slice(1, 7), 16);
       return 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255);
     };
-    const day = noticesColors("day");
-    const night = noticesColors("night");
+    const day = noticesColors("modern-paper-2");
+    const night = noticesColors("modern-paper-2-night-red");
     for (const k of ["warning", "firing", "temporary", "preliminary", "permanent"] as const) {
       expect(lum(night[k])).toBeLessThan(lum(day[k]));
       expect(lum(night[k])).toBeLessThan(80);
@@ -223,14 +223,14 @@ describe("palette", () => {
 
   test("paint on a map without the overlay is a no-op", () => {
     const f = fakeMap();
-    expect(() => applyNoticesPaint(f.map, "dusk")).not.toThrow();
+    expect(() => applyNoticesPaint(f.map, "modern-paper-2-night-dim")).not.toThrow();
     expect(f.calls.paint).toEqual([]);
   });
 });
 
 describe("layer filters pick the right features", () => {
   const f = fakeMap();
-  ensureNoticesLayers(f.map, "day");
+  ensureNoticesLayers(f.map, "modern-paper-2");
   const pick = (layerId: string, fc: FeatureCollection = PREPARED, zoom = 12) => {
     const filter = featureFilter(f.order.find((l) => l.id === layerId)!.filter as never);
     return fc.features
@@ -308,9 +308,9 @@ function evalProp(
 
 describe("area portrayal: the chart's own boundary, no wash", () => {
   const f = fakeMap();
-  ensureNoticesLayers(f.map, "day");
+  ensureNoticesLayers(f.map, "modern-paper-2");
   const layer = (id: string) => f.order.find((l) => l.id === id)!;
-  const C = paletteColors("day");
+  const C = paletteColors("modern-paper-2");
 
   test("no band, no wash: the only VISIBLE fill is the firing-today hatch", () => {
     expect(NOTICES_LAYER_IDS as readonly string[]).not.toContain("notices-band");
@@ -384,7 +384,7 @@ describe("area portrayal: the chart's own boundary, no wash", () => {
   });
 
   test("firing today keeps its hatch fill", () => {
-    expect(layer(NOTICES_HATCH_LAYER_ID).paint!["fill-pattern"]).toBe(noticeHatch("day"));
+    expect(layer(NOTICES_HATCH_LAYER_ID).paint!["fill-pattern"]).toBe(noticeHatch("modern-paper-2"));
   });
 
   test("smaller areas sort above larger ones (line/fill sort key = −area)", () => {
@@ -403,7 +403,7 @@ describe("area portrayal: the chart's own boundary, no wash", () => {
 
 describe("icon density", () => {
   const f = fakeMap();
-  ensureNoticesLayers(f.map, "day");
+  ensureNoticesLayers(f.map, "modern-paper-2");
   const layer = (id: string) => f.order.find((l) => l.id === id)!;
 
   test("warnings never drop; everything else yields, firing first", () => {
@@ -520,9 +520,9 @@ describe("selected-notice highlight", () => {
     const ov = createNoticesOverlay({ enabled: () => false, features: () => PREPARED, highlight: () => selected });
     ov.ensure(f.map, ctxWith());
     ov.update(f.map, ctxWith());
-    ov.paint(f.map, ctxWith({ palette: "night" }));
-    expect(f.calls.paint).toContainEqual([NOTICES_HIGHLIGHT_FILL_LAYER_ID, "fill-color", highlightMagenta("night")]);
-    expect(f.calls.paint).toContainEqual(["notices-hl-line", "line-color", highlightMagenta("night")]);
+    ov.paint(f.map, ctxWith({ palette: "modern-paper-2-night-red" }));
+    expect(f.calls.paint).toContainEqual([NOTICES_HIGHLIGHT_FILL_LAYER_ID, "fill-color", highlightMagenta("modern-paper-2-night-red")]);
+    expect(f.calls.paint).toContainEqual(["notices-hl-line", "line-color", highlightMagenta("modern-paper-2-night-red")]);
   });
 
   test("with the overlay on, the highlight sits above every overlay layer", () => {

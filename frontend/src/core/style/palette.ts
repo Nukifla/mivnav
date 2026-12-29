@@ -4,17 +4,14 @@
 
 import { createEffect } from "solid-js";
 import { rememberSplashColors } from "../splash";
-import { PALETTES, type Palette } from "./colors";
+import { DAY, PALETTES, type Palette } from "./colors";
 
-/**
- * `day` removes the attribute rather than setting it, since an unattributed
- * root already resolves to the `@theme static` block in index.css.
- */
+/** Until this runs, and without a server, the `@theme static` block in index.css
+ * (Day) applies. */
 export function applyPalette(palette: () => Palette): void {
   createEffect(() => {
     const root = document.documentElement;
-    if (palette() === "day") delete root.dataset.palette;
-    else root.dataset.palette = palette();
+    root.dataset.palette = palette();
     // Next boot's splash paints in this palette (core/splash.ts).
     rememberSplashColors();
   });
@@ -26,5 +23,5 @@ export function applyPalette(palette: () => Palette): void {
  */
 export function currentPalette(): Palette {
   const attr = document.documentElement.dataset.palette;
-  return (PALETTES as readonly string[]).includes(attr ?? "") ? (attr as Palette) : "day";
+  return (PALETTES as readonly string[]).includes(attr ?? "") ? (attr as Palette) : DAY;
 }

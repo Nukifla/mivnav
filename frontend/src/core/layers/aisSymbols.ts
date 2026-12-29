@@ -1012,7 +1012,7 @@ function stationFeatures(v: Vessel, symbol: StationSymbol, settings: ChartSettin
               textColor: ui,
               haloColor: uiHalo,
               // Colour stays per-feature (a selection/risk signal); the width
-              // is the theme's own `textHalo`, so a theme with none (paper2)
+              // is the theme's own `textHalo`, so a theme with none
               // gets 0 here.
               haloWidth: glow["text-halo-width"] ?? 0,
               haloBlur: glow["text-halo-blur"] ?? 0,

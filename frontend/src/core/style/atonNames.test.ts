@@ -11,9 +11,10 @@
 
 import { describe, expect, test } from "bun:test";
 import type { ChartSet } from "../catalog";
-import { PALETTES, themeFonts } from "./colors";
+import { DAY, PALETTES } from "./colors";
 import { TEXT_FONT } from "./expr";
 import { DEFAULT_SETTINGS } from "./settings";
+import { withDay } from "./themes/testThemes";
 
 (globalThis as { location?: unknown }).location = { origin: "http://localhost" };
 const { buildStyle } = await import("./chartStyle");
@@ -59,14 +60,12 @@ const SHORTHAND_LAYERS = [
 ];
 
 describe("ATON names take the theme italic", () => {
-  test("(a) italic where the theme has one, upright where it does not", () => {
-    const italic = themeFonts("paper2").italic;
-    expect(italic).toBeDefined();
-    expect(themeFonts("day").italic).toBeUndefined();
+  const FONTS = { upright: ["Up"], italic: ["It"] };
 
+  test("(a) italic where the theme has one, upright where it does not", () => {
     for (const id of NAME_LAYERS) {
-      expect(font("paper2", id)).toEqual(italic!);
-      expect(font("day", id)).toEqual(TEXT_FONT);
+      expect(withDay({ fonts: FONTS }, () => font(DAY, id))).toEqual(FONTS.italic);
+      expect(withDay({ fonts: undefined }, () => font(DAY, id))).toEqual(TEXT_FONT);
     }
   });
 
@@ -76,17 +75,14 @@ describe("ATON names take the theme italic", () => {
     }
   });
 
-  test("(b) chart shorthand stays upright TEXT_FONT, even under paper2", () => {
+  test("(b) chart shorthand stays upright TEXT_FONT, whatever the theme's italic", () => {
     for (const id of SHORTHAND_LAYERS) {
-      expect(font("paper2", id)).toEqual(TEXT_FONT);
-      expect(font("day", id)).toEqual(TEXT_FONT);
+      expect(withDay({ fonts: FONTS }, () => font(DAY, id))).toEqual(TEXT_FONT);
     }
   });
 
   test("(c) LNDMRK's name takes `upright`, never the italic — it is a land feature", () => {
-    const fonts = themeFonts("paper2");
-    expect(font("paper2", "chart-dk-lndmrk-txt")).toEqual(fonts.upright!);
-    expect(font("paper2", "chart-dk-lndmrk-txt")).not.toEqual(fonts.italic!);
-    expect(font("day", "chart-dk-lndmrk-txt")).toEqual(TEXT_FONT);
+    expect(withDay({ fonts: FONTS }, () => font(DAY, "chart-dk-lndmrk-txt"))).toEqual(FONTS.upright);
+    expect(withDay({ fonts: undefined }, () => font(DAY, "chart-dk-lndmrk-txt"))).toEqual(TEXT_FONT);
   });
 });

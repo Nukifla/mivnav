@@ -16,6 +16,7 @@ import { lerpDensity, type Density } from "../../core/chrome/registry";
 import { groupApproximateRuns } from "./runs";
 import { lazyImage } from "../../core/map/lazyImages";
 import {
+  DAY,
   PALETTES,
   ROUTE_OVERLAY_COLORS,
   ROUTE_WARNING,
@@ -357,7 +358,7 @@ export function applyRoutePaint(map: MLMap, { palette, density }: RoutePaint): v
   const setLayout = (id: string, prop: string, value: unknown) => {
     if (map.getLayer(id)) map.setLayoutProperty(id, prop, value);
   };
-  set(ROUTE_FADED_LAYER, "line-color", (THEME_BY_ID[palette] ?? THEME_BY_ID.day)!.chrome["fg-2"]!);
+  set(ROUTE_FADED_LAYER, "line-color", (THEME_BY_ID[palette] ?? THEME_BY_ID[DAY])!.chrome["fg-2"]!);
   set(ROUTE_FADED_LAYER, "line-width", s.line * 1.2);
   set(ROUTE_FADED_LAYER, "line-dasharray", [0.6, 3]);
   set(ROUTE_LINE_LAYER, "line-color", c.route);

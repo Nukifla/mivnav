@@ -14,7 +14,7 @@ import {
   OVERLAY_COLORS,
   PALETTES,
   POI_COLORS,
-  S52_COLORS,
+  DAY,
   S52_PALETTES,
   ICON_COLORS,
   haloPaint,
@@ -30,6 +30,7 @@ import { S52_EDITOR_FIELDS } from "./themes/s52Fields";
 import { clearThemeOverride, setThemeOverrideField } from "./themes/override";
 import { resetThemes, setThemes } from "./themes/source";
 import { THEMES } from "./themes";
+import { withDay } from "./themes/testThemes";
 
 type RGB = [number, number, number];
 
@@ -73,7 +74,7 @@ function dE(a: string, b: string): number {
 
 describe("the tables are parallel", () => {
   test("every palette has every token, and no palette has an extra", () => {
-    const day = Object.keys(S52_PALETTES.day).sort();
+    const day = Object.keys(S52_PALETTES["modern-paper-2"]).sort();
     for (const p of PALETTES) {
       expect(Object.keys(S52_PALETTES[p]).sort()).toEqual(day);
     }
@@ -106,18 +107,11 @@ describe("the tables are parallel", () => {
     // The palette arrives from localStorage and from an opaque profile blob, so
     // an unknown id can reach this function; an undefined table would throw on
     // every colour lookup in the style.
-    expect(paletteColors("bogus" as never)).toBe(S52_PALETTES.day);
-  });
-
-  test("S52_COLORS is still the day table (its consumers are day-only)", () => {
-    // `toEqual`, not `toBe`: both are objects whose contents are refilled in
-    // place when a live theme set lands (`themes/source.ts`), so they are two
-    // distinct objects with the same values.
-    expect(S52_COLORS).toEqual(S52_PALETTES.day);
+    expect(paletteColors("bogus" as never)).toBe(S52_PALETTES["modern-paper-2"]);
   });
 });
 
-describe("day is untouched", () => {
+describe("the generated S-52 day table", () => {
   // Spot checks of the generated table across the ramp, the lines and the
   // lights. Asserted as the channel triple, so a notation change alone doesn't
   // fail.
@@ -134,25 +128,24 @@ describe("day is untouched", () => {
     ["LITYW", [244, 218, 72]],
     ["CHMGD", [197, 69, 195]],
   ] as const)("day.%s", (token, expected) => {
-    expect(parse(S52_PALETTES.day[token as keyof typeof S52_PALETTES.day])).toEqual([...expected]);
+    expect(parse(S52_TABLES.day[token as keyof typeof S52_TABLES.day])).toEqual([...expected]);
   });
 
   test("CANVAS is not generated (it is not an S-52 colour)", () => {
-    expect(parse(S52_PALETTES.day.CANVAS)).toEqual([232, 230, 226]);
     expect(S52_TABLES.day).not.toHaveProperty("CANVAS");
   });
 });
 
 describe("no white slab", () => {
   /**
-   * The brightest entry in each table, measured: day 0.79 (DEPDW, a light
-   * blue), dusk 0.074 and night 0.028 (both SNDG2, a grey sounding). The
+   * The brightest entry in each table, measured: dusk 0.36 (SNDG2, the
+   * soundings), night 0.125 (LITYW, a yellow light); day's sea is 1.0. The
    * thresholds are those numbers with headroom, enough to catch a day value in
    * a dark table.
    */
   test.each([
-    ["dusk", 0.1],
-    ["night", 0.05],
+    ["modern-paper-2-night-dim", 0.4],
+    ["modern-paper-2-night-red", 0.15],
   ] as const)("%s throws no more light than the palette allows", (palette, ceiling) => {
     for (const [token, css] of Object.entries(S52_PALETTES[palette])) {
       expect(luminance(css), `${palette}.${token} = ${css}`).toBeLessThan(ceiling);
@@ -162,7 +155,7 @@ describe("no white slab", () => {
   test("day is bright, so the test above is actually measuring something", () => {
     // If luminance() were broken and returned ~0, every assertion above would
     // pass vacuously.
-    expect(luminance(S52_PALETTES.day.DEPDW)).toBeGreaterThan(0.5);
+    expect(luminance(S52_PALETTES["modern-paper-2"].DEPDW)).toBeGreaterThan(0.5);
   });
 
   /**
@@ -176,21 +169,21 @@ describe("no white slab", () => {
   const INK = ["CHBLK", "SNDG2"] as const;
 
   test.each(GROUND)("night's %s (a fill) is darker than day's", (token) => {
-    expect(luminance(S52_PALETTES.night[token])).toBeLessThan(
-      luminance(S52_PALETTES.day[token]),
+    expect(luminance(S52_PALETTES["modern-paper-2-night-red"][token])).toBeLessThan(
+      luminance(S52_PALETTES["modern-paper-2"][token]),
     );
   });
 
   test.each(INK)("night's %s (ink) is lighter than day's — the ground went black", (token) => {
-    expect(luminance(S52_PALETTES.night[token])).toBeGreaterThan(
-      luminance(S52_PALETTES.day[token]),
+    expect(luminance(S52_PALETTES["modern-paper-2-night-red"][token])).toBeGreaterThan(
+      luminance(S52_PALETTES["modern-paper-2"][token]),
     );
   });
 
   test("night keeps ink above its ground, which is what makes the chart readable", () => {
     // The inversion has to land the right way round.
-    expect(luminance(S52_PALETTES.night.CHBLK)).toBeGreaterThan(
-      luminance(S52_PALETTES.night.DEPDW),
+    expect(luminance(S52_PALETTES["modern-paper-2-night-red"].CHBLK)).toBeGreaterThan(
+      luminance(S52_PALETTES["modern-paper-2-night-red"].DEPDW),
     );
   });
 });
@@ -207,13 +200,14 @@ describe("CANVAS says 'not painted yet' in every palette", () => {
     expect(dE(t.CANVAS, t.LANDA), `${palette}: CANVAS vs LANDA`).toBeGreaterThan(10);
   });
 
-  test.each(["dusk", "night"] as const)(
+  test.each(["modern-paper-2-night-dim", "modern-paper-2-night-red"] as const)(
     "%s: CANVAS stays inside the palette's own light budget",
     (palette) => {
-      // The ceiling is whatever S-52 itself puts on screen in this palette: the
+      // The ceiling is whatever else the theme puts on screen: the
       // colour that flashes on every pan must not be brighter than that.
-      const brightest = Math.max(...Object.values(S52_TABLES[palette]).map(luminance));
-      expect(luminance(S52_PALETTES[palette].CANVAS)).toBeLessThanOrEqual(brightest);
+      const { CANVAS, ...tokens } = S52_PALETTES[palette];
+      const brightest = Math.max(...Object.values(tokens).map(luminance));
+      expect(luminance(CANVAS)).toBeLessThanOrEqual(brightest);
     },
   );
 });
@@ -228,53 +222,53 @@ describe("overlay/POI colours dim with the palette", () => {
   const lum = luminance;
 
   test("overlayColors falls back to day for an unknown palette", () => {
-    expect(overlayColors("night2" as never)).toBe(OVERLAY_COLORS.day);
+    expect(overlayColors("night2" as never)).toBe(OVERLAY_COLORS[DAY]);
   });
 
   test("poiColors falls back to day for an unknown palette", () => {
-    expect(poiColors("night2" as never)).toBe(POI_COLORS.day);
+    expect(poiColors("night2" as never)).toBe(POI_COLORS[DAY]);
   });
 
   test("the day column has the expected values", () => {
-    expect(OVERLAY_COLORS.day).toEqual({
-      accent: "#0284c7",
+    expect(OVERLAY_COLORS[DAY]).toEqual({
+      accent: "#2f6fe4",
       // `#ffffffe6` is `rgba(255,255,255,0.9)`; 0xe6/255 = 0.90196 is the 8-bit
       // rounding.
       halo: "#ffffffe6",
       markerHalo: "#ffffff",
     });
-    expect(POI_COLORS.day).toEqual({
-      marina: "#0284c7",
+    expect(POI_COLORS[DAY]).toEqual({
+      marina: "#2f6fe4",
       fuel: "#ea580c",
       harbourmaster: "#7c3aed",
       other: "#0d9488",
-      label: "#0f172a",
+      label: "#1c2126",
     });
   });
 
-  test.each(["dusk", "night"] as const)(
+  test.each(["modern-paper-2-night-dim", "modern-paper-2-night-red"] as const)(
     "%s: the crosshair/measure halos are darker than day's bright white",
     (palette) => {
-      expect(lum(OVERLAY_COLORS[palette].markerHalo)).toBeLessThan(lum(OVERLAY_COLORS.day.markerHalo));
-      expect(lum(OVERLAY_COLORS[palette].halo)).toBeLessThan(lum(OVERLAY_COLORS.day.halo));
+      expect(lum(OVERLAY_COLORS[palette].markerHalo)).toBeLessThan(lum(OVERLAY_COLORS[DAY].markerHalo));
+      expect(lum(OVERLAY_COLORS[palette].halo)).toBeLessThan(lum(OVERLAY_COLORS[DAY].halo));
     },
   );
 
   test("night's marker halo is dark, not merely below white", () => {
     // The near-black chart's halo must be near-black too, not a mid grey that
     // still glares.
-    expect(lum(OVERLAY_COLORS.night.markerHalo)).toBeLessThan(0.02);
+    expect(lum(OVERLAY_COLORS["modern-paper-2-night-red"].markerHalo)).toBeLessThan(0.02);
   });
 
   const FILLS = ["marina", "fuel", "harbourmaster", "other"] as const;
   test.each(FILLS)("night's POI %s fill is darker than day's", (kind) => {
-    expect(lum(POI_COLORS.night[kind])).toBeLessThan(lum(POI_COLORS.day[kind]));
+    expect(lum(POI_COLORS["modern-paper-2-night-red"][kind])).toBeLessThan(lum(POI_COLORS[DAY][kind]));
   });
 
   test("the POI label flips from dark ink (day) to light (night)", () => {
     // Day text is dark on a white halo; at night the halo goes dark, so the
     // text has to go light, as S-52 does for CHBLK.
-    expect(lum(POI_COLORS.day.label)).toBeLessThan(lum(POI_COLORS.night.label));
+    expect(lum(POI_COLORS[DAY].label)).toBeLessThan(lum(POI_COLORS["modern-paper-2-night-red"].label));
   });
 });
 
@@ -289,10 +283,10 @@ describe("s52ColourToHex: the chartcore icon colour-override address form", () =
     }
   });
 
-  test("day's CHMGD is the specific value the chartcore-side test pins", () => {
+  test("S-52 day's CHMGD is the specific value the chartcore-side test pins", () => {
     // chartcore/src/icons/mod.rs's own tests use "c545c3" as the example
     // override.
-    expect(s52ColourToHex(S52_PALETTES.day.CHMGD)).toBe("c545c3");
+    expect(s52ColourToHex(S52_TABLES.day.CHMGD)).toBe("c545c3");
   });
 
   test("rounds no channel — matches a hand conversion", () => {
@@ -336,37 +330,37 @@ describe("the theme editor can reach the S-52 table", () => {
   });
 
   test("an S-52 override reaches paletteColors", () => {
-    expect(paletteColors("paper").CHMGD).toBe(S52_PALETTES.paper.CHMGD);
-    setThemeOverrideField("paper", "s52", { CHMGD: "rgb(10, 20, 30)" });
-    expect(paletteColors("paper").CHMGD).toBe("rgb(10, 20, 30)");
+    expect(paletteColors("modern-paper-2").CHMGD).toBe(S52_PALETTES["modern-paper-2"].CHMGD);
+    setThemeOverrideField("modern-paper-2", "s52", { CHMGD: "rgb(10, 20, 30)" });
+    expect(paletteColors("modern-paper-2").CHMGD).toBe("rgb(10, 20, 30)");
   });
 
   test("the patch is sparse — an untouched token keeps the theme's own value", () => {
-    setThemeOverrideField("paper", "s52", { CHMGD: "#112233" });
-    expect(paletteColors("paper").CHMGD).toBe("#112233");
-    expect(paletteColors("paper").TRFCD).toBe(S52_PALETTES.paper.TRFCD);
-    expect(paletteColors("paper").LANDA).toBe(S52_PALETTES.paper.LANDA);
+    setThemeOverrideField("modern-paper-2", "s52", { CHMGD: "#112233" });
+    expect(paletteColors("modern-paper-2").CHMGD).toBe("#112233");
+    expect(paletteColors("modern-paper-2").TRFCD).toBe(S52_PALETTES["modern-paper-2"].TRFCD);
+    expect(paletteColors("modern-paper-2").LANDA).toBe(S52_PALETTES["modern-paper-2"].LANDA);
   });
 
   test("it applies only to the palette it targets", () => {
-    setThemeOverrideField("paper", "s52", { CHMGD: "#112233" });
-    expect(paletteColors("day").CHMGD).toBe(S52_PALETTES.day.CHMGD);
+    setThemeOverrideField("modern-paper-2", "s52", { CHMGD: "#112233" });
+    expect(paletteColors("modern-paper-2-night-dim").CHMGD).toBe(S52_PALETTES["modern-paper-2-night-dim"].CHMGD);
   });
 
   test("an unparseable value is dropped, not passed through to a style build", () => {
     // `s52ColourToHex` throws on a value it cannot read, and the editor's
     // fields are free text, so a half-typed `#c5` must not take the whole style
     // build down.
-    setThemeOverrideField("paper", "s52", { CHMGD: "#c5" });
-    expect(paletteColors("paper").CHMGD).toBe(S52_PALETTES.paper.CHMGD);
-    expect(() => s52ColourToHex(paletteColors("paper").CHMGD)).not.toThrow();
+    setThemeOverrideField("modern-paper-2", "s52", { CHMGD: "#c5" });
+    expect(paletteColors("modern-paper-2").CHMGD).toBe(S52_PALETTES["modern-paper-2"].CHMGD);
+    expect(() => s52ColourToHex(paletteColors("modern-paper-2").CHMGD)).not.toThrow();
   });
 
   test("every token the editor offers is a real key of the table", () => {
     // The editor's field list is hand-ordered, so it can drift from `S52Colors`
     // without a compile error.
     for (const f of S52_EDITOR_FIELDS) {
-      expect(S52_PALETTES.day).toHaveProperty(f.key);
+      expect(S52_PALETTES["modern-paper-2"]).toHaveProperty(f.key);
     }
   });
 });
@@ -375,8 +369,8 @@ describe("haloPaint: one text glow per theme, or none at all", () => {
   // `ThemeDef.textHalo` is the one place a theme's glow is set, or turned off.
 
   test("a theme with `textHalo` yields all three paint keys", () => {
-    const glow = haloPaint("day");
-    expect(glow["text-halo-width"]).toBe(1.2);
+    const glow = haloPaint("modern-paper-2");
+    expect(glow["text-halo-width"]).toBe(1.5);
     expect(glow["text-halo-color"]).toBe("#ffffffe6");
     // Absent `blur` normalises to a crisp 0 rather than leaving the key off:
     // the imperative callers (`poi`/`measure` overlays) `setPaintProperty` this
@@ -384,46 +378,41 @@ describe("haloPaint: one text glow per theme, or none at all", () => {
     expect(glow["text-halo-blur"]).toBe(0);
   });
 
-  test("the ink-on-paper family yields no keys, not a zero width", () => {
+  test("a theme without one yields no keys, not a zero width", () => {
     // These get spread into a layer's `paint`, and `{}` spreads to nothing. A
     // `width: 0` would still be a halo the style carries.
-    for (const p of ["paper", "paper2", "graphite", "graphite2"] as const) {
-      expect(haloPaint(p)).toEqual({});
+    withDay({ textHalo: undefined }, () => {
+      expect(haloPaint(DAY)).toEqual({});
       // …and the `color` override does not bring one back: `textHalo` alone
       // decides whether there is a glow.
-      expect(haloPaint(p, "#ffffff")).toEqual({});
+      expect(haloPaint(DAY, "#ffffff")).toEqual({});
+    });
+  });
+
+  test("the dark themes' halos are dark: their ink is light", () => {
+    for (const p of ["modern-paper-2-night-dim", "modern-paper-2-night-red"] as const) {
+      expect(luminance(haloPaint(p)["text-halo-color"] as string), p).toBeLessThan(0.05);
     }
   });
 
-  test("blackback's halo is dark — its ink is light, unlike its overlay.halo", () => {
-    // blackback's `textHalo` differs from its own `overlay.halo`: that field is
-    // white, but its CHBLK is a light grey on a near-black canvas, so a white
-    // halo would wash the text out.
-    const glow = haloPaint("blackback");
-    expect(glow["text-halo-color"]).not.toBe(OVERLAY_COLORS.blackback.halo);
-    // Check it is dark. (`parse` drops the alpha byte of this `#rrggbbaa`,
-    // which is right here: a translucent white would still be white light.)
-    expect(luminance(glow["text-halo-color"] as string)).toBeLessThan(0.05);
-  });
-
   test("the `color` override replaces only the colour, never the width", () => {
-    const glow = haloPaint("night", "#123456");
+    const glow = haloPaint("modern-paper-2-night-red", "#123456");
     expect(glow["text-halo-color"]).toBe("#123456");
-    expect(glow["text-halo-width"]).toBe(1.2);
+    expect(glow["text-halo-width"]).toBe(1);
   });
 
   test("it tracks the LIVE theme set, not a module-load snapshot", () => {
     // `THEMES` is an array rebuilt in place when `/api/themes` lands, so a
     // table built once at module load would capture the empty pre-fetch array
     // and hand back `{}` for every theme.
-    expect(haloPaint("day")["text-halo-width"]).toBe(1.2);
-    setThemes(THEMES.map((t) => (t.id === "day" ? { ...t, textHalo: { color: "#abcdef", width: 3, blur: 2 } } : t)));
-    expect(haloPaint("day")).toEqual({
+    expect(haloPaint("modern-paper-2")["text-halo-width"]).toBe(1.5);
+    setThemes(THEMES.map((t) => (t.id === "modern-paper-2" ? { ...t, textHalo: { color: "#abcdef", width: 3, blur: 2 } } : t)));
+    expect(haloPaint("modern-paper-2")).toEqual({
       "text-halo-color": "#abcdef",
       "text-halo-width": 3,
       "text-halo-blur": 2,
     });
     resetThemes();
-    expect(haloPaint("day")["text-halo-width"]).toBe(1.2);
+    expect(haloPaint("modern-paper-2")["text-halo-width"]).toBe(1.5);
   });
 });

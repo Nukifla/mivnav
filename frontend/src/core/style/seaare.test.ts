@@ -14,9 +14,10 @@
 
 import { describe, expect, test } from "bun:test";
 import type { ChartSet } from "../catalog";
-import { PALETTES, paletteColors, themeFonts } from "./colors";
+import { DAY, PALETTES, paletteColors } from "./colors";
 import { TEXT_FONT } from "./expr";
 import { DEFAULT_SETTINGS } from "./settings";
+import { withDay } from "./themes/testThemes";
 
 (globalThis as { location?: unknown }).location = { origin: "http://localhost" };
 const { buildStyle } = await import("./chartStyle");
@@ -52,16 +53,13 @@ describe("SEAARE names", () => {
   });
 
   test("(b) italic where the theme has one, upright where it does not", () => {
-    const paper2Italic = themeFonts("paper2").italic;
-    expect(paper2Italic).toBeDefined();
-    expect(nameLayer("paper2").layout!["text-font"]).toEqual(paper2Italic!);
-
-    expect(themeFonts("day").italic).toBeUndefined();
-    expect(nameLayer("day").layout!["text-font"]).toEqual(TEXT_FONT);
+    const name = () => nameLayer(DAY).layout!["text-font"];
+    expect(withDay({ fonts: { italic: ["It"] } }, name)).toEqual(["It"]);
+    expect(withDay({ fonts: undefined }, name)).toEqual(TEXT_FONT);
   });
 
   test("(c) Point geometry only — never the tile-clipped polygon", () => {
-    const filter = nameLayer("day").filter as unknown[];
+    const filter = nameLayer("modern-paper-2").filter as unknown[];
     expect(JSON.stringify(filter)).toContain(JSON.stringify(["==", ["geometry-type"], "Point"]));
     expect(JSON.stringify(filter)).toContain("NOBJNM");
   });

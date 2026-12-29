@@ -39,7 +39,7 @@ const FRESH: ChartSettings = { ...DEFAULT_SETTINGS, ...FIXED_LAYERS };
  * visible — including shallowDepth/deepDepth, which have no UI and would
  * otherwise be exactly the fields a round trip could quietly lose. */
 const NIGHT_CHOICES = {
-  palette: "night",
+  palette: "modern-paper-2-night-red",
   safetyContour: 5,
   safetyDepth: 3,
   shallowDepth: 1.5,

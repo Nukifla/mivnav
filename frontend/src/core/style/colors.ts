@@ -25,28 +25,30 @@ import { overrideField } from "./themes/override";
  * deriving it (`THEMES[number]["id"]`) would collapse to `string` and lose
  * typo-checking.
  */
-export type Palette =
-  | "day"
-  | "dusk"
-  | "night"
-  | "whiteback"
-  | "blackback"
-  | "slick"
-  | "paper"
-  | "paper2"
-  | "graphite"
-  | "graphite2"
-  | "sunset"
-  | "vintage"
-  | "modern-paper-2"
-  | "modern-paper-2-night-dim"
-  | "modern-paper-2-night-red"
-  | "modern-paper-2-moonlight"
-  | "coastal";
+export type Palette = "modern-paper-2" | "modern-paper-2-night-dim" | "modern-paper-2-night-red";
+
+/** The Day theme: what a new screen starts with, and the fallback for an
+ * unknown palette. */
+export const DAY: Palette = "modern-paper-2";
+
+/** Dark themes that no longer exist, for screens and profiles that still name
+ * one: bright Day would blind somebody at night. */
+const RETIRED_DARK: ReadonlyMap<unknown, Palette> = new Map<unknown, Palette>([
+  ["night", "modern-paper-2-night-red"],
+  ["dusk", "modern-paper-2-night-dim"],
+  ["graphite", "modern-paper-2-night-dim"],
+  ["graphite2", "modern-paper-2-night-dim"],
+  ["blackback", "modern-paper-2-night-dim"],
+  ["modern-paper-2-moonlight", "modern-paper-2-night-dim"],
+]);
+
+/** A stored palette, checked against the themes there are. */
+export const coercePalette = (raw: unknown): Palette =>
+  (PALETTES as readonly unknown[]).includes(raw) ? (raw as Palette) : (RETIRED_DARK.get(raw) ?? DAY);
 
 /**
- * Every palette, in switch order (the backend's `/themes` order): the
- * day/dusk/night roles first, then the rest. Rebuilt in place.
+ * Every palette, in the backend's `/themes` order: day, dusk, night, then any
+ * the user added. Rebuilt in place.
  */
 export const PALETTES: readonly Palette[] = [];
 
@@ -65,20 +67,13 @@ export type S52Table = S52Colors & {
 export const S52_PALETTES: Record<Palette, S52Table> = {} as Record<Palette, S52Table>;
 
 /**
- * The DAY_BRIGHT table, for callers that need day specifically
- * (`info/highlightFill.test.ts`). Contents refilled on theme change, not a
- * re-pointed reference.
- */
-export const S52_COLORS: S52Table = {} as S52Table;
-
-/**
  * The colour table for a palette, with the theme editor's session-only
  * overrides merged in (`themes/override.ts`): CANVAS plus any touched S-52
  * tokens.
  */
 export function paletteColors(palette: Palette): S52Table {
   trackThemes();
-  const base = S52_PALETTES[palette] ?? S52_PALETTES.day;
+  const base = S52_PALETTES[palette] ?? S52_PALETTES[DAY];
   const canvas = overrideField(palette, "canvas");
   const s52 = overrideField(palette, "s52");
   if (canvas === undefined && s52 === undefined) return base;
@@ -230,7 +225,7 @@ export const ROUTE_OVERLAY_COLORS: Record<Palette, RouteOverlayColors> = {} as R
  * session-only override the way `overlayColors`/`poiColors` do. */
 export function routeOverlayColors(palette: Palette): RouteOverlayColors {
   trackThemes();
-  const base = ROUTE_OVERLAY_COLORS[palette] ?? ROUTE_OVERLAY_COLORS.day;
+  const base = ROUTE_OVERLAY_COLORS[palette] ?? ROUTE_OVERLAY_COLORS[DAY];
   return overrideField(palette, "routeOverlay") ?? base;
 }
 
@@ -246,7 +241,7 @@ export const OVERLAY_COLORS: Record<Palette, OverlayColors> = {} as Record<Palet
  */
 export function overlayColors(palette: Palette): OverlayColors {
   trackThemes();
-  const base = OVERLAY_COLORS[palette] ?? OVERLAY_COLORS.day;
+  const base = OVERLAY_COLORS[palette] ?? OVERLAY_COLORS[DAY];
   return overrideField(palette, "overlay") ?? base;
 }
 
@@ -260,7 +255,7 @@ export const POI_COLORS: Record<Palette, PoiColors> = {} as Record<Palette, PoiC
 /** The POI colours for a palette, day-fallback like `overlayColors`. */
 export function poiColors(palette: Palette): PoiColors {
   trackThemes();
-  const base = POI_COLORS[palette] ?? POI_COLORS.day;
+  const base = POI_COLORS[palette] ?? POI_COLORS[DAY];
   return overrideField(palette, "poi") ?? base;
 }
 
@@ -294,7 +289,7 @@ const NOTICES_FALLBACK: NoticesColors = {
  */
 export function noticesColors(palette: Palette): NoticesColors {
   trackThemes();
-  const base = NOTICES_COLORS[palette] ?? NOTICES_COLORS.day ?? NOTICES_FALLBACK;
+  const base = NOTICES_COLORS[palette] ?? NOTICES_COLORS[DAY] ?? NOTICES_FALLBACK;
   const patch = overrideField(palette, "notices");
   return patch ? { ...base, ...patch } : base;
 }
@@ -308,7 +303,7 @@ export const BASEMAP_COLORS: Record<Palette, BasemapColors> = {} as Record<Palet
 /** The basemap colours for a palette, day-fallback like `poiColors`. */
 export function basemapColors(palette: Palette): BasemapColors {
   trackThemes();
-  const base = BASEMAP_COLORS[palette] ?? BASEMAP_COLORS.day;
+  const base = BASEMAP_COLORS[palette] ?? BASEMAP_COLORS[DAY];
   return overrideField(palette, "basemap") ?? base;
 }
 
@@ -329,7 +324,7 @@ export function themeFonts(palette: Palette): ThemeFonts {
 
 /**
  * Per-theme text glow. The ink-on-paper themes
- * (paper/paper2/graphite/graphite2) deliberately have none.
+ * (the ink-on-paper ones) deliberately have none.
  */
 export const THEME_TEXT_HALO: Partial<Record<Palette, TextHalo>> = {};
 
@@ -358,7 +353,7 @@ export function haloPaint(
  */
 export function iconRoleColors(palette: Palette): IconRoleColors {
   trackThemes();
-  const base = ICON_COLORS[palette] ?? ICON_COLORS.day;
+  const base = ICON_COLORS[palette] ?? ICON_COLORS[DAY];
   const patch = overrideField(palette, "icons");
   return patch ? { ...base, ...patch } : base;
 }
@@ -398,9 +393,6 @@ function rebuildPaletteMaps(): void {
   refill(PALETTE_LABELS as Record<string, string>, (t) => t.label);
   refill(THEME_FONTS as Record<string, ThemeFonts>, (t) => t.fonts);
   refill(THEME_TEXT_HALO as Record<string, TextHalo>, (t) => t.textHalo);
-  const day = S52_PALETTES.day;
-  for (const key of Object.keys(S52_COLORS)) delete (S52_COLORS as unknown as Record<string, string>)[key];
-  if (day) Object.assign(S52_COLORS, day);
 }
 
 rebuildPaletteMaps();

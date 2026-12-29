@@ -1,16 +1,20 @@
 /**
  * The area wash must not stop a mariner reading the depth band underneath it.
  * That is measurable, so it is measured, rather than pinning `fill-opacity`.
- * CIEDE2000 over ../style/colors.ts's DAY_BRIGHT tokens, compositing
+ * CIEDE2000 over S-52's DAY_BRIGHT tokens, compositing
  * source-over as a MapLibre `fill` layer does. The first half judges the α
- * against day, the theme it was chosen for; the second ("every theme", at the
+ * against that table, which it was chosen for; the second ("every theme", at the
  * bottom) checks it against each theme's own CHMGD and depth ramp.
  * See highlight.ts `FILL_OPACITY`.
  */
 
 import { describe, expect, test } from "bun:test";
-import { paletteColors, PALETTES, S52_COLORS, type Palette } from "../style/colors";
-import { FILL_OPACITY, highlightMagenta } from "./highlight";
+import { paletteColors, PALETTES, type Palette } from "../style/colors";
+import { S52_TABLES } from "../style/s52Tables.generated";
+import { FILL_OPACITY } from "./highlight";
+
+/** S-52's own day table: what the alpha was chosen on. */
+const S52_COLORS = S52_TABLES.day;
 
 type RGB = [number, number, number];
 
@@ -89,7 +93,7 @@ function dE(c1: RGB, c2: RGB): number {
  * composites source-over and offers no blend mode.
  */
 function washed(token: RGB): RGB {
-  const c = parse(highlightMagenta("day"));
+  const c = parse(S52_COLORS.CHMGD);
   return token.map((v, i) => Math.round((1 - FILL_OPACITY) * v + FILL_OPACITY * c[i])) as RGB;
 }
 

@@ -407,7 +407,7 @@ describe("paint", () => {
     // No layers installed yet — must be a no-op, not a throw.
     expect(() => applyPoiPaint(f.map, DEFAULT_SETTINGS.palette)).not.toThrow();
     createPoiOverlay({ sets: () => [DENMARK] }).ensure(f.map, ctxOn());
-    applyPoiPaint(f.map, "night");
+    applyPoiPaint(f.map, "modern-paper-2-night-red");
     const mlayout = f.layout.get(POI_MARKER_LAYER_ID)!;
     expect(mlayout["icon-image"]).toBeDefined();
   });

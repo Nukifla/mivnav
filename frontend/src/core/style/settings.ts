@@ -4,7 +4,7 @@
 // are ochartsng's (GPLv2).
 
 import { DEFAULT_WEATHER, type WeatherSettings } from "../weatherSettings";
-import type { Palette } from "./colors";
+import { DAY, type Palette } from "./colors";
 import { DEFAULT_ENC_GROUPS, type EncGroupsState } from "./encGroups";
 
 // The layer fields (`FIXED_LAYERS` in ./look.ts) are fixed for the whole app;
@@ -188,9 +188,8 @@ export interface ChartSettings {
  */
 export const DEFAULT_SETTINGS: ChartSettings = {
   // The day theme. Not a guess from prefers-color-scheme, which says nothing
-  // about the light on deck. The S-52 day table has the id `day` and is offered
-  // as "S52-Day"; ids are the persistence key.
-  palette: "paper2",
+  // about the light on deck.
+  palette: DAY,
   // The three blue depth bands the Depth settings show as "levels": 0-2 m, 2-4
   // m, 4-6 m, white beyond, with the safety contour on the 4 m edge.
   safetyContour: 4,

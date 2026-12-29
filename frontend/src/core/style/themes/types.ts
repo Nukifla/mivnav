@@ -63,7 +63,7 @@ export interface NoticesColors {
 
 /**
  * OSM/satellite raster dimming, for `chartStyle.ts` `rasterPaint`. Absent (not
- * `{}`) for a theme whose canvas is bright: day/whiteback/slick must have no
+ * `{}`) for a theme whose canvas is bright: Day must have no
  * raster-paint keys at all.
  */
 export interface RasterDim {
@@ -168,7 +168,7 @@ export interface VesselColors {
 
 /**
  * Depth-contour `line-width` in px, for `chartStyle.ts`'s `contourPaint`.
- * Absent means the reference's own 2 (safety) / 1 (other); paper/graphite thin
+ * Absent means the reference's own 2 (safety) / 1 (other); an ink-on-paper theme may thin
  * both.
  */
 export interface ContourWidth {
@@ -206,7 +206,7 @@ export interface ThemeFonts {
 
 /**
  * A uniform `text-halo-*` glow, read only by `colors.ts`'s `haloPaint()`.
- * Absent means no glow: `paper*`/`graphite*` omit it for a flat-ink look.
+ * Absent means no glow, for a flat-ink look.
  */
 export interface TextHalo {
   color: string;
@@ -220,9 +220,7 @@ export interface ThemeDef {
   /** Display name for the Settings theme dropdown (`settings/device.tsx`). */
   label: string;
   /**
-   * The 25 S-52 colour tokens: either a slice of the generated `S52_TABLES`
-   * (day/dusk/night/whiteback/blackback) or, for a theme with no upstream table
-   * (`slick`), hand-authored in that theme's own file.
+   * The S-52 colour tokens, authored in the theme's own file.
    */
   s52: S52Colors;
   /**

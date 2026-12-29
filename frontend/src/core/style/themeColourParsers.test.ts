@@ -91,8 +91,8 @@ describe("parseThemeColour / formatThemeColour round-trip", () => {
         if (value.length === 9) withAlpha++;
       }
     }
-    expect(checked).toBeGreaterThan(500);
-    expect(withAlpha).toBe(81);
+    expect(checked).toBeGreaterThan(300);
+    expect(withAlpha).toBe(15);
   });
 
   test("the alpha BYTE decides the notation, not the float", () => {

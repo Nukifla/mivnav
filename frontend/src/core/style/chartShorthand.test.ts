@@ -14,9 +14,10 @@
 
 import { describe, expect, test } from "bun:test";
 import type { ChartSet } from "../catalog";
-import { haloPaint, themeFonts } from "./colors";
+import { DAY, haloPaint, type Palette } from "./colors";
 import { TEXT_FONT } from "./expr";
 import { DEFAULT_SETTINGS } from "./settings";
+import { withDay } from "./themes/testThemes";
 
 (globalThis as { location?: unknown }).location = { origin: "http://localhost" };
 const { buildStyle } = await import("./chartStyle");
@@ -37,20 +38,20 @@ const set: ChartSet = {
   })),
 };
 
-const layer = (palette: "day" | "night" | "paper2", id: string) => {
+const layer = (palette: Palette, id: string) => {
   const l = buildStyle([set], { ...DEFAULT_SETTINGS, palette }).layers.find((x) => x.id === id);
   if (!l) throw new Error(`no ${id} layer for ${palette}`);
   return l as Extract<typeof l, { type: "symbol" }>;
 };
 
-const haloKeys = (palette: "day" | "night" | "paper2", id: string) =>
+const haloKeys = (palette: Palette, id: string) =>
   Object.keys(layer(palette, id).paint ?? {}).filter((k) => k.startsWith("text-halo"));
 
 /**
  * The palettes whose `textHalo` is defined: the only ones on which an absence
  * assertion says anything.
  */
-const GLOWING = ["day", "night"] as const;
+const GLOWING = ["modern-paper-2", "modern-paper-2-night-red"] as const;
 
 const SHORTHAND = [
   "chart-dk-soundg", // SOUNDG DEPTH
@@ -63,16 +64,12 @@ const SHORTHAND = [
 ];
 
 describe("chart shorthand", () => {
-  test("(a) SBDARE takes the theme's italic, upright where there is none", () => {
-    const paper2Italic = themeFonts("paper2").italic;
-    expect(paper2Italic).toBeDefined();
-    for (const id of ["chart-dk-sbdare-pt-txt", "chart-dk-sbdare-line-txt"]) {
-      expect(layer("paper2", id).layout!["text-font"]).toEqual(paper2Italic!);
-    }
+  const FONTS = { italic: ["It"] };
 
-    expect(themeFonts("day").italic).toBeUndefined();
+  test("(a) SBDARE takes the theme's italic, upright where there is none", () => {
     for (const id of ["chart-dk-sbdare-pt-txt", "chart-dk-sbdare-line-txt"]) {
-      expect(layer("day", id).layout!["text-font"]).toEqual(TEXT_FONT);
+      expect(withDay({ fonts: FONTS }, () => layer(DAY, id)).layout!["text-font"]).toEqual(FONTS.italic);
+      expect(withDay({ fonts: undefined }, () => layer(DAY, id)).layout!["text-font"]).toEqual(TEXT_FONT);
     }
   });
 
@@ -95,7 +92,7 @@ describe("chart shorthand", () => {
 
   test("shorthand stays plain upright type apart from SBDARE's italic", () => {
     for (const id of ["chart-dk-soundg", "chart-dk-wrecks-snd", "chart-dk-wrecks-sym"]) {
-      expect(layer("paper2", id).layout!["text-font"]).toEqual(TEXT_FONT);
+      expect(withDay({ fonts: FONTS }, () => layer(DAY, id)).layout!["text-font"]).toEqual(TEXT_FONT);
     }
   });
 });

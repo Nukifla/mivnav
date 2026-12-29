@@ -170,28 +170,20 @@ describe("(a) generation — the right control, and read/write drives the signal
   test("the palette enum is a dropdown over every theme", () => {
     const p = reg.byId("palette")!;
     expect(p.control).toMatchObject({ kind: "enum", as: "select" });
-    // Dropdown order: the day/dusk/night roles first, then the old S-52 tables
-    // under their unchanged ids, offered as "S52-Day"/"S52-Dusk".
     expect((p.control as { options: readonly string[] }).options).toEqual([
-      "paper2",
-      "graphite2",
-      "night",
-      "day",
-      "dusk",
-      "whiteback",
-      "blackback",
-      "slick",
-      "paper",
-      "graphite",
-      "sunset",
-      "vintage",
       "modern-paper-2",
-      "satellite", // Day with the imagery on, right after it
       "modern-paper-2-night-dim",
       "modern-paper-2-night-red",
-      "modern-paper-2-moonlight",
-      "coastal",
+      "satellite",
     ]);
+  });
+
+  test("a stored theme that is gone becomes the one nearest to it", () => {
+    const coerce = reg.byId("palette")!.coerce!;
+    expect(coerce("night")).toBe("modern-paper-2-night-red");
+    expect(coerce("graphite2")).toBe("modern-paper-2-night-dim");
+    for (const gone of ["paper2", "vintage", "constructor", 7]) expect(coerce(gone)).toBe("modern-paper-2");
+    expect(settingsFromProfile({ palette: "night" }).palette).toBe("modern-paper-2-night-red");
   });
 
   test("debugLayers is generated but backed by its own signal, not ChartSettings", () =>
@@ -243,8 +235,8 @@ describe("(c) layers have no switches; Satellite is a theme", () => {
       expect(settings()).toMatchObject({ palette: "modern-paper-2", showSatellite: false });
       expect(theme.read!(ctx)).toBe("modern-paper-2");
       theme.write!(ctx, "satellite");
-      theme.write!(ctx, "vintage");
-      expect(settings()).toMatchObject({ palette: "vintage", showSatellite: false });
+      theme.write!(ctx, "modern-paper-2-night-dim");
+      expect(settings()).toMatchObject({ palette: "modern-paper-2-night-dim", showSatellite: false });
       expect(theme.coerce!("satellite")).toBe("satellite");
       dispose();
     }));
@@ -279,7 +271,7 @@ describe("(e) profile scope — a profile is a snapshot of the device-scoped set
     createRoot((dispose) => {
       // a hand-editable blob: good values, plus one corrupt field
       const blob = {
-        palette: "night",
+        palette: "modern-paper-2-night-red",
         atonIconScale: 1.5,
         safetyContour: "junk", // corrupt → must fall to the default via coercion
       };
@@ -303,7 +295,7 @@ describe("(e) profile scope — a profile is a snapshot of the device-scoped set
       }
 
       // the good values landed through the registry's reads
-      expect(reg.byId("palette")!.read!(ctx)).toBe("night");
+      expect(reg.byId("palette")!.read!(ctx)).toBe("modern-paper-2-night-red");
       expect(reg.byId("atonIconScale")!.read!(ctx)).toBe(1.5);
       // the corrupt one fell back to its default, not into the value domain
       expect(reg.byId("safetyContour")!.read!(ctx)).toBe(DEFAULT_SETTINGS.safetyContour);

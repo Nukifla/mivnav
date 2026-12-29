@@ -32,7 +32,7 @@ describe("every theme's derived icon roles are its S-52 tokens", () => {
   test("day's icons use its own tokens, not the artwork colours", () => {
     // These are the presentation library's artwork colours, not day's display
     // palette.
-    const day = themeList().find((t) => t.id === "day")!;
+    const day = themeList().find((t) => t.id === "modern-paper-2")!;
     expect(day.icons["lit-red"]).not.toBe("#d92b2b");
     expect(day.icons["lit-green"]).not.toBe("#128a45");
     expect(day.icons["lit-yellow"]).not.toBe("#f2c21a");
@@ -84,7 +84,7 @@ describe("a theme whose S-52 table cannot answer still resolves", () => {
   // `source.ts`'s `isUsable` (which checks `s52` is there, not that it is
   // complete), so the floor has to be in `resolveTheme`.
   test("a mistyped token falls back to the artwork hex, never to a raw sentinel", () => {
-    const day = themeList().find((t) => t.id === "day")!;
+    const day = themeList().find((t) => t.id === "modern-paper-2")!;
     // As authored: without the six, as in a theme file.
     const icons = Object.fromEntries(
       Object.entries(day.icons).filter(([role]) => !(DERIVED_ICON_ROLE_NAMES as readonly string[]).includes(role)),

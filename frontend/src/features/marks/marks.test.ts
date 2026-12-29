@@ -58,9 +58,9 @@ describe("model", () => {
   });
 
   test("the chart scene is points only — never an area that could wash the chart", () => {
-    const fc = markFeatures([mark("a", { icon: "star" }), mark("b")], "day");
+    const fc = markFeatures([mark("a", { icon: "star" }), mark("b")], "modern-paper-2");
     expect(fc.features.every((f) => f.geometry.type === "Point")).toBe(true);
-    expect(fc.features[0].properties?.icon).toBe(markIconId("star", "day"));
+    expect(fc.features[0].properties?.icon).toBe(markIconId("star", "modern-paper-2"));
     expect(fc.features[0].geometry).toEqual({ type: "Point", coordinates: [10, 56] });
   });
 });

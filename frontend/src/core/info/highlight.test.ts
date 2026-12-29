@@ -118,7 +118,7 @@ function withHighlight(
 ) {
   const state = createInfoState();
   const map = new FakeMap();
-  const [palette, setPalette] = createSignal<Palette>("day");
+  const [palette, setPalette] = createSignal<Palette>("modern-paper-2");
   // The body runs outside the root: Solid flushes the effects a root creates
   // when the root's body returns, so a body inside it would finish before the
   // install effect had run once. Out here every signal write flushes on its
@@ -345,7 +345,7 @@ describe("createInfoHighlight — the layers track the selection", () => {
     withHighlight(({ state, map }) => {
       state.show([chartHit("depare")]);
       const fill = map.getLayer(HIGHLIGHT_FILL_LAYER_ID) as any;
-      expect(fill.paint["fill-color"]).toBe(highlightMagenta("day"));
+      expect(fill.paint["fill-color"]).toBe(highlightMagenta("modern-paper-2"));
       expect(fill.paint["fill-opacity"]).toBe(FILL_OPACITY);
       expect(fill.paint["fill-opacity"]).toBeLessThan(0.25);
       expect(fill.paint["fill-outline-color"]).toBe("rgba(0,0,0,0)");
@@ -459,7 +459,7 @@ describe("createInfoHighlight — the layers track the selection", () => {
     const map = new FakeMap();
     const state = createInfoState();
     const dispose = createRoot((dispose) => {
-      createInfoHighlight({ state, map, palette: () => "day" });
+      createInfoHighlight({ state, map, palette: () => "modern-paper-2" });
       return dispose;
     });
     state.show([chartHit("depare")]);
@@ -544,7 +544,7 @@ describe("createInfoHighlight — converges while isStyleLoaded() is false", () 
     const map = new FakeMap();
     const state = createInfoState();
     const dispose = createRoot((dispose) => {
-      createInfoHighlight({ state, map, palette: () => "day" });
+      createInfoHighlight({ state, map, palette: () => "modern-paper-2" });
       return dispose;
     });
     state.show([chartHit("depare")]);
@@ -625,7 +625,7 @@ describe("createInfoHighlight — the magenta is the THEME's, not a literal", ()
       }
     });
     expect(seen.size).toBeGreaterThan(1);
-    expect(paletteColors("night").CHMGD).not.toBe(paletteColors("day").CHMGD);
+    expect(paletteColors("modern-paper-2-night-red").CHMGD).not.toBe(paletteColors("modern-paper-2").CHMGD);
   });
 
   test("switching theme with a selection open repaints it — no re-tap needed", () => {
@@ -635,10 +635,10 @@ describe("createInfoHighlight — the magenta is the THEME's, not a literal", ()
     withHighlight(({ state, map, setPalette }) => {
       state.show([chartHit("depare")]);
       const before = (map.getLayer(HIGHLIGHT_LINE_LAYER_ID) as any).paint["line-color"];
-      setPalette("night");
+      setPalette("modern-paper-2-night-red");
       const after = (map.getLayer(HIGHLIGHT_LINE_LAYER_ID) as any).paint["line-color"];
-      expect(before).toBe(paletteColors("day").CHMGD);
-      expect(after).toBe(paletteColors("night").CHMGD);
+      expect(before).toBe(paletteColors("modern-paper-2").CHMGD);
+      expect(after).toBe(paletteColors("modern-paper-2-night-red").CHMGD);
       // ...and still exactly one highlight, not two stacked installs.
       expect(map.ids).toEqual([
         HIGHLIGHT_FILL_LAYER_ID,

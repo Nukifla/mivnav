@@ -1,9 +1,7 @@
 /**
- * The ink-on-paper themes (paper, paper2) use red where S-52 has its electronic
- * magenta: `paper2`'s own `TRFCD`, `rgb(196, 40, 40)`, the token that paints
- * line work (TSSBND dashes, RDOCAL boundaries). Not `LITRD`, which is a light
- * colour.
- * - The tokens: `CHMGD`/`CHMGF`/`TRFCF` read red in both themes, and no
+ * Day uses a printed chart's red where S-52 has its electronic magenta. Not
+ * `LITRD`, which is a light colour.
+ * - The tokens: `CHMGD`/`CHMGF`/`TRFCF` read red, and no
  *   traffic/restricted token sits in the magenta hue band. Asserted over that
  *   token list, not the whole theme: `obj-violet`, `art-violet`, `obj-pink`,
  *   `lit-generic`, `chrome.route` and `poi.harbourmaster` are separate colours
@@ -26,18 +24,15 @@ import { buildStyle } from "../chartStyle";
 import { DEFAULT_SETTINGS } from "../settings";
 import { iconRoleSentinel, substituteIconRoles, ICON_ROLES } from "./iconRoles";
 
-/** The two themes the report is about. */
-const INK_ON_PAPER: Palette[] = ["paper", "paper2"];
+const INK_ON_PAPER: Palette[] = ["modern-paper-2"];
 
-/** The red both themes use for chart magenta: paper2's own TRFCD. */
-const RED_HEX = "c42828";
+/** The red it uses for chart magenta. */
+const RED_HEX = "c83535";
 
 /** S-52 tokens that must read RED. */
 const MOVED_TOKENS = ["CHMGD", "CHMGF", "TRFCF"] as const;
 /**
- * Tokens that must never be magenta: the three above plus TRFCD, whose paper
- * (amber caution) and paper2 (the red itself) values are both deliberate and
- * different.
+ * Tokens that must never be magenta: the three above plus TRFCD (amber).
  */
 const NO_MAGENTA_TOKENS = [...MOVED_TOKENS, "TRFCD"] as const;
 /** Icon roles that must read red: the two whose day hex is `#cf2a8f`. */
@@ -76,7 +71,7 @@ function isRed(colour: string): boolean {
   return sat > 0.2 && (hue <= 20 || hue >= 340);
 }
 
-describe("paper/paper2 use no S-52 magenta", () => {
+describe("Day uses no S-52 magenta", () => {
   test("the chart-magenta S-52 tokens read the traffic-separation red", () => {
     for (const palette of INK_ON_PAPER) {
       const C = paletteColors(palette);
@@ -92,7 +87,7 @@ describe("paper/paper2 use no S-52 magenta", () => {
     }
   });
 
-  test("no restricted/traffic token in either theme sits in the magenta band", () => {
+  test("no restricted/traffic token sits in the magenta band", () => {
     for (const palette of INK_ON_PAPER) {
       const C = paletteColors(palette);
       for (const token of NO_MAGENTA_TOKENS) {
@@ -101,11 +96,9 @@ describe("paper/paper2 use no S-52 magenta", () => {
     }
   });
 
-  test("every other theme keeps its magenta", () => {
-    // The other themes keep their magenta.
-    expect(isMagenta(paletteColors("day").CHMGD)).toBe(true);
-    expect(isMagenta(paletteColors("night").CHMGD)).toBe(true);
-    expect(isMagenta(paletteColors("graphite").CHMGD)).toBe(true);
+  test("the dark themes keep their magenta", () => {
+    expect(isMagenta(paletteColors("modern-paper-2-night-dim").CHMGD)).toBe(true);
+    expect(isMagenta(paletteColors("modern-paper-2-night-red").CHMGD)).toBe(true);
   });
 });
 

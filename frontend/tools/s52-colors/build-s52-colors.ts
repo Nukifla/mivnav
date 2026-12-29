@@ -51,9 +51,8 @@ const UPSTREAM_BASE = `https://raw.githubusercontent.com/wellenvogel/ochartsng/$
  * Our palette names -> the S-52 <color-table> each is drawn from.
  *
  * DAY_WHITEBACK/DAY_BLACKBACK are the same day palette re-tuned for a display
- * whose surround is fixed white or black. Which one fits is the mariner's
- * choice: `whiteback`/`blackback` are selectable themes
- * (`src/core/style/colors.ts`).
+ * whose surround is fixed white or black. No theme uses these tables directly:
+ * they are the reference the tests measure against.
  */
 const TABLES: { palette: string; table: string }[] = [
   { palette: "day", table: "DAY_BRIGHT" },

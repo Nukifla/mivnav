@@ -87,7 +87,7 @@ describe("settlement kinds", () => {
 
 describe("poiIcon", () => {
   test("ids are palette-named and unique per (kind, palette)", () => {
-    expect(poiIcon("marina", "day")).toBe("poi-marina-day");
+    expect(poiIcon("marina", "modern-paper-2")).toBe("poi-marina-modern-paper-2");
     const ids = new Set<string>();
     for (const palette of PALETTES) for (const kind of POI_KINDS) ids.add(poiIcon(kind, palette));
     expect(ids.size).toBe(POI_KINDS.length * PALETTES.length);
@@ -150,18 +150,18 @@ describe("poiIconExpr", () => {
       kinds: { buoy_field: [["circle", 12, 12, 3]] },
       types: { berth: { label: "Berth", glyph: [["circle", 12, 12, 5]] } },
     });
-    const expr = poiIconExpr("day") as unknown[];
+    const expr = poiIconExpr("modern-paper-2") as unknown[];
     expect(expr[0]).toBe("case");
     expect(expr[1]).toEqual(["==", ["get", "src"], "fake"]);
     const byType = expr[2] as unknown[];
-    expect(byType.slice(0, 4)).toEqual(["match", ["get", "kind_detail"], "berth", poiTypeIcon("fake", "berth", "day")]);
+    expect(byType.slice(0, 4)).toEqual(["match", ["get", "kind_detail"], "berth", poiTypeIcon("fake", "berth", "modern-paper-2")]);
     const byKind = expr[3] as unknown[];
     expect(byType[byType.length - 1]).toEqual(byKind);
     expect(byKind).toContain("buoy_field");
-    const ids = poiImageIds("day");
-    expect(ids).toContain(poiTypeIcon("fake", "berth", "day"));
-    expect(ids).toContain(poiIcon("buoy_field", "day"));
-    expect(poiTypeIcon("fake", "marina", "day")).not.toBe(poiIcon("marina", "day"));
+    const ids = poiImageIds("modern-paper-2");
+    expect(ids).toContain(poiTypeIcon("fake", "berth", "modern-paper-2"));
+    expect(ids).toContain(poiIcon("buoy_field", "modern-paper-2"));
+    expect(poiTypeIcon("fake", "marina", "modern-paper-2")).not.toBe(poiIcon("marina", "modern-paper-2"));
     expect(poiGlyphFor({ src: "fake", kind: "marina", kind_detail: "berth" })).toEqual([["circle", 12, 12, 5]]);
     expect(poiGlyphFor({ src: "fake", kind: "buoy_field" })).toEqual([["circle", 12, 12, 3]]);
     // OSM never reads kind_detail as a source type.

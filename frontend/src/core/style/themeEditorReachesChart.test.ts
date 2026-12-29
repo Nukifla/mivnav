@@ -31,7 +31,7 @@ const SET = {
 
 /** Every boundary/fill layer's colour property, as built for `paper`. */
 function chartColours(): Record<string, string> {
-  const style = buildStyle([SET], { ...DEFAULT_SETTINGS, palette: "paper" } as never);
+  const style = buildStyle([SET], { ...DEFAULT_SETTINGS, palette: "modern-paper-2" } as never);
   const out: Record<string, string> = {};
   for (const layer of style.layers) {
     const paint = (layer as { paint?: Record<string, unknown> }).paint;
@@ -43,14 +43,14 @@ function chartColours(): Record<string, string> {
   return out;
 }
 
-afterEach(() => clearThemeOverride("paper"));
+afterEach(() => clearThemeOverride("modern-paper-2"));
 
 describe("an S-52 edit in the theme editor repaints the chart", () => {
   test("every restricted-group boundary and the separation-zone fill follow it", () => {
     const before = chartColours();
     // Greens and blues, which cannot be confused with the theme's own value and
     // make an untouched layer obvious.
-    setThemeOverrideField("paper", "s52", { CHMGD: "rgb(0, 128, 0)", TRFCF: "rgb(0, 0, 128)" });
+    setThemeOverrideField("modern-paper-2", "s52", { CHMGD: "rgb(0, 128, 0)", TRFCF: "rgb(0, 0, 128)" });
     const after = chartColours();
 
     expect(Object.keys(before).length).toBeGreaterThan(0);
@@ -60,7 +60,7 @@ describe("an S-52 edit in the theme editor repaints the chart", () => {
   });
 
   test("TSEZNE's fill takes TRFCF specifically, not whatever changed first", () => {
-    setThemeOverrideField("paper", "s52", { TRFCF: "rgb(0, 0, 128)" });
+    setThemeOverrideField("modern-paper-2", "s52", { TRFCF: "rgb(0, 0, 128)" });
     expect(chartColours()["chart-dk-tsezne-fill"]).toBe(JSON.stringify("rgb(0, 0, 128)"));
   });
 
@@ -68,7 +68,7 @@ describe("an S-52 edit in the theme editor repaints the chart", () => {
     // If the patch replaced the table rather than being spread over it, every
     // token would move and the test above would pass for the wrong reason.
     const before = chartColours();
-    setThemeOverrideField("paper", "s52", { CHMGD: "rgb(0, 128, 0)" });
+    setThemeOverrideField("modern-paper-2", "s52", { CHMGD: "rgb(0, 128, 0)" });
     const after = chartColours()["chart-dk-tsezne-fill"];
     expect(after).toBe(before["chart-dk-tsezne-fill"]);
   });
@@ -78,7 +78,7 @@ describe("an S-52 edit in the theme editor repaints the chart", () => {
     // These tokens are re-parsed by `s52ColourToHex` to build chartcore's
     // `,RRGGBB` icon-override address, which throws, so without the filter in
     // `paletteColors` this would take the whole map down.
-    setThemeOverrideField("paper", "s52", { CHMGD: "#c5" });
+    setThemeOverrideField("modern-paper-2", "s52", { CHMGD: "#c5" });
     expect(() => chartColours()).not.toThrow();
   });
 });

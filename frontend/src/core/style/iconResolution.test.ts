@@ -139,7 +139,7 @@ function emittedIconIds(palette: string): Set<string> {
  */
 const baseName = (id: string): string => id.replace(/,[0-9a-f]{6}$/i, "");
 
-const dayIds = emittedIconIds("day");
+const dayIds = emittedIconIds("modern-paper-2");
 
 describe("symbol ids are palette-neutral", () => {
   test("the sweep actually found the symbols (a silent empty set would pass everything)", () => {
@@ -154,16 +154,16 @@ describe("symbol ids are palette-neutral", () => {
 
   const bases = (ids: Iterable<string>) => [...new Set([...ids].map(baseName))].sort();
 
-  for (const palette of PALETTES.filter((p) => p !== "day")) {
+  for (const palette of PALETTES.filter((p) => p !== "modern-paper-2")) {
     test(`${palette} emits exactly day's symbol names`, () => {
       expect(bases(emittedIconIds(palette))).toEqual(bases(dayIds));
     });
   }
 
   test("the only palette-dependent part of an id is a `,RRGGBB` colour chartcore resolves", () => {
-    // `TSS-arrow,c545c3` at day vs `TSS-arrow,964678` at vintage is correct:
+    // `TSS-arrow,c83535` at day vs `TSS-arrow,8a4a7a` at dusk is correct:
     // chartcore's literal address form takes an explicit colour.
-    const withColour = [...emittedIconIds("night")].filter((id) => id !== baseName(id));
+    const withColour = [...emittedIconIds("modern-paper-2-night-red")].filter((id) => id !== baseName(id));
     expect(withColour.length).toBeGreaterThan(0);
     for (const id of withColour) expect(id).toMatch(/^[^,]+,[0-9a-f]{6}$/);
   });
@@ -180,7 +180,7 @@ describe("symbol ids are palette-neutral", () => {
 });
 
 describe("every emitted id resolves through something, on a non-day palette", () => {
-  for (const palette of ["dusk", "night"] as const) {
+  for (const palette of ["modern-paper-2-night-dim", "modern-paper-2-night-red"] as const) {
     test(`${palette}: the /api/icons/ loader answers all of them`, () => {
       for (const id of emittedIconIds(palette)) {
         // The `,RRGGBB` per-feature colour form is a loader key:
@@ -195,7 +195,7 @@ describe("every emitted id resolves through something, on a non-day palette", ()
     // `-wrecks-sym`'s `text-field` "Wk" fallback is gated on `sym` being
     // absent, so if a `sym` id resolved to nothing the wreck would draw neither
     // an icon nor the text.
-    const style = buildStyle([set], { ...DEFAULT_SETTINGS, palette: "night" });
+    const style = buildStyle([set], { ...DEFAULT_SETTINGS, palette: "modern-paper-2-night-red" });
     const layer = style.layers.find((l) => l.id.endsWith("-wrecks-sym")) as {
       layout: Record<string, unknown>;
     };
@@ -265,10 +265,10 @@ describe("nothing can answer for an image before the loader does", () => {
   }
 
   test("the pattern sweep finds the patterns (an empty set would pass vacuously)", () => {
-    expect(patternNames("day")).toContain(NODATA_PATTERN_ID);
+    expect(patternNames("modern-paper-2")).toContain(NODATA_PATTERN_ID);
     // The cable/pipeline line patterns: loader keys carrying the tile's own
     // `bcol` as a `,RRGGBB` colour.
-    expect([...patternNames("day")].some((n) => n.startsWith("cable,"))).toBe(true);
+    expect([...patternNames("modern-paper-2")].some((n) => n.startsWith("cable,"))).toBe(true);
   });
 
   for (const palette of PALETTES) {

@@ -4,16 +4,13 @@
 The themes are JSON files in ``mivnav/features/themes/data/``. The contract with the
 frontend:
 
-- All 12, as an array in the Settings dropdown's order.
-- Day's ``icons`` block is the roles file, bar the six derived roles: a role-substituted
-  day icon must come out byte-identical to the baked render
-  (``chartcore/assets/s52-icons/icon-roles.json``).
+- Day, Dusk and Night, as an array in the Settings dropdown's order.
 - Every theme carries the 29 authored roles and none of the six that repeat a colour of
   its ``s52`` table (``frontend/src/core/style/themes/derivedIcons.ts``).
 - Absent optional keys stay absent: ``null`` or ``{}`` would paint something, and an
   absent ``textHalo`` means no text glow (``themes/types.ts``).
 - The generated CSS has 18 tokens per block, ``color-scheme: dark`` on exactly the dark
-  palettes, and no day block (day is Tailwind's ``@theme static``).
+  palettes.
 - A file in ``~/.config/mivnav/themes/`` shadows the built-in and changes the response
   and the ETag with no restart.
 """
@@ -35,33 +32,14 @@ client = TestClient(app)
 REPO = Path(__file__).resolve().parents[2]
 ROLES_PATH = REPO / "chartcore" / "assets" / "s52-icons" / "icon-roles.json"
 
-# `themes/index.ts`'s THEMES array, which is the Settings dropdown's order. The first
-# three are the day/dusk/night roles, which `PALETTE_MODES` in the frontend's
-# `chrome/Launcher.tsx` hardcodes. The S-52 tables keep the ids `day`/`dusk`, because
-# those are the persistence keys, under the labels "S52-Day"/"S52-Dusk".
-EXPECTED_ORDER = [
-    "paper2",
-    "graphite2",
-    "night",
-    "day",
-    "dusk",
-    "whiteback",
-    "blackback",
-    "slick",
-    "paper",
-    "graphite",
-    "sunset",
-    "vintage",
-    "modern-paper-2",
-    "modern-paper-2-night-dim",
-    "modern-paper-2-night-red",
-    "modern-paper-2-moonlight",
-    "coastal",
-]
+DAY, DUSK, NIGHT = "modern-paper-2", "modern-paper-2-night-dim", "modern-paper-2-night-red"
 
-# The five palettes with `color-scheme: dark`, which are also the five that the MapLibre
+# The Settings dropdown's order.
+EXPECTED_ORDER = [DAY, DUSK, NIGHT]
+
+# The palettes with `color-scheme: dark`, which are also the ones that the MapLibre
 # control rules name.
-DARK = {"dusk", "night", "blackback", "graphite", "graphite2", "modern-paper-2-night-dim", "modern-paper-2-night-red", "modern-paper-2-moonlight"}
+DARK = {DUSK, NIGHT}
 
 OPTIONAL_KEYS = (
     "rasterDim",
@@ -99,7 +77,7 @@ def _roles() -> dict:
 # -- /themes: the set --------------------------------------------------------
 
 
-def test_serves_all_twelve_themes_in_the_dropdown_order():
+def test_serves_the_three_themes_in_the_dropdown_order():
     assert [t["id"] for t in _themes()] == EXPECTED_ORDER
 
 
@@ -149,16 +127,6 @@ DERIVED_ROLES = {
 }
 
 
-def test_day_icons_are_the_roles_file_verbatim_except_the_derived_six():
-    # The six derived roles are not authored by any theme, so day.json pins the other
-    # 29. The byte-identical day round trip is checked by chartcore's
-    # `roles_mode_round_trips_to_byte_identical_day_output`, which reads
-    # `icon-roles.json`.
-    day = next(t for t in _themes() if t["id"] == "day")
-    expected = {name: role["day"] for name, role in _roles().items() if name not in DERIVED_ROLES}
-    assert day["icons"] == expected
-
-
 def test_every_theme_answers_every_authored_role_and_none_of_the_derived_six():
     names = set(_roles())
     assert len(names) == 35
@@ -185,13 +153,9 @@ def test_the_derived_six_are_answered_by_the_themes_own_s52_tokens():
 
 
 def test_day_has_no_raster_paint_keys_at_all():
-    """The keys whose presence would add raster paint must be absent on day. Day does
-    carry ``textHalo`` and ``placeLabelTiers``: it has a text glow, and absence there
-    would mean none. """
-    day = next(t for t in _themes() if t["id"] == "day")
-    for key in ("rasterDim", "basemapTint", "contourWidth", "fonts", "sectorOutline", "sectorArcScale"):
-        assert key not in day, f"day grew {key} — it must diff to the pre-palette style"
-    assert "placeLabelTiers" not in day, "place-label tiering is paper2/graphite2's aesthetic only"
+    """Their presence would dim or tint the imagery by day."""
+    day = next(t for t in _themes() if t["id"] == DAY)
+    assert "rasterDim" not in day and "basemapTint" not in day
 
 
 def test_optional_keys_are_omitted_never_nulled():
@@ -201,19 +165,11 @@ def test_optional_keys_are_omitted_never_nulled():
 
 
 def test_a_theme_that_declares_an_optional_key_still_carries_it():
-    # Absence has a meaning, so presence must survive too. paper uses all three of
-    # these.
-    paper = next(t for t in _themes() if t["id"] == "paper")
-    assert paper["contourWidth"] == {"safety": 1, "other": 0.5}
-    assert paper["sectorOutline"] is False
-    assert paper["sectorArcScale"] == 2
-    # …and these two, on the themes that use them.
-    assert paper.get("textHalo") is None, "the ink-on-paper family has no glow"
-    day = next(t for t in _themes() if t["id"] == "day")
-    assert day["textHalo"] == {"color": "#ffffffe6", "width": 1.2}
-    paper2 = next(t for t in _themes() if t["id"] == "paper2")
-    assert paper2["placeLabelTiers"] is True
-    assert "textHalo" not in paper2
+    # Absence has a meaning, so presence must survive too.
+    day, dusk, _ = _themes()
+    assert day["contourWidth"] == {"safety": 1, "other": 0.5}
+    assert day["textHalo"] == {"color": "#ffffffe6", "width": 1.5}
+    assert dusk["rasterDim"] == {"brightness": 0.3, "saturation": -0.2}
 
 
 # -- one colour notation -----------------------------------------------------
@@ -260,7 +216,7 @@ def test_the_alpha_bearing_values_kept_their_alpha_through_the_sweep():
             if path in ("chrome.shadow", "overlay.halo", "routeOverlay.halo", "basemap.placeHalo", "textHalo.color"):
                 assert len(value) == 9, (theme["id"], path, value)
                 alpha_bearing += 1
-    assert alpha_bearing == 81
+    assert alpha_bearing == 15
 
 
 # -- /themes.css -------------------------------------------------------------
@@ -273,15 +229,10 @@ def _css() -> str:
     return res.text
 
 
-def test_css_has_a_token_block_for_every_non_day_palette():
+def test_css_has_a_token_block_for_every_palette():
     css = _css()
     for theme_id in EXPECTED_ORDER:
         head = f':root[data-palette="{theme_id}"] {{'
-        if theme_id == "day":
-            # Day is the default: its tokens are Tailwind's `@theme static` block in
-            # index.css.
-            assert head not in css
-            continue
         assert head in css, theme_id
         block = css.split(head, 1)[1].split("}", 1)[0]
         for token in CHROME_TOKENS:
@@ -291,8 +242,6 @@ def test_css_has_a_token_block_for_every_non_day_palette():
 def test_css_sets_color_scheme_dark_on_exactly_the_dark_palettes():
     css = _css()
     for theme_id in EXPECTED_ORDER:
-        if theme_id == "day":
-            continue
         block = css.split(f':root[data-palette="{theme_id}"] {{', 1)[1].split("}", 1)[0]
         assert ("color-scheme: dark" in block) is (theme_id in DARK), theme_id
 
@@ -313,23 +262,19 @@ def test_index_css_no_longer_carries_a_second_copy_of_the_per_palette_chrome():
     # second source that no theme edit could reach.
     index_css = (REPO / "frontend" / "src" / "index.css").read_text()
     for theme in _themes():
-        if theme["id"] == "day":
-            continue
         assert not re.search(rf'^:root\[data-palette="{theme["id"]}"\]', index_css, re.M), theme["id"]
     assert "maplibregl-ctrl-icon" not in index_css
 
 
-def test_day_chrome_still_matches_the_tailwind_declaration_block_it_cannot_leave():
-    # The route emits no block for day. Tailwind's `@theme static` only generates
-    # utilities (`bg-chrome`, `text-fg-2`, …) from tokens that exist at build time, so
-    # day's values are declared there and are also the fallback when the backend is
-    # unreachable. They must agree with `day.json`.
+def test_index_css_declares_the_day_theme():
+    # Tailwind's `@theme static` only generates utilities (`bg-chrome`, `text-fg-2`, …)
+    # from tokens that exist at build time. The values there are also what shows before
+    # the route has answered, so they must agree with the Day theme.
     index_css = (REPO / "frontend" / "src" / "index.css").read_text()
     static_block = index_css.split("@theme static {", 1)[1].split("\n}", 1)[0]
-    day = next(t for t in _themes() if t["id"] == "day")
+    day = next(t for t in _themes() if t["id"] == DAY)
     for token, value in day["chrome"].items():
         assert f"--color-{token}: {value};" in static_block, token
-    assert ':root[data-palette="day"]' not in _css()
 
 
 # -- caching -----------------------------------------------------------------
@@ -354,41 +299,41 @@ def _write(path: Path, theme: dict) -> None:
 
 
 def test_a_user_file_shadows_the_builtin_of_the_same_id(user_theme_dir):
-    before = next(t for t in _themes() if t["id"] == "dusk")
+    before = next(t for t in _themes() if t["id"] == DUSK)
     assert before["canvas"] != "rgb(1, 2, 3)"
-    _write(user_theme_dir / "dusk.json", {**before, "canvas": "rgb(1, 2, 3)"})
-    after = next(t for t in _themes() if t["id"] == "dusk")
+    _write(user_theme_dir / f"{DUSK}.json", {**before, "canvas": "rgb(1, 2, 3)"})
+    after = next(t for t in _themes() if t["id"] == DUSK)
     assert after["canvas"] == "rgb(1, 2, 3)"
     # …and it stays in its dropdown position rather than jumping to the end.
     assert [t["id"] for t in _themes()] == EXPECTED_ORDER
 
 
 def test_editing_a_theme_file_changes_the_response_and_the_etag_with_no_restart(user_theme_dir):
-    dusk = next(t for t in _themes() if t["id"] == "dusk")
+    dusk = next(t for t in _themes() if t["id"] == DUSK)
     baseline_etag = client.get("/themes").headers["etag"]
 
-    _write(user_theme_dir / "dusk.json", {**dusk, "label": "Dusk one"})
+    _write(user_theme_dir / f"{DUSK}.json", {**dusk, "label": "Dusk one"})
     first = client.get("/themes")
     assert first.headers["etag"] != baseline_etag
-    assert next(t for t in first.json() if t["id"] == "dusk")["label"] == "Dusk one"
+    assert next(t for t in first.json() if t["id"] == DUSK)["label"] == "Dusk one"
 
     # The second edit has a different length: the store's freshness stamp is (mtime_ns,
     # size), and a fast test can rewrite a file within one filesystem timestamp tick.
-    _write(user_theme_dir / "dusk.json", {**dusk, "label": "Dusk two — a longer label"})
+    _write(user_theme_dir / f"{DUSK}.json", {**dusk, "label": "Dusk two — a longer label"})
     second = client.get("/themes")
     assert second.headers["etag"] != first.headers["etag"]
-    assert next(t for t in second.json() if t["id"] == "dusk")["label"] == "Dusk two — a longer label"
+    assert next(t for t in second.json() if t["id"] == DUSK)["label"] == "Dusk two — a longer label"
 
 
 def test_a_user_edit_reaches_the_generated_css_too(user_theme_dir):
-    dusk = next(t for t in _themes() if t["id"] == "dusk")
-    _write(user_theme_dir / "dusk.json", {**dusk, "chrome": {**dusk["chrome"], "chrome": "#123456"}})
-    block = _css().split(':root[data-palette="dusk"] {', 1)[1].split("}", 1)[0]
+    dusk = next(t for t in _themes() if t["id"] == DUSK)
+    _write(user_theme_dir / f"{DUSK}.json", {**dusk, "chrome": {**dusk["chrome"], "chrome": "#123456"}})
+    block = _css().split(':root[data-palette="modern-paper-2-night-dim"] {', 1)[1].split("}", 1)[0]
     assert "--color-chrome: #123456;" in block
 
 
 def test_a_user_file_may_declare_a_brand_new_palette(user_theme_dir):
-    dusk = next(t for t in _themes() if t["id"] == "dusk")
+    dusk = next(t for t in _themes() if t["id"] == DUSK)
     _write(user_theme_dir / "mine.json", {**dusk, "id": "mine", "label": "Mine"})
     ids = [t["id"] for t in _themes()]
     assert "mine" in ids
@@ -401,8 +346,8 @@ def test_a_user_file_may_declare_a_brand_new_palette(user_theme_dir):
 
 def test_a_malformed_user_file_is_ignored_not_a_500(user_theme_dir):
     user_theme_dir.mkdir(parents=True, exist_ok=True)
-    (user_theme_dir / "dusk.json").write_text("{ not json,")
+    (user_theme_dir / f"{DUSK}.json").write_text("{ not json,")
     # The built-in it shadows is served instead, so a syntax error does not cost the
     # whole colour scheme.
     assert [t["id"] for t in _themes()] == EXPECTED_ORDER
-    assert next(t for t in _themes() if t["id"] == "dusk")["label"] == "S52-Dusk"
+    assert next(t for t in _themes() if t["id"] == DUSK)["label"] == "Dusk"

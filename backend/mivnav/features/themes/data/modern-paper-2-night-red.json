@@ -1,7 +1,7 @@
 {
   "id": "modern-paper-2-night-red",
-  "label": "Modern Paper II Night B \u2014 red, dark-adapted",
-  "order": 19,
+  "label": "Night",
+  "order": 2,
   "dark": true,
   "spritePrefix": "",
   "canvas": "#2a1416",

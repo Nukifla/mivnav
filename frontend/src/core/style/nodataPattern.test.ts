@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { S52_PALETTES, s52ColourToRgb } from "./colors";
 import { ensureNodataPattern, NODATA_PATTERN_ID, nodataPatternImage, type PatternImageTarget } from "./nodataPattern";
 
-const DAY = S52_PALETTES.day.CHGRD;
+const DAY = S52_PALETTES["modern-paper-2"].CHGRD;
 
 /** Every pixel with any alpha, as `col,row`. */
 function ink(img: { width: number; height: number; data: Uint8Array }): Set<string> {
@@ -67,7 +67,7 @@ describe("nodataPatternImage", () => {
 
   test("the ink is the palette's CHGRD, not a baked day grey", () => {
     // The ticks take the palette's own colour.
-    for (const palette of ["day", "night"] as const) {
+    for (const palette of ["modern-paper-2", "modern-paper-2-night-red"] as const) {
       const colour = S52_PALETTES[palette].CHGRD;
       // Channels via the production parser, which `nodataPatternImage` uses
       // too.
@@ -109,7 +109,7 @@ describe("ensureNodataPattern", () => {
     ensureNodataPattern(map, DAY);
     expect((map.images.get(NODATA_PATTERN_ID) as { options: unknown }).options).toEqual({ pixelRatio: 1 });
 
-    ensureNodataPattern(map, S52_PALETTES.night.CHGRD);
+    ensureNodataPattern(map, S52_PALETTES["modern-paper-2-night-red"].CHGRD);
     expect(map.updates).toEqual([NODATA_PATTERN_ID]);
     expect(map.images.size).toBe(1);
   });

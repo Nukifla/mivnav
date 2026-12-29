@@ -9,25 +9,25 @@
 @theme static {
   /* Surfaces. `chrome` is the chrome's own ground; `chrome-2` is recessed. */
   --color-chrome: #ffffff;
-  --color-chrome-2: #f1f5f9;
+  --color-chrome-2: #f2f4f6;
 
   /* Text, in descending emphasis: value, label, hint/stale. */
-  --color-fg: #0f172a;
-  --color-fg-2: #64748b;
-  --color-fg-3: #94a3b8;
+  --color-fg: #15191d;
+  --color-fg-2: #58606a;
+  --color-fg-3: #8b929a;
 
   /* Separators. `line` divides, `line-2` groups more weakly. */
-  --color-line: #d7dee7;
-  --color-line-2: #e8edf3;
+  --color-line: #d5d9dd;
+  --color-line-2: #e8ebee;
 
-  --color-accent: #0284c7;
+  --color-accent: #2f6fe4;
   --color-accent-fg: #ffffff;
 
   /* Urgency ladder `maxUrgency` clamps to — must stay distinguishable
      including for the red/green-blind, hence a brightness ramp not just hue. */
-  --color-ok: #059669;
-  --color-notice: #d97706;
-  --color-alarm: #dc2626;
+  --color-ok: #1f7a4a;
+  --color-notice: #a06a10;
+  --color-alarm: #b91c1c;
 
   /* On-fill foregrounds (siblings of accent-fg): `alarm-fg` for the urgency
      fills, `on-scrim` for dark readout badges. Both white in every palette,
@@ -39,12 +39,12 @@
      share a colour. `route` sits near S-52 CHMGD magenta (colors.ts); `ap`
      shares a green with safe-AIS targets. */
   --color-route: #bf1e8f;
-  --color-ap: #047857;
-  --color-poi: #6d28d9;
+  --color-ap: #1f6b4a;
+  --color-poi: #6b3fa0;
 
-  /* Pinned equal to day.json's chrome.shadow by
-     test_day_chrome_still_matches_the_tailwind_declaration_block_it_cannot_leave. */
-  --color-shadow: #0f172a2e;
+  /* Pinned equal to the Day theme's chrome by
+     test_index_css_declares_the_day_theme. */
+  --color-shadow: #00000033;
 
   --text-3xs: 0.5rem;
   --text-3xs--line-height: 0.75rem;
@@ -133,8 +133,8 @@
 }
 
 /* Per-palette chrome (night etc.) is served at runtime from GET
-   /api/themes.css, not declared here. Day alone is build-time, as the fallback
-   before that arrives. */
+   /api/themes.css, not declared here. Day is also in the block above, as the
+   fallback before that arrives. */
 
 /* One focus ring everywhere. `data-[highlighted]`/`data-[selected]` alone
    only tracks arrow-key/hover position, not real Tab focus, so this adds

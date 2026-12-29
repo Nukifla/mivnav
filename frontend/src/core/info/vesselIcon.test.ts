@@ -66,10 +66,10 @@ describe("vesselIconModel — the panel icon matches the chart symbol", () => {
   });
 
   test("outline and halo track the palette — day and night invert", () => {
-    const day = vesselIconModel(target(), settings({ palette: "day" }), "green");
-    const night = vesselIconModel(target(), settings({ palette: "night" }), "green");
-    expect(day.ui).toBe(symbolColors("day").ui);
-    expect(night.ui).toBe(symbolColors("night").ui);
+    const day = vesselIconModel(target(), settings({ palette: "modern-paper-2" }), "green");
+    const night = vesselIconModel(target(), settings({ palette: "modern-paper-2-night-red" }), "green");
+    expect(day.ui).toBe(symbolColors("modern-paper-2").ui);
+    expect(night.ui).toBe(symbolColors("modern-paper-2-night-red").ui);
     expect(day.ui).not.toBe(night.ui);
   });
 });

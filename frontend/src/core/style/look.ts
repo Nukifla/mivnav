@@ -2,13 +2,11 @@
 // how strong and in what order is fixed here; no switch, command, profile or
 // stored setting changes it.
 
-import type { Palette } from "./colors";
+import { DAY, type Palette } from "./colors";
 import { DEFAULT_ENC_GROUPS } from "./encGroups";
 import type { ChartSettings } from "./settings";
 
 export type ThemeId = "day" | "dusk" | "night" | "satellite";
-
-const DAY: Palette = "modern-paper-2";
 
 /** Satellite is Day with the imagery on: there is no dimmed one. */
 export const THEMES: readonly { id: ThemeId; label: string; title: string; palette: Palette }[] = [
@@ -70,7 +68,7 @@ export const withFixedLayers = (s: ChartSettings): ChartSettings => ({
   showSatellite: s.showSatellite && s.palette === DAY,
 });
 
-/** The theme in use, "" with one of the others from Settings. */
+/** The theme in use, "" with one the user added on the server. */
 export const themeOf = (s: Pick<ChartSettings, "palette" | "showSatellite">): ThemeId | "" =>
   s.palette === DAY && s.showSatellite
     ? "satellite"

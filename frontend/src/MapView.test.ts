@@ -451,7 +451,7 @@ describe("style effect dependencies", () => {
     const { map, setSettings, dispose } = harness();
     const before = map.setStyleCalls.length;
 
-    setSettings({ ...SETTINGS, palette: "night" });
+    setSettings({ ...SETTINGS, palette: "modern-paper-2-night-red" });
 
     // untrack sits inside ensureOverlays, not around setStyle, precisely so
     // the style effect keeps tracking settings.
@@ -465,7 +465,7 @@ describe("style effect dependencies", () => {
     const { map, setSettings, dispose } = harness();
     const before = ensureSignalkLayers.mock.calls.length;
 
-    setSettings({ ...SETTINGS, palette: "night" });
+    setSettings({ ...SETTINGS, palette: "modern-paper-2-night-red" });
 
     expect(ensureSignalkLayers.mock.calls.length).toBe(before + 1);
     dispose();
@@ -485,7 +485,7 @@ describe("style effect dependencies", () => {
     expect(map.setStyleCalls.length).toBe(before); // guarded — no redundant setStyle
 
     // Non-vacuous: a genuine settings change still rebuilds and applies.
-    setSettings({ ...SETTINGS, palette: "night" });
+    setSettings({ ...SETTINGS, palette: "modern-paper-2-night-red" });
     expect(map.setStyleCalls.length).toBe(before + 1);
     dispose();
   });
@@ -502,7 +502,7 @@ describe("the measure overlay joins ensureOverlays", () => {
     const { map, setSettings, dispose } = harness();
     map.moved.length = 0;
 
-    setSettings({ ...SETTINGS, palette: "night" });
+    setSettings({ ...SETTINGS, palette: "modern-paper-2-night-red" });
 
     for (const id of MEASURE_LAYER_IDS) expect(map.moved).toContain(id);
     dispose();

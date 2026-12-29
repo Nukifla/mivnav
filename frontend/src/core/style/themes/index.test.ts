@@ -12,8 +12,7 @@
  *   CSS var; `chrome.accent` and `chrome.route` are the same colours for the
  *   CSS.
  * Day's `chrome` block is checked against `index.css` as well: Tailwind's
- * `@theme static` needs those tokens at build time, so the backend emits no day
- * block.
+ * `@theme static` needs those tokens at build time.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -24,28 +23,8 @@ import { BUNDLED_THEMES } from "./bundled.generated";
 import { THEMES } from "./index";
 import { resetThemes, setThemes, themeList } from "./source";
 
-// The dropdown order: the day/dusk/night roles first (`paper2`, `graphite2`,
-// `night`), then the rest. `day` and `dusk` are the S-52 tables, offered as
-// "S52-Day" and "S52-Dusk".
-const EXPECTED_IDS = [
-  "paper2",
-  "graphite2",
-  "night",
-  "day",
-  "dusk",
-  "whiteback",
-  "blackback",
-  "slick",
-  "paper",
-  "graphite",
-  "sunset",
-  "vintage",
-  "modern-paper-2",
-  "modern-paper-2-night-dim",
-  "modern-paper-2-night-red",
-  "modern-paper-2-moonlight",
-  "coastal",
-];
+// Day, Dusk, Night: the order of the Settings dropdown.
+const EXPECTED_IDS = ["modern-paper-2", "modern-paper-2-night-dim", "modern-paper-2-night-red"];
 
 describe("the bundled fallback matches the backend's theme JSON", () => {
   const json = readThemeJson();
@@ -66,11 +45,9 @@ describe("the bundled fallback matches the backend's theme JSON", () => {
     // `chartStyle.ts`'s `rasterPaint` must produce no keys at all for a bright
     // theme. A generator that filled these in with neutral values would break
     // that silently.
-    const day = BUNDLED_THEMES.find((t) => t.id === "day")!;
+    const day = BUNDLED_THEMES.find((t) => t.id === "modern-paper-2")!;
     expect(day.rasterDim).toBeUndefined();
     expect(day.basemapTint).toBeUndefined();
-    expect(day.contourWidth).toBeUndefined();
-    expect(day.fonts).toBeUndefined();
   });
 });
 
@@ -117,7 +94,7 @@ describe("every colour in every theme is written the same way", () => {
     // basemap.placeHalo, textHalo.color) across the themes that declare them.
     // 8-bit alpha quantizes (0.9 becomes 0xe6/255 = 0.90196), so what is pinned
     // is that the alpha is there, not its exact value.
-    expect(withAlpha).toBe(81);
+    expect(withAlpha).toBe(15);
   });
 });
 
@@ -133,10 +110,9 @@ describe("a theme's chart half and chrome half describe the same theme", () => {
 });
 
 describe("day's chrome is index.css's @theme static block", () => {
-  // The one palette the backend emits no CSS for: Tailwind only generates
-  // utilities from tokens that exist as real CSS at build time, so day's values
-  // are declared there, and are also the first-paint and backend-unreachable
-  // fallback.
+  // Tailwind only generates utilities from tokens that exist as real CSS at
+  // build time, so Day's values are repeated there. They are also the
+  // first-paint and backend-unreachable fallback.
   const css = readFileSync(join(import.meta.dir, "..", "..", "..", "index.css"), "utf8").replace(
     /\/\*[\s\S]*?\*\//g,
     "",
@@ -145,9 +121,9 @@ describe("day's chrome is index.css's @theme static block", () => {
   const body = css.slice(open + 1, css.indexOf("}", open));
   const vars: Record<string, string> = {};
   for (const m of body.matchAll(/--color-([a-z0-9-]+):\s*([^;]+);/g)) vars[m[1]] = m[2].trim();
-  const day = BUNDLED_THEMES.find((t) => t.id === "day")!;
+  const day = BUNDLED_THEMES.find((t) => t.id === "modern-paper-2")!;
 
-  test("every chrome token day.json declares is in the block, with the same value", () => {
+  test("every chrome token Day declares is in the block, with the same value", () => {
     for (const [token, value] of Object.entries(day.chrome)) {
       expect(vars[token], `--color-${token}`).toBe(value);
     }
@@ -156,17 +132,17 @@ describe("day's chrome is index.css's @theme static block", () => {
   test("the per-palette blocks are not in index.css", () => {
     // They are served by `GET /api/themes.css`. A copy here would win or lose
     // the cascade by file order, and would ignore an edited theme.
-    expect(css).not.toContain(':root[data-palette="night"]');
+    expect(css).not.toContain(':root[data-palette="modern-paper-2-night-red"]');
     expect(css).not.toContain("maplibregl-ctrl-icon");
   });
 });
 
 describe("the live set replaces the bundle wholesale", () => {
   test("THEMES and its derived maps are rebuilt in place", () => {
-    const fake = BUNDLED_THEMES.map((t) => (t.id === "night" ? { ...t, canvas: "rgb(1, 2, 3)" } : t));
+    const fake = BUNDLED_THEMES.map((t) => (t.id === "modern-paper-2-night-red" ? { ...t, canvas: "rgb(1, 2, 3)" } : t));
     try {
       expect(setThemes(fake)).toBe(true);
-      expect(THEMES.find((t) => t.id === "night")!.canvas).toBe("rgb(1, 2, 3)");
+      expect(THEMES.find((t) => t.id === "modern-paper-2-night-red")!.canvas).toBe("rgb(1, 2, 3)");
       // Resolved copies of the payload, not the payload's own objects:
       // `source.ts` fills in the six derived icon roles on the way in
       // (`derivedIcons.ts`).
@@ -175,7 +151,7 @@ describe("the live set replaces the bundle wholesale", () => {
     } finally {
       resetThemes();
     }
-    expect(THEMES.find((t) => t.id === "night")!.canvas).not.toBe("rgb(1, 2, 3)");
+    expect(THEMES.find((t) => t.id === "modern-paper-2-night-red")!.canvas).not.toBe("rgb(1, 2, 3)");
   });
 
   test("a payload that is not a usable theme array is refused outright", () => {

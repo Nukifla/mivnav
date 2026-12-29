@@ -137,7 +137,7 @@ describe("-lights-sym: one chartcore id, unchanged by the palette", () => {
   });
 
   test("dusk and night emit exactly the day id, and it is loadable", () => {
-    for (const palette of ["dusk", "night"] as const) {
+    for (const palette of ["modern-paper-2-night-dim", "modern-paper-2-night-red"] as const) {
       const icon = lightsSymLayer({ ...DEFAULT_SETTINGS, palette }).layout!["icon-image"];
       for (const sym of ["light/generic", "light/yellow", "QUESMRK1"]) {
         const id = evalIcon(icon, { sym });

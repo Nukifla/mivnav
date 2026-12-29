@@ -4,6 +4,7 @@ import type { ChartSet } from "../catalog";
 import { basemapColors, PALETTES, paletteColors, S52_PALETTES } from "./colors";
 import { LAND_FEATURE_WASH_OPACITY } from "./expr";
 import { DEFAULT_SETTINGS } from "./settings";
+import { withDay } from "./themes/testThemes";
 
 // The table the styles built below are painted from: the default palette's.
 const S52_COLORS = paletteColors(DEFAULT_SETTINGS.palette);
@@ -309,25 +310,25 @@ describe("the palette reaches the chart", () => {
   // One field drives the chart and the app's own colours together. This is the
   // chart half: the field is threaded through the generator. The CSS half
   // (index.css + style/palette.ts) needs a DOM.
-  const night = buildStyle([set], { ...DEFAULT_SETTINGS, palette: "night" });
+  const night = buildStyle([set], { ...DEFAULT_SETTINGS, palette: "modern-paper-2-night-red" });
   const nightLayer = (id: string) => night.layers.find((l) => l.id === id)!;
 
   test("the depth ramp is drawn from the night table, not the day one", () => {
     const ramp = JSON.stringify((nightLayer("chart-dk-depare") as { paint: unknown }).paint);
-    expect(ramp).toContain(S52_PALETTES.night.DEPDW);
-    expect(ramp).not.toContain(S52_PALETTES.day.DEPDW);
+    expect(ramp).toContain(S52_PALETTES["modern-paper-2-night-red"].DEPDW);
+    expect(ramp).not.toContain(S52_PALETTES["modern-paper-2"].DEPDW);
   });
 
   test("the background is the night CANVAS", () => {
     const paint = (nightLayer("background") as { paint: Record<string, unknown> }).paint;
-    expect(paint["background-color"]).toBe(S52_PALETTES.night.CANVAS);
+    expect(paint["background-color"]).toBe(S52_PALETTES["modern-paper-2-night-red"].CANVAS);
   });
 
   test("unsurveyed water still wears the night NODTA", () => {
     // UNSARE is the style's only caller of AC(NODTA): the night table, not the
     // day one, must reach the chart.
     const paint = (nightLayer("chart-dk-unsare") as { paint: Record<string, unknown> }).paint;
-    expect(paint["fill-color"]).toBe(S52_PALETTES.night.NODTA);
+    expect(paint["fill-color"]).toBe(S52_PALETTES["modern-paper-2-night-red"].NODTA);
   });
 
   test("the area PATTERN name is the same on every palette", () => {
@@ -347,56 +348,26 @@ describe("the palette reaches the chart", () => {
     const dayRoads = (layer("world-roads") as { paint: Record<string, unknown> }).paint;
     // `layer(...)` is the default-settings style, so this side reads the
     // default palette's basemap colours.
-    expect(JSON.stringify(nightRoads["line-color"])).toContain(basemapColors("night").roadMajor);
+    expect(JSON.stringify(nightRoads["line-color"])).toContain(basemapColors("modern-paper-2-night-red").roadMajor);
     expect(JSON.stringify(dayRoads["line-color"])).toContain(
       basemapColors(DEFAULT_SETTINGS.palette).roadMajor,
     );
     expect(nightRoads["line-color"]).not.toEqual(dayRoads["line-color"]);
 
     const nightPlaces = (nightLayer("world-places") as { paint: Record<string, unknown> }).paint;
-    expect(nightPlaces["text-color"]).toBe(basemapColors("night").place);
-    expect(nightPlaces["text-halo-color"]).toBe(basemapColors("night").placeHalo);
+    expect(nightPlaces["text-color"]).toBe(basemapColors("modern-paper-2-night-red").place);
+    expect(nightPlaces["text-halo-color"]).toBe(basemapColors("modern-paper-2-night-red").placeHalo);
   });
 
   test("the world-context underlay paints each theme's own land/boundary colours", () => {
     const nightEarth = (nightLayer("world-earth") as { paint: Record<string, unknown> }).paint;
     const dayEarth = (layer("world-earth") as { paint: Record<string, unknown> }).paint;
-    expect(nightEarth["fill-color"]).toBe(basemapColors("night").land);
+    expect(nightEarth["fill-color"]).toBe(basemapColors("modern-paper-2-night-red").land);
     expect(dayEarth["fill-color"]).toBe(basemapColors(DEFAULT_SETTINGS.palette).land);
     expect(nightEarth["fill-color"]).not.toBe(dayEarth["fill-color"]);
 
     const dayBoundaries = (layer("world-boundaries") as { paint: Record<string, unknown> }).paint;
     expect(dayBoundaries["line-color"]).toBe(basemapColors(DEFAULT_SETTINGS.palette).boundary);
-  });
-
-  test("paper's OSM water (CANVAS) is white-ish, and land is sand, not grey", () => {
-    // The paper theme: water white, land a subtle sand. The sea has
-    // no layer (a water polygon would paint the same colour as
-    // `background`; see BasemapColors' `land`), so "water" here means the
-    // style's background-color.
-    const paperStyle = buildStyle([set], { ...DEFAULT_SETTINGS, palette: "paper" });
-    const background = paperStyle.layers.find((l) => l.id === "background") as {
-      paint: Record<string, unknown>;
-    };
-    // `#dce8fa` is rgb(220, 232, 250).
-    expect(background.paint["background-color"]).toBe("#dce8fa");
-
-    const paperEarth = paperStyle.layers.find((l) => l.id === "world-earth") as {
-      paint: Record<string, unknown>;
-    };
-    // Sand, not grey.
-    expect(paperEarth.paint["fill-color"]).toBe(basemapColors("paper").land);
-    expect(paperEarth.paint["fill-color"]).toBe("#ddd3b8");
-  });
-
-  test("blackback's OSM land is its own muted LANDA, not day's bright sand on a near-black canvas", () => {
-    const blackbackEarth = (
-      buildStyle([set], { ...DEFAULT_SETTINGS, palette: "blackback" }).layers.find(
-        (l) => l.id === "world-earth",
-      ) as { paint: Record<string, unknown> }
-    ).paint;
-    expect(blackbackEarth["fill-color"]).toBe(basemapColors("blackback").land);
-    expect(blackbackEarth["fill-color"]).not.toBe(basemapColors("day").land);
   });
 
   test("every palette builds a style at all", () => {
@@ -759,7 +730,7 @@ describe("ThemeFonts.all puts every text layer on one stack", () => {
   });
 
   test("a theme without it keeps its per-role fonts", () => {
-    const fonts = new Map(textFonts("paper2"));
+    const fonts = withDay({ fonts: { italic: ["It"] } }, () => new Map(textFonts("modern-paper-2")));
     expect(fonts.get("world-places")).not.toEqual(["Termes Chart Italic"]);
   });
 });
@@ -803,11 +774,12 @@ describe("inland water and the shore", () => {
   const vis = (s: ReturnType<typeof buildStyle>, id: string) =>
     (s.layers.find((l) => l.id === id) as { layout: { visibility: string } }).layout.visibility;
 
-  test("hidden for a theme without the fields, shown for coastal", () => {
+  test("hidden for a theme without the fields, shown for one with them", () => {
     expect(basemapColors(DEFAULT_SETTINGS.palette).water).toBeUndefined();
     for (const id of ids) expect(vis(style, id)).toBe("none");
-    const coastal = buildStyle([set], { ...DEFAULT_SETTINGS, palette: "coastal" });
-    for (const id of ids) expect(vis(coastal, id)).toBe("visible");
+    const basemap = { ...basemapColors(DEFAULT_SETTINGS.palette), water: "#aaccee", coastline: "#335577", coastBand: "#cceeff" };
+    const withWater = withDay({ basemap }, () => buildStyle([set], DEFAULT_SETTINGS));
+    for (const id of ids) expect(vis(withWater, id)).toBe("visible");
   });
 
   test("the water fill never paints the sea", () => {

@@ -107,7 +107,7 @@ describe("every chart class is drawn", () => {
     expect(lines.length).toBeGreaterThan(40);
     expect(lines.filter((t) => !(LINE_TOKENS as readonly string[]).includes(t))).toEqual([]);
     expect(fills.filter((t) => !(FILL_TOKENS as readonly string[]).includes(t))).toEqual([]);
-    const C = paletteColors("day") as unknown as Record<string, string>;
+    const C = paletteColors("modern-paper-2") as unknown as Record<string, string>;
     for (const t of [...LINE_TOKENS, ...FILL_TOKENS]) expect(C[t]).toMatch(/^(#|rgb)/);
   });
 });

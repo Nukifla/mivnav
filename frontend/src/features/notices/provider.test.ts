@@ -53,7 +53,7 @@ const mapOver = (features: MapGeoJSONFeature[]): QueryableMap => ({ queryRendere
 const provider = (features: MapGeoJSONFeature[], loadDetail = async (_id: string) => DETAIL as NoticeDetail | undefined) =>
   createNoticesProvider({
     map: () => mapOver(features),
-    palette: () => "day",
+    palette: () => "modern-paper-2",
     openNotice: () => {},
     loadDetail,
     now: () => Date.UTC(2026, 9, 3, 12),
@@ -118,7 +118,7 @@ describe("queryAt", () => {
   });
 
   test("answers nothing before the overlay hands over a map", () => {
-    const p = createNoticesProvider({ map: () => undefined, palette: () => "day", openNotice: () => {} });
+    const p = createNoticesProvider({ map: () => undefined, palette: () => "modern-paper-2", openNotice: () => {} });
     expect(p.queryAt(QUERY)).toEqual([]);
   });
 });
@@ -144,7 +144,7 @@ describe("a tap INSIDE a notice area, away from its boundary and icon", () => {
         feat("chart-all-depare", { DRVAL1: 10, DRVAL2: 20 }, "chart-all"),
       ].filter((f) => !opts?.layers || opts.layers.includes(f.layer.id)),
   };
-  const notices = createNoticesProvider({ map: () => interior, palette: () => "day", openNotice: () => {} });
+  const notices = createNoticesProvider({ map: () => interior, palette: () => "modern-paper-2", openNotice: () => {} });
   const depth: InfoProvider = {
     id: "depth",
     label: "Depth",
@@ -193,7 +193,7 @@ describe("a tap INSIDE a notice area, away from its boundary and icon", () => {
           (f) => !opts?.layers || opts.layers.includes(f.layer.id),
         ),
     };
-    const p = createNoticesProvider({ map: () => edge, palette: () => "day", openNotice: () => {} });
+    const p = createNoticesProvider({ map: () => edge, palette: () => "modern-paper-2", openNotice: () => {} });
     const hits = queryInfoAt([depth, p, wind], QUERY);
     expect(hits.map((h) => h.title)).toEqual(["NM-871", "Depth area", "Wind"]);
     expect(hits[0]!.priority).toBe("regulated");
@@ -205,7 +205,7 @@ describe("a tap INSIDE a notice area, away from its boundary and icon", () => {
       getLayer: () => true,
       queryRenderedFeatures: () => [feat(NOTICES_AREA_HIT_LAYER_ID, fe), feat(NOTICES_ICON_LAYER_ID, { ...fe, role: "anchor" })],
     };
-    const [hit] = createNoticesProvider({ map: () => icon, palette: () => "day", openNotice: () => {} }).queryAt(QUERY);
+    const [hit] = createNoticesProvider({ map: () => icon, palette: () => "modern-paper-2", openNotice: () => {} }).queryAt(QUERY);
     expect(hit!.precision).toBe("point");
     expect(hit!.priority).toBe("hazard");
   });
@@ -363,7 +363,7 @@ describe("detail", () => {
     let version = "a";
     const p = createNoticesProvider({
       map: () => undefined,
-      palette: () => "day",
+      palette: () => "modern-paper-2",
       openNotice: () => {},
       loadDetail: async () => {
         calls++;
@@ -451,7 +451,7 @@ describe("firing areas: one entry per range", () => {
       const selected: (string | undefined)[] = [];
       const p = createNoticesProvider({
         map: () => mapOver([inside(FE), inside(FA)]),
-        palette: () => "day",
+        palette: () => "modern-paper-2",
         openNotice: () => {},
         onSelected: (id) => selected.push(id),
       });
@@ -552,7 +552,7 @@ describe("firing areas: one entry per range", () => {
     test("provider.detail: one record with the schedule, the FA number and the reference", async () => {
       const p = createNoticesProvider({
         map: () => mapOver([inside(FE), inside({ ...FA, ft: true })]),
-        palette: () => "day",
+        palette: () => "modern-paper-2",
         openNotice: () => {},
         loadDetail: async (id) => ({ "fa-45": AREA, "fe-45": EXERCISE })[id],
         now: () => NOW,
@@ -587,7 +587,7 @@ describe("firing areas: one entry per range", () => {
       expect(alone.links).toHaveLength(2);
       const q = createNoticesProvider({
         map: () => mapOver([inside(FE), inside(FA)]),
-        palette: () => "day",
+        palette: () => "modern-paper-2",
         openNotice: () => {},
         loadDetail: async (id) => (id === "fe-45" ? EXERCISE : undefined),
         now: () => NOW,
@@ -684,7 +684,7 @@ describe("firing areas: one entry per range", () => {
     test("no firing notice under the tap: the chart entry stays", () => {
       const chart = chartOver([mipare(FIRING, INTERIOR)]);
       // overlay off / snapshot not loaded: the provider has no map
-      const off = createNoticesProvider({ map: () => undefined, palette: () => "day", openNotice: () => {} });
+      const off = createNoticesProvider({ map: () => undefined, palette: () => "modern-paper-2", openNotice: () => {} });
       expect(classes(queryInfoAt([chart, off], QUERY))).toEqual(["MIPARE"]);
       // firing family toggled off, or a stretch no notice covers: nothing of ours under the tap
       expect(classes(queryInfoAt([chart, provider([])], QUERY))).toEqual(["MIPARE"]);

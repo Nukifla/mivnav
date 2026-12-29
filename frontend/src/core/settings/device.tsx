@@ -17,8 +17,8 @@ import ProfilesSection from "./ProfilesSection";
 import ThemeEditorSection from "./ThemeEditorSection";
 import { coerceBoolean, coerceFiniteNumber } from "../persist";
 import { wakeLockSupported } from "../wakeLock";
-import { PALETTE_LABELS, PALETTES, type Palette } from "../style/colors";
-import { THEMES, themeOf, themePatch } from "../style/look";
+import { coercePalette, PALETTE_LABELS, PALETTES, type Palette } from "../style/colors";
+import { themeOf, themePatch } from "../style/look";
 import { DEFAULT_SETTINGS, type ChartSettings } from "../style/settings";
 import type { DeviceCtx, SettingsCtx } from "./ctx";
 import {
@@ -102,10 +102,8 @@ function chartSlider(
   });
 }
 
-const DAY = THEMES.find((t) => t.id === "day")!.palette;
-
-/** The theme files, with Satellite after its day theme. */
-const themeOptions = (): string[] => PALETTES.flatMap((p) => (p === DAY ? [p, "satellite"] : [p]));
+/** The theme files, and Satellite. */
+const themeOptions = (): string[] => [...PALETTES, "satellite"];
 
 const metres = (v: number) => `${v} m`;
 
@@ -211,8 +209,8 @@ export const DEVICE_SETTINGS: readonly Setting<SettingsCtx>[] = [
     order: 40,
   }),
 
-  // Every theme file, plus Satellite, which is not one: it is Day with the
-  // imagery on. The menu has only the four of `THEMES` (../style/look.ts).
+  // The four of the menu (`THEMES` in ../style/look.ts) and any theme file the
+  // user added on the server. Satellite is not a file: it is Day with the imagery on.
   defineSetting<SettingsCtx>({
     id: "palette",
     scope: "device",
@@ -221,7 +219,7 @@ export const DEVICE_SETTINGS: readonly Setting<SettingsCtx>[] = [
     group: DISPLAY,
     order: 10,
     default: DEFAULT_SETTINGS.palette,
-    coerce: (raw) => (typeof raw === "string" && themeOptions().includes(raw) ? raw : DEFAULT_SETTINGS.palette),
+    coerce: (raw) => (raw === "satellite" ? raw : coercePalette(raw)),
     read: (c) => (themeOf(c.settings) === "satellite" ? "satellite" : c.settings.palette),
     write: (c, v) =>
       c.onSettings(v === "satellite" ? themePatch(v) : { palette: v as Palette, showSatellite: false }),

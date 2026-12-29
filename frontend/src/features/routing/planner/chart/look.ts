@@ -1,7 +1,7 @@
 // How the plan looks, once: the map layers (overlay.ts) and the canvas of a
 // drag (live.ts) both draw from this, or letting go would show.
 
-import { routeOverlayColors, THEME_BY_ID, type Palette } from "../../../../core/style/colors";
+import { DAY, routeOverlayColors, THEME_BY_ID, type Palette } from "../../../../core/style/colors";
 import type { PlanLeg } from "../types";
 
 export const LOOK = {
@@ -40,7 +40,7 @@ export interface Colors {
 
 export function colorsOf(palette: Palette): Colors {
   const c = routeOverlayColors(palette);
-  const chrome = (THEME_BY_ID[palette] ?? THEME_BY_ID.day)!.chrome;
+  const chrome = (THEME_BY_ID[palette] ?? THEME_BY_ID[DAY])!.chrome;
   return { route: c.route, halo: c.halo, amber: chrome.notice!, text: chrome.fg! };
 }
 

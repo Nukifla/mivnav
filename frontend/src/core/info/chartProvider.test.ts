@@ -28,6 +28,7 @@ import type { ChartHitPayload } from "./chartProvider";
 import type { InfoDetail } from "./types";
 import { dedupeHits, rankHits } from "./rank";
 import type { InfoQuery } from "./types";
+import { withDay } from "../style/themes/testThemes";
 
 const QUERY: InfoQuery = { point: { x: 100, y: 100 }, lngLat: { lng: 12.6, lat: 55.9 }, radius: 8 };
 
@@ -815,10 +816,7 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
   });
 
   test("a non-sectored light degenerates to one full-circle segment in its own colour", () => {
-    // Pinned to `day` rather than DEFAULT_SETTINGS: this asserts the outline is
-    // present, and the default theme (paper2) sets `sectorOutline: false`. See
-    // the paper case below.
-    const outlined = { ...DEFAULT_SETTINGS, palette: "day" } as const;
+    const outlined = DEFAULT_SETTINGS;
     const [hit] = providerOver([feat("LIGHTS", { lit_col: "LITYW" }, pointGeom())]).queryAt(QUERY);
     const payload = chartHitPayload(hit)!;
     const [seg] = lightSegments(payload, outlined);
@@ -838,10 +836,10 @@ describe("dedicated class icons (depth area, land, sounding, wreck)", () => {
     expect(seg.color).toBe(paletteColors(DEFAULT_SETTINGS.palette).CHMGD);
   });
 
-  test("a theme with sectorOutline: false (paper) carries no outline colour", () => {
+  test("a theme with sectorOutline: false carries no outline colour", () => {
     const [hit] = providerOver([feat("LIGHTS", { lit_col: "LITRD" }, pointGeom())]).queryAt(QUERY);
     const payload = chartHitPayload(hit)!;
-    const [seg] = lightSegments(payload, { ...DEFAULT_SETTINGS, palette: "paper" });
+    const [seg] = withDay({ sectorOutline: false }, () => lightSegments(payload, DEFAULT_SETTINGS));
     expect(seg.outline).toBeUndefined();
   });
 

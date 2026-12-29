@@ -3,7 +3,7 @@
 // profile load is a one-shot copy, not a sticky "current profile" — that would need live writes to shared server state (no undo) or dirty-tracking.
 
 import { batch, createSignal, type Accessor } from "solid-js";
-import { PALETTES, type Palette } from "./style/colors";
+import { coercePalette } from "./style/colors";
 import { FIXED_LAYERS } from "./style/look";
 import { DEFAULT_SETTINGS, normalizedContours, type ChartSettings } from "./style/settings";
 import { coercePluginSettings } from "./pluginSettings";
@@ -141,9 +141,7 @@ export function settingsFromProfile(blob: unknown): ChartSettings {
   const merged: ChartSettings = {
     ...FIXED_LAYERS, // whatever an old blob says about them
     // Validated: an unknown palette would key `S52_PALETTES` to undefined.
-    palette: PALETTES.includes(palette as Palette)
-      ? (palette as Palette)
-      : DEFAULT_SETTINGS.palette,
+    palette: coercePalette(palette),
     safetyContour: pickNumber(raw, "safetyContour", DEFAULT_SETTINGS.safetyContour),
     safetyDepth: pickNumber(raw, "safetyDepth", DEFAULT_SETTINGS.safetyDepth),
     shallowDepth: pickNumber(raw, "shallowDepth", DEFAULT_SETTINGS.shallowDepth),

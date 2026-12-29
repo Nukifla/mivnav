@@ -91,7 +91,7 @@ describe("the last 24 h stands out, older track recedes", () => {
       getLayer: () => undefined,
       addLayer: (spec: { id: string; paint: Record<string, unknown> }) => added.push(spec),
     } as unknown as MLMap;
-    ensureTrackLayers(map, "day");
+    ensureTrackLayers(map, "modern-paper-2");
     const line = added.find((l) => l.id === "track-line")!;
     expect(line.paint["line-opacity"]).toEqual([
       "case",

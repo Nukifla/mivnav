@@ -51,7 +51,7 @@ describe("icon-image only names images ensureNoticeIcons registers", () => {
   );
   const markers = prepared.features.filter((f) => f.properties.role === "point" || f.properties.role === "anchor");
 
-  for (const palette of ["day", "dusk", "night"] as const) {
+  for (const palette of ["modern-paper-2", "modern-paper-2-night-dim", "modern-paper-2-night-red"] as const) {
     test(palette, () => {
       for (const f of markers) {
         expect(evalImage(noticeIconExpr(palette), f.properties)).toBe(noticeIconIdFor(f.properties, palette));
@@ -61,20 +61,20 @@ describe("icon-image only names images ensureNoticeIcons registers", () => {
 
   test("an unknown class, colour key or sub still resolves the same way on both sides", () => {
     const props = { cls: "windfarm", fc: "bogus", sub: "exploded" };
-    expect(evalImage(noticeIconExpr("day"), props)).toBe(noticeIconIdFor(props, "day"));
-    expect(noticeIconIdFor(props, "day")).toBe("notice-other-temporary-none-day");
+    expect(evalImage(noticeIconExpr("modern-paper-2"), props)).toBe(noticeIconIdFor(props, "modern-paper-2"));
+    expect(noticeIconIdFor(props, "modern-paper-2")).toBe("notice-other-temporary-none-modern-paper-2");
   });
 
   test("the sub badge is part of the image: same class, different sub → different image", () => {
-    const a = evalImage(noticeIconExpr("day"), { cls: "light", fc: "temporary", sub: "unlit" });
-    const b = evalImage(noticeIconExpr("day"), { cls: "light", fc: "temporary", sub: null });
-    expect(a).toBe("notice-light-temporary-cross-day");
-    expect(b).toBe("notice-light-temporary-none-day");
+    const a = evalImage(noticeIconExpr("modern-paper-2"), { cls: "light", fc: "temporary", sub: "unlit" });
+    const b = evalImage(noticeIconExpr("modern-paper-2"), { cls: "light", fc: "temporary", sub: null });
+    expect(a).toBe("notice-light-temporary-cross-modern-paper-2");
+    expect(b).toBe("notice-light-temporary-none-modern-paper-2");
   });
 
   test("ring colour follows the family: same class, different family → different image", () => {
-    const a = evalImage(noticeIconExpr("day"), { cls: "light", fc: "warning" });
-    const b = evalImage(noticeIconExpr("day"), { cls: "light", fc: "permanent" });
+    const a = evalImage(noticeIconExpr("modern-paper-2"), { cls: "light", fc: "warning" });
+    const b = evalImage(noticeIconExpr("modern-paper-2"), { cls: "light", fc: "permanent" });
     expect(a).not.toBe(b);
   });
 });

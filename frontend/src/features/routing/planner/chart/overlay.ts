@@ -28,6 +28,7 @@ import {
   stopKey,
   wayKey,
 } from "./features";
+import { DAY } from "../../../../core/style/colors";
 import { colorsOf, LOOK, type Colors } from "./look";
 import { toScreen, toWorld, viewOf } from "./world";
 
@@ -453,7 +454,7 @@ export function createPlanOverlay(ctx: PlannerCtx, over: Accessor<number | null>
   return {
     overlay: {
       id: "planner",
-      layerIds: layers(colorsOf("day")).map((l) => l.id),
+      layerIds: layers(colorsOf(DAY)).map((l) => l.id),
       z: Z.route + 0.5,
       ensure(m) {
         if (map !== m) {

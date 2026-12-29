@@ -1,7 +1,7 @@
 {
   "id": "modern-paper-2",
-  "label": "Modern Paper II",
-  "order": 17,
+  "label": "Day",
+  "order": 0,
   "dark": false,
   "spritePrefix": "",
   "canvas": "#dee9fa",

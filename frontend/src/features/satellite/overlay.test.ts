@@ -71,7 +71,7 @@ class FakeMap {
 }
 
 const asMap = (m: FakeMap) => m as unknown as MLMap;
-const DAY: Palette = "day";
+const DAY: Palette = "modern-paper-2";
 
 const online = (over: Partial<ResolvedSatellite> = {}): ResolvedSatellite => ({
   key: "online:esri",

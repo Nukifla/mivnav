@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import type { Feature, LineString, Point, Position } from "geojson";
 import type { Vessel } from "../signalk";
 import { DEFAULT_SETTINGS, type ChartSettings } from "../style/settings";
-import { s52ColourToRgb } from "../style/colors";
+import { s52ColourToHex, s52ColourToRgb } from "../style/colors";
 import {
   AIS_COLORS,
   riskColor,
@@ -617,9 +617,9 @@ describe("the type-body reaches the scene's icon", () => {
   });
 
   test("a SAR aircraft draws the helicopter body, keyed by palette", () => {
-    const scene = buildAisScene(own, [target({ mmsi: "111219123" })], settings({ palette: "night" }));
+    const scene = buildAisScene(own, [target({ mmsi: "111219123" })], settings({ palette: "modern-paper-2-night-red" }));
     const props = symbolOf(scene);
-    expect(props.icon).toBe(hullIcon("off", "night", "sar-heli"));
+    expect(props.icon).toBe(hullIcon("off", "modern-paper-2-night-red", "sar-heli"));
     expect(props.shape).toBeUndefined();
   });
 
@@ -773,8 +773,8 @@ describe("stations render outside the risk/CPA machinery", () => {
   });
 
   test("a base station draws the antenna symbol, keyed by palette", () => {
-    const scene = buildAisScene(own, [{ lng: 0.01, lat: 0.01, mmsi: "002191000" }], settings({ palette: "night" }));
-    expect(stationsOf(scene)[0].properties?.icon).toBe(stationIcon("coast", "night"));
+    const scene = buildAisScene(own, [{ lng: 0.01, lat: 0.01, mmsi: "002191000" }], settings({ palette: "modern-paper-2-night-red" }));
+    expect(stationsOf(scene)[0].properties?.icon).toBe(stationIcon("coast", "modern-paper-2-night-red"));
   });
 
   test("a SART draws the emergency circle-X symbol", () => {
@@ -1341,38 +1341,40 @@ describe("the palette reaches the targets", () => {
   test("the halo inverts: bright on day, dark at night", () => {
     // The day halo is nearly white; the night halo has to be dark or it is the
     // glare.
-    expect(luminance(symbolColors("day").uiHalo)).toBeGreaterThan(0.5);
-    expect(luminance(symbolColors("night").uiHalo)).toBeLessThan(0.01);
-    expect(luminance(symbolColors("dusk").uiHalo)).toBeLessThan(0.01);
+    expect(luminance(symbolColors("modern-paper-2").uiHalo)).toBeGreaterThan(0.5);
+    expect(luminance(symbolColors("modern-paper-2-night-red").uiHalo)).toBeLessThan(0.01);
+    expect(luminance(symbolColors("modern-paper-2-night-dim").uiHalo)).toBeLessThan(0.01);
   });
 
   test("the foreground inverts with it, so the pair never collapses", () => {
     // Day: dark ink on a light halo. Night: light ink on a dark one. If these
     // moved the same way the symbol would vanish into its own halo.
-    for (const palette of ["day", "dusk", "night"] as const) {
+    for (const palette of ["modern-paper-2", "modern-paper-2-night-dim", "modern-paper-2-night-red"] as const) {
       const { ui, uiHalo } = symbolColors(palette);
       const gap = Math.abs(luminance(ui) - luminance(uiHalo));
       expect(gap, `${palette}: ui ${ui} vs halo ${uiHalo}`).toBeGreaterThan(0.02);
     }
-    expect(luminance(symbolColors("day").ui)).toBeLessThan(
-      luminance(symbolColors("day").uiHalo),
+    expect(luminance(symbolColors("modern-paper-2").ui)).toBeLessThan(
+      luminance(symbolColors("modern-paper-2").uiHalo),
     );
-    expect(luminance(symbolColors("night").ui)).toBeGreaterThan(
-      luminance(symbolColors("night").uiHalo),
+    expect(luminance(symbolColors("modern-paper-2-night-red").ui)).toBeGreaterThan(
+      luminance(symbolColors("modern-paper-2-night-red").uiHalo),
     );
   });
 
   test("a red target is still literally red at night — the safety rule", () => {
-    // Not the night table's LITRD (rgb(59,17,10), a dark brown): the alarm
-    // colour deliberately has no night column.
+    // Day has the full alarm red; the dark themes their own dimmer one, still red.
     const collision: Vessel = { lng: 0, lat: 2 * NM_TO_LAT, cogDeg: 180, sogMs: 12 * KN_TO_MS };
-    for (const palette of ["day", "dusk", "night"] as const) {
+    for (const palette of ["modern-paper-2", "modern-paper-2-night-dim", "modern-paper-2-night-red"] as const) {
       const scene = buildAisScene(own, [collision], settings({ palette }));
       expect(symbolOf(scene).icon).toBe(hullIcon("red", palette));
       expect(only(scene.targets.features, KIND.predictor)[0].properties?.color).toBe(
-        AIS_COLORS.red,
+        riskColor(palette, "red"),
       );
+      const [r, g, b] = [0, 2, 4].map((i) => parseInt(s52ColourToHex(riskColor(palette, "red")).slice(i, i + 2), 16));
+      expect(r, palette).toBeGreaterThan(4 * Math.max(g!, b!));
     }
+    expect(riskColor("modern-paper-2", "red")).toBe(AIS_COLORS.red);
     expect(AIS_COLORS.red).toBe("rgb(255, 0, 0)");
   });
 
@@ -1391,13 +1393,13 @@ describe("the palette reaches the targets", () => {
   });
 
   test("a target's label and halo come from the palette, not from the day table", () => {
-    const day = symbolOf(buildAisScene(own, [named()], settings({ palette: "day" })));
-    const night = symbolOf(buildAisScene(own, [named()], settings({ palette: "night" })));
+    const day = symbolOf(buildAisScene(own, [named()], settings({ palette: "modern-paper-2" })));
+    const night = symbolOf(buildAisScene(own, [named()], settings({ palette: "modern-paper-2-night-red" })));
     expect(day.name).toBe("SÆRIMNER");
-    expect(day.textColor).toBe(symbolColors("day").ui);
-    expect(day.haloColor).toBe(symbolColors("day").uiHalo);
-    expect(night.textColor).toBe(symbolColors("night").ui);
-    expect(night.haloColor).toBe(symbolColors("night").uiHalo);
+    expect(day.textColor).toBe(symbolColors("modern-paper-2").ui);
+    expect(day.haloColor).toBe(symbolColors("modern-paper-2").uiHalo);
+    expect(night.textColor).toBe(symbolColors("modern-paper-2-night-red").ui);
+    expect(night.haloColor).toBe(symbolColors("modern-paper-2-night-red").uiHalo);
     // no white halo behind the name at night
     expect(luminance(String(night.haloColor))).toBeLessThan(0.01);
   });
@@ -1412,21 +1414,21 @@ describe("the palette reaches the targets", () => {
   test("every icon a feature asks for is keyed by palette", () => {
     // The images are registered per palette up front (signalkShips.ts), so a
     // feature naming an unkeyed icon would silently draw nothing.
-    const scene = buildAisScene(named(), [{ ...named(), headingDeg: 90, navStatus: "anchored" }], settings({ palette: "night" }));
+    const scene = buildAisScene(named(), [{ ...named(), headingDeg: 90, navStatus: "anchored" }], settings({ palette: "modern-paper-2-night-red" }));
     const target = symbolOf(scene);
-    expect(target.icon).toBe(hullIcon("unknown", "night"));
-    expect(target.shape).toBe(shapeIcon("anchor", "night"));
-    expect(target.stick).toBe(headingStickIcon("night"));
-    expect(vesselFeatures(scene.own.features)[0].properties?.icon).toBe(ownShipIcon("night"));
+    expect(target.icon).toBe(hullIcon("unknown", "modern-paper-2-night-red"));
+    expect(target.shape).toBe(shapeIcon("anchor", "modern-paper-2-night-red"));
+    expect(target.stick).toBe(headingStickIcon("modern-paper-2-night-red"));
+    expect(vesselFeatures(scene.own.features)[0].properties?.icon).toBe(ownShipIcon("modern-paper-2-night-red"));
   });
 
   test("the CPA balls' ring follows the palette while the balls stay red", () => {
     const collision: Vessel = { lng: 0, lat: 2 * NM_TO_LAT, cogDeg: 180, sogMs: 12 * KN_TO_MS };
-    const scene = buildAisScene(own, [collision], settings({ palette: "night" }));
+    const scene = buildAisScene(own, [collision], settings({ palette: "modern-paper-2-night-red" }));
     const points = only(scene.cpa.features, KIND.cpaPoint);
     expect(points).not.toHaveLength(0);
     for (const p of points) {
-      expect(p.properties?.haloColor).toBe(symbolColors("night").uiHalo);
+      expect(p.properties?.haloColor).toBe(symbolColors("modern-paper-2-night-red").uiHalo);
     }
   });
 });
@@ -1435,13 +1437,13 @@ describe("vesselColors: a theme may dim the vessel ladder, never reorder it", ()
   // A theme with a `vessels` table dims targets and own ship; one without keeps
   // the fixed colours.
   test("a theme without `vessels` keeps the fixed AIS_COLORS ladder", () => {
-    expect(vesselColors("day")).toBe(AIS_COLORS);
-    expect(riskColor("day", "red")).toBe(AIS_COLORS.red);
-    expect(riskColor("day", "off")).toBe(AIS_COLORS.unknown);
+    expect(vesselColors("modern-paper-2")).toBe(AIS_COLORS);
+    expect(riskColor("modern-paper-2", "red")).toBe(AIS_COLORS.red);
+    expect(riskColor("modern-paper-2", "off")).toBe(AIS_COLORS.unknown);
   });
 
   test("the night variants use their own, darker table", () => {
-    for (const p of ["modern-paper-2-night-dim", "modern-paper-2-night-red", "modern-paper-2-moonlight"] as const) {
+    for (const p of ["modern-paper-2-night-dim", "modern-paper-2-night-red"] as const) {
       const V = vesselColors(p);
       expect(V).not.toBe(AIS_COLORS);
       expect(riskColor(p, "green")).toBe(V.green);
