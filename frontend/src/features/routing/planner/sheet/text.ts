@@ -69,11 +69,13 @@ export function worstReasons(leg: Pick<PlanLeg, "reasons"> | undefined): CheckRe
 export const stayFigure = (min: number): readonly [string, string] =>
   min < 60 ? [`${min}`, "min"] : [`${Math.floor(min / 60)}:${`${min % 60}`.padStart(2, "0")}`, "h"];
 
+export const uncheckedText = (leg: Pick<PlanLeg, "why">): string => `Not checked: ${leg.why ?? "no answer from the router"}`;
+
 /** Under a stop's name. The note about the harbour is worth more than the time
  * when both do not fit. */
 export function stopLine(leg: PlanLeg, secs: number, stayMin: number, harbour = true): { text: string; warn: string } {
   if (leg.state === "none") return { text: "", warn: leg.noWay?.title ?? "No way there" };
-  if (leg.state === "offline") return { text: "", warn: "Not checked: no answer from the router" };
+  if (leg.state === "offline") return { text: "", warn: uncheckedText(leg) };
   const straight = leg.mode === "straight";
   if (leg.blockedAt) return { text: nm1(leg.nm), warn: "land or danger" };
   const shallow = leg.shallowEndM !== undefined;

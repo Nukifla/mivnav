@@ -104,87 +104,6 @@ export interface PlanResult {
   /** Other ways there, different in kind and close to this one (round an
    * island the other side), the better ones first. `[]` without any. */
   alternatives: PlannedWay[];
-  /**
-   * Present only when `planRoute` was called with `debug: true`: one entry per
-   * search worth showing (the direct search, or each stitched leg the fine
-   * search rejected), each the box it looked in and, for a rejected leg, its
-   * constraint rings and search grid. `undefined` when debug wasn't asked for,
-   * `[]` when there was nothing to show.
-   */
-  debugLegs?: DebugLeg[];
-  /** Present only when `debug: true` AND the route was stitched along
-   * the coarse routing-graph corridor — that corridor, before the fine
-   * search refined it, so an odd bend can be told apart as the guide's
-   * or the fine search's. */
-  debugCoarseWaypoints?: GeoPoint[];
-}
-
-/**
- * One search's debug geometry; see `PlanResult.debugLegs`.
- *
- * Two shapes land here. The direct search contributes `bbox` + `hazardRings`
- * (`leg_debug_info`, backend). A coarse stitch leg that the fine search
- * rejected contributes the richer `find_artifact_route_debug` set: `reason`,
- * `constraintRings` by class, and `field` (the search grid raster). Every
- * field is optional; a renderer draws whatever a given leg carries.
- */
-export interface DebugLeg {
-  /** `(w, s, e, n)` degrees — the candidate-cell box this leg's own search
-   * actually looked in. Direct-search legs only. */
-  bbox?: [number, number, number, number];
-  /** Every hazard ring this leg's search treated as unsafe, each a closed
-   * polygon ring. Rendered as-is (no hole/fill-rule reconstruction).
-   * Raster / direct-artifact legs only. */
-  hazardRings?: GeoPoint[][];
-  /** WHICH of the fine search's failure points fired: `"ok"` (the leg was
-   * fine — a partially-recovered stitch), `"no_field"`, `"start_blocked"`,
-   * `"goal_blocked"`, `"severed"` (walkable start and goal, no path
-   * between), `"grid_too_large"`. `find_artifact_route_debug` legs only. */
-  reason?: string;
-  /** The leg's own `(from, to)` — the coarse-guide pair the fine search
-   * was asked to connect. */
-  from?: GeoPoint;
-  to?: GeoPoint;
-  /**
-   * Ground metres from `from`/`to` to the cell `nearest_walkable` snapped to;
-   * `null` when that end never snapped (e.g. a `start_blocked`/`goal_blocked`
-   * leg's blocked end). `find_artifact_route_debug` legs only.
-   */
-  startSnapM?: number | null;
-  goalSnapM?: number | null;
-  /** Every constraint class the build produced for this leg's corridor,
-   * keyed by name (`hard`, `charted_depth`, `coverage`, `depth_avoid`,
-   * `depth_soft`, `unsurveyed`, `caution`, `cable`, `tss`, `preferred`,
-   * `survey`, `atba`, `check_manually`), each a list of rings. */
-  constraintRings?: Record<string, GeoPoint[][]>;
-  /** The fine search's own cell grid — `null` when no field was built. */
-  field?: DebugField | null;
-}
-
-/** The `"artifact"`/`"mivnav"` fine search's cell grid, for the debug
- * overlay — a raster of what the search could and could not cross. */
-export interface DebugField {
-  cols: number;
-  rows: number;
-  cellSizeM: number;
-  /** NW, NE, SE, SW as `[lng, lat]` — MapLibre image-source corner order. */
-  corners: [[number, number], [number, number], [number, number], [number, number]];
-  /** `cols * rows` bytes, row-major from the NW corner — `0` open · `1`
-   * hard · `2` unknown-blocked · `3` unknown-graced · `4` soft-penalised.
-   * Empty when the grid was too large to serialise. */
-  codes: Uint8Array;
-  /** The snapped start/goal as `[col, row]`, or `null` when that endpoint
-   * had no walkable cell within the grace radius. */
-  startCell?: [number, number] | null;
-  goalCell?: [number, number] | null;
-}
-
-/** base64 (backend `codes_b64`) → one byte per cell. */
-function decodeFieldCodes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
 }
 
 /** How far a plan has got. */
@@ -252,7 +171,6 @@ export async function planRoute(
   to: GeoPoint,
   draftM?: number,
   fetchImpl: PlanFetch = fetch,
-  debug = false,
   onProgress?: (progress: PlanProgress) => void,
 ): Promise<PlanResult> {
   const res = await fetchImpl(`${BASE}/plan`, {
@@ -265,7 +183,6 @@ export async function planRoute(
       from: { lat: from.lat, lon: from.lng },
       to: { lat: to.lat, lon: to.lng },
       ...(draftM !== undefined ? { draft_m: draftM } : {}),
-      ...(debug ? { debug: true } : {}),
     }),
   });
   if (!res.ok) {
@@ -285,7 +202,7 @@ export interface RouterQuestion {
   /** Metres; left out: the boat's own. */
   draftM?: number;
   mastM?: number;
-  /** Quick: one way, no fallback, no second-best. */
+  /** Quick: one way, no second-best. */
   live?: boolean;
   /** By the wind forecast, leaving then; `speedKn` where that ends. */
   wind?: { departMs: number; speedKn: number };
@@ -298,7 +215,7 @@ export interface RouterAnswer {
   ways: PlannedWay[];
   warnings: string[];
   noWay?: { kind: NoWayKind; at?: GeoPoint; depthM?: number; needM?: number };
-  /** `live` was asked where only a full plan can answer. */
+  /** The router cannot tell (a `live` one: a full plan may); `warnings` says why. */
   liveUnavailable: boolean;
   /** Asked for by the wind, and planned without: why. */
   noWind?: string;
@@ -477,7 +394,7 @@ export interface ForecastGrid {
 }
 
 function decodeTenths(b64: string): Int16Array {
-  const bytes = decodeFieldCodes(b64);
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   const view = new DataView(bytes.buffer);
   const out = new Int16Array(bytes.length >> 1);
   for (let i = 0; i < out.length; i++) out[i] = view.getInt16(i * 2, true);
@@ -548,28 +465,6 @@ interface WirePlan {
     better?: WayGain[];
     worse?: WayGain[];
   }[];
-  debug_legs:
-    | {
-        bbox?: [number, number, number, number];
-        hazard_rings?: [number, number][][];
-        reason?: string;
-        from?: [number, number];
-        to?: [number, number];
-        start_snap_m?: number | null;
-        goal_snap_m?: number | null;
-        constraint_rings?: Record<string, [number, number][][]>;
-        field?: {
-          cols: number;
-          rows: number;
-          cell_size_m: number;
-          corners: [number, number][];
-          codes_b64: string;
-          start_cell?: [number, number] | null;
-          goal_cell?: [number, number] | null;
-        } | null;
-      }[]
-    | null;
-  debug_coarse_waypoints: [number, number][] | null;
 }
 
 type WirePiece =
@@ -632,8 +527,6 @@ async function watchPlan(
 }
 
 function planFromWire(body: WirePlan): PlanResult {
-  const ringsToPts = (rings: [number, number][][]): GeoPoint[][] =>
-    rings.map((ring) => ring.map(([lng, lat]) => ({ lng, lat })));
   return {
     waypoints: toPoints(body.waypoints),
     distanceNm: body.distance_nm,
@@ -653,32 +546,5 @@ function planFromWire(body: WirePlan): PlanResult {
       better: way.better ?? [],
       worse: way.worse ?? [],
     })),
-    debugLegs: body.debug_legs?.map((leg) => ({
-      bbox: leg.bbox,
-      hazardRings: leg.hazard_rings ? ringsToPts(leg.hazard_rings) : undefined,
-      reason: leg.reason,
-      from: leg.from ? { lng: leg.from[0], lat: leg.from[1] } : undefined,
-      to: leg.to ? { lng: leg.to[0], lat: leg.to[1] } : undefined,
-      startSnapM: leg.start_snap_m,
-      goalSnapM: leg.goal_snap_m,
-      constraintRings: leg.constraint_rings
-        ? Object.fromEntries(
-            Object.entries(leg.constraint_rings).map(([k, rings]) => [k, ringsToPts(rings)]),
-          )
-        : undefined,
-      field:
-        leg.field == null
-          ? leg.field
-          : {
-              cols: leg.field.cols,
-              rows: leg.field.rows,
-              cellSizeM: leg.field.cell_size_m,
-              corners: leg.field.corners as DebugField["corners"],
-              codes: decodeFieldCodes(leg.field.codes_b64),
-              startCell: leg.field.start_cell ?? null,
-              goalCell: leg.field.goal_cell ?? null,
-            },
-    })),
-    debugCoarseWaypoints: body.debug_coarse_waypoints?.map(([lng, lat]) => ({ lng, lat })),
   };
 }

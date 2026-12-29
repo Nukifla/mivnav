@@ -1,16 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Where a chart set's precomputed ``.mivnav`` routing artifact lives on disk, and
-whether the one that is there may be used right now. ``chartcore::mivnav::persist``
-builds and loads the file. The path is fixed, not configurable::
+"""Where the routing map's files live on disk, and whether the one of a chart set may
+be used right now. The path is fixed, not configurable::
 
-    <data_root>/routing/mivnav/<chart_set_id>.catzoc-<mode>.mivnav
+    <data_root>/routing/mivnav/<chart_set_id>.mesh.mivnav
 
 Not beside the chart set: a set's ``sequence`` is the newest mtime in its own
-directory, so an artifact written there would make itself stale.
-
-The CATZOC mode is in the filename because the file's header does not record it: an
-artifact built under ``"off"`` must not serve a request running ``"full"``. A
-request under a mode nothing was built for finds no file and says so.
+directory, so a file written there would make itself stale.
 """
 
 from __future__ import annotations
@@ -31,12 +26,10 @@ ARTIFACT_SUBDIR = "mivnav"
 
 ARTIFACT_SUFFIX = ".mivnav"
 
-#: The mesh router's file, beside the `.mivnav` ones and in the same container:
-#: sealed, versioned and named after its chart set the same way
+#: A chart set's charts as the router reads them, sealed and versioned
 #: (``chartcore/src/routing/mesh/store.rs``). It ends in :data:`ARTIFACT_SUFFIX`
-#: because the sealer goes by that. No CATZOC mode in the name: it holds the charted
-#: depths as they are. What it keeps is the set's charts; the squares of the map
-#: (:mod:`.chart_map`) are made of them.
+#: because the sealer goes by that. The squares of the map (:mod:`.chart_map`) are
+#: made of them.
 MESH_SUFFIX = ".mesh" + ARTIFACT_SUFFIX
 SQUARE_SUFFIX = ".square" + ARTIFACT_SUFFIX
 
@@ -44,16 +37,6 @@ SQUARE_SUFFIX = ".square" + ARTIFACT_SUFFIX
 #: each, worked out ahead of any route (:mod:`.ready`). chartcore names, checks
 #: and reads it (``chartcore/src/routing/mesh/ready.rs``); it is only a cache.
 READY_SUFFIX = ".ready" + ARTIFACT_SUFFIX
-
-#: ``RoutingConfig.engine`` values.
-ENGINE_MIVNAV = "mivnav"
-ENGINE_MESH = "mesh"
-
-#: The two values ``chartcore.MivnavRoute.topology_source`` can take. Defined in
-#: ``chartcore/src/python.rs``
-#: (``TOPOLOGY_SOURCE_ARTIFACT``/``TOPOLOGY_SOURCE_REBUILT``); change both together.
-TOPOLOGY_SOURCE_ARTIFACT = "artifact"
-TOPOLOGY_SOURCE_REBUILT = "rebuilt"
 
 #: Chart-set ids that may be turned into a path: they come off request bodies, so an
 #: unchecked one could traverse. The same as
@@ -91,8 +74,9 @@ def kept_as(cell_path: Path) -> str:
 
 
 def mesh_path(data_root: Path, chart_set_id: str) -> Path:
-    """Where this chart set's routing mesh lives. Raises as
-    :func:`artifact_path` does."""
+    """Where this chart set's kept charts live. Raises
+    :class:`UnusableChartSetId` for an id that is not a plain ``[A-Za-z0-9._-]+``
+    token."""
     _check_id(chart_set_id)
     return artifact_dir(data_root) / f"{chart_set_id}{MESH_SUFFIX}"
 
@@ -101,66 +85,31 @@ def square_path(directory: Path, square: tuple[int, int]) -> Path:
     return directory / f"map-{square[0]}_{square[1]}{SQUARE_SUFFIX}"
 
 
-def engine_path(data_root: Path, chart_set_id: str, engine: str, mode: str) -> Path:
-    """The file ``engine`` reads for this chart set."""
-    if engine == ENGINE_MESH:
-        return mesh_path(data_root, chart_set_id)
-    return artifact_path(data_root, chart_set_id, mode)
-
-
-def artifact_path(data_root: Path, chart_set_id: str, catzoc_allowance_mode: str) -> Path:
-    """Where this chart set's artifact for this CATZOC allowance mode lives. Raises
-    :class:`UnusableChartSetId` for an id that is not a plain ``[A-Za-z0-9._-]+``
-    token.
-    """
-    _check_id(chart_set_id)
-    mode = catzoc_allowance_mode if _ID_OK.match(catzoc_allowance_mode) else "unknown"
-    return artifact_dir(data_root) / f"{chart_set_id}.catzoc-{mode}{ARTIFACT_SUFFIX}"
-
-
-def artifact_status(
-    data_root: Path,
-    chart_set_id: str,
-    sequence: int,
-    catzoc_allowance_mode: str,
-    ocharts=None,
-    engine: str = ENGINE_MIVNAV,
-) -> dict:
-    """Whether the artifact for ``chart_set_id`` may be used right now, and if not,
-    why: ``chartcore.mivnav_artifact_status`` plus the states that stop the file
-    being opened at all. ``sequence`` must be the o-charts store's own
-    ``cs.sequence``, which the artifact records.
+def artifact_status(data_root: Path, chart_set_id: str, sequence: int, ocharts=None) -> dict:
+    """Whether routes may use the charts kept of ``chart_set_id`` right now, and if
+    not, why: ``chartcore.mesh_status`` plus the states that stop the file being
+    opened at all. ``sequence`` must be the o-charts store's own ``cs.sequence``,
+    which the file records.
 
     Never raises for a missing or broken file; the returned dict says so
-    (``present``/``usable``/``kind``/``reason``) and names the chart set and CATZOC
-    mode.
+    (``present``/``usable``/``kind``/``reason``) and names the chart set.
 
     With ``ocharts``, answered under the sealing policy the route path applies
     (:mod:`.artifact_seal`): ``kind: "locked"`` for an encrypted set while the key
-    is unavailable. Without it, plaintext only. ``sealed`` says which the file on
-    disk is.
-
-    ``engine`` picks the file: the `.mivnav` graph or the routing mesh.
+    is unavailable; and ``"unfinished"`` while squares of the map it is on are
+    missing. Without it, plaintext only. ``sealed`` says which the file on disk is.
     """
-    path = engine_path(data_root, chart_set_id, engine, catzoc_allowance_mode)
-    read_status = (
-        chartcore.mesh_status if engine == ENGINE_MESH else chartcore.mivnav_artifact_status
-    )
-    key = None
+    path = mesh_path(data_root, chart_set_id)
+    key = locked = None
     if ocharts is not None:
         from .artifact_seal import artifact_access
 
         key, locked = artifact_access(ocharts, chart_set_id, artifact_dir(data_root))
-        if locked is not None:
-            status = read_status(path, chart_set_id, sequence)
-            if status["kind"] != "missing":
-                status.update(present=path.exists(), usable=False, kind="locked", reason=locked)
-            status["chart_set_id"] = chart_set_id
-            status["catzoc_allowance_mode"] = catzoc_allowance_mode
-            status["engine"] = engine
-            return status
-    status = read_status(path, chart_set_id, sequence, key=key)
-    if engine == ENGINE_MESH and status["usable"] and ocharts is not None:
+    status = chartcore.mesh_status(path, chart_set_id, sequence, key=key)
+    if locked is not None:
+        if status["kind"] != "missing":
+            status.update(present=path.exists(), usable=False, kind="locked", reason=locked)
+    elif status["usable"] and ocharts is not None:
         from .chart_map import current
 
         if chart_set_id in current(ocharts, data_root, key).unfinished:
@@ -168,6 +117,4 @@ def artifact_status(
                 usable=False, kind="unfinished", reason="not all of its map is built yet"
             )
     status["chart_set_id"] = chart_set_id
-    status["engine"] = engine
-    status["catzoc_allowance_mode"] = catzoc_allowance_mode
     return status

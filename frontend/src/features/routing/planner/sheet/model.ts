@@ -79,7 +79,8 @@ export function createSheetModel(ctx: PlannerCtx) {
     return s.length > 1 && end ? placeName(end) : byHand() ? "By hand" : "Route";
   });
   const problem = createMemo(() => summary()?.problem ?? null);
-  const offline = createMemo(() => legs().some((l) => l.state === "offline"));
+  /** The first leg the router had no answer for. */
+  const offline = createMemo(() => legs().find((l) => l.state === "offline"));
 
   const mark = (i: number): PlanMark | undefined => summary()?.marks[i];
   /** Whether it is dark when the boat gets to stop `i`. */

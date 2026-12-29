@@ -83,9 +83,7 @@ const BACKEND_ONLY: Record<string, string> = {
   // Read and written through /plugins (Settings → Plugins), not the config
   // document — the switch also has to list what is installed.
   "Config.plugins_disabled": "switched via /plugins (Settings → Plugins)",
-  "RoutingConfig.mivnav_leg_m": "auto-router tuning, no panel edits it",
   "RoutingConfig.artifact_auto_build_idle_min": "auto-router tuning, no panel edits it",
-  "RoutingConfig.artifact_previous_edition_fallback": "auto-router tuning, no panel edits it",
   "RoutingConfig.sail_polar": "a whole table, read and set through /routing/polar (features/routing/polar.ts)",
   "Config.weather": "where the forecasts come from (features/weather), hand-edited; the areas are datasets",
   "Config.migrations_done": "migration bookkeeping, never edited",

@@ -16,7 +16,7 @@ def routing_data_provider(config: Config, runtime: RoutingRuntime) -> DataProvid
     del config, runtime  # nothing to read
 
     def stats() -> dict:
-        return {"engine": "mivnav"}
+        return {"engine": "mesh"}
 
     return DataProvider(
         id="routing",

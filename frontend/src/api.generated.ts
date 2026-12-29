@@ -2367,15 +2367,11 @@ export interface paths {
         };
         /**
          * List Mivnav Artifacts
-         * @description One entry per installed chart set: whether the chosen router's file
-         *     (``engine``: the ``.mivnav`` graph, or the routing mesh) exists, whether it may
-         *     be used right now, and if not, why. ``reason`` names the stale part; ``kind`` is
-         *     the same machine-readable
+         * @description One entry per installed chart set: whether its part of the routing map
+         *     exists, whether it may be used right now, and if not, why. ``reason`` names the
+         *     stale part; ``kind`` is the same machine-readable
          *     (``missing``/``unreadable``/``locked``/``chart_set``/``sequence``/``versions``,
          *     or ``null`` when usable).
-         *
-         *     Reported for the current ``artifact_catzoc_allowance_mode``: a graph built under
-         *     another mode reads as ``missing``.
          */
         get: operations["list_mivnav_artifacts_routing_mivnav_artifacts_get"];
         put?: never;
@@ -2395,7 +2391,7 @@ export interface paths {
         };
         /**
          * Mivnav Build Status
-         * @description The current (or most recent) ``.mivnav`` build's status, as ``POST
+         * @description The current (or most recent) build's status, as ``POST
          *     /routing/mivnav/build`` returns it.
          *
          *     ``state`` is ``idle`` before the first build of this process, ``fetch``/``bake``
@@ -2406,12 +2402,9 @@ export interface paths {
         put?: never;
         /**
          * Build Mivnav Artifact
-         * @description Start a background build of one chart set's precomputed ``.mivnav`` routing
-         *     graph (with the mesh router chosen, its routing mesh) and return the job status
-         *     immediately. Takes minutes of CPU; poll ``GET /routing/mivnav/build``.
-         *
-         *     The graph is built under ``artifact_catzoc_allowance_mode`` as it is now; a
-         *     route request under another mode will not use it.
+         * @description Start putting one chart set on the routing map, in the background, and
+         *     return the job status immediately. Takes minutes of CPU; poll ``GET
+         *     /routing/mivnav/build``.
          *
          *     409 for an unknown or ambiguous chart set, a set with no readable cells, or a
          *     build already running; 422 for an invalid chart-set id.
@@ -3633,7 +3626,7 @@ export interface components {
         MivnavBuildRequest: {
             /**
              * Chart Set Id
-             * @description Which installed o-charts set to build the artifact for. May be omitted only when exactly one set is installed; with several, naming one is required — building the wrong one costs minutes of Pi CPU and leaves the one you wanted still unbuilt.
+             * @description Which installed o-charts set to put on the routing map. May be omitted only when exactly one set is installed; with several, naming one is required — building the wrong one costs minutes of Pi CPU and leaves the one you wanted still unbuilt.
              */
             chart_set_id?: string | null;
         };
@@ -3985,19 +3978,8 @@ export interface components {
             check_manually_legs?: boolean[];
             /** Check Reasons */
             check_reasons?: components["schemas"]["CheckReasonInfo"][];
-            /** Debug Coarse Waypoints */
-            debug_coarse_waypoints?: number[][] | null;
-            /** Debug Legs */
-            debug_legs?: {
-                [key: string]: unknown;
-            }[] | null;
             /** Distance Nm */
             distance_nm: number;
-            /**
-             * Engine
-             * @default mivnav
-             */
-            engine: string;
             /**
              * Live Unavailable
              * @default false
@@ -4016,8 +3998,6 @@ export interface components {
             no_way?: components["schemas"]["NoWayInfo"] | null;
             /** No Wind */
             no_wind?: string | null;
-            /** Previous Edition Topology */
-            previous_edition_topology?: string | null;
             sailing?: components["schemas"]["SailingInfo"] | null;
             /** Timings */
             timings?: {

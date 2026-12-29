@@ -16,7 +16,7 @@ use rayon::prelude::*;
 
 use super::{artifact_key_arg, artifact_status_dict, parse_iala_region, Cell, PyProgress};
 use crate::coords::{lat_lon_to_world, worldx_to_lon, worldy_to_lat};
-use crate::mivnav::{BuildProgress, ChartSetIdentity};
+use crate::mivnav::ChartSetIdentity;
 use crate::model;
 use crate::routing::mesh::cells::{self, DEEPEST_M};
 use crate::routing::mesh::harbour::{approach, gates};
@@ -27,10 +27,10 @@ use crate::routing::mesh::weather::{
     Around, Current, Degrees, Handling, Most, Polar, Weather, Wind,
 };
 use crate::routing::mesh::{
-    self, passage, squares, store, LayerParams, NoRoute, Reach, Reason, RouteCheck, Weights, What,
-    P,
+    self, passage, squares, store, BuildProgress, LayerParams, NoRoute, Reach, Reason, RouteCheck,
+    Weights, What, P,
 };
-use crate::routing::{CatzocMode, ConstraintParams};
+use crate::routing::ConstraintParams;
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<MeshCell>()?;
@@ -137,8 +137,8 @@ fn mesh_square_box(square: (i32, i32)) -> (f64, f64, f64, f64) {
 /// Build one square of the map and publish it at `out`, sealed under `key`.
 /// `charts`: files of [`mesh_keep_charts`], each with the names of its cells
 /// that reach into the square; the finest chart wins, whichever set it is of.
-/// Squares of the same charts fit together. Releases the GIL; `progress` as
-/// for `mivnav_build_artifact`. Returns what it made.
+/// Squares of the same charts fit together. Releases the GIL; `progress`
+/// see [`PyProgress`]. Returns what it made.
 #[pyfunction]
 #[pyo3(signature = (out, square, charts, *, progress=None, key=None))]
 fn mesh_square<'py>(
@@ -761,8 +761,8 @@ enum AnyCell {
     Whole(Py<Cell>),
 }
 
-/// The current charts for one boat, by the rules the standard router obeys,
-/// to check mesh routes with. `cells`: finest first, each a `Cell` or a
+/// The current charts for one boat, to check routes with
+/// ([`crate::routing::rules`]). `cells`: finest first, each a `Cell` or a
 /// `MeshCell`, all that chart the water under the route.
 #[pyclass(module = "chartcore", frozen)]
 struct MeshCheck {
@@ -785,14 +785,9 @@ impl MeshCheck {
     ) -> MeshCheck {
         let params = ConstraintParams {
             required_depth_m,
-            avoid_depth_m: 0.0,
-            soft_prefer_depth_m: 0.0,
             required_air_draft_m,
             lateral_margin_m,
-            catzoc_mode: CatzocMode::Off,
             allow_restricted_entry,
-            build_charted_depth: false,
-            split_depth_band: true,
         };
         MeshCheck { cells, params }
     }

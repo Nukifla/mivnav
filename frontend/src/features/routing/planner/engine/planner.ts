@@ -287,7 +287,7 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
         const key = pairKey(from, to);
         const q = asked[i]!;
         const answer = q ? bestOf(q) : undefined;
-        const failed = !!q && !answer && asker.failed(q);
+        const failed = q && !answer ? asker.failed(q) : undefined;
         const rough = q && !answer ? asker.rough(q) : undefined;
         const had = built.get(key);
         const facts: unknown[] = [leg, from.lng, from.lat, to.lng, to.lat, answer, failed, rough];

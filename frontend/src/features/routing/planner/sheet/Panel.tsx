@@ -15,6 +15,7 @@ import { columnsFor } from "./layout";
 import { departText } from "./Leave";
 import type { SheetModel } from "./model";
 import { Columns, Rows } from "./Routes";
+import { uncheckedText } from "./text";
 
 const SPEED = { step: 0.5, least: 0.5, most: 40 };
 
@@ -120,7 +121,8 @@ function Notes(p: { m: SheetModel }): JSX.Element {
   const { planner } = m;
   const text = createMemo(() => {
     if (m.problem() || !m.planned()) return "";
-    if (m.offline()) return "Not checked: no answer from the router";
+    const offline = m.offline();
+    if (offline) return uncheckedText(offline);
     if (m.travel() !== "sail" || m.busy()) return "";
     if (planner.noWind()) return `Sailing is not possible: ${planner.noWind()}. Shown under engine at ${m.speedKn().toFixed(1)} kn`;
     return planner.asSaved() ? `The line as it was saved, at ${m.speedKn().toFixed(1)} kn` : "";

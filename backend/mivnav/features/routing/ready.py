@@ -157,8 +157,6 @@ class ReadyMaker:
         """Do some squares, if any are to be done. ``False``: nothing to do now."""
         config = self._config()
         cfg = config.routing
-        if cfg.engine != "mesh" or cfg.artifact_catzoc_allowance_mode != "off":
-            return self._say("not used")
         if self._wait():
             return self._say("waiting for a chart install or a build")
         ocharts = self._service()

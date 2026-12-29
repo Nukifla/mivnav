@@ -171,9 +171,7 @@ fn authority<'a, C: CoverageLike>(
 ///
 /// `residual(cand, finer)` answers what [`CoverageLike::residual`] answers,
 /// over whatever region the caller is resolving. [`authority`] passes the
-/// tile-quantized test (`coverage_has_residual_in_tile`); the routing
-/// artifact's region-wide pass ([`crate::mivnav::authority::region_authority`])
-/// passes a world-space ring-differencing one over its own grid.
+/// tile-quantized test (`coverage_has_residual_in_tile`).
 ///
 /// The rules: only a strictly finer tier may silence a cell, a bare extent box
 /// is not evidence, a cell without coverage is always kept, and the order is

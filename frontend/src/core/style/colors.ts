@@ -409,63 +409,6 @@ export { THEME_BY_ID, THEMES };
  */
 export const ROUTE_WARNING_CONTRAST = "#ffffff";
 
-/**
- * Debug routing overlay ("Test a route"): the hazard geometry and search box a
- * plan used. Three distinct hues, so all can be on screen together: hazard
- * geometry in a saturated red (not `ROUTE_WARNING`'s orange), the search box in
- * `DEBUG_CELL`'s cyan, and coarse-corridor waypoints in violet.
- */
-export const DEBUG_HAZARD_FILL = "#ff3355";
-export const DEBUG_HAZARD_LINE = "#ff3355";
-export const DEBUG_BBOX_LINE = DEBUG_CELL;
-export const DEBUG_COARSE_WAYPOINT = "#a855f7";
-export const DEBUG_COARSE_WAYPOINT_HALO = "#000000";
-
-/**
- * The route-test overlay's `"mivnav"` fine-search-failure layer
- * (`find_artifact_route_debug`, backend).
- * `CONSTRAINT_CLASS_COLORS`: one hue per constraint class the rejected leg was
- * built against: the hard block red, the charted-depth family greens,
- * `coverage` blue, the soft tiers amber/orange, the rest spread across the
- * wheel. Any class not listed falls back to `CONSTRAINT_CLASS_FALLBACK` grey.
- * `FIELD_CELL_RGBA`: the search grid raster, `[r, g, b, a]` per
- * `DebugField.codes` value. Open water is fully transparent, so the grid shows
- * what was in the way; `unknown-blocked` (outside `M_COVR` with no charted
- * depth, the usual reason a leg is rejected) is the most opaque.
- * `FIELD_START_RGB` / `FIELD_GOAL_RGB` mark the snapped endpoints opaque.
- */
-export const CONSTRAINT_CLASS_COLORS: Record<string, string> = {
-  hard: "#e02424",
-  charted_depth: "#16a34a",
-  coverage: "#2563eb",
-  depth_avoid: "#f97316",
-  depth_soft: "#facc15",
-  unsurveyed: "#a855f7",
-  caution: "#eab308",
-  cable: "#db2777",
-  tss: "#0891b2",
-  preferred: "#22c55e",
-  survey: "#8b5cf6",
-  atba: "#dc2626",
-  check_manually: "#f59e0b",
-};
-export const CONSTRAINT_CLASS_FALLBACK = "#9ca3af";
-export const FIELD_CELL_RGBA: Record<number, [number, number, number, number]> = {
-  0: [0, 0, 0, 0],
-  1: [224, 36, 36, 150],
-  2: [249, 115, 22, 165],
-  3: [13, 148, 136, 120],
-  4: [250, 204, 21, 90],
-};
-export const FIELD_START_RGB: [number, number, number] = [56, 189, 248];
-export const FIELD_GOAL_RGB: [number, number, number] = [217, 70, 239];
-// Same two colours as hex, for the raw query-point markers (`overlay.ts`'s
-// `legEndpoint` features). Plotted whether or not the search snapped that end:
-// a `goal_blocked` leg has no `goalCell` to mark in the raster.
-export const FIELD_START_HEX = "#38bdf8";
-export const FIELD_GOAL_HEX = "#d946ef";
-export const FIELD_ENDPOINT_STROKE = "#ffffff";
-
 /** Eight steps, calm to extreme: strong and dark by day, light by night. */
 export type WeatherColors = readonly (readonly [day: string, night: string])[];
 

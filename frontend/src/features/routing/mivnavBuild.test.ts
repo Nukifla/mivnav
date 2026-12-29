@@ -21,7 +21,6 @@ import {
 function entry(over: Partial<MivnavArtifactEntry> = {}): MivnavArtifactEntry {
   return {
     chart_set_id: "de6ostim",
-    catzoc_allowance_mode: "full",
     present: false,
     usable: false,
     kind: "missing",
@@ -41,26 +40,16 @@ function job(over: Partial<MivnavJobStatus> = {}): MivnavJobStatus {
     log: [],
     chart_set_id: "",
     bytes: 0,
-    tile_count: 0,
-    vector_required_tiles: 0,
-    total_cells: 0,
-    bands: 0,
-    portals: 0,
-    tiles_per_rung: [],
     ...over,
   };
 }
 
 describe("buildReport", () => {
-  test("names what each router's build made, and nothing for an empty one", () => {
+  test("names what a build made, and nothing for an empty one", () => {
     const took = { bytes: 2_000_000, decode_seconds: 7.2, build_seconds: 19.9 };
-    const graph = buildReport(job({ ...took, tile_count: 12, bands: 3, portals: 40, total_cells: 9000 }));
-    expect(graph).toContain("12 tiles · 3 bands · 40 portals · 9,000 cells · 7s decode + 20s build");
-    const mesh = buildReport(job({ ...took, engine: "mesh", triangles: 4_240_000, marks: 800 }));
-    expect(mesh).toContain("4,240,000 triangles · 800 marks · 7s decode + 20s build");
-    expect(mesh).not.toContain("tiles");
+    const report = buildReport(job({ ...took, triangles: 4_240_000, marks: 800 }));
+    expect(report).toContain("4,240,000 triangles · 800 marks · 7s decode + 20s build");
     expect(buildReport(job())).toBe("");
-    expect(buildReport(job({ engine: "mesh" }))).toBe("");
   });
 });
 
@@ -114,7 +103,7 @@ describe("createMivnavBuild", () => {
     await createRoot(async (dispose) => {
       const ctl = createMivnavBuild({
         getArtifacts: async () => [entry({ present: true, usable: true, kind: null })],
-        getJob: async () => job({ state: "done", tile_count: 52, bands: 10 }),
+        getJob: async () => job({ state: "done", triangles: 52 }),
         startBuild: async () => job(),
         cancelBuild: async () => job(),
         wait: async () => {},

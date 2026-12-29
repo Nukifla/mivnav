@@ -30,7 +30,8 @@ export interface LegFacts {
   from: PlanStop;
   to: PlanStop;
   answer: Answer | undefined;
-  failed: boolean;
+  /** Why there is no answer, `""`: none came. Undefined: not so. */
+  failed: string | undefined;
   /** The line so far, while it is planned. */
   rough: readonly GeoPoint[] | undefined;
   /** The line shown last between these two stops. */
@@ -65,7 +66,7 @@ export function buildLeg(f: LegFacts): PlanLeg {
     const way = wayOf(points, points.slice(1).map(() => true));
     return made("none", [way], 0, { noWay: noWayWords(f.answer.noWay!, from, to, f.needM) });
   }
-  if (f.failed) return made("offline", [straight()], 0);
+  if (f.failed !== undefined) return made("offline", [straight()], 0, f.failed ? { why: f.failed } : {});
   const line = f.rough ?? (f.before ? withEnds(f.before.points, from, to) : undefined);
   // The mark stays with the line it was on, or it would blink at every change.
   const marks = f.rough ? [] : f.before?.checkManually;

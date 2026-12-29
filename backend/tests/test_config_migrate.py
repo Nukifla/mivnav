@@ -73,12 +73,12 @@ def test_migrate_moves_the_autorouting_plugin_block_to_routing() -> None:
     """An old config may have the routing settings under a plugin block."""
     out = migrate(
         {
-            "plugins": {"autorouting": {"engine": "mesh", "algorithm": "graph"}, "other": {"b": 2}},
+            "plugins": {"autorouting": {"air_draft_m": 9, "algorithm": "graph"}, "other": {"b": 2}},
             "plugins_disabled": ["other", "autorouting"],
             "plugins_switched_on": ["autorouting"],
         }
     )
-    assert out["routing"] == {"engine": "mesh"}
+    assert out["routing"] == {"air_draft_m": 9}
     assert out["plugins"] == {"other": {"b": 2}}
     assert out["plugins_disabled"] == ["other"]
     assert "plugins_switched_on" not in out
@@ -91,25 +91,38 @@ def test_migrate_keeps_a_routing_section_over_the_plugin_block() -> None:
     assert out["plugins"] == {}
 
 
+def test_a_config_of_the_two_routers_loads(tmp_path: Path) -> None:
+    """The settings of the standard router are gone; an old file still loads."""
+    routing = {
+        "engine": "mivnav", "fairway_preference_weight": 0.5, "cable_avoidance_weight": 1.0,
+        "artifact_catzoc_allowance_mode": "off", "mivnav_beam_m": 0.0,
+        "mivnav_directional_rules": False, "mivnav_leg_m": 1.0,
+        "artifact_previous_edition_fallback": True, "tss_avoidance_weight": 3.0,
+    }  # fmt: skip
+    assert migrate({"routing": routing})["routing"] == {"tss_avoidance_weight": 3.0}
+    path = write_config(tmp_path, {"routing": routing})
+    assert ConfigStore(path).get().routing.tss_avoidance_weight == 3.0
+
+
 def test_a_config_from_before_the_plugin_loads(tmp_path: Path) -> None:
     path = write_config(
         tmp_path,
-        {"routing": {"beta_enabled": False, "algorithm": "graph", "mivnav_beam_m": 3.0}},
+        {"routing": {"beta_enabled": False, "algorithm": "graph", "lateral_margin_m": 3.0}},
     )
-    assert ConfigStore(path).get().routing.mivnav_beam_m == 3.0
+    assert ConfigStore(path).get().routing.lateral_margin_m == 3.0
 
 
 def test_a_config_with_the_plugin_block_loads_and_saves(tmp_path: Path) -> None:
     path = write_config(
         tmp_path,
-        {"plugins": {"autorouting": {"mivnav_beam_m": 3.0}}, "plugins_disabled": ["autorouting"]},
+        {"plugins": {"autorouting": {"lateral_margin_m": 3.0}}, "plugins_disabled": ["autorouting"]},
     )
     store = ConfigStore(path)
-    assert store.get().routing.mivnav_beam_m == 3.0
+    assert store.get().routing.lateral_margin_m == 3.0
     assert store.get().plugins_disabled == ()
     store.patch({"routing": {"air_draft_m": 18.0}})
     again = ConfigStore(path).get()
-    assert (again.routing.mivnav_beam_m, again.routing.air_draft_m) == (3.0, 18.0)
+    assert (again.routing.lateral_margin_m, again.routing.air_draft_m) == (3.0, 18.0)
     assert again.plugins == {}
 
 
@@ -259,12 +272,9 @@ def test_the_migrated_regions_persist_at_the_new_top_level(tmp_path: Path) -> No
     # (here, absent) `country` field — assert on the fields that came in.
     assert len(on_disk["regions"]) == 1
     assert on_disk["regions"][0]["name"] == "Kattegat"
-    assert (
-        on_disk["regions"][0]["min_lon"],
-        on_disk["regions"][0]["min_lat"],
-        on_disk["regions"][0]["max_lon"],
-        on_disk["regions"][0]["max_lat"],
-    ) == (10.0, 55.0, 12.5, 57.5)
+    assert on_disk["regions"][0]["bboxes"] == [
+        {"min_lon": 10.0, "min_lat": 55.0, "max_lon": 12.5, "max_lat": 57.5}
+    ]
 
 
 def test_without_the_migration_an_old_poi_regions_file_loses_the_regions(

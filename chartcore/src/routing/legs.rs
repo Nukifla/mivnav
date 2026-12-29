@@ -1,18 +1,33 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Exact segment-vs-hazard-ring geometry: is a straight chord between two
-//! points clear of every hazard ring's interior?
-//!
-//! Used by the per-leg verifier (`routing::corridor`), the fine search's
-//! string-pulling, and `mivnav::refine`.
+//! Do the legs of a drawn route cross a hazard? Exact segment-against-ring
+//! geometry, for `/routing/verify`.
 
-use crate::coords::WorldXy;
+use crate::coords::{lat_lon_to_world, WorldXy};
 use crate::routing::hazards::rings_contain_scaled;
+
+/// Exact per-leg check of `waypoints` (`(lon, lat)`) against
+/// `hazard_rings`: one `bool` per leg, `true` where the leg crosses a
+/// ring. Empty for fewer than 2 waypoints.
+pub fn verify_route_legs(waypoints: &[(f64, f64)], hazard_rings: &[Vec<WorldXy>]) -> Vec<bool> {
+    if waypoints.len() < 2 {
+        return Vec::new();
+    }
+    let points: Vec<WorldXy> = waypoints
+        .iter()
+        .map(|&(lon, lat)| lat_lon_to_world(lat, lon))
+        .collect();
+    let bboxes: Vec<RingBox> = hazard_rings.iter().map(|r| RingBox::of(r)).collect();
+    points
+        .windows(2)
+        .map(|w| !visible(w[0], w[1], hazard_rings, &bboxes))
+        .collect()
+}
 
 /// A ring's own axis-aligned bounding box, for the cheap prefilter [`visible`]
 /// runs before the edge-crossing pass.
-pub(crate) struct RingBox {
+struct RingBox {
     xmin: i32,
     xmax: i32,
     ymin: i32,
@@ -20,7 +35,7 @@ pub(crate) struct RingBox {
 }
 
 impl RingBox {
-    pub(crate) fn of(ring: &[WorldXy]) -> RingBox {
+    fn of(ring: &[WorldXy]) -> RingBox {
         let mut b = RingBox {
             xmin: i32::MAX,
             xmax: i32::MIN,
@@ -37,7 +52,7 @@ impl RingBox {
     }
 
     /// Does this box overlap the (inclusive) box `(xmin, xmax, ymin, ymax)`?
-    pub(crate) fn overlaps(&self, xmin: i32, xmax: i32, ymin: i32, ymax: i32) -> bool {
+    fn overlaps(&self, xmin: i32, xmax: i32, ymin: i32, ymax: i32) -> bool {
         self.xmin <= xmax
             && xmax >= xmin
             && self.xmax >= xmin
@@ -54,12 +69,7 @@ impl RingBox {
 /// one containment check at the midpoint decides the rest (a chord between two
 /// vertices of the same hazard). That check runs against every ring:
 /// containment is a sum over all rings, and the box filter must not change it.
-pub(crate) fn visible(
-    a: WorldXy,
-    b: WorldXy,
-    hazard_rings: &[Vec<WorldXy>],
-    bboxes: &[RingBox],
-) -> bool {
+fn visible(a: WorldXy, b: WorldXy, hazard_rings: &[Vec<WorldXy>], bboxes: &[RingBox]) -> bool {
     let (sxmin, sxmax) = (a.x.min(b.x), a.x.max(b.x));
     let (symin, symax) = (a.y.min(b.y), a.y.max(b.y));
     for (ring, bb) in hazard_rings.iter().zip(bboxes) {
@@ -85,7 +95,7 @@ pub(crate) fn visible(
 /// along a hazard's edge shares vertices with it, which must not count as
 /// blocking. Four-orientation test (Cormen et al.); exact in `i64`, since
 /// `WorldXy` is `i32`.
-pub(crate) fn segments_cross(a1: WorldXy, a2: WorldXy, b1: WorldXy, b2: WorldXy) -> bool {
+fn segments_cross(a1: WorldXy, a2: WorldXy, b1: WorldXy, b2: WorldXy) -> bool {
     fn orientation(p: (i64, i64), q: (i64, i64), r: (i64, i64)) -> i64 {
         (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
     }
@@ -100,4 +110,28 @@ pub(crate) fn segments_cross(a1: WorldXy, a2: WorldXy, b1: WorldXy, b2: WorldXy)
     let d3 = orientation(a1, a2, b1);
     let d4 = orientation(a1, a2, b2);
     ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_route_legs_flags_only_the_leg_through_a_ring() {
+        let ring: Vec<WorldXy> = [
+            (10.0, 10.0),
+            (10.0, 11.0),
+            (11.0, 11.0),
+            (11.0, 10.0),
+            (10.0, 10.0),
+        ]
+        .iter()
+        .map(|&(lat, lon)| lat_lon_to_world(lat, lon))
+        .collect();
+        let legs = verify_route_legs(&[(9.0, 10.5), (10.5, 10.5), (10.5, 12.0)], &[ring]);
+        assert_eq!(legs.len(), 2);
+        assert!(legs[0], "first leg runs into the square");
+        assert!(legs[1], "second leg starts inside it");
+        assert!(verify_route_legs(&[(9.0, 9.0)], &[]).is_empty());
+    }
 }

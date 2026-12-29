@@ -3,7 +3,7 @@
 ``backend/data/fnc/DE6OSTIM.S57`` fixture (a CC0 freenauticalchart.net cell, renamed
 ``.senc`` the way ``mivnav.features.ocharts.fnc`` does), plus the hazard-index caches
 ``/verify`` builds on and the routing log. The planner itself is covered in
-``test_routing_mivnav.py`` and ``test_routing_fine_search.py``. """
+``test_routing_mesh.py``."""
 
 from __future__ import annotations
 
@@ -35,12 +35,6 @@ def test_plan_reports_great_circle_distance() -> None:
     # ~4.5 nm between these two points; a loose bound so this isn't pinned
     # to a specific distance implementation's last decimal.
     assert 4.0 < body["distance_nm"] < 5.0
-
-
-def test_plan_warns_that_no_rules_stage_exists_yet() -> None:
-    resp = client.post("/routing/plan", json={"from": _OAKLAND, "to": _ALCATRAZ})
-    warnings = resp.json()["warnings"]
-    assert any("traffic-lane" in w for w in warnings), warnings
 
 
 def test_plan_rejects_unknown_fields() -> None:
@@ -328,8 +322,7 @@ def test_a_plan_request_appears_in_the_persisted_log(hazard_client: TestClient) 
 
     after = log_path.read_text()
     new_lines = after[len(before) :]
-    assert "candidate_cells" in new_lines, new_lines
-    assert "mivnav_route" in new_lines, new_lines
+    assert "total" in new_lines, new_lines
 
 
 def test_default_log_dir_honors_xdg_cache_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

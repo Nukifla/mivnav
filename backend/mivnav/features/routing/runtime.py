@@ -7,7 +7,7 @@ body (``routes.py``).
 
 The runner is a plain per-process singleton, not a
 :class:`~mivnav.config.derived.Derived`: rebuilding it on a config change would
-orphan a running build. It reads ``data_root``/``routing`` live at the start of each
+orphan a running build. It reads ``data_root`` live at the start of each
 build instead.
 """
 
@@ -50,11 +50,7 @@ class RoutingRuntime:
         with self._build_lock:
             if self._build is None:
                 self._build = MivnavBuildRunner(
-                    data_root=lambda: self._config.get().data_root,
-                    catzoc_allowance_mode=(
-                        lambda: self._config.get().routing.artifact_catzoc_allowance_mode
-                    ),
-                    engine=lambda: self._config.get().routing.engine,
+                    data_root=lambda: self._config.get().data_root
                 )
             return self._build
 

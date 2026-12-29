@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The mesh router (`RoutingConfig.engine = "mesh"`): built, sealed, listed
-and cleaned up like a `.mivnav`, its routes checked against the current
-charts, and everything it cannot answer planned by the standard router with
-the reason said — through the real HTTP layer and the real DE6OSTIM cell."""
+"""The router: its map built, sealed, listed and cleaned up, its routes checked
+against the current charts, and a straight line with the reason where it has no
+answer — through the real HTTP layer and the real DE6OSTIM cell."""
 
 from __future__ import annotations
 
@@ -79,11 +78,10 @@ def client(ocharts: OchartsService, isolated_runtime, settings, tmp_path: Path):
     app.dependency_overrides[get_signalk] = lambda: signalk
     previous = str(isolated_runtime.config.get().data_root)
     isolated_runtime.config.patch({"data_root": str(tmp_path / "artifact-data")})
-    settings(engine="mesh", artifact_catzoc_allowance_mode="off", lateral_margin_m=0.0,
-             under_keel_margin_m=0.0)
-    chartcore.mivnav_artifact_cache_clear()
+    settings(lateral_margin_m=0.0, under_keel_margin_m=0.0)
+    chartcore.mesh_cache_clear()
     yield TestClient(app)
-    chartcore.mivnav_artifact_cache_clear()
+    chartcore.mesh_cache_clear()
     isolated_runtime.config.patch({"data_root": previous})
     app.dependency_overrides.pop(get_ocharts, None)
     app.dependency_overrides.pop(get_signalk, None)
@@ -119,34 +117,29 @@ def _listing(client: TestClient) -> dict:
     return client.get("/routing/mivnav/artifacts").json()["artifacts"][0]
 
 
-def _fell_back(plan: dict, why: str) -> None:
-    assert plan["engine"] == "mivnav"
-    first = plan["warnings"][0]
-    assert first.startswith("planned with the standard router") and why in first, first
+def _routed(plan: dict) -> bool:
+    return not all(plan["approximate_legs"])
+
+
+def _no_answer(plan: dict, why: str) -> None:
+    assert plan["approximate_legs"] == [True] and len(plan["waypoints"]) == 2
+    assert plan["live_unavailable"] is True and plan["no_way"] is None
+    assert why in plan["warnings"][0], plan["warnings"]
 
 
 def _no_key(_ocharts):
     raise RuntimeError("oexserverd binary missing")
 
 
-# -- choosing it ---------------------------------------------------------------
-
-
-def test_the_standard_router_is_the_default(client: TestClient, settings) -> None:
-    assert RoutingConfig().engine == "mivnav"
-    _build(client)
-    settings(engine="mivnav")
-    plan = _plan(client)
-    assert plan["engine"] == "mivnav"
-    assert not any("mesh" in w for w in plan["warnings"])
+# -- a route -------------------------------------------------------------------
 
 
 def test_a_mesh_route_reaches_the_basin_legally(client: TestClient) -> None:
     status = _build(client)
-    assert status["engine"] == "mesh" and status["triangles"] > 100, status
+    assert status["triangles"] > 100, status
     assert status["cell_count"] == 1
     plan = _plan(client, debug=True)
-    assert plan["engine"] == "mesh"
+    assert _routed(plan)
     legs = len(plan["waypoints"]) - 1
     assert legs > 1  # the moles are in the way
     assert len(plan["check_manually_legs"]) == len(plan["approximate_legs"]) == legs
@@ -167,7 +160,7 @@ def test_a_check_decodes_no_chart_the_mesh_was_made_of(
     real = ocharts.load_cell
     monkeypatch.setattr(ocharts, "load_cell", lambda *a: decoded.append(a) or real(*a))
     plan = _plan(client)
-    assert plan["engine"] == "mesh" and not decoded
+    assert _routed(plan) and not decoded
     # The same chart by name, but not the file it was.
     chart = next(iter(ocharts.sets().values())).cells[0].path
     os.utime(chart, ns=(1, 1))
@@ -191,7 +184,7 @@ def test_the_mesh_is_sealed_on_disk_and_listed(client: TestClient) -> None:
     assert kept == path and square.name.startswith("map-") and square.name.endswith(".square.mivnav")
     assert square.read_bytes()[:8] == b"MIVNAVS1"
     entry = _listing(client)
-    assert entry["usable"] is True and entry["sealed"] is True and entry["engine"] == "mesh"
+    assert entry["usable"] is True and entry["sealed"] is True
 
 
 def test_a_licensed_mesh_is_never_built_or_read_without_the_key(
@@ -204,7 +197,7 @@ def test_a_licensed_mesh_is_never_built_or_read_without_the_key(
     KEYRING.source = _no_key
     resp = client.post("/routing/mivnav/build", json={})
     assert resp.status_code == 409 and "machine's key" in resp.text, resp.text
-    _fell_back(_plan(client), "machine's key")
+    _no_answer(_plan(client), "machine's key")
     entry = _listing(client)
     assert entry["kind"] == "locked" and entry["usable"] is False, entry
     assert Path(status["path"]).exists()
@@ -215,14 +208,14 @@ def test_a_free_plaintext_mesh_is_sealed_once_the_key_is_known(client: TestClien
     KEYRING.source = _no_key
     path = Path(_build(client)["path"])
     assert path.read_bytes()[:8] == b"MIVNAV01"
-    assert _plan(client)["engine"] == "mesh"
+    assert _routed(_plan(client))
 
     KEYRING.reset()
     KEYRING.source = lambda _o: bytes(range(32))
     _listing(client)
     SEALER.wait(60)
     assert path.read_bytes()[:8] == b"MIVNAVS1"
-    assert _plan(client)["engine"] == "mesh"
+    assert _routed(_plan(client))
 
 
 def test_a_mesh_from_another_machine_is_deleted(client: TestClient) -> None:
@@ -245,18 +238,15 @@ def test_a_mesh_goes_when_its_chart_set_does(tmp_path: Path) -> None:
     for name in names:
         (tmp_path / name).write_bytes(b"x")
     installed = {"oeuSENC-DK-2026-1-47-base": 1}
-    stale = [p.name for p, _why in stale_artifacts(tmp_path, installed, None, "off")]
-    # The older graph stays, as the standard router's fallback.
-    assert stale == [names[0], names[2]]
+    stale = {p.name for p, _why in stale_artifacts(tmp_path, installed)}
+    assert stale == {names[0], names[2], names[4]}
 
 
 # -- when it cannot answer -----------------------------------------------------
 
 
-def test_without_a_mesh_the_standard_router_plans_and_says_so(client: TestClient) -> None:
-    plan = _plan(client)
-    _fell_back(plan, "not built yet")
-    assert len(plan["waypoints"]) > 2
+def test_without_a_map_there_is_no_route_and_it_says_so(client: TestClient) -> None:
+    _no_answer(_plan(client), "not built yet")
 
 
 def test_changed_charts_make_the_mesh_stale(
@@ -268,20 +258,14 @@ def test_changed_charts_make_the_mesh_stale(
     os.utime(set_dir / "keys.xml", ns=(bumped, bumped))
     ocharts.invalidate()
     assert _listing(client)["kind"] == "sequence"
-    _fell_back(_plan(client), "not built yet")
+    _no_answer(_plan(client), "not built yet")
     # Its charts are kept, but not all of the map they are in is there.
     _build(client)
     next(Path(_listing(client)["path"]).parent.glob("*.square.mivnav")).unlink()
     assert _listing(client)["kind"] == "unfinished"
-    _fell_back(_plan(client), "not built yet")
+    _no_answer(_plan(client), "not built yet")
     _build(client)
-    assert _plan(client)["engine"] == "mesh"
-
-
-def test_a_catzoc_allowance_goes_to_the_standard_router(client: TestClient, settings) -> None:
-    _build(client)
-    settings(artifact_catzoc_allowance_mode="depth_only")
-    _fell_back(_plan(client), "CATZOC")
+    assert _routed(_plan(client))
 
 
 def test_an_end_on_land_gets_a_route_to_the_nearest_water(
@@ -291,7 +275,7 @@ def test_an_end_on_land_gets_a_route_to_the_nearest_water(
     settings(artifact_endpoint_grace_radius_m=5.0)
     land = {"lat": 53.9930, "lon": 11.3766}
     plan = _plan(client, to=land)
-    assert plan["engine"] == "mesh"
+    assert _routed(plan)
     ends = [plan["waypoints"][0], plan["waypoints"][-1]]
     assert ends[1] == land and ends[0] != land
     assert plan["approximate_legs"][-1] is True and not any(plan["approximate_legs"][:-1])
@@ -312,7 +296,7 @@ def test_an_end_on_land_gets_a_route_to_the_nearest_water(
 
 def test_an_end_off_the_charts_is_not_joined_to_them(client: TestClient) -> None:
     _build(client)
-    _fell_back(_plan(client, to={"lat": 53.9, "lon": 11.9}), "")
+    _no_answer(_plan(client, to={"lat": 53.9, "lon": 11.9}), "")
 
 
 class _Check:
@@ -338,14 +322,17 @@ def test_a_route_the_charts_refuse_is_searched_again(client: TestClient, monkeyp
     check = _Check(bad=1)
     monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", check)
     plan = _plan(client)
-    assert plan["engine"] == "mesh" and check.calls == 2
+    assert _routed(plan) and check.calls == 2
     assert plan["waypoints"] != first
 
 
 def test_a_route_that_stays_illegal_is_never_returned(client: TestClient, monkeypatch) -> None:
     _build(client)
     monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", _Check(bad=10**6))
-    _fell_back(_plan(client), "could not be moved clear")
+    plan = _plan(client)
+    assert not _routed(plan) and len(plan["waypoints"]) == 2
+    assert "could not be moved clear" in plan["warnings"][0]
+    assert plan["no_way"]["title_kind"] == "no_way"
 
 
 def test_preparing_opens_the_mesh_for_the_plan_that_follows(
@@ -376,8 +363,6 @@ def test_preparing_opens_the_mesh_for_the_plan_that_follows(
     client.post("/routing/plan", json=body)
     assert asked[0] == asked[1]
     assert chartcore.mesh_cache_clear() is True
-    settings(engine="mivnav")
-    assert prepare() is False
 
 
 @pytest.mark.parametrize("broken", [False, True])
@@ -498,8 +483,6 @@ def test_the_map_waits_for_the_boats_draught(
     assert maker.step() is False and "draft" in maker.state
     now[0] = 1000.0
     assert maker.step() is True
-    settings(engine="mivnav")
-    assert maker.step() is False and maker.state == "not used"
 
 
 def test_a_licensed_boat_is_not_made_ready_without_the_key(
@@ -606,12 +589,12 @@ def test_a_refused_way_is_never_shown_as_checked(client: TestClient, monkeypatch
     pieces = _pieces(client)
     assert [any(passed(p)) for p in pieces[-2:]] == [True, False]
     assert not any(any(passed(p)) for p in pieces[:-2])
-    # None is legal: they are taken back before the other router plans.
+    # None is legal: they are taken back at the end.
     monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", _Check(bad=10**6))
     pieces = _pieces(client)
     assert not any(any(passed(p)) for p in pieces)
     assert pieces[-2] == {"kind": "ways", "ways": []}
-    assert pieces[-1]["plan"]["engine"] == "mivnav"
+    assert not _routed(pieces[-1]["plan"])
 
 
 def test_a_refused_other_way_stays_unchecked(client: TestClient, monkeypatch) -> None:
@@ -639,7 +622,7 @@ def test_another_way_the_charts_refuse_is_not_offered(client: TestClient, monkey
     legs = len(best["waypoints"]) - 1
     monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", _RefuseLong(legs))
     plan = _plan(client)
-    assert plan["engine"] == "mesh" and plan["alternatives"] == []
+    assert _routed(plan) and plan["alternatives"] == []
     assert plan["waypoints"] == best["waypoints"]  # the legal best is kept
     # Searched for a legal one, but not for ever.
     assert 1 < len(asked) <= 1 + mesh_plan.MAX_EXTRA_ATTEMPTS
@@ -663,7 +646,7 @@ def test_a_mesh_build_that_does_not_fit_is_refused(
 
 
 def test_the_mesh_estimate_counts_the_decoded_cells_once() -> None:
-    est = artifact_build.MeshEstimate(137 << 20)
+    est = artifact_build.BuildEstimate(137 << 20)
     roomy = MemorySnapshot(8 << 30, None, None)
     before = est.plan(roomy, 0)
     after = est.plan(roomy, 0, decoded_resident=True)
@@ -671,22 +654,23 @@ def test_the_mesh_estimate_counts_the_decoded_cells_once() -> None:
     assert after.peak_bytes == est.peak_bytes - est.decode_bytes
 
 
-def test_choosing_the_mesh_router_builds_its_file_soon(
+def test_charts_not_on_the_map_are_put_there_soon_after_a_start(
     client: TestClient, ocharts: OchartsService, isolated_runtime, settings
 ) -> None:
-    settings(engine="mivnav", artifact_auto_build=True, artifact_auto_build_idle_min=60)
-    _build(client)
+    settings(artifact_auto_build=True, artifact_auto_build_idle_min=60)
     routing: RoutingRuntime = isolated_runtime.feature("routing")
     now = [1000.0]
     auto = AutoBuilder(routing.artifact_build_runner, isolated_runtime.config.get, lambda: now[0])
     auto._halt.set()
     auto.saw_service(ocharts)
-    now[0] += 61
     assert auto.tick() == "waiting: routes were asked for recently"
-    settings(engine="mesh")
+    now[0] += 61
+    # A route there was no map for does not put off the map.
+    with auto.route_activity(ocharts) as activity:
+        activity.unanswered = True
     assert auto.tick() == f"building {_SET_ID}"
-    assert _wait(client)["engine"] == "mesh"
-    assert auto.tick() == "idle: every installed chart set has a current artifact"
+    assert _wait(client)["state"] == "done"
+    assert auto.tick() == "idle: every installed chart set is on the map"
 
 
 def test_an_outdated_mesh_is_built_again_soon_after_a_start(
@@ -719,7 +703,7 @@ def test_an_outdated_mesh_is_built_again_soon_after_a_start(
 
 def test_an_idle_boat_lets_go_of_the_opened_mesh(client: TestClient, isolated_runtime) -> None:
     _build(client)
-    assert _plan(client)["engine"] == "mesh"
+    assert _routed(_plan(client))
     now = [0.0]
     routing: RoutingRuntime = isolated_runtime.feature("routing")
     auto = AutoBuilder(routing.artifact_build_runner, isolated_runtime.config.get, lambda: now[0])
@@ -734,17 +718,12 @@ def test_an_idle_boat_lets_go_of_the_opened_mesh(client: TestClient, isolated_ru
 # -- live, and why there is no way ---------------------------------------------
 
 
-def _never(*_a, **_k):
-    raise AssertionError("not for a live route")
-
-
 def test_a_live_route_is_the_best_way_and_nothing_else(client: TestClient, monkeypatch) -> None:
     _build(client)
     full = _plan(client)
     assert full["need_m"] == 0.5 and full["mast_m"] == 0.0 and full["no_way"] is None
-    monkeypatch.setattr(routes, "_plan_via_mivnav", _never)
     live = client.post("/routing/plan", json={"from": _NORTH, "to": _BASIN, "live": True}).json()
-    assert live["engine"] == "mesh" and live["live_unavailable"] is False
+    assert _routed(live) and live["live_unavailable"] is False
     assert _plan(client, live=True)["waypoints"] == full["waypoints"]
     assert live["alternatives"] == []
 
@@ -752,7 +731,6 @@ def test_a_live_route_is_the_best_way_and_nothing_else(client: TestClient, monke
 def test_a_live_route_says_at_once_that_it_cannot(
     client: TestClient, settings, monkeypatch
 ) -> None:
-    monkeypatch.setattr(routes, "_plan_via_mivnav", _never)
 
     def straight(plan: dict) -> dict:
         assert plan["approximate_legs"] == [True] and len(plan["waypoints"]) == 2
@@ -770,8 +748,6 @@ def test_a_live_route_says_at_once_that_it_cannot(
     monkeypatch.setattr(mesh_plan.chartcore, "MeshCheck", check)
     assert straight(_plan(client, live=True))["live_unavailable"] is True
     assert check.calls == mesh_plan.LIVE_ATTEMPTS
-    settings(engine="mivnav")
-    assert straight(_plan(client, live=True))["live_unavailable"] is True
 
 
 def test_no_way_names_the_end_on_land(client: TestClient, settings) -> None:
@@ -866,32 +842,33 @@ def test_the_last_way_in_makes_do_with_the_bare_draught(
     _refusing_shallow(monkeypatch, 0.8)
     for live in (True, False):
         plan = _plan(client, live=live)
-        assert plan["engine"] == "mesh" and plan["no_way"] is None
+        assert _routed(plan) and plan["no_way"] is None
         assert not any(plan["approximate_legs"])
         manual = plan["check_manually_legs"]
         assert manual[-1] is True and len(manual) == len(plan["waypoints"]) - 1
         back = _plan(client, live=live, **{"from": _BASIN, "to": _NORTH})
-        assert back["engine"] == "mesh"
+        assert _routed(back)
     # Not without a margin to give up.
     settings(under_keel_margin_m=0.0)
     _refusing_shallow(monkeypatch, 0.5)
     assert _plan(client, live=True)["live_unavailable"] is True
 
 
-def test_a_leg_to_check_says_why(client: TestClient) -> None:
+def test_a_leg_to_check_says_why(client: TestClient, settings) -> None:
     _build(client)
+    settings(under_keel_margin_m=0.2)
     said = []
     for draft_m in (0.5, 2.0, 3.0, 4.0, 5.0):
         plan = _plan(client, draft_m=draft_m)
         flagged = plan["check_manually_legs"]
         why = plan["check_reasons"]
         assert {r["leg"] for r in why} <= {i for i, f in enumerate(flagged) if f}
-        if plan["engine"] == "mesh":
+        if _routed(plan):
             assert {r["leg"] for r in why} == {i for i, f in enumerate(flagged) if f}
         said += [(draft_m, r) for r in why if r["what"] == "depth"]
         assert _plan(client, draft_m=draft_m, live=True)["check_reasons"] == []
     assert said
-    assert all(r["least_m"] < draft_m for draft_m, r in said)
+    assert all(r["least_m"] < draft_m + 0.2 for draft_m, r in said)
 
 
 def test_no_reason_is_no_reason_to_fail(client: TestClient, monkeypatch) -> None:
@@ -906,45 +883,11 @@ def test_no_reason_is_no_reason_to_fail(client: TestClient, monkeypatch) -> None
 
 def test_a_spot_where_the_boat_runs_aground_gets_no_route(client: TestClient, monkeypatch) -> None:
     _build(client)
-    monkeypatch.setattr(routes, "_plan_via_mivnav", _never)
     for live in (True, False):
         plan = _plan(client, live=live, draft_m=14.0)
         assert plan["approximate_legs"] == [True] and plan["live_unavailable"] is False
         assert plan["no_way"]["title_kind"] == "end_shallow"
         assert plan["no_way"]["depth_max_m"] <= 14.0
-
-
-def test_a_far_trip_never_goes_to_the_standard_router(monkeypatch) -> None:
-    from types import SimpleNamespace
-
-    from mivnav.features.routing import mesh_plan, routes
-    from mivnav.features.routing.geo import Point
-
-    cfg = SimpleNamespace(
-        engine="mesh", artifact_catzoc_allowance_mode="off", under_keel_margin_m=1.0
-    )
-    aarhus, near, far = Point(56.16, 10.22), Point(56.7, 11.5), Point(60.4, 5.3)
-    asked = []
-
-    def standard(ocharts, a, b, *rest):
-        asked.append(b)
-        return routes._straight(a, b, None, "standard", 1.8, cfg)
-
-    def plan(b, refusal):
-        def refuse(*a, **k):
-            raise refusal
-
-        monkeypatch.setattr(routes, "_plan_via_mesh", refuse)
-        return routes._plan(None, aarhus, b, 1.8, cfg, None, routes.Timings(), False)
-
-    monkeypatch.setattr(routes, "_plan_via_mivnav", standard)
-    no_way = mesh_plan.NoWayThere("nothing leads there", mesh_plan.NoWay("no_way"))
-    for refusal in (no_way, mesh_plan.MeshUnavailable("not built yet")):
-        answer = plan(far, refusal)
-        assert answer.warnings == [str(refusal)] and answer.live_unavailable is False
-        assert not asked
-        plan(near, refusal)
-        assert asked.pop() == near
 
 
 def test_the_charts_along_a_route_are_those_any_piece_of_it_is_near() -> None:
@@ -1055,7 +998,7 @@ def test_a_route_by_the_wind(client: TestClient, settings, monkeypatch) -> None:
     monkeypatch.setattr(forecasts, "winds", lambda _config: [_blowing(0.5, (1.0, 0.0), leave - 60)])
     calm = _plan(client, depart_s=leave)
     legs = calm["sailing"]["legs"]
-    assert calm["engine"] == "mesh" and len(legs) == len(calm["waypoints"]) - 1
+    assert _routed(calm) and len(legs) == len(calm["waypoints"]) - 1
     assert all(leg["engine"] for leg in legs), "no wind to sail in"
     assert sum(leg["seconds"] for leg in legs) == pytest.approx(calm["distance_nm"] / 6 * 3600, rel=0.02)
 

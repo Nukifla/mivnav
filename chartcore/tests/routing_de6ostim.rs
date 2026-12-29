@@ -5,8 +5,7 @@
 //! decode → derive → `build_hazard_index`, against
 //! `backend/data/fnc/DE6OSTIM.S57` (a small CC0 freenauticalchart.net cell, see
 //! that directory's `SOURCE.txt`). Despite the extension it is plain OSENC and
-//! needs no GDAL. The fine search's tests on this cell are in
-//! `routing_artifact_de6ostim.rs`.
+//! needs no GDAL.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;

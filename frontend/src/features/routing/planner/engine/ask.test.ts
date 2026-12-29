@@ -120,7 +120,7 @@ describe("the plan at rest", () => {
     const r = router({ liveTimeoutMs: 5 });
     r.asker.rest([q(1)]);
     await tick(20);
-    expect([r.asker.failed(q(1)), r.calls[0]!.dropped, r.calls.length]).toEqual([false, false, 1]);
+    expect([r.asker.failed(q(1)), r.calls[0]!.dropped, r.calls.length]).toEqual([undefined, false, 1]);
     r.calls[0]!.rough({ waypoints: [{ lng: 0.5, lat: 1 }], checked: false });
     expect(r.asker.rough(q(1))).toHaveLength(3);
     r.asker.stop();
@@ -171,20 +171,36 @@ describe("the plan at rest", () => {
     expect(r.asked()).toEqual(["live 1", "full 1"]);
   });
 
+  test("no map yet: says why, keeps no answer, and asks again after a while", async () => {
+    const r = router();
+    r.asker.rest([q(1)]);
+    const unable = { liveUnavailable: true, warnings: ["planned without the wind: none", "no map yet"] };
+    await r.calls[0]!.ok(unable);
+    await r.calls[1]!.ok(unable);
+    expect(r.asker.failed(q(1))).toBe("no map yet");
+    expect(r.asker.best(q(1))).toBeUndefined();
+    await tick(15);
+    expect(r.asked()).toEqual(["live 1", "full 1", "full 1"]);
+    await r.calls[2]!.ok();
+    expect(r.asker.failed(q(1))).toBeUndefined();
+    expect(r.asker.best(q(1))?.state).toBe("ok");
+    r.asker.stop();
+  });
+
   test("no answer: says so, and asks again after a while", async () => {
     const err = spyOn(console, "error").mockImplementation(() => {});
     const r = router();
     r.asker.rest([q(1)]);
     await r.calls[0]!.no(new TypeError("Failed to fetch"));
-    expect(r.asker.failed(q(1))).toBe(true);
+    expect(r.asker.failed(q(1))).toBe("");
     await tick(15);
     expect(r.calls).toHaveLength(2);
     await r.calls[1]!.ok();
-    expect(r.asker.failed(q(1))).toBe(false);
+    expect(r.asker.failed(q(1))).toBeUndefined();
     // Pushed out by newer ones is not a failure.
     r.asker.rest([q(5)]);
     await r.calls[2]!.no(new PlanError(503, "busy"));
-    expect(r.asker.failed(q(5))).toBe(false);
+    expect(r.asker.failed(q(5))).toBeUndefined();
     await tick(150);
     expect(r.asked().at(-1)).toBe("live 5");
     err.mockRestore();
@@ -196,11 +212,11 @@ describe("the plan at rest", () => {
     const r = router();
     r.asker.rest([q(1)]);
     for (let i = 0; i < 3; i++) {
-      expect(r.asker.failed(q(1))).toBe(false);
+      expect(r.asker.failed(q(1))).toBeUndefined();
       await r.calls[i]!.no(new PlanError(503, "busy"));
       await tick(150);
     }
-    expect(r.asker.failed(q(1))).toBe(true);
+    expect(r.asker.failed(q(1))).toBe("");
     expect(r.calls.length).toBe(3);
     err.mockRestore();
     r.asker.stop();

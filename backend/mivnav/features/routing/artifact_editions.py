@@ -1,27 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Chart-set editions and the ``.mivnav`` files they leave behind: using the
-previous edition's artifact until the current one is built, and deleting artifacts
-nothing can use any more.
+"""Deleting routing files nothing can use any more.
 
-An artifact is named after the set id it was built from, and chart updates arrive
-under a new set id, so after an update the current set has no artifact.
-
-Until it has, the newest older edition's artifact of the same family serves as the
-topology guide. That is safe because the artifact never decides a route: the fine
-search runs over the current cells, and the topology only feeds diagnostics, the
-beam refinement (re-verified against the current cells) and guide points. The caller
-passes the old identity explicitly to satisfy the staleness check; format or
-derivation version mismatches still refuse.
-
-:func:`collect_stale` deletes an artifact whose set is not installed when a
-successor has its own, when a newer predecessor already serves as the fallback, or
-when no newer edition is installed at all; and one of a superseded edition built
-under another CATZOC mode than the configured one. A routing mesh has no such
-fallback: it goes as soon as its set is not installed.
-
-Families and editions are read from the set id alone: the run of numeric tokens
-starting with a four-digit year is the edition, the rest is the family
-(``oeuSENC-DK-#-base``, ``fnc-de-#``).
+A file is named after the chart set it was built from, and chart updates arrive under
+a new set id: what is left of a set goes as soon as it is not installed. So do the
+graphs of the router there was before the map (``<set>.catzoc-<mode>.mivnav``), which
+nothing reads.
 """
 
 from __future__ import annotations
@@ -29,8 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Collection
 from pathlib import Path
 
 import chartcore
@@ -39,195 +21,42 @@ from .mivnav_artifact import ARTIFACT_SUFFIX, MESH_SUFFIX, READY_SUFFIX
 
 log = logging.getLogger(__name__)
 
-_MODE_SEP = ".catzoc-"
+_GRAPH = ".catzoc-"
 
 
-def parse_set_id(set_id: str) -> tuple[str, tuple[int, ...]] | None:
-    """``(family, edition)`` for a set id with an edition in it, else
-    ``None``. ``oeuSENC-DK-2026-1-46-base`` -> ``("oeuSENC-DK-#-base",
-    (2026, 1, 46))``."""
-    tokens = set_id.split("-")
-    for i, tok in enumerate(tokens):
-        if len(tok) == 4 and tok.isdigit() and 1900 <= int(tok) <= 2999:
-            j = i
-            while j < len(tokens) and tokens[j].isdigit():
-                j += 1
-            if j - i < 2 or i == 0:
-                return None
-            family = "-".join([*tokens[:i], "#", *tokens[j:]])
-            return family, tuple(int(t) for t in tokens[i:j])
-    return None
-
-
-def parse_artifact_name(name: str) -> tuple[str, str] | None:
-    """``(set_id, catzoc_mode)`` for a `.mivnav` graph's file name, else
-    ``None`` (a routing mesh included)."""
-    if name.startswith(".") or not name.endswith(ARTIFACT_SUFFIX) or name.endswith(MESH_SUFFIX):
-        return None
-    stem = name[: -len(ARTIFACT_SUFFIX)]
-    set_id, sep, mode = stem.rpartition(_MODE_SEP)
-    if not sep or not set_id or not mode:
-        return None
-    return set_id, mode
-
-
-@dataclass(frozen=True)
-class PreviousArtifact:
-    """An older edition's artifact usable as the current set's topology
-    guide, with the identity that must be passed to chartcore for it."""
-
-    path: Path
-    chart_set_id: str
-    sequence: int
-
-
-_memo_lock = threading.Lock()
-#: (path, mtime_ns, size, key given) -> built sequence, or None if unusable.
-_memo: dict[tuple[str, int, int, bool], int | None] = {}
-
-
-def _usable_identity(path: Path, set_id: str, key: bytes | None) -> int | None:
-    """The sequence recorded in ``path`` if it opens and passes its own
-    staleness check under ``set_id`` and that sequence, else ``None``."""
-    try:
-        st = path.stat()
-    except OSError:
-        return None
-    memo_key = (str(path), st.st_mtime_ns, st.st_size, key is not None)
-    with _memo_lock:
-        if memo_key in _memo:
-            return _memo[memo_key]
-    status = chartcore.mivnav_artifact_status(path, set_id, 0, key=key)
-    built = status.get("built_sequence")
-    result = None
-    if built is not None and status["kind"] in (None, "sequence"):
-        if chartcore.mivnav_artifact_status(path, set_id, built, key=key)["usable"]:
-            result = int(built)
-    with _memo_lock:
-        if len(_memo) > 64:
-            _memo.clear()
-        _memo[memo_key] = result
-    return result
-
-
-def previous_edition_artifact(
-    directory: Path, set_id: str, mode: str, key: bytes | None
-) -> PreviousArtifact | None:
-    """The newest usable artifact of an older edition of ``set_id``'s family, for the
-    same CATZOC mode — or ``None``.
-    """
-    parsed = parse_set_id(set_id)
-    if parsed is None:
-        return None
-    family, edition = parsed
-    candidates = []
-    try:
-        names = os.listdir(directory)
-    except OSError:
-        return None
-    for name in names:
-        art = parse_artifact_name(name)
-        if art is None or art[1] != mode or art[0] == set_id:
-            continue
-        other = parse_set_id(art[0])
-        if other is None or other[0] != family or other[1] >= edition:
-            continue
-        candidates.append((other[1], art[0], directory / name))
-    for _edition, old_id, path in sorted(candidates, reverse=True):
-        built = _usable_identity(path, old_id, key)
-        if built is not None:
-            return PreviousArtifact(path, old_id, built)
-    return None
-
-
-def stale_artifacts(
-    directory: Path,
-    installed: Mapping[str, int],
-    key: bytes | None,
-    mode: str | None = None,
-) -> list[tuple[Path, str]]:
-    """``(path, why)`` for every artifact in ``directory`` that nothing can
-    use any more — see the module docstring. ``mode`` is the configured
-    CATZOC mode; without it, other modes' files are kept as if one might
-    be configured again. Reads, never deletes."""
+def stale_artifacts(directory: Path, installed: Collection[str]) -> list[tuple[Path, str]]:
+    """``(path, why)`` for every file in ``directory`` that nothing can use any
+    more — see the module docstring. Reads, never deletes."""
     try:
         names = sorted(os.listdir(directory))
     except OSError:
         return []
-    installed_ed: dict[str, list[tuple[tuple[int, ...], str]]] = {}
-    for sid in installed:
-        parsed = parse_set_id(sid)
-        if parsed is not None:
-            installed_ed.setdefault(parsed[0], []).append((parsed[1], sid))
-
-    # Not-installed artifacts, grouped by (family, mode), newest first.
-    orphans: dict[tuple[str, str], list[tuple[tuple[int, ...], str, Path]]] = {}
     out: list[tuple[Path, str]] = []
     for name in names:
-        if name.startswith("map-"):  # no one set's: :func:`.chart_map.tidy`
+        # ``map-``: no one set's, see :func:`.chart_map.tidy`.
+        if name.startswith((".", "map-")) or not name.endswith(ARTIFACT_SUFFIX):
             continue
         suffix = next((s for s in (MESH_SUFFIX, READY_SUFFIX) if name.endswith(s)), None)
-        if suffix is not None and not name.startswith("."):
+        if suffix is not None:
             set_id = name[: -len(suffix)]
             if set_id not in installed:
                 out.append((directory / name, f"chart set {set_id} is not installed"))
-            continue
-        art = parse_artifact_name(name)
-        if art is None:
-            continue
-        set_id, art_mode = art
-        if set_id in installed:
-            continue
-        parsed = parse_set_id(set_id)
-        if parsed is None:
-            out.append((directory / name, f"chart set {set_id} is not installed"))
-            continue
-        orphans.setdefault((parsed[0], art_mode), []).append((parsed[1], set_id, directory / name))
-
-    for (family, art_mode), group in orphans.items():
-        group.sort(reverse=True)
-        successors = sorted(installed_ed.get(family, []), reverse=True)
-        newest = successors[0] if successors else None
-        rank = 0
-        for edition, set_id, path in group:
-            if newest is None or newest[0] <= edition:
-                out.append((path, f"chart set {set_id} is not installed and no newer edition is"))
-                continue
-            if mode is not None and art_mode != mode:
-                why = f"{newest[1]} replaced it and CATZOC {art_mode} is not the configured mode"
-                out.append((path, why))
-                continue
-            rank += 1
-            if rank > 1:
-                out.append((path, f"a newer previous edition than {set_id} is kept instead"))
-            else:
-                succ_id = newest[1]
-                succ_path = directory / f"{succ_id}{_MODE_SEP}{art_mode}{ARTIFACT_SUFFIX}"
-                status = chartcore.mivnav_artifact_status(
-                    succ_path, succ_id, installed[succ_id], key=key
-                )
-                if status["usable"]:
-                    out.append((path, f"replaced by {succ_id}'s artifact"))
+        elif _GRAPH in name:
+            out.append((directory / name, "of a router that is gone"))
     return out
 
 
-def collect_stale(
-    directory: Path,
-    installed: Mapping[str, int],
-    key: bytes | None,
-    lock: threading.Lock,
-    mode: str | None = None,
-) -> list[str]:
+def collect_stale(directory: Path, installed: Collection[str], lock: threading.Lock) -> list[str]:
     """Delete :func:`stale_artifacts` and leftover temp files of builds or
     sealing runs that no longer run. Takes ``lock`` (the artifact lock)
     without waiting: while a build or the sealer holds it, nothing is
     deleted this time. Returns the names deleted."""
-    if not stale_artifacts(directory, installed, key, mode) and not _leftovers(directory):
+    if not stale_artifacts(directory, installed) and not _leftovers(directory):
         return []
     if not lock.acquire(blocking=False):
         return []
     try:
-        return collect_stale_locked(directory, installed, key, mode)
+        return collect_stale_locked(directory, installed)
     finally:
         lock.release()
 
@@ -239,12 +68,10 @@ def _leftovers(directory: Path) -> list[str]:
         return []
 
 
-def collect_stale_locked(
-    directory: Path, installed: Mapping[str, int], key: bytes | None, mode: str | None = None
-) -> list[str]:
+def collect_stale_locked(directory: Path, installed: Collection[str]) -> list[str]:
     """:func:`collect_stale` with the artifact lock already held."""
     deleted: list[str] = []
-    for path, why in stale_artifacts(directory, installed, key, mode):
+    for path, why in stale_artifacts(directory, installed):
         try:
             size = path.stat().st_size
             path.unlink()
@@ -264,5 +91,5 @@ def collect_stale_locked(
         log.info("routing artifacts: removed leftover %s", name)
     if deleted:
         # Let go of cached openings, so the disk is freed now.
-        chartcore.mivnav_artifact_cache_clear()
+        chartcore.mesh_cache_clear()
     return deleted

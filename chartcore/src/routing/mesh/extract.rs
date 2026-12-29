@@ -4,13 +4,13 @@
 //! Decoded chart cells → tagged polygons and marks: what the chart says,
 //! with no boat in it.
 //!
-//! The rules follow `routing::artifact::constraints::build_one_cell`, which
+//! The rules follow `routing::rules::build_one_cell`, which
 //! answers "is this blocked" for one draft; here every feature instead keeps
 //! the depth or clearance at which it would block. The final check
 //! ([`super::check`]) uses that module itself, so a rule the two disagree on
 //! costs a repair, not a wrong route. After changing one, look at the other,
-//! and bump `store::MESH_VERSIONS`. Not carried: the `CATZOC` allowance and
-//! the lateral margin (both grow outlines per request).
+//! and bump `store::MESH_VERSIONS`. Not carried: the
+//! lateral margin, which grows outlines per request.
 //!
 //! "Charted" ([`FLAG_CHARTED`]) means the chart says what is there: a depth,
 //! land, a structure, or "unsurveyed". Lying inside a chart's coverage is not
@@ -33,12 +33,11 @@ use super::{
 use crate::coords::WorldXy;
 use crate::coverage::cell_coverage;
 use crate::model::{AttrValue, Cell, Feature, Geometry};
-use crate::routing::artifact::constraints::*;
 use crate::routing::buoyage::{buoy_marks, CardinalQuadrant, LateralSide, MarkKind};
 use crate::routing::hazards::{
     asks_for_caution, is_openable_bridge, radius_world_units, restricts_passage,
 };
-use crate::routing::preference::CATZOC_LOW_CONFIDENCE_MIN;
+use crate::routing::rules::*;
 
 /// Soundings and dangers deeper than this block no sailing boat.
 const DEEPEST_POINT_M: f64 = 15.0;

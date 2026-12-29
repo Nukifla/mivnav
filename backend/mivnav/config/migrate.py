@@ -61,6 +61,14 @@ DROPS: dict[str, set[str]] = {
         "macro_route_enabled",
         "mivnav_topology_first",
         "mivnav_require_artifact",
+        "engine",
+        "fairway_preference_weight",
+        "cable_avoidance_weight",
+        "artifact_catzoc_allowance_mode",
+        "mivnav_beam_m",
+        "mivnav_directional_rules",
+        "mivnav_leg_m",
+        "artifact_previous_edition_fallback",
     },
     # The weather view before 2026-12-28 (tile proxy and renderer).
     "weather": {

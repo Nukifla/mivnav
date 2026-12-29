@@ -15,7 +15,7 @@ use chartcore::routing::mesh::{
     build_mesh, extract, extract_square, find_ways, squares, LayerParams, Mesh, Reach, RouteCheck,
     Weights, FLAG_CHARTED, NONE,
 };
-use chartcore::routing::{CatzocMode, ConstraintParams, IalaRegion};
+use chartcore::routing::{ConstraintParams, IalaRegion};
 
 fn peak_mb() -> u64 {
     let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
@@ -146,14 +146,9 @@ fn main() {
     };
     let limits = ConstraintParams {
         required_depth_m: 2.8,
-        avoid_depth_m: 0.0,
-        soft_prefer_depth_m: 0.0,
         required_air_draft_m: 18.0,
         lateral_margin_m: 0.0,
-        catzoc_mode: CatzocMode::Off,
         allow_restricted_entry: false,
-        build_charted_depth: false,
-        split_depth_band: true,
     };
     let deep: Vec<[f64; 2]> = {
         let fit = joined

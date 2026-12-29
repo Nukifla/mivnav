@@ -53,17 +53,9 @@ class Polar(Frozen):
 
 class RoutingConfig(Frozen):
     """Vessel dimensions and safety thresholds (never crossed at any weight), then
-    soft preferences (weights, `0` = off) for the fine search
-    (`chartcore::routing::artifact`), then the `.mivnav` engine's own knobs. All of
-    them reach chartcore through `routes._artifact_leg_kwargs`.
+    soft preferences (weights, `0` = off), then how the routing map is kept
+    (:mod:`.mesh_plan`).
     """
-
-    #: Which router answers `/routing/plan`. ``"mivnav"``: the standard one
-    #: (grid search guided by the `.mivnav` graph). ``"mesh"``: the search on
-    #: a precomputed triangle mesh of the charts (:mod:`.mesh_plan`), which
-    #: hands over to the standard one whenever it cannot answer. Not named
-    #: ``algorithm``: that retired key is dropped on load.
-    engine: Literal["mivnav", "mesh"] = "mivnav"
 
     #: Metres. Used only when a `/routing/plan` request omits `draft_m` and SignalK
     #: reports no draft (`boat.draft_from_signalk`). A conservative placeholder, not
@@ -78,7 +70,7 @@ class RoutingConfig(Frozen):
     #: ahead of any route (:mod:`.ready`).
     safety_depth_m: float = Field(default=0.0, ge=0, le=50)
     #: Metres. Hard clearance grown onto every hard hazard (land, too shallow,
-    #: obstructions) for the fine search.
+    #: obstructions).
     lateral_margin_m: float = Field(default=0.0, ge=0)
 
     #: Metres beyond a hazard's edge over which the shallow-water
@@ -91,22 +83,13 @@ class RoutingConfig(Frozen):
     #: roundabouts, precautionary areas) — keep out, cross straight.
     #: Inshore traffic zones are free.
     tss_avoidance_weight: float = Field(default=4.0, ge=0, le=5.0)
-    #: Discount inside the "preferred route" family (fairway, recommended
-    #: track, navigation line, deep-water route part), one shared weight.
-    #: Below 1.0 so a step's cost can never reach zero; near the ceiling it
-    #: weakens the search heuristic (more nodes expanded).
-    fairway_preference_weight: float = Field(default=0.0, ge=0, le=0.9)
-    #: Soft cost over submarine cables/pipelines (anchoring hazard).
-    cable_avoidance_weight: float = Field(default=0.0, ge=0, le=5.0)
     #: Soft cost inside anchorage/caution areas and restricted areas whose
     #: RESTRN affects passage (firing ranges are not costed).
     caution_area_avoidance_weight: float = Field(default=2.0, ge=0, le=5.0)
     #: Soft cost inside a low-confidence survey zone (CATZOC C/D/U).
     low_confidence_survey_avoidance_weight: float = Field(default=1.0, ge=0, le=5.0)
-    #: Penalty per heading change, scaled by how sharp it is: at 1.0 a 45°
-    #: turn costs one extra grid step, a reversal four. Discourages
-    #: zigzags, never forbids a needed turn. The mesh router charges any bend
-    #: 100 m of pleasant water per unit.
+    #: What a bend costs: 100 m of pleasant water per unit. Discourages
+    #: zigzags, never forbids a needed turn.
     turn_cost_weight: float = Field(default=2.0, ge=0, le=5.0)
 
     #: Charted-depth tiers above the hard floor (draft + under-keel
@@ -127,7 +110,7 @@ class RoutingConfig(Frozen):
     #: wrong guess either blocks for nothing or falsely clears a bridge.
     air_draft_m: float = Field(default=0.0, ge=0)
 
-    #: Routes by the wind forecast (:mod:`.sailing`; the mesh router only).
+    #: Routes by the wind forecast (:mod:`.sailing`).
     #: Knots under engine, and the engine is used where the sails would make
     #: less than ``sail_engine_below_kn`` towards the goal.
     sail_engine_kn: float = Field(default=6.0, gt=0, le=40)
@@ -170,40 +153,14 @@ class RoutingConfig(Frozen):
     #: manually. An endpoint inside a blocking feature is also snapped to the
     #: nearest navigable point within this radius. `0` disables grace.
     artifact_endpoint_grace_radius_m: float = Field(default=150.0, ge=0, le=2000)
-    #: How hard hazards are derated by survey quality (`M_QUAL` `CATZOC`): `"full"`
-    #: grows each hazard by a horizontal buffer (A1 5 m … D/U 1000 m) and subtracts
-    #: a depth allowance from charted depth; `"half"` halves both; `"depth_only"`
-    #: skips the buffer; `"off"` does neither. Default `"off"`: on a chart with no
-    #: `M_QUAL` `"full"` buffers every hazard by a kilometre, closing most inshore
-    #: water. Part of the `.mivnav` file name: a graph built under another mode is
-    #: not used. Anything unrecognised reads as `"full"` in chartcore (strictest).
-    artifact_catzoc_allowance_mode: Literal["full", "half", "depth_only", "off"] = "off"
     #: Releases, together, entry-restricted areas (`RESTRN=8`), marine farms
     #: (`MARCUL`) and fishing facilities (`FSHFAC`) from hard block to a soft cost.
     #: Entry-prohibited (`RESTRN=7`) stays hard regardless.
     artifact_allow_restricted_entry: bool = False
-    #: Metres, the vessel's beam. When `> 0`, a portal on the topology
-    #: route narrower than this is re-routed locally against the chart's
-    #: own hazard geometry, kept only if it re-verifies at the draft. `0`
-    #: = off.
-    mivnav_beam_m: float = Field(default=0.0, ge=0)
-    #: Directional semantics in the topology layer: a crossing against a
-    #: charted traffic flow (`TSSLPT`, one-way `DWRTPT`/`RECTRC` with
-    #: `ORIENT`) is forbidden, a wrong-side lateral-mark crossing is
-    #: soft-penalised.
-    mivnav_directional_rules: bool = Field(default=True)
-    #: Metres. Longest stretch of the coarse portal-graph corridor one
-    #: stitched fine-search leg covers. Longer legs straighten more of the
-    #: corridor's tile-granular zigzag but cost more per leg.
-    mivnav_leg_m: float = Field(default=15_000.0, gt=0)
-    #: Build a chart set's `.mivnav` automatically, in the background, when
-    #: it has no current one (after a chart update) and no route has been
+    #: Put a chart set on the routing map automatically, in the background, when
+    #: it is not on it as it is now (after a chart update) and no route has been
     #: asked for in `artifact_auto_build_idle_min` minutes. Same memory
     #: checks as a manual build. After a chart download or update a minute
     #: without routes is enough.
     artifact_auto_build: bool = True
     artifact_auto_build_idle_min: float = Field(default=10.0, ge=1, le=1440)
-    #: While a chart set has no current `.mivnav`, use the newest older
-    #: edition's as the topology guide (the route is still searched over
-    #: the current charts; the response says so).
-    artifact_previous_edition_fallback: bool = True

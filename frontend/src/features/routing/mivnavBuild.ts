@@ -1,16 +1,10 @@
-// The `.mivnav` routing-graph build trigger, client side: `POST
+// Putting chart sets on the routing map, client side: `POST
 // /api/routing/mivnav/build` and friends (mivnav/features/routing/routes.py).
 //
-// The artifact is a per-chart-set precompute (depth bands, connected
-// components, portals, contracted shortcuts, landmark tables) the router reads
-// instead of rebuilding the topology per request, and needs for any detour
-// around land. It takes minutes of CPU over the whole chart set, so the build
-// is a background job with a polled status, never part of a route request. The
-// server also starts its own after a chart download or update (backend
-// autobuild.py), which the idle poll below picks up.
-//
-// With the mesh router chosen (`AutoroutingConfig.engine`) the same endpoints
-// build and list each set's routing mesh instead; `engine` says which.
+// The router plans only on charts that are on the map. Adding a set takes
+// minutes of CPU, so it is a background job with a polled status, never part of
+// a route request. The server also starts its own after a chart download or
+// update (backend autobuild.py), which the idle poll below picks up.
 
 import { createSignal, onCleanup } from "solid-js";
 import { formatBytes } from "../../core/settings/DatasetList";
@@ -35,29 +29,20 @@ export interface MivnavJobStatus {
   detail: string;
   error: string;
   /**
-   * The current sub-stage: `"decoding cells"`, `"refining tiles"`, `"band
-   * topology"`, `"writing artifact"`; the label above the bar.
+   * The current sub-stage: `"decoding cells"`, `"building the map"`; the label
+   * above the bar.
    */
   task: string;
   current: number;
   total: number;
   log: string[];
   chart_set_id: string;
-  /** Which router the file is for. */
-  engine?: "mivnav" | "mesh";
-  /** A mesh build's own report. */
   triangles?: number;
   marks?: number;
   bytes: number;
-  tile_count: number;
-  vector_required_tiles: number;
-  total_cells: number;
-  bands: number;
-  portals: number;
-  tiles_per_rung: number[];
   /**
-   * Wall-clock seconds of the decode stage and of the `mivnav_build_artifact`
-   * call. Absent until a build finishes.
+   * Wall-clock seconds of the decode stage and of the build after it. Absent
+   * until a build finishes.
    */
   decode_seconds?: number;
   build_seconds?: number;
@@ -65,15 +50,11 @@ export interface MivnavJobStatus {
 
 /**
  * One entry of `GET /routing/mivnav/artifacts`: whether this installed chart
- * set has a `.mivnav` the route path could use right now under the current
- * CATZOC allowance mode, and if not, `reason` is
- * `chartcore::mivnav::Staleness`'s own text and `kind` the same fact
- * machine-readable.
+ * set is on the routing map as it is now, and if not, `reason` in words and
+ * `kind` the same fact machine-readable.
  */
 export interface MivnavArtifactEntry {
   chart_set_id: string;
-  engine?: "mivnav" | "mesh";
-  catzoc_allowance_mode: string;
   present: boolean;
   usable: boolean;
   kind: "missing" | "unreadable" | "chart_set" | "sequence" | "versions" | null;
@@ -85,8 +66,6 @@ export interface MivnavArtifactEntry {
 }
 
 export interface MivnavArtifactsResponse {
-  engine?: "mivnav" | "mesh";
-  catzoc_allowance_mode: string;
   artifacts: MivnavArtifactEntry[];
 }
 
@@ -119,18 +98,10 @@ export function artifactStatusLabel(entry: MivnavArtifactEntry): {
 /** What a finished build made, for the line under it; `""` when its report
  * is empty. Pure; unit-tested. */
 export function buildReport(job: MivnavJobStatus): string {
-  const made =
-    job.engine === "mesh"
-      ? (job.triangles ?? 0) > 0 && [
-          `${job.triangles!.toLocaleString("en")} triangles`,
-          `${(job.marks ?? 0).toLocaleString("en")} marks`,
-        ]
-      : job.tile_count > 0 && [
-          `${job.tile_count} tiles`,
-          `${job.bands} bands`,
-          `${job.portals} portals`,
-          `${job.total_cells.toLocaleString("en")} cells`,
-        ];
+  const made = (job.triangles ?? 0) > 0 && [
+    `${job.triangles!.toLocaleString("en")} triangles`,
+    `${(job.marks ?? 0).toLocaleString("en")} marks`,
+  ];
   if (!made) return "";
   const build = job.build_seconds ?? 0;
   const took = `${Math.round(job.decode_seconds ?? 0)}s decode + ${Math.round(build)}s build`;

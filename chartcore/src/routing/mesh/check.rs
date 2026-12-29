@@ -3,8 +3,7 @@
 
 //! The last word on a mesh route: is every leg legal on the current charts?
 //!
-//! The rules are the standard router's own (`build_one_cell`, finest chart
-//! wins), applied to the cells the route passes through for this very boat —
+//! The rules are [`crate::routing::rules`]' (finest chart wins), applied to the cells the route passes through for this very boat —
 //! not taken from the mesh. Only what lies near the route is looked at, and
 //! nothing is clipped: along each leg we work out where a cell is the finest
 //! one and where its polygons are, and see whether the two meet.
@@ -16,10 +15,8 @@ use super::{cross, dist, lerp, P};
 use crate::coords::{Extent, WorldXy};
 use crate::coverage::{cell_coverage, signed_area2_world, Coverage};
 use crate::model::{AttrValue, Cell, Feature, Geometry, PointZ};
-use crate::routing::artifact::catzoc::allowance;
-use crate::routing::artifact::constraints::build_one_cell;
 use crate::routing::hazards::{is_openable_bridge, radius_world_units};
-use crate::routing::{CatzocMode, ConstraintParams};
+use crate::routing::rules::{build_one_cell, ConstraintParams};
 
 /// Spacing of the points reported inside an obstruction.
 const HIT_STEP_M: f64 = 2.0;
@@ -127,24 +124,20 @@ struct Found {
 }
 
 impl<'a> RouteCheck<'a> {
-    /// `params.split_depth_band` is forced on: the mesh needs to know the
-    /// two kinds of too-shallow apart.
     pub fn new(cells: &[&'a Cell], params: &ConstraintParams) -> RouteCheck<'a> {
         let mut cells: Vec<_> = cells
             .iter()
             .map(|c| (*c, cell_coverage(c).map(Cover::new)))
             .collect();
-        // Stable: ties stay in the order given, as in `build_cells_ring_clipped`.
+        // Stable: ties stay in the order given.
         cells.sort_by_key(|(c, _)| match c.meta.compilation_scale {
             0 => u32::MAX,
             s => s,
         });
-        let params = ConstraintParams {
-            split_depth_band: true,
-            build_charted_depth: false,
-            ..*params
-        };
-        RouteCheck { cells, params }
+        RouteCheck {
+            cells,
+            params: *params,
+        }
     }
 
     pub fn legs(&self, route: &[P]) -> Vec<LegCheck> {
@@ -320,16 +313,11 @@ impl<'a> RouteCheck<'a> {
 
     /// `cell` without what is not near those stretches.
     fn near(&self, cell: &Cell, legs: &[[P; 2]], seen: &[(usize, Spans)]) -> Cell {
-        let worst = allowance(None, self.params.catzoc_mode).horizontal_m;
         let centre = WorldXy::new(
             cell.extent.xmin,
             (cell.extent.ymin / 2) + (cell.extent.ymax / 2),
         );
-        let pad = 2.0
-            + radius_world_units(
-                centre,
-                1.1 * (self.params.lateral_margin_m + worst + POINT_M),
-            );
+        let pad = 2.0 + radius_world_units(centre, 1.1 * (self.params.lateral_margin_m + POINT_M));
         let mut pieces: Vec<[P; 2]> = vec![];
         for (i, spans) in seen {
             let l = legs[*i];
@@ -341,11 +329,10 @@ impl<'a> RouteCheck<'a> {
         }
         pieces.retain(|p| meets(p, &cell.extent, pad));
         let near = |e: &Extent| e.valid && pieces.iter().any(|p| meets(p, e, pad));
-        let zones = self.params.catzoc_mode != CatzocMode::Off;
         let features = cell.features.iter().filter(|_| !pieces.is_empty());
         Cell {
             meta: cell.meta.clone(),
-            features: features.filter_map(|f| cut_down(f, &near, zones)).collect(),
+            features: features.filter_map(|f| cut_down(f, &near)).collect(),
             extent: cell.extent,
         }
     }
@@ -441,10 +428,7 @@ fn numbers(what: What, f: &Feature) -> (Option<f64>, Option<f64>) {
 }
 
 /// `f` if it is near, without the parts that are not.
-fn cut_down(f: &Feature, near: &impl Fn(&Extent) -> bool, zones: bool) -> Option<Feature> {
-    if zones && f.acronym == "M_QUAL" {
-        return Some(f.clone());
-    }
+fn cut_down(f: &Feature, near: &impl Fn(&Extent) -> bool) -> Option<Feature> {
     if !near(&f.extent) {
         return None;
     }

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The child process that decodes a chart set and builds its ``.mivnav`` graph, or
-keeps its charts for the mesh router and builds the squares of the map they reach
-into (:mod:`.chart_map`).
+"""The child process that decodes a chart set, keeps its charts for the router and
+builds the squares of the map they reach into (:mod:`.chart_map`).
 
 Run by :mod:`.artifact_build` as ``python -I <this file>``, never imported by the
 server: it imports only the standard library and ``chartcore``. A child, so that the
@@ -11,20 +10,18 @@ without the server, and its heap goes back to the OS when it exits.
 Protocol. The job arrives as one JSON line on stdin (it holds secret keys, so never
 argv)::
 
-    {"set_id", "sequence", "mode", "out_path", "key_hex": str|null,
+    {"set_id", "sequence", "out_path", "key_hex": str|null,
      "cells": [{"path", "key", "name", "kept_as"}], "daemon_exe": str|null,
      "work_dir": str|null, "s52_path": str|null,
-     "engine": "mivnav"|"mesh",
      "squares": [{"square": [x, y], "file": [path, id, sequence],
                   "charts": [[[path, id, sequence], [name]]]}]}
 
-(``squares``: for the mesh only, those to build once the charts are kept.)
+(``squares``: those to build once the charts are kept.)
 
 Events go back as JSON lines on the original stdout (``ev`` names the kind):
 ``log``, ``progress``, ``decoded``, ``estimate``, ``report``, ``error``.
 ``estimate`` carries ``decoded_bytes``; after it the child waits for one line on
-stdin: ``go <budget>`` builds with that ``memory_budget_bytes`` (``go`` alone:
-chartcore's default), anything else (or EOF) exits. Everything else the process
+stdin: ``go`` builds, anything else (or EOF) exits. Everything else the process
 prints goes to stderr.
 
 ``daemon_exe`` is set only for a set with encrypted cells. The child then runs its
@@ -77,7 +74,6 @@ def main() -> int:
     import chartcore
 
     key = bytes.fromhex(job["key_hex"]) if job.get("key_hex") else None
-    mode = job["mode"]
     specs = job["cells"]
 
     s52 = None
@@ -90,7 +86,6 @@ def main() -> int:
     daemon = None
     t0 = time.monotonic()
     cells = []
-    mesh = job.get("engine") == "mesh"
     failed: list[str] = []
     try:
         if job.get("daemon_exe"):
@@ -102,8 +97,8 @@ def main() -> int:
         for i, spec in enumerate(specs):
             try:
                 cell = chartcore.Cell.open(spec["path"], spec["key"], daemon, s52)
-                # The mesh router keeps a small part of each: never hold them all.
-                cells.append((spec["kept_as"], chartcore.mesh_slim(cell)) if mesh else cell)
+                # The router keeps a small part of each: never hold them all.
+                cells.append((spec["kept_as"], chartcore.mesh_slim(cell)))
                 del cell
             except Exception as e:  # noqa: BLE001 — collected, the parent fails the job
                 failed.append(spec["name"])
@@ -114,7 +109,7 @@ def main() -> int:
             daemon.stop()
             daemon.wait_for_state("unknown", 20.0)
             del daemon
-    decoded_bytes = sum(len(c[1]) if mesh else int(c.approx_bytes) for c in cells)
+    decoded_bytes = sum(len(kept) for _, kept in cells)
     _emit(
         "decoded",
         cells=len(cells),
@@ -126,67 +121,34 @@ def main() -> int:
         return 3
 
     _emit("estimate", decoded_bytes=decoded_bytes)
-    answer = sys.stdin.readline().split()
-    if not answer or answer[0] != "go":
+    if sys.stdin.readline().strip() != "go":
         return 4
-    budget = int(answer[1]) if len(answer) > 1 and answer[1].isdigit() else None
-
-    def progress(phase: str, done: int, total: int, note: str | None) -> None:
-        _emit("progress", done=int(done), total=int(total), task=phase, note=note)
 
     os.makedirs(os.path.dirname(job["out_path"]), exist_ok=True)
     t1 = time.monotonic()
-    if mesh:
-        made = {"bytes": 0, "polygons": 0, "triangles": 0, "marks": 0, "dropped_edges": 0}
-        made["bytes"] = chartcore.mesh_keep_charts(
-            job["out_path"], job["set_id"], job["sequence"], cells, key=key
+    made = {"bytes": 0, "polygons": 0, "triangles": 0, "marks": 0, "dropped_edges": 0}
+    made["bytes"] = chartcore.mesh_keep_charts(
+        job["out_path"], job["set_id"], job["sequence"], cells, key=key
+    )
+    cells.clear()
+    squares = job["squares"]
+    for i, want in enumerate(squares):
+        _emit("progress", done=i, total=len(squares), task="building the map")
+        t2 = time.monotonic()
+        one = chartcore.mesh_square(
+            tuple(want["file"]),
+            tuple(want["square"]),
+            [(tuple(file), names) for file, names in want["charts"]],
+            key=key,
         )
-        cells.clear()
-        squares = job["squares"]
-        for i, want in enumerate(squares):
-            _emit("progress", done=i, total=len(squares), task="building the map")
-            t2 = time.monotonic()
-            one = chartcore.mesh_square(
-                tuple(want["file"]),
-                tuple(want["square"]),
-                [(tuple(file), names) for file, names in want["charts"]],
-                key=key,
-            )
-            for what in made:
-                made[what] += one[what]
-            x, y = want["square"]
-            print(
-                f"square {x} {y}: {one['triangles']} triangles, {time.monotonic() - t2:.1f}s",
-                file=sys.stderr,
-            )
-        _emit("report", seconds=time.monotonic() - t1, squares=len(squares), **made)
-        return 0
-    report = chartcore.mivnav_build_artifact(
-        job["out_path"],
-        job["set_id"],
-        job["sequence"],
-        cells,
-        catzoc_allowance_mode=mode,
-        progress=progress,
-        key=key,
-        memory_budget_bytes=budget,
-    )
-    _emit(
-        "report",
-        seconds=time.monotonic() - t1,
-        bytes=report.bytes,
-        tile_count=report.tile_count,
-        vector_required_tiles=report.vector_required_tiles,
-        total_cells=report.total_cells,
-        blocked_cells=report.blocked_cells,
-        no_coverage_cells=report.no_coverage_cells,
-        charted_depth_cells=report.charted_depth_cells,
-        tiles_per_rung=list(report.tiles_per_rung),
-        resolution_ladder_m=list(report.resolution_ladder_m),
-        bands=report.bands,
-        portals=report.portals,
-        shortcuts=report.shortcuts,
-    )
+        for what in made:
+            made[what] += one[what]
+        x, y = want["square"]
+        print(
+            f"square {x} {y}: {one['triangles']} triangles, {time.monotonic() - t2:.1f}s",
+            file=sys.stderr,
+        )
+    _emit("report", seconds=time.monotonic() - t1, squares=len(squares), **made)
     return 0
 
 

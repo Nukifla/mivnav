@@ -47,50 +47,8 @@ pub const HEADER_LEN: usize = 64;
 /// table itself stays 8-byte aligned and entry `i` is at `table + 24*i`.
 pub const SECTION_ENTRY_LEN: usize = 24;
 
-/// Size of a [`BandTag`], the self-describing prefix every per-band
-/// section payload carries.
-pub const BAND_TAG_LEN: usize = 8;
-
 /// Payload alignment (see module docs).
 const SECTION_ALIGN: u64 = 8;
-
-// ---------------------------------------------------------------------------
-// Cell payload constants
-// ---------------------------------------------------------------------------
-//
-// Part of the file contract: they define how to read the DepthMin/DepthMax/Flags
-// sections. Changing their meaning is a `derivation_version` bump; changing their layout
-// (widths, bit positions) is a `schema_version` bump.
-
-/// `depth_min`/`depth_max` unit: decimetres to chart datum, saturating,
-/// stored `u16`.
-pub const DEPTH_UNIT_DM_PER_M: u16 = 10;
-
-/// `depth_min` sentinel for "no coverage". Distinguished from a
-/// real `0` (drying height / land) by [`FLAG_NO_COVERAGE`], never by the
-/// depth alone.
-pub const DEPTH_NO_COVERAGE: u16 = 0xFFFF;
-
-/// `flags` bit 0 — land.
-pub const FLAG_LAND: u8 = 1 << 0;
-/// `flags` bit 1 — hard hazard.
-pub const FLAG_HARD_HAZARD: u8 = 1 << 1;
-/// `flags` bit 2 — no coverage: the cell is outside every `M_COVR` polygon. Not set for
-/// `UNSARE` (see `mivnav::field::rasterize_tile`). It does not block a cell by itself
-/// (see `bands::BAND_BLOCKING_FLAGS`): what blocks is a depth of `DEPTH_NO_COVERAGE`.
-pub const FLAG_NO_COVERAGE: u8 = 1 << 2;
-/// `flags` bit 3 — overhead constraint present; `VERCLR` lookup required
-/// (a *presence* bit: the value is in the semantics store, not the raster).
-pub const FLAG_OVERHEAD: u8 = 1 << 3;
-/// `flags` bit 4 — fairway / recommended track.
-pub const FLAG_FAIRWAY: u8 = 1 << 4;
-/// `flags` bit 5 — TSS present; direction comes from the topology, not here.
-pub const FLAG_TSS: u8 = 1 << 5;
-/// `flags` bit 6 — restricted; `RESTRN` lookup required (presence bit).
-pub const FLAG_RESTRICTED: u8 = 1 << 6;
-/// `flags` bit 7 — vector-required: the raster is not authoritative here, and this
-/// cell's neighbourhood must be re-solved against the chart geometry.
-pub const FLAG_VECTOR_REQUIRED: u8 = 1 << 7;
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -167,8 +125,8 @@ fn format_err(m: impl Into<String>) -> FormatError {
 /// shows which stage is out of date.
 ///
 /// Forgetting a bump means a stale artifact keeps being served while the fix's own tests
-/// pass. If you are unsure which field a change belongs to, bump
-/// [`ArtifactVersions::SCHEMA`]: an unnecessary rebuild only costs CPU.
+/// pass. If you are unsure which field a change belongs to, bump the schema's: an
+/// unnecessary rebuild only costs CPU.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArtifactVersions {
     /// Bump when the bytes change meaning: header or table layout, a new or resized
@@ -192,30 +150,6 @@ pub struct ArtifactVersions {
 }
 
 impl ArtifactVersions {
-    /// The versions this build of chartcore writes, and expects to read.
-    ///
-    /// `derivation_version` history:
-    /// * 2: `UNSARE` no longer sets `FLAG_NO_COVERAGE`.
-    /// * 3: `FLAG_NO_COVERAGE` no longer blocks a cell with a charted depth.
-    /// * 4: a portal's `max_draft` is its deepest crossing point on `depth_max`.
-    /// * 5: `FLAG_TSS` also covers TSS separation zones (`TSEZNE`).
-    /// * 6: `MARCUL`/`FSHFAC` areas are soft, no longer hard.
-    ///
-    /// `authority_version` history:
-    /// * 2: each cell's hazards and land are clipped against finer cells' coverage.
-    pub const CURRENT: ArtifactVersions = ArtifactVersions {
-        schema_version: Self::SCHEMA,
-        derivation_version: 6,
-        authority_version: 2,
-        band_ladder_version: 1,
-        resolution_policy_version: 1,
-    };
-
-    /// See [`ArtifactVersions::schema_version`].
-    ///
-    /// * 2: portal records carry `piece` / `neighbour_piece` in bytes 29..32.
-    pub const SCHEMA: u32 = 2;
-
     /// Which components of `self` (a file's versions) differ from `expected` (a reader's
     /// compiled-in ones), in a fixed order.
     ///
@@ -472,53 +406,12 @@ impl FileHeader {
 /// What a section contains. The `u32` tag is the on-disk value.
 ///
 /// Tags are explicit and permanent: never reused for a different meaning, even after a
-/// section is removed. [`SectionKind::SourceRefs`] is reserved and has no encoder.
-///
-/// [`SectionKind::Components`], [`SectionKind::Portals`], [`SectionKind::Topology`] and
-/// [`SectionKind::Landmarks`] are per band, so an artifact carries one of each per rung,
-/// each with a [`BandTag`] prefix. Address them with
-/// [`ArtifactReader::find_band_section`], never [`ArtifactReader::find_section`], which
-/// returns whichever band comes first.
+/// section is removed (1 to 12 were a routing graph's).
 ///
 /// A tag this build does not know decodes to [`SectionKind::Unknown`], round-trips
 /// unchanged, and can be skipped by `offset`/`len`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SectionKind {
-    /// Tile index: ladder level, origin, extent and payload offsets per
-    /// tile. The entry point to the whole spatial field.
-    TileIndex,
-    /// `depth_min[]`, `u16` SoA.
-    DepthMin,
-    /// `depth_max[]`, `u16` SoA.
-    DepthMax,
-    /// `flags[]`, `u8` SoA — see the `FLAG_*` constants.
-    Flags,
-    /// Boundary-cell stitching between adjacent differing-resolution tiles
-    ///.
-    BoundaryStitch,
-    /// Directional and buoyage semantics: traffic-flow polygons and classified lateral
-    /// marks, one section per artifact. See [`super::persist::encode_semantics`]. A
-    /// caller derives them itself when the section is absent; that is not staleness.
-    Semantics,
-    /// Per-band connected components — one section per band, each
-    /// [`BandTag`]-prefixed. See [`super::topology::encode_components`].
-    Components,
-    /// Per-band portals with capacity — one section per band, each
-    /// [`BandTag`]-prefixed. See [`super::portals::encode_portals`].
-    Portals,
-    /// Per-band contracted topology: corridors and shortcuts — one
-    /// section per band, each [`BandTag`]-prefixed. See
-    /// [`super::shortcuts::encode_shortcuts`].
-    Topology,
-    /// Landmark / lower-bound tables for the optimality gap.
-    Landmarks,
-    /// Source and authority references per region.
-    SourceRefs,
-    /// Pre-clipped hard-hazard rings that [`super::refine`] routes a demoted crossing
-    /// against, one section per artifact (a hard hazard is hard at every draft). See
-    /// [`super::persist::encode_hazard_rings`]. A caller derives them itself when the
-    /// section is absent; that is not staleness.
-    HazardRings,
     /// The mesh router's vertices, triangles and buoys
     /// ([`crate::routing::mesh::store`]) — in a mesh file only, which is
     /// this container with its own [`ArtifactVersions`].
@@ -548,18 +441,6 @@ impl SectionKind {
     /// On-disk tag.
     pub const fn tag(self) -> u32 {
         match self {
-            SectionKind::TileIndex => 1,
-            SectionKind::DepthMin => 2,
-            SectionKind::DepthMax => 3,
-            SectionKind::Flags => 4,
-            SectionKind::BoundaryStitch => 5,
-            SectionKind::Semantics => 6,
-            SectionKind::Components => 7,
-            SectionKind::Portals => 8,
-            SectionKind::Topology => 9,
-            SectionKind::Landmarks => 10,
-            SectionKind::SourceRefs => 11,
-            SectionKind::HazardRings => 12,
             SectionKind::MeshVertices => 13,
             SectionKind::MeshTriangles => 14,
             SectionKind::MeshMarks => 15,
@@ -578,18 +459,6 @@ impl SectionKind {
     /// [`SectionKind::Unknown`] rather than an error — see the type docs.
     pub const fn from_tag(tag: u32) -> SectionKind {
         match tag {
-            1 => SectionKind::TileIndex,
-            2 => SectionKind::DepthMin,
-            3 => SectionKind::DepthMax,
-            4 => SectionKind::Flags,
-            5 => SectionKind::BoundaryStitch,
-            6 => SectionKind::Semantics,
-            7 => SectionKind::Components,
-            8 => SectionKind::Portals,
-            9 => SectionKind::Topology,
-            10 => SectionKind::Landmarks,
-            11 => SectionKind::SourceRefs,
-            12 => SectionKind::HazardRings,
             13 => SectionKind::MeshVertices,
             14 => SectionKind::MeshTriangles,
             15 => SectionKind::MeshMarks,
@@ -644,59 +513,6 @@ impl SectionEntry {
             offset: u64::from_le_bytes(b[8..16].try_into().unwrap()),
             len: u64::from_le_bytes(b[16..24].try_into().unwrap()),
         }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Per-band section addressing
-// ---------------------------------------------------------------------------
-
-/// Which band a per-band section belongs to, written as the first [`BAND_TAG_LEN`] bytes
-/// of that section's own payload.
-///
-/// ```text
-/// off  len  field
-/// 0    1  band_index  u8   index into super::field::BAND_LADDER_M
-/// 1    1  reserved         zero
-/// 2    2  band_dm     u16  bands::band_to_dm of that ladder entry
-/// 4    4  reserved         zero, ignored on read
-/// ```
-///
-/// The tag is in the payload so the section table stays a pure `(kind, offset, len)`
-/// locator; [`ArtifactReader::band_sections`] scans by kind and matches the tag.
-///
-/// `band_dm` is stored too because `band_index` only means something against the ladder
-/// the file was built with, and a stale file still opens. [`super::persist::load_band`]
-/// checks it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BandTag {
-    /// Index into `super::field::BAND_LADDER_M`.
-    pub band_index: u8,
-    /// The band itself, in the same decimetre unit `depth_max` uses —
-    /// `super::bands::band_to_dm(BAND_LADDER_M[band_index])`.
-    pub band_dm: u16,
-}
-
-impl BandTag {
-    /// Encode to the on-disk 8 bytes.
-    pub fn to_bytes(self) -> [u8; BAND_TAG_LEN] {
-        let mut b = [0u8; BAND_TAG_LEN];
-        b[0] = self.band_index;
-        // 1 reserved
-        b[2..4].copy_from_slice(&self.band_dm.to_le_bytes());
-        // 4..8 reserved
-        b
-    }
-
-    /// Decode from the start of `bytes`. `None` on a payload too short to
-    /// carry a tag at all — never a panic, per this module's own rule for
-    /// untrusted bytes.
-    pub fn parse(bytes: &[u8]) -> Option<BandTag> {
-        let b = bytes.get(..BAND_TAG_LEN)?;
-        Some(BandTag {
-            band_index: b[0],
-            band_dm: u16::from_le_bytes(b[2..4].try_into().unwrap()),
-        })
     }
 }
 
@@ -1185,46 +1001,6 @@ impl<'a> ArtifactReader<'a> {
             .transpose()
     }
 
-    /// Every per-band section of `kind`, in file order, paired with the [`BandTag`] read
-    /// off its own payload (only the tag's 8 bytes are read; fetch the payload with
-    /// [`section_bytes`](Self::section_bytes)).
-    ///
-    /// A section too short to carry a tag is skipped, not an error; a sealed block that
-    /// does not authenticate is an error. The payload behind the entry includes its tag,
-    /// and the per-kind decoders parse it whole.
-    pub fn band_sections(
-        &self,
-        kind: SectionKind,
-    ) -> Result<Vec<(BandTag, SectionEntry)>, FormatError> {
-        let mut out = Vec::new();
-        for e in self.sections.iter().filter(|e| e.kind == kind) {
-            if e.len < BAND_TAG_LEN as u64 {
-                continue;
-            }
-            let mut tag = [0u8; BAND_TAG_LEN];
-            self.read_section_at(*e, 0, &mut tag)?;
-            if let Some(tag) = BandTag::parse(&tag) {
-                out.push((tag, *e));
-            }
-        }
-        Ok(out)
-    }
-
-    /// The payload of the per-band section of `kind` tagged `band_index`, or `None`. The
-    /// first wins on a duplicate. The tag's `band_dm` is checked by
-    /// [`super::persist::load_band`].
-    pub fn find_band_section(
-        &self,
-        kind: SectionKind,
-        band_index: u8,
-    ) -> Result<Option<Cow<'_, [u8]>>, FormatError> {
-        self.band_sections(kind)?
-            .into_iter()
-            .find(|(tag, _)| tag.band_index == band_index)
-            .map(|(_, e)| self.section_bytes(e))
-            .transpose()
-    }
-
     /// The bytes of an entry from [`sections`](Self::sections): borrowed
     /// from memory or the map, a decrypted copy when sealed. Every entry's
     /// extent was validated at parse time; a sealed block that does not
@@ -1265,12 +1041,6 @@ impl<'a> ArtifactReader<'a> {
                 entry.kind
             ))),
         }
-    }
-
-    /// Which version components differ from this build's
-    /// [`ArtifactVersions::CURRENT`]. Empty means compatible.
-    pub fn version_mismatches(&self) -> Vec<VersionMismatch> {
-        self.header.versions.mismatches(&ArtifactVersions::CURRENT)
     }
 
     /// Whether this artifact may be used for `chart_set` at `versions`, and
@@ -1323,6 +1093,14 @@ mod tests {
         }
     }
 
+    const VERSIONS: ArtifactVersions = ArtifactVersions {
+        schema_version: 2,
+        derivation_version: 6,
+        authority_version: 2,
+        band_ladder_version: 1,
+        resolution_policy_version: 1,
+    };
+
     /// A tag no current build knows — stands in for a section kind added by
     /// a future chartcore, read by this one.
     const FUTURE_TAG: u32 = 0x7f00_0001;
@@ -1336,15 +1114,13 @@ mod tests {
     fn sample_bytes() -> Vec<u8> {
         let mut buf = io::Cursor::new(Vec::new());
         let mut w = ArtifactWriter::new(&mut buf).unwrap();
-        w.write_section(SectionKind::TileIndex, b"tile index bytes")
+        w.write_section(SectionKind::MeshVertices, b"tile index bytes")
             .unwrap();
         w.write_section(SectionKind::Unknown(FUTURE_TAG), b"from a newer build")
             .unwrap();
-        w.write_section_with(SectionKind::Flags, |out| {
-            out.write_all(&[FLAG_LAND, FLAG_HARD_HAZARD, FLAG_VECTOR_REQUIRED])
-        })
-        .unwrap();
-        w.finish(identity(), ArtifactVersions::CURRENT).unwrap();
+        w.write_section_with(SectionKind::MeshMarks, |out| out.write_all(&[1, 2, 128]))
+            .unwrap();
+        w.finish(identity(), VERSIONS).unwrap();
         buf.into_inner()
     }
 
@@ -1374,29 +1150,29 @@ mod tests {
         let a = ArtifactReader::from_slice(&bytes).unwrap();
 
         assert_eq!(a.header().chart_set, identity());
-        assert_eq!(a.header().versions, ArtifactVersions::CURRENT);
+        assert_eq!(a.header().versions, VERSIONS);
         assert_eq!(a.header().section_count, 3);
 
         // The known sections read back byte-for-byte...
         assert_eq!(
-            &*a.find_section(SectionKind::TileIndex).unwrap().unwrap(),
+            &*a.find_section(SectionKind::MeshVertices).unwrap().unwrap(),
             b"tile index bytes"
         );
         assert_eq!(
-            &*a.find_section(SectionKind::Flags).unwrap().unwrap(),
-            &[FLAG_LAND, FLAG_HARD_HAZARD, FLAG_VECTOR_REQUIRED]
+            &*a.find_section(SectionKind::MeshMarks).unwrap().unwrap(),
+            &[1, 2, 128]
         );
         // ...a kind this build never writes is simply absent...
-        assert!(a.find_section(SectionKind::Portals).unwrap().is_none());
+        assert!(a.find_section(SectionKind::MeshCells).unwrap().is_none());
         // ...and the unrecognised one is enumerable, skippable by
         // offset/len, and does not stop the sections after it being read.
         let kinds: Vec<SectionKind> = a.sections().map(|e| e.kind).collect();
         assert_eq!(
             kinds,
             vec![
-                SectionKind::TileIndex,
+                SectionKind::MeshVertices,
                 SectionKind::Unknown(FUTURE_TAG),
-                SectionKind::Flags
+                SectionKind::MeshMarks
             ]
         );
         let unknown: Vec<SectionEntry> = a.sections().filter(|e| !e.kind.is_known()).collect();
@@ -1405,113 +1181,6 @@ mod tests {
         assert_eq!(
             &*a.section_bytes(unknown[0]).unwrap(),
             b"from a newer build"
-        );
-    }
-
-    #[test]
-    fn band_tag_round_trips_and_addresses_one_kind_per_band() {
-        let mut buf = io::Cursor::new(Vec::new());
-        let mut w = ArtifactWriter::new(&mut buf).unwrap();
-        // Three bands of one kind, out of ladder order on purpose: the
-        // lookup must match on the tag, never on table position.
-        for (band_index, band_dm) in [(4u8, 30u16), (0, 10), (9, 150)] {
-            let mut payload = BandTag {
-                band_index,
-                band_dm,
-            }
-            .to_bytes()
-            .to_vec();
-            payload.push(band_index);
-            w.write_section(SectionKind::Portals, &payload).unwrap();
-        }
-        // ...and one section of the same kind too short to carry a tag,
-        // which must be skipped rather than break the enumeration.
-        w.write_section(SectionKind::Portals, b"tiny").unwrap();
-        w.finish(identity(), ArtifactVersions::CURRENT).unwrap();
-        let bytes = buf.into_inner();
-        let a = ArtifactReader::from_slice(&bytes).unwrap();
-
-        let tags: Vec<BandTag> = a
-            .band_sections(SectionKind::Portals)
-            .unwrap()
-            .into_iter()
-            .map(|(t, _)| t)
-            .collect();
-        assert_eq!(
-            tags,
-            vec![
-                BandTag {
-                    band_index: 4,
-                    band_dm: 30
-                },
-                BandTag {
-                    band_index: 0,
-                    band_dm: 10
-                },
-                BandTag {
-                    band_index: 9,
-                    band_dm: 150
-                },
-            ],
-            "the untagged short section must be skipped, the rest kept in file order"
-        );
-
-        for band_index in [0u8, 4, 9] {
-            let payload = a
-                .find_band_section(SectionKind::Portals, band_index)
-                .unwrap()
-                .unwrap();
-            assert_eq!(
-                BandTag::parse(&payload).unwrap().band_index,
-                band_index,
-                "find_band_section must return the payload it was asked for"
-            );
-            assert_eq!(
-                payload.last(),
-                Some(&band_index),
-                "payload must be handed back WHOLE, tag included"
-            );
-        }
-        // `find_section` returns band 4 no matter which band you wanted.
-        assert_eq!(
-            BandTag::parse(&a.find_section(SectionKind::Portals).unwrap().unwrap())
-                .unwrap()
-                .band_index,
-            4
-        );
-        // A band nobody wrote, and a kind nobody wrote, are both absent
-        // rather than a wrong answer.
-        assert!(a
-            .find_band_section(SectionKind::Portals, 7)
-            .unwrap()
-            .is_none());
-        assert!(a
-            .find_band_section(SectionKind::Components, 4)
-            .unwrap()
-            .is_none());
-        assert_eq!(a.band_sections(SectionKind::Components).unwrap().len(), 0);
-    }
-
-    #[test]
-    fn a_band_tag_never_panics_on_a_short_or_garbage_payload() {
-        for len in 0..BAND_TAG_LEN {
-            assert_eq!(BandTag::parse(&vec![0xAB; len]), None);
-        }
-        // Reserved bytes are ignored, not rejected — a newer build may
-        // put something there.
-        let mut b = BandTag {
-            band_index: 3,
-            band_dm: 25,
-        }
-        .to_bytes();
-        b[1] = 0xFF;
-        b[4..8].copy_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
-        assert_eq!(
-            BandTag::parse(&b).unwrap(),
-            BandTag {
-                band_index: 3,
-                band_dm: 25
-            }
         );
     }
 
@@ -1529,18 +1198,6 @@ mod tests {
     #[test]
     fn section_kind_tags_round_trip() {
         let all = [
-            SectionKind::TileIndex,
-            SectionKind::DepthMin,
-            SectionKind::DepthMax,
-            SectionKind::Flags,
-            SectionKind::BoundaryStitch,
-            SectionKind::Semantics,
-            SectionKind::Components,
-            SectionKind::Portals,
-            SectionKind::Topology,
-            SectionKind::Landmarks,
-            SectionKind::SourceRefs,
-            SectionKind::HazardRings,
             SectionKind::MeshVertices,
             SectionKind::MeshTriangles,
             SectionKind::MeshMarks,
@@ -1563,7 +1220,7 @@ mod tests {
         assert_eq!(tags.len(), all.len());
         // an unknown tag never impersonates a known kind
         assert!(!SectionKind::from_tag(FUTURE_TAG).is_known());
-        assert!(SectionKind::from_tag(1).is_known());
+        assert!(SectionKind::from_tag(13).is_known());
     }
 
     #[test]
@@ -1604,33 +1261,31 @@ mod tests {
     #[test]
     fn version_mismatch_names_the_component_that_differs() {
         let file = ArtifactVersions {
-            derivation_version: ArtifactVersions::CURRENT.derivation_version + 1,
-            ..ArtifactVersions::CURRENT
+            derivation_version: VERSIONS.derivation_version + 1,
+            ..VERSIONS
         };
-        let m = file.mismatches(&ArtifactVersions::CURRENT);
+        let m = file.mismatches(&VERSIONS);
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].component, VersionComponent::Derivation);
-        assert_eq!(m[0].found, ArtifactVersions::CURRENT.derivation_version + 1);
-        assert_eq!(m[0].expected, ArtifactVersions::CURRENT.derivation_version);
+        assert_eq!(m[0].found, VERSIONS.derivation_version + 1);
+        assert_eq!(m[0].expected, VERSIONS.derivation_version);
         assert!(m[0].to_string().contains("derivation"));
 
         // several at once, in a stable order
         let file = ArtifactVersions {
             schema_version: 9,
             band_ladder_version: 9,
-            ..ArtifactVersions::CURRENT
+            ..VERSIONS
         };
         let names: Vec<&str> = file
-            .mismatches(&ArtifactVersions::CURRENT)
+            .mismatches(&VERSIONS)
             .iter()
             .map(|m| m.component.name())
             .collect();
         assert_eq!(names, vec!["schema", "band_ladder"]);
 
         // identical versions are compatible
-        assert!(ArtifactVersions::CURRENT
-            .mismatches(&ArtifactVersions::CURRENT)
-            .is_empty());
+        assert!(VERSIONS.mismatches(&VERSIONS).is_empty());
     }
 
     #[test]
@@ -1639,13 +1294,12 @@ mod tests {
         let a = ArtifactReader::from_slice(&bytes).unwrap();
         let cs = identity();
 
-        assert_eq!(a.staleness(cs, &ArtifactVersions::CURRENT), None);
-        assert!(a.version_mismatches().is_empty());
+        assert_eq!(a.staleness(cs, &VERSIONS), None);
 
         // a different chart set
         let other = ChartSetIdentity::new("oc-dk-2026", cs.sequence);
         assert!(matches!(
-            a.staleness(other, &ArtifactVersions::CURRENT),
+            a.staleness(other, &VERSIONS),
             Some(Staleness::ChartSet { .. })
         ));
 
@@ -1655,7 +1309,7 @@ mod tests {
             ..cs
         };
         assert!(matches!(
-            a.staleness(bumped, &ArtifactVersions::CURRENT),
+            a.staleness(bumped, &VERSIONS),
             Some(Staleness::Sequence {
                 expected,
                 found,
@@ -1664,8 +1318,8 @@ mod tests {
 
         // Same set and sequence, but the pipeline moved: the report must name the stage.
         let newer = ArtifactVersions {
-            authority_version: ArtifactVersions::CURRENT.authority_version + 1,
-            ..ArtifactVersions::CURRENT
+            authority_version: VERSIONS.authority_version + 1,
+            ..VERSIONS
         };
         let Some(Staleness::Versions(v)) = a.staleness(cs, &newer) else {
             panic!("expected a version staleness");
@@ -1691,12 +1345,12 @@ mod tests {
         let mut buf = io::Cursor::new(Vec::new());
         let w = ArtifactWriter::new(&mut buf).unwrap();
         assert!(w.sections().is_empty());
-        w.finish(identity(), ArtifactVersions::CURRENT).unwrap();
+        w.finish(identity(), VERSIONS).unwrap();
         let bytes = buf.into_inner();
         let a = ArtifactReader::from_slice(&bytes).unwrap();
         assert_eq!(a.header().section_count, 0);
         assert_eq!(a.sections().count(), 0);
-        assert!(a.find_section(SectionKind::TileIndex).unwrap().is_none());
+        assert!(a.find_section(SectionKind::MeshVertices).unwrap().is_none());
     }
 
     /// A rebuild must replace the file without touching a reader that has the old one
@@ -1706,8 +1360,8 @@ mod tests {
         let dir = TestDir::new("atomic-publish");
         let path = dir.0.join("charts.mivnav");
 
-        write_artifact_atomically(&path, identity(), ArtifactVersions::CURRENT, |w| {
-            w.write_section(SectionKind::TileIndex, b"v1")
+        write_artifact_atomically(&path, identity(), VERSIONS, |w| {
+            w.write_section(SectionKind::MeshVertices, b"v1")
         })
         .unwrap();
         let v1 = std::fs::read(&path).unwrap();
@@ -1720,8 +1374,8 @@ mod tests {
             sequence: identity().sequence + 1,
             ..identity()
         };
-        write_artifact_atomically(&path, v2_identity, ArtifactVersions::CURRENT, |w| {
-            w.write_section(SectionKind::TileIndex, b"version two, rather longer")
+        write_artifact_atomically(&path, v2_identity, VERSIONS, |w| {
+            w.write_section(SectionKind::MeshVertices, b"version two, rather longer")
         })
         .unwrap();
 
@@ -1732,7 +1386,7 @@ mod tests {
         assert_eq!(
             ArtifactReader::from_bytes(seen)
                 .unwrap()
-                .find_section(SectionKind::TileIndex)
+                .find_section(SectionKind::MeshVertices)
                 .unwrap()
                 .unwrap()
                 .into_owned(),
@@ -1743,7 +1397,10 @@ mod tests {
         let fresh = ArtifactReader::from_file(&path).unwrap();
         assert_eq!(fresh.header().chart_set, v2_identity);
         assert_eq!(
-            &*fresh.find_section(SectionKind::TileIndex).unwrap().unwrap(),
+            &*fresh
+                .find_section(SectionKind::MeshVertices)
+                .unwrap()
+                .unwrap(),
             b"version two, rather longer"
         );
         let leftovers: Vec<_> = std::fs::read_dir(&dir.0)
@@ -1763,36 +1420,13 @@ mod tests {
     fn failed_write_publishes_nothing() {
         let dir = TestDir::new("failed-publish");
         let path = dir.0.join("charts.mivnav");
-        let err = write_artifact_atomically(&path, identity(), ArtifactVersions::CURRENT, |w| {
-            w.write_section(SectionKind::TileIndex, b"partial")?;
+        let err = write_artifact_atomically(&path, identity(), VERSIONS, |w| {
+            w.write_section(SectionKind::MeshVertices, b"partial")?;
             Err(io::Error::other("build blew up"))
         })
         .unwrap_err();
         assert_eq!(err.to_string(), "build blew up");
         assert!(!path.exists());
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn cell_payload_flag_bits_are_distinct_and_cover_one_byte() {
-        let all = [
-            FLAG_LAND,
-            FLAG_HARD_HAZARD,
-            FLAG_NO_COVERAGE,
-            FLAG_OVERHEAD,
-            FLAG_FAIRWAY,
-            FLAG_TSS,
-            FLAG_RESTRICTED,
-            FLAG_VECTOR_REQUIRED,
-        ];
-        let mut union = 0u8;
-        for f in all {
-            assert_eq!(f.count_ones(), 1);
-            assert_eq!(union & f, 0, "duplicate flag bit {f:#04x}");
-            union |= f;
-        }
-        assert_eq!(union, 0xFF);
-        // the no-coverage sentinel is not a plausible real depth
-        assert_eq!(DEPTH_NO_COVERAGE, u16::MAX);
     }
 }

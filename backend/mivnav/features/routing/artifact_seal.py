@@ -3,7 +3,7 @@
 policy of which artifact must be sealed, and the background job that seals plaintext
 ones.
 
-A ``.mivnav`` holds every depth, hazard and coverage cell of a chart set, so for an
+A ``.mivnav`` holds the depths and dangers of a chart set, so for an
 o-charts set it is licensed chart data and is sealed like the disk tile cache, with
 its own machine-bound key (``OchartsService.machine_key``). The file format is
 chartcore's (``chartcore/src/mivnav/sealed.rs``).
@@ -12,9 +12,8 @@ An artifact for a set with o-charts-encrypted cells is never built, read or list
 as usable in plaintext; without the key it is not used, and a build refuses. A set
 without encrypted cells is sealed whenever the key can be had, and built in
 plaintext only when it cannot. chartcore enforces the match: given a key it opens
-only a sealed file, without one only a plaintext file. The same goes for a routing
-mesh (``.mesh.mivnav``, :mod:`.mesh_plan`) and one boat's water on it
-(``.ready.mivnav``).
+only a sealed file, without one only a plaintext file. That goes for a
+set's kept charts, the squares of the map and one boat's water on them.
 
 :class:`ArtifactSealer` seals plaintext artifacts in place, in the background, and
 deletes one sealed under another machine's key.
@@ -232,9 +231,9 @@ class ArtifactSealer:
         if installed is not None:
             from .artifact_editions import collect_stale, stale_artifacts
 
-            self.deleted.extend(collect_stale(directory, installed, key, ARTIFACT_LOCK))
+            self.deleted.extend(collect_stale(directory, installed, ARTIFACT_LOCK))
             # Not while a build has the lock: the next kick retries.
-            self._left |= bool(stale_artifacts(directory, installed, key))
+            self._left |= bool(stale_artifacts(directory, installed))
         try:
             names = sorted(os.listdir(directory))
         except FileNotFoundError:
@@ -280,7 +279,7 @@ class ArtifactSealer:
                     log.warning("routing artifacts: could not seal %s: %s", path.name, e)
                     return
                 except ValueError as e:
-                    status = chartcore.mivnav_artifact_status(path, "", 0)
+                    status = chartcore.mesh_status(path, "", 0)
                     if status["kind"] == "unreadable":
                         # A damaged plaintext file: unusable, and nothing
                         # stays plaintext. Derived data — a build remakes it.
@@ -293,20 +292,20 @@ class ArtifactSealer:
                 seconds = time.monotonic() - t0
                 # Let go of a cached opening of the plaintext inode, so its
                 # disk is freed now rather than on the next route.
-                chartcore.mivnav_artifact_cache_clear()
+                chartcore.mesh_cache_clear()
             self.sealed.append((str(path), plain, sealed, seconds))
             log.info(
                 "routing artifacts: sealed %s from before encryption (%d MB in %.1fs, %.0f MB/s)",
                 path.name, plain >> 20, seconds, (plain / 1e6) / max(seconds, 1e-9),
             )
         elif magic == _SEALED_MAGIC:
-            status = chartcore.mivnav_artifact_status(path, "", 0, key=key)
+            status = chartcore.mesh_status(path, "", 0, key=key)
             if status["kind"] == "foreign":
                 with ARTIFACT_LOCK:
-                    status = chartcore.mivnav_artifact_status(path, "", 0, key=key)
+                    status = chartcore.mesh_status(path, "", 0, key=key)
                     if status["kind"] == "foreign":
                         self._left |= not _delete(path, "sealed under another machine's key")
-                        chartcore.mivnav_artifact_cache_clear()
+                        chartcore.mesh_cache_clear()
                         self.deleted.append(str(path))
 
 

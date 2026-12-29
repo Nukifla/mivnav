@@ -15,7 +15,6 @@ use super::index::{PolyIndex, Rings};
 use super::node::{node, open_water};
 use super::straighten::straighten;
 use super::{metres_per_unit, squares, Mesh, Tri, DEPTH_ANY, FLAG_CHARTED, NONE};
-use crate::mivnav::BuildProgress;
 
 /// Spacing of the points added in open water, metres.
 const OPEN_WATER_MIN_M: f64 = 120.0;
@@ -72,6 +71,11 @@ struct Region {
     biggest: u32,
     area: f64,
     perimeter: f64,
+}
+
+/// How far a build is, for the one waiting for it.
+pub trait BuildProgress: Sync {
+    fn report(&self, phase: &str, done: u64, total: u64, note: Option<&str>);
 }
 
 /// Triangulate a chart set. `Err` when there is nothing to triangulate.

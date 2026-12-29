@@ -10,7 +10,7 @@ use super::*;
 use crate::coords::lat_lon_to_world;
 use crate::mivnav::{ArtifactReader, ArtifactVersions, ChartSetIdentity};
 use crate::model::{AttrValue, Cell, Feature};
-use crate::routing::artifact::constraints::fixtures;
+use crate::routing::rules::fixtures;
 use crate::routing::{ConstraintParams, IalaRegion};
 
 const LAT: f64 = 56.0;
@@ -450,11 +450,12 @@ fn a_mesh_is_sealed_on_disk_and_opens_only_for_its_charts_and_key() {
     assert!(open_one(&path, ChartSetIdentity::new("set", 8), Some(&key)).is_err());
     assert!(open_one(&path, ChartSetIdentity::new("other", 7), Some(&key)).is_err());
 
-    // Never taken for a `.mivnav`, nor the other way round.
+    // Never taken for a file of another version.
     let reader = ArtifactReader::open(&path, Some(&key)).expect("opens");
-    assert!(reader
-        .staleness(charts, &ArtifactVersions::CURRENT)
-        .is_some());
+    let mut newer: ArtifactVersions = store::MESH_VERSIONS;
+    assert!(reader.staleness(charts, &newer).is_none());
+    newer.derivation_version += 1;
+    assert!(reader.staleness(charts, &newer).is_some());
 }
 
 #[test]

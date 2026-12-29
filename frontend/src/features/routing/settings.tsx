@@ -13,7 +13,7 @@ import Cpu from "lucide-solid/icons/cpu";
 import Route from "lucide-solid/icons/route";
 import SlidersHorizontal from "lucide-solid/icons/sliders-horizontal";
 import Wind from "lucide-solid/icons/wind";
-import { createEffect, For, on, Show, type Component } from "solid-js";
+import { For, Show, type Component } from "solid-js";
 import {
   artifactStatusLabel,
   buildReport,
@@ -21,7 +21,7 @@ import {
   type MivnavArtifactEntry,
 } from "./mivnavBuild";
 import { coerceFiniteNumber } from "../../core/persist";
-import { COMFORT, AUTOROUTING_DEFAULTS, autoroutingConfig, autoroutingPatch, ENGINES, noteSettingsSaved, type AutoroutingConfig } from "./config";
+import { COMFORT, AUTOROUTING_DEFAULTS, autoroutingConfig, autoroutingPatch, noteSettingsSaved, type AutoroutingConfig } from "./config";
 import { Button } from "../../core/ui/Button";
 import { PolarSetting } from "./PolarSetting";
 import type { SettingsCtx } from "../../core/settings/ctx";
@@ -61,7 +61,6 @@ function routingSetting(opts: {
   toPatch: (value: SettingValue) => Partial<AutoroutingConfig>;
   done: string;
   writeSideEffect: string;
-  disabledWhen?: (ctx: SettingsCtx) => boolean;
 }): Setting<SettingsCtx> {
   return defineSetting<SettingsCtx>({
     id: opts.id,
@@ -73,7 +72,6 @@ function routingSetting(opts: {
     order: opts.order,
     default: opts.default,
     coerce: opts.coerce,
-    disabledWhen: opts.disabledWhen,
     writeSideEffect: opts.writeSideEffect,
     read: (ctx) => {
       const config = ctx.cfg.config();
@@ -86,7 +84,7 @@ function routingSetting(opts: {
   });
 }
 
-/** A number of the routes by the wind; only the mesh router makes those. */
+/** A number of the routes by the wind. */
 const windSetting = (o: {
   key: Exclude<Extract<keyof AutoroutingConfig, `sail_${string}`>, "sail_comfort">;
   order: number;
@@ -107,7 +105,6 @@ const windSetting = (o: {
     coerce: (raw) => coerceFiniteNumber(raw, AUTOROUTING_DEFAULTS[o.key]),
     read: (config) => config[o.key],
     toPatch: (value) => ({ [o.key]: value as number }),
-    disabledWhen: (ctx) => !usesMesh(ctx),
     done: "Saved.",
     writeSideEffect: "Affects every route planned by the wind from here on, on every screen.",
   });
@@ -129,10 +126,6 @@ const RoutingFeedback: Component<CustomControlProps<SettingsCtx>> = (props) => {
   );
 };
 
-/** The mesh router is chosen: greys out what only the standard one reads. */
-const usesMesh = (ctx: SettingsCtx): boolean =>
-  autoroutingConfig(ctx.cfg.config()).engine === "mesh";
-
 const ARTIFACT_TONE = {
   ok: "text-ok",
   notice: "text-notice",
@@ -140,22 +133,16 @@ const ARTIFACT_TONE = {
 } as const;
 
 /**
- * The `.mivnav` routing-graph build trigger. The router needs a built graph
- * for any route that has to detour around land, and reads it instead of
- * rebuilding the topology per request.
+ * The routing map: which chart sets are on it, and a button to put one there.
+ * The router plans only on what is on it.
  *
- * `GET /routing/mivnav/artifacts` is rendered first: it says whether an
- * artifact went stale (charts changed under it, or an older mivnav built it).
  * "Build" is `POST /routing/mivnav/build`, a background job that takes minutes
  * of CPU, polled here through `createMivnavBuild`. The server also builds on
  * its own after a chart download or update (backend autobuild.py,
  * `artifact_auto_build`).
  */
-const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = (props) => {
+const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = () => {
   const ctl = createMivnavBuild();
-  const mesh = () => usesMesh(props.ctx);
-  // The list is about the chosen router's files.
-  createEffect(on(mesh, () => void ctl.refresh(), { defer: true }));
   const job = ctl.job;
   const percent = () => {
     const j = job();
@@ -168,7 +155,7 @@ const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = (props) => {
   return (
     <div class="space-y-1.5 border-b border-line-2 pb-2">
         <div class="flex items-baseline justify-between gap-2">
-          <span class="text-xs font-medium text-fg-2">{mesh() ? "Routing meshes" : "Routing graphs"}</span>
+          <span class="text-xs font-medium text-fg-2">Routing map</span>
           <button
             type="button"
             class="shrink-0 text-xs text-fg-3 underline decoration-dotted hover:text-fg-2"
@@ -178,21 +165,9 @@ const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = (props) => {
           </button>
         </div>
         <p class="text-xs text-fg-3">
-          <Show
-            when={mesh()}
-            fallback={
-              <>
-                One precomputed graph per chart set. The router needs it to find a way around land
-                that blocks the direct route. A build takes minutes of the server's CPU and runs in
-                the background. Status is for the current CATZOC allowance; one built under another
-                mode shows as not built.
-              </>
-            }
-          >
-            All chart sets make one map, so a route can cross from one into another. A build adds a
-            chart set to it: a few minutes in the background. When the mesh router cannot plan a trip (no mesh yet, or a CATZOC
-            allowance other than off), the standard router does, and the route says why.
-          </Show>
+          All chart sets make one map, so a route can cross from one into another. Routes are only
+          planned on charts that are on it. A build adds a chart set: a few minutes in the
+          background.
         </p>
 
         <Show
@@ -294,34 +269,14 @@ const MivnavBuild: Component<CustomControlProps<SettingsCtx>> = (props) => {
 
 /**
  * Safety depth/margin/air-draft (HARD — never crossed), the soft
- * preferences (every weight `0` is off), and the fine-search / routing
- * graph options. Defaults track the backend's `RoutingConfig`.
+ * preferences (every weight `0` is off), and how strictly charts are read. Defaults track the backend's `RoutingConfig`.
  */
 export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
-  routingSetting({
-    id: "routing.engine",
-    group: ROUTING_SECTION_ID,
-    control: {
-      kind: "enum",
-      options: ENGINES,
-      as: "select",
-      labels: { mivnav: "Standard", mesh: "Mesh (new)" },
-    },
-    label: "Router",
-    help: "Mesh plans on a precomputed triangle mesh of the charts and checks every leg against the current charts. When it cannot plan a trip, the standard router does, and the route says why. It ignores the settings greyed out below, and needs the CATZOC allowance off.",
-    order: 0.5,
-    default: "mivnav",
-    coerce: (raw) => (raw === "mesh" ? "mesh" : "mivnav"),
-    read: (config) => config.engine,
-    toPatch: (value) => ({ engine: value as AutoroutingConfig["engine"] }),
-    done: "Saved.",
-    writeSideEffect: "Affects every route plan request from here on.",
-  }),
   defineSetting<SettingsCtx>({
     id: "routing.mivnav_build",
     scope: "server",
     control: { kind: "custom", component: MivnavBuild },
-    label: "Routing graphs",
+    label: "Routing map",
     group: ROUTING_SECTION_ID,
     order: 1,
   }),
@@ -329,7 +284,7 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     id: "routing.artifact_auto_build",
     group: ROUTING_SECTION_ID,
     control: { kind: "toggle" },
-    label: "Build routing graphs automatically",
+    label: "Build the routing map automatically",
     help: "After a chart download or update, once nobody is planning a route.",
     order: 2,
     default: true,
@@ -337,7 +292,7 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     read: (config) => config.artifact_auto_build,
     toPatch: (value) => ({ artifact_auto_build: value as boolean }),
     done: "Saved.",
-    writeSideEffect: "Off: graphs are only built with the Build button. A running build is not stopped.",
+    writeSideEffect: "Off: charts only get on the map with the Build button. Until then there are no routes on them. A running build is not stopped.",
   }),
   routingSetting({
     id: "routing.safety_depth_m",
@@ -452,21 +407,6 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     writeSideEffect: "Affects every route plan request from here on.",
   }),
   routingSetting({
-    id: "routing.fairway_preference_weight",
-    group: ROUTING_PREFS_SECTION,
-    control: { kind: "number", min: 0, max: 0.9, step: 0.05, as: "field" },
-    label: "Preferred-route strength",
-    help: "Prefer marked fairways, recommended tracks, leading lines and deep-water routes when one actually connects start and end.",
-    disabledWhen: usesMesh,
-    order: 54,
-    default: 0,
-    coerce: (raw) => coerceFiniteNumber(raw, 0),
-    read: (config) => config.fairway_preference_weight,
-    toPatch: (value) => ({ fairway_preference_weight: value as number }),
-    done: "Saved.",
-    writeSideEffect: "Affects every route plan request from here on — a nonzero value makes near-fairway requests pay the full search every time.",
-  }),
-  routingSetting({
     id: "routing.iala_region",
     group: ROUTING_PREFS_SECTION,
     control: { kind: "enum", options: ["A", "B"], as: "select", labels: { A: "A (Europe, most of the world)", B: "B (Americas, Japan, Korea, Philippines)" } },
@@ -505,21 +445,6 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     coerce: (raw) => coerceFiniteNumber(raw, 0),
     read: (config) => config.buoyage_avoidance_weight,
     toPatch: (value) => ({ buoyage_avoidance_weight: value as number }),
-    done: "Saved.",
-    writeSideEffect: "Affects every route plan request from here on.",
-  }),
-  routingSetting({
-    id: "routing.cable_avoidance_weight",
-    group: ROUTING_PREFS_SECTION,
-    control: { kind: "number", min: 0, max: 5, step: 0.1, as: "field" },
-    label: "Cable/pipeline avoidance strength",
-    help: "Avoid running along submarine cables and pipelines. Crossing one briefly costs little.",
-    disabledWhen: usesMesh,
-    order: 58.2,
-    default: 0,
-    coerce: (raw) => coerceFiniteNumber(raw, 0),
-    read: (config) => config.cable_avoidance_weight,
-    toPatch: (value) => ({ cable_avoidance_weight: value as number }),
     done: "Saved.",
     writeSideEffect: "Affects every route plan request from here on.",
   }),
@@ -576,33 +501,6 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     coerce: (raw) => coerceFiniteNumber(raw, 150),
     read: (config) => config.artifact_endpoint_grace_radius_m,
     toPatch: (value) => ({ artifact_endpoint_grace_radius_m: value as number }),
-    done: "Saved.",
-    writeSideEffect: "Affects every route plan request from here on.",
-  }),
-  routingSetting({
-    id: "routing.artifact_catzoc_allowance_mode",
-    group: ROUTING_ENGINES_SECTION,
-    control: {
-      kind: "enum",
-      options: ["full", "half", "depth_only", "off"],
-      as: "select",
-      labels: {
-        full: "Full (buffer + depth allowance)",
-        half: "Half (both, halved)",
-        depth_only: "Depth allowance only",
-        off: "Off",
-      },
-    },
-    label: "CATZOC allowance",
-    help: "How much hazards grow with poor survey confidence (CATZOC). Full widens each hazard (5 m for the best surveys, up to 1000 m for unassessed ones) and takes a depth allowance off charted depths. Half does both at half strength; Depth allowance only skips the widening. Off applies neither. The mesh router needs it off.",
-    order: 66,
-    default: "off",
-    coerce: (raw) =>
-      raw === "half" || raw === "depth_only" || raw === "off" ? raw : "full",
-    read: (config) => config.artifact_catzoc_allowance_mode,
-    toPatch: (value) => ({
-      artifact_catzoc_allowance_mode: value as "full" | "half" | "depth_only" | "off",
-    }),
     done: "Saved.",
     writeSideEffect: "Affects every route plan request from here on.",
   }),
@@ -676,41 +574,10 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     done: "Saved.",
     writeSideEffect: "Affects every route plan request from here on.",
   }),
-  routingSetting({
-    id: "routing.mivnav_beam_m",
-    group: ROUTING_ENGINES_SECTION,
-    control: { kind: "number", min: 0, max: 100, step: 0.1, as: "field" },
-    label: "vessel beam (m)",
-    help: "The boat's beam. Above 0, a passage on the routing graph narrower than this is re-routed against the chart's exact hazard outlines. 0 = off.",
-    disabledWhen: usesMesh,
-    order: 68,
-    default: 0,
-    coerce: (raw) => coerceFiniteNumber(raw, 0),
-    read: (config) => config.mivnav_beam_m,
-    toPatch: (value) => ({ mivnav_beam_m: value as number }),
-    done: "Saved.",
-    writeSideEffect: "Affects every route plan request from here on.",
-  }),
-  routingSetting({
-    id: "routing.mivnav_directional_rules",
-    group: ROUTING_ENGINES_SECTION,
-    control: { kind: "toggle" },
-    label: "directional rules (TSS / buoyage)",
-    help: "On the routing graph, forbid going against TSS lanes and one-way routes, and penalise the wrong side of lateral marks.",
-    disabledWhen: usesMesh,
-    order: 69,
-    default: false,
-    coerce: (raw) => raw === true,
-    read: (config) => config.mivnav_directional_rules,
-    toPatch: (value) => ({ mivnav_directional_rules: value as boolean }),
-    done: "Saved.",
-    writeSideEffect: "Affects every route plan request from here on.",
-  }),
   defineSetting<SettingsCtx>({
     id: "routing.sail_polar",
     scope: "server",
     control: { kind: "custom", component: PolarSetting },
-    disabledWhen: (ctx) => !usesMesh(ctx),
     label: "Polar",
     group: ROUTING_WIND_SECTION,
     order: 5,
@@ -726,7 +593,6 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     coerce: (raw) => COMFORT.find((c) => c === raw) ?? "balanced",
     read: (config) => config.sail_comfort,
     toPatch: (value) => ({ sail_comfort: value as AutoroutingConfig["sail_comfort"] }),
-    disabledWhen: (ctx) => !usesMesh(ctx),
     done: "Saved.",
     writeSideEffect: "Affects every route planned by the wind from here on, on every screen.",
   }),
@@ -824,11 +690,8 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     scope: "server",
     control: {
       kind: "custom",
-      component: (props) => (
-        <p class="text-xs text-fg-2">
-          For routes planned with Sail in the route planner.
-          <Show when={!usesMesh(props.ctx)}> They need the Mesh router, chosen above.</Show>
-        </p>
+      component: () => (
+        <p class="text-xs text-fg-2">For routes planned with Sail in the route planner.</p>
       ),
     },
     label: "Routes by the wind note",

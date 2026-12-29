@@ -17,8 +17,8 @@
 //! at least a nominal buffer, so they exist in the union at all.
 //!
 //! Water that is legal but better avoided (other restrictions, anchorages,
-//! cables, unsurveyed areas) is not blocked here; it gets a cost in
-//! `routing::preference`. `SOUNDG` is not read.
+//! cables, unsurveyed areas) is not blocked here; a route pays for it in
+//! the mesh ([`crate::routing::mesh::extract`]). `SOUNDG` is not read.
 //!
 //! # Air draft
 //!
@@ -49,9 +49,7 @@ const STRUCTURAL_HAZARD_CLASSES: [&str; 1] = ["SLCONS"];
 /// Structures standing in the water at any depth: wind turbines are charted
 /// as `LNDMRK`.
 const SEA_STRUCTURE_CLASSES: [&str; 2] = ["OFSPLF", "LNDMRK"];
-/// `pub(crate)`: `routing::preference::build_caution_union` scans the same
-/// list for its soft half, which keeps the hard/soft split exclusive (see
-/// [`entry_prohibited`]).
+/// The two classes that carry `RESTRN` as an entry rule.
 pub(crate) const ENTRY_RESTRICTABLE_CLASSES: [&str; 2] = ["RESARE", "MIPARE"];
 /// Vertical-clearance obstructions: a bridge (point/line/area) and an overhead
 /// cable (line only). See the module docs' "Air draft" section. `PIPOHD`
@@ -84,7 +82,7 @@ pub struct HazardIndex {
 /// Is water charted `depth_m` too shallow for a limit of `limit_m`? A limit
 /// means shallower than it: 2 m closes 0-2 m, not 2-4 m. Any margin is the
 /// skipper's to put into the limit. What dries is never water, not even for a
-/// limit of 0 (the `.mivnav` build's).
+/// limit of 0.
 pub(crate) fn too_shallow(depth_m: f64, limit_m: f64) -> bool {
     // A limit may be a sum: 1.1 + 2.2 is a little more than 3.3.
     depth_m <= limit_m.min(0.0) || depth_m < limit_m - 1e-6
@@ -189,6 +187,18 @@ pub fn build_land_only_hazard_index(cell: &Cell, margin_m: f64) -> Option<Hazard
     finish_union(polys)
 }
 
+/// The union of every `UNSARE` polygon in `cell`. `None` when it charts none.
+///
+/// Blocks nothing: a drawn route's legs are run against it to flag stretches
+/// that cross unsurveyed water (`check_manually_legs`).
+pub fn build_unsurveyed_union(cell: &Cell) -> Option<HazardIndex> {
+    let mut polys = Vec::new();
+    for f in cell.features_of("UNSARE") {
+        push_areas(f, 0.0, &mut polys);
+    }
+    finish_union(polys)
+}
+
 /// Every `BRIDGE` this boat cannot clear closed but whose `CATBRG` says it can
 /// open ([`is_openable_bridge`]). Not a hard block but a "check this manually"
 /// union: whether an opening is available is unknown here. A caller runs a
@@ -281,87 +291,20 @@ fn extent_overlaps_ring(extent: &Extent, ring: &[WorldXy]) -> bool {
 }
 
 /// Union, round-and-reunion, and flatten `polys` into a [`HazardIndex`]'s
-/// `rings`/`extent` shape. Shared with `routing::preference`'s class unions.
-/// `None` when `polys` is empty.
-pub(crate) fn finish_union(polys: Vec<geo::Polygon<f64>>) -> Option<HazardIndex> {
-    finish_union_framed(polys, None)
-}
-
-/// The float box `i_overlay` sizes its integer grid from. Its offset (the box
-/// centre) and power-of-two scale both follow the input's bounds, so the same
-/// geometry unioned with different company snaps differently. `[min_x, max_x,
-/// min_y, max_y]`.
-pub(crate) type UnionFrame = [f64; 4];
-
-/// The frame [`union_polys_framed`] derives from `polys` on its own — the bbox
-/// of every ring it keeps. `None` when it keeps none.
-pub(crate) fn union_input_frame(polys: &[geo::Polygon<f64>]) -> Option<UnionFrame> {
-    let mut f: Option<UnionFrame> = None;
-    for poly in polys {
-        for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
-            let mut n = ring.0.len();
-            if n > 1 && ring.0.first() == ring.0.last() {
-                n -= 1;
-            }
-            if n < 3 {
-                continue;
-            }
-            for c in &ring.0[..n] {
-                let g = f.get_or_insert([c.x, c.x, c.y, c.y]);
-                g[0] = g[0].min(c.x);
-                g[1] = g[1].max(c.x);
-                g[2] = g[2].min(c.y);
-                g[3] = g[3].max(c.y);
-            }
-        }
-    }
-    f
-}
-
-/// The smallest frame holding both.
-pub(crate) fn merge_frames(a: Option<UnionFrame>, b: Option<UnionFrame>) -> Option<UnionFrame> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some([
-            a[0].min(b[0]),
-            a[1].max(b[1]),
-            a[2].min(b[2]),
-            a[3].max(b[3]),
-        ]),
-        (a, None) => a,
-        (None, b) => b,
-    }
-}
-
-/// [`finish_union`] on the integer grid `frame` gives instead of the one
-/// `polys`' own bounds give. Hand it the frame of a larger input that `polys`
-/// was cropped from and, inside the crop, the union snaps the way that larger
-/// input's union would have — query-time cropping
-/// (`routing::artifact::constraints::CellConstraints::cropped`) relies on it.
-/// Every vertex of `polys` must lie inside `frame`.
-///
-/// The second (post-rounding) union gets `frame` rounded out to whole units:
-/// its uncropped twin sizes from integer bounds too, so both grids share a
-/// centre on the half-unit lattice and, at the same power-of-two scale, the
-/// same points.
-pub(crate) fn finish_union_framed(
-    polys: Vec<geo::Polygon<f64>>,
-    frame: Option<UnionFrame>,
-) -> Option<HazardIndex> {
+/// `rings`/`extent` shape. `None` when `polys` is empty.
+fn finish_union(polys: Vec<geo::Polygon<f64>>) -> Option<HazardIndex> {
     if polys.is_empty() {
         return None;
     }
 
-    let unioned = union_polys_framed(&polys, frame);
+    let unioned = union_polys(&polys);
 
     // Round every vertex to world-unit (≈7 cm) precision, then self-union
     // again. Rounding each vertex on its own can pinch a narrow feature shut
     // or make a ring touch itself; the second union cleans that up. Without
     // it, a larger margin can open a passage that a smaller one closes.
     let rounded: Vec<geo::Polygon<f64>> = unioned.0.iter().map(round_to_world_precision).collect();
-    let cleaned = union_polys_framed(
-        &rounded,
-        frame.map(|f| [f[0].floor(), f[1].ceil(), f[2].floor(), f[3].ceil()]),
-    );
+    let cleaned = union_polys(&rounded);
 
     let mut rings = Vec::new();
     let mut extent = Extent::invalid();
@@ -375,25 +318,17 @@ pub(crate) fn finish_union_framed(
 }
 
 /// `geo::unary_union`, but on `i_overlay` 9 directly: geo 0.33's bundled
-/// `i_overlay` 4.5 loops forever on some real ring-clipped inputs.
+/// `i_overlay` 4.5 loops forever on some real clipped inputs.
 ///
 /// Each polygon is oriented first (exterior CCW, holes CW) and unioned under
 /// `NonZero`, so the result never depends on which ring comes first.
 /// `geo::unary_union` picks `Positive`/`Negative` from the first ring alone
 /// and drops any polygon wound the other way.
-///
-/// On `frame`'s grid (see [`finish_union_framed`]), or on the input's own
-/// bounds when `None`.
-fn union_polys_framed(
-    polys: &[geo::Polygon<f64>],
-    frame: Option<UnionFrame>,
-) -> geo::MultiPolygon<f64> {
+fn union_polys(polys: &[geo::Polygon<f64>]) -> geo::MultiPolygon<f64> {
     use geo::orient::{Direction, Orient};
     use i_overlay::core::fill_rule::FillRule;
     use i_overlay::core::overlay_rule::OverlayRule;
     use i_overlay::float::overlay::{FloatOverlay, OverlayOptions};
-    use i_overlay::i_float::adapter::FloatPointAdapter;
-    use i_overlay::i_float::float::rect::FloatRect;
 
     fn open_ring(ls: &geo::LineString<f64>) -> Vec<[f64; 2]> {
         let mut v: Vec<[f64; 2]> = ls.coords().map(|c| [c.x, c.y]).collect();
@@ -416,18 +351,8 @@ fn union_polys_framed(
     if subj.is_empty() {
         return geo::MultiPolygon::new(vec![]);
     }
-    let shapes = match frame {
-        None => FloatOverlay::with_subj_custom(&subj, OverlayOptions::ogc(), Default::default())
-            .overlay(OverlayRule::Subject, FillRule::NonZero),
-        Some([x0, x1, y0, y1]) => {
-            let rect = FloatRect::new(x0, x1, y0, y1).expect("finite union frame");
-            let adapter = FloatPointAdapter::<[f64; 2], i32>::new_conservative(rect);
-            let capacity = subj.iter().map(Vec::len).sum();
-            FloatOverlay::new_custom(adapter, OverlayOptions::ogc(), Default::default(), capacity)
-                .unsafe_add_source(&subj, i_overlay::core::overlay::ShapeType::Subject)
-                .overlay(OverlayRule::Subject, FillRule::NonZero)
-        }
-    };
+    let shapes = FloatOverlay::with_subj_custom(&subj, OverlayOptions::ogc(), Default::default())
+        .overlay(OverlayRule::Subject, FillRule::NonZero);
     geo::MultiPolygon::new(
         shapes
             .into_iter()
@@ -441,7 +366,7 @@ fn union_polys_framed(
 }
 
 /// Round every vertex of `poly` to the nearest whole world unit. The result
-/// needs a self-union afterwards (see [`finish_union_framed`]).
+/// needs a self-union afterwards (see [`finish_union`]).
 fn round_to_world_precision(poly: &geo::Polygon<f64>) -> geo::Polygon<f64> {
     let round_ring = |ls: &geo::LineString<f64>| -> geo::LineString<f64> {
         geo::LineString::new(
@@ -659,8 +584,7 @@ pub(crate) fn asks_for_caution(f: &Feature) -> bool {
 }
 
 /// Does `f` (a `RESARE`/`MIPARE`) carry `RESTRN` containing `7` (entry
-/// prohibited)? `routing::preference::build_caution_union` uses the same
-/// function to leave out what [`build_hazard_index`] already blocks.
+/// prohibited)?
 ///
 /// `false` when `RESTRN` is absent. The attribute is optional, so its
 /// absence proves neither "no restriction" nor "entry prohibited"; such a
@@ -706,18 +630,6 @@ pub(crate) fn radius_world_units(center: WorldXy, radius_m: f64) -> f64 {
     (shifted.x as i64 - center.x as i64).unsigned_abs() as f64
 }
 
-/// Straight-line ground distance in metres between two world points, with the
-/// same secant(lat) conversion as [`radius_world_units`]. Raw world-unit
-/// deltas are not metres, so every caller measuring one should use this.
-pub(crate) fn world_distance_m(a: WorldXy, b: WorldXy) -> f64 {
-    let world_units = f64::from(a.x - b.x).hypot(f64::from(a.y - b.y));
-    let units_per_metre = radius_world_units(a, 1.0);
-    if units_per_metre <= 0.0 {
-        return 0.0; // defensive: radius_world_units only returns <=0 for radius_m<=0, unreachable here
-    }
-    world_units / units_per_metre
-}
-
 pub(crate) fn geo_ring(pts: &[WorldXy]) -> geo::LineString<f64> {
     geo::LineString::new(
         pts.iter()
@@ -738,7 +650,6 @@ fn geo_polygon(poly: &crate::model::Polygon) -> geo::Polygon<f64> {
 
 /// Push `f`'s area geometry, buffered outward by `margin_m` at its own
 /// latitude, onto `out`. A no-op for features without `Areas` geometry.
-/// `routing::preference` calls it with `margin_m = 0.0`.
 pub(crate) fn push_areas(f: &Feature, margin_m: f64, out: &mut Vec<geo::Polygon<f64>>) {
     let Some(Geometry::Areas(area_polys)) = &f.geometry else {
         return;
@@ -782,66 +693,6 @@ fn push_hazard_geometry(f: &Feature, margin_m: f64, out: &mut Vec<geo::Polygon<f
                     out.push(gp);
                 }
             }
-        }
-        _ => {}
-    }
-}
-
-/// Nominal half-width of a preference zone charted as a line or point
-/// (`NAVLNE`, `RECTRC`, cables). Preference zones get no `margin_m`, and the
-/// near-zero [`MIN_HAZARD_RADIUS_WORLD`] would slip between the cell centres a
-/// grid search samples. S-57 charts no width for these classes, so this is a
-/// stand-in, not a charted value.
-const LINE_PREFERENCE_HALF_WIDTH_M: f64 = 150.0;
-
-/// Push a preferred-route feature's geometry (`FAIRWY`/`RECTRC`/`NAVLNE`/
-/// `DWRTPT`) onto `out`: unbuffered when charted as an area, buffered by
-/// [`LINE_PREFERENCE_HALF_WIDTH_M`] when charted as a line. No `Point` arm:
-/// per `s57objectclasses.csv` none of the four classes permits one.
-pub(crate) fn push_preferred_route_geometry(f: &Feature, out: &mut Vec<geo::Polygon<f64>>) {
-    match &f.geometry {
-        Some(Geometry::Areas(area_polys)) => {
-            for poly in area_polys {
-                out.push(geo_polygon(poly));
-            }
-        }
-        Some(Geometry::Lines(lines)) => {
-            let r = radius_world_units(extent_center(&f.extent), LINE_PREFERENCE_HALF_WIDTH_M);
-            for line in lines {
-                if line.len() < 2 {
-                    continue;
-                }
-                out.extend(geo_ring(line).buffer(r).0);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Push a soft-avoid feature's geometry (`routing::preference`'s cable and
-/// caution classes) onto `out`: unbuffered when charted as an area, buffered
-/// by [`LINE_PREFERENCE_HALF_WIDTH_M`] when charted as a line or point. Points
-/// do occur here: `PIPSOL`, `ACHARE`, `CTNARE` and `MIPARE` all permit them.
-pub(crate) fn push_soft_avoid_geometry(f: &Feature, out: &mut Vec<geo::Polygon<f64>>) {
-    match &f.geometry {
-        Some(Geometry::Areas(area_polys)) => {
-            for poly in area_polys {
-                out.push(geo_polygon(poly));
-            }
-        }
-        Some(Geometry::Lines(lines)) => {
-            let r = radius_world_units(extent_center(&f.extent), LINE_PREFERENCE_HALF_WIDTH_M);
-            for line in lines {
-                if line.len() < 2 {
-                    continue;
-                }
-                out.extend(geo_ring(line).buffer(r).0);
-            }
-        }
-        Some(Geometry::Point(p)) => {
-            let r = radius_world_units(extent_center(&f.extent), LINE_PREFERENCE_HALF_WIDTH_M);
-            let gp = geo::Point::new(p.x as f64, p.y as f64);
-            out.extend(gp.buffer(r).0);
         }
         _ => {}
     }
@@ -941,20 +792,6 @@ mod tests {
         pieces
     }
 
-    /// Handing the union the frame its input would give it anyway is a
-    /// no-op: the cropped query path's grid matches the uncropped one's
-    /// exactly when nothing was cropped.
-    #[test]
-    fn a_union_on_its_own_frame_equals_the_plain_union() {
-        let polys = clipped_pieces();
-        let frame = union_input_frame(&polys);
-        assert!(frame.is_some());
-        assert_eq!(
-            finish_union(polys.clone()).map(|i| i.rings),
-            finish_union_framed(polys, frame).map(|i| i.rings)
-        );
-    }
-
     /// Runs on a worker with a deadline, so a union that never returns fails
     /// this test instead of hanging the suite.
     #[test]
@@ -1003,10 +840,10 @@ mod tests {
             }
             geo::Polygon::new(geo::LineString::from(c), vec![])
         };
-        let u = union_polys_framed(&[sq(0.0, false), sq(5.0, true)], None);
+        let u = union_polys(&[sq(0.0, false), sq(5.0, true)]);
         assert_eq!(u.0.len(), 1);
         assert!((u.unsigned_area() - 150.0).abs() < 1e-6);
-        let u = union_polys_framed(&[sq(0.0, true), sq(5.0, false)], None);
+        let u = union_polys(&[sq(0.0, true), sq(5.0, false)]);
         assert!((u.unsigned_area() - 150.0).abs() < 1e-6);
     }
 
@@ -1185,9 +1022,7 @@ mod tests {
 
     #[test]
     fn unsurveyed_area_is_never_a_hard_block() {
-        // Unsurveyed water is soft-avoided
-        // (`routing::preference::build_low_confidence_survey_union`), so a
-        // lone UNSARE must produce no hazard at all.
+        // Unsurveyed water is only flagged, see [`build_unsurveyed_union`].
         let c = cell(vec![unsare(LAT, LON, 200.0)]);
         assert!(build_hazard_index(&c, -100.0, 0.0, 0.0).is_none());
     }

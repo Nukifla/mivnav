@@ -10,10 +10,6 @@ import type { ConfigPatch, ServerConfig } from "../../core/serverConfig";
  * `POST /routing/plan` — the backend's config.py `RoutingConfig`,
  * which documents each field. Every soft weight is OFF at `0`. */
 export interface AutoroutingConfig {
-  /** Which router plans: `"mivnav"` the standard one, `"mesh"` the search
-   * on a precomputed triangle mesh. The standard one also answers whatever
-   * the mesh router cannot. */
-  engine: "mivnav" | "mesh";
   /** Metres. Fallback draft when a plan request omits `draft_m` and
    * SignalK reports none. */
   default_draft_m: number;
@@ -33,11 +29,6 @@ export interface AutoroutingConfig {
   shallow_avoidance_weight: number;
   /** Soft cost inside TSS-family zones — keep out, cross straight. */
   tss_avoidance_weight: number;
-  /** Discount on the "preferred route" family (fairway, recommended
-   * track, navigation line, deep-water route). Below 1. */
-  fairway_preference_weight: number;
-  /** Soft cost over submarine cables/pipelines. */
-  cable_avoidance_weight: number;
   /** Soft cost inside anchorage/caution/passage-restricted areas. */
   caution_area_avoidance_weight: number;
   /** Soft cost inside a low-confidence survey (CATZOC C/D/U). */
@@ -63,21 +54,12 @@ export interface AutoroutingConfig {
    * within this radius of the requested endpoints (flagged check
    * manually); a blocked endpoint snaps to navigable water within it. */
   artifact_endpoint_grace_radius_m: number;
-  /** How hazards are derated by survey confidence (CATZOC): `"full"`
-   * buffer + depth allowance, `"half"`, `"depth_only"`, `"off"`. Part of
-   * the `.mivnav` file name. Default `"off"`. */
-  artifact_catzoc_allowance_mode: "full" | "half" | "depth_only" | "off";
   /** Releases entry-restricted areas (`RESTRN=8`), marine farms and
    * fishing facilities from hard block to soft cost. Entry-prohibited
    * stays blocked. */
   artifact_allow_restricted_entry: boolean;
-  /** Build missing or stale routing graphs in the background. */
+  /** Put charts that are not on the routing map there in the background. */
   artifact_auto_build: boolean;
-  /** Metres, the vessel's beam: a narrower crossing on the topology route
-   * is re-routed against the chart's exact hazard outlines. `0` = off. */
-  mivnav_beam_m: number;
-  /** TSS direction and buoyage side in the topology layer. */
-  mivnav_directional_rules: boolean;
   /** By the wind: knots under engine, and the speed made good under sail
    * below which it runs. */
   sail_engine_kn: number;
@@ -100,13 +82,10 @@ export interface AutoroutingConfig {
   sail_speed_pct: number;
 }
 
-export const ENGINES = ["mivnav", "mesh"] as const;
 export const COMFORT = ["fast", "balanced", "comfortable"] as const;
-export const CATZOC_MODES = ["full", "half", "depth_only", "off"] as const;
 
 /** The backend model's own defaults (config.py), for a field never written. */
 export const AUTOROUTING_DEFAULTS: AutoroutingConfig = {
-  engine: "mivnav",
   default_draft_m: 2.0,
   safety_depth_m: 0,
   under_keel_margin_m: 0,
@@ -115,8 +94,6 @@ export const AUTOROUTING_DEFAULTS: AutoroutingConfig = {
   shallow_avoidance_radius_m: 300,
   shallow_avoidance_weight: 2,
   tss_avoidance_weight: 4,
-  fairway_preference_weight: 0,
-  cable_avoidance_weight: 0,
   caution_area_avoidance_weight: 2,
   low_confidence_survey_avoidance_weight: 1,
   turn_cost_weight: 2,
@@ -128,11 +105,8 @@ export const AUTOROUTING_DEFAULTS: AutoroutingConfig = {
   buoyage_avoidance_radius_m: 40,
   buoyage_avoidance_weight: 2,
   artifact_endpoint_grace_radius_m: 150,
-  artifact_catzoc_allowance_mode: "off",
   artifact_allow_restricted_entry: false,
   artifact_auto_build: true,
-  mivnav_beam_m: 0,
-  mivnav_directional_rules: true,
   sail_engine_kn: 6,
   sail_engine_below_kn: 3,
   sail_tack_s: 60,
@@ -147,8 +121,6 @@ export const AUTOROUTING_DEFAULTS: AutoroutingConfig = {
 };
 
 const ENUMS: Partial<Record<keyof AutoroutingConfig, readonly string[]>> = {
-  engine: ENGINES,
-  artifact_catzoc_allowance_mode: CATZOC_MODES,
   iala_region: ["A", "B"],
   sail_comfort: COMFORT,
 };

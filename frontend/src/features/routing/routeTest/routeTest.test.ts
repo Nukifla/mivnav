@@ -121,60 +121,6 @@ describe("two taps", () => {
     h.dispose();
   });
 
-  test("always asks the backend for debug geometry — this mode IS the debug layer", async () => {
-    const requests: unknown[] = [];
-    const capturingFetch: PlanFetch = async (_input, init) => {
-      requests.push(JSON.parse(init!.body as string));
-      return new Response(JSON.stringify(OK_BODY), { status: 200, headers: { "Content-Type": "application/json" } });
-    };
-    const h = harness(capturingFetch);
-    h.modes.enter("routeTest");
-    h.modes.handleClick(at(12.6, 55.9));
-    h.modes.handleClick(at(12.6, 56.0));
-    await flush();
-    expect(requests).toEqual([{ from: { lat: 55.9, lon: 12.6 }, to: { lat: 56.0, lon: 12.6 }, debug: true }]);
-    h.dispose();
-  });
-
-  test("the debug hazard/box/coarse-corridor geometry the backend returns reaches the model", async () => {
-    const h = harness(
-      fakeFetch({
-        ...OK_BODY,
-        debug_legs: [
-          {
-            bbox: [12.55, 55.85, 12.65, 56.05],
-            hazard_rings: [
-              [
-                [12.61, 55.95],
-                [12.62, 55.95],
-                [12.62, 55.96],
-              ],
-            ],
-          },
-        ],
-        debug_coarse_waypoints: [[12.6, 55.95]],
-      }),
-    );
-    h.modes.enter("routeTest");
-    h.modes.handleClick(at(12.6, 55.9));
-    h.modes.handleClick(at(12.6, 56.0));
-    await flush();
-    expect(h.result()?.debugLegs).toEqual([
-      {
-        bbox: [12.55, 55.85, 12.65, 56.05],
-        hazardRings: [
-          [
-            { lng: 12.61, lat: 55.95 },
-            { lng: 12.62, lat: 55.95 },
-            { lng: 12.62, lat: 55.96 },
-          ],
-        ],
-      },
-    ]);
-    expect(h.result()?.debugCoarseWaypoints).toEqual([{ lng: 12.6, lat: 55.95 }]);
-    h.dispose();
-  });
-
   test("a third tap starts a new probe rather than dragging the old one", async () => {
     const h = harness(fakeFetch(OK_BODY));
     h.modes.enter("routeTest");

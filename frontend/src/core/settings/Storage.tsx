@@ -6,7 +6,7 @@ import { formatBytes } from "./DatasetList";
 
 // Whole-disk storage view over `GET /storage`: every place mivnav writes
 // (datasets split by source — "POI (OSM)" apart from a plugin source's — plus
-// chart sets, routing graphs, track history, caches and logs), and how full
+// chart sets, the routing map, track history, caches and logs), and how full
 // the disk holding the data folder is.
 
 export interface StorageItem {

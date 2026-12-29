@@ -54,6 +54,7 @@ describe("under a stop's name", () => {
     expect(stopLine(leg({ state: "none", noWay: { title: "Orth is too shallow" } }), 0, 0).warn).toBe("Orth is too shallow");
     expect(stopLine(leg({ mode: "straight", blockedAt: at }), 60, 0).warn).toBe("land or danger");
     expect(stopLine(leg({ state: "offline" }), 60, 0).warn).toBe("Not checked: no answer from the router");
+    expect(stopLine(leg({ state: "offline", why: "no map yet" }), 60, 0).warn).toBe("Not checked: no map yet");
   });
   test("the numbers of a refusal", () => {
     expect(noWayText({ title: "", depthM: 1.7, needM: 4 }, 2.4)).toBe("1.7 m, your boat needs 4.0 m");

@@ -85,8 +85,9 @@ export interface Asker {
   best(q: Question): Answer | undefined;
   /** By the wind, and the answer for that is still to come. */
   pending(q: Question): boolean;
-  /** No answer from the router, and none remembered. */
-  failed(q: Question): boolean;
+  /** No answer from the router, and none remembered: why, `""` when it did not
+   * answer at all. */
+  failed(q: Question): string | undefined;
   /** The line so far of the leg being planned. */
   rough(q: Question): readonly GeoPoint[] | undefined;
   remember(q: Question, a: Answer): void;
@@ -139,6 +140,8 @@ const DRAG_PAUSE_MS = 700;
 const CROWDED_PAUSE_MS = 120;
 /** A router that is busy with a long search. */
 const BUSY_RETRY_MS = 15_000;
+/** It has no map of these waters yet, say. */
+const UNABLE_RETRY_MS = 30_000;
 /** Turned away so often in a row, the router is stuck: say so, ask later. */
 const MAX_CROWDED = 3;
 
@@ -154,7 +157,8 @@ export function createAsker(deps: AskerDeps): Asker {
   const windy = new Lru<Answer>(100);
   /** Only a full plan can answer these. */
   const noLive = new Set<string>();
-  const failures = new Set<string>();
+  /** Why there is no answer, as `failed` gives it. */
+  const failures = new Map<string, string>();
   // An older server does not know `live`.
   let liveKnown = true;
   let turnedAway = 0;
@@ -232,6 +236,15 @@ export function createAsker(deps: AskerDeps): Asker {
     f?.abort.abort();
   };
 
+  const askLater = (job: Job, why: string, ms: number): void => {
+    failures.set(job.key, why);
+    clearTimeout(retry);
+    retry = setTimeout(() => {
+      failures.clear();
+      pump();
+    }, ms);
+  };
+
   const settle = (job: Job, r: RouterAnswer): void => {
     deps.learned?.(r.needM, r.mastM);
     failures.delete(job.key);
@@ -241,6 +254,7 @@ export function createAsker(deps: AskerDeps): Asker {
       if (job.prio === DRAG) source?.answer(job.q, null);
       return;
     }
+    if (r.liveUnavailable) return askLater(job, r.warnings.at(-1) ?? "", deps.retryMs ?? UNABLE_RETRY_MS);
     const a = answerFrom(r);
     if (job.live && askInFull(a)) {
       noLive.add(plain(job.key));
@@ -275,12 +289,7 @@ export function createAsker(deps: AskerDeps): Asker {
       );
       return;
     }
-    failures.add(job.key);
-    clearTimeout(retry);
-    retry = setTimeout(() => {
-      failures.clear();
-      pump();
-    }, busy ? BUSY_RETRY_MS : retryMs);
+    askLater(job, "", busy ? BUSY_RETRY_MS : retryMs);
   };
 
   const run = async (picked: Job): Promise<void> => {
@@ -356,7 +365,7 @@ export function createAsker(deps: AskerDeps): Asker {
       const key = keyOf(q);
       return !!q.wind && !full.get(key) && !failures.has(key) && best(q)?.state !== "none";
     },
-    failed: (q) => failures.has(keyOf(q)),
+    failed: (q) => failures.get(keyOf(q)),
     rough: (q) => (sketch && sketch.key === keyOf(q) ? sketch.points : undefined),
     remember: (q, a) => full.set(keyOf(q), a),
     rest(qs) {

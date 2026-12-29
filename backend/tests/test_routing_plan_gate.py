@@ -1,157 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Which chart set's `.mivnav` a `/plan` request may read
-(`_mivnav_artifact_for_request`) when its corridor touches several sets,
-and the one-at-a-time gate around `/plan` (`_PlanGate`)."""
+"""The one-at-a-time gate around `/plan` (`_PlanGate`)."""
 
 from __future__ import annotations
 
 import threading
 import time
 from contextlib import nullcontext
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from mivnav.features.routing import routes
-from mivnav.features.routing.config import RoutingConfig
-from mivnav.features.routing.geo import Point
 
 from mivnav.api.app import app
 from mivnav.api.charts import get_ocharts
 from mivnav.api.deps import get_signalk
-
-_A = Point(55.70, 11.70)
-_B = Point(55.75, 11.80)
-_EVERYWHERE = (-180.0, -85.0, 180.0, 85.0)
-
-
-def _cell(name: str, scale: int) -> SimpleNamespace:
-    return SimpleNamespace(name=name, scale=scale, extent=_EVERYWHERE, path=Path(name))
-
-
-def _ocharts(**sets: list[SimpleNamespace]) -> SimpleNamespace:
-    """Duck-typed the way `hazards._candidate_cells` reads it."""
-    built = {
-        set_id: SimpleNamespace(id=set_id, sequence=i + 1, cells=cells)
-        for i, (set_id, cells) in enumerate(sets.items())
-    }
-    return SimpleNamespace(sets=lambda: built)
-
-
-_CFG = SimpleNamespace(artifact_catzoc_allowance_mode="off", artifact_previous_edition_fallback=True)
-
-
-def _pick(ocharts, tmp_path: Path):
-    return routes._mivnav_artifact_for_request(ocharts, _A, _B, tmp_path, _CFG)
-
-
-def test_an_overview_cell_from_another_set_does_not_disqualify_the_artifact(tmp_path: Path) -> None:
-    """One set charts the corridor; an overview cell that is in both other sets touches
-    it too."""
-    oc = _ocharts(
-        DK=[_cell("DK1", 12_000), _cell("DK2", 90_000), _cell("DK3", 1_500_000)],
-        NOs=[_cell("OC-47-0003A1", 1_500_000)],
-        NOw=[_cell("OC-47-0003A1", 1_500_000)],
-    )
-    path, set_id, sequence, reason = _pick(oc, tmp_path)
-    assert reason is None
-    assert set_id == "DK"
-    assert sequence == 1
-    assert path is not None and "DK" in path.name
-
-
-def test_the_set_with_finer_cells_wins_even_with_fewer_cells(tmp_path: Path) -> None:
-    oc = _ocharts(
-        OV=[_cell(f"OV{i}", 350_000) for i in range(5)],
-        DK=[_cell("DK1", 22_000)],
-    )
-    _, set_id, _, reason = _pick(oc, tmp_path)
-    assert reason is None
-    assert set_id == "DK"
-
-
-def _built(tmp_path: Path, *set_ids: str) -> None:
-    for set_id in set_ids:
-        path = routes.mivnav_artifact_path(tmp_path, set_id, "off")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"x")
-
-
-def test_finer_cells_from_several_sets_rebuild_only_when_none_is_built(tmp_path: Path) -> None:
-    oc = _ocharts(
-        DK=[_cell("DK1", 12_000), _cell("DK2", 90_000)],
-        DE=[_cell("DE1", 50_000)],
-    )
-    path, set_id, _, reason = _pick(oc, tmp_path)
-    assert path is None and set_id is None
-    assert reason is not None
-    assert "spans 2 chart sets" in reason and "2 of them chart it finer" in reason
-    assert "none with a .mivnav" in reason
-
-
-def test_the_dominant_charting_set_is_read_when_others_chart_a_few_cells(
-    tmp_path: Path,
-) -> None:
-    """One set charts the corridor with 159 fine cells, the others with 3 and 1. The
-    dominant set's artifact guides; the fine search still reads every cell."""
-    oc = _ocharts(
-        DK=[_cell(f"DK{i}", 12_000) for i in range(6)],
-        NOs=[_cell("NOs1", 3_500), _cell("NOs2", 50_000)],
-        NOw=[_cell("NOw1", 3_500)],
-    )
-    _built(tmp_path, "DK", "NOs", "NOw")
-    timings = routes.Timings()
-    path, set_id, sequence, reason = routes._mivnav_artifact_for_request(
-        oc, _A, _B, tmp_path, _CFG, timings
-    )
-    assert reason is None
-    assert set_id == "DK" and sequence == 1
-    assert path is not None and path.name.startswith("DK.")
-    detail = next(s.detail for s in timings.steps if s.label == routes._DOMINANT_SET_STEP)
-    assert "lacks NOs" in detail and "NOw" in detail, detail
-
-
-def test_without_the_dominant_sets_artifact_the_next_built_one_is_read(
-    tmp_path: Path,
-) -> None:
-    oc = _ocharts(
-        DK=[_cell(f"DK{i}", 12_000) for i in range(6)],
-        NOs=[_cell("NOs1", 3_500)],
-    )
-    _built(tmp_path, "NOs")
-    _, set_id, _, reason = _pick(oc, tmp_path)
-    assert reason is None and set_id == "NOs"
-
-
-def test_a_tie_in_fine_cells_goes_to_the_finest_scale(tmp_path: Path) -> None:
-    oc = _ocharts(
-        A=[_cell("A1", 22_000), _cell("A2", 22_000)],
-        B=[_cell("B1", 8_000), _cell("B2", 90_000)],
-    )
-    _built(tmp_path, "A", "B")
-    _, set_id, _, reason = _pick(oc, tmp_path)
-    assert reason is None and set_id == "B"
-
-
-def test_only_overview_cells_from_several_sets_refuses(tmp_path: Path) -> None:
-    oc = _ocharts(
-        NOs=[_cell("OC-47-0003A1", 1_500_000)],
-        NOw=[_cell("OC-47-0003A1", 1_500_000)],
-    )
-    path, _, _, reason = _pick(oc, tmp_path)
-    assert path is None
-    assert reason is not None and "none charts it finer" in reason
-
-
-def test_a_single_overview_only_set_is_still_used(tmp_path: Path) -> None:
-    oc = _ocharts(NOs=[_cell("OC-47-0003A1", 1_500_000)])
-    _, set_id, _, reason = _pick(oc, tmp_path)
-    assert reason is None and set_id == "NOs"
-
-
-# --- the /plan gate ---------------------------------------------------------
 
 
 def test_gate_queues_a_second_request_until_the_first_finishes() -> None:
@@ -282,7 +146,7 @@ def test_concurrent_plan_requests_run_one_at_a_time(monkeypatch, isolated_runtim
     peak = 0
     lock = threading.Lock()
 
-    def fake_plan(ocharts, a, b, draft_m, cfg, data_root, timings, collect_debug=False):
+    def fake_plan(ocharts, a, b, *_a, **_k):
         nonlocal running, peak
         with lock:
             running += 1
@@ -297,9 +161,9 @@ def test_concurrent_plan_requests_run_one_at_a_time(monkeypatch, isolated_runtim
             approximate_legs=[False],
         )
 
-    monkeypatch.setattr(routes, "_plan_via_mivnav", fake_plan)
+    monkeypatch.setattr(routes, "_plan_via_mesh", fake_plan)
     monkeypatch.setattr(
-        routes, "_STANDARD_GATE", routes._PlanGate(slots=1, max_waiting=4, wait_s=10.0)
+        routes, "_PLAN_GATE", routes._PlanGate(slots=1, max_waiting=4, wait_s=10.0)
     )
     app.dependency_overrides[get_ocharts] = lambda: SimpleNamespace(foreground=nullcontext)
     app.dependency_overrides[get_signalk] = lambda: None
@@ -325,36 +189,3 @@ def test_concurrent_plan_requests_run_one_at_a_time(monkeypatch, isolated_runtim
 
     assert statuses == [200, 200, 200]
     assert peak == 1
-
-
-def test_a_mesh_route_does_not_wait_for_the_standard_router(monkeypatch) -> None:
-    started, finish = threading.Event(), threading.Event()
-
-    def standard(*_a, **_k):
-        started.set()
-        assert finish.wait(10)
-        return "standard"
-
-    monkeypatch.setattr(routes, "_plan_via_mivnav", lambda *a, **k: standard() and _answer())
-    monkeypatch.setattr(routes, "_plan_via_mesh", lambda *a, **k: _answer())
-
-    def _answer():
-        spot = routes.LatLon(lat=55.0, lon=11.0)
-        return routes.PlanResponse(
-            waypoints=[spot, spot], distance_nm=0.0, warnings=[], approximate_legs=[False]
-        )
-
-    def plan(engine: str):
-        cfg = RoutingConfig(engine=engine)
-        p = Point(55.0, 11.0)
-        return routes._plan(None, p, p, 2.0, cfg, None, routes.Timings(), False)
-
-    slow = threading.Thread(target=plan, args=("mivnav",))
-    slow.start()
-    try:
-        assert started.wait(10)
-        plan("mesh")  # would hang here
-        assert slow.is_alive()
-    finally:
-        finish.set()
-        slow.join(10)

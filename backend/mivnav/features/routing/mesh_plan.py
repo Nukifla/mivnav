@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Planning with the mesh router (``RoutingConfig.engine == "mesh"``).
+"""Planning a route.
 
 The search runs on a precomputed triangle mesh of all charts installed, whoever made
 them (:mod:`.chart_map`, ``chartcore/src/routing/mesh``), opened from its sealed
 files under the policy of :mod:`.artifact_seal`. What it finds is only a proposal:
-:func:`plan_on_mesh` then checks every leg against the hard constraints the standard
-router obeys, built from the current cells of every installed set under the route
+:func:`plan_on_mesh` then checks every leg against what stops this boat on the current
+charts (``chartcore/src/routing/rules.rs``), built from the cells of every installed set under the route
 (read from the mesh files, which keep what can stop a boat; decoded where there is
 none). A leg that fails is fed back as a place to avoid and the search runs again. A
 route that still fails is never returned.
@@ -13,11 +13,8 @@ route that still fails is never returned.
 Where two ways that differ in kind (round Skagen, or through the Limfjord)
 are close, it gives both, best first, each checked the same way.
 
-It answers or says why not (:class:`MeshUnavailable`); the caller then plans
-with the standard router and passes the reason on as a warning. Reasons are:
-no usable mesh, an end where none is built, no way through, a
-CATZOC allowance (which grows hazards by survey quality; the mesh holds the
-charted outlines only), or legs that cannot be made legal.
+It answers or says why not (:class:`MeshUnavailable`): no usable mesh, an end where
+none is built, no way through, or legs that cannot be made legal.
 """
 
 from __future__ import annotations
@@ -80,7 +77,7 @@ PATCH_WORTH = 0.002
 
 
 class MeshUnavailable(Exception):
-    """The mesh router cannot answer; the text says why."""
+    """There is no route; the text says why."""
 
     #: There may be a way by squares of the map that were not opened.
     elsewhere = False
@@ -100,7 +97,7 @@ class NoWay:
     depth_max_m: float | None = None
 
 
-#: The kinds that no router can do anything about.
+#: The kinds where the boat would run aground.
 SHALLOW = ("end_shallow", "start_shallow")
 
 
@@ -326,8 +323,6 @@ def plan_on_mesh(
 
     ``live``: the route is being dragged about. Only the best way, and soon.
     ``sail``: by the wind; every tack is a waypoint, and checked like any leg."""
-    if cfg.artifact_catzoc_allowance_mode != "off":
-        raise MeshUnavailable("it does not support a survey-quality (CATZOC) allowance")
     progress = progress or Progress()
     boat = _boat(cfg, required_depth_m)
     global _last_checker
@@ -498,7 +493,7 @@ def _squares(
     if not files:
         if not all(here.is_charted(p) for p in points):
             raise MeshUnavailable("no installed chart covers both ends of this trip")
-        raise MeshUnavailable("its routing map is not built yet from the charts installed now")
+        raise MeshUnavailable("the routing map is not built yet from the charts installed now")
     return files, key
 
 

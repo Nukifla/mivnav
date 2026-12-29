@@ -1,6 +1,6 @@
 // Route test: a click-and-see probe for POST /api/routing/plan
 // (mivnav/features/routing), switched on in Settings → Diagnostics. It draws
-// whatever the router comes back with, plus its debug layer.
+// whatever the router comes back with.
 //
 // Deliberately not the route editor's "Go here": that commits to an actual
 // followed leg (SignalK publish, autopilot engagement). Nothing here is boat
@@ -32,18 +32,7 @@ export const ROUTE_TEST_MODE_ID = "routeTest";
  */
 function describeResult(r: PlanResult): string {
   if (planIsUnreachable(r)) {
-    const base = r.warnings.slice(0, -1).join(" ") || r.warnings[0]!;
-    // When the mivnav coarse stitch failed, `debugLegs` carries WHICH of
-    // the fine search's failure points fired on the rejected leg — the
-    // one thing the warning text cannot say. Surface it after the prose.
-    const reasons = [
-      ...new Set(
-        (r.debugLegs ?? [])
-          .map((leg) => leg.reason)
-          .filter((x): x is string => !!x && x !== "ok"),
-      ),
-    ];
-    return reasons.length ? `${base} [fine search: ${reasons.join(", ")}]` : base;
+    return r.warnings.slice(0, -1).join(" ") || r.warnings[0]!;
   }
   const bends = r.waypoints.length - 2;
   return bends > 0
@@ -83,11 +72,7 @@ export function createRouteTest(opts: { fetch?: PlanFetch } = {}): {
     setStatus("loading");
     setErrorMessage(null);
     try {
-      // `debug: true` always: this mode is the debugging layer. Every other
-      // caller of `planRoute` leaves it off, since the extra
-      // hazard-ring/corridor payload can be large (a single coastline ring can
-      // run to tens of thousands of points).
-      const r = await planRoute(a, b, undefined, opts.fetch, true);
+      const r = await planRoute(a, b, undefined, opts.fetch);
       setResult(r);
       setStatus("idle");
     } catch (e) {
@@ -115,7 +100,7 @@ export function createRouteTest(opts: { fetch?: PlanFetch } = {}): {
           scope: "device",
           control: { kind: "toggle" },
           label: "Route test tool",
-          help: "Show the \"Test route\" button — tap two points to probe the routing backend, with its debug overlay. For development.",
+          help: "Show the \"Test route\" button — tap two points to probe the routing backend. For development.",
           group: DIAGNOSTICS,
           order: 50,
           default: false,

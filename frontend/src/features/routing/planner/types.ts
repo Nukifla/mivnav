@@ -78,7 +78,7 @@ export interface NoWay {
 /** The leg arriving at `stops[i + 1]`. */
 export interface PlanLeg {
   readonly mode: LegMode;
-  /** `offline`: the router did not answer; the line is straight and unchecked. */
+  /** `offline`: no answer from the router; the line is straight and unchecked. */
   readonly state: "planning" | "ok" | "none" | "offline";
   /** At most two: the chosen way and one clearly different one. */
   readonly ways: readonly PlanWay[];
@@ -93,6 +93,8 @@ export interface PlanLeg {
   readonly reasons?: readonly CheckReason[];
   readonly sailed?: Sailed;
   readonly noWay?: NoWay;
+  /** Why it is `offline`, when the router said. */
+  readonly why?: string;
   /** Least charted depth at sea on this leg, once known. */
   readonly least?: { readonly m: number; readonly at: GeoPoint };
   /** Charted depth at the leg's end when it is less than the boat needs. */

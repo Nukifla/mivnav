@@ -1,28 +1,15 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Lateral-mark "correct side" preference: a route that passes a port-hand
-//! mark to starboard (or the reverse) gets a bounded penalty. Not a hazard:
-//! the danger a mark guards is in `routing::hazards` on its own account.
+//! Lateral and cardinal marks: which side of each one a boat belongs.
 //!
-//! [`build_buoyage_penalty`] covers pure lateral marks only (`CATLAM` 1/2),
-//! not preferred-channel marks (3/4), where either side is allowed.
-//!
-//! Which side is correct depends on the direction of travel, taken as the
-//! straight `from`→`to` bearing of the request. `CATLAM` gives the hand of a
-//! mark; without it the hand comes from `COLOUR` and the IALA region: red (3)
-//! is port in region A, green (4) in region B. The region comes from the
-//! cell's own `M_NSYS`, else from the caller's default.
-//!
-//! The penalty zone is a half-disc of `radius_m`: the disc around the mark cut
-//! by the half-plane on its wrong side. World Y grows southward, so "left of
-//! the direction of travel" is `cross(d, v) < 0`: facing east (`d = (1, 0)`),
-//! north is `v = (0, -1)` and the cross product is `-1`.
+//! `CATLAM` gives the hand of a lateral mark (1/2; preferred-channel marks,
+//! 3/4, have none). Without it the hand comes from `COLOUR` and the IALA
+//! region: red (3) is port in region A, green (4) in region B. The region
+//! comes from the cell's own `M_NSYS`, else from the caller's default.
 
 use crate::coords::WorldXy;
 use crate::model::{AttrValue, Cell, Feature, Geometry};
-use crate::routing::hazards::{finish_union, radius_world_units, HazardIndex};
-use geo::{BooleanOps, Buffer};
 
 /// The classes this module looks at: lateral marks, floating or rigid, plus
 /// the lowercase inland-ENC variants.
@@ -36,8 +23,7 @@ pub enum IalaRegion {
     B,
 }
 
-/// Which hand a pure lateral mark marks. `pub` for `mivnav::directional`,
-/// which reads it through [`lateral_marks`].
+/// Which hand a pure lateral mark marks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LateralSide {
     Port,
@@ -75,128 +61,11 @@ fn resolve_lateral_side(f: &Feature, region: IalaRegion) -> Option<LateralSide> 
     }
 }
 
-/// Every classifiable pure lateral mark in `cell`: its charted position and
-/// its hand ([`LateralSide`]), from `CATLAM`, else `COLOUR` against `region`.
-/// Marks that cannot be classified or have no point geometry are skipped.
-///
-/// Shared with `mivnav::directional`, so its hard rule and this module's soft
-/// penalty agree on which mark is on which hand.
-pub fn lateral_marks(cell: &Cell, region: IalaRegion) -> Vec<(WorldXy, LateralSide)> {
-    let mut out = Vec::new();
-    for f in &cell.features {
-        if !LATERAL_CLASSES.contains(&f.acronym.as_str()) {
-            continue;
-        }
-        let Some(Geometry::Point(p)) = &f.geometry else {
-            continue;
-        };
-        let Some(side) = resolve_lateral_side(f, region) else {
-            continue;
-        };
-        out.push((*p, side));
-    }
-    out
-}
-
-/// The "wrong side of a lateral mark" penalty union for `cell`, given the
-/// straight `from`→`to` bearing (see the module docs), `region` (the fallback
-/// without `CATLAM`), and `radius_m` (how far from a mark its penalty
-/// reaches).
-///
-/// `None` when `cell` charts no classifiable lateral mark near the route, or
-/// when `from == to` (no direction to judge a side against).
-pub fn build_buoyage_penalty(
-    cell: &Cell,
-    from: WorldXy,
-    to: WorldXy,
-    region: IalaRegion,
-    radius_m: f64,
-) -> Option<HazardIndex> {
-    let dx = to.x as f64 - from.x as f64;
-    let dy = to.y as f64 - from.y as f64;
-    let len = (dx * dx + dy * dy).sqrt();
-    if len < 1.0 {
-        return None;
-    }
-    let (dx, dy) = (dx / len, dy / len);
-
-    let mut polys: Vec<geo::Polygon<f64>> = Vec::new();
-    for f in &cell.features {
-        if !LATERAL_CLASSES.contains(&f.acronym.as_str()) {
-            continue;
-        }
-        let Some(Geometry::Point(p)) = &f.geometry else {
-            continue;
-        };
-        let Some(side) = resolve_lateral_side(f, region) else {
-            continue;
-        };
-
-        // cross(d, mark - from) < 0 => the mark is to the left (port side) of
-        // the direction of travel, because Y grows southward (module docs).
-        let cross = dx * (p.y as f64 - from.y as f64) - dy * (p.x as f64 - from.x as f64);
-        let on_left = cross < 0.0;
-        let correct = matches!(
-            (side, on_left),
-            (LateralSide::Port, true) | (LateralSide::Starboard, false)
-        );
-        if correct {
-            continue;
-        }
-
-        let r = radius_world_units(*p, radius_m);
-        if r <= 0.0 {
-            continue;
-        }
-        // The wrong-side half-plane's outward normal: a port mark is wrong on
-        // the right (`(-dy, dx)`), a starboard mark on the left (`(dy, -dx)`).
-        // Both are unit length.
-        let normal = if side == LateralSide::Port {
-            (-dy, dx)
-        } else {
-            (dy, -dx)
-        };
-        let disc = geo::Point::new(p.x as f64, p.y as f64).buffer(r);
-        let half_plane = geo::MultiPolygon::new(vec![wrong_side_quad(*p, (dx, dy), normal, r)]);
-        polys.extend(disc.intersection(&half_plane).0);
-    }
-    finish_union(polys)
-}
-
-/// A quad covering the half-plane on the `normal` side of the line through
-/// `center` in direction `along`: big enough (twice the disc radius `r`, plus
-/// a unit of slop) that intersecting it with the disc yields the half-disc on
-/// that side. `normal`/`along` must be unit vectors.
-fn wrong_side_quad(
-    center: WorldXy,
-    along: (f64, f64),
-    normal: (f64, f64),
-    r: f64,
-) -> geo::Polygon<f64> {
-    let big = r * 2.0 + 1.0;
-    let (cx, cy) = (center.x as f64, center.y as f64);
-    let corner = |along_dist: f64, normal_dist: f64| geo::Coord {
-        x: cx + along.0 * along_dist + normal.0 * normal_dist,
-        y: cy + along.1 * along_dist + normal.1 * normal_dist,
-    };
-    geo::Polygon::new(
-        geo::LineString::new(vec![
-            corner(-big, 0.0),
-            corner(big, 0.0),
-            corner(big, big),
-            corner(-big, big),
-            corner(-big, 0.0),
-        ]),
-        vec![],
-    )
-}
-
 /// Cardinal marks, floating or rigid (plus the inland-ENC lowercase
 /// variants, same as [`LATERAL_CLASSES`]).
 const CARDINAL_CLASSES: [&str; 4] = ["BOYCAR", "BCNCAR", "boycar", "bcncar"];
 
-/// What one buoy/beacon asks of a passing route, for
-/// `routing::artifact`'s side-of-mark cost. A lateral mark charted only by
+/// What one buoy/beacon asks of a passing route. A lateral mark charted only by
 /// colour in a cell with no `M_NSYS` stays unresolved (`Red`/`Green`)
 /// until query time supplies the configured region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -316,115 +185,44 @@ mod tests {
         }
     }
 
-    // A channel running due east along y=0, with a port mark (CATLAM=1) at
-    // (1000, -50), north of the line and so to the left when travelling east,
-    // and a starboard mark (CATLAM=2) at (1000, 50), to the right. Both on
-    // their correct side for eastbound travel.
-    #[test]
-    fn marks_on_their_textbook_side_get_no_penalty() {
-        let cell = cell_with(vec![
-            feature("BOYLAT", 1000, -50, &[("CATLAM", AttrValue::Int(1))]),
-            feature("BOYLAT", 1000, 50, &[("CATLAM", AttrValue::Int(2))]),
-        ]);
-        let from = WorldXy::new(0, 0);
-        let to = WorldXy::new(10_000, 0);
-        let idx = build_buoyage_penalty(&cell, from, to, IalaRegion::A, 200.0);
-        assert!(idx.is_none(), "{idx:?}");
+    fn kinds(attrs: &[(&str, AttrValue)]) -> Vec<MarkKind> {
+        let cell = cell_with(vec![feature("BOYLAT", 1000, 50, attrs)]);
+        buoy_marks(&cell).iter().map(|m| m.kind).collect()
     }
 
     #[test]
-    fn a_port_mark_kept_to_starboard_is_penalized() {
-        // Same port mark, but now on the right (south) of an eastbound line:
-        // wrong side.
-        let cell = cell_with(vec![feature(
-            "BOYLAT",
-            1000,
-            50,
-            &[("CATLAM", AttrValue::Int(1))],
-        )]);
-        let from = WorldXy::new(0, 0);
-        let to = WorldXy::new(10_000, 0);
-        let idx = build_buoyage_penalty(&cell, from, to, IalaRegion::A, 200.0);
-        assert!(idx.is_some());
+    fn catlam_gives_the_hand() {
+        for (code, side) in [(1, LateralSide::Port), (2, LateralSide::Starboard)] {
+            let found = kinds(&[("CATLAM", AttrValue::Int(code))]);
+            assert_eq!(found, [MarkKind::Lateral(side)]);
+        }
     }
 
     #[test]
-    fn reversing_the_leg_reverses_which_side_is_correct() {
-        // The exact same charted mark; only the direction of travel flips.
-        let mark = feature("BOYLAT", 1000, 50, &[("CATLAM", AttrValue::Int(1))]);
-        let a = WorldXy::new(0, 0);
-        let b = WorldXy::new(10_000, 0);
+    fn colour_gives_the_hand_by_region_when_catlam_is_absent() {
+        let red = ("COLOUR", AttrValue::StrList(vec!["3".into()]));
+        assert_eq!(kinds(std::slice::from_ref(&red)), [MarkKind::Red]);
+        let mark = BuoyMark {
+            at: WorldXy::new(0, 0),
+            kind: MarkKind::Red,
+        };
+        let side = |r| mark.lateral_side(r);
+        assert_eq!(side(Some(IalaRegion::A)), Some(LateralSide::Port));
+        assert_eq!(side(Some(IalaRegion::B)), Some(LateralSide::Starboard));
+        assert_eq!(side(None), None);
 
-        let eastbound =
-            build_buoyage_penalty(&cell_with(vec![mark.clone()]), a, b, IalaRegion::A, 200.0);
-        assert!(eastbound.is_some(), "wrong side heading east");
-
-        let westbound = build_buoyage_penalty(&cell_with(vec![mark]), b, a, IalaRegion::A, 200.0);
-        assert!(westbound.is_none(), "{westbound:?}");
+        // The chart's own region settles it.
+        let system = feature("M_NSYS", 0, 0, &[("MARSYS", AttrValue::Int(2))]);
+        let cell = cell_with(vec![system, feature("BOYLAT", 0, 0, &[red])]);
+        let found = buoy_marks(&cell);
+        assert_eq!(found[0].kind, MarkKind::Lateral(LateralSide::Starboard));
     }
 
     #[test]
-    fn colour_fallback_flips_with_region_when_catlam_is_absent() {
-        // Red (COLOUR=3), no CATLAM. Region A: red = port, so a mark north of
-        // an eastbound line gets no penalty. Region B: red = starboard, so the
-        // same mark is on its wrong side.
-        let mark = feature(
-            "BCNLAT",
-            1000,
-            -50,
-            &[("COLOUR", AttrValue::StrList(vec!["3".into()]))],
-        );
-        let from = WorldXy::new(0, 0);
-        let to = WorldXy::new(10_000, 0);
-
-        let region_a = build_buoyage_penalty(
-            &cell_with(vec![mark.clone()]),
-            from,
-            to,
-            IalaRegion::A,
-            200.0,
-        );
-        assert!(region_a.is_none(), "{region_a:?}");
-
-        let region_b =
-            build_buoyage_penalty(&cell_with(vec![mark]), from, to, IalaRegion::B, 200.0);
-        assert!(region_b.is_some());
-    }
-
-    #[test]
-    fn an_unclassifiable_mark_is_skipped_not_penalized() {
-        // No CATLAM, no COLOUR: nothing to classify against.
-        let cell = cell_with(vec![feature("BOYLAT", 1000, 50, &[])]);
-        let from = WorldXy::new(0, 0);
-        let to = WorldXy::new(10_000, 0);
-        assert!(build_buoyage_penalty(&cell, from, to, IalaRegion::A, 200.0).is_none());
-    }
-
-    #[test]
-    fn a_preferred_channel_catlam_is_out_of_scope() {
-        // CATLAM 3/4 (preferred-channel marks) are not classified by this
-        // module.
-        let cell = cell_with(vec![feature(
-            "BOYLAT",
-            1000,
-            50,
-            &[("CATLAM", AttrValue::Int(3))],
-        )]);
-        let from = WorldXy::new(0, 0);
-        let to = WorldXy::new(10_000, 0);
-        assert!(build_buoyage_penalty(&cell, from, to, IalaRegion::A, 200.0).is_none());
-    }
-
-    #[test]
-    fn no_direction_yields_no_penalty() {
-        let cell = cell_with(vec![feature(
-            "BOYLAT",
-            1000,
-            50,
-            &[("CATLAM", AttrValue::Int(1))],
-        )]);
-        let p = WorldXy::new(0, 0);
-        assert!(build_buoyage_penalty(&cell, p, p, IalaRegion::A, 200.0).is_none());
+    fn a_mark_that_says_no_side_is_skipped() {
+        assert!(kinds(&[]).is_empty());
+        // A preferred-channel mark: either side is allowed.
+        assert!(kinds(&[("CATLAM", AttrValue::Int(3))]).is_empty());
     }
 
     #[test]

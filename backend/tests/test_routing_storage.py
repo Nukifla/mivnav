@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """``GET /storage`` lists the precomputed ``.mivnav`` graphs (under
-``data_root/routing/mivnav``) as their own "Routing graphs" group, through the feature's
+``data_root/routing/mivnav``) as their own "Routing map" group, through the feature's
 ``cache_dirs``."""
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def test_routing_graphs_are_their_own_storage_group(sc, tmp_path: Path):
     _write(data / "routing" / "mivnav" / ".fnc-de.mivnav.tmp.1", 20_000)
 
     body = sc.get("/storage").json()
-    routing = next(g for g in body["groups"] if g["label"] == "Routing graphs")
+    routing = next(g for g in body["groups"] if g["label"] == "Routing map")
     assert routing["kind"] == "data"
     names = {i["name"] for i in routing["items"]}
     assert names == {"fnc-de.mivnav", ".fnc-de.mivnav.tmp.1 (unfinished build)"}

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 
 use super::{Mesh, Tri, NONE};
-use crate::routing::artifact::constraints::crop_polygon;
+use crate::routing::rules::crop_polygon;
 
 /// Side of a square, world units (~45 km at 56°N). A whole number of the
 /// grid cells patches are cut along.

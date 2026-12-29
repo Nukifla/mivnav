@@ -1,7 +1,7 @@
 // chartcore — chart decode and tiling core for mivnav
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! The mesh router: a second, selectable route engine.
+//! The mesh router: how routes are planned.
 //!
 //! Every charted outline (coast, depth areas, dangers,
 //! bridges, traffic lanes, …) becomes an edge of one constrained Delaunay
@@ -24,8 +24,8 @@
 //!    like a rubber band, by cost rather than by length ([`band`]); and
 //!    compares exactly where the network cannot tell ([`rivals`],
 //!    [`closer`], on the triangles themselves with [`search`]);
-//! 4. is checked, leg by leg, against the standard router's own hard
-//!    constraints built from the current charts ([`check`]), kept so that
+//! 4. is checked, leg by leg, by the rules of what stops a boat
+//!    ([`crate::routing::rules`]) on the current charts ([`check`]), kept so that
 //!    none has to be decoded ([`cells`]). A leg that
 //!    fails has its triangles banned and the search runs again; the caller
 //!    never returns a route that still fails.
@@ -70,7 +70,7 @@ mod trip;
 pub mod ways;
 pub mod weather;
 
-pub use build::{build_mesh, MeshStats};
+pub use build::{build_mesh, BuildProgress, MeshStats};
 pub use check::{LegCheck, Reason, RouteCheck, What};
 pub use extract::{extract, extract_square, MeshInput};
 pub use layer::{Layer, LayerParams, Weights};

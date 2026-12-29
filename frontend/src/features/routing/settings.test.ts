@@ -35,9 +35,8 @@ describe("the auto-router's settings in the assembled surface", () => {
     }
   });
 
-  test("the router comes first, then building its files, then its automatic switch", () => {
-    expect(reg.settingsFor("routing").slice(0, 3).map((s) => s.id)).toEqual([
-      "routing.engine",
+  test("the routing map comes first, then its automatic switch", () => {
+    expect(reg.settingsFor("routing").slice(0, 2).map((s) => s.id)).toEqual([
       "routing.mivnav_build",
       "routing.artifact_auto_build",
     ]);
@@ -63,10 +62,10 @@ describe("the routing config section", () => {
     }) as unknown as SettingsCtx;
 
   test("a setting reads config.routing, falling back to the default for an absent field", () => {
-    const catzoc = reg.byId("routing.artifact_catzoc_allowance_mode")!;
-    expect(catzoc.read!(ctxWith({ artifact_catzoc_allowance_mode: "half" }))).toBe("half");
-    expect(catzoc.read!(ctxWith({}))).toBe("off");
-    expect(catzoc.read!(ctxWith(undefined))).toBe("off");
+    const comfort = reg.byId("routing.sail_comfort")!;
+    expect(comfort.read!(ctxWith({ sail_comfort: "fast" }))).toBe("fast");
+    expect(comfort.read!(ctxWith({}))).toBe("balanced");
+    expect(comfort.read!(ctxWith(undefined))).toBe("balanced");
   });
 
   test("a setting writes a merge patch into config.routing", async () => {
@@ -75,46 +74,21 @@ describe("the routing config section", () => {
     expect(patches).toEqual([{ routing: { default_draft_m: 2.4 } }]);
   });
 
-  test("the router picker reads and writes `engine`, standard by default", async () => {
-    const engine = reg.byId("routing.engine")!;
-    expect(engine.read!(ctxWith(undefined))).toBe("mivnav");
-    expect(engine.read!(ctxWith({ engine: "mesh" }))).toBe("mesh");
-    expect(engine.read!(ctxWith({ engine: "raster" }))).toBe("mivnav");
-    patches.length = 0;
-    await engine.write!(ctxWith({}), "mesh");
-    expect(patches).toEqual([{ routing: { engine: "mesh" } }]);
-    expect(reg.byId("routing.algorithm")).toBeUndefined();
-  });
-
-  test("the mesh router greys out only what it does not read", () => {
-    const grey = (engine: string) =>
-      ROUTING_SETTINGS.filter((s) => s.disabledWhen?.(ctxWith({ engine }))).map(
-        (s) => s.id,
-      );
-    expect(grey("mivnav")).toEqual(ROUTING_SETTINGS.map((x) => x.id).filter((id) => id.startsWith("routing.sail_")));
-    expect(grey("mesh").sort()).toEqual([
-      "routing.cable_avoidance_weight",
-      "routing.fairway_preference_weight",
-      "routing.mivnav_beam_m",
-      "routing.mivnav_directional_rules",
-    ]);
-  });
-
   test("coercion: a junk or partial slice comes back whole and typed", () => {
     expect(coerceAutoroutingConfig(null)).toEqual(AUTOROUTING_DEFAULTS);
     const c = coerceAutoroutingConfig({
-      artifact_catzoc_allowance_mode: "nope",
+      sail_comfort: "nope",
       iala_region: "B",
       default_draft_m: "3",
       lateral_margin_m: 12,
-      algorithm: "raster",
+      engine: "mesh",
       beta_enabled: true,
     });
-    expect(c.artifact_catzoc_allowance_mode).toBe("off");
+    expect(c.sail_comfort).toBe("balanced");
     expect(c.iala_region).toBe("B");
     expect(c.default_draft_m).toBe(AUTOROUTING_DEFAULTS.default_draft_m);
     expect(c.lateral_margin_m).toBe(12);
-    expect("algorithm" in c).toBe(false);
+    expect("engine" in c).toBe(false);
     expect("beta_enabled" in c).toBe(false);
     expect(autoroutingConfig(undefined)).toEqual(AUTOROUTING_DEFAULTS);
   });

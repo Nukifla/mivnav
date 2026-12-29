@@ -14,9 +14,9 @@ use super::extract::says_something;
 use crate::coords::{Extent, WorldXy};
 use crate::mivnav::format::{ArtifactReader, FormatError, SectionEntry, SectionKind};
 use crate::model::{AttrValue, Cell, CellMeta, Feature, Geometry, PointZ, Polygon};
-use crate::routing::artifact::constraints::build_one_cell;
 use crate::routing::buoyage::buoy_marks;
-use crate::routing::{CatzocMode, ConstraintParams};
+use crate::routing::rules::build_one_cell;
+use crate::routing::ConstraintParams;
 
 /// A boat needing more water than this must be checked on the whole cells.
 pub const DEEPEST_M: f64 = 15.0;
@@ -37,14 +37,9 @@ const MARKS: [&str; 2] = ["M_COVR", "M_NSYS"];
 pub fn slim(cell: &Cell) -> Cell {
     let neediest = ConstraintParams {
         required_depth_m: DEEPEST_M,
-        avoid_depth_m: 0.0,
-        soft_prefer_depth_m: 0.0,
         required_air_draft_m: 1e6,
         lateral_margin_m: 0.0,
-        catzoc_mode: CatzocMode::Off,
         allow_restricted_entry: false,
-        build_charted_depth: false,
-        split_depth_band: true,
     };
     let keep = |f: &Feature| {
         let mut f = f.clone();
