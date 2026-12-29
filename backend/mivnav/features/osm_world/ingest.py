@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import tempfile
 import threading
@@ -255,6 +256,8 @@ class OsmWorldIngestRunner(IngestRunner[JobStatus]):
         root = self.store.root
         root.mkdir(parents=True, exist_ok=True)
         out = root / f"{target.set_id}.pmtiles"
+        # Not onto `out`: that one is being served, and must survive a failed download.
+        part = root / f"{target.set_id}.pmtiles.part"
 
         self._update(state=ST_BAKE)
         scope = f"{len(target.boxes)} box(es)" if target.boxes else "world"
@@ -269,7 +272,7 @@ class OsmWorldIngestRunner(IngestRunner[JobStatus]):
                 proc = self._run_extract(
                     cfg.pmtiles_binary,
                     url,
-                    out,
+                    part,
                     min_zoom=cfg.min_zoom,
                     max_zoom=cfg.max_zoom,
                     boxes=target.boxes,
@@ -291,9 +294,11 @@ class OsmWorldIngestRunner(IngestRunner[JobStatus]):
             if line:
                 self._log(line)
         if proc.returncode != 0:
+            part.unlink(missing_ok=True)
             tail = proc.stderr.strip()[-500:]
             raise OsmWorldIngestError(f"pmtiles extract failed (exit {proc.returncode}): {tail}")
 
+        os.replace(part, out)
         self._progress(1, 1)
         write_sidecar(
             root,

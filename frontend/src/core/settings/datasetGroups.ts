@@ -160,11 +160,11 @@ const DAY_S = 86400;
 
 /** Every bake of these downloads the whole region again, and the data rarely
  * changes: the sailor decides when. */
-const MANUAL_BY_DEFAULT = new Set(["satellite", "osm_world"]);
+const MANUAL_BY_DEFAULT = new Set(["satellite"]);
 
 /** The schedule a new dataset starts on: the provider's own automatic one
- * (notices: every 6 h), else automatic once a day — except the big ones
- * above. */
+ * (notices: every 6 h, the basemap: every 30 days), else automatic once a
+ * day — except the big ones above. */
 export function startSchedule(provider: ProviderCatalogEntry | undefined): {
   schedule: "manual" | "ttl";
   ttl_s: number | null;

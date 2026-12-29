@@ -13,8 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from mivnav.config.model import Config, Region
 from mivnav.feature import DataProvider, IngestSpec, Refresh
 from mivnav.ingest.runner import IngestRunner
+from mivnav.features.osm_world.config import BAKE_RETRY_S, DEFAULT_BAKE_TTL_S
 from mivnav.features.osm_world.ingest import OsmWorldIngestRunner
 from mivnav.features.osm_world.runtime import OsmWorldRuntime
+from mivnav.features.osm_world.sidecar import baked_boxes
 from mivnav.features.osm_world.store import OsmWorldStore
 
 
@@ -96,6 +98,10 @@ def osm_world_data_provider(config: Config, runtime: OsmWorldRuntime) -> DataPro
             out_dir_slice="osm_world",
             region="bbox",
             artifact="pmtiles",
+            schedule="ttl",
+            ttl_s=DEFAULT_BAKE_TTL_S,
+            retry_s=BAKE_RETRY_S,
+            baked_boxes=baked_boxes,
             params_model=OsmWorldDatasetParams,
             runner_factory=_osm_world_runner_factory,
             trigger=_osm_world_trigger,

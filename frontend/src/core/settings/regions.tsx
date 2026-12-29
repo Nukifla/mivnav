@@ -720,7 +720,8 @@ const RegionListSection: Component<{
           <p class="text-xs text-fg-2">
             Boat-wide areas of interest — shared by every dataset that bakes a region (POI,
             satellite imagery). A region can be one or more bounding boxes. All charts always
-            covers the charts you have installed; a new chart is included at a dataset's next update.
+            covers the charts you have installed; a new chart is included at a dataset's next update,
+            and an automatic basemap updates by itself within minutes.
           </p>
 
           <Show

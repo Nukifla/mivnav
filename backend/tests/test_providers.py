@@ -453,7 +453,7 @@ def test_resolve_dataset_region_matches_by_id():
     from mivnav.config.model import Region
     from mivnav.data.provider import resolve_dataset_region
 
-    solent = Region(id="solent", name="Solent")
+    solent = Region(id="solent", name="Solent", country="GB")
     dk = Region(id="denmark", name="Denmark", country="DK")
     assert resolve_dataset_region([solent, dk], "denmark") is dk
     assert resolve_dataset_region([solent, dk], None) is None
@@ -464,7 +464,7 @@ def test_resolve_dataset_region_unknown_id_raises():
     from mivnav.data.provider import UnknownDatasetRegion, resolve_dataset_region
 
     try:
-        resolve_dataset_region([Region(id="solent", name="Solent")], "nope")
+        resolve_dataset_region([Region(id="solent", name="Solent", country="GB")], "nope")
         raise AssertionError("expected UnknownDatasetRegion")
     except UnknownDatasetRegion:
         pass

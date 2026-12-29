@@ -87,6 +87,12 @@ class IngestSpec:
     retry_s: float | None = None
     #: Keeps its schedule while ``network.save_data`` is on.
     essential: bool = False
+    #: ``dataset dir -> the boxes its last finished bake covered``: ``()`` if none
+    #: finished, ``None`` if it didn't say. With it, a scheduled "All charts" dataset
+    #: is also baked when a chart outside those boxes is installed.
+    baked_boxes: "Callable[[Path], tuple[tuple[float, float, float, float], ...] | None] | None" = (
+        field(default=None, repr=False)
+    )
     params: dict = field(default_factory=dict)
     params_model: "type[BaseModel] | None" = field(default=None, repr=False)
     runner_factory: "Callable[[Path], IngestRunner] | None" = field(default=None, repr=False)

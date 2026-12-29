@@ -13,12 +13,14 @@ import logging
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
 from mivnav.config.base import dataset_dir
 from mivnav.config.dataset_layout import dataset_disk_stats
+from mivnav.config.model import ALL_CHARTS_REGION_ID
 from mivnav.data.provider import (
     DatasetProviderNotBakeable,
     NoChartsInstalled,
@@ -27,15 +29,20 @@ from mivnav.data.provider import (
     dataset_due,
     trigger_dataset_ingest,
 )
+from mivnav.data.regions import Box, covers
 
 if TYPE_CHECKING:
     from mivnav.api.deps import Runtime
     from mivnav.config.model import Config, DatasetConfig
+    from mivnav.feature import IngestSpec
 
 log = logging.getLogger(__name__)
 
 #: Not a config field: there is nothing here to tune.
-POLL_INTERVAL_S = 300.0
+POLL_INTERVAL_S = 60.0
+
+#: The first sweep: soon, so a new boat gets its world map at once, but not during startup.
+FIRST_WAIT_S = 5.0
 
 #: Generous headroom, not a measured worst case — a tick only starts a
 #: runner's background thread, it doesn't block for the bake.
@@ -62,6 +69,9 @@ class DatasetScheduler:
         #: dataset id -> monotonic time of last dispatch attempt. Never cleared on
         #: removal.
         self._last_attempt: dict[str, float] = {}
+        #: dataset id -> the chart boxes seen on the last sweep / last sent to bake.
+        self._seen_boxes: dict[str, tuple[Box, ...]] = {}
+        self._tried_boxes: dict[str, tuple[Box, ...]] = {}
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -88,8 +98,10 @@ class DatasetScheduler:
 
     def _run(self) -> None:
         # Wait first, then tick, so startup is not slowed by a sweep.
-        while not self._stop_event.wait(self._interval_s):
+        wait = min(FIRST_WAIT_S, self._interval_s)
+        while not self._stop_event.wait(wait):
             self.tick()
+            wait = self._interval_s
 
     # -- the sweep -------------------------------------------------------
 
@@ -107,24 +119,36 @@ class DatasetScheduler:
                 )
 
     def _maybe_dispatch(self, config: "Config", dataset: "DatasetConfig") -> None:
-        directory = dataset_dir(config.data_root, dataset.provider, dataset.id)
-        _, last_bake_at = dataset_disk_stats(directory)
-        if not dataset_due(dataset, last_bake_at, now=datetime.now(timezone.utc)):
-            return
-
+        if not dataset_due(dataset, None, now=datetime.now(timezone.utc)):
+            return  # never scheduled: spare the disk
         registry = self._runtime.provider_registry()
         provider = next((p for p in registry if p.id == dataset.provider), None)
         spec = provider.ingest if provider is not None else None
+        directory = dataset_dir(config.data_root, dataset.provider, dataset.id)
+        _, last_bake_at = dataset_disk_stats(directory)
+        new_boxes = self._uncovered_charts(dataset, spec, directory)
+        if new_boxes is not None and self._seen_boxes.get(dataset.id) != new_boxes:
+            # Charts are often installed several at a time: wait until a whole
+            # sweep has passed without another one.
+            self._seen_boxes[dataset.id] = new_boxes
+            return
+        if new_boxes is None and not dataset_due(
+            dataset, last_bake_at, now=datetime.now(timezone.utc)
+        ):
+            return
+
         if config.network.save_data and not (spec is not None and spec.essential):
             return  # stays due: baked once "Save data" is off, or by hand
 
-        # At most one attempt per ttl_s (or the source's shorter retry_s).
+        # At most one attempt per ttl_s (or the source's shorter retry_s), except for
+        # charts no attempt has included yet.
         floor = dataset.ttl_s or 0
         if spec is not None and spec.retry_s is not None:
             floor = min(floor, spec.retry_s)
         last_attempt = self._last_attempt.get(dataset.id)
         now_monotonic = time.monotonic()
-        if last_attempt is not None and (now_monotonic - last_attempt) < floor:
+        untried = new_boxes is not None and self._tried_boxes.get(dataset.id) != new_boxes
+        if not untried and last_attempt is not None and (now_monotonic - last_attempt) < floor:
             return
 
         runner = self._runtime.dataset_runner(dataset.id)
@@ -135,6 +159,8 @@ class DatasetScheduler:
             return  # already running; don't pile another trigger on top
 
         self._last_attempt[dataset.id] = now_monotonic
+        if new_boxes is not None:
+            self._tried_boxes[dataset.id] = new_boxes
         try:
             regions = self._runtime.dataset_regions(dataset)
             trigger_dataset_ingest(registry, regions, dataset, runner)
@@ -161,3 +187,17 @@ class DatasetScheduler:
             "last_bake_at=%r)",
             dataset.id, dataset.schedule, dataset.ttl_s, last_bake_at,
         )
+
+    def _uncovered_charts(
+        self, dataset: "DatasetConfig", spec: "IngestSpec | None", directory: Path
+    ) -> tuple[Box, ...] | None:
+        """The boxes of all installed charts, if some lie outside what an "All
+        charts" ``dataset`` last baked; ``None`` when nothing is missing."""
+        if dataset.region_id != ALL_CHARTS_REGION_ID or spec is None or spec.baked_boxes is None:
+            return None
+        region = self._runtime.all_charts_region()
+        baked = spec.baked_boxes(directory)
+        if region is None or baked is None:
+            return None
+        boxes = tuple(b.as_tuple() for b in region.bboxes)
+        return None if covers(baked, boxes) else boxes

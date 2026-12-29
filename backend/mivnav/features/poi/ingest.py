@@ -26,7 +26,7 @@ import chartcore
 import httpx
 from pydantic import BaseModel
 
-from mivnav.config.model import DEFAULT_REGION_ID, Region
+from mivnav.config.model import Region
 from mivnav.features.poi.config import PoiConfig
 from mivnav.geo import countries
 from mivnav.features.poi import overpass, overpass_resume
@@ -71,7 +71,7 @@ Feature = tuple[float, float, dict]
 def region_set_id(region: Region) -> str:
     """The on-disk set id (``<id>.pmtiles``/``<id>.json`` stem): a country
     region's ISO lower-cased (``DK`` -> ``dk``); a bbox region's
-    filesystem-safe name slug (``Solent`` -> ``solent``, empty -> ``custom``)."""
+    filesystem-safe name slug (``Kattegat`` -> ``kattegat``, empty -> ``custom``)."""
     iso = region.iso
     if iso is not None:
         return iso.lower()
@@ -297,7 +297,7 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
             timeout=httpx.Timeout(200.0, connect=30.0), follow_redirects=True
         )
         self._poi_config = poi_config or PoiConfig
-        self._regions = regions or (lambda: (Region(id=DEFAULT_REGION_ID),))
+        self._regions = regions or (lambda: ())
         # None-able so the runner stays constructible from a store alone
         # (search indexing then simply skipped).
         self._search_index = search_index
@@ -313,13 +313,6 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
         # (its own settings live in ``Config.plugins``). None-able like
         # ``search_index``.
         self._config = config
-
-    @property
-    def default_bbox(self) -> BBox:
-        """The bbox a bake uses when none is given — the first configured region, read
-        fresh from the current boat-wide regions list.
-        """
-        return self._regions()[0].bbox
 
     def ingest(
         self,
@@ -353,7 +346,10 @@ class PoiIngestRunner(IngestRunner[JobStatus]):
         if bbox is None and country is None:
             # The default region (may be a country or a bbox region); its own
             # name/id drive the set.
-            region = self._regions()[0]
+            regions = self._regions()
+            if not regions:
+                raise PoiIngestError("a POI bake needs a region")
+            region = regions[0]
             country = region.iso
             if country is None:
                 bbox = region.bbox

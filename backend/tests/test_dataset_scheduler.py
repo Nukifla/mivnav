@@ -37,7 +37,7 @@ def _set_datasets(runtime, datasets: list[dict]) -> None:
 
 
 def _poi_dataset(id_: str, **kw) -> dict:
-    # "solent" is the default region's `id`, not its `name` ("Solent").
+    # "solent": the region `isolated_runtime_at` declares.
     return {"id": id_, "provider": "poi", "name": id_, "region_id": "solent", **kw}
 
 

@@ -77,7 +77,7 @@ def test_duplicate_iso_features_are_merged() -> None:
 def test_region_country_variant_bbox_comes_from_data() -> None:
     from mivnav.config.model import Region
 
-    region = Region(id="dk", country="dk")  # lower-case accepted, normalised
+    region = Region(id="dk", name="Denmark", country="dk")  # lower-case accepted, normalised
     assert region.iso == "DK"
     assert region.bbox == countries.country_bbox("DK")
 
@@ -85,9 +85,9 @@ def test_region_country_variant_bbox_comes_from_data() -> None:
 def test_region_bbox_variant_unchanged() -> None:
     from mivnav.config.model import Region
 
-    region = Region(id="solent")  # Solent default, no country
+    region = Region(id="a", name="A", bboxes=[{"min_lon": 1, "min_lat": 2, "max_lon": 3, "max_lat": 4}])
     assert region.iso is None
-    assert region.bbox == (-1.65, 50.68, -1.05, 50.82)
+    assert region.bbox == (1, 2, 3, 4)
 
 
 def test_region_country_plus_explicit_bbox_takes_country() -> None:
@@ -95,7 +95,7 @@ def test_region_country_plus_explicit_bbox_takes_country() -> None:
     carries both (see `Region._country_xor_bbox`)."""
     from mivnav.config.model import Region
 
-    region = Region(id="dk", country="DK", min_lon=1.0, min_lat=2.0, max_lon=3.0, max_lat=4.0)
+    region = Region(id="dk", name="Denmark", country="DK", min_lon=1.0, min_lat=2.0, max_lon=3.0, max_lat=4.0)
     assert region.iso == "DK"
     assert region.bbox == countries.country_bbox("DK")
 
@@ -106,7 +106,7 @@ def test_region_bad_country_is_rejected() -> None:
     from mivnav.config.model import Region
 
     with pytest.raises(ValidationError):
-        Region(id="zz", country="ZZ")
+        Region(id="zz", name="Z", country="ZZ")
 
 
 def test_region_still_forbids_extra_fields() -> None:
@@ -115,7 +115,7 @@ def test_region_still_forbids_extra_fields() -> None:
     from mivnav.config.model import Region
 
     with pytest.raises(ValidationError):
-        Region(id="dk", country="DK", typo=1)
+        Region(id="dk", name="Denmark", country="DK", typo=1)
 
 
 # -- the Overpass area query builder ---------------------------------------

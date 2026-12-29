@@ -401,7 +401,7 @@ def test_an_old_config_with_name_only_regions_loads_and_gets_stable_ids(
     path = write_config(
         tmp_path,
         {
-            "regions": [{"name": "Solent"}, {"name": "Denmark", "country": "DK"}],
+            "regions": [{"name": "Solent", "country": "GB"}, {"name": "Denmark", "country": "DK"}],
             "datasets": [
                 {"id": "solent-poi", "provider": "poi", "name": "P", "region_id": "Solent"},
                 {"id": "dk-sat", "provider": "satellite", "name": "S", "region_id": "Denmark"},
@@ -631,3 +631,34 @@ def test_notices_on_the_old_30_min_default_move_to_6_h_once() -> None:
     # set back to 30 min afterwards: that is a choice, and sticks
     again = {**out, "datasets": [doc(1800.0)]}
     assert run_once(again) == again
+
+
+SOLENT_BOX = {"min_lon": -1.65, "min_lat": 50.68, "max_lon": -1.05, "max_lat": 50.82}
+#: As old versions stored it: the flat fields beside the box.
+OLD_SOLENT = {"id": "solent", "name": "Solent", "country": None, **SOLENT_BOX, "bboxes": [SOLENT_BOX]}
+
+
+def test_the_old_default_region_is_dropped_once() -> None:
+    dk = {"id": "dk", "name": "Denmark", "country": "DK", **SOLENT_BOX, "bboxes": []}
+    out = run_once({"regions": [OLD_SOLENT, dk]})
+    assert out["regions"] == [dk]
+    # made again by hand: it stays
+    again = {**out, "regions": [OLD_SOLENT]}
+    assert run_once(again) == again
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"regions": [OLD_SOLENT], "datasets": [{"id": "a", "region_id": "solent"}]},
+        {"regions": [{**OLD_SOLENT, "bboxes": [{**SOLENT_BOX, "max_lon": 0.0}]}]},
+    ],
+    ids=["used", "redrawn"],
+)
+def test_a_solent_region_somebody_uses_is_kept(raw: dict) -> None:
+    assert run_once(raw)["regions"] == raw["regions"]
+
+
+def test_a_config_with_only_the_old_default_region_loads_with_none(tmp_path: Path) -> None:
+    path = write_config(tmp_path, {"regions": [OLD_SOLENT]})
+    assert ConfigStore(path).get().regions == ()

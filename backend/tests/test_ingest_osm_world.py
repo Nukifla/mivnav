@@ -489,6 +489,7 @@ def _region(**kw):
             BBox(min_lon=b[0], min_lat=b[1], max_lon=b[2], max_lat=b[3]) for b in boxes
         )
     kw.setdefault("id", "r")
+    kw.setdefault("name", "R")
     return Region(**kw)
 
 

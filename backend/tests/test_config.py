@@ -227,11 +227,11 @@ def test_region_multi_bbox_round_trip(tmp_path: Path) -> None:
 
 def test_region_flat_fields_normalise_into_bboxes(tmp_path: Path) -> None:
     """A flat single box (min_lon/…), from an old `config.json` or client, normalises
-    into a one-entry `bboxes` in memory: `Region._country_xor_bbox` does it on every
+    into a one-entry `bboxes` in memory: `Region._fold_flat_box` does it on every
     load."""
     from mivnav.config.model import Region
 
-    region = Region(id="x", min_lon=1.0, min_lat=2.0, max_lon=3.0, max_lat=4.0)
+    region = Region(id="x", name="X", min_lon=1.0, min_lat=2.0, max_lon=3.0, max_lat=4.0)
     assert len(region.bboxes) == 1
     assert region.bboxes[0].as_tuple() == (1.0, 2.0, 3.0, 4.0)
     assert region.bbox == (1.0, 2.0, 3.0, 4.0)
@@ -257,7 +257,7 @@ def test_region_full_dump_round_trips_for_every_variant(region_kwargs: dict) -> 
     rely on `model_fields_set`."""
     from mivnav.config.model import Region
 
-    region = Region(id="x", **region_kwargs)
+    region = Region(id="x", name="X", **region_kwargs)
     dumped = region.model_dump(mode="json")
     reloaded = Region.model_validate(dumped)
     assert reloaded == region
@@ -290,15 +290,15 @@ def test_poi_config_defaults_are_the_ingest_module_defaults(tmp_path: Path) -> N
     assert poi.max_zoom == DEFAULT_POI_MAX_ZOOM == 14
 
 
-def test_config_regions_default_is_solent() -> None:
-    """The default is a single built-in Solent entry, so a bare `POST /ingest/poi` bakes
-    something sensible."""
-    from mivnav.config.model import Config
+def test_a_new_config_has_no_regions() -> None:
+    assert Config().regions == ()
 
-    regions = Config().regions
-    assert len(regions) == 1
-    assert regions[0].name == "Solent"
-    assert regions[0].bbox == (-1.65, 50.68, -1.05, 50.82)
+
+def test_a_region_needs_a_country_or_a_box() -> None:
+    from mivnav.config.model import Region
+
+    with pytest.raises(ValueError, match="country or at least one box"):
+        Region(id="x", name="X")
 
 
 def test_poi_config_rejects_unknown_key(tmp_path: Path) -> None:
@@ -311,7 +311,7 @@ def test_poi_config_rejects_unknown_key(tmp_path: Path) -> None:
     with pytest.raises(ValidationError):
         PoiConfig(bogus=1)  # type: ignore[call-arg]
     with pytest.raises(ValidationError):
-        Region(id="x", bogus=1)  # type: ignore[call-arg]
+        Region(id="x", name="X", country="DK", bogus=1)  # type: ignore[call-arg]
 
 
 def test_poi_config_rejects_bad_zoom(tmp_path: Path) -> None:
@@ -324,17 +324,14 @@ def test_poi_config_rejects_bad_zoom(tmp_path: Path) -> None:
         PoiConfig(min_zoom=14, max_zoom=6)
 
 
-def test_config_rejects_degenerate_or_empty_regions(tmp_path: Path) -> None:
-    """A degenerate region is rejected (min < max), and the top-level list must stay
-    non-empty."""
+def test_config_rejects_a_degenerate_region(tmp_path: Path) -> None:
+    """A degenerate region is rejected (min < max)."""
     from pydantic import ValidationError
 
-    from mivnav.config.model import Config, Region
+    from mivnav.config.model import Region
 
     with pytest.raises(ValidationError):
-        Region(id="x", min_lon=1.0, min_lat=0.0, max_lon=-1.0, max_lat=1.0)
-    with pytest.raises(ValidationError):
-        Config(regions=[])  # non-empty required
+        Region(id="x", name="X", min_lon=1.0, min_lat=0.0, max_lon=-1.0, max_lat=1.0)
 
 
 def test_a_config_lacking_the_serving_knobs_loads_with_defaults(tmp_path: Path) -> None:
@@ -640,7 +637,8 @@ def test_a_dataset_referencing_its_regions_id_is_valid() -> None:
     config = Config.model_validate(
         {
             "regions": [
-                {"id": "solent", "name": "Solent"},
+                {"id": "solent", "name": "Solent",
+                 "bboxes": [{"min_lon": -1.65, "min_lat": 50.68, "max_lon": -1.05, "max_lat": 50.82}]},
                 {"id": "denmark", "name": "Denmark", "country": "DK"},
             ],
             "datasets": [
@@ -685,7 +683,7 @@ def test_duplicate_region_ids_are_rejected() -> None:
     # A dataset's `region_id` means exactly one `id`, so ids must always be unique.
     with pytest.raises(ValueError, match="region ids must be unique"):
         Config.model_validate(
-            {"regions": [{"id": "dup", "name": "A"}, {"id": "dup", "name": "B", "min_lon": -1.5}]}
+            {"regions": [{"id": "dup", "name": "A", "country": "DK"}, {"id": "dup", "name": "B", "country": "SE"}]}
         )
 
 
@@ -694,8 +692,8 @@ def test_two_identically_named_regions_with_different_ids_are_both_referenceable
     config = Config.model_validate(
         {
             "regions": [
-                {"id": "dup-1", "name": "Dup"},
-                {"id": "dup-2", "name": "Dup", "min_lon": -1.5},
+                {"id": "dup-1", "name": "Dup", "country": "DK"},
+                {"id": "dup-2", "name": "Dup", "country": "SE"},
             ],
             "datasets": [
                 {"id": "a", "provider": "poi", "name": "A", "region_id": "dup-1"},
@@ -733,14 +731,18 @@ def test_data_root_defaults_and_round_trips(tmp_path: Path) -> None:
     assert reopened.data_root == custom
 
 
-def test_first_start_seeds_the_live_and_one_press_basemap(tmp_path: Path) -> None:
+def test_first_start_seeds_the_live_and_the_all_charts_basemap(tmp_path: Path) -> None:
     """A new boat's map works online from the first start (the live
-    whole-world cache) and is one press of Bake from offline-ready."""
+    whole-world cache), and offline once its charts' area has downloaded."""
     store = store_at(tmp_path)
     world = {d.id: d for d in store.get().datasets if d.provider == "osm_world"}
     live, bake = world["osm-world-live"], world["osm-world-all-charts"]
     assert (live.mode, live.region_id, live.enabled) == ("live-cache", None, True)
-    assert (bake.mode, bake.region_id, bake.schedule) == ("bake", "@all-charts", "manual")
+    assert (bake.mode, bake.region_id, bake.schedule) == ("bake", "@all-charts", "ttl")
+    assert bake.ttl_s == 30 * 86400
+    world_map = world["osm-world-overview"]
+    assert (world_map.region_id, world_map.schedule) == (None, "ttl")
+    assert world_map.params == {"max_zoom": 6}
     # only a NEW config: a boat that has one keeps the basemap it chose
     store.patch({"datasets": []})
     assert ConfigStore(store.path).get().datasets == ()

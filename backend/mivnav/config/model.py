@@ -67,7 +67,7 @@ CONFIG_VERSION = 1
 
 #: One-off value migrations (``config.migrate.run_once``), recorded in
 #: ``migrations_done`` so a value the sailor sets back afterwards sticks.
-ONCE_MIGRATIONS: tuple[str, ...] = ("notices-6h",)
+ONCE_MIGRATIONS: tuple[str, ...] = ("notices-6h", "no-solent")
 
 # Placeholder for a secret when serialising without the reveal context.
 # Never a real value; see `redacted()` for what the API returns.
@@ -127,11 +127,6 @@ def default_layouts_path() -> Path:
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
-#: The id of the one built-in default region (name "Solent"). Named once so
-#: `Config.regions`' default factory and `PoiIngestRunner`'s no-config
-#: fallback can't drift apart on the literal.
-DEFAULT_REGION_ID = "solent"
-
 #: The built-in "All charts" region (:mod:`mivnav.data.regions`): computed from
 #: the installed charts, never stored in `Config.regions`. The "@" makes it an
 #: id `_SAFE_ID_RE` rejects, so no stored region can ever collide with it.
@@ -176,20 +171,26 @@ class Region(Frozen):
 
     # No default: it would be wrong for any region other than the one it names.
     id: str = Field(min_length=1)
-    name: str = Field(default="Solent", min_length=1)
+    name: str = Field(min_length=1)
     # ISO 3166-1 alpha-2 country code. Set → country variant; None → bbox
     # variant. Normalised to uppercase; validated against the bundled data.
     country: str | None = None
-    # The old single-box representation, kept so old configs load. Meaningless once
-    # `bboxes` holds more than one entry.
-    min_lon: float = Field(default=-1.65, ge=-180, le=180)
-    min_lat: float = Field(default=50.68, ge=-90, le=90)
-    max_lon: float = Field(default=-1.05, ge=-180, le=180)
-    max_lat: float = Field(default=50.82, ge=-90, le=90)
-    # The current representation. Populated from the flat fields above by
-    # `_country_xor_bbox` when left empty, so it is never empty for a non-country
-    # region once validation has run.
+    # Never empty for a non-country region.
     bboxes: tuple[BBox, ...] = Field(default_factory=tuple)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fold_flat_box(cls, data: object) -> object:
+        """Fold the old single-box shape (``min_lon``/... on the region itself) into
+        ``bboxes``. Old configs carry those fields beside a country or ``bboxes``
+        too, where they mean nothing and are dropped."""
+        if not isinstance(data, dict) or not any(k in data for k in BBox.model_fields):
+            return data
+        flat = {k: data[k] for k in BBox.model_fields if k in data}
+        data = {k: v for k, v in data.items() if k not in flat}
+        if data.get("country") is None and not data.get("bboxes"):
+            data["bboxes"] = [flat]
+        return data
 
     @field_validator("id")
     @classmethod
@@ -208,30 +209,12 @@ class Region(Frozen):
 
     @model_validator(mode="after")
     def _country_xor_bbox(self) -> "Region":
-        """Arbitrate the three representations by value, never by which fields the
-        caller set: a stored region always carries all of them, so
-        `model_fields_set` does not survive a round trip. Country wins, else
-        non-empty `bboxes`, else the flat fields.
-        """
+        """Country wins over ``bboxes``; one of them must be there."""
         if self.country is not None:
             if not countries.is_country(self.country):
                 raise ValueError(f"unknown country code {self.country!r}")
-            return self
-        if self.bboxes:
-            return self
-        # The old single-box shape: validate the flat fields, then normalise into
-        # `bboxes` so readers never see two representations.
-        if not self.min_lon < self.max_lon:
-            raise ValueError("need min_lon < max_lon")
-        if not self.min_lat < self.max_lat:
-            raise ValueError("need min_lat < max_lat")
-        box = BBox(
-            min_lon=self.min_lon,
-            min_lat=self.min_lat,
-            max_lon=self.max_lon,
-            max_lat=self.max_lat,
-        )
-        object.__setattr__(self, "bboxes", (box,))
+        elif not self.bboxes:
+            raise ValueError("a region needs a country or at least one box")
         return self
 
     @property
@@ -311,7 +294,7 @@ def first_start_datasets() -> tuple[DatasetConfig, ...]:
     ``Config.datasets``' default: a ``Config()`` built in code stays empty.
 
     Notices to mariners, because safety data should work out of the box, and the
-    basemap: the live whole-world cache plus an unbaked "All charts" bake
+    basemap: the live whole-world cache, a coarse world map and an "All charts" bake
     (:func:`default_osm_world_datasets`).
     """
     return tuple(
@@ -576,10 +559,8 @@ class Config(Frozen):
     # it doesn't tear down and re-dial the boat's SignalKService.
     signalk_client_id: str = ""
     # Boat-wide named areas of interest (see :class:`Region`), shared by every bake
-    # picker. Non-empty so there is always a default.
-    regions: tuple[Region, ...] = Field(
-        default_factory=lambda: (Region(id=DEFAULT_REGION_ID),), min_length=1
-    )
+    # picker. Empty on a new boat: "All charts" is always there to pick.
+    regions: tuple[Region, ...] = Field(default_factory=tuple)
     # Declared offline datasets (see :class:`DatasetConfig`). Empty by default:
     # baked sets on disk are served whether or not they are declared.
     datasets: tuple[DatasetConfig, ...] = Field(default_factory=tuple)

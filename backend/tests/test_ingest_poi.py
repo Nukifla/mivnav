@@ -168,16 +168,12 @@ def test_baked_set_is_served_through_the_catalog(ingest_client):
     assert layers == {"pois"}
 
 
-def test_default_bbox_when_body_omitted(ingest_client):
-    _, poi_dir, runner = ingest_client
-    runner.ingest()
-    status = _wait_done(runner)
-    assert status["state"] == "done"
-    # The first configured region is the default bbox region named "Solent";
-    # an omitted bbox/country bakes it to its own per-region set (slug of the
-    # name).
-    assert (poi_dir / "solent.pmtiles").is_file()
-    assert (poi_dir / "solent.json").is_file()
+def test_a_bake_with_no_area_and_no_regions_is_refused(ingest_client):
+    from mivnav.features.poi.ingest import PoiIngestError
+
+    _, _, runner = ingest_client
+    with pytest.raises(PoiIngestError, match="needs a region"):
+        runner.ingest()
 
 
 def test_bake_uses_config_provided_url_and_zooms(tmp_path: Path, monkeypatch):
@@ -218,7 +214,6 @@ def test_bake_uses_config_provided_url_and_zooms(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(chartcore, "build_pmtiles", fake_build)
 
     # Omitted bbox → the first configured region.
-    assert runner.default_bbox == (1.0, 2.0, 3.0, 4.0)
     runner.ingest()
     for _ in range(500):
         if runner.status()["state"] in ("done", "error"):
@@ -539,7 +534,7 @@ def region_client(tmp_path: Path, monkeypatch, isolated_runtime):
     poi_dir = tmp_path / "poi"
     poi_dir.mkdir()
     store = PoiStore(poi_dir, rescan_interval=0)
-    state = {"cfg": PoiConfig(osm_imports=True), "regions": (Region(id="solent"),), "elements": [_DK_COASTAL]}
+    state = {"cfg": PoiConfig(osm_imports=True), "regions": (), "elements": [_DK_COASTAL]}
     runner = PoiIngestRunner(
         store, poi_config=lambda: state["cfg"], regions=lambda: state["regions"]
     )

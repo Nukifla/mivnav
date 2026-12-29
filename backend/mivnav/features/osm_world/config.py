@@ -57,21 +57,37 @@ DEFAULT_OSM_WORLD_PLACE_INDEX_TILE_BUDGET = 16384
 DEFAULT_OSM_WORLD_LIVE_REFRESH_S = 24 * 60 * 60
 
 #: The basemap a brand-new install starts with (``first_start_datasets``): the live
-#: whole-world cache, so the map works online at once, and an unbaked "All charts"
-#: bake, so going offline is one press of Bake.
+#: whole-world cache, so the map works online at once, and an "All charts" bake, which
+#: downloads by itself once charts are installed, so it works offline too. Everywhere
+#: else, a coarse map of the whole world is downloaded at first start.
 DEFAULT_LIVE_DATASET_ID = "osm-world-live"
+DEFAULT_OVERVIEW_DATASET_ID = "osm-world-overview"
 DEFAULT_BAKE_DATASET_ID = "osm-world-all-charts"
+
+
+#: How often a scheduled basemap is downloaded again (~92 MB for Denmark). A new
+#: chart area doesn't wait for it (``IngestSpec.baked_boxes``).
+DEFAULT_BAKE_TTL_S = 30 * 24 * 60 * 60.0
+#: After a failed download.
+BAKE_RETRY_S = 10 * 60.0
+
+#: ~45 MB: every coastline and the big towns.
+OVERVIEW_MAX_ZOOM = 6
+OVERVIEW_TTL_S = 180 * 24 * 60 * 60.0
 
 
 def default_osm_world_datasets() -> tuple[dict, ...]:
     """The first-start basemap datasets, as ``DatasetConfig`` documents."""
-    common = {"provider": "osm_world", "implementation": None, "schedule": "manual",
-              "ttl_s": None, "params": {}, "enabled": True}
+    common = {"provider": "osm_world", "implementation": None, "enabled": True}
     return (
         {**common, "id": DEFAULT_LIVE_DATASET_ID, "name": "OSM world basemap - Live, whole world",
-         "region_id": None, "mode": "live-cache"},
+         "region_id": None, "mode": "live-cache", "schedule": "manual", "ttl_s": None, "params": {}},
+        {**common, "id": DEFAULT_OVERVIEW_DATASET_ID,
+         "name": "OSM world basemap - Whole world, coarse", "region_id": None, "mode": "bake",
+         "schedule": "ttl", "ttl_s": OVERVIEW_TTL_S, "params": {"max_zoom": OVERVIEW_MAX_ZOOM}},
         {**common, "id": DEFAULT_BAKE_DATASET_ID, "name": "OSM world basemap - All charts",
-         "region_id": "@all-charts", "mode": "bake"},
+         "region_id": "@all-charts", "mode": "bake", "schedule": "ttl",
+         "ttl_s": DEFAULT_BAKE_TTL_S, "params": {}},
     )
 
 

@@ -175,11 +175,25 @@ def _absorb_built_in_plugins(raw: Mapping[str, Any]) -> dict[str, Any]:
 _OLD_NOTICES_TTL_S = 1800.0
 
 
+_OLD_DEFAULT_BOX = {"min_lon": -1.65, "min_lat": 50.68, "max_lon": -1.05, "max_lat": 50.82}
+
+
+def _is_old_default_region(region: Any) -> bool:
+    """Whether ``region`` is the "Solent" one old configs started with, untouched."""
+    if not isinstance(region, Mapping) or region.get("id") != "solent" or region.get("country"):
+        return False
+    boxes = region.get("bboxes") or [{k: region.get(k) for k in _OLD_DEFAULT_BOX}]
+    return boxes == [_OLD_DEFAULT_BOX]
+
+
 def run_once(raw: Mapping[str, Any]) -> dict[str, Any]:
     """Apply each :data:`ONCE_MIGRATIONS` entry this config has not had yet.
 
     ``notices-6h``: a notices dataset still on the old 30 min default moves
-    to the new one; any other interval was chosen and is left alone."""
+    to the new one; any other interval was chosen and is left alone.
+
+    ``no-solent``: every config used to start with a "Solent" region; it goes
+    unless a dataset uses it or its box was changed."""
     out = dict(raw)
     done = out.get("migrations_done") or []
     if not isinstance(done, list | tuple):
@@ -197,6 +211,12 @@ def run_once(raw: Mapping[str, Any]) -> dict[str, Any]:
             else d
             for d in datasets
         ]
+    regions = out.get("regions")
+    if "no-solent" in pending and isinstance(regions, list):
+        used = {
+            d.get("region_id") for d in out.get("datasets") or [] if isinstance(d, Mapping)
+        }
+        out["regions"] = [r for r in regions if "solent" in used or not _is_old_default_region(r)]
     out["migrations_done"] = [*done, *pending]
     return out
 

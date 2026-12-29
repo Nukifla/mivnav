@@ -27,8 +27,9 @@ with nothing to install on those devices. It keeps working without internet.
 - Vector charts (S-57/ENC) with S-52 symbols: buoys, beacons, sector lights,
   soundings, depth areas and a safety contour for your draught.
 - Day, dusk, night and satellite themes, plus a theme editor.
-- OpenStreetMap basemap and satellite imagery. Download the regions you sail
-  in to use them offline.
+- OpenStreetMap basemap of the whole world, downloaded by itself for the area
+  of your charts (and coarsely for the rest) so it works offline. Satellite imagery, for the regions you
+  choose.
 
 **Navigation**
 
@@ -153,8 +154,9 @@ Do the downloads before you leave the harbour. Everything here is under
    - **Browse catalogues** lists the official US and European inland charts.
    - **Sign in** installs the o-charts sets you have bought. Registering the
      Pi uses one of the licence's device slots.
-3. **Download a basemap**: under **Server settings** → **Datasets**, draw the
-   area you sail in as a region, then choose what to download for it.
+   The basemap for your charts downloads by itself a few minutes later.
+3. **Add more maps** if you like: under **Server settings** → **Datasets**, add
+   satellite imagery or places, for all your charts or a region you draw.
 4. **Set up each screen**: palette, text size and safety contour are under
    **This device**. The alarms are shared by the whole boat, under **Server
    settings** → **Alarms**.

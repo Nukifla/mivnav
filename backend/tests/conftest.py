@@ -94,6 +94,16 @@ def isolated_runtime_at(root: Path, features=None):
             # first `/notices/status` request would fetch the real Niord feed. Notice
             # tests declare their own against a MockTransport (tests/fake_niord.py).
             "datasets": [],
+            # A region for the dataset tests to bake.
+            "regions": [
+                {
+                    "id": "solent",
+                    "name": "Solent",
+                    "bboxes": [
+                        {"min_lon": -1.65, "min_lat": 50.68, "max_lon": -1.05, "max_lat": 50.82}
+                    ],
+                }
+            ],
         }
     )
     return Runtime(

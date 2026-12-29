@@ -14,6 +14,9 @@ from mivnav.api.deps import get_runtime
 from mivnav.config.model import ALL_CHARTS_REGION_ID, Region
 from mivnav.data.regions import all_charts_region, chart_boxes
 from mivnav.data.scheduler import DatasetScheduler
+from mivnav.features.osm_world.config import DEFAULT_BAKE_DATASET_ID, default_osm_world_datasets
+from mivnav.features.osm_world.ingest import OsmWorldIngestRunner, region_boxes
+from mivnav.features.osm_world.sidecar import write_sidecar
 from mivnav.features.poi.ingest import PoiIngestRunner
 from mivnav.features.satellite.ingest import tile_range, total_tile_count, zoom_runs
 from tests.conftest import isolated_runtime_at
@@ -75,8 +78,8 @@ def test_no_charts_is_no_region_rather_than_the_default_one():
 
 
 def test_the_reserved_id_cannot_be_a_stored_region():
-    with pytest.raises(ValueError):
-        Region(id=ALL_CHARTS_REGION_ID)
+    with pytest.raises(ValueError, match="invalid region id"):
+        Region(id=ALL_CHARTS_REGION_ID, name="X", country="DK")
 
 
 def test_regions_lists_all_charts_first_even_with_no_charts(runtime, dc, charts):
@@ -142,3 +145,74 @@ def test_overpass_fetches_each_box_not_the_enclosing_one(tmp_path, monkeypatch):
     target = SimpleNamespace(set_id="a")
     runner._fetch_bbox_tiled((DK, CARIB), ("http://x",), target)
     assert fetched == [*overpass.split_bbox(DK), *overpass.split_bbox(CARIB)]
+
+
+@pytest.fixture
+def basemap(runtime, charts, monkeypatch):
+    """A scheduler over a new boat's basemap datasets, and the boxes of each bake it
+    starts. ``finish()`` writes what a finished bake leaves on disk."""
+    baked: list = []
+    monkeypatch.setattr(
+        OsmWorldIngestRunner, "ingest", lambda self, **kw: baked.append(region_boxes(kw["region"]))
+    )
+    runtime.patch_config(
+        {"datasets": [d for d in default_osm_world_datasets() if d["id"] == DEFAULT_BAKE_DATASET_ID]}
+    )
+
+    def finish():
+        directory = runtime.config.get().data_root / "osm_world" / DEFAULT_BAKE_DATASET_ID
+        directory.mkdir(parents=True, exist_ok=True)
+        write_sidecar(
+            directory, directory.name, name="A", source_url="x", max_zoom=12, boxes=baked[-1]
+        )
+
+    return SimpleNamespace(scheduler=DatasetScheduler(runtime), baked=baked, finish=finish)
+
+
+def test_the_basemap_downloads_by_itself_for_each_new_chart_area(charts, basemap):
+    basemap.scheduler.tick()
+    assert basemap.baked == []  # no charts yet
+    charts.append(DK)
+    basemap.scheduler.tick()
+    charts.append(CARIB)  # still installing: wait for the last one
+    basemap.scheduler.tick()
+    assert basemap.baked == []
+    basemap.scheduler.tick()
+    assert basemap.baked == [(DK, CARIB)]
+    basemap.finish()
+    charts.append((10.0, 55.0, 11.0, 56.0))  # inside DK
+    charts.remove(CARIB)
+    for _ in range(3):
+        basemap.scheduler.tick()
+    assert len(basemap.baked) == 1  # nothing missing
+    charts.append((20.0, 55.0, 22.0, 57.0))
+    basemap.scheduler.tick()
+    basemap.scheduler.tick()
+    assert basemap.baked[1:] == [(DK, (20.0, 55.0, 22.0, 57.0))]
+
+
+def test_a_failed_basemap_download_is_not_repeated_on_every_sweep(charts, basemap):
+    charts.append(DK)
+    for _ in range(4):  # never finishes
+        basemap.scheduler.tick()
+    assert len(basemap.baked) == 1
+    charts.append(CARIB)  # a new area doesn't wait out the retry
+    basemap.scheduler.tick()
+    basemap.scheduler.tick()
+    assert len(basemap.baked) == 2
+
+
+def test_the_coarse_world_map_downloads_without_any_charts(runtime, monkeypatch):
+    started = []
+    monkeypatch.setattr(OsmWorldIngestRunner, "ingest", lambda self, **kw: started.append(kw))
+    runtime.patch_config({"datasets": list(default_osm_world_datasets())})
+    DatasetScheduler(runtime).tick()
+    assert started == [{"min_zoom": None, "max_zoom": 6, "region": None}]
+
+
+def test_saving_data_holds_back_the_basemap(runtime, charts, basemap):
+    runtime.patch_config({"network": {"save_data": True}})
+    charts.append(DK)
+    for _ in range(3):
+        basemap.scheduler.tick()
+    assert basemap.baked == []

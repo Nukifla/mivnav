@@ -36,9 +36,27 @@ def chart_boxes(bounds: Iterable[Sequence[float]]) -> tuple[Box, ...]:
     )
 
 
+#: Degrees a chart may stick out of the baked area before that counts as a new area:
+#: a chart update often moves a set's edge a little.
+EDGE_SLACK = 0.05
+
+
+def covers(baked: Sequence[Box], wanted: Iterable[Box]) -> bool:
+    """Whether each ``wanted`` box lies inside one of ``baked``."""
+    return all(
+        any(
+            b[0] - EDGE_SLACK <= w[0]
+            and b[1] - EDGE_SLACK <= w[1]
+            and b[2] + EDGE_SLACK >= w[2]
+            and b[3] + EDGE_SLACK >= w[3]
+            for b in baked
+        )
+        for w in wanted
+    )
+
+
 def all_charts_region(bounds: Iterable[Sequence[float]]) -> Region | None:
-    """The "All charts" region over ``bounds``, or ``None`` with no charts (a
-    ``Region`` with no boxes would silently become the default Solent one)."""
+    """The "All charts" region over ``bounds``, or ``None`` with no charts."""
     boxes = chart_boxes(bounds)
     if not boxes:
         return None
