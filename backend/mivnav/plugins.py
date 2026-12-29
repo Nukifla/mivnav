@@ -19,8 +19,6 @@ plugin's modules may import any part of mivnav without an import cycle):
 - ``migrate_config`` — a load-time rewrite of the raw config document (e.g.
   to move the plugin's old keys into ``plugins.<id>``), run before
   validation.
-- ``dataset_providers`` — ids of the dataset providers its features add
-  (a ``DatasetConfig.provider`` may name one).
 
 A plugin's own settings live in ``Config.plugins[<id>]`` — an opaque object
 the plugin validates itself.
@@ -56,6 +54,10 @@ PLUGINS_DIR = Path(__file__).resolve().parents[2] / "plugins"
 
 MODULE_PREFIX = "mivnav_plugin_"
 
+#: Plugins that became part of mivnav, ``plugin id -> config section``
+#: (``mivnav.config.migrate``). A copy still lying in :data:`PLUGINS_DIR` is skipped.
+BUILT_IN: dict[str, str] = {"autorouting": "routing", "weather": "weather"}
+
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
@@ -72,8 +74,6 @@ class Plugin:
     poi_sources: Callable[[], Sequence[Any]] = field(default=lambda: ())
     #: Raw config document -> migrated copy; must be pure and idempotent.
     migrate_config: Callable[[dict[str, Any]], dict[str, Any]] | None = None
-    #: Dataset provider ids its features register.
-    dataset_providers: tuple[str, ...] = ()
 
     @property
     def title(self) -> str:
@@ -106,6 +106,9 @@ def _load_one(directory: Path) -> Plugin | None:
     package = directory / "backend"
     init = package / "__init__.py"
     if not init.is_file():
+        return None
+    if directory.name in BUILT_IN:
+        log.warning("plugin %s is part of mivnav now: its folder can be removed", directory)
         return None
     name = _module_name(directory.name)
     if not _NAME_RE.match(name[len(MODULE_PREFIX):]):
@@ -191,11 +194,6 @@ def feature_owner(feature_id: str) -> str | None:
 def feature_enabled(feature_id: str) -> bool:
     owner = feature_owner(feature_id)
     return owner is None or is_enabled(owner)
-
-
-def plugin_dataset_providers() -> tuple[str, ...]:
-    """Dataset provider ids every installed plugin adds."""
-    return tuple(d for p in plugins() for d in p.dataset_providers)
 
 
 def migrate_config(raw: Mapping[str, Any]) -> dict[str, Any]:

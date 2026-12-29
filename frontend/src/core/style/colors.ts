@@ -473,3 +473,75 @@ export const FIELD_GOAL_RGB: [number, number, number] = [217, 70, 239];
 export const FIELD_START_HEX = "#38bdf8";
 export const FIELD_GOAL_HEX = "#d946ef";
 export const FIELD_ENDPOINT_STROKE = "#ffffff";
+
+/** Eight steps, calm to extreme: strong and dark by day, light by night. */
+export type WeatherColors = readonly (readonly [day: string, night: string])[];
+
+/** What the weather view colours the chart by (features/weather/fields.ts has
+ * the value of each step). Wind and gusts share theirs, by the Beaufort scale. */
+export const WEATHER_COLORS = {
+  wind: [
+    ["#6b7f99", "#5f6f80"],
+    ["#1f7fb8", "#5aa7d6"],
+    ["#0f8a5f", "#58c794"],
+    ["#b88700", "#e3c04a"],
+    ["#e0620d", "#f0924a"],
+    ["#cc1f2f", "#f0606a"],
+    ["#8f1fa8", "#d078e6"],
+    ["#4a1070", "#f0c8ff"],
+  ],
+  waves: [
+    ["#6b7f99", "#5f6f80"],
+    ["#1f7fb8", "#5aa7d6"],
+    ["#0f8a5f", "#58c794"],
+    ["#b88700", "#e3c04a"],
+    ["#e0620d", "#f0924a"],
+    ["#cc1f2f", "#f0606a"],
+    ["#8f1fa8", "#d078e6"],
+    ["#4a1070", "#f0c8ff"],
+  ],
+  rain: [
+    ["#7d8794", "#66707c"],
+    ["#5b93b8", "#6f9fc0"],
+    ["#2f82c4", "#5ab0ea"],
+    ["#1a5fc0", "#6d9cff"],
+    ["#3b3fb5", "#9a94ff"],
+    ["#7a2bb0", "#c98aff"],
+    ["#b01f8a", "#ff86d6"],
+    ["#7a0f3c", "#ffc0d8"],
+  ],
+  visibility: [
+    ["#6a1090", "#f0a0ff"],
+    ["#b01f6a", "#ff86b8"],
+    ["#cc1f2f", "#f0606a"],
+    ["#e0620d", "#f0924a"],
+    ["#b88700", "#e3c04a"],
+    ["#0f8a5f", "#58c794"],
+    ["#4f7f9a", "#6f8fa5"],
+    ["#6b7f99", "#5f6f80"],
+  ],
+  temperature: [
+    ["#5a1f9a", "#c9a0ff"],
+    ["#1a5fc0", "#6d9cff"],
+    ["#1f8fb8", "#5ac0e0"],
+    ["#0f8a5f", "#58c794"],
+    ["#6f8f00", "#b8d050"],
+    ["#b88700", "#e3c04a"],
+    ["#e0620d", "#f0924a"],
+    ["#cc1f2f", "#f0606a"],
+  ],
+  pressure: [
+    ["#8f1fa8", "#d078e6"],
+    ["#cc1f2f", "#f0606a"],
+    ["#e0620d", "#f0924a"],
+    ["#b88700", "#e3c04a"],
+    ["#0f8a5f", "#58c794"],
+    ["#1f8fb8", "#5ac0e0"],
+    ["#1a5fc0", "#6d9cff"],
+    ["#5a1f9a", "#c9a0ff"],
+  ],
+} satisfies Record<string, WeatherColors>;
+
+/** The weather view's lines and their figures: isobars and isotherms. */
+export const weatherLineColors = (dark: boolean): { ink: string; halo: string } =>
+  dark ? { ink: "#c9a58f", halo: "#000000" } : { ink: "#3b3f5c", halo: "#ffffff" };

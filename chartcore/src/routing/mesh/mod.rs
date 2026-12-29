@@ -59,20 +59,23 @@ pub mod passage;
 pub mod profile;
 mod ready;
 mod rivals;
+pub mod sea;
 pub mod search;
 mod sparse;
 pub mod squares;
 pub mod store;
 mod straighten;
+mod tacks;
 mod trip;
 pub mod ways;
+pub mod weather;
 
 pub use build::{build_mesh, MeshStats};
 pub use check::{LegCheck, Reason, RouteCheck, What};
 pub use extract::{extract, extract_square, MeshInput};
 pub use layer::{Layer, LayerParams, Weights};
 pub use search::{may_lead_out, MeshRoute, NoRoute, Reach};
-pub use ways::{better_at, find_ways, Sketch, Water};
+pub use ways::{better_at, find_ways, leaving_at, Leaving, Sketch, Water};
 
 /// A point in world units.
 pub type P = [f64; 2];

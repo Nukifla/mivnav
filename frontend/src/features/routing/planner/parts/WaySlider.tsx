@@ -57,6 +57,7 @@ export function WaySlider(p: { ctx: PlannerCtx }): JSX.Element {
   });
 
   const look = (ms: number): void => {
+    if (ui.leaving()) ui.setLeaving(false);
     if (ui.selection() || ui.spot())
       batch(() => {
         ui.select(null);
@@ -67,6 +68,7 @@ export function WaySlider(p: { ctx: PlannerCtx }): JSX.Element {
 
   onMount(() => {
     const s = bindSlide(hit, track, {
+      onStart: () => ui.setPlaying(false),
       onSlide: (v) => {
         const l = line();
         if (l) look(l.t0 + v * (l.t1 - l.t0));
@@ -74,7 +76,8 @@ export function WaySlider(p: { ctx: PlannerCtx }): JSX.Element {
       onEnd: share,
     });
     s.motion.track(thumb, slideTo);
-    createEffect(() => s.place(share(), true));
+    // Playing, it is moved for every picture as it is.
+    createEffect(() => s.place(share(), !ui.playing()));
     setSlide(s);
   });
 
@@ -85,22 +88,41 @@ export function WaySlider(p: { ctx: PlannerCtx }): JSX.Element {
     e.preventDefault();
     e.stopPropagation();
     const from = at() ?? l.t0;
+    ui.setPlaying(false);
     look(step === "start" ? l.t0 : step === "end" ? l.t1 : Math.max(l.t0, Math.min(l.t1, from + step * MIN)));
   };
+
+  /** "Engine 6.9 kn, wind 30 kn, 54° port" */
+  const how = createMemo(() => {
+    const t = at();
+    const h = t === null ? null : line()!.how(t);
+    if (!h?.byWind) return "";
+    const wind = h.wind ? `wind ${h.wind.kn.toFixed(0)} kn, ${Math.abs(h.wind.off)}° ${h.wind.off < 0 ? "port" : "starboard"}` : "no forecast";
+    return `${h.engine ? "Engine" : "Sails"} ${h.kn.toFixed(1)} kn, ${wind}`;
+  });
+  /** The trip as a line, dotted under engine as on the chart. */
+  const engine = createMemo(() => {
+    const l = line();
+    if (!l || planner.dragging()) return [];
+    const out: { left: number; width: number }[] = [];
+    const n = 200;
+    for (let i = 0; i < n; i++) {
+      if (!l.how(l.t0 + ((i + 0.5) / n) * (l.t1 - l.t0))?.engine) continue;
+      const last = out[out.length - 1];
+      if (last && Math.abs(last.left + last.width - i / n) < 1e-9) last.width += 1 / n;
+      else out.push({ left: i / n, width: 1 / n });
+    }
+    return out;
+  });
 
   const spoken = (): string => {
     const t = at();
     if (t === null) return "Slide to see where you are when";
-    return [clock(t), name(), dark() ? "after dark" : ""].filter(Boolean).join(", ");
+    return [clock(t), name(), how(), dark() ? "after dark" : ""].filter(Boolean).join(", ");
   };
 
   return (
     <div class="rp rp-way" data-device={p.ctx.device()} classList={{ "rp-sliding": slide()?.sliding() }}>
-      <div class="rp-wl" aria-hidden="true">
-        <span>On the way</span>
-        <b>{name()}</b>
-        <em classList={{ "rp-dark": dark() }}>{at() === null ? "" : clock(at()!)}</em>
-      </div>
       <div
         ref={hit}
         class="rp-day"
@@ -114,6 +136,9 @@ export function WaySlider(p: { ctx: PlannerCtx }): JSX.Element {
         on:keydown={onKey}
       >
         <div ref={track} class="rp-trk">
+          <div class="rp-line">
+            <Index each={engine()}>{(e) => <s style={{ left: `${e().left * 100}%`, width: `${e().width * 100}%` }} />}</Index>
+          </div>
           <div class="rp-bed" style={{ background: paint() }} />
           <Index each={stays()}>{(s) => <u style={{ left: s().left, width: s().width }} />}</Index>
           <em ref={thumb} class="rp-thumb" />

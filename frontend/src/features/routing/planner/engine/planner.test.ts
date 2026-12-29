@@ -440,3 +440,39 @@ test("a drag of 300 moves against a router taking 60 ms: one request at a time, 
   expect(spent / 300).toBeLessThan(1);
   await w.ready();
 });
+
+describe("by the wind", () => {
+  const hour = { seconds: 3600, engine: false, wind_kn: 14, wind_off: 60 };
+  const route = (b: Wire): Wire => (b.depart_s ? { sailing: { legs: [hour, { ...hour, engine: true }], tacks: 1, engine_s: 3600 } } : {});
+
+  test("the second leg leaves when the boat gets there, and a new departure asks anew", async () => {
+    const w = world({ route });
+    await w.plan(boatStart, at(11.2), at(11.4));
+    expect(w.plans.some((b) => b.depart_s)).toBe(false);
+    const leave = Math.ceil(Date.now() / 3_600_000 + 1) * 3_600_000;
+    w.p.setDepart(leave);
+    w.p.setTravel("sail");
+    await tick(20);
+    await w.ready();
+    const last = (lon: number): Wire => w.plans.filter((b) => b.depart_s && (b.to as { lon: number }).lon === lon).at(-1)!;
+    expect(last(11.2)).toMatchObject({ depart_s: leave / 1000, speed_kn: 5 });
+    expect(last(11.4).depart_s).toBe(leave / 1000 + 7200);
+    expect(w.p.summary()!.marks.map((m) => m.etaMs - leave)).toEqual([0, 7_200_000, 14_400_000]);
+    expect(w.p.noWind()).toBeNull();
+    w.p.setDepart(leave + 3_600_000);
+    await tick(400);
+    await w.ready();
+    expect(last(11.2).depart_s).toBe(leave / 1000 + 3600);
+    w.p.setTravel("engine");
+    await w.ready();
+    expect(w.p.legs()[0]!.sailed).toBeUndefined();
+  });
+
+  test("planned without the wind: says why", async () => {
+    const w = world({ route: (b) => (b.depart_s ? { no_wind: "no forecast" } : {}) });
+    w.p.setTravel("sail");
+    await w.plan(boatStart, at(11.2));
+    expect(w.p.noWind()).toBe("no forecast");
+    w.p.setTravel("engine");
+  });
+});

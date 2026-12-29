@@ -2,6 +2,7 @@
 // when. Stays are gaps in which the place stands still.
 
 import { bearingDeg, rangeNm, type GeoPoint } from "../../../../core/chrome/geo";
+import type { Sailed } from "../../routing";
 import type { NoWay, PlanStop, PlanSummary, Timeline } from "../types";
 import { nearestOnLine } from "./line";
 
@@ -9,10 +10,15 @@ export interface TimedLeg {
   readonly points: readonly GeoPoint[];
   readonly nm: number;
   readonly noWay?: NoWay;
+  /** Then its times count, not the speed. */
+  readonly sailed?: Sailed;
 }
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
+
+export const legMs = (l: TimedLeg, speedKn: number): number =>
+  l.sailed ? l.sailed.secs.reduce((a, b) => a + b, 0) * 1000 : (l.nm / speedKn) * HOUR;
 
 export function summarize(
   stops: readonly PlanStop[],
@@ -23,10 +29,14 @@ export function summarize(
   if (stops.length < 2 || legs.length !== stops.length - 1) return null;
   let nm = 0;
   let wait = 0;
+  let under = 0;
   const marks = stops.map((s, i) => {
-    if (i > 0) nm += legs[i - 1]!.nm;
+    if (i > 0) {
+      nm += legs[i - 1]!.nm;
+      under += legMs(legs[i - 1]!, speedKn);
+    }
     if (i > 1) wait += stops[i - 1]!.stayMin * MINUTE;
-    return { id: s.id, name: s.name, nm, etaMs: departMs + (nm / speedKn) * HOUR + wait, stayMin: s.stayMin };
+    return { id: s.id, name: s.name, nm, etaMs: departMs + under + wait, stayMin: s.stayMin };
   });
   const etaMs = marks[marks.length - 1]!.etaMs;
   const bad = legs.findIndex((l) => l.noWay);
@@ -50,8 +60,11 @@ export function buildTimeline(
   // One entry per point, two where the boat stays.
   const points: GeoPoint[] = [];
   const times: number[] = [];
+  /** Per entry, how the piece arriving there goes. */
+  const hows: ReturnType<Timeline["how"]>[] = [];
   let t = departMs;
-  const add = (p: GeoPoint): void => {
+  const add = (p: GeoPoint, how: ReturnType<Timeline["how"]> = null): void => {
+    hows.push(how);
     points.push(p);
     times.push(t);
   };
@@ -63,8 +76,16 @@ export function buildTimeline(
       add(line[0]!);
     }
     for (let k = 1; k < line.length; k++) {
-      t += (rangeNm(line[k - 1]!, line[k]!) / speedKn) * HOUR;
-      add(line[k]!);
+      const nm = rangeNm(line[k - 1]!, line[k]!);
+      const s = leg.sailed;
+      const ms = (s?.secs[k - 1] ?? 0) * 1000 || (nm / speedKn) * HOUR;
+      t += ms;
+      add(line[k]!, {
+        kn: ms > 0 ? (nm / ms) * HOUR : speedKn,
+        engine: s?.engine[k - 1] ?? false,
+        wind: s?.wind[k - 1] ?? null,
+        byWind: !!s,
+      });
     }
   });
   const last = points.length - 1;
@@ -96,6 +117,11 @@ export function buildTimeline(
       const span = times[hi]! - times[lo]!;
       const f = span > 0 ? (ms - times[lo]!) / span : 0;
       return { lng: a.lng + (b.lng - a.lng) * f, lat: a.lat + (b.lat - a.lat) * f, courseDeg: courseAt(lo) };
+    },
+    how(ms) {
+      let i = 1;
+      while (i < last && times[i]! < ms) i++;
+      return hows[i] ?? null;
     },
     when(p) {
       const near = nearestOnLine(points, p);

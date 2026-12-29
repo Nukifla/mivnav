@@ -56,6 +56,7 @@ describe("the routing feature's setup", () => {
       expect(routing.features[0]!.core.modes!.map((m) => m.id)).toEqual(["route-edit"]);
       expect(routing.features[0]!.settings!.sections!.map((s) => s.id)).toEqual([
         "routing",
+        "routing-wind",
         "routing-prefs",
         "routing-engines",
       ]);

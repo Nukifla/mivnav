@@ -7,11 +7,13 @@ import type { SignalKState } from "../../../core/signalk";
 import type { ChartSettings } from "../../../core/style/settings";
 import type { Places, Planner } from "./types";
 import type { PlannerUi } from "./ui";
+import type { Weather } from "./weather/store";
 
 export interface PlannerCtx {
   readonly planner: Planner;
   readonly places: Places;
   readonly ui: PlannerUi;
+  readonly weather: Weather;
   readonly signalk: SignalKState;
   readonly settings: Accessor<ChartSettings>;
   readonly palette: Accessor<ChartSettings["palette"]>;

@@ -83,51 +83,28 @@
 .ps-probe {
   position: absolute;
   visibility: hidden;
-  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) 0;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+/* Beside the dashboard's own strip. */
+.ps-area {
+  position: absolute;
+  top: 0;
+  clip-path: inset(0);
 }
 
 /* ---- the plate: larger than what shows, moved in and out ---- */
 .ps-plate {
   position: absolute;
-  background: var(--p-sf);
-  box-shadow: var(--p-sh);
-  pointer-events: auto;
-}
-[data-device="phone"] > .ps-plate {
   left: 0;
   right: 0;
   top: 100%;
   height: calc(100% + 120px);
-  border-radius: 26px 26px 0 0;
+  background: var(--p-sf);
+  box-shadow: 0 -1px 6px var(--color-shadow);
+  pointer-events: auto;
 }
-[data-device="tablet"] > .ps-plate {
-  left: 100%;
-  top: 0;
-  bottom: 0;
-  width: calc(352px + 120px + env(safe-area-inset-right));
-  border-radius: 24px 0 0 24px;
-}
-[data-device="pc"] > .ps-plate {
-  left: 0;
-  bottom: 100%;
-  width: 324px;
-  height: 100%;
-  border-radius: 0 0 14px;
-  overflow: hidden;
-  overflow: clip;
-}
-.ps-still {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-}
-[data-device="tablet"] .ps-still {
-  right: auto;
-  width: 352px;
-}
-[data-device="pc"] .ps-still {
-  top: 100%;
-  height: 100%;
+[data-device="phone"] .ps-plate {
+  border-radius: 24px 24px 0 0;
 }
 .ps-v {
   position: absolute;
@@ -138,75 +115,215 @@
 }
 /* Over the route, so only this one has to fade. Moved away rather than hidden:
    `visibility` would restyle everything inside. */
-.ps-search {
+.ps-over {
   z-index: 2;
+  background: var(--p-sf);
   opacity: 0;
   transform: translateX(-200%);
   transition:
     opacity 0.15s,
     transform 0s 0.15s;
 }
-.ps-search.on {
+.ps-over.on {
   opacity: 1;
   transform: none;
   transition: opacity 0.16s;
 }
-:is([data-device="phone"], [data-device="tablet"]) .ps-route {
-  padding-top: 8px;
-  box-sizing: border-box;
-}
 .ps-head {
   flex: none;
+  padding-top: 14px;
 }
 .ps-body {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden; /* scrolled by the same finger that moves the sheet */
   overscroll-behavior: contain;
   scrollbar-width: none;
-  border-top: 1px solid var(--p-soft);
+  padding-bottom: env(safe-area-inset-bottom);
   contain: layout paint style;
 }
-[data-device="phone"] .ps-body {
-  overflow: hidden; /* scrolled by the same finger that moves the sheet */
-  padding-bottom: env(safe-area-inset-bottom);
+[data-device="pc"] .ps-body {
+  overflow-y: auto;
+}
+.ps-leave {
+  overflow: hidden;
 }
 .ps-pull {
   position: absolute;
   z-index: 3;
+  left: 50%;
+  top: 0;
+  width: 120px;
+  height: 18px;
+  margin-left: -60px;
 }
 .ps-pull::after {
   content: "";
   position: absolute;
-  background: var(--p-in3);
-  border-radius: 2px;
-}
-[data-device="phone"] .ps-pull {
-  left: 50%;
-  top: 0;
-  width: 120px;
-  height: 14px;
-  margin-left: -60px;
-}
-[data-device="phone"] .ps-pull::after {
   left: 38px;
   top: 6px;
   width: 44px;
   height: 4px;
+  background: var(--p-in3);
+  border-radius: 2px;
 }
-[data-device="tablet"] .ps-pull {
-  left: -22px;
-  top: 50%;
-  width: 26px;
-  height: 80px;
-  margin-top: -40px;
+[data-device="pc"] .ps-pull:hover::after {
+  background: var(--p-ink);
 }
-[data-device="tablet"] .ps-pull::after {
-  left: 14px;
-  top: 20px;
-  width: 4px;
-  height: 40px;
-  background: var(--p-in2);
+
+/* ---- beside the chart: the search, the title with the stops, the departures ---- */
+.ps-beside,
+.ps-pop,
+.ps-corner {
+  position: absolute;
+  background: var(--p-sf);
+  box-shadow: 0 1px 6px var(--color-shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.16s,
+    transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ps :is(.ps-beside, .ps-pop, .ps-corner).on {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.ps-beside {
+  top: 0;
+  width: 352px;
+}
+[data-device="pc"] .ps-beside {
+  left: 0;
+  border-radius: 0 0 14px;
+  transform: translateX(-60px);
+}
+[data-device="tablet"] .ps-beside {
+  right: 0;
+  border-radius: 24px 0 0 24px;
+  transform: translateX(60px);
+}
+.ps-pop {
+  right: 0;
+  width: 440px;
+  max-width: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-radius: 18px 0 0;
+  transform: translateY(24px);
+}
+.ps-corner {
+  display: flex;
+  flex-direction: column;
+  max-width: 352px;
+  border-radius: 0 0 14px;
+  transform: translateY(-24px);
+}
+.ps-corner.listed {
+  width: 352px;
+}
+[data-device="phone"] .ps-corner {
+  right: 0;
+  max-width: none;
+  width: auto;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top);
+  border-radius: 0;
+}
+[data-device="phone"] .ps-corner.listed {
+  border-radius: 0 0 18px 18px;
+}
+.ps-side {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.ps-list {
+  border-top: 1px solid var(--p-soft);
+}
+.ps-list[hidden] {
+  display: none;
+}
+
+/* ---- the moment looked at, from the top edge ---- */
+.ps-live {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  width: 460px;
+  max-width: 100%;
+  margin-left: -230px;
+  box-sizing: border-box;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 0 9px;
+  background: var(--p-sf);
+  border-radius: 0 0 12px 12px;
+  box-shadow: var(--p-sh);
+  transform: translateY(calc(-100% - 40px));
+  transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ps-live.on {
+  transform: none;
+  pointer-events: auto;
+}
+[data-device="phone"] .ps-live {
+  left: 0;
+  right: 0;
+  width: auto;
+  margin: 0;
+  height: calc(68px + env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
+  border-radius: 0 0 18px 18px;
+}
+.ps-arrow {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  margin-right: 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: var(--p-acc);
+  color: var(--p-on);
+  font-style: normal;
+}
+.ps-lv {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+}
+/* So that nothing beside them jumps while they run. */
+.ps-lv.time {
+  min-width: 60px;
+}
+.ps-lv.last {
+  min-width: 66px;
+}
+.ps-lv b {
+  display: block;
+  font-size: 23px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+}
+.ps-lv small {
+  margin-left: 3px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--p-in2);
+}
+.ps-lv span {
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--p-in2);
+}
+.ps-lv.dark > * {
+  color: var(--p-ntl);
 }
 
 /* ---- buttons ---- */
@@ -277,9 +394,10 @@
 
 /* ---- head ---- */
 .ps-top {
+  flex: none;
   display: flex;
   align-items: center;
-  height: var(--hit);
+  height: 48px;
   padding: 0 6px;
 }
 .ps-title {
@@ -292,10 +410,6 @@
   padding: 0 4px;
   text-align: left;
   border-radius: 10px;
-}
-/* Nothing stands before it on a phone: in line with the numbers. */
-[data-device="phone"] .ps-title {
-  padding-left: calc(var(--px) - 6px);
 }
 .ps-title b {
   font-size: 17px;
@@ -352,28 +466,440 @@
   font-size: 12px;
   margin-left: 2px;
 }
-.ps-nums {
+.ps-r1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 0 var(--px) 0 16px;
+}
+.ps-r2 {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 2px var(--px) 12px 16px;
+}
+.ps-r2 > .rp-way {
+  flex: 1;
+  min-width: 0;
+}
+.ps-r3 {
+  display: flex;
+  gap: 8px;
+  padding: 0 var(--px);
+}
+[data-device="phone"] .ps-r2 {
+  gap: 12px;
+  padding: 2px var(--px) 8px;
+}
+.ps-play {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.ps .ps-play {
+  background: var(--p-ink);
+  color: var(--p-sf);
+}
+.ps-big {
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: var(--r);
+  text-align: left;
+  white-space: nowrap;
+}
+.ps .ps-big {
+  background: var(--p-cd);
+}
+.ps .ps-big[aria-expanded="true"] {
+  background: var(--p-ink);
+  color: var(--p-sf);
+}
+.ps-big small,
+.ps-big span {
+  display: block;
+}
+.ps-big small {
+  font-size: 12.5px;
+  line-height: 15px;
+  color: var(--p-in2);
+}
+.ps-big[aria-expanded="true"] small {
+  color: inherit;
+  opacity: 0.75;
+}
+.ps-big span {
+  font-size: 14.5px;
+  line-height: 18px;
+  font-weight: 600;
+}
+.ps-wx {
+  position: relative;
+}
+.ps-wx > .ps-big {
+  min-width: 92px;
+}
+[data-device="phone"] .ps-big {
+  padding: 0 11px;
+}
+[data-device="phone"] .ps-r3 > .ps-dep {
+  flex: 1.5;
+}
+[data-device="phone"] .ps-r3 > .ps-wx {
+  flex: 1;
+}
+[data-device="phone"] .ps-wx > .ps-big {
+  width: 100%;
+  min-width: 0;
+}
+.ps-wm {
+  position: absolute;
+  z-index: 9;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: 184px;
+  padding: 5px;
+  background: var(--p-sf);
+  border-radius: 13px;
+  box-shadow: var(--p-sh);
+}
+.ps-wm button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-weight: 600;
+}
+.ps-wm small {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--p-in2);
+}
+.ps-wm button[aria-pressed="true"],
+.ps-wm button[aria-pressed="true"] small {
+  background: var(--p-ink);
+  color: var(--p-sf);
+}
+.ps-wm p {
+  margin: 4px 12px 8px;
+  font-size: 13px;
+  color: var(--p-in2);
+}
+.ps-r1 .ps-step,
+.ps-r3 .ps-step {
+  background: var(--p-cd);
+  border-radius: var(--r);
+}
+[data-device="phone"] .ps-r3 .ps-step button {
+  width: 34px;
+}
+.ps-sum {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px var(--px) 11px 16px;
+  font-size: 13.5px;
+  line-height: 17px;
+  color: var(--p-in2);
+  white-space: nowrap;
+}
+.ps .warn {
+  color: var(--p-ntl);
+}
+.ps-more {
+  padding: 2px var(--px) 14px 16px;
+}
+.ps-graph > span {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--p-in2);
+}
+.ps-graph b {
+  font-weight: 600;
+  color: var(--p-ink);
+}
+.ps-graph > div {
+  position: relative;
+  margin-bottom: 6px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--p-cd);
+}
+.ps-graph svg {
+  width: 100%;
+  height: 40px;
+}
+.ps-graph path {
+  fill: color-mix(in oklab, var(--p-in2) 50%, var(--p-cd));
+}
+.ps-graph[data-kind="boat"] path {
+  fill: color-mix(in oklab, var(--p-acc) 55%, var(--p-cd));
+}
+/* As wide as the graph, so that a share of itself is a share of the trip. */
+.ps-graph i {
+  position: absolute;
+  inset: 0;
+  border-left: 3px solid var(--p-ink);
+}
+
+/* ---- both ways ---- */
+.ps-rowsbox {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.ps-rows,
+.ps-columns {
+  border-collapse: collapse;
+  font-size: 14px;
+  font-weight: 600;
+}
+:is(.ps-rows, .ps-columns) :is(td, th) {
+  padding: 0;
+  text-align: left;
+  white-space: nowrap;
+}
+.ps-rows thead th,
+.ps-columns tbody th {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--p-in2);
+}
+.ps-rows :is(td, th) {
+  padding-right: 16px;
+}
+.ps-rows tbody tr {
+  height: 30px;
+  color: var(--p-in2);
+}
+.ps-rows tbody tr.on {
+  color: var(--p-ink);
+}
+.ps-rows tr.on .first {
+  font-size: 20px;
+  letter-spacing: -0.03em;
+}
+.ps-rows tr.two:not(.on) {
+  cursor: pointer;
+}
+[data-device="pc"] .ps-rows tr.two:not(.on):hover {
+  color: var(--p-ink);
+}
+[data-device="tablet"] .ps-rows tr.two {
+  height: 38px;
+}
+.ps-rn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 150px;
+  min-height: 30px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--p-in2);
+}
+.ps-rn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ps-rn::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 5px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--p-acc) 45%, var(--p-sf));
+}
+.ps .ps-rn.only {
+  max-width: none;
+}
+.ps-rn.only::before {
+  display: none;
+}
+.ps-rn.on {
+  color: var(--p-ink);
+}
+.ps-rn.on::before {
+  background: var(--p-acc);
+}
+.ps-least {
+  min-height: 30px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--p-in3);
+  text-underline-offset: 3px;
+}
+.ps-least[aria-pressed="true"] {
+  color: var(--p-acc);
+}
+.ps-columns {
+  width: 100%;
+  margin-top: 6px;
+}
+.ps-columns tbody :is(td, th) {
+  height: 32px;
+  border-top: 1px solid var(--p-soft);
+}
+.ps-columns td {
+  color: var(--p-in2);
+}
+.ps-columns td.on {
+  color: var(--p-ink);
+}
+[data-device="phone"] .ps-columns .ps-rn {
+  max-width: 112px;
+  min-height: 40px;
+}
+[data-device="phone"] .ps-columns .ps-least {
+  min-height: 32px;
+  min-width: 60px;
+  text-align: left;
+}
+
+/* ---- when to leave ---- */
+.ps-leaving {
+  padding: 12px 0 10px;
+}
+.ps-lh {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 64px;
-  box-sizing: border-box;
-  padding: 0 var(--px) 4px 16px;
+  padding: 0 var(--px) 6px;
 }
+.ps-lh .ps-in {
+  font-weight: 600;
+  padding: 0 10px;
+}
+.ps-lh .ps-btn[aria-pressed="true"] {
+  background: var(--p-ink);
+  color: var(--p-sf);
+}
+.ps-tabs {
+  display: flex;
+  gap: 20px;
+  padding: 0 16px;
+}
+.ps-tabs button {
+  min-height: 42px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--p-in2);
+  box-shadow: inset 0 -3px transparent;
+}
+.ps-tabs button[aria-pressed="true"] {
+  color: var(--p-ink);
+  box-shadow: inset 0 -3px var(--p-ink);
+}
+.ps-spin {
+  flex: none;
+  align-self: center;
+  margin-left: -6px;
+  color: var(--p-in2);
+  animation: ps-spin 0.9s linear infinite;
+}
+@keyframes ps-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.ps-cal {
+  display: grid;
+  grid-template-columns: 34px repeat(8, 1fr);
+  gap: 3px;
+  padding: 9px var(--px) 2px 16px;
+}
+.ps-cal > span {
+  align-self: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--p-in2);
+}
+.ps-cal > span:nth-child(-n + 9) {
+  text-align: center;
+}
+.ps-sq {
+  height: 38px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.ps .ps-sq {
+  --good: 0%;
+  background: color-mix(in oklab, var(--p-acc) var(--good), var(--p-cd));
+}
+.ps .ps-sq.deep {
+  color: var(--p-on);
+}
+.ps .ps-sq.over {
+  background: var(--p-ntl);
+  color: var(--p-sf);
+}
+.ps-sq.on {
+  outline: 3px solid var(--p-ink);
+  outline-offset: 0;
+}
+.ps-sq.gone {
+  visibility: hidden;
+}
+.ps-cap2 {
+  margin: 0;
+  padding: 5px 16px 4px;
+  font-size: 13px;
+  line-height: 17px;
+  color: var(--p-in2);
+}
+.ps-slide {
+  padding: 10px 34px 8px;
+}
+.ps-both {
+  padding: 2px 0 0 16px;
+  overflow: hidden;
+}
+.ps-both.busy {
+  opacity: 0.5;
+}
+.ps-both .ps-rows {
+  font-size: 13.5px;
+}
+.ps-both .ps-rows :is(td, th) {
+  padding-right: 12px;
+}
+[data-device="phone"] .ps-both .ps-rows :is(td, th) {
+  padding-right: 7px;
+}
+[data-device="phone"] .ps-both .ps-rn {
+  max-width: 78px;
+}
+.ps-both .ps-rows tr.on .first {
+  font-size: inherit;
+}
+.ps-both .ps-rn {
+  max-width: 104px;
+  min-height: 36px;
+  font-size: 13.5px;
+}
+
 .ps-cells {
   flex: 1;
   min-width: 0;
   display: flex;
   justify-content: space-between;
-  padding-right: 8px;
+  padding-right: 4px;
   contain: layout style;
 }
 .ps-cells,
-.ps-col {
+.ps-rowsbox {
   transition: opacity 0.15s;
 }
-.busy > .ps-cells,
-.ps-col.busy {
+.busy > :is(.ps-cells, .ps-rowsbox) {
   opacity: 0.5;
 }
 .ps-gos {
@@ -420,11 +946,20 @@
   color: var(--p-in2);
 }
 .ps-note {
-  margin: 0;
-  padding: 0 var(--px) 8px 16px;
-  font-size: 13px;
-  line-height: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 var(--px) 6px 16px;
+  font-size: 13.5px;
+  line-height: 17px;
   color: var(--p-ntl);
+}
+.ps-note button {
+  flex: none;
+  min-height: 34px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* ---- what can be done with the thing that was tapped ---- */
@@ -734,50 +1269,6 @@
 .ps-start svg {
   color: var(--p-in2);
 }
-.ps-now {
-  height: var(--hit);
-  padding: 0 10px;
-  border-radius: 10px;
-  font-weight: 600;
-  color: var(--p-acc);
-}
-/* The slider's thumb hangs over both its ends. */
-.ps-leave {
-  margin: -4px calc(var(--px) + 8px) 0 calc(var(--in) + 6px);
-}
-
-/* ---- speed, least depth; then what to do with the whole route ---- */
-.ps-way {
-  border-top: 1px solid var(--p-soft);
-}
-.ps-set {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 52px;
-  padding: 0 8px 0 4px;
-  border-top: 1px solid var(--p-soft);
-}
-.ps-cell {
-  height: var(--hit);
-  padding: 0 10px;
-  border-radius: var(--r);
-  text-align: center;
-}
-.ps-cell:is([aria-pressed="true"], [aria-expanded="true"]) {
-  background: var(--p-cd);
-}
-.ps-cell.unknown {
-  visibility: hidden;
-}
-.ps-box {
-  display: flex;
-  justify-content: space-around;
-  margin: 0 var(--px) 10px;
-  padding: 2px 0;
-  background: var(--p-cd);
-  border-radius: 13px;
-}
 .ps-save {
   display: flex;
   gap: 8px;
@@ -824,107 +1315,13 @@
   flex: 1;
 }
 
-/* ---- tablet: numbers in the closed column, Go at the bottom ---- */
-.ps-slim {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 88px;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 8px 0 calc(12px + env(safe-area-inset-bottom));
-}
-:not([data-device="tablet"]) > .ps-plate .ps-slim {
-  display: none;
-}
-.ps-slim[inert] {
-  pointer-events: none;
-}
-.ps-col {
-  flex: 1;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-evenly;
-  padding-left: 11px;
-  text-align: left;
-}
-.ps-col .ps-c > b {
-  font-size: 26px;
-  line-height: 31px;
-}
-.ps-col .ps-c small {
-  font-size: 12px;
-}
-.ps-col .ps-c.small > b {
-  font-size: 21px;
-  line-height: 24px;
-}
-.ps-col .ps-msg {
-  flex: none;
-  padding-right: 6px;
-}
-.ps-col .ps-msg b {
-  font-size: 14px;
-}
-.ps-slim .ps-gos {
-  flex-direction: column;
-}
-.ps-slim .ps-gos .ps-go {
-  width: 64px;
-}
-[data-device="tablet"] .ps-route .ps-gos {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  bottom: calc(12px + env(safe-area-inset-bottom));
-  z-index: 1;
-}
-[data-device="tablet"] .ps-route .ps-go {
-  flex: 1;
-}
-[data-device="tablet"] .ps-nums {
-  height: 72px;
-  padding: 0 14px 6px 18px;
-}
-[data-device="tablet"] .ps-cells .ps-c > b {
-  font-size: 27px;
-}
-[data-device="tablet"] .ps-set {
-  height: 60px;
-  padding: 0 8px;
-}
-.ps-own2 {
-  flex: none;
-  display: flex;
-  justify-content: space-between;
-  box-sizing: border-box;
-  height: 58px;
-  margin-bottom: calc(76px + env(safe-area-inset-bottom));
-  padding: 8px 18px 0;
-  border-top: 1px solid var(--p-soft);
-}
-.ps-own2 .ps-c > b {
-  font-size: 20px;
-  line-height: 24px;
-}
-
 /* ---- narrow phones ---- */
 @media (max-width: 380px) {
-  [data-device="phone"] .ps-nums {
-    padding-left: 13px;
-  }
   [data-device="phone"] .ps-cells .ps-c > b {
     font-size: 22px;
   }
   [data-device="phone"] .ps-gos:not(.away) .ps-go {
     width: 58px;
-  }
-  [data-device="phone"] .ps-cell {
-    padding: 0 5px;
   }
   [data-device="phone"] .ps-tools > button:not(.ps-ib) {
     padding: 0 7px;
@@ -942,15 +1339,12 @@
 /* ---- PC: mouse density ---- */
 [data-device="pc"] {
   & .ps-top {
-    box-sizing: border-box;
-    height: 36px;
-    padding: 4px 5px 0;
+    height: 44px;
   }
   & .ps-title b {
-    font-size: 15px;
+    font-size: 16px;
   }
-  & .ps-txt,
-  & .ps-now {
+  & .ps-txt {
     font-size: 13px;
   }
   & .ps-ib {
@@ -964,10 +1358,6 @@
   }
   & .ps-btn:not(.go, .ink):hover {
     background: var(--p-cd2);
-  }
-  & .ps-nums {
-    height: 52px;
-    padding: 0 10px 4px 12px;
   }
   & .ps-c > b {
     font-size: 21px;
@@ -984,10 +1374,10 @@
     gap: 5px;
   }
   & .ps-go {
-    width: 56px;
-    min-height: 36px;
-    border-radius: 9px;
-    font-size: 14.5px;
+    width: 62px;
+    min-height: 44px;
+    border-radius: 11px;
+    font-size: 15.5px;
   }
   & .away .ps-go {
     width: 40px;
@@ -1001,10 +1391,6 @@
     line-height: 18px;
   }
   & .ps-msg span {
-    font-size: 12.5px;
-  }
-  & .ps-note {
-    padding-left: 12px;
     font-size: 12.5px;
   }
   & .ps-cap {
@@ -1059,20 +1445,8 @@
   & .ps-st.mv > .ps-main {
     padding-right: 32px;
   }
-  & :is(button.ps-main, .ps-start, .ps-cell, .ps-tools > button):hover {
+  & :is(button.ps-main, .ps-start, .ps-tools > button):hover {
     background: var(--p-cd);
-  }
-  & .ps-leave {
-    margin-top: -3px;
-  }
-  & .ps-set {
-    height: 44px;
-  }
-  & .ps-cell {
-    height: 36px;
-  }
-  & .ps-box {
-    border-radius: 9px;
   }
   & .ps-in {
     min-height: 30px;

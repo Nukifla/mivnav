@@ -78,9 +78,30 @@ export interface AutoroutingConfig {
   mivnav_beam_m: number;
   /** TSS direction and buoyage side in the topology layer. */
   mivnav_directional_rules: boolean;
+  /** By the wind: knots under engine, and the speed made good under sail
+   * below which it runs. */
+  sail_engine_kn: number;
+  sail_engine_below_kn: number;
+  /** Seconds lost by a tack or gybe. */
+  sail_tack_s: number;
+  /** What an hour under engine is worth in hours under sail; 1: the same. */
+  sail_engine_hour: number;
+  /** Minutes of sailing one start of the engine is worth. */
+  sail_engine_start_min: number;
+  /** Knots of wind to stay out of: on any course, and beating. 0: no limit. */
+  sail_most_wind_kn: number;
+  sail_most_wind_beating_kn: number;
+  /** The same for gusts, and waves in metres. */
+  sail_most_gust_kn: number;
+  sail_most_wave_m: number;
+  /** How far round a way may go for calmer water. */
+  sail_comfort: "fast" | "balanced" | "comfortable";
+  /** Per cent of the polar's speeds. */
+  sail_speed_pct: number;
 }
 
 export const ENGINES = ["mivnav", "mesh"] as const;
+export const COMFORT = ["fast", "balanced", "comfortable"] as const;
 export const CATZOC_MODES = ["full", "half", "depth_only", "off"] as const;
 
 /** The backend model's own defaults (config.py), for a field never written. */
@@ -112,12 +133,24 @@ export const AUTOROUTING_DEFAULTS: AutoroutingConfig = {
   artifact_auto_build: true,
   mivnav_beam_m: 0,
   mivnav_directional_rules: true,
+  sail_engine_kn: 6,
+  sail_engine_below_kn: 3,
+  sail_tack_s: 60,
+  sail_engine_hour: 1.5,
+  sail_engine_start_min: 30,
+  sail_most_wind_kn: 30,
+  sail_most_wind_beating_kn: 25,
+  sail_most_gust_kn: 40,
+  sail_most_wave_m: 2.5,
+  sail_comfort: "balanced",
+  sail_speed_pct: 100,
 };
 
 const ENUMS: Partial<Record<keyof AutoroutingConfig, readonly string[]>> = {
   engine: ENGINES,
   artifact_catzoc_allowance_mode: CATZOC_MODES,
   iala_region: ["A", "B"],
+  sail_comfort: COMFORT,
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>

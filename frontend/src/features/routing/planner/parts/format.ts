@@ -7,6 +7,9 @@ export const nm1 = (nm: number): string => `${nm < 99.95 ? nm.toFixed(1) : nm.to
 export const duration = formatDuration;
 
 const GAIN: Record<WayGain, string> = {
+  faster: "faster",
+  less_engine: "less engine",
+  fewer_tacks: "fewer tacks",
   less_shallow: "less shallow",
   less_traffic: "less in traffic lanes",
   less_caution: "less in caution areas",

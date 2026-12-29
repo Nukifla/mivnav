@@ -72,7 +72,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import chartcore
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from mivnav.features.routing.artifact_build import MivnavBuildError, MivnavBuildRunner
 from mivnav.features.routing.artifact_editions import previous_edition_artifact
@@ -110,6 +110,7 @@ from mivnav.features.routing.mesh_plan import (
     NoWayThere,
     Progress,
     depth_profile,
+    leaving_at,
     plan_on_mesh,
     prepare_mesh,
 )
@@ -128,6 +129,7 @@ from mivnav.features.routing.mivnav_artifact import (
 from mivnav.features.routing.mivnav_artifact import (
     artifact_status as mivnav_artifact_status,
 )
+from mivnav.features.routing.polar import STANDARD, BadPolar, Polar, read_polar
 from mivnav.features.routing.provider import routing_data_provider
 from mivnav.features.routing.runtime import (
     RoutingRuntime,
@@ -135,6 +137,7 @@ from mivnav.features.routing.runtime import (
     routing_guard,
     start_routing,
 )
+from mivnav.features.routing.sailing import Most, NoForecast, Sailing, forecast, sailing
 from pydantic import BaseModel, ConfigDict, Field
 
 from mivnav.api.charts import OchartsService, get_ocharts
@@ -237,6 +240,12 @@ class PlanRequest(BaseModel):
     #: router. Ask for it as an event stream: only there is it noticed that
     #: the client hung up.
     live: bool = False
+    #: Unix seconds. Given: the fastest way by the wind forecast for a boat under
+    #: sail leaving then (``PlanResponse.sailing``). Not for a ``live`` request, and
+    #: only from the mesh router; without a forecast a warning says so.
+    depart_s: float | None = Field(default=None, ge=0)
+    #: The boat's speed where the forecast ends, knots.
+    speed_kn: float = Field(default=6.0, gt=0, le=60)
     #: Include ``PlanResponse.timings`` on the wire. The breakdown is logged either
     #: way (see ``hazards.Timings``).
     debug: bool = False
@@ -269,7 +278,54 @@ class CheckReasonInfo(BaseModel):
 
 
 #: What one way is better at than another.
-WayGain = Literal["less_shallow", "less_traffic", "less_caution", "better_surveyed", "shorter"]
+WayGain = Literal[
+    "faster", "less_engine", "fewer_tacks", "less_shallow", "less_traffic", "less_caution", "better_surveyed", "shorter",
+]
+
+
+class SailedLegInfo(BaseModel):
+    seconds: float
+    engine: bool
+    #: Half way along the leg when the boat is there: true wind, knots, and degrees
+    #: off the bow, starboard above zero. Null: beyond the forecast.
+    wind_kn: float | None = None
+    wind_off: float | None = None
+
+
+class CourseInfo(BaseModel):
+    """What `/leaving` works from. Nothing to read: hand it back as it is."""
+
+    points: list[LatLon] = Field(min_length=2, max_length=5000)
+    relaxed: bool = False
+    #: Seconds under engine to and from the ends, always the same.
+    ends_s: float = Field(default=0.0, ge=0)
+
+
+class SailingInfo(BaseModel):
+    """When the boat is where, by the wind forecast."""
+
+    depart_s: float
+    #: When the forecast was made, Unix seconds.
+    forecast_s: float | None = None
+    #: One per leg.
+    legs: list[SailedLegInfo]
+    #: Tacks and gybes.
+    tacks: int
+    engine_s: float
+    #: The most wind on the way, knots, and whether it is above the limit.
+    most_wind_kn: float | None = None
+    too_windy: bool = False
+    most_gust_kn: float | None = None
+    #: Metres, and whether that is above the limit.
+    most_wave_m: float | None = None
+    too_high: bool = False
+    #: Seconds in rough water.
+    rough_s: float = 0.0
+    #: Whether waves and currents were in the forecast.
+    waves: bool = False
+    currents: bool = False
+    #: For `/leaving`; null: it cannot say anything about this way.
+    course: CourseInfo | None = None
 
 
 class PlanAlternative(BaseModel):
@@ -282,6 +338,7 @@ class PlanAlternative(BaseModel):
     approximate_legs: list[bool]
     check_manually_legs: list[bool]
     check_reasons: list[CheckReasonInfo] = Field(default_factory=list)
+    sailing: SailingInfo | None = None
     #: What it is better at than the best way, the most telling first …
     better: list[WayGain] = Field(default_factory=list)
     #: … and what the best way is better at than it.
@@ -328,6 +385,9 @@ class PlanResponse(BaseModel):
     #: Other ways to choose from, the better ones first; the route itself is
     #: the recommended one. Only the mesh router gives any.
     alternatives: list[PlanAlternative] = Field(default_factory=list)
+    #: Only when asked for by ``depart_s``; without it ``no_wind`` says why.
+    sailing: SailingInfo | None = None
+    no_wind: str | None = None
     #: Present only when ``PlanRequest.debug`` was set — one entry per
     #: step (``{"step": ..., "ms": ..., "detail": ...}``), in the order
     #: they ran. See ``hazards.Timings``.
@@ -362,6 +422,77 @@ class PlanResponse(BaseModel):
     #: it takes a full request to tell. The line is straight and unchecked.
     live_unavailable: bool = False
     #: The chart set `(id, sequence)` whose mesh this came from. Not sent.
+
+
+class LeavingLeg(BaseModel):
+    """One leg of a trip: from one stop to the next."""
+
+    model_config = ConfigDict(extra="forbid")
+    course: CourseInfo
+    #: Seconds at the stop at its end.
+    stay_s: float = Field(default=0.0, ge=0)
+
+
+class LeavingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    legs: list[LeavingLeg] = Field(min_length=1, max_length=50)
+    #: Unix seconds.
+    departs_s: list[float] = Field(min_length=1, max_length=64)
+    #: As in ``PlanRequest``.
+    draft_m: float | None = Field(default=None, gt=0)
+    mast_m: float | None = Field(default=None, ge=0, le=200)
+    speed_kn: float = Field(default=6.0, gt=0, le=60)
+    #: Tacks laid as for a route. Without it an answer comes at once, but a little too
+    #: long and with far too many tacks.
+    careful: bool = False
+
+
+class LeavingTime(BaseModel):
+    depart_s: float
+    #: Under way, and at the stops between.
+    seconds: float
+    engine_s: float
+    tacks: int
+    most_wind_kn: float | None = None
+    too_windy: bool = False
+    most_gust_kn: float | None = None
+    most_wave_m: float | None = None
+    too_high: bool = False
+    rough_s: float = 0.0
+
+
+class LeavingResponse(BaseModel):
+    #: One per ``departs_s``; null where the forecast does not reach.
+    times: list[LeavingTime | None]
+    no_wind: str | None = None
+
+
+class ForecastGrid(BaseModel):
+    """Fields as base64 of little-endian int16 in tenths, ``[time][row][column]``, row
+    0 in the south; -32768: not known there."""
+
+    #: When it was made, Unix seconds.
+    made_s: float | None = None
+    west: float
+    south: float
+    dlon: float
+    dlat: float
+    nx: int
+    ny: int
+    times: list[float]
+    #: Wind towards east and north, and gusts: m/s.
+    u: str
+    v: str
+    gust: str | None = None
+    #: Wave height, m, and air, °C.
+    wave: str | None = None
+    temp: str | None = None
+
+
+class ForecastResponse(BaseModel):
+    forecast: ForecastGrid | None = None
+    #: Why there is none.
+    no_wind: str | None = None
 
 
 class ProfileRequest(BaseModel):
@@ -1563,6 +1694,8 @@ def _plan_via_mesh(
     timings: Timings,
     progress: Progress | None = None,
     live: bool = False,
+    sail: Sailing | None = None,
+    speed_kn: float = 6.0,
 ) -> PlanResponse:
     """The mesh router's answer, or :class:`MeshUnavailable`."""
     best, *others = plan_on_mesh(
@@ -1576,10 +1709,16 @@ def _plan_via_mesh(
         timings,
         progress,
         live=live,
+        sail=sail,
     )
     return PlanResponse(
-        **_mesh_answer(a, b, best),
-        alternatives=[PlanAlternative(**_mesh_answer(a, b, r), better=r.better, worse=r.worse) for r in others],
+        **_mesh_answer(a, b, best, sail, speed_kn),
+        alternatives=[
+            PlanAlternative(
+                **_mesh_answer(a, b, r, sail, speed_kn), better=r.better, worse=r.worse
+            )
+            for r in others
+        ],
         engine=ENGINE_MESH,
         no_way=_no_way_info(best.no_way, draft_m, cfg),
     )
@@ -1643,7 +1782,76 @@ def _straight(
     )
 
 
-def _mesh_answer(a: Point, b: Point, route: MeshRoute) -> dict:
+def _most_info(most: Most | None) -> dict[str, Any]:
+    """The fields :class:`SailingInfo` and :class:`LeavingTime` share."""
+    if most is None:
+        return {}
+    return {
+        "most_wind_kn": round(most.wind_kn, 1),
+        "too_windy": most.too_windy,
+        "most_gust_kn": round(most.gust_kn, 1) or None,
+        "most_wave_m": round(most.wave_m, 1) or None,
+        "too_high": most.too_high,
+        "rough_s": round(most.rough_s),
+    }
+
+
+def _sailing_info(
+    route: MeshRoute, sail: Sailing | None, before_m: float, after_m: float, speed_kn: float
+) -> SailingInfo | None:
+    """``before_m``, ``after_m``: legs across to an end nobody can sail to, 0 for none."""
+    if sail is None:
+        return None
+
+    def across(metres: float) -> list[SailedLegInfo]:
+        seconds = metres / _METRES_PER_NM / speed_kn * 3600.0
+        return [SailedLegInfo(seconds=seconds, engine=True)] if metres else []
+
+    legs = sail.legs(route.waypoints, route.engine)
+    tacks, side = 0, None
+    for leg in legs:
+        now = None if leg.engine or leg.wind is None else leg.wind[1] > 0
+        tacks += None not in (side, now) and side != now
+        side = now
+    most = None
+    for leg in legs:
+        most = leg.most.also(most) if leg.most else most
+    ends = [*across(before_m), *across(after_m)]
+    course = None
+    if (c := route.course) is not None:
+        # An approach by shallower water was put in place of its last stretch.
+        whole = sum(leg.seconds for leg in legs)
+        more = max(whole - sail.takes(c.waypoints, c.engine), 0.0)
+        course = CourseInfo(
+            points=[LatLon(lat=lat, lon=lon) for lon, lat in c.points],
+            relaxed=c.relaxed,
+            ends_s=sum(leg.seconds for leg in ends) + more,
+        )
+    wire = [
+        SailedLegInfo(
+            seconds=leg.seconds,
+            engine=leg.engine,
+            wind_kn=leg.wind and round(leg.wind[0], 1),
+            wind_off=leg.wind and round(leg.wind[1]),
+        )
+        for leg in legs
+    ]
+    return SailingInfo(
+        depart_s=sail.depart,
+        forecast_s=sail.made,
+        legs=[*across(before_m), *wire, *across(after_m)],
+        tacks=tacks,
+        engine_s=sum(leg.seconds for leg in [*legs, *ends] if leg.engine),
+        waves=sail.waves,
+        currents=sail.currents,
+        **_most_info(most),
+        course=course,
+    )
+
+
+def _mesh_answer(
+    a: Point, b: Point, route: MeshRoute, sail: Sailing | None = None, speed_kn: float = 6.0
+) -> dict:
     """What a mesh route says on the wire. An end nobody can sail to is joined
     to the nearest water by a straight leg flagged ``approximate``."""
     points = [Point(lat, lon) for lon, lat in route.waypoints]
@@ -1674,12 +1882,17 @@ def _mesh_answer(a: Point, b: Point, route: MeshRoute) -> dict:
     warnings.append(_MIVNAV_WARNING)
     before, after = [a] * route.start_far, [b] * route.end_far
     legs = len(points) - 1
+    across = [haversine_m(p, q) for p, q in ((a, points[0]), (points[-1], b))]
+    sailed = _sailing_info(
+        route, sail, across[0] * route.start_far, across[1] * route.end_far, speed_kn
+    )
     points = [*before, *points, *after]
     distance_m = sum(haversine_m(p, q) for p, q in zip(points, points[1:]))
     return {
         "waypoints": [LatLon(lat=p.lat, lon=p.lon) for p in points],
         "distance_nm": distance_m / _METRES_PER_NM,
         "warnings": warnings,
+        "sailing": sailed,
         "approximate_legs": [True] * len(before) + [False] * legs + [True] * len(after),
         "check_manually_legs": [
             *([False] * len(before)),
@@ -1705,6 +1918,8 @@ def _plan(
     timings: Timings,
     collect_debug: bool,
     progress: Progress | None = None,
+    sail: Sailing | None = None,
+    speed_kn: float = 6.0,
 ) -> PlanResponse:
     """Plan with the chosen router; the standard one takes over whatever the
     mesh router cannot answer. Each has its own queue: the
@@ -1714,7 +1929,10 @@ def _plan(
     if cfg.engine == ENGINE_MESH:
         try:
             with _turn(_PLAN_GATE, timings, gone):
-                return _plan_via_mesh(ocharts, a, b, draft_m, cfg, data_root, timings, progress)
+                return _plan_via_mesh(
+                    ocharts, a, b, draft_m, cfg, data_root, timings, progress,
+                    sail=sail, speed_kn=speed_kn,
+                )  # fmt: skip
         except MeshUnavailable as e:
             refused = str(e)
             why = e.why if isinstance(e, NoWayThere) else None
@@ -2023,7 +2241,22 @@ def _answer(
                     t_plan = time.monotonic()
                     response = _plan_live(*trip, progress)
             else:
-                response = _plan(*trip, body.debug, progress)
+                sail, without = None, None
+                if body.depart_s is not None:
+                    try:
+                        if cfg.engine != ENGINE_MESH:
+                            raise NoForecast("only the mesh router can")
+                        sail = sailing(
+                            runtime.config.get(), cfg, a, b, body.depart_s, body.speed_kn
+                        )
+                    except NoForecast as e:
+                        without = str(e)
+                response = _plan(*trip, body.debug, progress, sail, body.speed_kn)
+                if sail is not None and response.sailing is None:
+                    without = "the router that uses it has no answer here"
+                if without is not None:
+                    response.no_wind = without
+                    response.warnings.insert(0, f"planned without the wind: {without}")
         finally:
             # A plan's heap (decoded corridors, constraint unions, a rebuilt
             # topology) stays with glibc until trimmed: up to a few GB. The rise
@@ -2117,6 +2350,126 @@ def profile(
         land=found.end_on_land,
         need_m=need_m,
     )
+
+
+#: So many departures at a time, for a route asked for meanwhile to go in between.
+_LEAVING_AT_ONCE = 4
+
+
+@router.post("/leaving")
+def leaving(
+    body: LeavingRequest,
+    ocharts: OchartsService = Depends(get_ocharts),
+    signalk: SignalKService = Depends(get_signalk),
+    runtime: Runtime = Depends(get_runtime),
+) -> LeavingResponse:
+    """The same ways (``SailingInfo.course``) by the wind when leaving at other times:
+    for choosing when."""
+    config = runtime.config.get()
+    cfg = config.routing
+    if body.mast_m is not None:
+        cfg = cfg.model_copy(update={"air_draft_m": body.mast_m})
+    draft_m = boat_draft(body.draft_m, signalk, cfg)
+    cfg = for_draft(cfg, draft_m)
+    need_m = draft_m + cfg.under_keel_margin_m
+    courses = [[(p.lon, p.lat) for p in leg.course.points] for leg in body.legs]
+    a, b = (Point(lat, lon) for lon, lat in (courses[0][0], courses[-1][-1]))
+    out: list[LeavingTime | None] = [None] * len(body.departs_s)
+    sail, why = None, None
+    for depart in body.departs_s:
+        try:
+            sail = sailing(config, cfg, a, b, depart, body.speed_kn)
+            break
+        except NoForecast as e:
+            why = str(e)
+    if sail is None:
+        return LeavingResponse(times=out, no_wind=why)
+    within = [i for i, t in enumerate(body.departs_s) if sail.since <= t < sail.until]
+    autobuild = cast(RoutingRuntime, runtime.feature("routing")).autobuild
+    with autobuild.route_activity(ocharts):
+        for first in range(0, len(within), _LEAVING_AT_ONCE):
+            some = within[first : first + _LEAVING_AT_ONCE]
+            worst: list[Most | None] = [None] * len(some)
+            sums = [LeavingTime(depart_s=body.departs_s[i], seconds=0, engine_s=0, tacks=0) for i in some]
+            for leg, course in zip(body.legs, courses):
+                try:
+                    with _PLAN_GATE.slot():
+                        found = leaving_at(
+                            ocharts, course, leg.course.relaxed,
+                            [s.depart_s + s.seconds for s in sums],
+                            sail, body.careful, need_m, cfg, config.data_root,
+                        )
+                except MeshUnavailable as e:
+                    return LeavingResponse(times=out, no_wind=str(e))
+                if found is None:
+                    return LeavingResponse(times=out, no_wind="this boat cannot sail that way")
+                for k, (s, (seconds, engine_s, tacks, most)) in enumerate(zip(sums, found)):
+                    s.seconds += seconds + leg.course.ends_s + leg.stay_s
+                    s.engine_s += engine_s + leg.course.ends_s
+                    s.tacks += tacks
+                    if most is not None:
+                        worst[k] = Most(*most).also(worst[k])
+            for i, s, most in zip(some, sums, worst):
+                out[i] = s.model_copy(update=_most_info(most))
+    return LeavingResponse(times=out)
+
+
+class PolarRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
+    #: A polar file as it is (:mod:`.polar`).
+    text: str = Field(min_length=1, max_length=300_000)
+
+
+class PolarResponse(BaseModel):
+    polar: Polar
+    #: It is the server's own, not the boat's.
+    standard: bool
+    #: Per cent of a file just read that was empty and filled in.
+    filled_pct: int = 0
+
+
+@router.get("/polar")
+def get_polar(runtime: Runtime = Depends(get_runtime)) -> PolarResponse:
+    """The speeds under sail that routes by the wind go by."""
+    own = runtime.config.get().routing.sail_polar
+    return PolarResponse(polar=own or STANDARD, standard=own is None)
+
+
+@router.put("/polar")
+def put_polar(body: PolarRequest, runtime: Runtime = Depends(get_runtime)) -> PolarResponse:
+    """Use the polar in this file from now on."""
+    try:
+        polar, filled = read_polar(body.text, body.name)
+    except BadPolar as e:
+        raise HTTPException(422, str(e)) from e
+    runtime.patch_config({"routing": {"sail_polar": polar.model_dump()}})
+    return PolarResponse(polar=polar, standard=False, filled_pct=filled)
+
+
+@router.delete("/polar")
+def delete_polar(runtime: Runtime = Depends(get_runtime)) -> PolarResponse:
+    """Back to the server's own."""
+    runtime.patch_config({"routing": {"sail_polar": None}})
+    return PolarResponse(polar=STANDARD, standard=True)
+
+
+@router.get("/forecast")
+def forecast_grid(
+    west: float = Query(ge=-360, le=360),
+    south: float = Query(ge=-90, le=90),
+    east: float = Query(ge=-360, le=720),
+    north: float = Query(ge=-90, le=90),
+    runtime: Runtime = Depends(get_runtime),
+) -> ForecastResponse:
+    """The weather forecast for a box, to be shown along a route and round it."""
+    if west >= east or south >= north:
+        raise HTTPException(422, "not a box")
+    try:
+        found = forecast(runtime.config.get(), west, south, east, north)
+    except NoForecast as e:
+        return ForecastResponse(no_wind=str(e))
+    return ForecastResponse(forecast=ForecastGrid(**found))
 
 
 @router.post("/verify")

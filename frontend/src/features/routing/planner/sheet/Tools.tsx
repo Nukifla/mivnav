@@ -1,5 +1,4 @@
-// Under the timetable: along the way, speed, and what to do with the
-// whole route.
+// Under the stops: what to do with the whole route.
 
 import Swap from "lucide-solid/icons/arrow-up-down";
 import Check from "lucide-solid/icons/check";
@@ -8,51 +7,10 @@ import Spline from "lucide-solid/icons/spline";
 import Star from "lucide-solid/icons/star";
 import { createEffect, on, Show, type JSX } from "solid-js";
 import { openSearch } from "../parts/pick";
-import { WaySlider } from "../parts/WaySlider";
-import { IconButton, Stepper } from "./bits";
+import { IconButton } from "./bits";
 import type { SheetModel } from "./model";
-import { depthText } from "./text";
 
-const SPEED = { step: 0.5, least: 0.5, most: 40 };
-
-const clamp = (v: number, r: { least: number; most: number }): number => Math.min(r.most, Math.max(r.least, v));
 const toBottom = (el: HTMLElement): void => void requestAnimationFrame(() => el.scrollIntoView({ block: "nearest" }));
-
-function Settings(p: { m: SheetModel }): JSX.Element {
-  const m = p.m;
-  const { planner, ui } = m;
-  return (
-    <>
-      <div class="ps-set">
-        <Stepper
-          label="Speed"
-          name="Planned speed"
-          value={m.speedKn().toFixed(1)}
-          unit="kn"
-          step={(by) => planner.setSpeed(clamp((Math.round(planner.speedKn() / SPEED.step) + by) * SPEED.step, SPEED))}
-        />
-        {/* Keeps its place while it is not known yet. */}
-        <button
-          type="button"
-          class="ps-cell ps-lab"
-          classList={{ unknown: !m.least() || !!m.problem() }}
-          aria-pressed={!!m.least() && ui.spot()?.at === m.least()!.at}
-          title="Show where"
-          onClick={() => {
-            const l = m.least();
-            if (l) ui.setSpot(ui.spot()?.at === l.at ? null : { at: l.at, text: `${depthText(l.m)} m` });
-          }}
-        >
-          <b>
-            {depthText(m.least()?.m ?? 0)}
-            <small>m</small>
-          </b>
-          <span>Least depth</span>
-        </button>
-      </div>
-    </>
-  );
-}
 
 function SaveBox(p: { m: SheetModel }): JSX.Element {
   let field!: HTMLInputElement;
@@ -86,12 +44,6 @@ export function Tools(p: { m: SheetModel }): JSX.Element {
   createEffect(on(m.saved, (s) => s && m.box() === "save" && m.setBox(null), { defer: true }));
   return (
     <Show when={m.planned()}>
-      <Show when={!m.problem()}>
-        <div class="ps-way">
-          <WaySlider ctx={m.ctx} />
-        </div>
-      </Show>
-      <Settings m={m} />
       <div class="ps-tools">
         <button type="button" onClick={() => openSearch(m.ctx, { kind: "add" })}>
           <Plus size={17} />

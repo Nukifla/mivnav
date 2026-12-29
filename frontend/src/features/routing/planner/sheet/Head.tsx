@@ -1,12 +1,10 @@
-// The part that always shows: where to, the numbers, Go.
+// Where to, the numbers, Go.
 
-import ChevronRight from "lucide-solid/icons/chevron-right";
 import Redo from "lucide-solid/icons/redo-2";
 import Undo from "lucide-solid/icons/undo-2";
 import X from "lucide-solid/icons/x";
 import { createMemo, Show, type JSX } from "solid-js";
 import { clock } from "../parts/format";
-import { Strip } from "./Actions";
 import { Cell, Fold, IconButton } from "./bits";
 import { kn, metres, type SheetModel } from "./model";
 import { arrivalWord, nmFigure, noWayText, placeName, timeFigure } from "./text";
@@ -81,125 +79,60 @@ export function GoButtons(p: { m: SheetModel; main?: boolean }): JSX.Element {
   );
 }
 
-function Numbers(p: { m: SheetModel }): JSX.Element {
+/** Instead of numbers: why there is no way, or what to do. */
+export function Message(p: { m: SheetModel }): JSX.Element {
   const m = p.m;
   const first = () => m.stops()[0];
   return (
-    <div class="ps-nums" classList={{ busy: m.busy() }}>
-      <Show
-        when={m.problem()}
-        fallback={
-          <Show
-            when={m.planned()}
-            fallback={
-              <div class="ps-msg">
-                <b>{m.pc() ? "Click" : "Tap"} the chart, point by point</b>
-                <span>Straight legs from {!first() || first()!.boat ? "the boat" : placeName(first()!)}</span>
-              </div>
-            }
-          >
-            <div class="ps-cells">
-              <Cells m={m} />
-            </div>
-          </Show>
-        }
-      >
-        {(bad) => (
-          <div class="ps-msg" role="status">
-            <b>{bad().noWay.title}</b>
-            <span>{noWayText(bad().noWay, m.needs().needM)}</span>
-          </div>
-        )}
-      </Show>
-      <GoButtons m={m} main />
-    </div>
+    <Show
+      when={m.problem()}
+      fallback={
+        <div class="ps-msg">
+          <b>{m.pc() ? "Click" : "Tap"} the chart, point by point</b>
+          <span>Straight legs from {!first() || first()!.boat ? "the boat" : placeName(first()!)}</span>
+        </div>
+      }
+    >
+      {(bad) => (
+        <div class="ps-msg" role="status">
+          <b>{bad().noWay.title}</b>
+          <span>{noWayText(bad().noWay, m.needs().needM)}</span>
+        </div>
+      )}
+    </Show>
   );
 }
 
-export function Head(p: { m: SheetModel }): JSX.Element {
+/** Where to, and behind it the list of stops. */
+export function Title(p: { m: SheetModel }): JSX.Element {
   const m = p.m;
   return (
-    <>
-      <div class="ps-top">
-        <Show when={!m.phone()}>
-          <CloseButton m={m} />
-        </Show>
-        <button
-          type="button"
-          class="ps-title"
-          aria-expanded={m.planned() ? m.open() : undefined}
-          aria-label={`${m.title()}, ${m.open() ? "close" : "open"} the timetable`}
-          onClick={() => m.toggle()}
-        >
-          <b>{m.title()}</b>
-          <Show when={m.planned()}>
-            <Show when={m.tablet()} fallback={<Fold up={m.pc() === m.open()} size={16} />}>
-              <ChevronRight size={16} />
-            </Show>
-          </Show>
-        </button>
-        <Show when={m.phone() && m.moving()}>
-          <div class="ps-own">
-            <Cell label="Speed" of={kn(m.own.speed())} />
-            <Cell label="Depth" of={metres(m.own.depth())} />
-          </div>
-        </Show>
-        <UndoButton m={m} />
-        <Show when={m.pc() && m.canRedo()}>
-          <IconButton label="Redo" hint="Ctrl Shift Z" onClick={() => m.planner.redo()}>
-            <Redo size={18} />
-          </IconButton>
-        </Show>
-        {/* A phone's thumb is on the right. */}
-        <Show when={m.phone()}>
-          <CloseButton m={m} />
-        </Show>
-      </div>
-      <Numbers m={m} />
-      <Show when={m.offline() && !m.problem() && !m.open()}>
-        <p class="ps-note" role="status">
-          Not checked: no answer from the router
-        </p>
-      </Show>
-      <Strip m={m} />
-    </>
-  );
-}
-
-/** A tablet's bar: the same, as a narrow column. */
-export function Slim(p: { m: SheetModel }): JSX.Element {
-  const m = p.m;
-  return (
-    <>
+    <div class="ps-top">
       <CloseButton m={m} />
-      <button type="button" class="ps-col" classList={{ busy: m.busy() }} aria-label="Open the timetable" onClick={() => m.toggle()}>
-        <Show when={m.problem()} fallback={<Show when={m.planned()}><Cells m={m} /></Show>}>
-          {(bad) => (
-            <div class="ps-msg">
-              <b>{bad().noWay.title}</b>
-            </div>
-          )}
-        </Show>
-        <Show when={m.moving()}>
-          <Cell small label="Speed" of={kn(m.own.speed())} />
-          <Cell small label="Depth" of={metres(m.own.depth())} />
+      <button
+        type="button"
+        class="ps-title"
+        aria-expanded={m.planned() ? m.open() : undefined}
+        aria-label={`${m.title()}, ${m.open() ? "close" : "open"} the list of stops`}
+        onClick={() => m.toggle()}
+      >
+        <b>{m.title()}</b>
+        <Show when={m.planned()}>
+          <Fold up={m.open()} size={16} />
         </Show>
       </button>
+      <Show when={m.phone() && m.moving()}>
+        <div class="ps-own">
+          <Cell label="Speed" of={kn(m.own.speed())} />
+          <Cell label="Depth" of={metres(m.own.depth())} />
+        </div>
+      </Show>
       <UndoButton m={m} />
-      <GoButtons m={m} />
-    </>
-  );
-}
-
-/** At the foot of a tablet's panel: what the dashboard would show. */
-export function OwnRow(p: { m: SheetModel }): JSX.Element {
-  const own = p.m.own;
-  return (
-    <div class="ps-own2">
-      <Cell label="Speed" of={kn(own.speed())} />
-      <Cell label="Depth" of={metres(own.depth())} />
-      <Cell label="Wind" of={kn(own.wind())} />
-      <Cell label="Course" of={[[own.course(), ""]]} />
+      <Show when={m.canRedo()}>
+        <IconButton label="Redo" hint="Ctrl Shift Z" onClick={() => m.planner.redo()}>
+          <Redo size={icon(m)} />
+        </IconButton>
+      </Show>
     </div>
   );
 }

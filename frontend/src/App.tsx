@@ -81,6 +81,7 @@ import { createRoutes } from "./features/route";
 import { routeHit } from "./features/route/provider";
 import RouteList from "./features/route/RouteList";
 import { createRouting } from "./features/routing";
+import { createWeatherView } from "./features/weather";
 import { createLegTable } from "./features/legTable";
 import LegTableSheet from "./features/legTable/LegTableSheet";
 import TopBand from "./core/chrome/TopBand";
@@ -352,6 +353,12 @@ const App: Component = () => {
     density: () => chrome().density,
     pointerCoarse: () => chrome().pointerCoarse,
   });
+  const weather = createWeatherView({
+    settings,
+    setSettings,
+    toggleWindUnit,
+    modes: { active: () => modes.active(), leave: () => void modes.leave() },
+  });
   // Plugins (src/plugins.ts), set up once against the app, reaching `modes`
   // lazily for the same reason — a plugin only calls it after mount.
   const pluginInstances = setupPlugins({
@@ -490,6 +497,7 @@ const App: Component = () => {
     // Every mivport place in the world while online (Settings → mivport).
     mivport.liveFeature,
     ...routing.features,
+    ...weather.features,
     // Plugins' own features, right after POI so a plugin's POI layer row
     // sits next to the POI toggle.
     ...pluginFeatures(pluginInstances),
@@ -952,7 +960,7 @@ const App: Component = () => {
           measure={measure.model}
           regionDraw={regionDraw.model}
           cursor={cursor.model}
-          attachMaps={[routing.attachMap, ...pluginInstances.flatMap((i) => (i.attachMap ? [i.attachMap] : []))]}
+          attachMaps={[routing.attachMap, weather.attachMap, ...pluginInstances.flatMap((i) => (i.attachMap ? [i.attachMap] : []))]}
           osmWorldMinZoom={osmWorld.catalog.minZoom}
           osmWorldMaxZoom={osmWorld.catalog.maxZoom}
           overlays={featureOverlays(features)}
@@ -1027,6 +1035,7 @@ const App: Component = () => {
               pointerCoarse={() => chrome().pointerCoarse}
             />
           </Show>
+          <weather.Sheet />
           {/* Plugins' own chrome (a mode's bottom sheet). */}
           <For each={pluginInstances.filter((i) => i.Chrome)}>{(i) => <Dynamic component={i.Chrome} />}</For>
           <AnchorSheet

@@ -98,6 +98,10 @@ export const [chartRoom, setChartRoom] = createSignal<{ top: number; bottom: num
   equals: (a, b) => a === b || (!!a && !!b && a.top === b.top && a.bottom === b.bottom && a.right === b.right),
 });
 
+/** How far down the alarms' bars hang into the pane, px; 0 without any. What
+ * stands along the top edge moves below them. */
+export const [alarmsLow, setAlarmsLow] = createSignal(0);
+
 /** `cover` as the camera uses it (`usableCover`). */
 export const chartCover: Accessor<Cover> = chartCoverNow;
 

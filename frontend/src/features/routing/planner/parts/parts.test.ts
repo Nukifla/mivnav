@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createRoot, createSignal } from "solid-js";
 import { dispatchKey } from "../../../../core/chrome/command";
 import type { PlannerCtx } from "../ctx";
-import type { Place, PlaceRow } from "../types";
+import type { Place, PlaceRow, Travel } from "../types";
 import { createPlannerUi } from "../ui";
 import { plannerKeys } from "./keys";
 import { createLatest } from "./latest";
@@ -115,7 +115,9 @@ describe("leaving", () => {
 function fake(o: { stops?: Place[]; boat?: boolean } = {}) {
   const log: string[] = [];
   const [stops, setStops] = createSignal((o.stops ?? []).map((p, i) => ({ ...p, id: `s${i}`, quiet: false, stayMin: 0, boat: !!p.boat })));
+  const [travel, setTravel] = createSignal<Travel>("engine");
   const planner = {
+    travel, setTravel, timeline: () => (stops().length > 1 ? { t0: 0, t1: 3_600_000 } : null),
     open: () => true, stops, session: () => ({ kind: "plan" }), dragging: () => false, going: () => false, canUndo: () => true, canRedo: () => true,
     boatAt: () => (o.boat === false ? null : { lat: 54, lng: 11 }), bestIndex: () => stops().length,
     setRoute: (p: Place[]) => {
@@ -143,6 +145,13 @@ describe("picking", () => {
     pickPlace(ctx, A);
     expect(log).toContain("route Orth>Neustadt");
     expect([ui.view(), ui.sheet(), ui.from()]).toEqual(["route", "closed", null]);
+  });
+  test("in manual the picked target is the first point of a line", () => {
+    const { ctx, log, ui } = fake();
+    ctx.planner.setTravel("manual");
+    pickPlace(ctx, A);
+    expect(log).toContain("route Boat>Neustadt");
+    expect([ui.byHand(), ui.view()]).toEqual([true, "route"]);
   });
   test("without a position the target waits for a start", () => {
     const { ctx, log, ui } = fake({ boat: false });
@@ -183,6 +192,7 @@ describe("picking", () => {
     const { ctx, log, ui } = fake();
     startByHand(ctx);
     expect(log).toEqual(["route Boat"]);
+    expect(ctx.planner.travel()).toBe("manual");
     expect([ui.byHand(), ui.view()]).toEqual([true, "route"]);
   });
 });
@@ -210,6 +220,18 @@ describe("keys", () => {
     expect(ui.byHand()).toBe(true);
     press(ctx, "r");
     expect(ui.view()).toBe("search");
+  });
+  test("space plays the trip, and stops it", () => {
+    const { ctx, ui } = fake({ stops: [BOAT, A] });
+    ui.openRoute();
+    ui.setLeaving(true);
+    expect(press(ctx, " ")).toBe("planner-play");
+    expect([ui.playing(), ui.at(), ui.leaving()]).toEqual([true, 0, false]);
+    ui.select({ stop: "s1" });
+    expect(ui.playing()).toBe(false);
+    ui.setAt(3_600_000);
+    press(ctx, " ");
+    expect(ui.at()).toBe(0);
   });
   test("a letter typed is a letter", () => {
     const { ctx } = fake();

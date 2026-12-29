@@ -12,6 +12,8 @@ export const LOOK = {
   way: { line: 3, halo: 5, opacity: 0.36, hotOpacity: 0.8, hotWider: 1.5 },
   /** Not checked against the chart yet. */
   pale: 0.4,
+  /** Under engine: nearly closed, unlike what is not checked. */
+  engine: [0.1, 1.7],
   /** Dash and gap in line widths, as MapLibre counts them; round ends. */
   dash: [3.2, 2.4],
   dots: [0.6, 2.4],
@@ -42,9 +44,9 @@ export function colorsOf(palette: Palette): Colors {
   return { route: c.route, halo: c.halo, amber: chrome.notice!, text: chrome.fg! };
 }
 
-/** `dash`: straight by choice. `check`: perhaps too shallow. `guess`: nobody
+/** `engine`: under engine on a way by the wind. `dash`: straight by choice. `check`: perhaps too shallow. `guess`: nobody
  * checked it. `none`: no way. */
-export type Stroke = "line" | "dash" | "check" | "guess" | "none";
+export type Stroke = "line" | "engine" | "dash" | "check" | "guess" | "none";
 
 /** The stroke of one piece of a leg; `approximate` and `check` from its lists. */
 export function strokeOf(leg: Pick<PlanLeg, "mode" | "state" | "points">, approximate: boolean, check = false): Stroke {

@@ -21,7 +21,11 @@ use crate::model;
 use crate::routing::mesh::cells::{self, DEEPEST_M};
 use crate::routing::mesh::harbour::{approach, gates};
 use crate::routing::mesh::profile::Ground;
+use crate::routing::mesh::sea::Sea;
 use crate::routing::mesh::store::Source;
+use crate::routing::mesh::weather::{
+    Around, Current, Degrees, Handling, Most, Polar, Weather, Wind,
+};
 use crate::routing::mesh::{
     self, passage, squares, store, LayerParams, NoRoute, Reach, Reason, RouteCheck, Weights, What,
     P,
@@ -41,7 +45,9 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mesh_square_sides, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_sea_way, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_worth_opening, m)?)?;
+    m.add_class::<MeshWeather>()?;
     m.add_function(wrap_pyfunction!(mesh_route, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_leaving, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_profile, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_not_ready, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_make_ready, m)?)?;
@@ -357,14 +363,176 @@ fn mesh_make_ready(
         .map_err(PyValueError::new_err)
 }
 
+/// How fast the boat is where, when and which way: a forecast and the boat's
+/// polar, for [`mesh_route`].
+///
+/// The wind is `u` (towards east) and `v` (north) in m/s as little-endian
+/// `f32`, `[time][row][column]`, row 0 in the south, NaN where not known;
+/// `times` in unix seconds. `polar`: wind speeds, angles off the bow, and by
+/// both of them the boat's speed, all knots and degrees.
+#[pyclass(frozen)]
+struct MeshWeather(Weather);
+
+/// South-west corner and spacing in degrees, columns and rows, times, and `u` and `v`.
+type PyCurrent = (
+    (f64, f64),
+    (f64, f64),
+    (usize, usize),
+    Vec<f64>,
+    Vec<u8>,
+    Vec<u8>,
+);
+
+/// [`Most`]: wind and gusts in knots, too much of it, waves in metres, too high,
+/// seconds in rough water.
+type PyMost = (f64, f64, bool, f64, bool, f64);
+
+fn most(m: Most) -> PyMost {
+    (
+        m.wind_kn,
+        m.gust_kn,
+        m.too_windy,
+        m.wave_m,
+        m.too_high,
+        m.rough_s,
+    )
+}
+
+#[pymethods]
+impl MeshWeather {
+    #[new]
+    #[pyo3(signature = (
+        *, west, south, dlon, dlat, nx, ny, times, u, v, polar,
+        depart, plan_kn, motor_kn, motor_below_kn, tack_s, start_s, engine_hour,
+        most_kn=f64::INFINITY, most_beating_kn=f64::INFINITY,
+        sea=None, current=None, comfort=0.0,
+        most_gust_kn=f64::INFINITY, most_wave_m=f64::INFINITY,
+    ))]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn new(
+        py: Python<'_>,
+        west: f64,
+        south: f64,
+        dlon: f64,
+        dlat: f64,
+        nx: usize,
+        ny: usize,
+        times: Vec<f64>,
+        u: &[u8],
+        v: &[u8],
+        polar: (Vec<f64>, Vec<f64>, Vec<Vec<f64>>),
+        depart: f64,
+        plan_kn: f64,
+        motor_kn: f64,
+        motor_below_kn: f64,
+        tack_s: f64,
+        start_s: f64,
+        engine_hour: f64,
+        most_kn: f64,
+        most_beating_kn: f64,
+        sea: Option<[Vec<u8>; 4]>,
+        current: Option<PyCurrent>,
+        comfort: f64,
+        most_gust_kn: f64,
+        most_wave_m: f64,
+    ) -> PyResult<MeshWeather> {
+        let bad = |what: &str| PyValueError::new_err(format!("weather: {what}"));
+        let polar = Polar::new(polar.0, polar.1, polar.2).ok_or_else(|| bad("not a polar"))?;
+        if !(plan_kn > 0.0
+            && motor_kn > 0.0
+            && motor_below_kn >= 0.0
+            && tack_s >= 0.0
+            && start_s >= 0.0
+            && engine_hour >= 1.0
+            && comfort >= 0.0)
+        {
+            return Err(bad("speeds must be above zero"));
+        }
+        let by = Handling {
+            motor_kn,
+            motor_below_kn,
+            tack_s,
+            start_s,
+            engine_hour,
+            most_kn,
+            most_beating_kn,
+        };
+        let made = py.detach(|| {
+            let grid = Degrees {
+                at: [west, south],
+                by: [dlon, dlat],
+                size: [nx, ny],
+                times,
+            };
+            let sea = match &sea {
+                Some(s) => Some(Arc::new(Sea::from_degrees(
+                    grid.clone(),
+                    s.each_ref().map(|b| &b[..]),
+                )?)),
+                None => None,
+            };
+            let current = match current {
+                Some((at, by, size, times, u, v)) => {
+                    let grid = Degrees {
+                        at: at.into(),
+                        by: by.into(),
+                        size: size.into(),
+                        times,
+                    };
+                    Some(Arc::new(Current::flowing(grid, &u, &v)?))
+                }
+                None => None,
+            };
+            let wind = Wind::flowing(grid, u, v)?;
+            let around = Around {
+                sea,
+                current,
+                comfort,
+                most_gust_kn,
+                most_wave_m,
+            };
+            Some(Weather::with(wind, around, &polar, by, plan_kn, depart))
+        });
+        made.map(MeshWeather).ok_or_else(|| bad("not a forecast"))
+    }
+
+    /// The same for a boat that leaves at another time (unix seconds).
+    fn leaving(&self, depart: f64) -> MeshWeather {
+        MeshWeather(self.0.leaving(depart))
+    }
+
+    /// When the boat is where on a line, leg by leg: seconds after leaving at
+    /// its end, and the wind half way, knots and degrees off the bow
+    /// (starboard above zero), if there is a forecast; then the most of
+    /// everything on the leg. `engine`: on which legs it runs.
+    #[allow(clippy::type_complexity)]
+    fn along(
+        &self,
+        line: Vec<(f64, f64)>,
+        engine: Vec<bool>,
+    ) -> Vec<(f64, Option<(f64, f64)>, Option<PyMost>)> {
+        let line: Vec<P> = line.into_iter().map(world).collect();
+        let legs = self.0.along(&line, &engine).into_iter();
+        legs.map(|s| (s.until, s.wind, s.most.map(most))).collect()
+    }
+
+    /// Seconds a line not made for this wind takes at least: tacking where it
+    /// has to, no tack counted.
+    fn at_least(&self, line: Vec<(f64, f64)>) -> f64 {
+        let line: Vec<P> = line.into_iter().map(world).collect();
+        self.0.at_least(&line)
+    }
+}
+
 /// Search the map made of `squares` (files of [`mesh_square`]) for up to `max_ways` ways there, different in
 /// kind (either side of an island, not of a buoy), best first. Points are
 /// `(lon, lat)`.
 ///
-/// Returns a dict: `ways`, each a dict of `waypoints`, `worth_m` (its
+/// Returns a dict: `ways`, each a dict of `waypoints`, `engine` (per leg, does it run), `worth_m` (its
 /// length and some of what makes the water unpleasant: what the ways are
-/// ranked by), `better` and `worse` (what it is better at than the first, and
-/// the first than it: `less_shallow`, `less_traffic`, `less_caution`,
+/// ranked by), `course` (by the wind: the line its tacks were laid along, for
+/// [`mesh_leaving`]), `better` and `worse` (what it is better at than the first, and
+/// the first than it: `faster`, `less_engine`, `fewer_tacks`, `less_shallow`, `less_traffic`, `less_caution`,
 /// `better_surveyed`, `shorter`),
 /// `relaxed` (it had to consider water that only may be deep enough),
 /// `start_snap_m`, `end_snap_m` — or, without a route, `no_route`: `"not_connected"` or `"blocked"`, and
@@ -387,6 +555,8 @@ fn mesh_make_ready(
 /// then finds that last stretch, from a spot near `end` that is deep enough,
 /// into `end`, deep enough for `bare_depth_m` only.
 ///
+/// `weather`: the fastest ways in it, tacks and all.
+///
 /// The answer is NOT checked against the charts: that is [`MeshCheck`]'s,
 /// whose blocked points go back in as `avoid`.
 #[pyfunction]
@@ -397,7 +567,7 @@ fn mesh_make_ready(
     shallow_avoidance_radius_m, shallow_avoidance_weight, buoyage_avoidance_radius_m,
     buoyage_avoidance_weight, tss_avoidance_weight, caution_area_avoidance_weight,
     low_confidence_survey_avoidance_weight, turn_m, max_ways=1, sketch=None, reach_m=(0.0, 0.0),
-    bare_depth_m=None, approaching=false,
+    bare_depth_m=None, approaching=false, weather=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn mesh_route<'py>(
@@ -430,6 +600,7 @@ fn mesh_route<'py>(
     reach_m: (f64, f64),
     bare_depth_m: Option<f64>,
     approaching: bool,
+    weather: Option<Py<MeshWeather>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let key = artifact_key_arg(key)?;
     let squares = sources(squares);
@@ -453,6 +624,7 @@ fn mesh_route<'py>(
         turn_m,
     );
     let avoid: Vec<P> = avoid.into_iter().map(world).collect();
+    let weather = weather.as_ref().map(|w| &w.get().0);
     let (found, gates, elsewhere) = py.detach(|| {
         let open = store::open(&squares, Some(&params), key.as_ref());
         let open = open.map_err(PyValueError::new_err)?;
@@ -473,7 +645,9 @@ fn mesh_route<'py>(
         let gates = gates(&open, &params, bare_dm, [from, to], reach);
         let (from, to) = (gates[0].unwrap_or(from), gates[1].unwrap_or(to));
         let find = |show: mesh::Sketch| {
-            mesh::find_ways(&open, &params, from, to, reach, &avoid, max_ways, show)
+            mesh::find_ways(
+                &open, &params, from, to, reach, &avoid, max_ways, weather, show,
+            )
         };
         let out = |found: &Result<Vec<_>, NoRoute>| {
             found.is_err() && mesh::may_lead_out(&open, &params, [from, to], reach)
@@ -516,7 +690,10 @@ fn mesh_route<'py>(
                     way.set_item("worse", mesh::better_at(&best, &r.water))?;
                     let waypoints: Vec<_> = r.points.into_iter().map(lonlat).collect();
                     way.set_item("waypoints", waypoints)?;
+                    way.set_item("engine", r.engine)?;
                     way.set_item("worth_m", r.worth_m)?;
+                    let course: Vec<_> = r.course.into_iter().map(lonlat).collect();
+                    way.set_item("course", course)?;
                     way.set_item("relaxed", r.relaxed)?;
                     way.set_item("start_snap_m", r.start_moved_m)?;
                     way.set_item("end_snap_m", r.end_moved_m)?;
@@ -737,6 +914,45 @@ fn mesh_profile<'py>(
         }
     }
     Ok(Some(d))
+}
+
+/// What a trip along `course` (of a way of [`mesh_route`]) is like when leaving
+/// at each of `departs` (unix seconds): seconds, those under engine, tacks,
+/// and the most wind with whether it is over the limit. For choosing when
+/// to leave: a route's tacks are gone over 3 `rounds`. `None`: this boat cannot
+/// sail it.
+#[pyfunction]
+#[pyo3(signature = (squares, boat, course, weather, departs, *, key=None, relaxed=false, rounds=1))]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn mesh_leaving(
+    py: Python<'_>,
+    squares: Vec<File>,
+    boat: PyRef<'_, MeshBoat>,
+    course: Vec<(f64, f64)>,
+    weather: Py<MeshWeather>,
+    departs: Vec<f64>,
+    key: Option<Vec<u8>>,
+    relaxed: bool,
+    rounds: usize,
+) -> PyResult<Option<Vec<(f64, f64, usize, Option<PyMost>)>>> {
+    let key = artifact_key_arg(key)?;
+    let (squares, params) = (sources(squares), LayerParams { relaxed, ..boat.0 });
+    let strict = boat.0;
+    let course: Vec<P> = course.into_iter().map(world).collect();
+    py.detach(|| {
+        let open = store::open(&squares, Some(&strict), key.as_ref());
+        let open = open.map_err(PyValueError::new_err)?;
+        if !open.ready(&strict) {
+            open.prepare(&strict);
+        }
+        let weathers: Vec<_> = departs
+            .iter()
+            .map(|t| weather.get().0.leaving(*t))
+            .collect();
+        let found = mesh::leaving_at(&open, &params, &course, &weathers, rounds);
+        let row = |l: mesh::Leaving| (l.takes, l.engine, l.tacks, l.most.map(most));
+        Ok(found.map(|all| all.into_iter().map(row).collect()))
+    })
 }
 
 /// Keep these squares of the map open with this boat's water on them, round

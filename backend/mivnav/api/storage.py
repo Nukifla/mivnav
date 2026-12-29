@@ -28,7 +28,7 @@ from mivnav.api.datasets import list_datasets
 from mivnav.api.deps import Runtime, get_runtime
 from mivnav.config.base import dataset_dir
 from mivnav.config.dataset_layout import dataset_disk_stats, search_index_share
-from mivnav.config.model import dataset_providers, default_log_dir
+from mivnav.config.model import DATASET_PROVIDERS, default_log_dir
 
 log = logging.getLogger(__name__)
 
@@ -134,7 +134,7 @@ def _data_root_groups(runtime: Runtime, groups: _Groups, listing: dict) -> None:
         groups.add(f"dataset:{label}", label, "dataset", ds["name"], ds["size"])
         covered.add(dataset_dir(data_root, ds["provider"], ds["id"]))
 
-    provider_dirs = set(dataset_providers())
+    provider_dirs = set(DATASET_PROVIDERS)
     for child in _children(data_root):
         if child.name in provider_dirs:
             # Whatever no dataset entry already counted — an undeclared

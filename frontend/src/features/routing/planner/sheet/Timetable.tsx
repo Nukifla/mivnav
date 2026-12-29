@@ -5,11 +5,11 @@ import Grip from "lucide-solid/icons/grip-vertical";
 import { createEffect, createMemo, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { prefersReducedMotion } from "../../../../core/media";
 import { clock } from "../parts/format";
-import { LeaveSlider } from "../parts/LeaveSlider";
 import { openSearch } from "../parts/pick";
 import type { PlanStop } from "../types";
 import { LegActions, StopActions } from "./Actions";
 import { Moon } from "./bits";
+import { weekday } from "./figures";
 import type { SheetModel } from "./model";
 import { createReorder, type Reorder } from "./reorder";
 import { lineKind, placeName, stopLine } from "./text";
@@ -41,28 +41,12 @@ function Start(p: { m: SheetModel; stop: PlanStop }): JSX.Element {
           <b>{name()}</b>
           <ChevronDown size={14} />
         </button>
-        <Show
-          when={m.departMs() !== null}
-          fallback={
-            <span class="ps-t">
-              <small>leave now</small>
-              {clock(depart())}
-            </span>
-          }
-        >
-          <button type="button" class="ps-now" onClick={() => m.planner.setDepart(null)}>
-            Now
-          </button>
-          <span class="ps-t">
-            <Show when={m.days(depart()) > 0}>
-              <small>tomorrow</small>
-            </Show>
-            {clock(depart())}
-          </span>
-        </Show>
-      </div>
-      <div class="ps-leave">
-        <LeaveSlider ctx={m.ctx} />
+        <span class="ps-t">
+          <Show when={m.days(depart()) > 0}>
+            <small>{weekday(depart())}</small>
+          </Show>
+          {clock(depart())}
+        </span>
       </div>
     </Show>
   );

@@ -6,13 +6,13 @@ import { batch, createEffect, createMemo, createSignal, on, onCleanup, untrack }
 import { formatCoordinate } from "../../../../core/coordinate";
 import type { GeoPoint } from "../../../../core/chrome/geo";
 import type { Notice } from "../../../../core/chrome/notices";
-import { deviceSetting } from "../../../../core/persist";
+import { deviceSetting, storedJson } from "../../../../core/persist";
 import { DEFAULT_PLAN_SPEED_KN, type Route, type RoutesClient } from "../../../../core/routes";
 import type { ServerConfig } from "../../../../core/serverConfig";
 import type { SignalKState } from "../../../../core/signalk";
 import { GO_HERE_ROUTE_ID, mintUuid, type RoutesModel } from "../../../route";
 import { AUTOROUTING_DEFAULTS, autoroutingConfig, settingsSaved } from "../../config";
-import { askRouter, depthProfile, prepareRouting, PlanError, type DepthProfile, type PlanFetch } from "../../routing";
+import { askLeaving, askRouter, depthProfile, prepareRouting, PlanError, type Course, type DepthProfile, type PlanFetch } from "../../routing";
 import type {
   DragHandle,
   DragTarget,
@@ -23,18 +23,22 @@ import type {
   PlanLeg,
   Planner,
   PlanStop,
+  PlanWay,
   Preview,
+  Travel,
 } from "../types";
 import { createAsker, type Answer, type Question } from "./ask";
 import * as edit from "./doc";
 import type { Doc, History } from "./doc";
 import { startDrag, type Drag, type DragView } from "./drag";
+import { apartNm, inOrderOf } from "./keep";
+import { createLeaving, type LeavingTrip } from "./leaving";
 import { buildLeg, withDepths, type ShownLine } from "./legs";
 import { bare, lineNm, restOfWay, reversedWay, straightNm, straightWay } from "./line";
 import { createPlaces } from "./places";
 import { besideRoute, createSail, type Settled } from "./sail";
 import { AT_BOAT_NM, coerceLast, fromRoute, keepable, type LastPlan } from "./store";
-import { buildTimeline, summarize } from "./timeline";
+import { buildTimeline, legMs, summarize } from "./timeline";
 
 export interface PlannerDeps {
   signalk: Pick<SignalKState, "self">;
@@ -66,6 +70,11 @@ const CLOCK_MS = 20_000;
 /** The start at the boat is moved along when the boat is this far from it. */
 const START_MOVES_NM = 0.25;
 const DEPTHS_AFTER_MS = 250;
+/** So near to each other on average, two lines are the same way. */
+const SAME_WAY_NM = 0.5;
+/** The wind is asked for a departure this exact: the clock ticking on must not
+ * plan everything anew. */
+const WIND_STEP_MS = 10 * 60_000;
 
 const sameItems = <T>(a: readonly T[], b: readonly T[]): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
@@ -88,6 +97,12 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
   const [speed, setLastSpeed] = deviceSetting<number>("planner.speed", {
     coerce: (v) => (typeof v === "number" && v > 0 && v <= 60 ? v : DEFAULT_PLAN_SPEED_KN),
   });
+  const [travel, setTravelNow] = deviceSetting<Travel>("planner.travel", {
+    // It was one switch before: by the wind or not.
+    coerce: (v) => (v === "sail" || v === "manual" || v === "engine" ? v : storedJson("planner.wind") === true ? "sail" : "engine"),
+  });
+  const byWind = (): boolean => travel() === "sail";
+  const manual = (): boolean => untrack(travel) === "manual";
   const [hist, setHist] = createSignal<History>(edit.startHistory(edit.emptyDoc(untrack(speed))));
   const [answers, bumpAnswers] = createSignal(0);
   const [depthsIn, bumpDepths] = createSignal(0);
@@ -168,6 +183,8 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     ask: (q, o) => askRouter(q, { ...o, fetch: request }),
     changed: () => {
       bumpAnswers((n) => n + 1);
+      // By the wind a leg begins when the one before it is known to end.
+      if (untrack(byWind)) asker.rest(questions(untrack(doc)));
       settled();
     },
     learned: (needM, mastM) => {
@@ -183,8 +200,47 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     to: bare(to),
     boat: untrack(boatRev),
   });
-  const questions = (d: Doc): Question[] =>
-    d.legs.flatMap((l, i) => (l.mode === "auto" && !l.given ? [question(d.stops[i]!, d.stops[i + 1]!)] : []));
+  /** By the leg, its ways as first found: they keep their order. */
+  const firstWays = new Map<string, { q: Question; ways: readonly PlanWay[] }>();
+  const placeKey = (q: Question): string => `${nameKey(q.from)}>${nameKey(q.to)}`;
+  const inOrder = new WeakMap<Answer, { before: readonly PlanWay[]; answer: Answer }>();
+  const bestOf = (q: Question): Answer | undefined => {
+    const a = asker.best(q);
+    if (!a || !q.wind || a.state !== "ok" || !a.ways[0]!.sailed) return a;
+    const key = placeKey(q);
+    let first = firstWays.get(key);
+    if (!first) {
+      // The boat drifted a little: still the same leg.
+      const near = [...firstWays.values()].find((f) => nameKey(f.q.to) === nameKey(q.to) && straightNm(f.q.from, q.from) < 2 * START_MOVES_NM);
+      first = { q, ways: near ? inOrderOf(near.ways, a.ways) : a.ways };
+      firstWays.set(key, first);
+    }
+    const before = first.ways;
+    const had = inOrder.get(a);
+    if (had?.before === before) return had.answer;
+    const ways = inOrderOf(before, a.ways);
+    const answer = ways === a.ways ? a : { ...a, ways };
+    inOrder.set(a, { before, answer });
+    return answer;
+  };
+  /** Per leg, what to ask for it; null: nothing. By the wind each leg leaves
+   * when the boat gets to its start, as far as that is known. */
+  const asks = (d: Doc): (Question | null)[] => {
+    const wind = byWind();
+    let t = d.departMs ?? clock();
+    return d.legs.map((l, i) => {
+      const [a, b] = [d.stops[i]!, d.stops[i + 1]!];
+      const plain = l.mode === "auto" && !l.given ? question(a, b) : null;
+      if (!wind) return plain;
+      if (i > 0) t += a.stayMin * 60_000;
+      const q = plain && { ...plain, wind: { departMs: Math.ceil(t / WIND_STEP_MS) * WIND_STEP_MS, speedKn: d.speedKn } };
+      const ways = q ? bestOf(q)?.ways : l.given ? [l.given] : undefined;
+      const way = ways?.[l.chosen] ?? ways?.[0] ?? straightWay(a, b);
+      t += legMs(way, d.speedKn);
+      return q;
+    });
+  };
+  const questions = (d: Doc): Question[] => untrack(() => asks(d)).filter((q) => q !== null);
 
   // ── The plan as it is shown ──────────────────────────────────────────────
   const shownStops = new WeakMap<PlanStop, PlanStop>();
@@ -224,15 +280,15 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       const at = stops();
       const { needM } = boatNeeds();
       boatRev();
+      const asked = asks(d);
       const next = new Map<string, Built>();
       const out = d.legs.map((leg, i) => {
         const [from, to] = [at[i]!, at[i + 1]!];
         const key = pairKey(from, to);
-        const asks = leg.mode === "auto" && !leg.given;
-        const q = question(from, to);
-        const answer = asks ? asker.best(q) : undefined;
-        const failed = asks && !answer && asker.failed(q);
-        const rough = asks && !answer ? asker.rough(q) : undefined;
+        const q = asked[i]!;
+        const answer = q ? bestOf(q) : undefined;
+        const failed = !!q && !answer && asker.failed(q);
+        const rough = q && !answer ? asker.rough(q) : undefined;
         const had = built.get(key);
         const facts: unknown[] = [leg, from.lng, from.lat, to.lng, to.lat, answer, failed, rough];
         // Its words are the only part a name or the boat changes.
@@ -256,7 +312,20 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     [],
     { equals: sameItems },
   );
-  const busy = createMemo(() => legs().some((l) => l.state === "planning"));
+  const busy = createMemo(() => {
+    if (legs().some((l) => l.state === "planning")) return true;
+    answers();
+    return byWind() && asks(doc()).some((q) => q && asker.pending(q));
+  });
+  const noWind = createMemo(() => {
+    answers();
+    if (!byWind()) return null;
+    for (const q of asks(doc())) {
+      const why = q && asker.best(q)?.noWind;
+      if (why) return why;
+    }
+    return null;
+  });
 
   const departs = (): number => doc().departMs ?? clock();
   const shownView = (): DragView => dragView() ?? { stops: stops(), legs: legs() };
@@ -268,6 +337,47 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     const v = shownView();
     return buildTimeline(v.stops, v.legs, doc().speedKn, departs());
   });
+
+  // ── The same route at other departures ───────────────────────────────────
+  const leaving = createLeaving({ ask: (q, o) => askLeaving(q, { ...o, fetch: request }), now });
+  const [watched, watchLeaving] = createSignal<readonly number[] | null>(null);
+  /** The course each way was first found with. One for another departure along
+   * the same water is as good, and would make all the numbers here old. */
+  const courses = new Map<string, { course: Course; way: PlanWay; n: number }>();
+  const leavingTrip = createMemo<LeavingTrip | null>(
+    () => {
+      if (!open() || !byWind() || dragging()) return null;
+      const at = stops();
+      const list = legs();
+      const kn = doc().speedKn;
+      const out: { course: Course; stayS: number }[] = [];
+      const keys: string[] = [];
+      for (const [i, l] of list.entries()) {
+        const course = l.sailed?.course;
+        if (l.state !== "ok" || !course) return null;
+        const key = `${nameKey(at[i]!)}>${nameKey(at[i + 1]!)}/${l.chosen}|${boatRev()}`;
+        const way = l.ways[l.chosen]!;
+        let c = courses.get(key);
+        if (!c || (c.way !== way && apartNm(c.way, way) > Math.max(SAME_WAY_NM, way.nm * 0.03))) {
+          c = { course, way, n: (c?.n ?? 0) + 1 };
+          courses.set(key, c);
+        }
+        const stayS = i < list.length - 1 ? at[i + 1]!.stayMin * 60 : 0;
+        out.push({ course: c.course, stayS });
+        keys.push(`${key}#${c.n}+${stayS}`);
+      }
+      return out.length ? { key: `${keys.join()}@${kn}`, legs: out, speedKn: kn } : null;
+    },
+    null,
+    { equals: (a, b) => a?.key === b?.key },
+  );
+  createEffect(() => {
+    const list = watched();
+    const trip = list && leavingTrip();
+    const chosen = departs();
+    untrack(() => leaving.want(trip, list ?? [], chosen));
+  });
+  onCleanup(() => leaving.stop());
 
   const nameOf = (s: PlanStop): string => s.name || formatCoordinate(s.lat, s.lng);
   const title = (): string => {
@@ -365,7 +475,7 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     const first = untrack(doc).stops[0];
     if (!boat || !first?.boat || straightNm(first, boat) < beyondNm) return;
     const leg = untrack(legs)[0];
-    const rest = leg?.mode === "auto" && leg.state === "ok" ? restOfWay(leg, boat, AT_BOAT_NM) : undefined;
+    const rest = leg?.mode === "auto" && leg.state === "ok" && !untrack(byWind) ? restOfWay(leg, boat, AT_BOAT_NM) : undefined;
     adjust((d) => edit.moveStart(d, boat, rest));
   };
 
@@ -373,6 +483,7 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     if (!open()) return;
     const tick = setInterval(() => {
       setClock(now());
+      if (untrack(byWind) && !drag) asker.rest(questions(untrack(doc)));
       const d = untrack(doc);
       if (d.departMs !== null && d.departMs <= now()) adjust((x) => edit.setDepart(x, null));
       if (!drag && !untrack(going) && !untrack(savedAs)) startAtBoatNow(START_MOVES_NM);
@@ -467,7 +578,7 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     let to: GeoPoint | undefined;
     /** The legs this takes the place of. */
     let gone: readonly PlanLeg[] = [];
-    let modes = ["auto", "auto"];
+    let modes = manual() ? ["straight", "straight"] : ["auto", "auto"];
     if (how.kind === "to") from = how.from && !how.from.boat ? how.from : boatNow();
     else if (how.kind === "add") {
       const i = edit.bestIndex(at, rest.map((l) => l.points), p);
@@ -518,6 +629,10 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     }
   };
 
+  /** The very same line, each bend of it a point to drag. */
+  const manualOf = (d: Doc, lines: readonly (readonly GeoPoint[])[]): Doc =>
+    d.legs.some((l) => l.mode === "auto") ? edit.asManual(d, lines, mintId) : d;
+
   // ── Saved routes ─────────────────────────────────────────────────────────
   /** What a saved route looked like when it was opened or saved here. */
   const [origins, setOrigins] = createSignal<ReadonlyMap<string, { rev: number; doc: Doc }>>(new Map());
@@ -532,7 +647,8 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
   });
 
   const planOf = (route: Route, reversed = false): Doc => {
-    const { doc: d } = fromRoute(route, boatNow(), now(), mintId);
+    const { doc: saved } = fromRoute(route, boatNow(), now(), mintId);
+    const d = manual() ? manualOf(saved, saved.legs.map((l) => l.given?.points ?? [])) : saved;
     if (!reversed) {
       keepOrigin(route, d);
       return d;
@@ -629,7 +745,7 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     const d = untrack(doc);
     if (finished || d.stops.length < 2 || untrack(session).kind === "sailing" || untrack(savedAs)) return;
     const lines = untrack(legs);
-    setLast({ title: title(), nm: lines.reduce((n, l) => n + l.nm, 0), doc: keepable(d, lines) });
+    setLast({ title: title(), nm: lines.reduce((n, l) => n + l.nm, 0), travel: untrack(travel), doc: keepable(d, lines) });
   };
 
   let goSeq = 0;
@@ -654,6 +770,8 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       setSession({ kind: "plan" });
     });
     carried.clear();
+    firstWays.clear();
+    courses.clear();
     sailingDoc = null;
   };
   const close = (): void => {
@@ -684,6 +802,12 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       const given = d.legs[0]!.given;
       d = edit.moveStart(d, boat, given && restOfWay(given, boat, AT_BOAT_NM));
     }
+    const to = untrack(travel);
+    // By the wind an old line is not one for this departure.
+    if (to === "sail") d = l.travel === "manual" ? edit.asRouted(d) : edit.otherBoat(d);
+    else if (to === "manual") d = manualOf(d, d.legs.map((x) => x.given?.points ?? []));
+    else if (l.travel === "manual") d = edit.asRouted(d);
+    else if (l.travel === "sail") d = edit.otherBoat(d);
     openWith(() => plan(d));
   };
 
@@ -792,6 +916,10 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     legs,
     speedKn: () => doc().speedKn,
     departMs: () => doc().departMs,
+    travel,
+    byWind,
+    asSaved: createMemo(() => byWind() && session().kind === "plan" && doc().legs.some((l) => l.mode === "auto" && !!l.given)),
+    noWind,
     boatNeeds,
     boatAt,
     startsAtBoat,
@@ -805,11 +933,11 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     summary,
     timeline,
 
-    setRoute: (to, modes) => change((d) => edit.setRoute(d, to.map((p) => edit.stopFrom(p, mintId())), modes)),
+    setRoute: (to, modes) => change((d) => edit.setRoute(d, to.map((p) => edit.stopFrom(p, mintId())), modes ?? (manual() ? to.slice(1).map(() => "straight" as const) : undefined))),
     bestIndex: (p) => untrack(() => edit.bestIndex(doc().stops, legs().map((l) => l.points), p)),
     addStop(p, index, opts) {
       const id = mintId();
-      change((d) => edit.addStop(d, edit.stopFrom(p, id, opts?.quiet), index, opts?.mode));
+      change((d) => edit.addStop(d, edit.stopFrom(p, id, opts?.quiet), index, opts?.mode ?? (manual() ? "straight" : undefined)));
       return id;
     },
     updateStop: (id, p) => change((d) => edit.updateStop(d, id, p)),
@@ -818,7 +946,8 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
     reverse() {
       // The same water the other way: as good as it was, and there at once.
       const d = untrack(doc);
-      untrack(legs).forEach((l, i) => {
+      // By the wind the other way is another matter.
+      if (!untrack(byWind)) untrack(legs).forEach((l, i) => {
         if (l.state !== "ok" || l.mode !== "auto" || d.legs[i]!.given) return;
         const back = l.ways.map(reversedWay);
         asker.remember(question(d.stops[i + 1]!, d.stops[i]!), { state: "ok", ways: back });
@@ -832,6 +961,21 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       change((d) => edit.setSpeed(d, kn), "speed");
       setLastSpeed(untrack(doc).speedKn);
     },
+    setTravel(to) {
+      const from = untrack(travel);
+      if (from === to) return;
+      cancelDrag?.();
+      const lines = untrack(legs).map((l) => (l.state === "ok" ? l.points : []));
+      const { now: d } = untrack(hist);
+      firstWays.clear();
+      courses.clear();
+      batch(() => {
+        setTravelNow(to);
+        // A new beginning: Undo would bring back legs of the other kind.
+        put(edit.startHistory(to === "manual" ? manualOf(d, lines) : from === "manual" ? edit.asRouted(d) : edit.otherBoat(d)));
+      });
+    },
+    replan: () => change(edit.otherBoat),
     setDepart(ms) {
       setClock(now());
       change((d) => edit.setDepart(d, ms), ms === null ? null : edit.SLIDE);
@@ -845,6 +989,10 @@ export function createPlanner(deps: PlannerDeps): { planner: Planner; places: Pl
       cancelDrag?.();
       put(edit.redo(untrack(hist)));
     },
+
+    watchLeaving,
+    leaving: (ms) => leaving.get(leavingTrip(), ms),
+    leavingState: () => (leavingTrip() ? leaving.state() : busy() ? "asking" : "none"),
 
     beginDrag,
     onLive(fn) {

@@ -47,30 +47,17 @@ from mivnav.features.route.config import NavConfig
 from mivnav.features.routing.config import RoutingConfig
 from mivnav.features.satellite.config import SatelliteConfig
 from mivnav.features.track.config import TrackConfig
+from mivnav.features.weather.config import WeatherConfig
 from mivnav.geo import countries
-from mivnav.plugins import plugin_dataset_providers
 
-#: The built-in provider ids a :class:`DatasetConfig` may name. Hardcoded because
-#: the kernel may not import the feature registry (see ``backend/.importlinter``). A
-#: plugin adds its own (``Plugin.dataset_providers``): see
-#: :func:`dataset_providers`.
-CORE_DATASET_PROVIDERS: tuple[str, ...] = (
-    "charts", "poi", "satellite", "ocharts", "osm_world", "notices"
+#: The provider ids a :class:`DatasetConfig` may name. Hardcoded because the kernel
+#: may not import the feature registry (see ``backend/.importlinter``).
+DATASET_PROVIDERS: tuple[str, ...] = (
+    "charts", "poi", "satellite", "ocharts", "osm_world", "notices", "weather"
 )
 
 #: Kept in step with ``mivnav.config.migrate.RETIRED_PROVIDERS``.
 _RETIRED_DATASET_PROVIDERS = frozenset({"osm"})
-
-#: A dataset provider id — a built-in one or a plugin's.
-DatasetProvider = str
-
-
-def dataset_providers() -> tuple[str, ...]:
-    """Every provider id a dataset may be declared with: the built-in ones
-    plus every installed plugin's."""
-    return CORE_DATASET_PROVIDERS + tuple(
-        p for p in plugin_dataset_providers() if p not in CORE_DATASET_PROVIDERS
-    )
 
 # Each per-feature config slice class lives in its own feature directory
 # (allow-listed kernel->feature edges in backend/.importlinter); Config below only
@@ -285,10 +272,9 @@ class DatasetConfig(Frozen):
     """
 
     id: str = Field(min_length=1)
-    #: A built-in provider or a plugin's. Not checked against the installed
-    #: plugins here: a dataset of a plugin that has since been removed (or is
-    #: switched off) must still load, inert, rather than break the config.
-    provider: DatasetProvider = Field(min_length=1)
+    #: One of :data:`DATASET_PROVIDERS`. Not checked here: a dataset of a provider
+    #: that is gone must still load, inert, rather than break the config.
+    provider: str = Field(min_length=1)
     name: str = Field(min_length=1)
     region_id: str | None = None
     mode: DatasetMode = "bake"
@@ -580,6 +566,8 @@ class Config(Frozen):
     notices: NoticesConfig = Field(default_factory=NoticesConfig)
     #: The auto-router: safety margins and preferences.
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
+    #: Where the forecasts come from; the areas are datasets.
+    weather: WeatherConfig = Field(default_factory=WeatherConfig)
     updates: UpdatesConfig = Field(default_factory=UpdatesConfig)
     network: NetworkConfig = Field(default_factory=NetworkConfig)
     # This device's stable identity to the SignalK server, minted once and

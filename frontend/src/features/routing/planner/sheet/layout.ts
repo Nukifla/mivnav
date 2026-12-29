@@ -4,55 +4,58 @@
 const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v));
 
 export type Device = "phone" | "tablet" | "pc";
-export type View = "route" | "search";
+export type View = "route" | "search" | "leave";
 
-/** Same as the dashboard's shelf, so closed one takes the place of the other. */
-export const TABLET_BAR = 88;
-export const TABLET_OPEN = 352;
-export const PC_WIDTH = 324;
-/** Under a closed phone sheet's content. */
-const FOOT = 8;
+/** The search and the stops beside the chart, on all but a phone. */
+export const SIDE_WIDTH = 352;
+export const LEAVE_WIDTH = 440;
+/** The title over the chart of a phone. */
+export const TITLE_H = 48;
 /** Chart left visible above the search while the keyboard is up. */
 const TYPING_TOP = 56;
-/** The dashboard's strip and some air stay free below a PC panel. */
-const PC_BELOW = 64;
+/** Pulled up, the panel leaves this much of the chart. */
+const MOST = 0.62;
 
 export interface SheetSizes {
   device: Device;
   view: View;
-  open: boolean;
+  /** Pulled up. */
+  more: boolean;
   /** The on-screen keyboard is up. */
   typing: boolean;
   /** The pane. */
   h: number;
-  /** Measured: head, what scrolls, and the search as tall as it wants to be. */
+  /** Measured: what always shows, what scrolls below it, and the departures. */
   head: number;
   body: number;
-  search: number;
-  safeRight: number;
+  leave: number;
   safeBottom: number;
 }
 
-/** Height of the open timetable, head included. */
-export function openSize(s: Omit<SheetSizes, "open" | "view">): number {
-  if (s.device === "tablet") return TABLET_OPEN + s.safeRight;
-  const all = s.head + 1 + s.body;
-  if (s.device === "phone") return Math.min(Math.round(s.h / 2), all + FOOT + s.safeBottom);
-  return Math.min(s.h - PC_BELOW, all);
-}
+const phone = (s: Pick<SheetSizes, "device">): boolean => s.device === "phone";
 
-export function searchSize(s: Omit<SheetSizes, "open" | "view">): number {
-  if (s.device === "tablet") return TABLET_OPEN + s.safeRight;
-  if (s.device === "phone") return s.typing ? s.h - TYPING_TOP : Math.round(s.h / 2);
-  return Math.min(s.h - PC_BELOW, s.search);
-}
+/** Height of the panel pulled up. */
+export const openSize = (s: Omit<SheetSizes, "more" | "view">): number =>
+  Math.max(s.head + s.safeBottom, Math.min(Math.round(s.h * MOST), s.head + s.body + s.safeBottom));
 
-/** Px of the sheet that show at rest: height, on a tablet width. */
+/** The search is a sheet on a phone only; elsewhere it stands at the side. */
+export const searchSize = (s: Omit<SheetSizes, "more" | "view">): number => (!phone(s) ? 0 : s.typing ? s.h - TYPING_TOP : Math.round(s.h / 2));
+
+export const leaveSize = (s: Omit<SheetSizes, "more" | "view">): number => Math.min(s.h - TITLE_H - 60, s.leave + s.safeBottom);
+
+/** Px of the sheet that show at rest. */
 export function restSize(s: SheetSizes): number {
   if (s.view === "search") return searchSize(s);
-  if (s.open) return openSize(s);
-  if (s.device === "tablet") return TABLET_BAR + s.safeRight;
-  return s.device === "phone" ? s.head + FOOT + s.safeBottom : s.head;
+  if (s.view === "leave" && phone(s)) return leaveSize(s);
+  return s.more ? openSize(s) : s.head + s.safeBottom;
+}
+
+/** Which figures of a route fit side by side, by what matters most. The others
+ * are in the pulled-up panel. */
+export function columnsFor<T extends string>(all: readonly T[], leastWanted: readonly T[], width: number, each = 82): readonly T[] {
+  const n = Math.max(3, Math.floor(width / each));
+  const out = new Set(leastWanted.slice(0, Math.max(0, all.length - n)));
+  return all.filter((k) => !out.has(k));
 }
 
 /** A finger past the end meets resistance. */

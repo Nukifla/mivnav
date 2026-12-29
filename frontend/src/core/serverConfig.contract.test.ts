@@ -86,6 +86,8 @@ const BACKEND_ONLY: Record<string, string> = {
   "RoutingConfig.mivnav_leg_m": "auto-router tuning, no panel edits it",
   "RoutingConfig.artifact_auto_build_idle_min": "auto-router tuning, no panel edits it",
   "RoutingConfig.artifact_previous_edition_fallback": "auto-router tuning, no panel edits it",
+  "RoutingConfig.sail_polar": "a whole table, read and set through /routing/polar (features/routing/polar.ts)",
+  "Config.weather": "where the forecasts come from (features/weather), hand-edited; the areas are datasets",
   "Config.migrations_done": "migration bookkeeping, never edited",
   // The device's stable SignalK identity, minted once by the access-request
   // handshake and never edited by a human. The backend owns it end to end

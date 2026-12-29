@@ -110,6 +110,9 @@ function SettingControl<C>(props: {
                       {(opt) => <option value={opt}>{c().labels?.[opt] ?? opt}</option>}
                     </For>
                   </select>
+                  <Show when={s().help}>
+                    {(help) => <span class="text-xs text-fg-3">{help()}</span>}
+                  </Show>
                 </label>
               }
             >

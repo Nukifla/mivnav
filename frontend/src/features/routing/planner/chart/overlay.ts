@@ -34,7 +34,8 @@ import { toScreen, toWorld, viewOf } from "./world";
 const PLAN = "planner-plan";
 /** Hours along the way and the length of the other way. */
 const NOTES = "planner-notes";
-/** What is being looked at: a moment, a spot, a held point, a preview. */
+/** What is being looked at: a spot, a held point, a preview. The moment
+ * looked at is a boat (./boat.ts). */
 const LOOKED = "planner-looked";
 
 type Spec = Parameters<MLMap["addLayer"]>[0];
@@ -130,6 +131,7 @@ function layers(c: Colors): Spec[] {
       paint: { "line-color": c.halo, "line-width": wider(LOOK.halo), "line-opacity": shown(1) },
     },
     leg("planner-line", "line", c.route),
+    leg("planner-engine", "engine", c.route, LOOK.engine),
     leg("planner-dash", "dash", c.route, LOOK.dash),
     leg("planner-check", "check", c.amber),
     leg("planner-guess", "guess", c.amber, LOOK.dash),
@@ -250,35 +252,6 @@ function layers(c: Colors): Spec[] {
       layout: { ...label, "text-field": ["get", "text"], "text-size": 14, "text-anchor": "bottom", "text-offset": [0, -1], "text-allow-overlap": true },
       paint: { ...text, "text-color": ["case", ["get", "warn"], c.amber, c.route] },
     },
-    {
-      id: "planner-at",
-      type: "circle",
-      source: LOOKED,
-      filter: is("kind", "at"),
-      paint: {
-        "circle-radius": 6.5,
-        "circle-color": ["case", ["get", "dark"], c.amber, c.route],
-        "circle-stroke-width": 2.5,
-        "circle-stroke-color": c.halo,
-      },
-    },
-    {
-      id: "planner-at-text",
-      type: "symbol",
-      source: LOOKED,
-      filter: is("kind", "at"),
-      layout: {
-        "text-font": TEXT_FONT,
-        "text-field": ["format", ["get", "text"], {}, ["get", "place"], { "font-scale": 0.78, "text-color": c.text }],
-        "text-size": 16,
-        "text-justify": "auto",
-        "text-variable-anchor": ["left", "right"],
-        "text-radial-offset": 0.95,
-        "text-allow-overlap": true,
-        "text-ignore-placement": true,
-      },
-      paint: { ...text, "text-color": ["case", ["get", "dark"], c.amber, c.route] },
-    },
   ] as unknown as Spec[];
 }
 
@@ -316,7 +289,7 @@ export interface PlanOverlay {
 /** `over`: the moment under the mouse on the line. `own`: the preview is drawn
  * by the canvas, not here. */
 export function createPlanOverlay(ctx: PlannerCtx, over: Accessor<number | null>, own: Accessor<boolean>): PlanOverlay {
-  const { planner, places, ui } = ctx;
+  const { planner, ui } = ctx;
   const id = createIds();
   let map: MLMap | null = null;
   let painted = "";
@@ -400,35 +373,20 @@ export function createPlanOverlay(ctx: PlannerCtx, over: Accessor<number | null>
     return s;
   };
 
-  // The name beside the moment looked at: asked once it stands still.
-  let nameTimer: ReturnType<typeof setTimeout> | undefined;
-  let named: { ms: number; text: string } | null = null;
-
   const looked = () => {
     const open = planner.open();
     const route = open && ui.view() === "route";
     const sel = ui.selection();
     const spot = ui.spot();
     const problem = planner.summary()?.problem ?? null;
-    const t = planner.timeline();
-    const ms = ui.at() ?? over();
     const preview = ui.preview();
     const mine = own();
     const dragging = planner.dragging();
-    const at = route && !dragging && ms !== null ? ms : null;
-    clearTimeout(nameTimer);
-    if (at !== null && t && named?.ms !== at)
-      nameTimer = setTimeout(async () => {
-        const text = await places.nameAt(t.where(at));
-        if (!text || untrack(() => ui.at() ?? over()) !== at) return;
-        named = { ms: at, text };
-        untrack(looked);
-      }, 160);
     const shownPreview = open && !route && !mine ? preview : null;
     const held = route && sel && "point" in sel ? sel.point : null;
     const warn = route && !dragging ? problem : null;
     const ring = route && !dragging ? spot : null;
-    send(LOOKED, [shownPreview, held, warn, ring, at, at === null ? null : t, named?.ms === at ? named : null], () => {
+    send(LOOKED, [shownPreview, held, warn, ring], () => {
       const out: ReturnType<typeof collection>["features"] = [];
       if (shownPreview) {
         if (shownPreview.points.length > 1) out.push(line(shownPreview.points, { kind: "preview" }));
@@ -440,12 +398,6 @@ export function createPlanOverlay(ctx: PlannerCtx, over: Accessor<number | null>
         );
       if (held) out.push(point(held, { kind: "ring", warn: false, text: "" }));
       if (ring) out.push(point(ring.at, { kind: "ring", warn: false, text: ring.text }));
-      if (at !== null && t) {
-        const when = Math.max(t.t0, Math.min(t.t1, at));
-        const p = t.where(when);
-        const place = named?.ms === at ? `\n${named.text}` : "";
-        out.push(point(p, { kind: "at", text: clock(when), place, dark: isDark(when, p) }));
-      }
       return collection(out);
     });
   };

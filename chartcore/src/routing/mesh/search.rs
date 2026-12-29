@@ -15,22 +15,29 @@ use rayon::prelude::*;
 use super::layer::{Layer, LayerParams};
 use super::store::OpenMesh;
 use super::ways::Water;
+use super::weather::{By, Clock, Side, UnderWay};
 use super::{cross, dist, lerp, metres_per_unit, Exit, FLAG_CHARTED, NONE, P};
 
 /// Edge points are at most this far apart, up to [`MAX_EDGE_POINTS`].
 const EDGE_POINT_M: f64 = 120.0;
 const MAX_EDGE_POINTS: f64 = 5.0;
 /// A way as it is found: its points, its worth, the water it runs through.
-pub(super) type Found = (Vec<P>, f64, Water);
+/// By the wind also its course before any tack.
+pub(super) type Found = (Vec<P>, Vec<bool>, f64, Water, Vec<P>);
 
 /// A route in world units. Not yet checked against the charts.
 #[derive(Clone, Debug)]
 pub struct MeshRoute {
     pub points: Vec<P>,
+    /// Per leg, is the engine running? All `false` without weather.
+    pub engine: Vec<bool>,
     /// Its length and some of what makes the water unpleasant, in metres:
     /// what ways are compared by ([`Layer::tri_worth`]).
     pub worth_m: f64,
     pub water: Water,
+    /// By the wind: the line the tacks were laid along, for
+    /// [`super::ways::leaving_at`]. Else empty.
+    pub course: Vec<P>,
     /// Goes through water that only MAY be deep enough (or tried to).
     pub relaxed: bool,
     /// Metres each end was moved to usable water.
@@ -199,10 +206,12 @@ fn strict_first(
 ) -> Result<Vec<MeshRoute>, NoRoute> {
     let layer = |relaxed| mesh.layer(&LayerParams { relaxed, ..*params });
     let done = |lines: Vec<Found>, relaxed, ends: &(End, End)| {
-        let route = |(points, worth_m, water)| MeshRoute {
+        let route = |(points, engine, worth_m, water, course)| MeshRoute {
             points,
+            engine,
             worth_m,
             water,
+            course,
             relaxed,
             start_moved_m: ends.0.moved_m,
             end_moved_m: ends.1.moved_m,
@@ -258,6 +267,8 @@ pub(super) struct Search<'a> {
     /// Longest pace between looks at shoals and marks, metres, where they are
     /// near. Longer is quicker and good enough to compare ways.
     pace: f64,
+    /// Legs are priced by the time they take in this wind.
+    sails: Option<UnderWay<'a>>,
 }
 
 /// The pace a finished route is priced at.
@@ -270,7 +281,13 @@ impl<'a> Search<'a> {
             banned,
             within: None,
             pace: PACE_M,
+            sails: None,
         }
+    }
+
+    /// The same search, legs priced by the wind.
+    pub(super) fn sailing(self, sails: Option<UnderWay<'a>>) -> Search<'a> {
+        Search { sails, ..self }
     }
 
     /// The same search kept to a few patches.
@@ -510,6 +527,131 @@ impl<'a> Search<'a> {
     /// triangle it ends in; `None` when it enters unusable water or costs
     /// more than `cap`.
     pub(super) fn walk(&self, a: P, t: u32, b: P, cap: f64) -> Option<(f64, u32)> {
+        self.walk_by(a, t, b, cap, By::Either)
+    }
+
+    /// [`Self::walk`] under sail or engine.
+    pub(super) fn walk_by(&self, a: P, t: u32, b: P, cap: f64, by: By) -> Option<(f64, u32)> {
+        let slow = self.slowness(a, t, b, by);
+        let (cost, t) = self.walk_still(a, t, b, cap / slow)?;
+        Some((cost * slow, t))
+    }
+
+    /// What the wind makes of the price of a leg: never below 1, and 1 when no
+    /// wind is asked for.
+    pub(super) fn slowness(&self, a: P, t: u32, b: P, by: By) -> f64 {
+        self.sails
+            .map_or(1.0, |s| s.weather.slowness(a, b, self.when(&s, a, t), by).0)
+    }
+
+    /// How many times longer than at the best speed a leg takes; 1 without wind.
+    pub(super) fn takes(&self, a: P, t: u32, b: P, by: By) -> f64 {
+        let Some(s) = self.sails else {
+            return 1.0;
+        };
+        let long = s.weather.seconds(dist(a, b)).max(1e-6);
+        let when = self.when(&s, a, t);
+        s.weather.slowness(a, b, when, by).1 / long
+    }
+
+    /// The same as whole ways are compared by: [`super::weather::Weather::worth`].
+    pub(super) fn worth(&self, a: P, t: u32, b: P, by: By) -> f64 {
+        let Some(s) = self.sails else {
+            return 1.0;
+        };
+        let long = s.weather.seconds(dist(a, b)).max(1e-6);
+        s.weather.worth(a, b, self.when(&s, a, t), by) / long
+    }
+
+    /// Metres at the best speed as seconds; 0 without wind.
+    pub(super) fn seconds(&self, metres: f64) -> f64 {
+        self.sails.map_or(0.0, |s| s.weather.seconds(metres))
+    }
+
+    /// When the boat is at `a` in triangle `t`, seconds; 0 without wind.
+    pub(super) fn clock(&self, a: P, t: u32) -> f64 {
+        self.sails.map_or(0.0, |s| self.when(&s, a, t))
+    }
+
+    fn when(&self, s: &UnderWay, a: P, t: u32) -> f64 {
+        s.at(self.layer.net().patch_of[t as usize], a)
+    }
+
+    /// Which side a leg has the wind on. Not decided, or no wind: unknown.
+    pub(super) fn side(&self, a: P, t: u32, b: P, by: By) -> Side {
+        let sails = self.sails.filter(|_| by != By::Either);
+        sails.map_or(Side::Unknown, |s| {
+            s.weather.side(a, b, self.when(&s, a, t), by)
+        })
+    }
+
+    /// [`super::weather::Weather::corners`] for a leg from here.
+    pub(super) fn corners(&self, a: P, t: u32, b: P) -> Option<[P; 2]> {
+        let s = self.sails?;
+        s.weather.corners(a, b, self.when(&s, a, t))
+    }
+
+    /// When the boat is where on a line of points, each with how the leg from
+    /// it is sailed, seconds.
+    pub(super) fn times(&self, line: impl Iterator<Item = (P, By)>) -> Clock {
+        let mut out: Vec<(P, f64)> = vec![];
+        let Some(s) = self.sails else {
+            return Clock::new(out);
+        };
+        let (mut before, mut by) = (Side::Unknown, By::Either);
+        for (p, next) in line {
+            let t = out.last().map_or(0.0, |(a, t)| {
+                let side = match by {
+                    By::Either => Side::Unknown,
+                    _ => s.weather.side(*a, p, *t, by),
+                };
+                let t = t + s.weather.tack_s(before, side);
+                before = side;
+                t + s.weather.slowness(*a, p, t, by).1
+            });
+            out.push((p, t));
+            by = next;
+        }
+        Clock::new(out)
+    }
+
+    /// Seconds from `a` to `b`, begun at `t`.
+    pub(super) fn lasts(&self, a: P, b: P, t: f64, by: By) -> f64 {
+        self.sails
+            .map_or(0.0, |s| s.weather.slowness(a, b, t, by).1)
+    }
+
+    /// [`Self::side`], begun at `t`.
+    pub(super) fn side_at(&self, a: P, b: P, t: f64, by: By) -> Side {
+        self.sails
+            .map_or(Side::Unknown, |s| s.weather.side(a, b, t, by))
+    }
+
+    /// The same search by the times of a line ([`Self::times`]).
+    pub(super) fn timed(self, line: &'a Clock) -> Search<'a> {
+        let sails = self.sails.map(|s| UnderWay {
+            line: Some(line),
+            ..s
+        });
+        self.sailing(sails)
+    }
+
+    /// What a tack, or starting the engine, counts at a bend.
+    pub(super) fn change_m(&self, a: Side, b: Side) -> f64 {
+        self.sails.map_or(0.0, |s| s.weather.change_m(a, b))
+    }
+
+    pub(super) fn dearest_change_m(&self) -> f64 {
+        self.sails.map_or(0.0, |s| s.weather.dearest_change_m())
+    }
+
+    /// Seconds a tack takes.
+    pub(super) fn tack_s(&self, a: Side, b: Side) -> f64 {
+        self.sails.map_or(0.0, |s| s.weather.tack_s(a, b))
+    }
+
+    /// [`Self::walk`] whatever the wind.
+    pub(super) fn walk_still(&self, a: P, t: u32, b: P, cap: f64) -> Option<(f64, u32)> {
         let (cost, t) = self.glide(a, t, b, cap)?;
         Some((self.near_things(a, b, cost, cap)?, t))
     }
@@ -573,7 +715,18 @@ impl<'a> Search<'a> {
         // water that is certainly clear.
         let mut s = 0.0;
         let mut here = layer.point_cost(a);
+        let by = [0, 1].map(|k| (b[k] - a[k]) / len);
+        let stride = (layer.far() / 2.0).clamp(self.pace, 100.0);
         while s < len {
+            // The same steps, but for looking at what costs nothing.
+            let clear = s + layer.calm(lerp(a, b, s / len), by);
+            if s + stride <= clear.min(len) {
+                while s + stride <= clear.min(len) {
+                    s += stride;
+                }
+                here = (0.0, layer.far());
+                continue;
+            }
             let step = if layer.has_marks(lerp(a, b, s / len)) {
                 self.pace
             } else {

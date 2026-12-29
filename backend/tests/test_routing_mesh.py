@@ -461,11 +461,12 @@ def test_only_the_spot_the_charts_refuse_is_searched_again(dearer: bool) -> None
     spot = (10.85, 56.0)
     asked = []
 
-    def search(start, end, avoid, _ways) -> dict:
+    def search(start, end, avoid, _ways, after_s=0.0) -> dict:
         asked.append((start, end, list(avoid)))
         round_it = [start, (10.85, 56.01), end] if avoid else [start, end]
         worth = 20_000.0 + (5_000.0 if dearer and avoid else 1.0 if avoid else 0.0)
         way = {"waypoints": round_it, "worth_m": worth, "relaxed": False}
+        way["engine"] = [False] * (len(round_it) - 1)
         return {"ways": [{**way, "start_snap_m": 0.0, "end_snap_m": 0.0}]}
 
     class Charts:
@@ -848,7 +849,7 @@ def test_a_leg_cut_off_before_what_refuses_it_is_good() -> None:
             return [[False] * (len(points) - 1)] * 3 + [[]]
 
     def search(a, b, _avoid, _ways, _sketch, _end):
-        return {"ways": [{"waypoints": [a, b], "end_snap_m": 0.0}]}
+        return {"ways": [{"waypoints": [a, b], "end_snap_m": 0.0, "engine": [False]}]}
 
     line = mesh_plan._look_at(Asked(), [start, bend, end])
     assert line.failing == 1
@@ -1026,3 +1027,168 @@ def test_the_open_map_stays_while_a_route_is_on_it(
     assert not chartcore.mesh_has_home()
     monkeypatch.setattr(mesh_plan, "_searcher", searcher)
     assert _plan(client)["waypoints"]
+
+
+def _blowing(kn: float, towards: tuple[float, float], start: float):
+    """One wind everywhere for two days."""
+    import struct
+
+    from mivnav.features.weather.winds import Wind
+
+    n = 2 * 180 * 90
+    u, v = (struct.pack("<f", kn * 0.514444 * part) * n for part in towards)
+    return Wind(-180.0, -89.0, 2.0, 2.0, 180, 90, (start, start + 172800.0), u, v, f"{kn}{towards}", start)
+
+
+def test_a_route_by_the_wind(client: TestClient, settings, monkeypatch) -> None:
+    from mivnav.features.weather import winds as forecasts
+
+    _build(client)
+    plain = _plan(client)
+    assert plain["sailing"] is None and plain["no_wind"] is None
+    leave = 1_800_000_000.0
+    monkeypatch.setattr(forecasts, "winds", lambda _config: [])
+    without = _plan(client, depart_s=leave)
+    assert without["sailing"] is None and "no wind forecast" in without["no_wind"]
+    assert without["waypoints"] == plain["waypoints"]
+
+    monkeypatch.setattr(forecasts, "winds", lambda _config: [_blowing(0.5, (1.0, 0.0), leave - 60)])
+    calm = _plan(client, depart_s=leave)
+    legs = calm["sailing"]["legs"]
+    assert calm["engine"] == "mesh" and len(legs) == len(calm["waypoints"]) - 1
+    assert all(leg["engine"] for leg in legs), "no wind to sail in"
+    assert sum(leg["seconds"] for leg in legs) == pytest.approx(calm["distance_nm"] / 6 * 3600, rel=0.02)
+
+    late = _plan(client, depart_s=leave + 1e6)
+    assert late["sailing"] is None and "does not reach" in late["no_wind"]
+
+    settings(sail_most_wind_kn=20.0)
+    for kn, over in (12.0, False), (30.0, True):
+        wind = _blowing(kn, (1.0, 0.0), leave - 60)
+        monkeypatch.setattr(forecasts, "winds", lambda _config, wind=wind: [wind])
+        sailing = _plan(client, depart_s=leave)["sailing"]
+        assert sailing["too_windy"] is over, "no way round it, but it is said"
+        assert sailing["most_wind_kn"] == pytest.approx(kn, abs=0.2)
+
+
+def test_the_same_way_when_leaving_later(client: TestClient, monkeypatch) -> None:
+    from mivnav.features.weather import winds as forecasts
+
+    _build(client)
+    leave = 1_800_000_000.0
+    wind = _blowing(12.0, (1.0, 0.0), leave - 60)
+    monkeypatch.setattr(forecasts, "winds", lambda _config: [wind])
+    sailing = _plan(client, depart_s=leave)["sailing"]
+    takes = sum(leg["seconds"] for leg in sailing["legs"])
+    course = sailing["course"]
+
+    def ask(**more) -> dict:
+        body = {"legs": [{"course": course}], "departs_s": [leave], "careful": True, **more}
+        answer = client.post("/routing/leaving", json=body)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    [now] = ask()["times"]
+    assert now["seconds"] == pytest.approx(takes, rel=0.03)
+    assert now["tacks"] == sailing["tacks"] and now["too_windy"] is False
+    assert now["most_wind_kn"] == pytest.approx(12.0, abs=0.2)
+    times = ask(departs_s=[leave - 1e6, leave + 3600, leave + 1e6], careful=False)["times"]
+    assert times[0] is None and times[2] is None, "beyond the forecast"
+    assert times[1]["depart_s"] == leave + 3600 and times[1]["seconds"] > 0
+    twice = ask(legs=[{"course": course, "stay_s": 600}, {"course": course}])["times"][0]
+    assert twice["seconds"] == pytest.approx(2 * now["seconds"] + 600, rel=0.01)
+
+    monkeypatch.setattr(forecasts, "winds", lambda _config: [])
+    none = ask()
+    assert none["times"] == [None] and "no wind forecast" in none["no_wind"]
+
+
+def test_the_forecast_to_be_shown(client: TestClient, monkeypatch) -> None:
+    import base64
+    import struct
+    from dataclasses import replace
+
+    from mivnav.features.weather import winds as forecasts
+
+    wind = _blowing(10.0, (1.0, 0.0), 1000.0)
+    waves = struct.pack("<f", float("nan")) + struct.pack("<f", 1.26) * (2 * 180 * 90 - 1)
+    monkeypatch.setattr(forecasts, "winds", lambda _config: [replace(wind, wave=waves)])
+    box = {"west": 9.0, "south": 54.0, "east": 13.0, "north": 58.0}
+    grid = client.get("/routing/forecast", params=box).json()["forecast"]
+    cells = len(grid["times"]) * grid["ny"] * grid["nx"]
+    u = struct.unpack(f"<{cells}h", base64.b64decode(grid["u"]))
+    assert set(u) == {51} and grid["gust"] is None and grid["temp"] is None
+    assert grid["west"] <= 9.0 and grid["west"] + (grid["nx"] - 1) * grid["dlon"] >= 13.0
+    assert grid["south"] <= 54.0 and grid["south"] + (grid["ny"] - 1) * grid["dlat"] >= 58.0
+    whole = {"west": -180, "south": -89, "east": 178, "north": 89}
+    grid = client.get("/routing/forecast", params=whole).json()["forecast"]
+    assert grid["nx"] <= 80 and grid["ny"] <= 80
+    first = struct.unpack("<2h", base64.b64decode(grid["wave"])[:4])
+    assert first == (-32768, 13), "not known, and in tenths"
+    assert client.get("/routing/forecast", params={**box, "east": 8.0}).status_code == 422
+    monkeypatch.setattr(forecasts, "winds", lambda _config: [])
+    assert "no wind forecast" in client.get("/routing/forecast", params=box).json()["no_wind"]
+
+
+def test_the_boats_own_polar_is_used(client: TestClient, monkeypatch, settings) -> None:
+    from mivnav.features.routing.polar import STANDARD
+    from mivnav.features.weather import winds as forecasts
+
+    _build(client)
+    leave = 1_800_000_000.0
+    wind = _blowing(12.0, (1.0, 0.0), leave - 60)
+    monkeypatch.setattr(forecasts, "winds", lambda _config: [wind])
+
+    def under_sail() -> float:
+        legs = _plan(client, depart_s=leave)["sailing"]["legs"]
+        return sum(leg["seconds"] for leg in legs)
+
+    before = under_sail()
+    half = [[v / 2 for v in row] for row in STANDARD.speeds_kn]
+    settings(sail_engine_below_kn=0.0, sail_polar=STANDARD.model_dump() | {"speeds_kn": half})
+    assert under_sail() > 1.5 * before
+
+
+def test_waves_gusts_and_currents(client: TestClient, monkeypatch, settings) -> None:
+    import struct
+    from dataclasses import replace
+
+    from mivnav.features.weather import winds as forecasts
+
+    _build(client)
+    leave = 1_800_000_000.0
+    calm = _blowing(0.5, (1.0, 0.0), leave - 60)
+
+    def every(value: float) -> bytes:
+        return struct.pack("<f", value) * (2 * 180 * 90)
+
+    def plan(wind) -> dict:
+        monkeypatch.setattr(forecasts, "winds", lambda _config: [wind])
+        return _plan(client, depart_s=leave)["sailing"]
+
+    def takes(sailing: dict) -> float:
+        return sum(leg["seconds"] for leg in sailing["legs"])
+
+    before = plan(calm)
+    assert before["waves"] is before["currents"] is False and before["most_wave_m"] is None
+    rough = replace(calm, key="rough", gust=every(15.0), wave=every(1.5), wave_s=every(4.0), wave_from=every(0.0))
+    # From the north, and from the south: one of them is ahead more than the other.
+    ways = [plan(rough), plan(replace(rough, key="south", wave_from=every(180.0)))]
+    assert max(map(takes, ways)) > 1.01 * takes(before)
+    assert all(w["waves"] and w["most_wave_m"] == 1.5 for w in ways)
+    assert any(w["rough_s"] > 0 for w in ways)
+    assert ways[0]["most_gust_kn"] == pytest.approx(29.2, abs=0.1) and not ways[0]["too_windy"]
+    settings(sail_most_gust_kn=25.0, sail_most_wave_m=1.0)
+    limited = plan(replace(rough, key="limits"))
+    assert limited["too_windy"] and limited["too_high"]
+
+    def runs(east: float, north: float) -> float:
+        flow = forecasts.Current(
+            -180.0, -89.0, 2.0, 2.0, 180, 90, calm.times, every(east), every(north)
+        )
+        sailing = plan(replace(calm, key=f"{east} {north}", current=flow))
+        assert sailing["currents"] is True
+        return takes(sailing)
+
+    times = [runs(*v) for v in ((1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0))]
+    assert min(times) < 0.95 * takes(before) and max(times) > 1.05 * takes(before)

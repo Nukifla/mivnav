@@ -113,7 +113,7 @@ const metres = (v: number) => `${v} m`;
 const AttributionNote: Component = () => (
   <p class="mt-1 text-[11px] leading-snug text-fg-3">
     Basemap data © OpenStreetMap contributors and © OpenSeaMap contributors, under
-    the Open Database License (ODbL). Forecast data © Open-Meteo (CC BY 4.0).
+    the Open Database License (ODbL). Forecast data © Open-Meteo, currents © Copernicus Marine Service (CC BY 4.0).
   </p>
 );
 

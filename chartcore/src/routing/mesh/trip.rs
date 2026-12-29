@@ -10,6 +10,7 @@ use rayon::prelude::*;
 
 use super::net::{end, Link, Net};
 use super::search::{End, Ids, Search};
+use super::weather::{By, Weather};
 use super::{crosses, dist, NONE, P};
 
 /// The network minus the triangles banned for this trip.
@@ -103,6 +104,14 @@ impl<'a> Trip<'a> {
             trip.past.entry(q).or_default().push(Link { to: p, cost });
         }
         trip
+    }
+
+    /// The same trip, legs priced by `search`.
+    pub(super) fn priced<'b>(self, search: &'b Search<'b>) -> Trip<'b>
+    where
+        'a: 'b,
+    {
+        Trip { search, ..self }
     }
 
     pub(super) fn anchor(&self, p: u32) -> End {
@@ -297,6 +306,103 @@ impl Tree {
             }
         }
         t
+    }
+
+    /// [`Self::grow`] in this weather. From the start (no `out`) every patch is
+    /// priced with the wind at the time the boat gets there; those times come
+    /// back too, seconds. From the goal, `out` is that first tree with its
+    /// times: the wind is the one at the time the boat would be there.
+    pub(super) fn sail(
+        trip: &Trip,
+        weather: &Weather,
+        out: Option<(&Tree, &[f32])>,
+        hooks: &[(u32, f64)],
+        goal: P,
+        goals: &[(u32, f64)],
+        dearer: f64,
+    ) -> (Tree, Vec<f32>) {
+        let last: HashMap<u32, f64> = goals.iter().copied().collect();
+        let (net, n) = (trip.net, trip.net.len());
+        let mut when = vec![-1f32; if out.is_none() { n } else { 0 }];
+        let mut enough = f32::INFINITY;
+        if let Some((o, _)) = out {
+            let whole = hooks.iter().map(|(p, c)| o.cost[*p as usize] + *c as f32);
+            enough = whole.fold(enough, f32::min) * dearer as f32;
+        }
+        let mut t = Tree {
+            cost: vec![f32::INFINITY; n],
+            via: vec![NONE; n],
+            grown: vec![],
+        };
+        let mut steps: Vec<Vec<(u32, f32)>> = vec![];
+        let put = |steps: &mut Vec<Vec<(u32, f32)>>, p: u32, c: f32| {
+            let step = (c / STEP_M) as usize;
+            if step >= steps.len() {
+                steps.resize_with(step + 64, Vec::new);
+            }
+            steps[step].push((p, c));
+        };
+        for &(p, c) in hooks {
+            t.grown.push(p);
+            t.cost[p as usize] = c as f32;
+            if out.is_none() {
+                when[p as usize] = weather.seconds(c) as f32;
+            }
+            put(&mut steps, p, c as f32);
+        }
+        let mut step = 0;
+        while step < steps.len() {
+            let Some((p, c)) = steps[step].pop() else {
+                step += 1;
+                continue;
+            };
+            if c > t.cost[p as usize] {
+                continue;
+            }
+            if let (None, Some(rest)) = (out, last.get(&p)) {
+                enough = enough.min(((f64::from(c) + rest) * dearer) as f32);
+            }
+            let at = net.anchors[p as usize].0;
+            let mut relax = |l: &Link, through: bool| {
+                let q = l.to as usize;
+                // No wind makes a leg cheaper than still air at the best speed.
+                let least = c + l.cost;
+                if least >= t.cost[q] || (!through && trip.is_shut(p, l.to)) {
+                    return;
+                }
+                let to = net.anchors[q].0;
+                let rest = match out {
+                    Some((o, _)) => o.cost[q],
+                    None => 0.99 * dist(to, goal) as f32,
+                };
+                if enough.is_finite() && least + rest > enough || rest.is_infinite() {
+                    return;
+                }
+                let (slow, took) = match out {
+                    None => weather.slowness(at, to, f64::from(when[p as usize]), By::Either),
+                    Some((_, when)) => weather.slowness(to, at, f64::from(when[q]), By::Either),
+                };
+                let there = c + l.cost * slow as f32;
+                if there < t.cost[q] && there + rest <= enough {
+                    if t.cost[q].is_infinite() {
+                        t.grown.push(l.to);
+                    }
+                    t.cost[q] = there;
+                    t.via[q] = p;
+                    if out.is_none() {
+                        when[q] = when[p as usize] + took as f32;
+                    }
+                    put(&mut steps, l.to, there);
+                }
+            };
+            for l in net.links_of(p) {
+                relax(l, false);
+            }
+            for l in trip.past.get(&p).into_iter().flatten() {
+                relax(l, true);
+            }
+        }
+        (t, when)
     }
 
     /// For every patch, the last of `trunk` on the way to it.

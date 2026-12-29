@@ -212,7 +212,7 @@ fn main() {
     for _ in 0..trips {
         let (a, b) = (pick(), pick());
         let go = |m: &OpenMesh| {
-            find_ways(m, &params, a, b, reach(), &[], 1, &|_| ())
+            find_ways(m, &params, a, b, reach(), &[], 1, None, &|_| ())
                 .ok()
                 .map(|mut w| w.swap_remove(0))
         };

@@ -50,3 +50,14 @@ describe("times", () => {
     expect((t.when({ lng: 0, lat: 1.5 * d }) - T0) / HOUR).toBeCloseTo(4, 4);
   });
 });
+
+test("by the wind every piece takes its own time, and says how it goes", () => {
+  const sailed = { secs: [3600, 7200], engine: [false, true], wind: [{ kn: 12, off: -50 }, null], tacks: 0, engineSecs: 7200, tooWindy: false };
+  const by = [{ ...legs[0]!, sailed }, legs[1]!];
+  expect(summarize(stops, by, 5, T0)!.marks.map((m) => (m.etaMs - T0) / HOUR)).toEqual([0, 3, expect.closeTo(6, 5)]);
+  const t = buildTimeline(stops, by, 5, T0)!;
+  expect(t.how(T0 + HOUR / 2)).toMatchObject({ kn: expect.closeTo(5, 3), engine: false, wind: { kn: 12, off: -50 }, byWind: true });
+  expect(t.how(T0 + 2 * HOUR)).toMatchObject({ kn: expect.closeTo(2.5, 3), engine: true, wind: null });
+  expect(t.how(T0 + 3.5 * HOUR)).toBeNull();
+  expect(t.how(T0 + 5 * HOUR)).toMatchObject({ byWind: false });
+});

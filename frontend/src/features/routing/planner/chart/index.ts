@@ -6,10 +6,12 @@ import { createSignal, onCleanup } from "solid-js";
 import type { Overlay } from "../../../../core/layers/overlay";
 import type { PlannerCtx } from "../ctx";
 import { createAim, type Aim } from "./aim";
+import { attachBoat } from "./boat";
 import { createCamera } from "./camera";
 import { attachGestures } from "./gestures";
 import { createLive } from "./live";
 import { createPlanOverlay } from "./overlay";
+import { attachWeather } from "../weather/draw";
 
 export interface PlannerChart {
   /** For the feature. */
@@ -25,6 +27,8 @@ export function createPlannerChart(ctx: PlannerCtx): PlannerChart {
   return {
     overlay: plan.overlay,
     attachMap(map) {
+      attachWeather(map, ctx);
+      attachBoat(map, ctx, over);
       const live = createLive(map, ctx, plan);
       const pointing = createAim(ctx, () => live);
       setAim(() => pointing);

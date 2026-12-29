@@ -63,6 +63,7 @@ function setup(open = true) {
   ui.openRoute();
   const name = (p?: Place) => (p ? `${px(p)}${p.boat ? " boat" : ""}` : "");
   const planner = {
+    travel: () => "engine",
     open: isOpen,
     session: () => ({ kind: "plan" }),
     stops: () => stops,

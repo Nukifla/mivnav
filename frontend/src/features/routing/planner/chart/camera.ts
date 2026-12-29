@@ -160,7 +160,7 @@ export function createCamera(map: MLMap, ctx: PlannerCtx): Camera {
   };
   createEffect(
     on(
-      () => planner.open() && ui.view() === "route" && ui.sheet() === "open",
+      () => planner.open() && ui.view() === "route" && (ui.sheet() === "open" || ui.more() || ui.leaving()),
       (open, was) => {
         if (open === was || !planner.open()) return;
         // The sheet first, then the chart: both at once stutter on a slow

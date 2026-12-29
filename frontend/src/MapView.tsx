@@ -485,6 +485,7 @@ export function wireMap(
   const BAND_OVERLAY_IDS = new Set([
     "satellite",
     "poi",
+    "forecast",
     ...pluginBandOverlayIds(),
     "sector-lights",
     "notices",
@@ -495,7 +496,7 @@ export function wireMap(
     return overlays.filter((o) => !band.has(o.id));
   };
   // A band id → its live maplibre layer ids. "enc:aids" also carries the
-  // sector-lights custom layer, and a plugin's overlay whatever extra layers
+  // sector-lights custom layer, and the weather or a plugin's overlay whatever extra layers
   // it names (`bandLayerIds`) — appended last so they move together.
   const resolveLayerIds = (id: string): string[] => {
     if (id.startsWith("enc:")) {
@@ -724,7 +725,7 @@ export function wireMap(
     if (canvas) canvas.style.cursor = active ? "crosshair" : "";
   });
 
-  // The route planner's and plugins' own map wiring, under this same owner.
+  // The route planner's, the weather's and plugins' own map wiring, under this same owner.
   for (const attach of props.attachMaps ?? []) {
     const attachment = attach(map);
     if (attachment) pluginAttachments.push(attachment);

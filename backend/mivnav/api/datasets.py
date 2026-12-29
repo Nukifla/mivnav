@@ -18,10 +18,8 @@ from mivnav.config.base import dataset_dir
 from mivnav.config.dataset_layout import dataset_disk_stats, search_index_share
 from mivnav.config.model import (
     Config,
+    DATASET_PROVIDERS,
     DatasetConfig,
-    CORE_DATASET_PROVIDERS,
-    DatasetProvider,
-    dataset_providers,
     fold_legacy_dataset_schedule,
 )
 from mivnav.data.provider import (
@@ -182,15 +180,13 @@ def _orphan_entries(config: Config, runtime: Runtime) -> list[dict]:
 
 
 def _provider_catalog(runtime: Runtime) -> list[dict]:
-    """Every ``DatasetProvider``, with label and bake path, read off the live
+    """Every provider a dataset may name, with label and bake path, read off the live
     registry.
     """
     by_id = {p.id: p for p in runtime.provider_registry()}
     catalog = []
-    for provider_id in dataset_providers():
+    for provider_id in DATASET_PROVIDERS:
         p = by_id.get(provider_id)
-        if p is None and provider_id not in CORE_DATASET_PROVIDERS:
-            continue  # a switched-off plugin's provider
         spec = runtime.feature_spec(provider_id)
         catalog.append(
             {
@@ -236,7 +232,7 @@ class DatasetPutBody(BaseModel):
     provider's own model.
     """
 
-    provider: DatasetProvider
+    provider: str
     name: str = Field(min_length=1)
     region_id: str | None = None
     mode: DatasetMode = "bake"

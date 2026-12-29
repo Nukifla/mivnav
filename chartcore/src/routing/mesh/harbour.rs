@@ -243,5 +243,15 @@ pub fn approach(
 ) -> Result<Vec<MeshRoute>, NoRoute> {
     let piece = mesh.piece(to);
     let params = eased(params, bare_dm);
-    find_ways(&piece.mesh, &params, from, to, reach, avoid, 1, &|_| ())
+    find_ways(
+        &piece.mesh,
+        &params,
+        from,
+        to,
+        reach,
+        avoid,
+        1,
+        None,
+        &|_| (),
+    )
 }

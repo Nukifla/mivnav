@@ -160,6 +160,23 @@ export const otherBoat = (doc: Doc): Doc => ({
   legs: doc.legs.map((l) => (l.mode === "auto" ? freshLeg("auto") : l)),
 });
 
+/** The same line, drawn by hand: every bend of it a point of one's own. */
+export function asManual(doc: Doc, lines: readonly (readonly GeoPoint[])[], mintId: () => string): Doc {
+  if (doc.stops.length < 2) return doc;
+  const stops = doc.stops.flatMap((s, i) => {
+    const bends = i > 0 && doc.legs[i - 1]!.mode === "auto" ? (lines[i - 1] ?? []).slice(1, -1) : [];
+    return [...bends.map((p) => stopFrom({ lng: p.lng, lat: p.lat, name: "" }, mintId(), true)), s];
+  });
+  return { ...doc, stops, legs: stops.slice(1).map(() => freshLeg("straight")) };
+}
+
+/** Drawn by hand before: the router finds the way between the real stops. */
+export function asRouted(doc: Doc): Doc {
+  const end = doc.stops.length - 1;
+  const stops = doc.stops.filter((s, i) => i === 0 || i === end || !s.quiet);
+  return { ...doc, stops, legs: stops.slice(1).map(() => freshLeg("auto")) };
+}
+
 /** The start moved with the boat. `given`: the rest of its line, still good. */
 export function moveStart(doc: Doc, to: GeoPoint, given?: PlanWay): Doc {
   const first = doc.stops[0];

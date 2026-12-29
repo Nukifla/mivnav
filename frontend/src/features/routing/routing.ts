@@ -6,7 +6,12 @@
 // Used by the route planner (./planner/engine: "Go here" and the From/Stop/To
 // list) and the route-test probe (./routeTest).
 
+import type { components } from "../../api.generated";
 import type { GeoPoint } from "../../core/chrome/geo";
+
+type Wire = components["schemas"];
+/** The line a way was timed along; only handed back to `askLeaving`. */
+export type Course = Wire["CourseInfo"];
 
 export type CheckKind = "depth" | "sounding" | "wreck" | "rock" | "obstruction" | "unsurveyed" | "bridge";
 
@@ -24,9 +29,35 @@ export interface CheckReason {
 }
 
 /** What one way is better at than another. */
-export type WayGain = "less_shallow" | "less_traffic" | "less_caution" | "better_surveyed" | "shorter";
+export type WayGain = "faster" | "less_engine" | "fewer_tacks" | "less_shallow" | "less_traffic" | "less_caution" | "better_surveyed" | "shorter";
+
+/** When the boat is where, by the wind forecast. Lists have one entry per leg. */
+export interface Sailed {
+  secs: number[];
+  engine: boolean[];
+  /** True wind there and then: knots, and degrees off the bow, starboard above
+   * zero. null: beyond the forecast. */
+  wind: ({ kn: number; off: number } | null)[];
+  /** Tacks and gybes. */
+  tacks: number;
+  engineSecs: number;
+  /** Knots, and whether the settings want less. */
+  mostWindKn?: number;
+  tooWindy: boolean;
+  /** Waves higher than the settings want. */
+  tooHigh?: boolean;
+  /** Seconds in rough water; missing: no waves in the forecast. */
+  roughSecs?: number;
+  /** Currents were in the forecast. */
+  currents?: boolean;
+  /** The server's own note of this way, for `askLeaving`; not looked into.
+   * Missing: no other departures can be asked for it. */
+  course?: Course;
+}
 
 export interface PlannedWay {
+  /** Only when asked for by the wind. */
+  sailed?: Sailed;
   waypoints: GeoPoint[];
   distanceNm: number;
   /** As `PlanResult.approximateLegs`. */
@@ -256,6 +287,8 @@ export interface RouterQuestion {
   mastM?: number;
   /** Quick: one way, no fallback, no second-best. */
   live?: boolean;
+  /** By the wind forecast, leaving then; `speedKn` where that ends. */
+  wind?: { departMs: number; speedKn: number };
 }
 
 export type NoWayKind = "end_shallow" | "start_shallow" | "no_way" | "land";
@@ -267,6 +300,8 @@ export interface RouterAnswer {
   noWay?: { kind: NoWayKind; at?: GeoPoint; depthM?: number; needM?: number };
   /** `live` was asked where only a full plan can answer. */
   liveUnavailable: boolean;
+  /** Asked for by the wind, and planned without: why. */
+  noWind?: string;
   /** What the router planned for, metres. */
   needM?: number;
   mastM?: number;
@@ -286,6 +321,7 @@ export async function askRouter(
       ...(q.draftM !== undefined ? { draft_m: q.draftM } : {}),
       ...(q.mastM !== undefined ? { mast_m: q.mastM } : {}),
       ...(q.live ? { live: true } : {}),
+      ...(q.wind && !q.live ? { depart_s: q.wind.departMs / 1000, speed_kn: q.wind.speedKn } : {}),
     }),
     signal: opts.signal,
   });
@@ -303,6 +339,7 @@ export async function askRouter(
         approximateLegs: plan.approximateLegs,
         checkManuallyLegs: plan.checkManuallyLegs,
         checkReasons: plan.checkReasons,
+        sailed: toSailed(body.sailing),
       },
       ...plan.alternatives,
     ],
@@ -316,6 +353,7 @@ export async function askRouter(
         }
       : undefined,
     liveUnavailable: body.live_unavailable ?? false,
+    noWind: body.no_wind ?? undefined,
     needM: body.need_m ?? undefined,
     mastM: body.mast_m ?? undefined,
   };
@@ -363,6 +401,107 @@ export async function depthProfile(
   };
 }
 
+/** The same trip, leaving at another time. */
+export interface LeavingTime {
+  /** Under way and the stays together. */
+  secs: number;
+  engineSecs: number;
+  tacks: number;
+  mostWindKn: number | null;
+  tooWindy: boolean;
+  tooHigh?: boolean;
+  /** Seconds in rough water. */
+  roughSecs?: number;
+}
+
+export interface LeavingQuestion {
+  /** The chosen way of each leg, and the stay at the stop after it. */
+  legs: readonly { course: Course; stayS: number }[];
+  /** Unix seconds, at most 64. */
+  departsS: readonly number[];
+  speedKn: number;
+  /** False: at once, but only roughly right, and the tacks far too many. */
+  careful: boolean;
+}
+
+/** How a trip would go at other departures; null: beyond the forecast. */
+export async function askLeaving(
+  q: LeavingQuestion,
+  opts: { fetch?: PlanFetch; signal?: AbortSignal } = {},
+): Promise<{ times: (LeavingTime | null)[]; noWind: string | null }> {
+  const res = await (opts.fetch ?? fetch)(`${BASE}/leaving`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      legs: q.legs.map((l) => ({ course: l.course, stay_s: l.stayS })),
+      departs_s: [...q.departsS],
+      speed_kn: q.speedKn,
+      careful: q.careful,
+    } satisfies Wire["LeavingRequest"]),
+    signal: opts.signal,
+  });
+  if (!res.ok) throw new PlanError(res.status, await res.text().catch(() => ""));
+  const body = (await res.json()) as Wire["LeavingResponse"];
+  return {
+    times: body.times.map((t) => t && { secs: t.seconds, engineSecs: t.engine_s, tacks: t.tacks, mostWindKn: t.most_wind_kn ?? null, tooWindy: t.too_windy, tooHigh: t.too_high, roughSecs: t.most_wave_m == null ? undefined : t.rough_s }),
+    noWind: body.no_wind ?? null,
+  };
+}
+
+/** Degrees; west of the date line `west` is the larger one. */
+export interface Box {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+}
+
+/** Tenths; `MISSING` where the forecast has none. By time, row (the south
+ * first), column. */
+export interface ForecastGrid {
+  madeMs: number;
+  west: number;
+  south: number;
+  dlon: number;
+  dlat: number;
+  nx: number;
+  ny: number;
+  timesMs: number[];
+  /** m/s, towards the east and the north. */
+  u: Int16Array;
+  v: Int16Array;
+  gust: Int16Array | null;
+  /** Metres and °C. */
+  wave: Int16Array | null;
+  temp: Int16Array | null;
+}
+
+function decodeTenths(b64: string): Int16Array {
+  const bytes = decodeFieldCodes(b64);
+  const view = new DataView(bytes.buffer);
+  const out = new Int16Array(bytes.length >> 1);
+  for (let i = 0; i < out.length; i++) out[i] = view.getInt16(i * 2, true);
+  return out;
+}
+
+export async function fetchForecast(
+  box: Box,
+  opts: { fetch?: PlanFetch; signal?: AbortSignal } = {},
+): Promise<{ forecast: ForecastGrid | null; noWind: string | null }> {
+  const q = (["west", "south", "east", "north"] as const).map((k) => `${k}=${box[k].toFixed(3)}`).join("&");
+  const res = await (opts.fetch ?? fetch)(`${BASE}/forecast?${q}`, { signal: opts.signal });
+  if (!res.ok) throw new PlanError(res.status, await res.text().catch(() => ""));
+  const body = (await res.json()) as Wire["ForecastResponse"];
+  const f = body.forecast;
+  if (!f) return { forecast: null, noWind: body.no_wind ?? null };
+  const { west, south, dlon, dlat, nx, ny } = f;
+  const list = (s: string | null | undefined): Int16Array | null => (s ? decodeTenths(s) : null);
+  return {
+    forecast: { madeMs: (f.made_s ?? 0) * 1000, west, south, dlon, dlat, nx, ny, timesMs: f.times.map((t) => t * 1000), u: decodeTenths(f.u), v: decodeTenths(f.v), gust: list(f.gust), wave: list(f.wave), temp: list(f.temp) },
+    noWind: body.no_wind ?? null,
+  };
+}
+
 type WirePoint = { lat: number; lon: number };
 
 interface WireReason {
@@ -373,7 +512,22 @@ interface WireReason {
   at: WirePoint;
 }
 
+interface WireSailing {
+  legs: { seconds: number; engine: boolean; wind_kn?: number | null; wind_off?: number | null }[];
+  tacks: number;
+  engine_s: number;
+  most_wind_kn?: number | null;
+  too_windy?: boolean;
+  too_high?: boolean;
+  rough_s?: number;
+  waves?: boolean;
+  currents?: boolean;
+  course?: Course | null;
+}
+
 interface WirePlan {
+  sailing?: WireSailing | null;
+  no_wind?: string | null;
   waypoints: WirePoint[];
   distance_nm: number;
   warnings: string[];
@@ -390,6 +544,7 @@ interface WirePlan {
     approximate_legs: boolean[];
     check_manually_legs?: boolean[];
     check_reasons?: WireReason[];
+    sailing?: WireSailing | null;
     better?: WayGain[];
     worse?: WayGain[];
   }[];
@@ -424,6 +579,23 @@ type WirePiece =
 
 const toPoints = (points: readonly WirePoint[]): GeoPoint[] =>
   points.map((w) => ({ lng: w.lon, lat: w.lat }));
+
+const toSailed = (s: WireSailing | null | undefined): Sailed | undefined =>
+  s
+    ? {
+        secs: s.legs.map((l) => l.seconds),
+        engine: s.legs.map((l) => l.engine),
+        wind: s.legs.map((l) => (l.wind_kn == null || l.wind_off == null ? null : { kn: l.wind_kn, off: l.wind_off })),
+        tacks: s.tacks,
+        engineSecs: s.engine_s,
+        mostWindKn: s.most_wind_kn ?? undefined,
+        tooWindy: s.too_windy ?? false,
+        tooHigh: s.too_high ?? false,
+        roughSecs: s.waves ? (s.rough_s ?? 0) : undefined,
+        currents: s.currents ?? false,
+        ...(s.course ? { course: s.course } : {}),
+      }
+    : undefined;
 
 /** An older server gives none. */
 const toReasons = (reasons: readonly WireReason[] = []): CheckReason[] =>
@@ -477,6 +649,7 @@ function planFromWire(body: WirePlan): PlanResult {
       approximateLegs: way.approximate_legs,
       checkManuallyLegs: way.check_manually_legs ?? [],
       checkReasons: toReasons(way.check_reasons),
+      sailed: toSailed(way.sailing),
       better: way.better ?? [],
       worse: way.worse ?? [],
     })),

@@ -11,9 +11,44 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from mivnav.config.base import Frozen
+
+
+MOST_WINDS = 60
+MOST_ANGLES = 181
+#: Faster is a table in another unit, or no polar.
+MOST_KN = 60.0
+
+
+class Polar(Frozen):
+    """How fast the boat sails; read from a file by :mod:`.polar`."""
+
+    name: str = Field(min_length=1, max_length=80)
+    #: True wind, knots.
+    winds_kn: list[float] = Field(min_length=2, max_length=MOST_WINDS)
+    #: Degrees off the bow, from 0 to 180.
+    angles: list[float] = Field(min_length=3, max_length=MOST_ANGLES)
+    #: Through the water, by wind and angle.
+    speeds_kn: list[list[float]]
+
+    @model_validator(mode="after")
+    def _whole(self) -> Polar:
+        def up(v: list[float]) -> bool:
+            return all(a < b for a, b in zip(v, v[1:]))
+
+        if not (up(self.winds_kn) and 0 < self.winds_kn[0] and self.winds_kn[-1] <= 150):
+            raise ValueError("winds must rise from above 0")
+        if not (up(self.angles) and self.angles[0] == 0 and self.angles[-1] == 180):
+            raise ValueError("angles must rise from 0 to 180")
+        if len(self.speeds_kn) != len(self.winds_kn) or any(
+            len(row) != len(self.angles) for row in self.speeds_kn
+        ):
+            raise ValueError("a speed for every wind and angle")
+        if not all(0 <= v <= MOST_KN for row in self.speeds_kn for v in row):
+            raise ValueError(f"speeds must be from 0 to {MOST_KN:.0f} kn")
+        return self
 
 
 class RoutingConfig(Frozen):
@@ -91,6 +126,32 @@ class RoutingConfig(Frozen):
     #: `0` = off: no clearance check at all — there is no safe universal default, a
     #: wrong guess either blocks for nothing or falsely clears a bridge.
     air_draft_m: float = Field(default=0.0, ge=0)
+
+    #: Routes by the wind forecast (:mod:`.sailing`; the mesh router only).
+    #: Knots under engine, and the engine is used where the sails would make
+    #: less than ``sail_engine_below_kn`` towards the goal.
+    sail_engine_kn: float = Field(default=6.0, gt=0, le=40)
+    sail_engine_below_kn: float = Field(default=3.0, ge=0, le=20)
+    #: Seconds lost by a tack or a gybe.
+    sail_tack_s: float = Field(default=60.0, ge=0, le=1800)
+    #: What ways are chosen by: how many hours one under engine counts, and
+    #: how many minutes a start of it does.
+    sail_engine_hour: float = Field(default=1.5, ge=1, le=10)
+    sail_engine_start_min: float = Field(default=30.0, ge=0, le=600)
+    #: Knots of wind routes stay out of if there is another way: on any course,
+    #: and within 60 degrees of the wind. 0: no limit.
+    sail_most_wind_kn: float = Field(default=30.0, ge=0, le=100)
+    sail_most_wind_beating_kn: float = Field(default=25.0, ge=0, le=100)
+    #: The same for gusts, and for waves, metres.
+    sail_most_gust_kn: float = Field(default=40.0, ge=0, le=150)
+    sail_most_wave_m: float = Field(default=2.5, ge=0, le=20)
+    #: How much longer a way may be to go through less rough water
+    #: (`sailing.COMFORT`).
+    sail_comfort: Literal["fast", "balanced", "comfortable"] = "balanced"
+    #: The boat's own speeds under sail; none: `polar.STANDARD`.
+    sail_polar: Polar | None = None
+    #: Per cent of the polar's speeds this boat makes.
+    sail_speed_pct: float = Field(default=100.0, ge=30, le=200)
 
     #: IALA buoyage region a lateral mark's `COLOUR` is read against when
     #: the mark has no `CATLAM` and the cell no `M_NSYS`. Europe is A.

@@ -3,6 +3,7 @@
 // a notch at the furthest. Always as wide as the chart that can be seen.
 
 import { createMemo, createSignal, For, Show, type Component } from "solid-js";
+import { BOAT } from "./boat";
 import { clockText, notches } from "./facts";
 import { furthestShare, lineShare } from "./head";
 import type { NavMark, NavSource } from "./types";
@@ -67,7 +68,7 @@ export const NavLine: Component<{
       </Show>
       <Show when={share() !== null}>
         <svg width="18" height="12" viewBox="0 0 18 12" aria-hidden="true" style={{ transform: `translateX(${Math.min(p.w - 18, Math.max(0, share()! * p.w - 10)).toFixed(1)}px)` }}>
-          <path d="M1 1.5h8.5Q14 3 17 6q-3 3-7.5 4.5H1z" />
+          <path d={BOAT} />
         </svg>
       </Show>
       <Show when={tip()}>

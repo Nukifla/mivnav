@@ -1,4 +1,5 @@
 import AnchorIcon from "lucide-solid/icons/anchor";
+import CloudSun from "lucide-solid/icons/cloud-sun";
 import RouteIcon from "lucide-solid/icons/route";
 import Ruler from "lucide-solid/icons/ruler";
 import Waypoints from "lucide-solid/icons/waypoints";
@@ -11,6 +12,7 @@ import type { LucideIcon } from "lucide-solid";
 const MODE_ICON: Record<string, LucideIcon> = {
   anchor: AnchorIcon,
   "anchor-place": AnchorIcon,
+  forecast: CloudSun,
   measure: Ruler,
   "route-edit": RouteIcon,
   routeTest: Waypoints,

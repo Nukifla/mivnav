@@ -38,6 +38,8 @@ with nothing to install on those devices. It keeps working without internet.
 - Autorouting (beta): plans a passage on your own charts, keeping clear of
   land, shallows and other charted hazards for your draught. Always check the
   route yourself.
+- Sailing routes: planned by the wind forecast and your boat's polar, with
+  waves, currents, tacks and engine time, and a view of when best to leave.
 - Autopilot remote, search and a measuring tool.
 
 **Safety**
@@ -55,6 +57,9 @@ with nothing to install on those devices. It keeps working without internet.
   back online.
 - Buddies: follow friends' boats by MMSI, and keep them on the chart after
   they go out of AIS range.
+- Weather: ECMWF forecasts for the areas you pick, drawn over the chart: wind,
+  gusts, waves, rain, visibility, temperature and pressure. They keep working
+  offline once downloaded.
 - Notices to Mariners from the Danish Maritime Authority (Denmark and
   Greenland).
 
@@ -277,4 +282,7 @@ symbols are mivnav's own drawings; where each comes from is in
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright)
 contributors (ODbL). o-charts are commercial charts and need your own licence
-from [o-charts.org](https://o-charts.org).
+from [o-charts.org](https://o-charts.org). Forecasts are from
+[ECMWF](https://www.ecmwf.int) through [Open-Meteo](https://open-meteo.com)
+(CC BY 4.0), currents from the
+[Copernicus Marine Service](https://marine.copernicus.eu) the same way.

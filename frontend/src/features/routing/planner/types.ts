@@ -4,7 +4,7 @@
 import type { Accessor } from "solid-js";
 import type { GeoPoint } from "../../../core/chrome/geo";
 import type { Route } from "../../../core/routes";
-import type { CheckReason, WayGain } from "../routing";
+import type { CheckReason, Sailed, WayGain } from "../routing";
 
 /** A place as picked from the list, the chart or a saved route. */
 export interface Place extends GeoPoint {
@@ -28,6 +28,25 @@ export interface PlanStop {
 
 export type LegMode = "auto" | "straight";
 
+/** What the route is planned for: the engine at a set speed, the sails by the
+ * wind forecast, or straight lines between points of one's own. */
+export type Travel = "engine" | "sail" | "manual";
+
+/** One other departure of the chosen route. */
+export interface Leaving {
+  readonly secs: number;
+  readonly engineSecs: number;
+  /** null: not known yet. */
+  readonly tacks: number | null;
+  readonly mostWindKn: number | null;
+  readonly tooWindy: boolean;
+  readonly tooHigh?: boolean;
+  /** Seconds in rough water; missing: no waves in the forecast. */
+  readonly roughSecs?: number;
+  /** Only roughly right so far. */
+  readonly rough: boolean;
+}
+
 export interface PlanWay {
   readonly points: readonly GeoPoint[];
   readonly nm: number;
@@ -39,6 +58,8 @@ export interface PlanWay {
   /** What the chart says there; `leg` is the piece. Comes a moment after
    * `checkManually`, and may stay away. */
   readonly reasons?: readonly CheckReason[];
+  /** By the wind: times, engine, tacks. */
+  readonly sailed?: Sailed;
   /** What it is better at than the leg's other way, the most telling first. */
   readonly gains?: readonly WayGain[];
 }
@@ -70,6 +91,7 @@ export interface PlanLeg {
   /** As in `PlanWay` (drawn solid, in the warning colour). */
   readonly checkManually: readonly boolean[];
   readonly reasons?: readonly CheckReason[];
+  readonly sailed?: Sailed;
   readonly noWay?: NoWay;
   /** Least charted depth at sea on this leg, once known. */
   readonly least?: { readonly m: number; readonly at: GeoPoint };
@@ -103,6 +125,8 @@ export interface Timeline {
   readonly t0: number;
   readonly t1: number;
   where(ms: number): GeoPoint & { courseDeg: number };
+  /** How it goes then; null while the boat lies still. */
+  how(ms: number): { kn: number; engine: boolean; wind: { kn: number; off: number } | null; byWind: boolean } | null;
   /** The moment the boat passes nearest to `p`. */
   when(p: GeoPoint): number;
 }
@@ -181,6 +205,13 @@ export interface Planner {
   readonly speedKn: Accessor<number>;
   /** null = leave now. */
   readonly departMs: Accessor<number | null>;
+  readonly travel: Accessor<Travel>;
+  /** `travel` is "sail": ways are chosen by the wind forecast. */
+  readonly byWind: Accessor<boolean>;
+  /** Some of it still is the line as it was saved, not one for this wind. */
+  readonly asSaved: Accessor<boolean>;
+  /** Why they are not after all, or null. */
+  readonly noWind: Accessor<string | null>;
   readonly boatNeeds: Accessor<Boat>;
   /** The boat's own position, or null without a fix. */
   readonly boatAt: Accessor<GeoPoint | null>;
@@ -215,11 +246,23 @@ export interface Planner {
   /** Same `tag` shortly after each other = one undo step. */
   setStay(id: string, minutes: number): void;
   setSpeed(kn: number): void;
+  /** The plan there is becomes one of that kind; no undo step. */
+  setTravel(to: Travel): void;
+  /** Look for ways anew where `asSaved`. */
+  replan(): void;
   setDepart(ms: number | null): void;
   /** Slider let go: the next `setDepart` is a new undo step. */
   endStep(): void;
   undo(): void;
   redo(): void;
+
+  // ── The same route at other departures, by the wind ──
+  /** Which departures are wanted, ms; null: none (any more). */
+  watchLeaving(departs: readonly number[] | null): void;
+  /** undefined: not known yet; null: beyond the forecast. */
+  leaving(departMs: number): Leaving | null | undefined;
+  /** "ready"; "asking"; "none": this route has none; "failed": no answer. */
+  readonly leavingState: Accessor<"ready" | "asking" | "none" | "failed">;
 
   // ── Live ──
   beginDrag(target: DragTarget): DragHandle;

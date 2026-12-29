@@ -19,10 +19,12 @@ use super::closer::{legs, look_closer};
 use super::layer::{Kind, LayerParams, GENTLE};
 use super::rivals::{beat_rivals, branch};
 use super::search::{
-    nearest_on, solve_near, End, Found, IdHasher, MeshRoute, NoRoute, Reach, Search,
+    nearest_on, solve_near, End, Found, IdHasher, Ids, MeshRoute, NoRoute, Reach, Search,
 };
 use super::store::OpenMesh;
+use super::tacks;
 use super::trip::{leaving, Tree, Trip, Trunk};
+use super::weather::{By, Most, UnderWay, Weather};
 use super::{dist, length, lerp, metres_per_unit, NONE, P};
 
 /// Another way may cost this many times the best …
@@ -38,6 +40,9 @@ const FAIR_SHORTER: f64 = 1.5;
 /// and this part less.
 const LESS_M: f64 = 300.0;
 const LESS: f64 = 0.25;
+/// So many seconds less under engine, so many tacks fewer.
+const LESS_S: f64 = 1800.0;
+const FEWER: f64 = 3.0;
 /// Shorter: by this part.
 const SHORTER: f64 = 0.03;
 /// What a metre of water shallower than is preferred counts, where one of
@@ -54,6 +59,8 @@ const DIVIDED: f64 = 0.3;
 const LOOKED_AT: usize = 200;
 const KNOWN: usize = 12;
 const LAID_OUT: usize = 4;
+/// So many ways at least are laid out to the last tack.
+const WINDY: usize = 3;
 /// So many places between two ways are looked at together.
 const LOOKED_AT_ONCE: usize = 8;
 /// Ways are compared by about this many points each.
@@ -96,6 +103,7 @@ impl Board<'_> {
 /// first, relaxed when strict finds nothing (or would move an end where
 /// relaxed need not). Ends move no farther than `reach`. `avoid`: points an
 /// earlier answer was refused at; the triangles they lie in are closed.
+/// `weather`: the fastest ways in it, with every tack, not the shortest.
 /// `sketch` is shown the ways as they take shape: roughly, pulled tight,
 /// chosen.
 #[allow(clippy::too_many_arguments)]
@@ -107,10 +115,11 @@ pub fn find_ways(
     reach: Reach,
     avoid: &[P],
     max: usize,
+    weather: Option<&Weather>,
     sketch: Sketch,
 ) -> Result<Vec<MeshRoute>, NoRoute> {
     solve_near(mesh, params, [from, to], reach, avoid, |search, ends| {
-        solve(search, ends, max, sketch)
+        solve(search, ends, max, weather, sketch)
     })
 }
 
@@ -122,13 +131,28 @@ pub struct Water {
     pub lanes: f64,
     pub caution: f64,
     pub survey: f64,
+    /// Seconds in the wind; 0 when that was not asked for.
+    pub takes: f64,
+    /// Of those under engine, and how many tacks and gybes.
+    pub engine: f64,
+    pub tacks: f64,
 }
 
-/// What `a` is better at than `b`, the most telling first: `less_shallow`,
+/// What `a` is better at than `b`, the most telling first: `faster`,
+/// `less_engine`, `fewer_tacks`, `less_shallow`,
 /// `less_traffic`, `less_caution`, `better_surveyed`, `shorter`.
 pub fn better_at(a: &Water, b: &Water) -> Vec<&'static str> {
     let less = |a: f64, b: f64| b - a >= LESS_M && a <= b * (1.0 - LESS);
     [
+        ("faster", a.takes < b.takes * (1.0 - SHORTER)),
+        (
+            "less_engine",
+            b.engine - a.engine >= LESS_S && a.engine <= b.engine * (1.0 - LESS),
+        ),
+        (
+            "fewer_tacks",
+            b.tacks - a.tacks >= FEWER && a.tacks <= b.tacks * (1.0 - LESS),
+        ),
         ("less_shallow", less(a.shallow, b.shallow)),
         ("less_traffic", less(a.lanes, b.lanes)),
         ("less_caution", less(a.caution, b.caution)),
@@ -177,9 +201,15 @@ fn keep_useful<T>(
 pub(super) fn worth(search: &Search, line: &[Bend]) -> f64 {
     let price = |t| search.layer.tri_worth(t);
     line.windows(2)
-        .filter_map(|l| search.glide_by(l[0].at, l[0].tri, l[1].at, f64::MAX, price))
-        .map(|leg| leg.0)
-        .sum()
+        .filter_map(|l| {
+            let leg = search.glide_by(l[0].at, l[0].tri, l[1].at, f64::MAX, price)?;
+            Some(leg.0 * search.worth(l[0].at, l[0].tri, l[1].at, l[0].by))
+        })
+        .sum::<f64>()
+        + band::sides(search, line)
+            .windows(2)
+            .map(|s| search.change_m(s[0], s[1]))
+            .sum::<f64>()
 }
 
 fn water(search: &Search, line: &[Bend]) -> Water {
@@ -195,6 +225,13 @@ fn water(search: &Search, line: &[Bend]) -> Water {
             .max(0.0)
     };
     let part = |is: bool| f64::from(u8::from(is));
+    let seconds = |of: &dyn Fn(&Bend) -> bool| -> f64 {
+        let legs = line.windows(2).filter(|l| of(&l[0]));
+        let takes = |l: &[Bend]| search.takes(l[0].at, l[0].tri, l[1].at, l[0].by);
+        search.seconds(legs.map(|l| dist(l[0].at, l[1].at) * takes(l)).sum())
+    };
+    let sides = band::sides(search, line);
+    let turns = sides.windows(2).map(|s| search.tack_s(s[0], s[1]));
     Water {
         long: line.windows(2).map(|l| dist(l[0].at, l[1].at)).sum(),
         shallow: metres(&|k| match k.shallow {
@@ -204,6 +241,9 @@ fn water(search: &Search, line: &[Bend]) -> Water {
         lanes: metres(&|k| part(k.lane)),
         caution: metres(&|k| part(k.caution)),
         survey: metres(&|k| part(k.poor_survey)),
+        takes: seconds(&|_| true) + turns.clone().sum::<f64>(),
+        engine: seconds(&|b| b.by == By::Engine),
+        tacks: turns.filter(|s| *s > 0.0).count() as f64,
     }
 }
 
@@ -249,19 +289,44 @@ impl Laid {
     }
 }
 
-fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<Found> {
-    let trip = Trip::new(search);
+fn solve(
+    still: &Search,
+    ends: &(End, End),
+    max: usize,
+    weather: Option<&Weather>,
+    sketch: Sketch,
+) -> Vec<Found> {
+    let trip = Trip::new(still);
     let board = Board {
         ways: Mutex::new(vec![]),
         max,
         show: sketch,
     };
-    let mut found: Vec<Laid> = direct(&trip, ends).into_iter().collect();
     let hooks = (trip.hooks(&ends.0), trip.hooks(&ends.1));
-    let (out, back) = rayon::join(
-        || Tree::grow(&trip, &hooks.0, ends.1.at, &hooks.1, DEARER),
-        || Tree::grow(&trip, &hooks.1, ends.0.at, &hooks.0, DEARER),
-    );
+    let mut when = vec![];
+    let (out, back) = match weather {
+        None => rayon::join(
+            || Tree::grow(&trip, &hooks.0, ends.1.at, &hooks.1, DEARER),
+            || Tree::grow(&trip, &hooks.1, ends.0.at, &hooks.0, DEARER),
+        ),
+        // The way back has to know when the boat is where.
+        Some(w) => {
+            let (out, clock) = Tree::sail(&trip, w, None, &hooks.0, ends.1.at, &hooks.1, DEARER);
+            let known = Some((&out, &clock[..]));
+            let back = Tree::sail(&trip, w, known, &hooks.1, ends.0.at, &hooks.0, DEARER);
+            when = clock;
+            (out, back.0)
+        }
+    };
+    let sails = weather.map(|weather| UnderWay {
+        weather,
+        when: &when,
+        start: ends.0.at,
+        line: None,
+    });
+    let search = &still.sailing(sails);
+    let trip = trip.priced(search);
+    let mut found: Vec<Laid> = direct(&trip, ends).into_iter().collect();
     let mut seen = HashSet::new();
     if let Some(path) = out.best(&hooks.1) {
         let rough = |path: &Vec<u32>| -> Vec<P> {
@@ -319,16 +384,115 @@ fn solve(search: &Search, ends: &(End, End), max: usize, sketch: Sketch) -> Vec<
     }
     let mut out: Vec<Laid> = out.into_iter().map(|o| o.0).collect();
     out.sort_by(|a, b| a.worth.total_cmp(&b.worth));
-    let better = |a: &Laid, b: &Laid| !better_at(&a.water, &b.water).is_empty();
-    keep_useful(&mut out, |l| (l.long, l.worth), better, 1.0, max);
+    let better = |a: &Laid, b: &Laid| {
+        // Tacks and engine show once they are laid out.
+        let laid = weather.is_none() || a.line[0].by != By::Either;
+        !laid || !better_at(&a.water, &b.water).is_empty()
+    };
+    // Which is the best in this wind shows once the tacks are in it.
+    let kept = if weather.is_some() {
+        max.max(WINDY)
+    } else {
+        max
+    };
+    keep_useful(&mut out, |l| (l.long, l.worth), better, 1.0, kept);
     board.change(|ways| *ways = out.iter().map(Laid::points).collect());
-    let mut out: Vec<Laid> = out
+    let mut out: Vec<(Laid, Vec<P>)> = out
         .into_par_iter()
-        .filter_map(|l| Laid::of(search, look_closer(&trip, l.line, &seen)))
+        .filter_map(|l| {
+            let line = look_closer(&trip, l.line, &seen);
+            match weather {
+                None => Some((Laid::of(search, line)?, vec![])),
+                Some(_) => {
+                    let course = line.iter().map(|b| b.at).collect();
+                    let line = tacks::lay(search, &line, tacks::ROUNDS);
+                    let clock = tacks::times(search, &line);
+                    Some((Laid::of(&search.timed(&clock), line)?, course))
+                }
+            }
+        })
         .collect();
-    out.sort_by(|a, b| a.worth.total_cmp(&b.worth));
-    let way = |l: &Laid| (l.points(), l.worth, l.water);
-    out.iter().map(way).collect()
+    out.sort_by(|a, b| a.0.worth.total_cmp(&b.0.worth));
+    if weather.is_some() {
+        let size = |l: &(Laid, Vec<P>)| (l.0.long, l.0.worth);
+        keep_useful(&mut out, size, |a, b| better(&a.0, &b.0), 1.0, max);
+    }
+    let engine = |l: &Laid| -> Vec<bool> {
+        let legs = &l.line[..l.line.len() - 1];
+        legs.iter().map(|b| b.by == By::Engine).collect()
+    };
+    let way = |(l, course): (Laid, Vec<P>)| (l.points(), engine(&l), l.worth, l.water, course);
+    out.into_iter().map(way).collect()
+}
+
+/// What a trip along a course is like when leaving at one time.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Leaving {
+    /// Seconds in all, and of those under engine.
+    pub takes: f64,
+    pub engine: f64,
+    pub tacks: usize,
+    pub most: Option<Most>,
+}
+
+/// The same course ([`MeshRoute::course`]) in each of `weathers`: tacks laid
+/// anew, gone over `rounds` times. For choosing when to leave. `None`: the course cannot
+/// be sailed here.
+pub fn leaving_at(
+    mesh: &OpenMesh,
+    params: &LayerParams,
+    course: &[P],
+    weathers: &[Weather],
+    rounds: usize,
+) -> Option<Vec<Leaving>> {
+    let layer = mesh.layer(params);
+    let shut = Ids::default();
+    let still = Search::new(&layer, &shut);
+    let start = *course.first()?;
+    let near = layer.net().tris_near(start, 0.0);
+    // On an edge or a corner it lies in several.
+    let line = near
+        .into_iter()
+        .filter(|t| layer.mesh.contains(*t, start))
+        .find_map(|t| {
+            let mut line = vec![(start, t)];
+            for l in course.windows(2) {
+                let tri = line.last()?.1;
+                line.push((l[1], still.glide(l[0], tri, l[1], f64::MAX)?.1));
+            }
+            Some(line)
+        })?;
+    let one = |weather: &Weather| {
+        let under_way = UnderWay {
+            weather,
+            when: &[],
+            start,
+            line: None,
+        };
+        let search = still.sailing(Some(under_way));
+        let line: Vec<Bend> = line.iter().copied().map(Bend::new).collect();
+        let laid = tacks::lay(&search, &line, rounds);
+        let points: Vec<P> = laid.iter().map(|b| b.at).collect();
+        let engine: Vec<bool> = laid.iter().map(|b| b.by == By::Engine).collect();
+        let legs = weather.along(&points, &engine);
+        let clock = tacks::times(&search, &laid);
+        let sides = band::sides(&search.timed(&clock), &laid);
+        let turns = sides.windows(2).filter(|s| search.tack_s(s[0], s[1]) > 0.0);
+        let mut out = Leaving {
+            tacks: turns.count(),
+            ..Leaving::default()
+        };
+        for (leg, engine) in legs.iter().zip(engine) {
+            out.engine += if engine { leg.until - out.takes } else { 0.0 };
+            out.takes = leg.until;
+            out.most = leg
+                .most
+                .map(|m| m.and(out.most.unwrap_or_default()))
+                .or(out.most);
+        }
+        out
+    };
+    Some(weathers.par_iter().map(one).collect())
 }
 
 /// Ends too close together for the network to say much: look at the water.

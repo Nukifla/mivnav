@@ -40,6 +40,7 @@ from .config import RoutingConfig
 from .geo import Point, haversine_m
 from .hazards import Timings, _decode_cells, _file_digest, candidates_along
 from .mivnav_artifact import UnusableChartSetId, artifact_dir, kept_as, mesh_path
+from .sailing import Sailing
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +112,19 @@ class NoWayThere(MeshUnavailable):
         self.why = why
 
 
+@dataclass(frozen=True)
+class Course:
+    """What a way by the wind looks like when leaving at another time is worked out
+    from: ``chartcore.mesh_leaving``."""
+
+    #: ``(lon, lat)``: the line the tacks were laid along.
+    points: list[tuple[float, float]]
+    relaxed: bool
+    #: That way as it was found, before anything was done to it.
+    waypoints: list[tuple[float, float]]
+    engine: list[bool]
+
+
 class Gone(Exception):
     """Nobody waits for this route any more."""
 
@@ -124,6 +138,8 @@ class MeshRoute:
     #: depth area.
     check_manually: list[bool]
     depth_band: list[bool]
+    #: … is under engine. Only by the wind (:mod:`.sailing`); else all false.
+    engine: list[bool]
     start_snap_m: float
     end_snap_m: float
     #: The route begins / ends at the nearest water, too far from where it was
@@ -136,6 +152,8 @@ class MeshRoute:
     #: ``chartcore.mesh_route``.
     better: list[str] = field(default_factory=list)
     worse: list[str] = field(default_factory=list)
+    #: Only by the wind.
+    course: Course | None = None
 
 
 class Progress:
@@ -299,13 +317,15 @@ def plan_on_mesh(
     timings: Timings,
     progress: Progress | None = None,
     live: bool = False,
+    sail: Sailing | None = None,
 ) -> list[MeshRoute]:
     """Legal routes from ``a`` to ``b``, else :class:`MeshUnavailable`. The best
     comes first, then other ways worth choosing from, if any. Where the charts
     say a boat cannot go to an end, the route keeps to the nearest water that
     leads to the other (``start_far``, ``end_far``).
 
-    ``live``: the route is being dragged about. Only the best way, and soon."""
+    ``live``: the route is being dragged about. Only the best way, and soon.
+    ``sail``: by the wind; every tack is a waypoint, and checked like any leg."""
     if cfg.artifact_catzoc_allowance_mode != "off":
         raise MeshUnavailable("it does not support a survey-quality (CATZOC) allowance")
     progress = progress or Progress()
@@ -328,7 +348,7 @@ def plan_on_mesh(
             for p in (a, b)
         )
         _opened(squares, whose)
-        search = _searcher(boat, cfg, squares, far_m, draft_m)
+        search = _searcher(boat, cfg, squares, far_m, draft_m, sail)
 
         def why(route: MeshRoute | None, refused: bool) -> NoWay | None:
             try:
@@ -336,7 +356,7 @@ def plan_on_mesh(
             except ValueError:  # a file was replaced meanwhile
                 return None
 
-        return _on_the_map(a, b, cfg, search, checker, afloat, timings, progress, why, live)
+        return _on_the_map(a, b, cfg, search, checker, afloat, timings, progress, why, live, sail)
 
     routes, none = [], None
     try:
@@ -654,6 +674,42 @@ def prepare_mesh(
     return squares
 
 
+@_holding_the_map()
+def leaving_at(
+    ocharts,
+    course: list[tuple[float, float]],
+    relaxed: bool,
+    departs: list[float],
+    sail: Sailing,
+    careful: bool,
+    required_depth_m: float,
+    cfg: RoutingConfig,
+    data_root: Path,
+) -> list[tuple[float, float, int, tuple[float, bool] | None]] | None:
+    """What a trip along ``course`` (:class:`Course`) is like when leaving at each of
+    ``departs``: seconds, those under engine, tacks, the most wind and whether that is
+    too much. ``None``: this boat cannot sail it. :class:`MeshUnavailable`: no map."""
+    whose = boat_and_taste(cfg, required_depth_m)
+    ends = [Point(lat, lon) for lon, lat in (course[0], course[-1])]
+    squares = _squares(ocharts, data_root, ends, whose)
+    files, key = squares
+    try:
+        found = chartcore.mesh_leaving(
+            files,
+            chartcore.MeshBoat(**whose),
+            course,
+            sail.weather,
+            departs,
+            key=key,
+            relaxed=relaxed,
+            rounds=3 if careful else 0,
+        )
+    except ValueError as e:
+        raise MeshUnavailable(f"the routing map cannot be used ({e})") from e
+    _opened(squares, whose)
+    return found
+
+
 def _boat(cfg: RoutingConfig, required_depth_m: float) -> dict:
     return {
         "required_depth_m": required_depth_m,
@@ -717,16 +773,18 @@ def _searcher(
     squares: Squares,
     far_m: tuple[float, float] = (0.0, 0.0),
     draft_m: float | None = None,
+    sail: Sailing | None = None,
 ):
-    """``search(start, end, avoid, max_ways, sketch, approaching)`` on these
+    """``search(start, end, avoid, max_ways, sketch, approaching, after_s)`` on these
     squares, points as ``(lon, lat)``: ``chartcore.mesh_route`` for this boat and
-    settings."""
+    settings. ``after_s``: begun so long after leaving. An approach is under engine."""
     files, key = squares
 
-    def search(start, end, avoid, max_ways, sketch=None, approaching=None) -> dict:
+    def search(start, end, avoid, max_ways, sketch=None, approaching=None, after_s=0.0) -> dict:
         # An approach is always searched towards its end, 0 the route's start.
         reach_m = far_m if approaching is None else (0.0, min(far_m[approaching], APPROACH_M))
-        return chartcore.mesh_route(
+        by_wind = sail is not None and approaching is None
+        found = chartcore.mesh_route(
             files,
             start,
             end,
@@ -740,7 +798,12 @@ def _searcher(
             **_taste(cfg),
             max_ways=max_ways,
             sketch=sketch,
+            weather=sail.after(after_s) if sail is not None and by_wind else None,
         )
+        if sail is not None and not by_wind:
+            for way in found.get("ways", []):
+                way["engine"] = [True] * len(way["engine"])
+        return found
 
     return search
 
@@ -757,6 +820,7 @@ class _Checked:
     manual: list[bool]
     band: list[bool]
     blocked: list[bool]
+    engine: list[bool]
     #: Where.
     hits: list[tuple[float, float]]
 
@@ -771,12 +835,16 @@ class _Checked:
             manual=self.manual[::-1],
             band=self.band[::-1],
             blocked=self.blocked[::-1],
+            engine=self.engine[::-1],
         )
 
 
-def _look_at(checker: _RouteChecker, points: list[tuple[float, float]]) -> _Checked:
+def _look_at(
+    checker: _RouteChecker, points: list[tuple[float, float]], engine: list[bool] | None = None
+) -> _Checked:
     blocked, band, manual, hits = checker.check(points)
-    return _Checked(points, [m or d for m, d in zip(manual, band)], band, blocked, hits)
+    manual = [m or d for m, d in zip(manual, band)]
+    return _Checked(points, manual, band, blocked, engine or [False] * len(manual), hits)
 
 
 def _m(p: tuple[float, float], q: tuple[float, float]) -> float:
@@ -809,7 +877,14 @@ def _cut(line: _Checked, left_m: float) -> _Checked:
         left_m -= long
         points.pop()
     legs = len(points) - 1
-    return _Checked(points, line.manual[:legs], line.band[:legs], line.blocked[:legs], line.hits)
+    return _Checked(
+        points,
+        line.manual[:legs],
+        line.band[:legs],
+        line.blocked[:legs],
+        line.engine[:legs],
+        line.hits,
+    )
 
 
 def _approach(search, checker, afloat, end: int, start, to) -> _Checked | None:
@@ -825,27 +900,27 @@ def _approach(search, checker, afloat, end: int, start, to) -> _Checked | None:
         way = found["ways"][0]
         if best is not None and way["end_snap_m"] > _m(to, best[1].points[-1]) + NEARER_M:
             break  # stopping short is no way round
-        points = way["waypoints"]
+        points, engine = way["waypoints"], way["engine"]
         if _m(start, points[0]) > 1.0:
-            points = [start, *points]
-        full = _look_at(checker, points)
+            points, engine = [start, *points], [engine[0], *engine]
+        full = _look_at(checker, points, engine)
         if not full.failing:
             return full
-        bare = _look_at(afloat, points)
+        bare = _look_at(afloat, points, engine)
         if bare.failing:
             avoid.extend(bare.hits)
             continue
         if best is None or len(full.hits) < best[0]:
             manual = [m or x for m, x in zip(full.manual, full.blocked)]
             band = [d or x for d, x in zip(full.band, full.blocked)]
-            best = len(full.hits), _Checked(points, manual, band, bare.blocked, [])
+            best = len(full.hits), _Checked(points, manual, band, bare.blocked, engine, [])
         if had is not None:
             break
         avoid.extend(full.hits)
     return best and best[1]
 
 
-def _joined(line: _Checked, last: _Checked, checker) -> _Checked:
+def _joined(line: _Checked, last: _Checked, checker, by_wind: bool = False) -> _Checked:
     """``line`` and on along ``last``, which starts where it ends."""
     seam = len(line.points) - 1
     joined = _Checked(
@@ -853,21 +928,26 @@ def _joined(line: _Checked, last: _Checked, checker) -> _Checked:
         line.manual + last.manual,
         line.band + last.band,
         line.blocked + last.blocked,
+        line.engine + last.engine,
         [],
     )
-    if 0 < seam < len(joined.points) - 1:
+    # Under sail another course is another speed, and the turn may be a tack.
+    alike = not by_wind or (0 < seam < len(joined.engine) and all(joined.engine[seam - 1 : seam + 1]))
+    if 0 < seam < len(joined.points) - 1 and alike:
         # Where they meet is seldom a place to turn.
-        past = _look_at(checker, [joined.points[seam - 1], joined.points[seam + 1]])
+        ends = [joined.points[seam - 1], joined.points[seam + 1]]
+        past = _look_at(checker, ends, [joined.engine[seam]])
         if not past.failing and past.manual[0] <= joined.manual[seam]:
             at = slice(seam - 1, seam + 1)
             joined.points.pop(seam)
             joined.manual[at] = past.manual
             joined.band[at] = past.band
             joined.blocked[at] = past.blocked
+            joined.engine[at] = past.engine
     return joined
 
 
-def _patched(line: _Checked, asked, search, checker) -> _Checked:
+def _patched(line: _Checked, asked, search, checker, sail: Sailing | None = None) -> _Checked:
     """``line`` with a new stretch round the one place where the charts refuse
     it, so that the whole way need not be searched again for a few metres of
     it. Unchanged when that place is not small, or the way past it is so much
@@ -882,8 +962,10 @@ def _patched(line: _Checked, asked, search, checker) -> _Checked:
     tail = _cut(clear.turned(), long - to_m).turned() if to_m > 0 else None
     ends = head.points[-1] if head else asked[0], tail.points[0] if tail else asked[1]
 
+    after_s = sail.takes(head.points, head.engine) if sail and head else 0.0
+
     def stretch(avoid: list[tuple[float, float]]) -> dict | None:
-        ways = search(*ends, avoid, 1).get("ways")
+        ways = search(*ends, avoid, 1, after_s=after_s).get("ways")
         return ways[0] if ways else None
 
     def moved(way: dict) -> float:
@@ -905,7 +987,7 @@ def _patched(line: _Checked, asked, search, checker) -> _Checked:
             or way["relaxed"] > before["relaxed"]
         ):
             return line
-        new = _look_at(checker, way["waypoints"])
+        new = _look_at(checker, way["waypoints"], way["engine"])
         if new.failing:
             avoid.extend(new.hits)
             continue
@@ -914,12 +996,15 @@ def _patched(line: _Checked, asked, search, checker) -> _Checked:
             tail and _m(ends[1], new.points[-1]) > 1.0
         ):
             return line
-        out = _joined(head, new, checker) if head else new
-        return _joined(out, tail, checker) if tail else out
+        by_wind = sail is not None
+        out = _joined(head, new, checker, by_wind) if head else new
+        return _joined(out, tail, checker, by_wind) if tail else out
     return line
 
 
-def _eased(line: _Checked, asked, gates, search, checker, afloat) -> _Checked:
+def _eased(
+    line: _Checked, asked, gates, search, checker, afloat, by_wind: bool = False
+) -> _Checked:
     """``line`` with a new last stretch where it stops at one of the ``gates``
     (start, end) or the full demand is refused near an end; unchanged when that
     does not make it good. ``asked``: the ends asked for."""
@@ -940,13 +1025,13 @@ def _eased(line: _Checked, asked, gates, search, checker, afloat) -> _Checked:
         last = _approach(search, checker, afloat, end, way.points[-1], asked[end])
         if last is None:
             return line
-        joined = _joined(way, last, checker)
+        joined = _joined(way, last, checker, by_wind)
         out = joined if end else joined.turned()
     return out
 
 
 def _on_the_map(
-    a, b, cfg, search, checker, afloat, timings, progress, why, live
+    a, b, cfg, search, checker, afloat, timings, progress, why, live, sail=None
 ) -> list[MeshRoute]:
     """``checker``: for all the depth asked for; ``afloat``: for the bare
     draught, if that is less. ``why(route, refused)``: :func:`_why_not`."""
@@ -969,19 +1054,19 @@ def _on_the_map(
 
     def checked(way: dict) -> tuple[MeshRoute, int, list]:
         """The route, how many of its legs fail, and where."""
-        line = _look_at(checker, way["waypoints"])
+        line = _look_at(checker, way["waypoints"], way["engine"])
         start_m, end_m = way["start_snap_m"], way["end_snap_m"]
         if line.failing and not any(gates):
             t0 = time.monotonic()
             was = line
-            line = _patched(line, asked, search, checker)
+            line = _patched(line, asked, search, checker, sail)
             timings.record("mesh_patch", t0, "no" if line is was else "done")
             # Its ends move no more than a little: measured again.
             if line is not was:
                 start_m, end_m = _m(asked[0], line.points[0]), _m(asked[1], line.points[-1])
         if afloat is not None and (line.failing or any(gates)):
             t0 = time.monotonic()
-            line = _eased(line, asked, gates, search, checker, afloat)
+            line = _eased(line, asked, gates, search, checker, afloat, sail is not None)
             if any(gates) or not line.failing:
                 start_m, end_m = _m(asked[0], line.points[0]), _m(asked[1], line.points[-1])
             timings.record("mesh_approach", t0)
@@ -989,12 +1074,16 @@ def _on_the_map(
             waypoints=line.points,
             check_manually=line.manual,
             depth_band=line.band,
+            engine=line.engine,
             start_snap_m=start_m,
             end_snap_m=end_m,
             start_far=start_m > snap_m,
             end_far=end_m > snap_m,
             better=way["better"],
             worse=way["worse"],
+            course=Course(way["course"], way["relaxed"], way["waypoints"], way["engine"])
+            if way.get("course")
+            else None,
         )
         return route, line.failing, line.hits
 

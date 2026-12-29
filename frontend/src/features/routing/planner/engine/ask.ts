@@ -16,17 +16,24 @@ export interface Question {
   /** Counts up when the boat's needs change in Settings: what was answered
    * before no longer holds. */
   readonly boat: number;
+  /** By the wind for a boat leaving then. Quick answers do without. */
+  readonly wind?: { readonly departMs: number; readonly speedKn: number };
 }
 
 export interface Answer {
   readonly state: "ok" | "none";
   /** The best, and one that is clearly another. Never empty. */
   readonly ways: readonly PlanWay[];
+  /** Asked for by the wind, and planned without: why. */
+  readonly noWind?: string;
   readonly noWay?: { readonly kind: NoWayKind; readonly at?: GeoPoint; readonly depthM?: number; readonly needM?: number };
 }
 
 const spot = (p: GeoPoint): string => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
-export const keyOf = (q: Question): string => `${spot(q.from)}>${spot(q.to)}|${q.boat}`;
+/** Of the same leg whatever the wind: what a quick answer is kept by. */
+const plainOf = (q: Question): string => `${spot(q.from)}>${spot(q.to)}|${q.boat}`;
+export const keyOf = (q: Question): string => plainOf(q) + (q.wind ? `~${q.wind.departMs}@${q.wind.speedKn}` : "");
+const plain = (key: string): string => key.split("~", 1)[0]!;
 
 /** So far off the water it needs a boat may start: a chart with one wide
  * depth area says that of open water. Further, there is something between. */
@@ -48,15 +55,17 @@ export function answerFrom(r: RouterAnswer): Answer {
   const [best, ...others] = r.ways.map((w) => ({
     ...wayOf(w.waypoints, w.approximateLegs, w.checkManuallyLegs, w.checkReasons),
     ...(w.better?.length ? { gains: w.better } : {}),
+    ...(w.sailed ? { sailed: w.sailed } : {}),
   }));
   const nothing = best!.approximate.length > 0 && best!.approximate.every(Boolean);
   if (nothing || (r.noWay && !stillAWay(r.noWay.kind, best!))) {
     return { state: "none", ways: [best!], noWay: r.noWay ?? { kind: "no_way" } };
   }
+  const noWind = r.noWind ? { noWind: r.noWind } : {};
   const i = others.findIndex((w) => wayIsOther(best!, w));
-  if (i < 0) return { state: "ok", ways: [best!] };
+  if (i < 0) return { state: "ok", ways: [best!], ...noWind };
   const gains = r.ways[i + 1]!.worse;
-  return { state: "ok", ways: [gains?.length ? { ...best!, gains } : best!, others[i]!] };
+  return { state: "ok", ways: [gains?.length ? { ...best!, gains } : best!, others[i]!], ...noWind };
 }
 
 /** Only a full plan looks for the water nearest to a place on land. */
@@ -74,6 +83,8 @@ export interface DragSource {
 export interface Asker {
   /** The best answer there is for a leg at rest. */
   best(q: Question): Answer | undefined;
+  /** By the wind, and the answer for that is still to come. */
+  pending(q: Question): boolean;
   /** No answer from the router, and none remembered. */
   failed(q: Question): boolean;
   /** The line so far of the leg being planned. */
@@ -138,6 +149,9 @@ export function createAsker(deps: AskerDeps): Asker {
   const quick = new Lru<Answer>(300);
   // Apart, so a long drag does not push out what undo wants back.
   const passing = new Lru<Answer>(200);
+  /** By the leg, the last answer by the wind: shown until the one for another
+   * departure is there. */
+  const windy = new Lru<Answer>(100);
   /** Only a full plan can answer these. */
   const noLive = new Set<string>();
   const failures = new Set<string>();
@@ -153,7 +167,7 @@ export function createAsker(deps: AskerDeps): Asker {
   let retry: ReturnType<typeof setTimeout> | undefined;
   let pause: ReturnType<typeof setTimeout> | undefined;
 
-  const peek = (key: string): Answer | undefined => full.get(key) ?? quick.get(key) ?? passing.get(key);
+  const peek = (key: string): Answer | undefined => full.get(key) ?? quick.get(plain(key)) ?? passing.get(plain(key));
   /** As `peek`, without a quick "on land". */
   const final = (key: string): Answer | undefined => {
     const a = peek(key);
@@ -161,11 +175,11 @@ export function createAsker(deps: AskerDeps): Asker {
   };
   const best = (q: Question): Answer | undefined => {
     const key = keyOf(q);
-    const a = full.get(key) ?? quick.get(key);
+    const a = full.get(key) ?? (q.wind && windy.get(plain(key))) ?? quick.get(plain(key));
     if (a) return a;
-    const p = passing.get(key);
+    const p = passing.get(plain(key));
     if (!p || askInFull(p)) return undefined;
-    quick.set(key, p);
+    quick.set(plain(key), p);
     return p;
   };
 
@@ -184,9 +198,9 @@ export function createAsker(deps: AskerDeps): Asker {
 
   const pickPreview = (): Job | null => {
     const p = pointed!;
-    const open = p.qs.find(({ key }) => !peek(key) && !noLive.has(key) && !failures.has(key));
+    const open = p.qs.find(({ key }) => !peek(key) && !noLive.has(plain(key)) && !failures.has(key));
     if (open) return { prio: PREVIEW, ...open, live: liveKnown };
-    const unsure = p.qs.find(({ key }) => !final(key) && passing.get(key) && !failures.has(key));
+    const unsure = p.qs.find(({ key }) => !final(key) && passing.get(plain(key)) && !failures.has(key));
     if (unsure) return { prio: PREVIEW, ...unsure, live: false };
     pointed = null;
     p.done(p.qs.map(({ key }) => final(key) ?? null));
@@ -194,7 +208,7 @@ export function createAsker(deps: AskerDeps): Asker {
   };
 
   const pickRest = (): Job | null => {
-    const unanswered = wanted.find(({ q, key }) => !best(q) && !noLive.has(key) && !failures.has(key));
+    const unanswered = wanted.find(({ q, key }) => !best(q) && !noLive.has(plain(key)) && !failures.has(key));
     if (unanswered) return { prio: liveKnown ? QUICK : FULL, ...unanswered, live: liveKnown };
     const unfinished = wanted.find(
       // No way is no way: the slow search would only say so later.
@@ -223,15 +237,19 @@ export function createAsker(deps: AskerDeps): Asker {
     failures.delete(job.key);
     turnedAway = 0;
     if (r.liveUnavailable && job.live) {
-      noLive.add(job.key);
+      noLive.add(plain(job.key));
       if (job.prio === DRAG) source?.answer(job.q, null);
       return;
     }
     const a = answerFrom(r);
     if (job.live && askInFull(a)) {
-      noLive.add(job.key);
-      passing.set(job.key, a);
-    } else (job.live ? (job.prio === QUICK ? quick : passing) : full).set(job.key, a);
+      noLive.add(plain(job.key));
+      passing.set(plain(job.key), a);
+    } else if (job.live) (job.prio === QUICK ? quick : passing).set(plain(job.key), a);
+    else {
+      full.set(job.key, a);
+      if (job.q.wind) windy.set(plain(job.key), a);
+    }
     if (job.prio === DRAG) source?.answer(job.q, a);
   };
 
@@ -280,6 +298,7 @@ export function createAsker(deps: AskerDeps): Asker {
         from,
         to,
         live: job.live || undefined,
+        ...(job.q.wind ? { wind: job.q.wind } : {}),
       },
       {
         signal: abort.signal,
@@ -333,6 +352,10 @@ export function createAsker(deps: AskerDeps): Asker {
 
   return {
     best,
+    pending: (q) => {
+      const key = keyOf(q);
+      return !!q.wind && !full.get(key) && !failures.has(key) && best(q)?.state !== "none";
+    },
     failed: (q) => failures.has(keyOf(q)),
     rough: (q) => (sketch && sketch.key === keyOf(q) ? sketch.points : undefined),
     remember: (q, a) => full.set(keyOf(q), a),

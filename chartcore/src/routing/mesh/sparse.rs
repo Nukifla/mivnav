@@ -23,7 +23,10 @@ pub(super) struct Sparse<T> {
 impl<T: Copy + PartialEq + Send + Sync> Sparse<T> {
     /// To be filled in later.
     pub(super) fn of_nothing() -> Sparse<T> {
-        Sparse { runs: vec![], kept: vec![] }
+        Sparse {
+            runs: vec![],
+            kept: vec![],
+        }
     }
 
     /// `len` values. `run` is told where a run begins and fills it in; the
@@ -39,7 +42,10 @@ impl<T: Copy + PartialEq + Send + Sync> Sparse<T> {
         let parts: Vec<Sparse<T>> = (0..n.div_ceil(PART))
             .into_par_iter()
             .map(|part| {
-                let mut out = Sparse { runs: vec![], kept: vec![] };
+                let mut out = Sparse {
+                    runs: vec![],
+                    kept: vec![],
+                };
                 for r in part * PART..((part + 1) * PART).min(n) {
                     let mut all = [blank; RUN];
                     let same = run(r * RUN, &mut all)
@@ -108,7 +114,10 @@ impl Sparse<u32> {
     pub(super) fn of(len: usize, some: &[(usize, u32)]) -> Sparse<u32> {
         Sparse::new(len, 0, |first, out| {
             let from = some.partition_point(|s| s.0 < first);
-            let mut here = some[from..].iter().take_while(|s| s.0 < first + RUN).peekable();
+            let mut here = some[from..]
+                .iter()
+                .take_while(|s| s.0 < first + RUN)
+                .peekable();
             here.peek()?;
             here.for_each(|(i, v)| out[i - first] = *v);
             None
@@ -126,7 +135,15 @@ mod tests {
         let len = 700 * RUN + 5;
         let mut keys: Vec<u32> = (0..900).map(|i| 1000 + i * i % 777).collect();
         let r = RUN as u32;
-        keys.extend([0, r - 1, r, 400 * r - 1, 400 * r, 401 * r - 1, len as u32 - 1]);
+        keys.extend([
+            0,
+            r - 1,
+            r,
+            400 * r - 1,
+            400 * r,
+            401 * r - 1,
+            len as u32 - 1,
+        ]);
         keys.sort_unstable();
         let starts = Sparse::starts(len, &keys);
         for i in 0..=len {

@@ -8,6 +8,7 @@ import { isTypingTarget } from "../../../../core/chrome/accelerators";
 import { defineCommand, dispatchKey, type Command, type Keybinding } from "../../../../core/chrome/command";
 import type { PlannerCtx } from "../ctx";
 import { openSearch, startByHand, toggleByHand } from "./pick";
+import { playTrip } from "./play";
 
 /** For the command that opens the planner, in the app's registry. */
 export const ROUTE_KEY: Keybinding = { key: "r" };
@@ -122,6 +123,9 @@ export function plannerKeys(ctx: PlannerCtx): Command[] {
       () => true,
     ),
     key("go", "Go", { key: "Enter" }, () => void planner.go(), canGo),
+    // Not on a button that has the focus, there the bar presses it; but Go gets
+    // the focus by itself after a pick, and is for Enter only.
+    key("play", "Play the trip", { key: " " }, () => playTrip(ctx), () => route() && !!planner.timeline() && !focused()?.closest("button:not([data-planner-go]), a, [role=button], summary")),
     key("hand", "By hand", { key: "h" }, () => toggleByHand(ctx), route),
     key(
       "hand-new",

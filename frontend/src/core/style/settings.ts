@@ -3,6 +3,7 @@
 // bottom feeds the SignalK overlay instead. S57Object.cpp and the bShow… names
 // are ochartsng's (GPLv2).
 
+import { DEFAULT_WEATHER, type WeatherSettings } from "../weatherSettings";
 import type { Palette } from "./colors";
 import { DEFAULT_ENC_GROUPS, type EncGroupsState } from "./encGroups";
 
@@ -127,6 +128,8 @@ export interface ChartSettings {
    * (`core/pluginSettings.ts`).
    */
   pluginSettings: Readonly<Record<string, unknown>>;
+  /** The weather view: what it shows, and whether that stays on the chart. */
+  weather: WeatherSettings;
 
   /**
    * Per-ENC-group visibility + opacity (`style/encGroups.ts`). Opacity
@@ -218,6 +221,7 @@ export const DEFAULT_SETTINGS: ChartSettings = {
   noticesFiring: true,
   noticesShowEnded: false, // Q5: ended-but-published notices hidden
   pluginSettings: {},
+  weather: DEFAULT_WEATHER,
   encGroups: DEFAULT_ENC_GROUPS, // all groups shown, opaque — byte-identical style
 
   showAisTargets: true, // preserves the previous always-on behaviour

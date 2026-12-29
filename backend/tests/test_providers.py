@@ -18,6 +18,8 @@ EXPECTED_IDS = {
     # Commanding the anchoralarm plugin, shaped like the autopilot.
     "anchor",
     "route", "routing",
+    # Forecast areas, baked like any dataset.
+    "weather",
     # The one `kind="static-asset"` entry: files served whole (package data plus a
     # ~/.config shadow), not tiles/ranges/a stream (see
     # mivnav.features.themes.provider).

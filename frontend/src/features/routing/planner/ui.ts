@@ -27,6 +27,7 @@ export interface ChartMenu {
 
 export interface PlannerUi {
   readonly view: Accessor<"route" | "search">;
+  /** The list of stops, behind the title. */
   readonly sheet: Accessor<"closed" | "open">;
   readonly searchFor: Accessor<SearchFor>;
   readonly query: Accessor<string>;
@@ -45,7 +46,16 @@ export interface PlannerUi {
   readonly hot: Accessor<{ readonly stop?: string; readonly leg?: number; readonly way?: number } | null>;
 
   readonly menu: Accessor<ChartMenu | null>;
+  /** A phone's panel is pulled up: the graphs and both ways side by side. */
+  readonly more: Accessor<boolean>;
+  /** Choosing when to leave. */
+  readonly leaving: Accessor<boolean>;
+  /** The trip is being played: `at` runs along it. */
+  readonly playing: Accessor<boolean>;
 
+  setMore(on: boolean): void;
+  setLeaving(on: boolean): void;
+  setPlaying(on: boolean): void;
   setMenu(m: ChartMenu | null): void;
   setSheet(s: "closed" | "open"): void;
   setQuery(q: string): void;
@@ -81,8 +91,14 @@ export function createPlannerUi(): PlannerUi {
 
   const [menu, setMenu] = createSignal<ChartMenu | null>(null);
 
+  const [more, setMore] = createSignal(false);
+  const [leaving, setLeavingNow] = createSignal(false);
+  const [playing, setPlaying] = createSignal(false);
+
   const clearLooks = (): void => {
     setMenu(null);
+    setLeavingNow(false);
+    setPlaying(false);
     setSelection(null);
     setAt(null);
     setSpot(null);
@@ -102,14 +118,36 @@ export function createPlannerUi(): PlannerUi {
     preview,
     hot,
     menu,
+    more,
+    leaving,
+    playing,
+    setMore,
+    setLeaving: (on) =>
+      batch(() => {
+        if (on) {
+          setSelection(null);
+          setSpot(null);
+          setAt(null);
+          setPlaying(false);
+          setSheet("closed");
+        }
+        setLeavingNow(on);
+      }),
+    setPlaying,
     setMenu,
-    setSheet,
+    setSheet: (s) =>
+      batch(() => {
+        if (s === "open") setLeavingNow(false);
+        setSheet(s);
+      }),
     setQuery,
     setFrom,
     select: (s) =>
       batch(() => {
         const was = selection();
         setSelection(s && was && sameSelection(s, was) ? null : s);
+        if (s) setLeavingNow(false);
+        setPlaying(false);
         setAt(null);
         setSpot(null);
       }),
@@ -142,6 +180,7 @@ export function createPlannerUi(): PlannerUi {
         setSearchFor({ kind: "to" });
         setView("search");
         setSheet("closed");
+        setMore(false);
       }),
   };
 }

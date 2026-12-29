@@ -7,6 +7,7 @@ import { PALETTES, type Palette } from "./style/colors";
 import { FIXED_LAYERS } from "./style/look";
 import { DEFAULT_SETTINGS, normalizedContours, type ChartSettings } from "./style/settings";
 import { coercePluginSettings } from "./pluginSettings";
+import { coerceWeatherSettings } from "./weatherSettings";
 
 /** A profile as the backend returns it. `settings` is `unknown` on purpose:
  * the backend stores the blob verbatim and never looks inside it, so on the
@@ -135,6 +136,8 @@ export function settingsFromProfile(blob: unknown): ChartSettings {
       ? (blob as Record<string, unknown>)
       : {};
   const palette = raw.palette;
+  // Weather was a plugin until 2026-12-29, its settings among the plugins'.
+  const { weather: pluginWeather, ...pluginSettings } = coercePluginSettings(raw);
   const merged: ChartSettings = {
     ...FIXED_LAYERS, // whatever an old blob says about them
     // Validated: an unknown palette would key `S52_PALETTES` to undefined.
@@ -160,7 +163,8 @@ export function settingsFromProfile(blob: unknown): ChartSettings {
     noticesFiring: pickBoolean(raw, "noticesFiring", DEFAULT_SETTINGS.noticesFiring),
     noticesShowEnded: pickBoolean(raw, "noticesShowEnded", DEFAULT_SETTINGS.noticesShowEnded),
     // A plugin's slice via its own coercer; an unregistered one verbatim.
-    pluginSettings: coercePluginSettings(raw),
+    pluginSettings,
+    weather: coerceWeatherSettings(raw.weather ?? pluginWeather),
     predictorMinutes: pickNumber(raw, "predictorMinutes", DEFAULT_SETTINGS.predictorMinutes),
     // An old profile's cpaMode/cpaDangerNm/…/alarmSound are ignored: the
     // collision settings live on the server (core/collisionSettings.ts).

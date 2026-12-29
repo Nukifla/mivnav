@@ -4,7 +4,7 @@
 import type { GeoPoint } from "../../../../core/chrome/geo";
 import type { Route, Waypoint } from "../../../../core/routes";
 import { wpPoint } from "../../../route";
-import type { PlanLeg, PlanStop } from "../types";
+import type { PlanLeg, PlanStop, Travel } from "../types";
 import { emptyDoc, type Doc, type DocLeg } from "./doc";
 import { bare, straightNm, wayOf } from "./line";
 
@@ -125,6 +125,8 @@ export function fromRoute(
 export interface LastPlan {
   title: string;
   nm: number;
+  /** How it was planned. */
+  travel: Travel;
   doc: Doc;
 }
 
@@ -156,6 +158,7 @@ export function coerceLast(raw: unknown): LastPlan | null {
   return {
     title: l.title,
     nm: l.nm,
+    travel: l.travel === "sail" || l.travel === "manual" ? l.travel : "engine",
     doc: {
       stops: d.stops.map((s, i) => ({
         id: typeof s.id === "string" ? s.id : `last-${i}`,

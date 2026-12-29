@@ -26,6 +26,8 @@ use crate::routing::buoyage::{IalaRegion, LateralSide};
 pub(super) const CELL: f64 = 8192.0;
 /// Pieces of shore that are looked at or skipped together.
 const BUNDLE: usize = 8;
+/// Grid cells along a side of those that are looked at together: a part of [`RUN`].
+const WIDE: usize = 8;
 /// Extra cost per metre right at a shoal's edge, fading over this distance,
 /// whatever the configured preference: a route never hugs an edge for free.
 const EDGE_COST: f64 = 10.0;
@@ -179,6 +181,8 @@ pub struct Layer {
     near_marks: Vec<NearMarks>,
     /// Per grid cell: no shoal or mark near enough to cost anything.
     quiet: Sparse<bool>,
+    /// Per `WIDE` by `WIDE` of them: all are quiet.
+    calm: Sparse<bool>,
     /// The network of ways through this water, made when first asked for.
     net: OnceLock<super::net::Net>,
     /// It is on disk as well ([`super::ready`]).
@@ -230,6 +234,7 @@ impl Layer {
             layer.set_marks(zones, fences);
         }
         layer.quiet = layer.quiet_cells();
+        layer.calm = layer.calm_cells();
         layer
     }
 
@@ -251,6 +256,7 @@ impl Layer {
             layer.set_marks(zones, fences);
         }
         layer.quiet = layer.quiet_cells();
+        layer.calm = layer.calm_cells();
 
         Some(layer)
     }
@@ -304,6 +310,7 @@ impl Layer {
             marks_at: None,
             near_marks: vec![NearMarks::default()],
             quiet: Sparse::of_nothing(),
+            calm: Sparse::of_nothing(),
             net: OnceLock::new(),
             on_disk: AtomicBool::new(false),
         }
@@ -411,7 +418,7 @@ impl Layer {
     pub(super) fn point_cost_within(&self, p: P, reach: f64) -> (f64, f64) {
         let w = &self.params.weights;
         let margin = self.params.lateral_margin_m;
-        let far = w.shoal_radius_m.max(margin).max(20.0);
+        let far = self.far();
         if self.quiet_at(p) {
             return (0.0, far);
         }
@@ -444,8 +451,7 @@ impl Layer {
     }
 
     fn quiet_cells(&self) -> Sparse<bool> {
-        let w = &self.params.weights;
-        let far = w.shoal_radius_m.max(self.params.lateral_margin_m).max(20.0);
+        let far = self.far();
         Sparse::new(self.ny * self.row, false, |first, out| {
             let (y, from) = (first / self.row, first % self.row);
             // World units per metre vary with latitude: take the most.
@@ -468,6 +474,56 @@ impl Layer {
             }
             None
         })
+    }
+
+    fn calm_cells(&self) -> Sparse<bool> {
+        let row = self.row / WIDE;
+        Sparse::new(self.ny / WIDE * row, false, |first, out| {
+            for (i, calm) in out
+                .iter_mut()
+                .enumerate()
+                .take(self.ny / WIDE * row - first)
+            {
+                let (x, y) = ((first + i) % row * WIDE, (first + i) / row * WIDE);
+                *calm = x + WIDE <= self.nx
+                    && (y..y + WIDE).all(|y| {
+                        let from = y * self.row + x;
+                        // Runs hold a whole number of these.
+                        let whole = self.quiet.same(from);
+                        whole.unwrap_or_else(|| (from..from + WIDE).all(|i| self.quiet.get(i)))
+                    });
+            }
+            None
+        })
+    }
+
+    /// Where nothing costs anything: how far that goes on at least from `a` along
+    /// `by`, world units a metre, in metres; 0 where it does not. There
+    /// [`Self::point_cost`] is `(0, `[`Self::far`]`)`.
+    pub(super) fn calm(&self, a: P, by: P) -> f64 {
+        const SIDE: f64 = CELL * WIDE as f64;
+        let at = [0, 1].map(|k| (a[k] - self.origin[k]) / SIDE);
+        let (x, y) = (at[0] as usize, at[1] as usize);
+        let inside = at[0] >= 0.0 && at[1] >= 0.0 && x < self.nx / WIDE && y < self.ny / WIDE;
+        if !inside || !self.calm.get(y * (self.row / WIDE) + x) {
+            return 0.0;
+        }
+        let to = |k: usize| {
+            let part = at[k].fract();
+            match by[k] {
+                v if v > 0.0 => (1.0 - part) * SIDE / v,
+                v if v < 0.0 => part * SIDE / -v,
+                _ => f64::MAX,
+            }
+        };
+        // Never over the edge by rounding.
+        (to(0).min(to(1)) - 0.01).max(0.0)
+    }
+
+    /// How far off the nearest shoal is looked for, metres.
+    pub(super) fn far(&self) -> f64 {
+        let w = &self.params.weights;
+        w.shoal_radius_m.max(self.params.lateral_margin_m).max(20.0)
     }
 
     pub(super) fn has_marks(&self, p: P) -> bool {

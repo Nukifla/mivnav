@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mivnav.config.model import ONCE_MIGRATIONS
+from mivnav.plugins import BUILT_IN
 from mivnav.features.notices.config import (
     DEFAULT_DATASET_ID,
     DEFAULT_TTL_S,
@@ -34,18 +35,8 @@ RENAMES: dict[str, dict[str, str]] = {
         "warm_overview": "prefetch",
         "serving_headroom": "over_zoom",
     },
+    "weather": {"tiles_url": "upstream_tiles_url"},
 }
-
-#: Top-level sections that became a plugin's settings block: ``section ->
-#: plugin id``, moved to ``plugins.<id>`` (when that block is not already
-#: set). Done here, not by the plugin, so a config that still has the old
-#: section loads — and keeps it — when the plugin is not installed.
-PLUGIN_SECTIONS: dict[str, str] = {"weather": "weather"}
-
-#: The reverse: plugins that became part of mivnav, ``plugin id -> section``.
-#: Their ``plugins.<id>`` block moves to the section (when that is not already
-#: set), and they leave ``plugins_disabled``: there is no switch any more.
-BUILT_IN_PLUGINS: dict[str, str] = {"autorouting": "routing"}
 
 #: ``section -> {retired field names}``, stripped before validation
 #: (``extra="forbid"``).
@@ -71,7 +62,27 @@ DROPS: dict[str, set[str]] = {
         "mivnav_topology_first",
         "mivnav_require_artifact",
     },
+    # The weather view before 2026-12-28 (tile proxy and renderer).
+    "weather": {
+        "cache_dir",
+        "cache_budget",
+        "cache_budget_bytes",
+        "chunk_bytes",
+        "latest_ttl_seconds",
+        "prewarm_neighbours",
+        "forecast_url",
+        "upstream_forecast_url",
+        "render_cache_dir",
+        "render_cache_budget_bytes",
+        "render_max_zoom",
+        "wind_tex_max_zoom",
+        "on_demand_domains",
+        "signalk_offline_providers",
+    },
 }
+
+#: An earlier default source of forecasts; it no longer answers.
+_DEAD_WEATHER_SOURCE = "https://map-tiles.open-meteo.com"
 
 #: ``(old_section, old_field, new_top_level_field)``: a field moved to a new
 #: top-level key.
@@ -131,34 +142,32 @@ def migrate(raw: Mapping[str, Any]) -> dict[str, Any]:
         out[section] = moved
     for section in RETIRED_SECTIONS:
         out.pop(section, None)
-    for section, plugin_id in PLUGIN_SECTIONS.items():
-        if section not in out:
-            continue
-        block = out.pop(section)
-        plugins = dict(out.get("plugins") or {})
-        if plugin_id not in plugins and isinstance(block, Mapping):
-            plugins[plugin_id] = dict(block)
-        out["plugins"] = plugins
+    weather = out.get("weather")
+    if isinstance(weather, Mapping):
+        source = str(weather.get("upstream_tiles_url", "")).rstrip("/")
+        if source == _DEAD_WEATHER_SOURCE:
+            out["weather"] = {k: v for k, v in weather.items() if k != "upstream_tiles_url"}
     out = drop_retired_provider_datasets(out)
     out = migrate_notices_datasets(out)
     return migrate_region_ids(out)
 
 
 def _absorb_built_in_plugins(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """A copy of ``raw`` with each :data:`BUILT_IN_PLUGINS` block moved to its
-    own section. Malformed parts are left for ``Config.model_validate``."""
+    """A copy of ``raw`` with each built-in plugin's block (:data:`BUILT_IN`)
+    moved to its own section, and the plugin out of ``plugins_disabled``: there is
+    no switch any more. Malformed parts are left for ``Config.model_validate``."""
     out = dict(raw)
     plugins = out.get("plugins")
     if isinstance(plugins, Mapping):
         plugins = dict(plugins)
-        for plugin_id, section in BUILT_IN_PLUGINS.items():
+        for plugin_id, section in BUILT_IN.items():
             if plugin_id in plugins:
                 block = plugins.pop(plugin_id)
                 out.setdefault(section, block)
         out["plugins"] = plugins
     disabled = out.get("plugins_disabled")
     if isinstance(disabled, list | tuple):
-        out["plugins_disabled"] = [p for p in disabled if p not in BUILT_IN_PLUGINS]
+        out["plugins_disabled"] = [p for p in disabled if p not in BUILT_IN]
     return out
 
 

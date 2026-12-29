@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rayon::prelude::*;
 
 use super::search::Search;
-use super::{dist, metres_per_unit, P};
+use super::weather::{By, Side};
+use super::{dist, lerp, metres_per_unit, P};
 
 /// How many bends ahead a straight leg is tried, and how many that do not pay
 /// in a row end that.
@@ -34,6 +35,8 @@ const STEP_MIN_M: f64 = 12.0;
 /// A nudge must save this many metres, and a round of them that many.
 const WORTH_M: f64 = 2.0;
 const DONE_M: f64 = 10.0;
+/// The wind is the same for so many seconds.
+const SAME_S: f64 = 300.0;
 /// Shortest pace for pricing a nudge roughly.
 const PACE_M: f64 = 24.0;
 /// Cost of a leg that cannot be walked.
@@ -46,6 +49,8 @@ pub(super) struct Bend {
     pub(super) at: P,
     /// The triangle the leg leaving it starts in.
     pub(super) tri: u32,
+    /// How the leg leaving it is sailed.
+    pub(super) by: By,
     /// Cost of the leg to the next bend, once the line is tight.
     leg: f64,
     /// Legs already priced: to which id, and its cost or the cap it broke.
@@ -56,20 +61,42 @@ pub(super) struct Bend {
     step: f64,
     /// The shortest step tried when it came to rest.
     least: f64,
+    /// When the boat was taken to be here for all this, seconds.
+    when: f64,
 }
 
 impl Bend {
-    pub(super) fn new((at, tri): (P, u32)) -> Bend {
+    pub(super) fn new(spot: (P, u32)) -> Bend {
+        Bend::sailed(spot, By::Either)
+    }
+
+    pub(super) fn sailed((at, tri): (P, u32), by: By) -> Bend {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Bend {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             at,
             tri,
+            by,
             leg: 0.0,
             legs: vec![],
             rest: None,
             step: STEP_MAX_M,
             least: f64::MAX,
+            when: f64::NAN,
+        }
+    }
+
+    /// Priced for a boat that is here at `when`.
+    pub(super) fn priced_at(self, when: f64) -> Bend {
+        Bend { when, ..self }
+    }
+
+    /// For a boat that is here at `when`: what is known of it stays, unless
+    /// that was for quite another time.
+    pub(super) fn by_time(&self, when: f64) -> Bend {
+        match (self.when - when).abs() < SAME_S {
+            true => self.clone(),
+            false => Bend::sailed((self.at, self.tri), self.by),
         }
     }
 
@@ -81,7 +108,9 @@ impl Bend {
             Some(Err(broke)) if broke >= cap => return None,
             _ => {}
         }
-        let cost = search.walk(self.at, self.tri, b.1, cap).map(|x| x.0);
+        let cost = search
+            .walk_by(self.at, self.tri, b.1, cap, self.by)
+            .map(|x| x.0);
         let entry = (b.0, cost.ok_or(cap));
         match known {
             Some(i) => self.legs[i] = entry,
@@ -95,7 +124,14 @@ impl Bend {
 /// (so not a route) counts as [`BROKEN`].
 pub(super) fn cost(search: &Search, line: &[Bend]) -> f64 {
     let turn = search.turn_m();
-    line[..line.len() - 1].iter().map(|b| b.leg + turn).sum()
+    let legs: f64 = line[..line.len() - 1].iter().map(|b| b.leg + turn).sum();
+    let change = |s: &[Side]| search.change_m(s[0], s[1]);
+    legs + sides(search, line).windows(2).map(change).sum::<f64>()
+}
+
+pub(super) fn sides(search: &Search, line: &[Bend]) -> Vec<Side> {
+    let side = |l: &[Bend]| search.side(l[0].at, l[0].tri, l[1].at, l[0].by);
+    line.windows(2).map(side).collect()
 }
 
 /// `rough`: points, each with the triangle the leg leaving it starts in.
@@ -133,7 +169,7 @@ pub(super) fn settle(search: &Search, mut w: Vec<Bend>, fine: bool) -> Vec<Bend>
                 let ids = (w[i - 1].id, w[i + 1].id);
                 match to {
                     Some((at, tri, gain, step)) => {
-                        w[i] = Bend::new((at, tri));
+                        w[i] = Bend::sailed((at, tri), w[i].by);
                         w[i].step = step;
                         w[i].least = least;
                         w[i].rest = Some(ids);
@@ -151,6 +187,11 @@ pub(super) fn settle(search: &Search, mut w: Vec<Bend>, fine: bool) -> Vec<Bend>
             break;
         }
     }
+    measured(search, w)
+}
+
+/// With the price of every leg.
+pub(super) fn measured(search: &Search, mut w: Vec<Bend>) -> Vec<Bend> {
     for i in 1..w.len() {
         let to = (w[i].id, w[i].at);
         w[i - 1].leg = w[i - 1].leg(search, to, f64::MAX).unwrap_or(BROKEN);
@@ -190,6 +231,7 @@ fn thin(search: &Search, w: &mut Vec<Bend>) -> bool {
 fn cheapest_bends(search: &Search, w: &mut Vec<Bend>) {
     let (n, turn) = (w.len(), search.turn_m());
     let spots: Vec<(u64, P)> = w.iter().map(|b| (b.id, b.at)).collect();
+    let by: Vec<By> = w.iter().map(|b| b.by).collect();
     // The line as it stands: a longer leg must beat it. A leg that cannot be
     // walked still stands, as a last resort.
     let next: Vec<f64> = w[..n - 1]
@@ -197,14 +239,19 @@ fn cheapest_bends(search: &Search, w: &mut Vec<Bend>) {
         .enumerate()
         .map(|(i, b)| b.leg(search, spots[i + 1], f64::MAX).unwrap_or(BROKEN) + turn)
         .collect();
-    let legs: Vec<Vec<(usize, f64)>> = w[..n - 1]
+    let legs: Vec<Vec<(usize, f64, Side)>> = w[..n - 1]
         .par_iter_mut()
         .enumerate()
         .map(|(i, b)| {
             let (mut out, mut misses, mut as_is) = (vec![(i + 1, next[i])], 0, next[i]);
+            let spare = search.dearest_change_m();
             for j in i + 2..n.min(i + 1 + REACH) {
+                // One leg is sailed one way.
+                if by[j - 1] != by[i] {
+                    break;
+                }
                 as_is += next[j - 1];
-                match b.leg(search, spots[j], as_is.min(BROKEN) - turn) {
+                match b.leg(search, spots[j], (as_is + spare).min(BROKEN) - turn) {
                     Some(c) => {
                         out.push((j, c + turn));
                         misses = 0;
@@ -217,29 +264,78 @@ fn cheapest_bends(search: &Search, w: &mut Vec<Bend>) {
                     }
                 }
             }
-            out
+            out.into_iter()
+                .map(|(j, c)| (j, c, search.side(b.at, b.tri, spots[j].1, b.by)))
+                .collect()
         })
         .collect();
-    let mut cost = vec![f64::MAX; n];
-    let mut parent = vec![0; n];
-    cost[0] = 0.0;
+    // By the side the wind was on when the boat got there.
+    const SIDES: [Side; 4] = [Side::Unknown, Side::Port, Side::Starboard, Side::Engine];
+    let mut cost = vec![[f64::MAX; 4]; n];
+    let mut parent = vec![[(0, 0); 4]; n];
+    cost[0][0] = 0.0;
     for i in 0..n - 1 {
-        for &(j, c) in &legs[i] {
-            if cost[i] + c < cost[j] {
-                cost[j] = cost[i] + c;
-                parent[j] = i;
+        for &(j, c, side) in &legs[i] {
+            let to = SIDES.iter().position(|s| *s == side).unwrap_or(0);
+            for from in 0..4 {
+                let there = cost[i][from]
+                    + c
+                    + if i == 0 {
+                        0.0
+                    } else {
+                        search.change_m(SIDES[from], side)
+                    };
+                if cost[i][from] < f64::MAX && there < cost[j][to] {
+                    cost[j][to] = there;
+                    parent[j][to] = (i, from);
+                }
             }
         }
     }
     let mut keep = vec![false; n];
-    let mut i = n - 1;
+    let last = (0..4).min_by(|a, b| cost[n - 1][*a].total_cmp(&cost[n - 1][*b]));
+    let (mut i, mut side) = (n - 1, last.unwrap_or(0));
     while i != 0 {
         keep[i] = true;
-        i = parent[i];
+        (i, side) = parent[i][side];
     }
     keep[0] = true;
     let mut k = keep.into_iter();
     w.retain(|_| k.next() == Some(true));
+}
+
+/// Bend long legs under sail where the wind turns along them: a new point half
+/// way, where moving it saves more than a turn costs. `None`: nowhere.
+pub(super) fn bend_more(search: &Search, line: &[Bend], longer_m: f64) -> Option<Vec<Bend>> {
+    let halves: Vec<Option<Bend>> = line
+        .par_windows(2)
+        .map(|l| {
+            if l[0].by != By::Sail || dist(l[0].at, l[1].at) < longer_m {
+                return None;
+            }
+            let mid = lerp(l[0].at, l[1].at, 0.5);
+            let (_, tri) = search.glide(l[0].at, l[0].tri, mid, f64::MAX)?;
+            let three = [
+                l[0].clone(),
+                Bend::sailed((mid, tri), By::Sail),
+                l[1].clone(),
+            ];
+            let (at, tri, saves, _) = nudge(search, &three, 1, STEP_ROUGH_M)?;
+            let side = |a: &Bend, b: P| search.side(a.at, a.tri, b, By::Sail);
+            let new = Bend::sailed((at, tri), By::Sail);
+            let same = side(&l[0], at) == side(&new, l[1].at);
+            (same && saves > search.turn_m()).then_some(new)
+        })
+        .collect();
+    if halves.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut out = vec![];
+    for (i, b) in line.iter().enumerate() {
+        out.push(b.clone());
+        out.extend(halves.get(i).cloned().flatten());
+    }
+    Some(out)
 }
 
 /// The cheapest spot near bend `i`: where, in which triangle, what it saves
@@ -255,10 +351,15 @@ fn nudge(search: &Search, w: &[Bend], i: usize, least: f64) -> Option<(P, u32, f
         if long + on > cap {
             return None;
         }
-        let (x, t) = search.glide(a.at, a.tri, p, cap - on)?;
-        let (y, _) = search.glide(p, t, b.at, cap - x)?;
-        let x = search.near_things(a.at, p, x, cap - y)?;
-        Some((x + search.near_things(p, b.at, y, cap - x)?, t))
+        let slow = search.slowness(a.at, a.tri, p, a.by);
+        let (x, t) = search.glide(a.at, a.tri, p, (cap - on) / slow)?;
+        let slower = search.slowness(p, t, b.at, here.by);
+        let (y, _) = search.glide(p, t, b.at, (cap - x * slow) / slower)?;
+        let x = slow * search.near_things(a.at, p, x, (cap - y * slower) / slow)?;
+        Some((
+            x + slower * search.near_things(p, b.at, y, (cap - x) / slower)?,
+            t,
+        ))
     };
     let mut p = here.at;
     let (before, mut t) = cost(search, p, f64::MAX)?;

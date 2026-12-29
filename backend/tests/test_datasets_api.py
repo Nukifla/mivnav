@@ -84,9 +84,8 @@ def test_list_datasets_empty_by_default(dc):
 
 
 def test_providers_catalog_lists_the_built_in_dataset_providers(dc):
-    # Plugins are off in the core suite; a plugin's providers join this list.
     ids = {p["id"] for p in dc.get("/datasets").json()["providers"]}
-    assert ids == {"charts", "poi", "osm_world", "satellite", "ocharts", "notices"}
+    assert ids == {"charts", "poi", "osm_world", "satellite", "ocharts", "notices", "weather"}
 
 
 def test_providers_catalog_says_which_providers_have_a_live_cache(dc):

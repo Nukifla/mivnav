@@ -1,5 +1,5 @@
-// What can be done with the leg, stop or held point that was tapped. Shut, the
-// sheet offers it under the numbers; open, inside the row it belongs to.
+// What can be done with the leg, stop or held point that was tapped: under the
+// title, or in the open list inside the row it belongs to.
 
 import Trash from "lucide-solid/icons/trash-2";
 import { createMemo, For, Match, Show, Switch, type JSX } from "solid-js";
@@ -174,6 +174,7 @@ function PointActions(p: { m: SheetModel; sel: Extract<Selection, { point: unkno
   );
 }
 
+/** For `m.card()`. */
 export function Strip(p: { m: SheetModel }): JSX.Element {
   const m = p.m;
   const point = createMemo(() => {
@@ -240,7 +241,7 @@ export function Strip(p: { m: SheetModel }): JSX.Element {
           </div>
         )}
       </Match>
-      <Match when={m.byHand() && m.planned()}>
+      <Match when={m.card() === "hand"}>
         <div class="ps-strip">
           <div class="ps-acts mid">
             <div class="ps-cap">

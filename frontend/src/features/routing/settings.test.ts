@@ -21,15 +21,16 @@ const reg = createSettingsRegistry<SettingsCtx>(
 );
 
 describe("the auto-router's settings in the assembled surface", () => {
-  test("Routes is route following, then the auto-router's three sections", () => {
+  test("Routes is route following, then the auto-router's four sections", () => {
     expect(reg.sectionsFor("routes").map((s) => s.id)).toEqual([
       "nav",
       "routing",
+      "routing-wind",
       "routing-prefs",
       "routing-engines",
     ]);
     // Each routing section carries its own feedback line.
-    for (const sec of ["routing", "routing-prefs", "routing-engines"]) {
+    for (const sec of ["routing", "routing-wind", "routing-prefs", "routing-engines"]) {
       expect(reg.settingsFor(sec).at(-1)?.control.kind).toBe("custom");
     }
   });
@@ -90,7 +91,7 @@ describe("the routing config section", () => {
       ROUTING_SETTINGS.filter((s) => s.disabledWhen?.(ctxWith({ engine }))).map(
         (s) => s.id,
       );
-    expect(grey("mivnav")).toEqual([]);
+    expect(grey("mivnav")).toEqual(ROUTING_SETTINGS.map((x) => x.id).filter((id) => id.startsWith("routing.sail_")));
     expect(grey("mesh").sort()).toEqual([
       "routing.cable_avoidance_weight",
       "routing.fairway_preference_weight",

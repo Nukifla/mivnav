@@ -26,6 +26,7 @@ import type { PlannerCtx } from "./planner/ctx";
 import { createPlanner, createPlannerMode, ROUTE_EDIT_MODE_ID } from "./planner/engine";
 import PlannerSheet from "./planner/sheet";
 import { createPlannerUi } from "./planner/ui";
+import { createWeather } from "./planner/weather/store";
 import { createRouteTest } from "./routeTest";
 import { ROUTING_SECTIONS, ROUTING_SETTINGS } from "./settings";
 
@@ -68,14 +69,14 @@ export function createRouting(deps: RoutingDeps): Routing {
     onOpen: (hasRoute) =>
       batch(() => {
         ui.reset();
-        if (hasRoute) ui.openRoute(device() === "phone" ? "closed" : "open");
-        else ui.setSheet("open");
+        if (hasRoute) ui.openRoute("closed");
       }),
   });
   const ctx: PlannerCtx = {
     planner,
     places,
     ui,
+    weather: createWeather(planner),
     signalk: deps.signalk,
     settings: deps.settings,
     palette: () => deps.settings().palette,

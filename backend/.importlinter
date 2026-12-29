@@ -44,6 +44,7 @@ ignore_imports =
     mivnav.config.model -> mivnav.features.route.config
     mivnav.config.model -> mivnav.features.routing.config
     mivnav.config.model -> mivnav.features.track.config
+    mivnav.config.model -> mivnav.features.weather.config
     mivnav.config.model -> mivnav.features.notices.config
     mivnav.config.model -> mivnav.collision.config
     mivnav.config.model -> mivnav.gnss.config
@@ -104,6 +105,7 @@ source_modules =
     mivnav.features.themes
     mivnav.features.notices
     mivnav.features.mob
+    mivnav.features.weather
     mivnav.autopilot
 forbidden_modules =
     mivnav.features.ocharts
@@ -117,7 +119,11 @@ forbidden_modules =
     mivnav.features.themes
     mivnav.features.notices
     mivnav.features.mob
+    mivnav.features.weather
     mivnav.autopilot
+ignore_imports =
+    # Routes under sail read the downloaded wind forecasts.
+    mivnav.features.routing.sailing -> mivnav.features.weather.winds
 # signalk is left out: signalk.model embeds autopilot.model.AutopilotState.
 # mivnav.autopilot is the read-state half of mivnav.features.autopilot and must not
 # reach into a feature either.

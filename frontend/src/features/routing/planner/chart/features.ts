@@ -52,7 +52,8 @@ export const point = (p: GeoPoint, properties: object, id?: number): Feature<Poi
 export function strokesOf(leg: PlanLeg): { stroke: Stroke; points: readonly GeoPoint[] }[] {
   const out: { stroke: Stroke; points: GeoPoint[] }[] = [];
   for (let i = 1; i < leg.points.length; i++) {
-    const stroke = strokeOf(leg, leg.approximate[i - 1] ?? false, leg.checkManually[i - 1] ?? false);
+    const plain = strokeOf(leg, leg.approximate[i - 1] ?? false, leg.checkManually[i - 1] ?? false);
+    const stroke = plain === "line" && leg.sailed?.engine[i - 1] ? "engine" : plain;
     const last = out.at(-1);
     if (last?.stroke === stroke) last.points.push(leg.points[i]!);
     else out.push({ stroke, points: [leg.points[i - 1]!, leg.points[i]!] });

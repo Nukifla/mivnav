@@ -58,6 +58,7 @@ const NIGHT_CHOICES = {
   // non-default plugin settings (default is {}): a slice no plugin here
   // registered, which must round-trip verbatim.
   pluginSettings: { absent_plugin: { level: 3 } },
+  weather: { keepWind: true, motion: true, show: "waves" }, // non-default, all three
   predictorMinutes: 60,
   windUnit: "kn", // non-default (default is "ms")
   keepScreenOn: false, // non-default (default is true)
@@ -85,6 +86,14 @@ const OLD_LAYERS = {
   showAisGhost: false,
   showAisRisk: false,
 };
+
+test("weather settings from when it was a plugin are kept", () => {
+  const mine = { keepWind: true, motion: false, show: "gust" };
+  const s = settingsFromProfile({ pluginSettings: { weather: mine, other: { a: 1 } } });
+  expect(s.weather).toEqual(mine as never);
+  expect(s.pluginSettings).toEqual({ other: { a: 1 } });
+  expect(settingsFromProfile({ ...s, pluginSettings: { weather: {} } }).weather).toEqual(mine as never);
+});
 
 const realFetch = globalThis.fetch;
 afterEach(() => {

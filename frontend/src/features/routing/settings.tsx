@@ -12,6 +12,7 @@
 import Cpu from "lucide-solid/icons/cpu";
 import Route from "lucide-solid/icons/route";
 import SlidersHorizontal from "lucide-solid/icons/sliders-horizontal";
+import Wind from "lucide-solid/icons/wind";
 import { createEffect, For, on, Show, type Component } from "solid-js";
 import {
   artifactStatusLabel,
@@ -20,8 +21,9 @@ import {
   type MivnavArtifactEntry,
 } from "./mivnavBuild";
 import { coerceFiniteNumber } from "../../core/persist";
-import { autoroutingConfig, autoroutingPatch, ENGINES, noteSettingsSaved, type AutoroutingConfig } from "./config";
+import { COMFORT, AUTOROUTING_DEFAULTS, autoroutingConfig, autoroutingPatch, ENGINES, noteSettingsSaved, type AutoroutingConfig } from "./config";
 import { Button } from "../../core/ui/Button";
+import { PolarSetting } from "./PolarSetting";
 import type { SettingsCtx } from "../../core/settings/ctx";
 import { formatBytes, progressPercent } from "../../core/settings/DatasetList";
 import {
@@ -37,8 +39,9 @@ import {
 /** The feedback scope every routing write is addressed under. */
 const ROUTING_SCOPE = "routing";
 
-/** The three sections the router's settings render under, in pane order. */
+/** The sections the router's settings render under, in pane order. */
 const ROUTING_SECTION_ID = "routing";
+const ROUTING_WIND_SECTION = "routing-wind";
 const ROUTING_PREFS_SECTION = "routing-prefs";
 const ROUTING_ENGINES_SECTION = "routing-engines";
 
@@ -82,6 +85,32 @@ function routingSetting(opts: {
     },
   });
 }
+
+/** A number of the routes by the wind; only the mesh router makes those. */
+const windSetting = (o: {
+  key: Exclude<Extract<keyof AutoroutingConfig, `sail_${string}`>, "sail_comfort">;
+  order: number;
+  min: number;
+  max: number;
+  step: number;
+  label: string;
+  help?: string;
+}): Setting<SettingsCtx> =>
+  routingSetting({
+    id: `routing.${o.key}`,
+    group: ROUTING_WIND_SECTION,
+    control: { kind: "number", min: o.min, max: o.max, step: o.step, as: "field" },
+    label: o.label,
+    help: o.help,
+    order: o.order,
+    default: AUTOROUTING_DEFAULTS[o.key],
+    coerce: (raw) => coerceFiniteNumber(raw, AUTOROUTING_DEFAULTS[o.key]),
+    read: (config) => config[o.key],
+    toPatch: (value) => ({ [o.key]: value as number }),
+    disabledWhen: (ctx) => !usesMesh(ctx),
+    done: "Saved.",
+    writeSideEffect: "Affects every route planned by the wind from here on, on every screen.",
+  });
 
 // This section's own feedback — same display-only custom control shape as
 // `boat.tsx`'s `NavFeedback`, addressed under `ROUTING_SCOPE` instead.
@@ -677,6 +706,135 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
     done: "Saved.",
     writeSideEffect: "Affects every route plan request from here on.",
   }),
+  defineSetting<SettingsCtx>({
+    id: "routing.sail_polar",
+    scope: "server",
+    control: { kind: "custom", component: PolarSetting },
+    disabledWhen: (ctx) => !usesMesh(ctx),
+    label: "Polar",
+    group: ROUTING_WIND_SECTION,
+    order: 5,
+  }),
+  routingSetting({
+    id: "routing.sail_comfort",
+    group: ROUTING_WIND_SECTION,
+    control: { kind: "enum", options: COMFORT, as: "select", labels: { fast: "Fastest", balanced: "Balanced", comfortable: "Comfortable" } },
+    label: "Comfort",
+    help: "How far a route may go round rough water: short, steep waves, and most of all from ahead. Fewer tacks too. Needs waves in the forecast area.",
+    order: 7,
+    default: "balanced",
+    coerce: (raw) => COMFORT.find((c) => c === raw) ?? "balanced",
+    read: (config) => config.sail_comfort,
+    toPatch: (value) => ({ sail_comfort: value as AutoroutingConfig["sail_comfort"] }),
+    disabledWhen: (ctx) => !usesMesh(ctx),
+    done: "Saved.",
+    writeSideEffect: "Affects every route planned by the wind from here on, on every screen.",
+  }),
+  windSetting({
+    key: "sail_speed_pct",
+    order: 10,
+    min: 30,
+    max: 200,
+    step: 5,
+    label: "Speed under sail (%)",
+    help: "Of the polar above. Lower it if the boat is slower: old sails, a heavy load, a foul bottom.",
+  }),
+  windSetting({
+    key: "sail_most_wind_kn",
+    order: 20,
+    min: 0,
+    max: 100,
+    step: 1,
+    label: "Most wind (kn)",
+    help: "Routes stay out of more wind than this if there is another way; if not, the route says so. Mean wind. 0 = no limit.",
+  }),
+  windSetting({
+    key: "sail_most_wind_beating_kn",
+    order: 30,
+    min: 0,
+    max: 100,
+    step: 1,
+    label: "Most wind when beating (kn)",
+    help: "The same, within 60° of the wind. 0 = only the limit above.",
+  }),
+  windSetting({
+    key: "sail_most_gust_kn",
+    order: 32,
+    min: 0,
+    max: 150,
+    step: 1,
+    label: "Strongest gusts (kn)",
+    help: "The same for gusts. 0 = no limit.",
+  }),
+  windSetting({
+    key: "sail_most_wave_m",
+    order: 34,
+    min: 0,
+    max: 20,
+    step: 0.1,
+    label: "Highest waves (m)",
+    help: "The same for waves, if the forecast area has them. 0 = no limit.",
+  }),
+  windSetting({
+    key: "sail_tack_s",
+    order: 40,
+    min: 0,
+    max: 1800,
+    step: 5,
+    label: "Time lost by a tack (s)",
+    help: "More gives fewer tacks.",
+  }),
+  windSetting({
+    key: "sail_engine_kn",
+    order: 50,
+    min: 1,
+    max: 40,
+    step: 0.1,
+    label: "Speed under engine (kn)",
+  }),
+  windSetting({
+    key: "sail_engine_below_kn",
+    order: 60,
+    min: 0,
+    max: 20,
+    step: 0.1,
+    label: "Engine when sailing is slower than (kn)",
+    help: "Speed made towards the goal, so tacking counts. 0 = as good as never.",
+  }),
+  windSetting({
+    key: "sail_engine_hour",
+    order: 70,
+    min: 1,
+    max: 10,
+    step: 0.1,
+    label: "Avoid engine hours",
+    help: "How many hours under sail are as good as one under engine. 1 = just as good.",
+  }),
+  windSetting({
+    key: "sail_engine_start_min",
+    order: 80,
+    min: 0,
+    max: 600,
+    step: 5,
+    label: "Avoid engine starts (min)",
+    help: "How much longer a route may take to save one start.",
+  }),
+  defineSetting<SettingsCtx>({
+    id: "routing-wind.note",
+    scope: "server",
+    control: {
+      kind: "custom",
+      component: (props) => (
+        <p class="text-xs text-fg-2">
+          For routes planned with Sail in the route planner.
+          <Show when={!usesMesh(props.ctx)}> They need the Mesh router, chosen above.</Show>
+        </p>
+      ),
+    },
+    label: "Routes by the wind note",
+    group: ROUTING_WIND_SECTION,
+    order: 1,
+  }),
   // Section intros — display-only notes, the `DepthNote` idiom (device.tsx).
   defineSetting<SettingsCtx>({
     id: "routing-prefs.note",
@@ -711,14 +869,14 @@ export const ROUTING_SETTINGS: readonly Setting<SettingsCtx>[] = [
   }),
   // One feedback line per section, so a refused write shows next to the
   // control that made it rather than at the foot of the pane.
-  ...[ROUTING_SECTION_ID, ROUTING_PREFS_SECTION, ROUTING_ENGINES_SECTION].map((group) =>
+  ...[ROUTING_SECTION_ID, ROUTING_WIND_SECTION, ROUTING_PREFS_SECTION, ROUTING_ENGINES_SECTION].map((group) =>
     defineSetting<SettingsCtx>({
       id: group === ROUTING_SECTION_ID ? "routing.feedback" : `${group}.feedback`,
       scope: "server",
       control: { kind: "custom", component: RoutingFeedback },
       label: "Auto-routing feedback",
       group,
-      order: 70,
+      order: 90,
     }),
   ),
 ];
@@ -733,6 +891,14 @@ export const ROUTING_SECTIONS: readonly SettingsSection<SettingsCtx>[] = [
     group: "server",
     category: "routes",
     order: 20,
+  }),
+  defineSettingsSection<SettingsCtx>({
+    id: ROUTING_WIND_SECTION,
+    title: "Routes by the wind",
+    icon: Wind,
+    group: "server",
+    category: "routes",
+    order: 25,
   }),
   defineSettingsSection<SettingsCtx>({
     id: ROUTING_PREFS_SECTION,

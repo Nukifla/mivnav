@@ -1,27 +1,30 @@
 import { describe, expect, test } from "bun:test";
-import { aside, landing, leavesSearch, openSize, pulledPast, restSize, rowAt, rowTop, share, type SheetSizes } from "./layout";
+import { aside, columnsFor, landing, leavesSearch, openSize, pulledPast, restSize, rowAt, rowTop, share, type SheetSizes } from "./layout";
 
-const phone: SheetSizes = { device: "phone", view: "route", open: true, typing: false, h: 780, head: 108, body: 200, search: 430, safeRight: 0, safeBottom: 0 };
+const phone: SheetSizes = { device: "phone", view: "route", more: true, typing: false, h: 780, head: 190, body: 200, leave: 380, safeBottom: 0 };
 
 describe("sizes", () => {
-  test("an open phone sheet is as tall as its content, at most half the screen", () => {
-    expect(openSize(phone)).toBe(317);
-    expect(openSize({ ...phone, body: 900 })).toBe(390);
+  test("pulled up it is as tall as its content, and leaves chart above it", () => {
+    expect(openSize(phone)).toBe(390);
+    expect(openSize({ ...phone, body: 900 })).toBe(484);
   });
-  test("shut, only the head and the home bar show", () => {
-    expect(restSize({ ...phone, open: false, safeBottom: 34 })).toBe(150);
+  test("otherwise only the head and the home bar show", () => {
+    expect(restSize({ ...phone, more: false, safeBottom: 34 })).toBe(224);
   });
   test("the search takes half, and nearly all while typing", () => {
     expect(restSize({ ...phone, view: "search" })).toBe(390);
     expect(restSize({ ...phone, view: "search", typing: true })).toBe(724);
   });
-  test("tablet: the dashboard's bar, or the panel, with the notch added", () => {
-    expect(restSize({ ...phone, device: "tablet", open: false, safeRight: 20 })).toBe(108);
-    expect(restSize({ ...phone, device: "tablet", safeRight: 20 })).toBe(372);
+  test("elsewhere the search and the departures stand beside the chart", () => {
+    expect(restSize({ ...phone, device: "pc", view: "search" })).toBe(0);
+    expect(restSize({ ...phone, device: "tablet", view: "leave", more: false })).toBe(190);
+    expect(restSize({ ...phone, view: "leave" })).toBe(380);
   });
-  test("a PC panel never reaches the dashboard's strip", () => {
-    expect(restSize({ ...phone, device: "pc", h: 860, body: 2000 })).toBe(796);
-    expect(restSize({ ...phone, device: "pc", h: 860, open: false })).toBe(108);
+  test("a narrow bar drops what matters least and keeps the order", () => {
+    const all = ["nm", "time", "gust", "eta", "wind"];
+    expect(columnsFor(all, ["gust", "wind"], 900)).toEqual(all);
+    expect(columnsFor(all, ["gust", "wind"], 82 * 4)).toEqual(["nm", "time", "eta", "wind"]);
+    expect(columnsFor(all, ["gust", "wind"], 10)).toEqual(["nm", "time", "eta"]);
   });
 });
 

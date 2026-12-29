@@ -14,6 +14,7 @@ use super::band::{self, Bend};
 use super::net::end;
 use super::search::{nearest_on, Ids};
 use super::trip::{leaving, Trip};
+use super::weather::By;
 use super::{dist, lerp, P};
 
 /// Length of a window, metres.
@@ -119,12 +120,15 @@ fn cut(
 /// A cheaper line between the ends of `w`, if there is one close by.
 fn closer(trip: &Trip, w: &[Point]) -> Option<Vec<Bend>> {
     let w: Vec<Spot> = w.iter().map(|(b, _)| (b.at, b.tri)).collect();
-    let (mut old, mut metres) = (0.0, 0.0);
+    let (mut old, mut still, mut metres) = (0.0, 0.0, 0.0);
     for l in w.windows(2) {
-        old += trip.search.walk(l[0].0, l[0].1, l[1].0, f64::MAX)?.0 + trip.search.turn_m();
+        let cost = trip.search.walk_still(l[0].0, l[0].1, l[1].0, f64::MAX)?.0;
+        old +=
+            cost * trip.search.slowness(l[0].0, l[0].1, l[1].0, By::Either) + trip.search.turn_m();
+        still += cost + trip.search.turn_m();
         metres += dist(l[0].0, l[1].0);
     }
-    if old < metres * PLAIN + PLAIN_M {
+    if still < metres * PLAIN + PLAIN_M {
         return None;
     }
     let mut on = Ids::default();
@@ -139,7 +143,7 @@ fn closer(trip: &Trip, w: &[Point]) -> Option<Vec<Bend>> {
     let (from, to) = (w[0], w[w.len() - 1]);
     let kept = trip.search.within(&trip.net.patch_of, &near);
     let ends = (end(from.0, from.1), end(to.0, to.1));
-    let (_, chain) = kept.chain_cost(ends.0, ends.1, old * CROOKED)?;
+    let (_, chain) = kept.chain_cost(ends.0, ends.1, still * CROOKED)?;
     if beside(trip, &w, &chain) {
         return None;
     }
@@ -155,7 +159,7 @@ fn beside(trip: &Trip, line: &[Spot], chain: &[Spot]) -> bool {
         let near = spots.min_by(|a, b| dist(*a, *p).total_cmp(&dist(*b, *p)));
         near.is_none_or(|q| {
             let cap = HOP * dist(*p, q) + HOP_M;
-            trip.search.walk(*p, *tri, q, cap).is_some()
+            trip.search.walk_still(*p, *tri, q, cap).is_some()
         })
     })
 }

@@ -4,21 +4,25 @@
 
 import { batch, createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import ArrowLeft from "lucide-solid/icons/arrow-left";
-import Spline from "lucide-solid/icons/spline";
 import Star from "lucide-solid/icons/star";
 import X from "lucide-solid/icons/x";
 import { useBackDismiss } from "../../../../core/chrome/backStack";
 import type { GeoPoint } from "../../../../core/chrome/geo";
 import { formatCoordinate, parseCoordinate } from "../../../../core/coordinate";
 import type { PlannerCtx } from "../ctx";
-import type { Place, PlaceRow, Preview } from "../types";
+import type { Place, PlaceRow, Preview, Travel } from "../types";
 import { clock, duration, nm1 } from "./format";
 import { Glyph, type GlyphName } from "./Glyph";
 import { createLatest } from "./latest";
-import { boatPlace, leaveSearch, openLastRoute, openSavedRoute, openSearch, pickPlace, startByHand, startPlace } from "./pick";
+import { boatPlace, leaveSearch, openLastRoute, openSavedRoute, openSearch, pickPlace, startPlace } from "./pick";
 import { marked, placeKey, searchRows, type PickRow, type SearchRow } from "./searchRows";
 import "./parts.css";
 
+const TRAVEL: readonly (readonly [Travel, string, string])[] = [
+  ["engine", "Engine", "The way the router finds, at a set speed"],
+  ["sail", "Sail", "By the wind forecast"],
+  ["manual", "Manual", "Straight lines between points of your own"],
+];
 const ASK = 12;
 /** A highlight that rests this long gets its way. */
 const REST_MS = 60;
@@ -140,7 +144,7 @@ export function SearchView(p: {
       saved: planner.savedRoutes(),
       savedOnly: savedOnly(),
       hasBoat: planner.boatAt() !== null,
-      tap: pc() ? "or click the chart" : "or tap the chart",
+      tap: `or ${pc() ? "click" : "tap"} the chart${kind() === "to" && planner.travel() === "manual" ? " to draw" : ""}`,
     });
   }, []);
   /** As many lines as were ever needed: a spare one is hidden, not taken away. */
@@ -417,6 +421,17 @@ export function SearchView(p: {
             onBlur={() => !pc() && p.onTyping?.(false)}
           />
         </div>
+        <Show when={kind() === "to" && planner.session().kind === "plan"}>
+          <div class="rp-by" role="group" aria-label="Plan for">
+            <Index each={TRAVEL}>
+              {(t) => (
+                <button type="button" aria-pressed={planner.travel() === t()[0]} title={t()[2]} onMouseDown={(e) => e.preventDefault()} onClick={() => planner.setTravel(t()[0])}>
+                  {t()[1]}
+                </button>
+              )}
+            </Index>
+          </div>
+        </Show>
       </div>
       <div
         ref={list}
@@ -443,13 +458,6 @@ export function SearchView(p: {
         </div>
       </div>
       <div ref={foot} class="rp-ft" hidden={kind() !== "to" || lifted() > 0}>
-        <button type="button" class="rp-b" onClick={() => startByHand(ctx)}>
-          <Spline size={17} />
-          By hand
-          <Show when={pc()}>
-            <kbd>Alt H</kbd>
-          </Show>
-        </button>
         <button
           type="button"
           class="rp-b"

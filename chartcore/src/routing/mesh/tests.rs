@@ -113,7 +113,7 @@ fn find_route(
 ) -> Result<MeshRoute, NoRoute> {
     let far_m = [0.0; 2];
     let reach = Reach { snap_m, far_m };
-    Ok(find_ways(mesh, p, from, to, reach, avoid, 1, &|_| ())?.swap_remove(0))
+    Ok(find_ways(mesh, p, from, to, reach, avoid, 1, None, &|_| ())?.swap_remove(0))
 }
 
 fn west_to_east(mesh: &OpenMesh, p: &LayerParams) -> Result<MeshRoute, NoRoute> {
@@ -734,7 +734,7 @@ fn ways(mesh: &OpenMesh, avoid: &[P], max: usize) -> Result<Vec<MeshRoute>, NoRo
     let (from, to) = (at(-2500.0, 0.0), at(2500.0, 0.0));
     let (snap_m, far_m) = (300.0, [0.0; 2]);
     let reach = Reach { snap_m, far_m };
-    find_ways(mesh, &params(), from, to, reach, avoid, max, &|_| ())
+    find_ways(mesh, &params(), from, to, reach, avoid, max, None, &|_| ())
 }
 
 #[test]
@@ -834,7 +834,7 @@ fn an_end_on_land_moves_to_the_nearest_water_that_leads_there() {
             far_m: [0.0, far],
         };
         let from = at(-2500.0, 0.0);
-        find_ways(&mesh, &params(), from, to, reach, &[], 1, &|_| ())
+        find_ways(&mesh, &params(), from, to, reach, &[], 1, None, &|_| ())
     };
     // The lake is 350 m from here, the sea 450 m.
     let end = at(1500.0, -550.0);
@@ -862,7 +862,7 @@ fn an_end_on_land_moves_to_the_nearest_water_that_leads_there() {
     let mut avoid = vec![];
     for _ in 0..3 {
         let from = at(-2500.0, 0.0);
-        let found = find_ways(&mesh, &params(), from, end, reach, &avoid, 1, &|_| ());
+        let found = find_ways(&mesh, &params(), from, end, reach, &avoid, 1, None, &|_| ());
         let r = found.expect("elsewhere").remove(0);
         assert!(r.end_moved_m < 2000.0, "{}", r.end_moved_m);
         avoid.push(r.points[r.points.len() - 1]);
@@ -890,7 +890,7 @@ fn water_behind_too_narrow_a_gap_is_other_water() {
             far_m: [0.0, far],
         };
         let (from, to) = (at(-2500.0, 0.0), at(2500.0, 0.0));
-        find_ways(&mesh, &params(), from, to, reach, &[], 1, &|_| ())
+        find_ways(&mesh, &params(), from, to, reach, &[], 1, None, &|_| ())
     };
     assert_eq!(go(0.0).unwrap_err(), NoRoute::NotConnected);
     let r = go(50_000.0).expect("as far as the gap").remove(0);
@@ -998,7 +998,7 @@ fn every_way_is_shown_while_it_takes_shape() {
     let shown = |max| {
         let seen = std::sync::Mutex::new(vec![]);
         let show = |ways| seen.lock().unwrap().push(ways);
-        let ways = find_ways(&mesh, &params(), from, to, reach, &[], max, &show);
+        let ways = find_ways(&mesh, &params(), from, to, reach, &[], max, None, &show);
         (seen.into_inner().unwrap(), ways.expect("a way"))
     };
     let (seen, ways) = shown(3);
@@ -1554,5 +1554,253 @@ fn metres_per_unit_are_those_of_the_projection() {
         let right = 40_075_016.686 / world.abs() * lat.to_radians().cos();
         let got = metres_per_unit(f64::from(lat_lon_to_world(lat, 0.0).y));
         assert!((got / right - 1.0).abs() < 1e-6, "{lat}: {got} {right}");
+    }
+}
+
+mod sailing {
+    use std::cmp::Reverse;
+    use std::collections::{BinaryHeap, HashMap};
+
+    use super::super::weather::{By, Handling, Polar, Side, Weather, Wind};
+    use super::*;
+
+    const HALF: f64 = 15_000.0;
+
+    /// Deep water 30 km across with an island in the middle.
+    fn big_sea() -> OpenMesh {
+        let f = vec![
+            area("M_COVR", 0.0, 0.0, HALF, &[("CATCOV", AttrValue::Int(1))]),
+            depth(0.0, HALF, 20.0, 40.0),
+            area("LNDARE", 1500.0, 1000.0, 2500.0, &[]),
+        ];
+        meshed(&fixtures::cell_of(f, 100_000))
+    }
+
+    fn polar() -> Polar {
+        let row = |k: f64| {
+            [0.0, 0.1, 3.4, 4.2, 5.3, 4.9, 3.7, 3.1]
+                .map(|v| v * k)
+                .to_vec()
+        };
+        let angles = vec![0.0, 30.0, 38.0, 45.0, 90.0, 120.0, 150.0, 180.0];
+        Polar::new(vec![6.0, 20.0], angles, vec![row(1.0), row(1.6)]).unwrap()
+    }
+
+    /// `from(east, north, hours)`: degrees the wind comes from, and knots.
+    fn weather(from: impl Fn(f64, f64, f64) -> (f64, f64), tack_s: f64) -> Weather {
+        let (lo, hi) = (at(-HALF, HALF), at(HALF, -HALF));
+        const N: usize = 13;
+        let step = [0, 1].map(|k| (hi[k] - lo[k]) / (N - 1) as f64);
+        let mut blows = vec![];
+        for h in 0..25 {
+            for y in 0..N {
+                for x in 0..N {
+                    let share = |i: usize| i as f64 / (N - 1) as f64 * 2.0 - 1.0;
+                    let (deg, kn) = from(share(x) * HALF, -share(y) * HALF, f64::from(h));
+                    let (s, c) = deg.to_radians().sin_cos();
+                    let v = kn * 1852.0 / 3600.0;
+                    blows.push([(-s * v) as f32, (c * v) as f32]);
+                }
+            }
+        }
+        let times = (0..25).map(|h| f64::from(h) * 3600.0).collect();
+        let wind = Wind::new(lo, step, [N, N], times, blows).unwrap();
+        let by = Handling {
+            motor_kn: 5.0,
+            motor_below_kn: 0.5,
+            tack_s,
+            start_s: 0.0,
+            engine_hour: 1.0,
+            most_kn: 99.0,
+            most_beating_kn: 99.0,
+        };
+        Weather::new(wind, &polar(), by, 5.0, 0.0)
+    }
+
+    fn sail(mesh: &OpenMesh, w: &Weather, a: P, b: P) -> MeshRoute {
+        let reach = Reach {
+            snap_m: 150.0,
+            far_m: [0.0; 2],
+        };
+        let found = find_ways(mesh, &params(), a, b, reach, &[], 1, Some(w), &|_| ());
+        found.expect("a way").swap_remove(0)
+    }
+
+    fn tacks(w: &Weather, line: &MeshRoute) -> usize {
+        let sailed = w.along(&line.points, &line.engine);
+        let right: Vec<bool> = sailed
+            .iter()
+            .filter_map(|s| Some(s.wind?.1 > 0.0))
+            .collect();
+        right.windows(2).filter(|r| r[0] != r[1]).count()
+    }
+
+    /// Hours to `b` by trying every course from every spot of a fine grid at
+    /// the time the boat is there.
+    fn by_all_means(mesh: &OpenMesh, w: &Weather, a: P, b: P, tack_s: f64) -> f64 {
+        const STEP: f64 = 500.0;
+        let layer = mesh.layer(&params());
+        let none = search::Ids::default();
+        let search = search::Search::new(&layer, &none);
+        let unit = STEP / metres_per_unit(a[1]);
+        let spot = |c: [i32; 2]| [a[0] + f64::from(c[0]) * unit, a[1] + f64::from(c[1]) * unit];
+        let gcd = |mut x: i32, mut y: i32| {
+            while y != 0 {
+                (x, y) = (y, x % y);
+            }
+            x.abs()
+        };
+        let all = (-6..=6).flat_map(|x| (-6..=6).map(move |y| [x, y]));
+        let moves: Vec<[i32; 2]> = all.filter(|m| gcd(m[0], m[1]) == 1).collect();
+        let goal = [0, 1].map(|k| ((b[k] - a[k]) / unit).round() as i32);
+        let mut best: HashMap<([i32; 2], u8), f64> = HashMap::new();
+        let mut heap = BinaryHeap::from([(Reverse(0u64), [0, 0], 2u8)]);
+        best.insert(([0, 0], 2), 0.0);
+        while let Some((Reverse(ms), c, side)) = heap.pop() {
+            let t = best[&(c, side)];
+            if ms > (t * 1000.0) as u64 {
+                continue;
+            }
+            if c == goal {
+                return t / 3600.0;
+            }
+            let from = spot(c);
+            let Some(tri) = mesh.find(from) else { continue };
+            for m in &moves {
+                let next = [c[0] + m[0], c[1] + m[1]];
+                let to = spot(next);
+                if layer.open[tri as usize] == 0 || search.glide(from, tri, to, f64::MAX).is_none()
+                {
+                    continue;
+                }
+                let on = u8::from(w.side(from, to, t, By::Sail) == Side::Starboard);
+                let tack = if on != side && side != 2 { tack_s } else { 0.0 };
+                let there = t + tack + w.slowness(from, to, t + tack, By::Sail).1;
+                let known = best.entry((next, on)).or_insert(f64::MAX);
+                if there < *known {
+                    *known = there;
+                    heap.push((Reverse((there * 1000.0) as u64), next, on));
+                }
+            }
+        }
+        f64::MAX
+    }
+
+    #[test]
+    fn nearly_as_fast_as_by_trying_everything() {
+        let mesh = big_sea();
+        let ends = [
+            (at(0.0, -13_000.0), at(2000.0, 13_000.0)),
+            (at(-12_000.0, 0.0), at(12_000.0, 3000.0)),
+        ];
+        type Blows = fn(f64, f64, f64) -> (f64, f64);
+        let winds: [(&str, Blows); 5] = [
+            ("steady", |_, _, _| (0.0, 12.0)),
+            ("veers", |_, _, h| (-30.0 + 15.0 * h, 12.0)),
+            ("more in the east", |e, _, _| (10.0, 10.0 + e / 2000.0)),
+            ("bends", |_, n, _| (20.0 + n / 500.0, 10.0)),
+            ("from behind", |_, _, _| (180.0, 14.0)),
+        ];
+        for (name, blows) in winds {
+            for (i, (a, b)) in ends.into_iter().enumerate() {
+                let w = weather(blows, 60.0);
+                let line = sail(&mesh, &w, a, b);
+                let ours = w.along(&line.points, &line.engine).last().unwrap().until / 3600.0;
+                let best = by_all_means(&mesh, &w, a, b, 60.0);
+                assert!(ours < best * 1.02, "{name} {i}: {ours} {best}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_course_when_leaving_later() {
+        let mesh = big_sea();
+        let w = weather(|_, _, h| (-30.0 + 15.0 * h, 8.0 + h / 2.0), 60.0);
+        let (a, b) = (at(0.0, -13_000.0), at(2000.0, 13_000.0));
+        let now = sail(&mesh, &w, a, b);
+        let later = [0.0, 3.0, 6.0].map(|h| w.leaving(h * 3600.0));
+        let all = leaving_at(&mesh, &params(), &now.course, &later, 3).expect("a course");
+        let line = w.along(&now.points, &now.engine);
+        let takes = line.last().unwrap().until;
+        assert!(
+            (all[0].takes / takes - 1.0).abs() < 0.01,
+            "{} {takes}",
+            all[0].takes
+        );
+        assert_eq!(all[0].tacks, tacks(&w, &now));
+        for (got, w) in all.iter().zip(&later) {
+            let new = sail(&mesh, w, a, b);
+            let takes = w.along(&new.points, &new.engine).last().unwrap().until;
+            // The wind has gone round: a course made for it is better.
+            assert!(
+                (0.98..1.1).contains(&(got.takes / takes)),
+                "{} {takes}",
+                got.takes
+            );
+        }
+        let island = [a, at(2000.0, 1750.0), b];
+        assert!(leaving_at(&mesh, &params(), &island, &later, 1).is_none());
+    }
+
+    #[test]
+    fn dear_tacks_are_few() {
+        let mesh = big_sea();
+        let (a, b) = (at(-6000.0, -13_000.0), at(-6000.0, 13_000.0));
+        let count = |tack_s| {
+            let w = weather(|_, _, _| (0.0, 12.0), tack_s);
+            tacks(&w, &sail(&mesh, &w, a, b))
+        };
+        let (cheap, dear) = (count(10.0), count(300.0));
+        assert!((1..=3).contains(&dear) && dear <= cheap, "{cheap} {dear}");
+    }
+
+    /// Two calms on the way, with a little wind between them.
+    #[test]
+    fn one_long_run_under_engine_not_two() {
+        let mesh = big_sea();
+        let (a, b) = (at(-9000.0, -13_500.0), at(-9000.0, 13_500.0));
+        let runs = |start_s: f64| {
+            let calm = |n: f64| (n.abs() - 6000.0).abs() < 2600.0;
+            let blows = |_: f64, n: f64, _: f64| (90.0, if calm(n) { 1.0 } else { 9.0 });
+            let mut w = weather(blows, 60.0);
+            w.set_engine(3.0, start_s);
+            let engine = sail(&mesh, &w, a, b).engine;
+            let on = |i: usize| engine[i] && (i == 0 || !engine[i - 1]);
+            (0..engine.len()).filter(|i| on(*i)).count()
+        };
+        assert_eq!((runs(0.0), runs(1800.0)), (2, 1));
+    }
+
+    /// A boat as fast on every course is routed as without any wind.
+    #[test]
+    fn no_wind_no_difference() {
+        let mesh = big_sea();
+        let (a, b) = (at(0.0, -13_000.0), at(2000.0, 13_000.0));
+        let nowhere = Wind::new(
+            [0.0; 2],
+            [1.0; 2],
+            [2, 2],
+            vec![0.0, 1.0],
+            vec![[0.0; 2]; 8],
+        );
+        let by = Handling {
+            motor_kn: 5.0,
+            motor_below_kn: 0.0,
+            tack_s: 60.0,
+            start_s: 0.0,
+            engine_hour: 1.0,
+            most_kn: 99.0,
+            most_beating_kn: 99.0,
+        };
+        let same = Polar::new(vec![1.0, 2.0], vec![0.0, 180.0], vec![vec![5.0; 2]; 2]);
+        let w = Weather::new(nowhere.unwrap(), &same.unwrap(), by, 5.0, 0.0);
+        let still = {
+            let reach = Reach {
+                snap_m: 150.0,
+                far_m: [0.0; 2],
+            };
+            find_ways(&mesh, &params(), a, b, reach, &[], 1, None, &|_| ()).unwrap()
+        };
+        assert_eq!(sail(&mesh, &w, a, b).points, still[0].points);
     }
 }

@@ -35,13 +35,15 @@ export function openSearch(ctx: PlannerCtx, what: SearchFor): void {
   });
 }
 
-/** Back to the plan. A new target on a phone shows the chart, not the list. */
-const showRoute = (ctx: PlannerCtx, chartFirst: boolean): void =>
-  ctx.ui.openRoute(chartFirst && ctx.device() === "phone" ? "closed" : "open");
+/** Back to the plan. A new target shows the chart, not the list; otherwise the
+ * list is as it was. */
+const showRoute = (ctx: PlannerCtx, chartFirst: boolean): void => ctx.ui.openRoute(chartFirst ? "closed" : undefined);
 
 export function pickPlace(ctx: PlannerCtx, p: Place): void {
   const { planner, places, ui } = ctx;
   const what = ui.searchFor();
+  /** Drawn by hand, the first point is only the beginning. */
+  const goOn = (): void => void (planner.travel() === "manual" && ui.setByHand(true));
   if (!p.boat && p.kind === "harbour") places.remember(p);
   batch(() => {
     if (what.kind === "from") {
@@ -51,6 +53,7 @@ export function pickPlace(ctx: PlannerCtx, p: Place): void {
       else if (target) {
         planner.setRoute([p, target]);
         ui.setFrom(null);
+        goOn();
       } else {
         ui.openSearch({ kind: "to" });
         ui.setFrom(p.boat ? null : p);
@@ -67,6 +70,7 @@ export function pickPlace(ctx: PlannerCtx, p: Place): void {
       }
       planner.setRoute([from, p]);
       ui.setFrom(null);
+      goOn();
     } else if (what.kind === "change") planner.updateStop(what.id, p);
     else planner.addStop(p, planner.bestIndex(p));
     showRoute(ctx, what.kind === "to");
@@ -93,6 +97,7 @@ export function openLastRoute(ctx: PlannerCtx): void {
 export function startByHand(ctx: PlannerCtx): void {
   batch(() => {
     const from = startPlace(ctx);
+    ctx.planner.setTravel("manual");
     ctx.planner.setRoute(from ? [from] : []);
     ctx.ui.setFrom(null);
     showRoute(ctx, true);
@@ -108,7 +113,7 @@ export function toggleByHand(ctx: PlannerCtx): void {
     const on = !ui.byHand();
     ui.select(null);
     ui.setByHand(on);
-    if (on && ctx.device() === "phone") ui.setSheet("closed");
+    if (on) ui.setSheet("closed");
   });
 }
 
@@ -132,7 +137,7 @@ export function takePoint(ctx: PlannerCtx, how: "by" | "on" | "from" | "to", p: 
 export function leaveSearch(ctx: PlannerCtx): boolean {
   const { ui } = ctx;
   waiting.delete(ctx);
-  if (hasRoute(ctx)) ui.openRoute("open");
+  if (hasRoute(ctx)) ui.openRoute();
   else if (ui.searchFor().kind !== "to") ui.openSearch({ kind: "to" });
   else return false;
   return true;

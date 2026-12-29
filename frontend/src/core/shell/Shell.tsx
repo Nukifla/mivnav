@@ -7,7 +7,7 @@ import type { Command } from "../chrome/command";
 import type { GeoPoint } from "../chrome/geo";
 import { useAlarms, type AlarmLook } from "./alarm";
 import { AlarmLayer, createBars, NAV, NavLayer } from "./bars";
-import { cover, setCover, trackCover, type Cover } from "./geometry";
+import { cover, setAlarmsLow, setCover, trackCover, type Cover } from "./geometry";
 import type { NavSource, ShellRect } from "./nav";
 import { pcLayout, pcPanelWidth, PcShell } from "./pc";
 import type { ShellState } from "./state";
@@ -138,7 +138,11 @@ export const Shell: Component<ShellProps> = (p) => {
   createEffect(on(ctx.barAsked, () => bars.set(NAV, 2), { defer: true }));
   createEffect(on(ctx.foldAsked, () => bars.fold(), { defer: true }));
   createEffect(() => p.state.setTopUsed(bars.low() + (measured() ? insets().top : 0)));
-  onCleanup(() => p.state.setTopUsed(0));
+  createEffect(() => setAlarmsLow(bars.alarms().length > 0 ? bars.low() + (measured() ? insets().top : 0) : 0));
+  onCleanup(() => {
+    p.state.setTopUsed(0);
+    setAlarmsLow(0);
+  });
 
   return (
     <ValuesProvider value={p.env}>

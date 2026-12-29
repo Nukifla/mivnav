@@ -2317,6 +2317,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/routing/forecast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Forecast Grid
+         * @description The weather forecast for a box, to be shown along a route and round it.
+         */
+        get: operations["forecast_grid_routing_forecast_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routing/leaving": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leaving
+         * @description The same ways (``SailingInfo.course``) by the wind when leaving at other times:
+         *     for choosing when.
+         */
+        post: operations["leaving_routing_leaving_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/routing/mivnav/artifacts": {
         parameters: {
             query?: never;
@@ -2425,6 +2466,34 @@ export interface paths {
          */
         post: operations["plan_route_routing_plan_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routing/polar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Polar
+         * @description The speeds under sail that routes by the wind go by.
+         */
+        get: operations["get_polar_routing_polar_get"];
+        /**
+         * Put Polar
+         * @description Use the polar in this file from now on.
+         */
+        put: operations["put_polar_routing_polar_put"];
+        post?: never;
+        /**
+         * Delete Polar
+         * @description Back to the server's own.
+         */
+        delete: operations["delete_polar_routing_polar_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3035,6 +3104,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/weather/areas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Weather Areas
+         * @description Every declared forecast area, with what is on disk for it (``forecast``
+         *     is ``None`` until its first download).
+         */
+        get: operations["weather_areas_weather_areas_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weather/areas/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Weather Area Estimate
+         * @description What one download of this box would cost at each resolution, before
+         *     anything is fetched. ``extras`` is comma-separated; ``error`` says why one can't be used.
+         */
+        get: operations["weather_area_estimate_weather_areas_estimate_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/weather/areas/{area_id}/forecast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Weather Area Forecast
+         * @description The packed forecast (docs/weather/weather-areas.md), revalidated by ETag so a
+         *     screen downloads each run once.
+         */
+        get: operations["weather_area_forecast_weather_areas__area_id__forecast_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3137,6 +3269,24 @@ export interface components {
         CollisionAckBody: {
             /** Ids */
             ids: string[];
+        };
+        /**
+         * CourseInfo
+         * @description What `/leaving` works from. Nothing to read: hand it back as it is.
+         */
+        CourseInfo: {
+            /**
+             * Ends S
+             * @default 0
+             */
+            ends_s: number;
+            /** Points */
+            points: components["schemas"]["LatLon"][];
+            /**
+             * Relaxed
+             * @default false
+             */
+            relaxed: boolean;
         };
         /**
          * DatasetPutBody
@@ -3266,6 +3416,45 @@ export interface components {
             /** Region */
             region: string;
         };
+        /**
+         * ForecastGrid
+         * @description Fields as base64 of little-endian int16 in tenths, ``[time][row][column]``, row
+         *     0 in the south; -32768: not known there.
+         */
+        ForecastGrid: {
+            /** Dlat */
+            dlat: number;
+            /** Dlon */
+            dlon: number;
+            /** Gust */
+            gust?: string | null;
+            /** Made S */
+            made_s?: number | null;
+            /** Nx */
+            nx: number;
+            /** Ny */
+            ny: number;
+            /** South */
+            south: number;
+            /** Temp */
+            temp?: string | null;
+            /** Times */
+            times: number[];
+            /** U */
+            u: string;
+            /** V */
+            v: string;
+            /** Wave */
+            wave?: string | null;
+            /** West */
+            west: number;
+        };
+        /** ForecastResponse */
+        ForecastResponse: {
+            forecast?: components["schemas"]["ForecastGrid"] | null;
+            /** No Wind */
+            no_wind?: string | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -3347,6 +3536,78 @@ export interface components {
             published_at: string | null;
             /** Version */
             version: string;
+        };
+        /**
+         * LeavingLeg
+         * @description One leg of a trip: from one stop to the next.
+         */
+        LeavingLeg: {
+            course: components["schemas"]["CourseInfo"];
+            /**
+             * Stay S
+             * @default 0
+             */
+            stay_s: number;
+        };
+        /** LeavingRequest */
+        LeavingRequest: {
+            /**
+             * Careful
+             * @default false
+             */
+            careful: boolean;
+            /** Departs S */
+            departs_s: number[];
+            /** Draft M */
+            draft_m?: number | null;
+            /** Legs */
+            legs: components["schemas"]["LeavingLeg"][];
+            /** Mast M */
+            mast_m?: number | null;
+            /**
+             * Speed Kn
+             * @default 6
+             */
+            speed_kn: number;
+        };
+        /** LeavingResponse */
+        LeavingResponse: {
+            /** No Wind */
+            no_wind?: string | null;
+            /** Times */
+            times: (components["schemas"]["LeavingTime"] | null)[];
+        };
+        /** LeavingTime */
+        LeavingTime: {
+            /** Depart S */
+            depart_s: number;
+            /** Engine S */
+            engine_s: number;
+            /** Most Gust Kn */
+            most_gust_kn?: number | null;
+            /** Most Wave M */
+            most_wave_m?: number | null;
+            /** Most Wind Kn */
+            most_wind_kn?: number | null;
+            /**
+             * Rough S
+             * @default 0
+             */
+            rough_s: number;
+            /** Seconds */
+            seconds: number;
+            /** Tacks */
+            tacks: number;
+            /**
+             * Too High
+             * @default false
+             */
+            too_high: boolean;
+            /**
+             * Too Windy
+             * @default false
+             */
+            too_windy: boolean;
         };
         /** LicenceOut */
         LicenceOut: {
@@ -3673,19 +3934,20 @@ export interface components {
             /** Approximate Legs */
             approximate_legs: boolean[];
             /** Better */
-            better?: ("less_shallow" | "less_traffic" | "less_caution" | "better_surveyed" | "shorter")[];
+            better?: ("faster" | "less_engine" | "fewer_tacks" | "less_shallow" | "less_traffic" | "less_caution" | "better_surveyed" | "shorter")[];
             /** Check Manually Legs */
             check_manually_legs: boolean[];
             /** Check Reasons */
             check_reasons?: components["schemas"]["CheckReasonInfo"][];
             /** Distance Nm */
             distance_nm: number;
+            sailing?: components["schemas"]["SailingInfo"] | null;
             /** Warnings */
             warnings: string[];
             /** Waypoints */
             waypoints: components["schemas"]["LatLon"][];
             /** Worse */
-            worse?: ("less_shallow" | "less_traffic" | "less_caution" | "better_surveyed" | "shorter")[];
+            worse?: ("faster" | "less_engine" | "fewer_tacks" | "less_shallow" | "less_traffic" | "less_caution" | "better_surveyed" | "shorter")[];
         };
         /** PlanRequest */
         PlanRequest: {
@@ -3694,6 +3956,8 @@ export interface components {
              * @default false
              */
             debug: boolean;
+            /** Depart S */
+            depart_s?: number | null;
             /** Draft M */
             draft_m?: number | null;
             from: components["schemas"]["LatLon"];
@@ -3704,6 +3968,11 @@ export interface components {
             live: boolean;
             /** Mast M */
             mast_m?: number | null;
+            /**
+             * Speed Kn
+             * @default 6
+             */
+            speed_kn: number;
             to: components["schemas"]["LatLon"];
         };
         /** PlanResponse */
@@ -3745,8 +4014,11 @@ export interface components {
              */
             need_m: number;
             no_way?: components["schemas"]["NoWayInfo"] | null;
+            /** No Wind */
+            no_wind?: string | null;
             /** Previous Edition Topology */
             previous_edition_topology?: string | null;
+            sailing?: components["schemas"]["SailingInfo"] | null;
             /** Timings */
             timings?: {
                 [key: string]: unknown;
@@ -3755,6 +4027,38 @@ export interface components {
             warnings: string[];
             /** Waypoints */
             waypoints: components["schemas"]["LatLon"][];
+        };
+        /**
+         * Polar
+         * @description How fast the boat sails; read from a file by :mod:`.polar`.
+         */
+        Polar: {
+            /** Angles */
+            angles: number[];
+            /** Name */
+            name: string;
+            /** Speeds Kn */
+            speeds_kn: number[][];
+            /** Winds Kn */
+            winds_kn: number[];
+        };
+        /** PolarRequest */
+        PolarRequest: {
+            /** Name */
+            name: string;
+            /** Text */
+            text: string;
+        };
+        /** PolarResponse */
+        PolarResponse: {
+            /**
+             * Filled Pct
+             * @default 0
+             */
+            filled_pct: number;
+            polar: components["schemas"]["Polar"];
+            /** Standard */
+            standard: boolean;
         };
         /** PrepareRequest */
         PrepareRequest: {
@@ -3827,6 +4131,65 @@ export interface components {
         RenameDeviceBody: {
             /** Name */
             name: string;
+        };
+        /** SailedLegInfo */
+        SailedLegInfo: {
+            /** Engine */
+            engine: boolean;
+            /** Seconds */
+            seconds: number;
+            /** Wind Kn */
+            wind_kn?: number | null;
+            /** Wind Off */
+            wind_off?: number | null;
+        };
+        /**
+         * SailingInfo
+         * @description When the boat is where, by the wind forecast.
+         */
+        SailingInfo: {
+            course?: components["schemas"]["CourseInfo"] | null;
+            /**
+             * Currents
+             * @default false
+             */
+            currents: boolean;
+            /** Depart S */
+            depart_s: number;
+            /** Engine S */
+            engine_s: number;
+            /** Forecast S */
+            forecast_s?: number | null;
+            /** Legs */
+            legs: components["schemas"]["SailedLegInfo"][];
+            /** Most Gust Kn */
+            most_gust_kn?: number | null;
+            /** Most Wave M */
+            most_wave_m?: number | null;
+            /** Most Wind Kn */
+            most_wind_kn?: number | null;
+            /**
+             * Rough S
+             * @default 0
+             */
+            rough_s: number;
+            /** Tacks */
+            tacks: number;
+            /**
+             * Too High
+             * @default false
+             */
+            too_high: boolean;
+            /**
+             * Too Windy
+             * @default false
+             */
+            too_windy: boolean;
+            /**
+             * Waves
+             * @default false
+             */
+            waves: boolean;
         };
         /** StateBody */
         StateBody: {
@@ -7713,6 +8076,73 @@ export interface operations {
             };
         };
     };
+    forecast_grid_routing_forecast_get: {
+        parameters: {
+            query: {
+                west: number;
+                south: number;
+                east: number;
+                north: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    leaving_routing_leaving_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeavingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeavingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_mivnav_artifacts_routing_mivnav_artifacts_get: {
         parameters: {
             query?: never;
@@ -7843,6 +8273,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_polar_routing_polar_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolarResponse"];
+                };
+            };
+        };
+    };
+    put_polar_routing_polar_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolarRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolarResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_polar_routing_polar_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolarResponse"];
                 };
             };
         };
@@ -8708,6 +9211,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ValuesHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    weather_areas_weather_areas_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    weather_area_estimate_weather_areas_estimate_get: {
+        parameters: {
+            query: {
+                west: number;
+                south: number;
+                east: number;
+                north: number;
+                extras?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    weather_area_forecast_weather_areas__area_id__forecast_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                area_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

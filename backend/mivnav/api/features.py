@@ -23,6 +23,7 @@ from mivnav.features.routing.routes import FEATURE as ROUTING
 from mivnav.features.satellite.routes import FEATURE as SATELLITE
 from mivnav.features.themes.routes import FEATURE as THEMES
 from mivnav.features.track.routes import FEATURE as TRACK
+from mivnav.features.weather.routes import FEATURE as WEATHER
 
 FEATURES: tuple[Feature, ...] = (
     POI,
@@ -40,6 +41,7 @@ FEATURES: tuple[Feature, ...] = (
     MARKS,
     MOB,
     ROUTING,
+    WEATHER,
     # Out-of-tree plugins (mivnav.plugins), after every built-in feature so a
     # plugin's routes can never shadow a built-in one.
     *plugin_features(),

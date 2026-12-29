@@ -2,18 +2,29 @@
 // stops changing when the planner closes, so the sheet leaves with what it had.
 
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
-import { bearingDeg } from "../../../../core/chrome/geo";
+import { bearingDeg, type GeoPoint } from "../../../../core/chrome/geo";
 import { padDeg } from "../../../../core/format";
 import { selfField } from "../../../../core/signalk";
 import { MS_TO_KN, primaryDepth } from "../../../instruments/model";
 import type { PlannerCtx } from "../ctx";
 import { openSearch, toggleByHand } from "../parts/pick";
 import { isDark } from "../parts/sun";
-import type { PlanLeg, PlanMark, PlanStop } from "../types";
+import { labelSpots } from "../chart/features";
+import type { PlanLeg, PlanMark, PlanStop, PlanWay } from "../types";
+import { sumTrip, type TripSum } from "../weather/sum";
 import type { Device } from "./layout";
-import { daysAhead, depthText, leastOf, placeName, type Figure } from "./text";
+import { daysAhead, depthText, hasChoice, leastOf, placeName, type Figure } from "./text";
 
 export type Box = "save" | null;
+
+/** One of the ways the whole trip can go. */
+export interface Option {
+  readonly name: string;
+  readonly on: boolean;
+  /** To choose it; null: there is no other. */
+  readonly pick: { readonly leg: number; readonly way: number } | null;
+  readonly sum: TripSum;
+}
 
 const CLOCK_MS = 20_000;
 const SAVED_MS = 2_000;
@@ -42,6 +53,9 @@ export function createSheetModel(ctx: PlannerCtx) {
   const byHand = held(ui.byHand);
   const selection = held(ui.selection);
   const speedKn = held(planner.speedKn);
+  const travel = held(planner.travel);
+  const leaving = held(ui.leaving);
+  const more = held(ui.more);
   const needs = held(planner.boatNeeds);
   const departMs = held(planner.departMs);
   /** Go to the start first: then keeping the route is the likelier wish. */
@@ -88,6 +102,52 @@ export function createSheetModel(ctx: PlannerCtx) {
 
   const least = createMemo<PlanLeg["least"]>(() => leastOf(legs()), undefined, { equals: (a, b) => a?.m === b?.m && a?.at === b?.at });
 
+  // ── Both ways, side by side ──
+  /** The leg whose two ways are compared: the selected one, else the longest. */
+  const choice = createMemo(() => {
+    const s = selection();
+    const all = legs();
+    if (s && "leg" in s && hasChoice(all[s.leg])) return s.leg;
+    let best = -1;
+    all.forEach((l, i) => hasChoice(l) && (best < 0 || l.nm > all[best]!.nm) && (best = i));
+    return best;
+  });
+  /** Where a way runs, asked once for each. */
+  const asked = new WeakSet<PlanWay>();
+  const [places, setPlaces] = createSignal<ReadonlyMap<PlanWay, string>>(new Map());
+  createEffect(() => {
+    const l = legs()[choice()];
+    if (!planner.open() || !l) return;
+    l.ways.forEach((w, k) => {
+      if (asked.has(w)) return;
+      asked.add(w);
+      const at: GeoPoint | undefined = labelSpots(w, l.ways[1 - k]!)[0]?.at;
+      if (at) void ctx.places.nameAt(at).then((n) => n && setPlaces((m) => new Map([...m].slice(-20)).set(w, n.replace(/^Off /, ""))), () => {});
+    });
+  });
+  const options = createMemo<readonly Option[]>((was) => {
+    if (!planner.open()) return was;
+    const all = legs();
+    if (stops().length < 2 || all.length !== stops().length - 1 || all.some((l) => l.state === "none")) return [];
+    const depart = summary()?.departMs ?? now();
+    const f = ctx.weather.forecast();
+    const sum = (list: readonly PlanLeg[]): TripSum => sumTrip(stops(), list, speedKn(), depart, f);
+    const c = choice();
+    const l = all[c];
+    if (!l) return [{ name: "This route", on: true, pick: null, sum: sum(all) }];
+    const names = l.ways.map((w) => places().get(w) ?? "");
+    const named = names[0] !== "" && names[1] !== "" && names[0] !== names[1];
+    return l.ways.map((w, k) => ({
+      name: named ? `By ${names[k]}` : k === l.chosen ? "This way" : "Other way",
+      on: k === l.chosen,
+      pick: { leg: c, way: k },
+      sum: sum(k === l.chosen ? all : all.map((x, i) => (i === c ? { ...x, points: w.points, nm: w.nm, sailed: w.sailed } : x))),
+    }));
+  }, []);
+  const chosen = createMemo(() => options().find((o) => o.on)?.sum ?? null);
+  /** Some of it goes at the set speed. Waits for the answer to change its mind. */
+  const setSpeed = createMemo((was: boolean) => (travel() !== "sail" ? true : busy() ? was : legs().some((l) => l.state === "ok" && !l.sailed)), false);
+
   // ── The boat's own numbers ──
   const watching = planner.open;
   const num = (get: Accessor<number | undefined>, text: (v: number) => string): Accessor<string> =>
@@ -119,6 +179,15 @@ export function createSheetModel(ctx: PlannerCtx) {
       setJustSaved(false);
     }, { defer: true }),
   );
+  /** What is offered beside the chart, over the list or without it. */
+  const card = createMemo<"point" | "leg" | "stop" | "problem" | "hand" | null>(() => {
+    const s = selection();
+    if (s && "point" in s) return "point";
+    if (!open() && s && "leg" in s && legs()[s.leg]) return "leg";
+    if (!open() && s && "stop" in s && stops().some((q) => q.id === s.stop)) return "stop";
+    if (problem()) return "problem";
+    return byHand() && planned() ? "hand" : null;
+  });
   // One thing at a time: a box closes for a selection, and with the sheet.
   createEffect(on([ui.selection, ui.sheet, ui.view], ([sel, sheet, v]) => (sel || sheet === "closed" || v === "search") && setBox(null), { defer: true }));
 
@@ -146,13 +215,14 @@ export function createSheetModel(ctx: PlannerCtx) {
 
   return {
     ctx, planner, ui, device, stops, legs, summary, view, open, sailing, canUndo, canRedo, byHand, selection,
-    speedKn, needs, departMs, away, ids, planned, busy, now, title, problem, offline, mark, darkAt, legSecs, course,
+    speedKn, travel, leaving, more, card, options, chosen, setSpeed, needs, departMs, away, ids, planned, busy, now, title, problem, offline, mark, darkAt, legSecs, course,
     least, own, moving, box, setBox, saved, defaultName, save, setOpen,
     phone: () => device() === "phone",
     tablet: () => device() === "tablet",
     pc: () => device() === "pc",
     days: (ms: number): number => daysAhead(ms, now()),
     toggle: (): void => void (planned() && setOpen(ui.sheet() !== "open")),
+    toggleMore: (): void => void (planned() && ui.setMore(!ui.more())),
     toggleBox: (b: Exclude<Box, null>): void => {
       const next = box() === b ? null : b;
       ui.select(null);

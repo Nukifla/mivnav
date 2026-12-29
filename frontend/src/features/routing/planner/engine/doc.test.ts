@@ -127,3 +127,15 @@ describe("undo", () => {
     expect(d.undo(h).now.departMs).toBe(2);
   });
 });
+
+test("a route becomes points of one's own, and one for the router again", () => {
+  const auto = route(at(0), at(1), at(2));
+  const line = [at(0), at(0.5, 0.3), at(1)].map(({ lng, lat }) => ({ lng, lat }));
+  let n = 0;
+  const own = d.asManual(auto, [line, [line[2]!, { lng: 2, lat: 0 }]], () => `m${n++}`);
+  expect(modes(own)).toBe("sss");
+  expect(own.stops.map((s) => [s.lng, s.lat, s.quiet])).toEqual([[0, 0, false], [0.5, 0.3, true], [1, 0, false], [2, 0, false]]);
+  const back = d.asRouted(own);
+  expect(names(back)).toBe("0 1 2");
+  expect(modes(back)).toBe("aa");
+});

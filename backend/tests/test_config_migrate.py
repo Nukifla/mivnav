@@ -47,29 +47,40 @@ def test_migrate_renames_every_old_key() -> None:
         "rescan_interval_s": 7.5,
         "prefetch": False,
     }
-    # Weather is a plugin: its section moves, untouched, to its plugin block.
-    assert "weather" not in out
-    assert out["plugins"]["weather"] == OLD_WEATHER
+    # What the old weather view had and this one does not is dropped.
+    assert out["weather"] == {"upstream_tiles_url": "https://tiles.example"}
 
 
-def test_migrate_keeps_an_existing_plugin_block_over_the_old_section() -> None:
-    out = migrate({"weather": {"a": 1}, "plugins": {"weather": {"b": 2}}})
-    assert "weather" not in out
-    assert out["plugins"] == {"weather": {"b": 2}}
+def test_migrate_moves_the_weather_plugin_block_to_weather() -> None:
+    out = migrate(
+        {
+            "plugins": {"other": {"a": 1}, "weather": {**OLD_WEATHER, "on_demand_domains": []}},
+            "plugins_disabled": ["other", "weather"],
+        }
+    )
+    assert out["weather"] == {"upstream_tiles_url": "https://tiles.example"}
+    assert out["plugins"] == {"other": {"a": 1}}
+    assert out["plugins_disabled"] == ["other"]
+    assert migrate(out) == out
+
+
+def test_migrate_drops_a_weather_source_that_no_longer_answers() -> None:
+    dead = {"upstream_tiles_url": "https://map-tiles.open-meteo.com/"}
+    assert migrate({"plugins": {"weather": dead}})["weather"] == {}
 
 
 def test_migrate_moves_the_autorouting_plugin_block_to_routing() -> None:
     """An old config may have the routing settings under a plugin block."""
     out = migrate(
         {
-            "plugins": {"autorouting": {"engine": "mesh", "algorithm": "graph"}, "weather": {"b": 2}},
-            "plugins_disabled": ["weather", "autorouting"],
+            "plugins": {"autorouting": {"engine": "mesh", "algorithm": "graph"}, "other": {"b": 2}},
+            "plugins_disabled": ["other", "autorouting"],
             "plugins_switched_on": ["autorouting"],
         }
     )
     assert out["routing"] == {"engine": "mesh"}
-    assert out["plugins"] == {"weather": {"b": 2}}
-    assert out["plugins_disabled"] == ["weather"]
+    assert out["plugins"] == {"other": {"b": 2}}
+    assert out["plugins_disabled"] == ["other"]
     assert "plugins_switched_on" not in out
     assert migrate(out) == out
 
@@ -111,7 +122,7 @@ def test_migrate_does_not_mutate_its_argument() -> None:
 def test_migrate_is_idempotent_on_a_new_document() -> None:
     new = {
         "ocharts": {"cell_budget_bytes": 1, "prefetch": True},
-        "plugins": {"weather": {"cache_budget_bytes": 2}},
+        "plugins": {"other": {"cache_budget_bytes": 2}},
         # every document the current code writes carries the notices slice
         # (without it, migrate_notices_datasets seeds the notices dataset)
         "notices": {"base_url": "https://niord.dma.dk"},
@@ -174,8 +185,8 @@ def test_an_old_config_file_loads_and_migrates(tmp_path: Path) -> None:
     assert config.ocharts.tile_budget_bytes == 222
     assert config.ocharts.rescan_interval_s == 7.5
     assert config.ocharts.prefetch is False
-    # Kept, whether or not the plugin is installed.
-    assert config.plugins["weather"] == OLD_WEATHER
+    assert config.weather.upstream_tiles_url == "https://tiles.example"
+    assert config.plugins == {}
 
 
 def test_an_old_config_file_survives_a_reload(tmp_path: Path) -> None:
